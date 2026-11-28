@@ -202,7 +202,7 @@ export const ModelCard: React.FC<ModelCardProps> = ({
     {
       id: "fastembed",
       label: "Local ONNX FastEmbed",
-      secondaryLabel: "In-process ONNX neural embeddings",
+      secondaryLabel: "BAAI/bge-small-en-v1.5 (384-dim, default)",
       badge: <span className="model-tag-pill">Neural ONNX</span>,
       isCurrent: vectorMode === "fastembed",
     },

@@ -193,6 +193,11 @@ def extract_campaign_export_bundle(
                     sup = shard_copy.get("superseded_at_turn_id")
                     if sup and str(sup) not in exported_turn_ids:
                         shard_copy["superseded_at_turn_id"] = None
+                    sup_list = shard_copy.get("superseded_at_turn_ids")
+                    if isinstance(sup_list, list):
+                        shard_copy["superseded_at_turn_ids"] = [
+                            str(tid) for tid in sup_list if str(tid) in exported_turn_ids
+                        ]
                     filtered_shards.append(shard_copy)
                 row_dict["memory_shards_json"] = json.dumps(filtered_shards)
             char_mem_rows.append(row_dict)
@@ -409,6 +414,21 @@ def extract_campaign_export_bundle(
             sup = vr["superseded_at_turn_id"]
             if sup and str(sup) not in exported_turn_ids:
                 sup = None
+            raw_sup_ids_json = (
+                vr["superseded_at_turn_ids_json"]
+                if "superseded_at_turn_ids_json" in vr.keys()
+                else None
+            )
+            sup_ids_filtered: list[str] = []
+            if raw_sup_ids_json:
+                try:
+                    parsed_sup = json.loads(raw_sup_ids_json)
+                    if isinstance(parsed_sup, list):
+                        sup_ids_filtered = [
+                            str(tid) for tid in parsed_sup if str(tid) in exported_turn_ids
+                        ]
+                except Exception:
+                    sup_ids_filtered = []
             blob = vr["embedding_blob"]
             blob_b64 = (
                 base64.b64encode(bytes(blob)).decode("ascii")
@@ -425,6 +445,7 @@ def extract_campaign_export_bundle(
                     "character_id": vr["character_id"],
                     "anchor_turn_id": anchor,
                     "superseded_at_turn_id": sup,
+                    "superseded_at_turn_ids_json": json.dumps(sup_ids_filtered) if sup_ids_filtered else None,
                     "title": vr["title"],
                     "content": vr["content"],
                     "keywords_json": vr["keywords_json"],
@@ -560,6 +581,15 @@ def _remap_memory_shards_json(raw_json: Any, id_remap: dict[str, str]) -> str:
         sup = shard_copy.get("superseded_at_turn_id")
         if isinstance(sup, str) and sup.strip():
             shard_copy["superseded_at_turn_id"] = id_remap.get(sup.strip())
+        sup_list = shard_copy.get("superseded_at_turn_ids")
+        if isinstance(sup_list, list):
+            remapped_sups: list[str] = []
+            for tid in sup_list:
+                if isinstance(tid, str) and tid.strip():
+                    mapped_tid = id_remap.get(tid.strip())
+                    if mapped_tid and mapped_tid not in remapped_sups:
+                        remapped_sups.append(mapped_tid)
+            shard_copy["superseded_at_turn_ids"] = remapped_sups
         remapped.append(shard_copy)
     return json.dumps(remapped)
 
@@ -1803,6 +1833,25 @@ def ingest_campaigns_atomic(
                 old_cid = ve.get("character_id")
                 old_anchor = ve.get("anchor_turn_id")
                 old_sup = ve.get("superseded_at_turn_id")
+                raw_sup_ids = ve.get("superseded_at_turn_ids_json")
+                remapped_sup_ids: list[str] = []
+                if isinstance(raw_sup_ids, str) and raw_sup_ids.strip():
+                    try:
+                        parsed_sup_ids = json.loads(raw_sup_ids)
+                    except Exception:
+                        parsed_sup_ids = []
+                    if isinstance(parsed_sup_ids, list):
+                        for tid in parsed_sup_ids:
+                            if isinstance(tid, str) and tid.strip():
+                                mapped_tid = id_remap.get(tid.strip())
+                                if mapped_tid and mapped_tid not in remapped_sup_ids:
+                                    remapped_sup_ids.append(mapped_tid)
+                elif isinstance(raw_sup_ids, list):
+                    for tid in raw_sup_ids:
+                        if isinstance(tid, str) and tid.strip():
+                            mapped_tid = id_remap.get(tid.strip())
+                            if mapped_tid and mapped_tid not in remapped_sup_ids:
+                                remapped_sup_ids.append(mapped_tid)
                 title = str(ve.get("title") or "")
                 content = str(ve.get("content") or "")
                 keywords_json = str(ve.get("keywords_json") or "[]")
@@ -1818,10 +1867,10 @@ def ingest_campaigns_atomic(
                     """
                     INSERT INTO vector_entries (
                         id, source_type, world_id, location_id, container_id, character_id,
-                        campaign_id, anchor_turn_id, superseded_at_turn_id,
+                        campaign_id, anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
                         title, content, keywords_json, embedding_blob, embedding_fingerprint
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_ve_id,
@@ -1833,6 +1882,7 @@ def ingest_campaigns_atomic(
                         new_camp_id,
                         id_remap.get(str(old_anchor)) if old_anchor else None,
                         id_remap.get(str(old_sup)) if old_sup else None,
+                        json.dumps(remapped_sup_ids) if remapped_sup_ids else None,
                         title,
                         content,
                         keywords_json,

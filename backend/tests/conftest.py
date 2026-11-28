@@ -31,10 +31,14 @@ def isolate_provider_state(
 ) -> Iterator[None]:
     """Restore global settings, runtime paths, provider probes, and FastAPI overrides on every test."""
     from app.config import AppSettings
+    from app.db.vector_math import reset_fastembed_model_cache
     from app.engine.llm_client import llm_client
     from app.providers.probe import probe_service
     from app.security.rate_limit import reset_rate_limiters
     from app.services.import_export_service import clear_staged_imports
+
+    monkeypatch.setenv("CYBERCANTINA_DISABLE_AUTO_FASTEMBED", "1")
+    reset_fastembed_model_cache()
 
     defaults = AppSettings()
     for field_name in AppSettings.model_fields:

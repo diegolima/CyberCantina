@@ -290,10 +290,12 @@ class CharactersMixin(CharacterVersionsMixin):
             return True
         if shard.anchor_turn_id is not None and shard.anchor_turn_id not in valid_turn_ids:
             return False
-        if (
-            shard.superseded_at_turn_id is not None
-            and shard.superseded_at_turn_id in valid_turn_ids
-        ):
+        from app.schemas.character import merge_superseded_turn_ids
+
+        superseded_ids = merge_superseded_turn_ids(
+            shard.superseded_at_turn_id, shard.superseded_at_turn_ids
+        )
+        if any(tid in valid_turn_ids for tid in superseded_ids):
             return False
         return True
 

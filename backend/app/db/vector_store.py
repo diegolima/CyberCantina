@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import json
 import sqlite3
+import sys
 from typing import Any
 
 import numpy as np
 
 from app.config import settings
 from app.db.vector_math import (  # noqa: F401
+    FASTEMBED_MODEL_NAME,
     ScopedMemoryRecallBundle,
     _WORD_RE,
     _FASTEMBED_MODEL,
@@ -25,10 +27,58 @@ from app.db.vector_math import (  # noqa: F401
     compute_local_hash_embedding,
     current_embedding_fingerprint,
     embed_text,
+    embed_texts,
+    embed_texts_with_fingerprint,
+    embed_text_with_fingerprint_sync,
     combine_entry_text,
     embed_text_sync,
 )
+from app.schemas.character import merge_superseded_turn_ids
 from app.schemas.turn import RecalledMemoryItem
+
+_DEFAULT_EMBED_TEXT = embed_text
+_DEFAULT_EMBED_TEXTS = embed_texts
+_DEFAULT_EMBED_TEXTS_WITH_FP = embed_texts_with_fingerprint
+
+
+def _row_superseded_turn_ids(row: sqlite3.Row, row_keys: Any) -> list[str]:
+    scalar_sup = row["superseded_at_turn_id"] if "superseded_at_turn_id" in row_keys else None
+    raw_list_json = row["superseded_at_turn_ids_json"] if "superseded_at_turn_ids_json" in row_keys else None
+    parsed_list: list[str] = []
+    if isinstance(raw_list_json, str) and raw_list_json.strip():
+        try:
+            loaded = json.loads(raw_list_json)
+            if isinstance(loaded, list):
+                parsed_list = [str(x) for x in loaded if isinstance(x, str)]
+        except Exception:
+            parsed_list = []
+    return merge_superseded_turn_ids(scalar_sup, parsed_list)
+
+
+async def _resolve_batch_embeddings(
+    texts: Sequence[str],
+    *,
+    is_query: bool = False,
+) -> tuple[list[np.ndarray], str]:
+    """Compute batch embeddings while honoring monkeypatched embed_text seams on vector_store/repository."""
+    text_list = [str(t) for t in texts]
+    if not text_list:
+        return [], current_embedding_fingerprint()
+
+    repo_mod = sys.modules.get("app.db.repository")
+    repo_embed_text = getattr(repo_mod, "embed_text", _DEFAULT_EMBED_TEXT) if repo_mod is not None else _DEFAULT_EMBED_TEXT
+    if embed_text is not _DEFAULT_EMBED_TEXT:
+        vecs = [await embed_text(t) for t in text_list]
+        return vecs, current_embedding_fingerprint()
+    if repo_embed_text is not _DEFAULT_EMBED_TEXT:
+        vecs = [await repo_embed_text(t) for t in text_list]
+        return vecs, current_embedding_fingerprint()
+    if embed_texts_with_fingerprint is not _DEFAULT_EMBED_TEXTS_WITH_FP:
+        return await embed_texts_with_fingerprint(text_list, is_query=is_query)
+    if embed_texts is not _DEFAULT_EMBED_TEXTS:
+        vecs = await embed_texts(text_list, is_query=is_query)
+        return vecs, current_embedding_fingerprint()
+    return await _DEFAULT_EMBED_TEXTS_WITH_FP(text_list, is_query=is_query)
 
 
 class VectorStore:
@@ -57,14 +107,24 @@ class VectorStore:
         campaign_id: str | None = None,
         anchor_turn_id: str | None = None,
         superseded_at_turn_id: str | None = None,
+        superseded_at_turn_ids: list[str] | None = None,
         embedding: np.ndarray | None = None,
+        embedding_fingerprint: str | None = None,
         conn: sqlite3.Connection | None = None,
     ) -> None:
         """Insert or update a vector memory entry."""
         kw_list = keywords or []
         combined_text = combine_entry_text(title, content, kw_list)
-        vec = embedding if embedding is not None else embed_text_sync(combined_text)
+        if embedding is not None:
+            vec = embedding
+            actual_fp = embedding_fingerprint or current_embedding_fingerprint()
+        else:
+            vec, actual_fp = embed_text_with_fingerprint_sync(combined_text, is_query=False)
+            if embedding_fingerprint is not None:
+                actual_fp = embedding_fingerprint
         blob = vec.astype(np.float32).tobytes()
+        clean_sup_ids = merge_superseded_turn_ids(None, superseded_at_turn_ids)
+        sup_ids_json = json.dumps(clean_sup_ids) if clean_sup_ids else None
 
         owns_conn = conn is None
         active_conn = conn or self._connect()
@@ -73,10 +133,10 @@ class VectorStore:
                 """
                 INSERT INTO vector_entries (
                     id, source_type, world_id, location_id, container_id, character_id, campaign_id,
-                    anchor_turn_id, superseded_at_turn_id, title, content, keywords_json, embedding_blob,
-                    embedding_fingerprint
+                    anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
+                    title, content, keywords_json, embedding_blob, embedding_fingerprint
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     source_type = excluded.source_type,
                     world_id = excluded.world_id,
@@ -89,7 +149,8 @@ class VectorStore:
                     embedding_blob = excluded.embedding_blob,
                     embedding_fingerprint = excluded.embedding_fingerprint,
                     anchor_turn_id = excluded.anchor_turn_id,
-                    superseded_at_turn_id = excluded.superseded_at_turn_id
+                    superseded_at_turn_id = excluded.superseded_at_turn_id,
+                    superseded_at_turn_ids_json = excluded.superseded_at_turn_ids_json
                 """,
                 (
                     entry_id,
@@ -101,11 +162,12 @@ class VectorStore:
                     campaign_id,
                     anchor_turn_id,
                     superseded_at_turn_id,
+                    sup_ids_json,
                     title,
                     content,
                     json.dumps(kw_list),
                     blob,
-                    current_embedding_fingerprint(),
+                    actual_fp,
                 ),
             )
             if owns_conn:
@@ -129,13 +191,22 @@ class VectorStore:
         campaign_id: str | None = None,
         anchor_turn_id: str | None = None,
         superseded_at_turn_id: str | None = None,
+        superseded_at_turn_ids: list[str] | None = None,
         embedding: np.ndarray | None = None,
+        embedding_fingerprint: str | None = None,
         conn: sqlite3.Connection | None = None,
     ) -> None:
         """Asynchronously compute the embedding using embed_text and upsert a vector memory entry."""
         kw_list = keywords or []
         combined_text = combine_entry_text(title, content, kw_list)
-        vec = embedding if embedding is not None else await embed_text(combined_text)
+        if embedding is not None:
+            vec = embedding
+            actual_fp = embedding_fingerprint or current_embedding_fingerprint()
+        else:
+            vecs, actual_fp = await _resolve_batch_embeddings([combined_text], is_query=False)
+            vec = vecs[0]
+            if embedding_fingerprint is not None:
+                actual_fp = embedding_fingerprint
         self.upsert_entry(
             entry_id=entry_id,
             source_type=source_type,
@@ -149,7 +220,9 @@ class VectorStore:
             campaign_id=campaign_id,
             anchor_turn_id=anchor_turn_id,
             superseded_at_turn_id=superseded_at_turn_id,
+            superseded_at_turn_ids=superseded_at_turn_ids,
             embedding=vec,
+            embedding_fingerprint=actual_fp,
             conn=conn,
         )
 
@@ -179,8 +252,13 @@ class VectorStore:
         finally:
             conn.close()
 
-    async def reindex(self, progress: "Callable[[int, int], None] | None" = None) -> int:
-        """Re-embed every row not in the active embedding space. Returns the number of rows updated."""
+    async def reindex(
+        self,
+        progress: "Callable[[int, int], None] | None" = None,
+        *,
+        batch_size: int = 64,
+    ) -> int:
+        """Re-embed every row not in the active embedding space in batches. Returns the number of rows updated."""
         fingerprint = current_embedding_fingerprint()
         conn = self._connect()
         try:
@@ -194,21 +272,28 @@ class VectorStore:
         finally:
             conn.close()
         done = 0
-        for row in todo:
-            text = combine_entry_text(row["title"], row["content"], json.loads(row["keywords_json"] or "[]"))
-            vec = await embed_text(text)
+        total = len(todo)
+        step = max(1, batch_size)
+        for start in range(0, total, step):
+            batch = todo[start : start + step]
+            texts = [
+                combine_entry_text(row["title"], row["content"], json.loads(row["keywords_json"] or "[]"))
+                for row in batch
+            ]
+            vecs, actual_fp = await _resolve_batch_embeddings(texts, is_query=False)
             write = self._connect()
             try:
-                write.execute(
-                    "UPDATE vector_entries SET embedding_blob = ?, embedding_fingerprint = ? WHERE id = ?",
-                    (vec.astype(np.float32).tobytes(), fingerprint, row["id"]),
-                )
+                for row, vec in zip(batch, vecs, strict=True):
+                    write.execute(
+                        "UPDATE vector_entries SET embedding_blob = ?, embedding_fingerprint = ? WHERE id = ?",
+                        (vec.astype(np.float32).tobytes(), actual_fp, row["id"]),
+                    )
                 write.commit()
             finally:
                 write.close()
-            done += 1
+            done += len(batch)
             if progress is not None:
-                progress(done, len(todo))
+                progress(done, total)
         return done
 
     @staticmethod
@@ -272,19 +357,50 @@ class VectorStore:
             return row_camp == campaign_id
         return not row_camp or row_camp == campaign_id
 
+    @staticmethod
+    def _normalize_effective_queries(
+        queries: Sequence[str],
+        mentioned_entities: Sequence[str],
+    ) -> tuple[list[str], str]:
+        """Deduplicate non-empty queries while preserving order; fallback to mentioned_entities."""
+        effective_queries: list[str] = []
+        seen_q: set[str] = set()
+        for q in queries:
+            clean_q = q.strip()
+            if clean_q and clean_q not in seen_q:
+                seen_q.add(clean_q)
+                effective_queries.append(clean_q)
+        if not effective_queries and mentioned_entities:
+            ent_query = " ".join(e.strip() for e in mentioned_entities if e and e.strip())
+            if ent_query:
+                effective_queries.append(ent_query)
+        return effective_queries, " ".join(effective_queries)
+
     def _rank_candidate_rows_hybrid(
         self,
         candidate_rows: list[sqlite3.Row],
         *,
         query_text: str,
-        query_vec: np.ndarray,
+        query_vec: np.ndarray | None = None,
+        query_vecs: Sequence[np.ndarray] | None = None,
+        effective_queries: Sequence[str] | None = None,
         queries: Sequence[str],
         mentioned_entities: Sequence[str],
         recent_turn_texts: Sequence[str] | None = None,
+        remote_lore_min_cosine: float = 0.35,
     ) -> tuple[list[tuple[RecalledMemoryItem, sqlite3.Row]], list[str], list[str], float]:
-        """Rank pre-filtered SQLite candidate rows using BM25/IDF lexical scoring + MMR cosine diversity + RRF (k=60)."""
+        """Rank pre-filtered SQLite candidate rows using BM25/IDF lexical scoring + max-cosine MMR + RRF (k=60)."""
         if not candidate_rows:
             return [], [], [], 0.0
+
+        active_query_vecs: list[np.ndarray] = (
+            list(query_vecs)
+            if query_vecs is not None
+            else ([query_vec] if query_vec is not None else [])
+        )
+        if not active_query_vecs:
+            return [], [], [], 0.0
+        sub_query_texts = list(effective_queries) if effective_queries is not None else [query_text]
 
         token_weights, entity_phrases = extract_context_activations(
             queries, mentioned_entities, recent_turn_texts
@@ -298,11 +414,15 @@ class VectorStore:
         for row in candidate_rows:
             stype = row["source_type"]
             vec = np.frombuffer(row["embedding_blob"], dtype=np.float32)
-            if vec.shape == query_vec.shape:
-                cosine_sim = float(np.dot(query_vec, vec))
-            else:
-                fallback_q = compute_local_hash_embedding(query_text, dims=vec.shape[0])
-                cosine_sim = float(np.dot(fallback_q, vec))
+            per_q_sims: list[float] = []
+            for qi, qv in enumerate(active_query_vecs):
+                if vec.shape == qv.shape:
+                    per_q_sims.append(float(np.dot(qv, vec)))
+                else:
+                    q_str = sub_query_texts[qi] if qi < len(sub_query_texts) else query_text
+                    fallback_q = compute_local_hash_embedding(q_str, dims=vec.shape[0])
+                    per_q_sims.append(float(np.dot(fallback_q, vec)))
+            cosine_sim = max(per_q_sims) if per_q_sims else 0.0
 
             keywords: list[str] = json.loads(row["keywords_json"] or "[]")
             kw_lower = {k.lower() for k in keywords if isinstance(k, str)}
@@ -327,7 +447,7 @@ class VectorStore:
                 stype in ("location_lore", "container_lore")
                 and entity_boost == 0.0
                 and overlap_count == 0
-                and cosine_sim < 0.35
+                and cosine_sim < remote_lore_min_cosine
             ):
                 continue
 
@@ -337,6 +457,7 @@ class VectorStore:
                     "row": row,
                     "vec": vec,
                     "cosine_sim": cosine_sim,
+                    "per_q_sims": per_q_sims,
                     "doc_tokens": doc_tokens,
                     "kw_or_title_tokens": kw_or_title_tokens,
                     "entity_boost": entity_boost,
@@ -369,12 +490,35 @@ class VectorStore:
         keyword_ranked = [c["id"] for c in lexical_pool]
         top_keyword_score = lexical_pool[0]["lexical_rank_score"] if lexical_pool else 0.0
 
-        # Ranker 2: Cosine Similarity + MMR Diversity
+        # Ranker 2: Max-Cosine Similarity + Sub-Query Seeded MMR Diversity
         cosine_sorted = sorted(pre_scored, key=lambda c: c["cosine_sim"], reverse=True)
         mmr_pool_size = min(len(cosine_sorted), 16)
-        mmr_target_k = min(mmr_pool_size, 10)
+        mmr_pool: list[dict] = []
+        mmr_pool_ids: set[str] = set()
+        if len(active_query_vecs) > 1:
+            per_q_ranked = [
+                sorted(pre_scored, key=lambda c, idx=qi: c["per_q_sims"][idx], reverse=True)
+                for qi in range(len(active_query_vecs))
+            ]
+            for slot in range(2):
+                for ranked_for_q in per_q_ranked:
+                    if len(mmr_pool) >= mmr_pool_size:
+                        break
+                    if slot < len(ranked_for_q):
+                        cand = ranked_for_q[slot]
+                        if cand["id"] not in mmr_pool_ids:
+                            mmr_pool.append(cand)
+                            mmr_pool_ids.add(cand["id"])
+        for cand in cosine_sorted:
+            if len(mmr_pool) >= mmr_pool_size:
+                break
+            if cand["id"] not in mmr_pool_ids:
+                mmr_pool.append(cand)
+                mmr_pool_ids.add(cand["id"])
+
+        mmr_target_k = min(len(mmr_pool), 10)
         mmr_selected = mmr_select(
-            [(c["id"], c["cosine_sim"], c["vec"]) for c in cosine_sorted[:mmr_pool_size]],
+            [(c["id"], c["cosine_sim"], c["vec"]) for c in mmr_pool],
             top_k=mmr_target_k,
             lambda_mult=0.7,
         )
@@ -455,13 +599,12 @@ class VectorStore:
             if character_present_turn_ids is not None
             else None
         )
-        query_text = " ".join(q for q in queries if q.strip())
-        if not query_text and mentioned_entities:
-            query_text = " ".join(mentioned_entities)
-        if not query_text:
+        effective_queries, query_text = self._normalize_effective_queries(queries, mentioned_entities)
+        if not effective_queries:
             return []
 
-        query_vec = await embed_text(query_text)
+        query_vecs, active_query_fp = await _resolve_batch_embeddings(effective_queries, is_query=True)
+        remote_lore_min_cosine = 0.35 if active_query_fp.startswith("local_hash|") else 0.70
 
         conn = self._connect()
         try:
@@ -514,8 +657,8 @@ class VectorStore:
             rows = conn.execute(
                 f"""
                 SELECT id, source_type, location_id, container_id, character_id, campaign_id,
-                       anchor_turn_id, superseded_at_turn_id, title, content, keywords_json,
-                       embedding_blob, embedding_fingerprint
+                       anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
+                       title, content, keywords_json, embedding_blob, embedding_fingerprint
                 FROM vector_entries
                 WHERE (world_id = ? AND source_type = 'lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
@@ -529,22 +672,17 @@ class VectorStore:
             conn.close()
 
         candidate_rows: list[sqlite3.Row] = []
-        current_fp = current_embedding_fingerprint()
         for row in rows:
             row_fp = row["embedding_fingerprint"]
-            if row_fp is not None and row_fp != current_fp:
+            if row_fp is not None and row_fp != active_query_fp:
                 continue  # embedded in a different vector space: stale until reindexed, never garbage-scored
             anchor_turn = row["anchor_turn_id"]
             row_keys = row.keys()
-            superseded_turn = (
-                row["superseded_at_turn_id"]
-                if "superseded_at_turn_id" in row_keys
-                else None
-            )
+            superseded_turns = _row_superseded_turn_ids(row, row_keys)
             # Enforce strict timeline branch isolation for turn-anchored or superseded memories
             if anchor_turn is not None and anchor_turn not in valid_turns:
                 continue
-            if superseded_turn is not None and superseded_turn in valid_turns:
+            if any(tid in valid_turns for tid in superseded_turns):
                 continue
 
             stype = row["source_type"]
@@ -586,10 +724,12 @@ class VectorStore:
         ranked_pairs, kw_ranked, emb_ranked, top_kw_score = self._rank_candidate_rows_hybrid(
             candidate_rows,
             query_text=query_text,
-            query_vec=query_vec,
+            query_vecs=query_vecs,
+            effective_queries=effective_queries,
             queries=queries,
             mentioned_entities=mentioned_entities,
             recent_turn_texts=recent_turn_texts,
+            remote_lore_min_cosine=remote_lore_min_cosine,
         )
         eff_limit = (
             compute_dynamic_max(kw_ranked, emb_ranked, top_k, top_kw_score)
@@ -628,16 +768,15 @@ class VectorStore:
         )
         valid_turns = set(valid_branch_turn_ids)
         char_set = set(character_ids)
-        query_text = " ".join(q for q in queries if q.strip())
-        if not query_text and mentioned_entities:
-            query_text = " ".join(mentioned_entities)
-        if not query_text:
+        effective_queries, query_text = self._normalize_effective_queries(queries, mentioned_entities)
+        if not effective_queries:
             return ScopedMemoryRecallBundle(
                 shared_scene_items=[],
                 by_character={cid: [] for cid in character_ids},
             )
 
-        query_vec = await embed_text(query_text)
+        query_vecs, active_query_fp = await _resolve_batch_embeddings(effective_queries, is_query=True)
+        remote_lore_min_cosine = 0.35 if active_query_fp.startswith("local_hash|") else 0.70
 
         conn = self._connect()
         try:
@@ -671,8 +810,8 @@ class VectorStore:
             rows = conn.execute(
                 f"""
                 SELECT id, source_type, location_id, container_id, character_id, campaign_id,
-                       anchor_turn_id, superseded_at_turn_id, title, content, keywords_json,
-                       embedding_blob, embedding_fingerprint
+                       anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
+                       title, content, keywords_json, embedding_blob, embedding_fingerprint
                 FROM vector_entries
                 WHERE (world_id = ? AND source_type = 'lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
@@ -686,21 +825,16 @@ class VectorStore:
             conn.close()
 
         candidate_rows: list[sqlite3.Row] = []
-        current_fp = current_embedding_fingerprint()
         for row in rows:
             row_fp = row["embedding_fingerprint"]
-            if row_fp is not None and row_fp != current_fp:
+            if row_fp is not None and row_fp != active_query_fp:
                 continue  # embedded in a different vector space: stale until reindexed, never garbage-scored
             anchor_turn = row["anchor_turn_id"]
             row_keys = row.keys()
-            superseded_turn = (
-                row["superseded_at_turn_id"]
-                if "superseded_at_turn_id" in row_keys
-                else None
-            )
+            superseded_turns = _row_superseded_turn_ids(row, row_keys)
             if anchor_turn is not None and anchor_turn not in valid_turns:
                 continue
-            if superseded_turn is not None and superseded_turn in valid_turns:
+            if any(tid in valid_turns for tid in superseded_turns):
                 continue
 
             stype = row["source_type"]
@@ -741,10 +875,12 @@ class VectorStore:
         scored_candidates, kw_ranked, emb_ranked, top_kw_score = self._rank_candidate_rows_hybrid(
             candidate_rows,
             query_text=query_text,
-            query_vec=query_vec,
+            query_vecs=query_vecs,
+            effective_queries=effective_queries,
             queries=queries,
             mentioned_entities=mentioned_entities,
             recent_turn_texts=recent_turn_texts,
+            remote_lore_min_cosine=remote_lore_min_cosine,
         )
         eff_limit = (
             compute_dynamic_max(kw_ranked, emb_ranked, top_k, top_kw_score)

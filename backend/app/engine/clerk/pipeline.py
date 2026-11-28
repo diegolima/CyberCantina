@@ -1883,9 +1883,19 @@ async def run_phase5_post_turn_clerk(
 
         for (ch, aged_indices, _aged_shards), compacted_spec in zip(compaction_jobs, compacted_specs, strict=True):
             char_shards = raw_shards_by_char.get(ch.id, [])
+            from app.schemas.character import merge_superseded_turn_ids
+
             for idx in aged_indices:
-                char_shards[idx] = char_shards[idx].model_copy(
-                    update={"superseded_at_turn_id": completed_turn.id}
+                existing_shard = char_shards[idx]
+                merged_sup = merge_superseded_turn_ids(
+                    existing_shard.superseded_at_turn_id,
+                    [*existing_shard.superseded_at_turn_ids, completed_turn.id],
+                )
+                char_shards[idx] = existing_shard.model_copy(
+                    update={
+                        "superseded_at_turn_id": None,
+                        "superseded_at_turn_ids": merged_sup,
+                    }
                 )
             consolidated_shard = MemoryShard(
                 id=f"mem_comp_{ch.id}_{completed_turn.id}_{uuid.uuid4().hex[:6]}",

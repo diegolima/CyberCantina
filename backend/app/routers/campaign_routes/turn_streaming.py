@@ -32,7 +32,7 @@ from app.engine.parties import (
 )
 from app.engine.spatial_geometry import select_candidate_known_locations
 from app.db.repos.turns import resolve_effective_location_props
-from app.engine.phase1_pre import run_phase1_pre_analysis
+from app.engine.phase1_pre import run_phase1_pre_analysis, select_prioritized_known_entities
 from app.engine.phase2_context import (
     assemble_four_zone_messages,
     resolve_actor_context_ceiling,
@@ -297,37 +297,60 @@ async def _execute_turn_stream_events_unlocked(
         == active_location.id
     ]
 
-    # Collect prioritized, deduplicated known entity tags (excluding secret tags!) for Phase 1
-    raw_known_entities: list[str] = [c.name for c in present_characters]
+    # Collect secret-safe active-scene and world-pool entity candidates (prioritized once effective_user_message is resolved)
+    active_scene_entities: list[str] = [c.name for c in present_characters]
+    active_scene_entities.append(active_location.name)
     for loc_lore in active_location.lore_nodes:
         if loc_lore.category != "secret":
-            raw_known_entities.extend(loc_lore.entity_tags)
-    for loc in world.locations:
-        raw_known_entities.append(loc.name)
-    for lore in world.lore_nodes:
-        raw_known_entities.append(lore.title)
-        raw_known_entities.extend(lore.entity_tags)
+            active_scene_entities.extend(loc_lore.entity_tags)
+    for visible_prop in resolve_effective_location_props(
+        active_location,
+        parent_turn.world_snapshot,
+        include_hidden=False,
+    ):
+        active_scene_entities.append(visible_prop.name)
     for c in present_characters:
         c_st = parent_turn.character_states.get(c.id, parent_turn.character_state)
         if c_st.character_id == c.id:
-            raw_known_entities.extend(format_item_names(c_st.equipped))
-            raw_known_entities.extend(format_item_names(c_st.inventory))
+            active_scene_entities.extend(format_item_names(c_st.equipped))
+            active_scene_entities.extend(format_item_names(c_st.inventory))
         else:
-            raw_known_entities.extend(format_item_names(c.equipped))
-            raw_known_entities.extend(format_item_names(c.inventory))
+            active_scene_entities.extend(format_item_names(c.equipped))
+            active_scene_entities.extend(format_item_names(c.inventory))
+
+    major_event_entities: list[str] = []
+    other_world_lore_entities: list[str] = []
+    for lore in world.lore_nodes:
+        if lore.category == "secret":
+            continue
+        if lore.category == "history" and getattr(lore, "created_at_turn_id", None):
+            major_event_entities.append(lore.title)
+            major_event_entities.extend(lore.entity_tags)
+        else:
+            other_world_lore_entities.append(lore.title)
+            other_world_lore_entities.extend(lore.entity_tags)
+    active_scene_entities.extend(major_event_entities)
+
+    world_pool_entities: list[str] = []
+    for c in present_characters:
         for shard in c.memory_shards:
-            raw_known_entities.extend(shard.keywords)
+            world_pool_entities.extend(shard.keywords)
+    for loc in world.locations:
+        world_pool_entities.append(loc.name)
+    world_pool_entities.extend(other_world_lore_entities)
     for loc in world.locations:
         if loc.id == active_location.id:
             continue
         for loc_lore in loc.lore_nodes:
             if loc_lore.category != "secret":
-                raw_known_entities.extend(loc_lore.entity_tags)
+                world_pool_entities.extend(loc_lore.entity_tags)
     for cont in world.containers:
-        raw_known_entities.append(cont.name)
+        world_pool_entities.append(cont.name)
         for cont_lore in cont.lore_nodes:
             if cont_lore.category != "secret":
-                raw_known_entities.extend(cont_lore.entity_tags)
+                world_pool_entities.extend(cont_lore.entity_tags)
+    for chunk in episodic_chunks:
+        world_pool_entities.extend(chunk.keywords)
 
     # Resolve origin location prior to transition for LCA Zone 4 entry/exit cues
     origin_location_id: str | None = None
@@ -335,14 +358,6 @@ async def _execute_turn_stream_events_unlocked(
         origin_location_id = parent_active_loc_id
     elif len(branch_turns) >= 2:
         origin_location_id = branch_turns[-2].world_snapshot.active_location_id
-
-    known_entities: list[str] = []
-    seen_known_lower: set[str] = set()
-    for ent in raw_known_entities:
-        cleaned_ent = ent.strip()
-        if cleaned_ent and cleaned_ent.lower() not in seen_known_lower:
-            seen_known_lower.add(cleaned_ent.lower())
-            known_entities.append(cleaned_ent)
 
     eff_actor, eff_clerk, eff_wm_turns, eff_delegate_cognition, eff_max_flags = get_effective_user_model_settings(owner_id)
     eff_models = resolve_effective_models(owner_id)
@@ -572,6 +587,12 @@ async def _execute_turn_stream_events_unlocked(
     )
 
     # PHASE 1: Auxiliary Pre-Turn Analysis, Multi-Character Speaker Orchestration & RNG Mechanics
+    known_entities = select_prioritized_known_entities(
+        user_message=effective_user_message,
+        recent_turn_texts=[f"{t.user_message}\n{t.raw_prose}" for t in branch_turns[-3:]],
+        active_scene_entities=active_scene_entities,
+        world_pool_entities=world_pool_entities,
+    )
     candidate_known_locations = select_candidate_known_locations(
         world,
         active_location.id,

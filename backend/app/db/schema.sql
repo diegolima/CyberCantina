@@ -498,7 +498,8 @@ CREATE TABLE IF NOT EXISTS vector_entries (
     character_id TEXT NULL,
     campaign_id TEXT NULL,
     anchor_turn_id TEXT NULL,  -- NULL for static lore/character shards; set for branch-bound episodic/clerk/location memories
-    superseded_at_turn_id TEXT NULL, -- Turn ID where this entry was superseded or compacted on a branch
+    superseded_at_turn_id TEXT NULL, -- Legacy scalar turn ID where this entry was superseded or compacted on a branch
+    superseded_at_turn_ids_json TEXT NULL, -- JSON array of turn IDs where this entry was superseded or compacted (branch-safe)
     title TEXT NOT NULL,
     content TEXT NOT NULL,
     keywords_json TEXT NOT NULL DEFAULT '[]',

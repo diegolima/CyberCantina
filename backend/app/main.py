@@ -17,6 +17,7 @@ from app.config import settings
 from app.providers.local_relay import local_relay_hub, relay_tab_context, relay_user_context
 from app.providers.probe import probe_service, probe_system_providers
 from app.providers.seeder import (
+    ensure_fastembed_default_and_migrate,
     ensure_first_boot_webgpu_default,
     reconcile_settings_references,
     seed_providers,
@@ -120,6 +121,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         admin = next((u for u in users if u.role == "admin"), users[0])
         repo.claim_unowned_entities(admin.id)
     await _migrate_providers(repo)
+    fastembed_migration_task = await ensure_fastembed_default_and_migrate(
+        repo,
+        settings,
+        settings_path=config.SETTINGS_FILE_PATH,
+    )
     await auto_configure_ollama_models()
     pruner_task = asyncio.create_task(_periodic_entity_pruner())
     probe_task = asyncio.create_task(_periodic_provider_probe())
@@ -128,6 +134,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await chloromancer_scheduler.stop()
+        if fastembed_migration_task is not None:
+            fastembed_migration_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await fastembed_migration_task
         pruner_task.cancel()
         probe_task.cancel()
         with suppress(asyncio.CancelledError):

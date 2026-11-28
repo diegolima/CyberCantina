@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
+from typing import Any
 import uuid
 import numpy as np
-from app.db.vector_store import combine_entry_text, embed_text
+from app.db.vector_store import (
+    _resolve_batch_embeddings,
+    combine_entry_text,
+    current_embedding_fingerprint,
+)
 from app.schemas.character import (
     CharacterRecord,
     CharacterUpdatePayload,
@@ -15,6 +19,7 @@ from app.schemas.character import (
     MemoryShard,
     canonicalize_legacy_fields_into_unsupported,
     dump_items_json,
+    merge_superseded_turn_ids,
 )
 from app.schemas.turn import CampaignStateBundle
 from app.db.repos.base import (
@@ -71,32 +76,38 @@ class CharacterVersionsMixin:
             for idx, shard in enumerate(base_char.memory_shards)
         ]
 
-    def update_campaign_character_memories(
+    @staticmethod
+    def _canonical_campaign_shard_vector_id(
+        campaign_id: str, character_id: str, shard_id: str
+    ) -> str:
+        return f"shard_{campaign_id}_{character_id}_{shard_id}"
+
+    def _prepare_final_campaign_shards(
         self,
-        campaign_id: str,
+        *,
+        campaign: Any,
         character_id: str,
         memory_shards: list[MemoryShard],
-        shard_embeddings: dict[int, np.ndarray] | None = None,
-        owner_id: str | None = None,
-        preserve_other_branches: bool = True,
-    ) -> CampaignStateBundle:
-        """Persist campaign-scoped character memories and re-index vector entries for this campaign."""
-        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
-        # Ensure character exists
-        self.get_character(character_id)
-        now = utc_now_iso()
-
+        preserve_other_branches: bool,
+    ) -> list[MemoryShard]:
+        """Assign stable non-empty IDs and merge inactive sibling-branch shards when requested."""
         final_shards: list[MemoryShard] = []
+        used_ids: set[str] = set()
         for idx, s in enumerate(memory_shards):
-            if not s.id:
-                s = s.model_copy(update={"id": f"shard_{character_id}_{idx}"})
+            cand_id = (s.id or "").strip()
+            if not cand_id or cand_id in used_ids:
+                cand_id = f"shard_{character_id}_{idx}"
+                while cand_id in used_ids:
+                    cand_id = f"shard_{character_id}_{idx}_{uuid.uuid4().hex[:6]}"
+                s = s.model_copy(update={"id": cand_id})
+            used_ids.add(cand_id)
             final_shards.append(s)
 
         if preserve_other_branches and campaign.active_leaf_turn_id:
             branch_turns = self.get_branch_turn_chain(campaign.active_leaf_turn_id)
             valid_turn_ids = {t.id for t in branch_turns}
             raw_existing = self.get_campaign_character_memories(
-                campaign_id, character_id, valid_turn_ids=None
+                campaign.id, character_id, valid_turn_ids=None
             )
             if raw_existing:
                 active_ids = {s.id for s in final_shards if s.id}
@@ -106,8 +117,33 @@ class CharacterVersionsMixin:
                         and raw_shard.id not in active_ids
                     ):
                         final_shards.append(raw_shard)
+                        if raw_shard.id:
+                            active_ids.add(raw_shard.id)
+        return final_shards
 
+    def update_campaign_character_memories(
+        self,
+        campaign_id: str,
+        character_id: str,
+        memory_shards: list[MemoryShard],
+        shard_embeddings: dict[str, tuple[np.ndarray, str]] | dict[int, np.ndarray] | None = None,
+        owner_id: str | None = None,
+        preserve_other_branches: bool = True,
+    ) -> CampaignStateBundle:
+        """Persist campaign-scoped character memories and incrementally sync vector entries."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        # Ensure character exists
+        self.get_character(character_id)
+        now = utc_now_iso()
+
+        final_shards = self._prepare_final_campaign_shards(
+            campaign=campaign,
+            character_id=character_id,
+            memory_shards=memory_shards,
+            preserve_other_branches=preserve_other_branches,
+        )
         shards_json = json.dumps([m.model_dump() for m in final_shards])
+        current_fp = current_embedding_fingerprint()
 
         conn = self._connect()
         try:
@@ -121,30 +157,93 @@ class CharacterVersionsMixin:
                 """,
                 (campaign_id, character_id, shards_json, now),
             )
-            # Remove existing campaign-scoped vector entries for this character
-            conn.execute(
+            existing_rows = conn.execute(
                 """
-                DELETE FROM vector_entries
+                SELECT id, title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                       anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json
+                FROM vector_entries
                 WHERE campaign_id = ? AND character_id = ? AND source_type = 'character_shard'
                 """,
                 (campaign_id, character_id),
-            )
-            # Re-index all shards for this campaign (preserving branch anchor and superseded metadata)
+            ).fetchall()
+
+            existing_by_id = {r["id"]: r for r in existing_rows}
+            existing_by_content: dict[tuple[str, str, str], tuple[np.ndarray, str]] = {}
+            for r in existing_rows:
+                r_fp = r["embedding_fingerprint"]
+                r_blob = r["embedding_blob"]
+                if r_fp == current_fp and r_blob:
+                    vec = np.frombuffer(r_blob, dtype=np.float32).copy()
+                    if vec.size > 0:
+                        existing_by_content[(r["title"], r["content"], r["keywords_json"])] = (vec, r_fp)
+
+            desired_ids = {
+                self._canonical_campaign_shard_vector_id(campaign_id, character_id, str(shard.id))
+                for shard in final_shards
+            }
+            stale_ids = [rid for rid in existing_by_id if rid not in desired_ids]
+            if stale_ids:
+                placeholders = ",".join("?" for _ in stale_ids)
+                conn.execute(
+                    f"DELETE FROM vector_entries WHERE id IN ({placeholders})",
+                    stale_ids,
+                )
+
             for idx, shard in enumerate(final_shards):
-                shard_id = f"shard_{campaign_id}_{character_id}_{idx}"
-                precomputed = shard_embeddings.get(idx) if shard_embeddings else None
+                shard_key = str(shard.id)
+                vec_id = self._canonical_campaign_shard_vector_id(
+                    campaign_id, character_id, shard_key
+                )
+                kw_json = json.dumps(shard.keywords)
+                content_key = (shard.title, shard.content, kw_json)
+                clean_sup_ids = merge_superseded_turn_ids(None, shard.superseded_at_turn_ids)
+                sup_ids_json = json.dumps(clean_sup_ids) if clean_sup_ids else None
+
+                existing_row = existing_by_id.get(vec_id)
+                if (
+                    existing_row is not None
+                    and existing_row["embedding_fingerprint"] == current_fp
+                    and existing_row["embedding_blob"]
+                    and (existing_row["title"], existing_row["content"], existing_row["keywords_json"]) == content_key
+                    and existing_row["anchor_turn_id"] == shard.anchor_turn_id
+                    and existing_row["superseded_at_turn_id"] == shard.superseded_at_turn_id
+                    and existing_row["superseded_at_turn_ids_json"] == sup_ids_json
+                ):
+                    continue
+
+                precomputed_vec: np.ndarray | None = None
+                precomputed_fp: str | None = None
+                if shard_embeddings:
+                    if shard_key in shard_embeddings:
+                        val = shard_embeddings[shard_key]  # type: ignore[index]
+                        if isinstance(val, tuple):
+                            precomputed_vec, precomputed_fp = val
+                        else:
+                            precomputed_vec = val
+                    elif idx in shard_embeddings:
+                        val_i = shard_embeddings[idx]  # type: ignore[index]
+                        if isinstance(val_i, tuple):
+                            precomputed_vec, precomputed_fp = val_i
+                        else:
+                            precomputed_vec = val_i
+
+                if precomputed_vec is None and content_key in existing_by_content:
+                    precomputed_vec, precomputed_fp = existing_by_content[content_key]
+
                 self.vector_store.upsert_entry(
-                    entry_id=shard_id,
+                    entry_id=vec_id,
                     source_type="character_shard",
                     character_id=character_id,
                     world_id=campaign.world_id,
                     campaign_id=campaign_id,
                     anchor_turn_id=shard.anchor_turn_id,
                     superseded_at_turn_id=shard.superseded_at_turn_id,
+                    superseded_at_turn_ids=clean_sup_ids,
                     title=shard.title,
                     content=shard.content,
                     keywords=shard.keywords,
-                    embedding=precomputed,
+                    embedding=precomputed_vec,
+                    embedding_fingerprint=precomputed_fp,
                     conn=conn,
                 )
             conn.commit()
@@ -161,25 +260,55 @@ class CharacterVersionsMixin:
         owner_id: str | None = None,
         preserve_other_branches: bool = True,
     ) -> CampaignStateBundle:
-        """Asynchronously compute embeddings for campaign-scoped memory shards and update."""
-        shard_embeddings: dict[int, np.ndarray] = {}
-        if memory_shards:
-            computed = await asyncio.gather(
-                *(
-                    embed_text(
-                        combine_entry_text(shard.title, shard.content, shard.keywords)
-                    )
-                    for shard in memory_shards
-                )
-            )
-            shard_embeddings = {idx: vec for idx, vec in enumerate(computed)}
+        """Asynchronously compute embeddings only for new, edited, or stale campaign memory shards."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        final_shards = self._prepare_final_campaign_shards(
+            campaign=campaign,
+            character_id=character_id,
+            memory_shards=memory_shards,
+            preserve_other_branches=preserve_other_branches,
+        )
+        current_fp = current_embedding_fingerprint()
+        cached_keys: set[tuple[str, str, str]] = set()
+        if final_shards:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT title, content, keywords_json, embedding_blob, embedding_fingerprint
+                    FROM vector_entries
+                    WHERE campaign_id = ? AND character_id = ? AND source_type = 'character_shard'
+                    """,
+                    (campaign_id, character_id),
+                ).fetchall()
+                for r in rows:
+                    if r["embedding_fingerprint"] == current_fp and r["embedding_blob"]:
+                        cached_keys.add((r["title"], r["content"], r["keywords_json"]))
+            finally:
+                conn.close()
+
+        shards_to_embed = [
+            shard
+            for shard in final_shards
+            if (shard.title, shard.content, json.dumps(shard.keywords)) not in cached_keys
+        ]
+        shard_embeddings: dict[str, tuple[np.ndarray, str]] = {}
+        if shards_to_embed:
+            texts = [
+                combine_entry_text(shard.title, shard.content, shard.keywords)
+                for shard in shards_to_embed
+            ]
+            computed_vecs, actual_fp = await _resolve_batch_embeddings(texts, is_query=False)
+            for shard, vec in zip(shards_to_embed, computed_vecs, strict=True):
+                shard_embeddings[str(shard.id)] = (vec, actual_fp)
+
         return self.update_campaign_character_memories(
             campaign_id=campaign_id,
             character_id=character_id,
-            memory_shards=memory_shards,
+            memory_shards=final_shards,
             shard_embeddings=shard_embeddings,
             owner_id=owner_id,
-            preserve_other_branches=preserve_other_branches,
+            preserve_other_branches=False,
         )
 
     def update_character(
@@ -230,10 +359,11 @@ class CharacterVersionsMixin:
             ).fetchone()
             campaigns_using = int(usage_row["cnt"]) if usage_row else 0
 
-            # Cache existing shard vector blobs so unchanged memory shards don't re-run embeddings
+            # Cache existing shard vector blobs matching the active embedding space
+            current_fp = current_embedding_fingerprint()
             vec_rows = conn.execute(
                 """
-                SELECT title, content, keywords_json, embedding_blob
+                SELECT title, content, keywords_json, embedding_blob, embedding_fingerprint
                 FROM vector_entries
                 WHERE character_id = ? AND source_type = 'character_shard'
                 """,
@@ -242,6 +372,7 @@ class CharacterVersionsMixin:
             existing_shard_blobs: dict[tuple[str, str, str], bytes] = {
                 (r["title"], r["content"], r["keywords_json"]): bytes(r["embedding_blob"])
                 for r in vec_rows
+                if r["embedding_fingerprint"] == current_fp and r["embedding_blob"]
             }
 
             orig_lore_ids = {
@@ -625,9 +756,9 @@ class CharacterVersionsMixin:
                         """
                         INSERT INTO vector_entries (
                             id, source_type, world_id, character_id, campaign_id,
-                            anchor_turn_id, title, content, keywords_json, embedding_blob
+                            anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint
                         )
-                        VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?)
+                        VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
                         """,
                         (
                             shard_id,
@@ -637,10 +768,17 @@ class CharacterVersionsMixin:
                             shard.content,
                             kw_json,
                             existing_shard_blobs[blob_key],
+                            current_fp,
                         ),
                     )
                 else:
                     precomputed = shard_embeddings.get(idx) if shard_embeddings else None
+                    pre_vec: np.ndarray | None = None
+                    pre_fp: str | None = None
+                    if isinstance(precomputed, tuple):
+                        pre_vec, pre_fp = precomputed
+                    elif precomputed is not None:
+                        pre_vec = precomputed
                     self.vector_store.upsert_entry(
                         entry_id=shard_id,
                         source_type="character_shard",
@@ -649,7 +787,8 @@ class CharacterVersionsMixin:
                         title=shard.title,
                         content=shard.content,
                         keywords=shard.keywords,
-                        embedding=precomputed,
+                        embedding=pre_vec,
+                        embedding_fingerprint=pre_fp,
                         conn=conn,
                     )
 
@@ -671,21 +810,41 @@ class CharacterVersionsMixin:
         owner_id: str | None = None,
     ) -> CharacterRecord:
         """Asynchronously pre-compute embeddings for new/modified memory shards and update character."""
-        shard_embeddings: dict[int, np.ndarray] = {}
+        shard_embeddings: dict[int, tuple[np.ndarray, str]] = {}
         if payload.memory_shards:
-            computed = await asyncio.gather(
-                *(
-                    embed_text(
-                        combine_entry_text(shard.title, shard.content, shard.keywords)
-                    )
-                    for shard in payload.memory_shards
+            current_fp = current_embedding_fingerprint()
+            cached_keys: set[tuple[str, str, str]] = set()
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT title, content, keywords_json, embedding_blob, embedding_fingerprint
+                    FROM vector_entries
+                    WHERE character_id = ? AND source_type = 'character_shard'
+                    """,
+                    (character_id,),
+                ).fetchall()
+                for r in rows:
+                    if r["embedding_fingerprint"] == current_fp and r["embedding_blob"]:
+                        cached_keys.add((r["title"], r["content"], r["keywords_json"]))
+            finally:
+                conn.close()
+
+            to_embed: list[tuple[int, str]] = [
+                (idx, combine_entry_text(shard.title, shard.content, shard.keywords))
+                for idx, shard in enumerate(payload.memory_shards)
+                if (shard.title, shard.content, json.dumps(shard.keywords)) not in cached_keys
+            ]
+            if to_embed:
+                computed_vecs, actual_fp = await _resolve_batch_embeddings(
+                    [txt for _idx, txt in to_embed], is_query=False
                 )
-            )
-            shard_embeddings = {idx: vec for idx, vec in enumerate(computed)}
+                for (idx, _txt), vec in zip(to_embed, computed_vecs, strict=True):
+                    shard_embeddings[idx] = (vec, actual_fp)
         return self.update_character(
             character_id,
             payload,
-            shard_embeddings=shard_embeddings,
+            shard_embeddings=shard_embeddings,  # type: ignore[arg-type]
             owner_id=owner_id,
         )
 

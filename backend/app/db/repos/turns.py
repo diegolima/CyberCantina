@@ -40,6 +40,7 @@ from app.db.repos.base import (
     _dump_care_state_json,
     _dump_provenance_json,
     _merge_live_clerk_state_items,
+    _prune_vector_superseded_turn_ids,
     utc_now_iso,
 )
 
@@ -1377,6 +1378,45 @@ class TurnsBranchesMixin:
                 f"DELETE FROM vector_entries WHERE campaign_id = ? AND anchor_turn_id IN ({placeholders})",
                 [campaign_id, *deleted_ids],
             )
+            _prune_vector_superseded_turn_ids(conn, deleted_ids, campaign_id=campaign_id)
+            deleted_set = set(deleted_ids)
+            mem_rows = conn.execute(
+                "SELECT character_id, memory_shards_json FROM campaign_character_memories WHERE campaign_id = ?",
+                (campaign_id,),
+            ).fetchall()
+            for mem_row in mem_rows:
+                try:
+                    raw_shards = json.loads(mem_row["memory_shards_json"] or "[]")
+                except Exception:
+                    continue
+                if not isinstance(raw_shards, list):
+                    continue
+                kept_shards: list[Any] = []
+                changed = False
+                for shard in raw_shards:
+                    if not isinstance(shard, dict):
+                        continue
+                    anchor = shard.get("anchor_turn_id")
+                    if isinstance(anchor, str) and anchor in deleted_set:
+                        changed = True
+                        continue
+                    shard_copy = dict(shard)
+                    sup = shard_copy.get("superseded_at_turn_id")
+                    if isinstance(sup, str) and sup in deleted_set:
+                        shard_copy["superseded_at_turn_id"] = None
+                        changed = True
+                    sup_list = shard_copy.get("superseded_at_turn_ids")
+                    if isinstance(sup_list, list):
+                        filtered_sup = [tid for tid in sup_list if isinstance(tid, str) and tid not in deleted_set]
+                        if len(filtered_sup) != len(sup_list):
+                            shard_copy["superseded_at_turn_ids"] = filtered_sup
+                            changed = True
+                    kept_shards.append(shard_copy)
+                if changed:
+                    conn.execute(
+                        "UPDATE campaign_character_memories SET memory_shards_json = ?, updated_at = ? WHERE campaign_id = ? AND character_id = ?",
+                        (json.dumps(kept_shards), utc_now_iso(), campaign_id, mem_row["character_id"]),
+                    )
             conn.execute(
                 f"DELETE FROM lore_nodes WHERE campaign_id = ? AND created_at_turn_id IN ({placeholders})",
                 [campaign_id, *deleted_ids],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -11,11 +12,19 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import httpx
+import numpy as np
 
 from app.config import AppSettings, ModelProfile, persist_settings
 from app.db.provider_store import ProviderStore
+from app.db.vector_math import (
+    FASTEMBED_MODEL_NAME,
+    _embed_fastembed_sync,
+    combine_entry_text,
+    load_fastembed_model_sync,
+)
 from app.providers.webgpu_catalog import (
     DEFAULT_WEBGPU_CONTEXT_SIZE,
     DEFAULT_WEBGPU_MODEL,
@@ -27,6 +36,7 @@ from app.security.url_policy import WEBGPU_SENTINEL_URL, UrlBlockedError, normal
 logger = logging.getLogger("cybercantina.providers.seeder")
 
 SEED_META_KEY = "providers_seeded_v1"
+FASTEMBED_MIGRATION_META_KEY = "fastembed_default_migrated_v1"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _DUMMY_KEYS = {"", "ollama"}
 
@@ -345,3 +355,131 @@ async def ensure_first_boot_webgpu_default(
     store.set_meta(meta_key, "1")
     logger.info("Pre-configured Browser WebGPU as default system provider (no server Ollama detected on first boot).")
     return True
+
+
+async def ensure_fastembed_default_and_migrate(
+    repo: Any,
+    app_settings: AppSettings,
+    *,
+    settings_path: Path | None = None,
+    probe_fastembed: Callable[[], bool] | None = None,
+    embed_batch: Callable[[list[str]], Awaitable[list[np.ndarray]]] | None = None,
+    batch_size: int = 64,
+) -> asyncio.Task[None] | None:
+    """Promote default local_hash installs to fastembed, migrating existing vectors in background without RAG downtime.
+
+    * Skips when ``CYBERCANTINA_DISABLE_AUTO_FASTEMBED`` is truthy (for offline tests).
+    * Preserves ``openai_compat`` and any subsequent admin switch back to ``local_hash`` via ``app_meta``.
+    * Leaves ``local_hash`` active while computing ONNX vectors in batches, then swaps atomically.
+    """
+    if os.environ.get("CYBERCANTINA_DISABLE_AUTO_FASTEMBED", "").strip().lower() in ("1", "true", "yes"):
+        return None
+
+    store: ProviderStore = repo.providers
+    if store.get_meta(FASTEMBED_MIGRATION_META_KEY) is not None:
+        return None
+
+    if app_settings.embedding_profile.mode == "openai_compat":
+        store.set_meta(FASTEMBED_MIGRATION_META_KEY, "skipped_openai_compat")
+        return None
+
+    if app_settings.embedding_profile.mode == "fastembed":
+        store.set_meta(FASTEMBED_MIGRATION_META_KEY, "1")
+        return None
+
+    ready = await asyncio.to_thread(
+        probe_fastembed if probe_fastembed is not None else load_fastembed_model_sync
+    )
+    if not ready:
+        return None
+
+    target_fp = f"fastembed|{FASTEMBED_MODEL_NAME}"
+    conn = repo.vector_store._connect()
+    try:
+        todo = conn.execute(
+            """
+            SELECT id, title, content, keywords_json
+            FROM vector_entries
+            WHERE embedding_fingerprint IS NULL OR embedding_fingerprint != ?
+            """,
+            (target_fp,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not todo:
+        app_settings.embedding_profile.mode = "fastembed"
+        if settings_path is not None:
+            persist_settings(app_settings)
+        store.set_meta(FASTEMBED_MIGRATION_META_KEY, "1")
+        logger.info("Defaulted embedding engine to fastembed (%s).", FASTEMBED_MODEL_NAME)
+        return None
+
+    async def _run_background_migration() -> None:
+        try:
+            computed_updates: list[tuple[str, str, str, str, bytes]] = []
+            step = max(1, batch_size)
+            for start in range(0, len(todo), step):
+                if app_settings.embedding_profile.mode != "local_hash":
+                    logger.info("Aborting background fastembed migration because embedding mode changed.")
+                    return
+                batch = todo[start : start + step]
+                texts = [
+                    combine_entry_text(
+                        r["title"],
+                        r["content"],
+                        json.loads(r["keywords_json"] or "[]"),
+                    )
+                    for r in batch
+                ]
+                if embed_batch is not None:
+                    vecs = await embed_batch(texts)
+                else:
+                    vecs = await asyncio.to_thread(_embed_fastembed_sync, texts, is_query=False)
+                for row, vec in zip(batch, vecs, strict=True):
+                    computed_updates.append(
+                        (
+                            row["id"],
+                            row["title"],
+                            row["content"],
+                            row["keywords_json"],
+                            np.asarray(vec, dtype=np.float32).tobytes(),
+                        )
+                    )
+                await asyncio.sleep(0)
+
+            if app_settings.embedding_profile.mode != "local_hash":
+                return
+
+            write_conn = repo.vector_store._connect()
+            try:
+                for row_id, orig_title, orig_content, orig_kw_json, blob in computed_updates:
+                    write_conn.execute(
+                        """
+                        UPDATE vector_entries
+                        SET embedding_blob = ?, embedding_fingerprint = ?
+                        WHERE id = ? AND title = ? AND content = ? AND keywords_json = ?
+                        """,
+                        (blob, target_fp, row_id, orig_title, orig_content, orig_kw_json),
+                    )
+                write_conn.commit()
+            finally:
+                write_conn.close()
+
+            app_settings.embedding_profile.mode = "fastembed"
+            if settings_path is not None:
+                persist_settings(app_settings)
+            store.set_meta(FASTEMBED_MIGRATION_META_KEY, "1")
+            logger.info(
+                "Migrated %d vector entries to fastembed (%s) with zero downtime.",
+                len(computed_updates),
+                FASTEMBED_MODEL_NAME,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "Background fastembed migration failed; keeping local_hash active."
+            )
+
+    return asyncio.create_task(_run_background_migration())

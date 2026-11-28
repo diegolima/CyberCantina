@@ -1425,6 +1425,10 @@ class SchemaInitMixin:
                 conn.execute(
                     "ALTER TABLE vector_entries ADD COLUMN superseded_at_turn_id TEXT NULL"
                 )
+            if "superseded_at_turn_ids_json" not in vec_cols:
+                conn.execute(
+                    "ALTER TABLE vector_entries ADD COLUMN superseded_at_turn_ids_json TEXT NULL"
+                )
 
             ep_cols = {
                 r["name"]

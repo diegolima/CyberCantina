@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import random
 import re
 
@@ -924,6 +924,89 @@ def _normalize_party_invite_rolls(
         roll.narrative_directive = narr_dir
 
 
+PHASE1_KNOWN_ENTITIES_LIMIT = 60
+
+_ENTITY_MATCH_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the", "and", "for", "from", "with", "into", "over", "under", "this", "that",
+        "these", "those", "about", "after", "before", "room", "area", "zone", "old",
+        "new", "dark", "light", "small", "large", "item", "note", "key",
+    }
+)
+_ENTITY_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _entity_matches_signal(entity: str, signal_lower: str, signal_tokens: set[str]) -> bool:
+    clean = entity.strip().lower()
+    if len(clean) < 2 or not signal_lower:
+        return False
+    if re.search(rf"(?<![a-z0-9]){re.escape(clean)}(?![a-z0-9])", signal_lower):
+        return True
+    for tok in _ENTITY_TOKEN_RE.findall(clean):
+        if len(tok) >= 3 and tok not in _ENTITY_MATCH_STOPWORDS and tok in signal_tokens:
+            return True
+    return False
+
+
+def select_prioritized_known_entities(
+    *,
+    user_message: str,
+    recent_turn_texts: Sequence[str] = (),
+    active_scene_entities: Sequence[str] = (),
+    world_pool_entities: Sequence[str] = (),
+) -> list[str]:
+    """Deduplicate and prioritize Phase 1 entity keywords in 4 tiers (query -> recency -> active scene -> world pool)."""
+    seen_lower: set[str] = set()
+    active_dedup: list[str] = []
+    world_dedup: list[str] = []
+
+    for ent in active_scene_entities:
+        clean = ent.strip()
+        if clean and clean.lower() not in seen_lower:
+            seen_lower.add(clean.lower())
+            active_dedup.append(clean)
+
+    for ent in world_pool_entities:
+        clean = ent.strip()
+        if clean and clean.lower() not in seen_lower:
+            seen_lower.add(clean.lower())
+            world_dedup.append(clean)
+
+    all_candidates = [*active_dedup, *world_dedup]
+    if not all_candidates:
+        return []
+
+    msg_lower = (user_message or "").strip().lower()
+    msg_tokens = set(_ENTITY_TOKEN_RE.findall(msg_lower)) if msg_lower else set()
+    recent_lower = "\n".join(t for t in recent_turn_texts if t).strip().lower()
+    recent_tokens = set(_ENTITY_TOKEN_RE.findall(recent_lower)) if recent_lower else set()
+
+    tier1_query: list[str] = []
+    tier2_recent: list[str] = []
+    picked_lower: set[str] = set()
+
+    if msg_lower:
+        for ent in all_candidates:
+            if _entity_matches_signal(ent, msg_lower, msg_tokens):
+                tier1_query.append(ent)
+                picked_lower.add(ent.lower())
+
+    if recent_lower:
+        for ent in all_candidates:
+            low = ent.lower()
+            if low in picked_lower:
+                continue
+            if _entity_matches_signal(ent, recent_lower, recent_tokens):
+                tier2_recent.append(ent)
+                picked_lower.add(low)
+
+    tier3_scene = [ent for ent in active_dedup if ent.lower() not in picked_lower]
+    picked_lower.update(ent.lower() for ent in tier3_scene)
+    tier4_world = [ent for ent in world_dedup if ent.lower() not in picked_lower]
+
+    return [*tier1_query, *tier2_recent, *tier3_scene, *tier4_world]
+
+
 async def run_phase1_pre_analysis(
     *,
     user_message: str,
@@ -1088,7 +1171,7 @@ async def run_phase1_pre_analysis(
         f"Previous Turn Speaker ID: {previous_speaker_id or ('__solo__' if is_solo else character.id)}\n"
         f"Current Location: {active_location.name} ({active_location.summary})\n"
         f"Adjacent Exits: {neighbor_desc}{other_known_block}\n"
-        f"Known Entities/Lore Keywords: {', '.join(known_entities[:30])}\n{mode_prompt_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}\n\n"
+        f"Known Entities/Lore Keywords: {', '.join(known_entities[:PHASE1_KNOWN_ENTITIES_LIMIT])}\n{mode_prompt_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}\n\n"
         f"User Message:\n{user_message}"
     )
 

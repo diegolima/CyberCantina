@@ -320,6 +320,55 @@ def _chunked(items: list[str], size: int = 500) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
+def _prune_vector_superseded_turn_ids(
+    conn: sqlite3.Connection,
+    turn_ids: list[str],
+    *,
+    campaign_id: str | None = None,
+) -> None:
+    """Clear or prune deleted turn_ids from vector_entries supersession columns."""
+    if not turn_ids:
+        return
+    deleted_set = set(turn_ids)
+    for batch in _chunked(turn_ids):
+        placeholders = ",".join("?" for _ in batch)
+        if campaign_id is not None:
+            conn.execute(
+                f"UPDATE vector_entries SET superseded_at_turn_id = NULL WHERE campaign_id = ? AND superseded_at_turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
+        else:
+            conn.execute(
+                f"UPDATE vector_entries SET superseded_at_turn_id = NULL WHERE superseded_at_turn_id IN ({placeholders})",
+                batch,
+            )
+
+    if campaign_id is not None:
+        rows = conn.execute(
+            "SELECT id, superseded_at_turn_ids_json FROM vector_entries WHERE campaign_id = ? AND superseded_at_turn_ids_json IS NOT NULL",
+            (campaign_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id, superseded_at_turn_ids_json FROM vector_entries WHERE superseded_at_turn_ids_json IS NOT NULL"
+        ).fetchall()
+
+    for row in rows:
+        try:
+            raw_list = json.loads(row["superseded_at_turn_ids_json"] or "[]")
+        except Exception:
+            raw_list = []
+        if not isinstance(raw_list, list):
+            continue
+        filtered = [tid for tid in raw_list if isinstance(tid, str) and tid not in deleted_set]
+        if len(filtered) != len(raw_list):
+            next_json = json.dumps(filtered) if filtered else None
+            conn.execute(
+                "UPDATE vector_entries SET superseded_at_turn_ids_json = ? WHERE id = ?",
+                (next_json, row["id"]),
+            )
+
+
 def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> None:
     """Delete a campaign, its turn tree, episodic/location vectors, and campaign-improvised spatial graph."""
     turn_ids = [
@@ -373,10 +422,7 @@ def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> None:
                 f"UPDATE location_nodes SET superseded_at_turn_id = NULL WHERE superseded_at_turn_id IN ({placeholders})",
                 batch,
             )
-            conn.execute(
-                f"UPDATE vector_entries SET superseded_at_turn_id = NULL WHERE superseded_at_turn_id IN ({placeholders})",
-                batch,
-            )
+        _prune_vector_superseded_turn_ids(conn, turn_ids)
         for batch in _chunked(turn_ids):
             placeholders = ",".join("?" for _ in batch)
             conn.execute(

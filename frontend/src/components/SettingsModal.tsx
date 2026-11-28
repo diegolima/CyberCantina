@@ -309,7 +309,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <option value="local_hash">Local Feature Hash (0 VRAM)</option>
                 <option value="openai_compat">Ollama /api/embed</option>
-                <option value="fastembed">Local ONNX FastEmbed</option>
+                <option value="fastembed">Local ONNX FastEmbed (BAAI/bge-small-en-v1.5)</option>
               </select>
             </div>
             <div className="field-group">

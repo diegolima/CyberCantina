@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 import hashlib
+import logging
 import math
+import os
 import re
+import threading
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 import numpy as np
@@ -17,6 +21,10 @@ from app.providers.openai_compat import get_openai_compat_provider
 from app.providers.probe import bearer_headers
 from app.providers.resolver import resolve_system_profile
 from app.schemas.turn import RecalledMemoryItem
+
+logger = logging.getLogger("cybercantina.db.vector_math")
+
+FASTEMBED_MODEL_NAME = "BAAI/bge-small-en-v1.5"
 
 
 @dataclass(frozen=True)
@@ -28,7 +36,8 @@ class ScopedMemoryRecallBundle:
 
 
 _WORD_RE = re.compile(r"[a-z0-9_']+", re.IGNORECASE)
-_FASTEMBED_MODEL = None
+_FASTEMBED_MODEL: Any = None
+_FASTEMBED_LOCK = threading.Lock()
 
 _STOPWORDS: frozenset[str] = frozenset(
     {
@@ -253,20 +262,92 @@ def compute_local_hash_embedding(text: str, dims: int = 384) -> np.ndarray:
     return vec
 
 
+def _normalize_vector(raw: Any) -> np.ndarray:
+    arr = np.asarray(raw, dtype=np.float32)
+    norm = float(np.linalg.norm(arr))
+    if norm > 1e-8:
+        arr = arr / norm
+    return arr
+
+
+def _normalize_batch(raw_vectors: Iterable[Any]) -> list[np.ndarray]:
+    return [_normalize_vector(v) for v in raw_vectors]
+
+
+def reset_fastembed_model_cache() -> None:
+    """Clear the cached fastembed TextEmbedding instance (intended for tests)."""
+    global _FASTEMBED_MODEL
+    with _FASTEMBED_LOCK:
+        _FASTEMBED_MODEL = None
+
+
+def _get_fastembed_model() -> Any:
+    """Thread-safe lazy loader for the pinned ONNX TextEmbedding model."""
+    global _FASTEMBED_MODEL
+    with _FASTEMBED_LOCK:
+        if _FASTEMBED_MODEL is None:
+            from fastembed import TextEmbedding  # type: ignore
+
+            cache_dir = os.environ.get("FASTEMBED_CACHE_PATH", "").strip() or None
+            kwargs: dict[str, Any] = {"model_name": FASTEMBED_MODEL_NAME}
+            if cache_dir is not None:
+                kwargs["cache_dir"] = cache_dir
+            _FASTEMBED_MODEL = TextEmbedding(**kwargs)
+        return _FASTEMBED_MODEL
+
+
+def load_fastembed_model_sync() -> bool:
+    """Attempt to import and initialize the pinned fastembed model synchronously."""
+    try:
+        _get_fastembed_model()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.info("FastEmbed model '%s' unavailable (%s); staying on fallback.", FASTEMBED_MODEL_NAME, exc)
+        return False
+
+
+def _embed_fastembed_sync(texts: list[str], *, is_query: bool = False) -> list[np.ndarray]:
+    model = _get_fastembed_model()
+    if is_query and hasattr(model, "query_embed"):
+        raw_iter = model.query_embed(texts)
+    elif not is_query and hasattr(model, "passage_embed"):
+        raw_iter = model.passage_embed(texts)
+    else:
+        raw_iter = model.embed(texts)
+    vecs = _normalize_batch(list(raw_iter))
+    if len(vecs) != len(texts):
+        raise ValueError(f"FastEmbed returned {len(vecs)} vectors for {len(texts)} inputs")
+    return vecs
+
+
 def current_embedding_fingerprint() -> str:
     """Identify the active embedding space; vectors from different fingerprints are not comparable."""
     profile = settings.embedding_profile
     if profile.mode == "local_hash":
         return f"local_hash|{profile.dimensions}"
     if profile.mode == "fastembed":
-        return "fastembed|default"
+        return f"fastembed|{FASTEMBED_MODEL_NAME}"
     return f"openai_compat|{profile.provider_id or profile.base_url}|{profile.model}"
 
 
-async def embed_text(text: str) -> np.ndarray:
-    """Generate a normalized float32 embedding according to the active EmbeddingProfile."""
+async def embed_texts_with_fingerprint(
+    texts: Sequence[str],
+    *,
+    is_query: bool = False,
+) -> tuple[list[np.ndarray], str]:
+    """Generate normalized float32 embeddings in batch and return the actual space fingerprint produced.
+
+    If a neural provider or fastembed fails at runtime and falls back to local_hash, the returned
+    fingerprint reflects ``local_hash|{dims}`` so callers never poison the vector store with mismatched
+    space stamps.
+    """
     profile = settings.embedding_profile
     dims = profile.dimensions
+    text_list = [str(t) for t in texts]
+    if not text_list:
+        return [], current_embedding_fingerprint()
+
+    local_fp = f"local_hash|{dims}"
 
     if profile.mode == "openai_compat":
         try:
@@ -290,59 +371,62 @@ async def embed_text(text: str) -> np.ndarray:
                 native_headers = bearer_headers(token)
                 headers = {"Authorization": f"Bearer {token or 'ollama'}"}
                 embeddings_endpoint = f"{v1_url}/embeddings"
+
+            input_payload: str | list[str] = text_list[0] if len(text_list) == 1 else text_list
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
                 # 1. Try native Ollama /api/embed (skip for OpenAI-compatible providers)
                 if adapter is None:
                     ollama_resp = await client.post(
                         f"{root_url}/api/embed",
                         headers=native_headers,
-                        json={"model": profile.model, "input": text},
+                        json={"model": profile.model, "input": input_payload},
                     )
                     if ollama_resp.status_code == 200:
                         data = ollama_resp.json()
                         embeddings = data.get("embeddings") or []
-                        if embeddings:
-                            arr = np.asarray(embeddings[0], dtype=np.float32)
-                            norm = float(np.linalg.norm(arr))
-                            if norm > 1e-8:
-                                arr /= norm
-                            return arr
+                        if len(embeddings) == len(text_list):
+                            return _normalize_batch(embeddings), current_embedding_fingerprint()
 
                 # 2. Fallback to OpenAI-compatible /embeddings
                 resp = await client.post(
                     embeddings_endpoint,
                     headers=headers,
-                    json={"model": profile.model, "input": text},
+                    json={"model": profile.model, "input": input_payload},
                 )
                 resp.raise_for_status()
                 data = resp.json()
-                raw = data["data"][0]["embedding"]
-                arr = np.asarray(raw, dtype=np.float32)
-                norm = float(np.linalg.norm(arr))
-                if norm > 1e-8:
-                    arr /= norm
-                return arr
+                raw_items = list(data.get("data") or [])
+                if raw_items and isinstance(raw_items[0], dict) and "index" in raw_items[0]:
+                    raw_items.sort(key=lambda item: int(item.get("index", 0)))
+                if len(raw_items) != len(text_list):
+                    raise ValueError(
+                        f"Embeddings endpoint returned {len(raw_items)} items for {len(text_list)} inputs"
+                    )
+                return _normalize_batch(item["embedding"] for item in raw_items), current_embedding_fingerprint()
         except Exception:
-            # Graceful fallback to local hash embedding if embedding model is not pulled yet
-            return compute_local_hash_embedding(text, dims=dims)
+            # Graceful fallback to local hash embedding with honest local_hash fingerprint
+            return [compute_local_hash_embedding(t, dims=dims) for t in text_list], local_fp
 
     if profile.mode == "fastembed":
-        global _FASTEMBED_MODEL
         try:
-            if _FASTEMBED_MODEL is None:
-                from fastembed import TextEmbedding  # type: ignore
-
-                _FASTEMBED_MODEL = TextEmbedding()
-            emb_list = list(_FASTEMBED_MODEL.embed([text]))
-            arr = np.asarray(emb_list[0], dtype=np.float32)
-            norm = float(np.linalg.norm(arr))
-            if norm > 1e-8:
-                arr /= norm
-            return arr
+            vecs = await asyncio.to_thread(_embed_fastembed_sync, text_list, is_query=is_query)
+            return vecs, f"fastembed|{FASTEMBED_MODEL_NAME}"
         except Exception:
-            return compute_local_hash_embedding(text, dims=dims)
+            return [compute_local_hash_embedding(t, dims=dims) for t in text_list], local_fp
 
-    return compute_local_hash_embedding(text, dims=dims)
+    return [compute_local_hash_embedding(t, dims=dims) for t in text_list], local_fp
+
+
+async def embed_texts(texts: Sequence[str], *, is_query: bool = False) -> list[np.ndarray]:
+    """Generate normalized float32 embeddings in batch according to the active EmbeddingProfile."""
+    vecs, _fp = await embed_texts_with_fingerprint(texts, is_query=is_query)
+    return vecs
+
+
+async def embed_text(text: str, *, is_query: bool = False) -> np.ndarray:
+    """Generate a normalized float32 embedding according to the active EmbeddingProfile."""
+    vecs, _fp = await embed_texts_with_fingerprint([text], is_query=is_query)
+    return vecs[0]
 
 
 def combine_entry_text(title: str, content: str, keywords: list[str] | None = None) -> str:
@@ -351,11 +435,17 @@ def combine_entry_text(title: str, content: str, keywords: list[str] | None = No
     return f"{title}. {content}. {' '.join(kw_list)}"
 
 
-def embed_text_sync(text: str) -> np.ndarray:
-    """Synchronous embedding helper respecting the active EmbeddingProfile."""
+def embed_text_with_fingerprint_sync(text: str, *, is_query: bool = False) -> tuple[np.ndarray, str]:
+    """Synchronous embedding helper returning both vector and the actual fingerprint produced."""
     profile = settings.embedding_profile
     if profile.mode == "local_hash":
-        return compute_local_hash_embedding(text, dims=profile.dimensions)
+        return compute_local_hash_embedding(text, dims=profile.dimensions), f"local_hash|{profile.dimensions}"
+    if profile.mode == "fastembed":
+        try:
+            vecs = _embed_fastembed_sync([text], is_query=is_query)
+            return vecs[0], f"fastembed|{FASTEMBED_MODEL_NAME}"
+        except Exception:
+            return compute_local_hash_embedding(text, dims=profile.dimensions), f"local_hash|{profile.dimensions}"
 
     try:
         loop = asyncio.get_running_loop()
@@ -366,5 +456,13 @@ def embed_text_sync(text: str) -> np.ndarray:
         import concurrent.futures
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(lambda: asyncio.run(embed_text(text))).result()
-    return asyncio.run(embed_text(text))
+            vecs, fp = pool.submit(lambda: asyncio.run(embed_texts_with_fingerprint([text], is_query=is_query))).result()
+            return vecs[0], fp
+    vecs, fp = asyncio.run(embed_texts_with_fingerprint([text], is_query=is_query))
+    return vecs[0], fp
+
+
+def embed_text_sync(text: str, *, is_query: bool = False) -> np.ndarray:
+    """Synchronous embedding helper respecting the active EmbeddingProfile."""
+    vec, _fp = embed_text_with_fingerprint_sync(text, is_query=is_query)
+    return vec

@@ -1376,7 +1376,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "Tier 3 · Long-Term Shards & Vectors",
         rangeOrTag: "Zone 4 · Hybrid Search",
         meaning:
-          "Character Memory Shards, Lore, and Episode chunks ranked by BM25/IDF + embedding MMR and dynamically elevated when recalled.",
+          "Character Memory Shards, Lore, and Episode chunks embedded with local ONNX (BAAI/bge-small-en-v1.5 default), ranked via multi-query max-cosine MMR + BM25/IDF RRF, and dynamically elevated when recalled.",
         accent: "amber",
       },
     ],
@@ -1397,7 +1397,8 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         { label: "Working Memory Default / Floor", value: "12 turns (min 4 protected)" },
         { label: "Episodic Chunk Size / Full LOD Cap", value: "6 turns / 6 full chunks" },
         { label: "High-Salience LOD Bonus", value: "salience ≥ 8 → +2 longevity positions" },
-        { label: "Ephemeral Shard Compaction", value: "40 turns (superseded cleanly per branch)" },
+        { label: "Ephemeral Shard Compaction", value: "40 turns (branch-safe supersession + incremental embedding)" },
+        { label: "Default Vector Engine", value: "Local ONNX FastEmbed (BAAI/bge-small-en-v1.5, 384-dim) · multi-query max-cosine + RRF" },
       ],
     },
     relatedTopicIds: [

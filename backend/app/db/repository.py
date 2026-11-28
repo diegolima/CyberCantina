@@ -29,7 +29,7 @@ from app.db.repos import (
     slugify_tag,
     utc_now_iso,
 )
-from app.db.vector_store import embed_text
+from app.db.vector_store import embed_text, embed_texts
 
 
 class CantinaRepository(
@@ -63,6 +63,7 @@ __all__ = [
     "_dump_provenance_json",
     "_location_lore_vector_fields",
     "embed_text",
+    "embed_texts",
     "slugify_tag",
     "utc_now_iso",
 ]

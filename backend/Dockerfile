@@ -1,7 +1,8 @@
 FROM python:3.14-slim
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    FASTEMBED_CACHE_PATH=/app/.fastembed_cache
 
 # Install runtime utilities
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -20,6 +21,8 @@ COPY pyproject.toml ./
 RUN mkdir app && touch app/__init__.py && \
     pip install --no-cache-dir --upgrade pip setuptools wheel && \
     pip install --no-cache-dir ".[embeddings]" && \
+    mkdir -p /app/.fastembed_cache && \
+    python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-small-en-v1.5', cache_dir='/app/.fastembed_cache')" && \
     rm -rf app
 
 # Step 2: Copy application code and install project

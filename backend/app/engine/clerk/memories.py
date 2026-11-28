@@ -20,6 +20,7 @@ from app.prompts import (
 from app.schemas.character import (
     CharacterRecord,
     MemoryShard,
+    merge_superseded_turn_ids,
 )
 from app.schemas.turn import (
     ExtractedCharacterMemory,
@@ -381,8 +382,16 @@ def apply_extracted_character_memories(
                 inherited_depth = prev_depth
 
         if superseded_idx is not None:
-            char_shards[superseded_idx] = char_shards[superseded_idx].model_copy(
-                update={"superseded_at_turn_id": completed_turn.id}
+            existing_shard = char_shards[superseded_idx]
+            merged_sup = merge_superseded_turn_ids(
+                existing_shard.superseded_at_turn_id,
+                [*existing_shard.superseded_at_turn_ids, completed_turn.id],
+            )
+            char_shards[superseded_idx] = existing_shard.model_copy(
+                update={
+                    "superseded_at_turn_id": None,
+                    "superseded_at_turn_ids": merged_sup,
+                }
             )
 
         new_shard = MemoryShard(

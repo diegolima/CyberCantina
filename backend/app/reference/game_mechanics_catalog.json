@@ -1239,7 +1239,7 @@
         {
           "label": "Tier 3 · Long-Term Shards & Vectors",
           "range_or_tag": "Zone 4 · Hybrid Search",
-          "meaning": "Character Memory Shards, Lore, and Episode chunks ranked by BM25/IDF + embedding MMR and dynamically elevated when recalled."
+          "meaning": "Character Memory Shards, Lore, and Episode chunks embedded with local ONNX (BAAI/bge-small-en-v1.5 default), ranked via multi-query max-cosine MMR + BM25/IDF RRF, and dynamically elevated when recalled."
         }
       ],
       "how_it_changes": [
@@ -1273,7 +1273,12 @@
           },
           {
             "label": "Ephemeral Shard Compaction",
-            "value": "40 turns (superseded cleanly per branch)",
+            "value": "40 turns (branch-safe supersession + incremental embedding)",
+            "detail": null
+          },
+          {
+            "label": "Default Vector Engine",
+            "value": "Local ONNX FastEmbed (BAAI/bge-small-en-v1.5, 384-dim) · multi-query max-cosine + RRF",
             "detail": null
           }
         ]

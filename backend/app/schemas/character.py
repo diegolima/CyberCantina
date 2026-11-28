@@ -451,8 +451,33 @@ class MemoryShard(BaseModel):
     )
     superseded_at_turn_id: str | None = Field(
         default=None,
-        description="Turn ID where this ephemeral memory was superseded or compacted into a consolidated memory.",
+        description="Legacy scalar turn ID where this ephemeral memory was superseded or compacted.",
     )
+    superseded_at_turn_ids: list[str] = Field(
+        default_factory=list,
+        description="Branch-safe list of turn IDs where this memory shard was superseded or compacted.",
+    )
+
+
+def merge_superseded_turn_ids(
+    scalar_id: str | None,
+    id_list: Sequence[str] | None = None,
+) -> list[str]:
+    """Combine legacy scalar and list supersession turn IDs into a deduplicated ordered list."""
+    merged: list[str] = []
+    seen: set[str] = set()
+    candidates: list[str] = []
+    if isinstance(scalar_id, str) and scalar_id.strip():
+        candidates.append(scalar_id.strip())
+    if id_list:
+        for tid in id_list:
+            if isinstance(tid, str) and tid.strip():
+                candidates.append(tid.strip())
+    for tid in candidates:
+        if tid not in seen:
+            seen.add(tid)
+            merged.append(tid)
+    return merged
 
 
 VALID_EMOTIONS = (
