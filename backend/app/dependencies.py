@@ -88,6 +88,9 @@ class EffectiveModels:
     gm_temperature: float = 0.5
     gm_max_tokens: int = 1024
     gm_tools_enabled: bool = False
+    chapter_max_tokens: int = 4096
+    chapter_context_size: int | None = None
+    chapter_temperature: float = 0.7
 
 
 def _finalize_profile(
@@ -188,6 +191,9 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
     gm_temp = settings.gm_temperature
     gm_tokens = settings.gm_max_tokens
     gm_tools = settings.gm_tools_enabled
+    chap_tokens = settings.chapter_max_tokens
+    chap_ctx = settings.chapter_context_size
+    chap_temp = settings.chapter_temperature
 
     user_settings = (
         get_repo().get_user_model_settings(user_id)
@@ -229,6 +235,12 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
             gm_tokens = user_settings.gm_max_tokens
         if user_settings.gm_tools_enabled is not None:
             gm_tools = user_settings.gm_tools_enabled
+        if user_settings.chapter_max_tokens is not None:
+            chap_tokens = user_settings.chapter_max_tokens
+        if user_settings.chapter_context_size is not None:
+            chap_ctx = user_settings.chapter_context_size
+        if user_settings.chapter_temperature is not None:
+            chap_temp = user_settings.chapter_temperature
 
     warnings: list[EffectiveWarning] = []
     actor = _finalize_profile(
@@ -283,6 +295,9 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         gm_temperature=gm_temp,
         gm_max_tokens=gm_tokens,
         gm_tools_enabled=gm_tools,
+        chapter_max_tokens=chap_tokens,
+        chapter_context_size=chap_ctx,
+        chapter_temperature=chap_temp,
     )
 
 
@@ -302,6 +317,18 @@ def resolve_gm_profile(eff: EffectiveModels) -> tuple[ModelProfile, Literal["pri
             }
         ),
         effective_role,
+    )
+
+
+def resolve_chapter_profile(eff: EffectiveModels) -> ModelProfile:
+    """Build the Actor (Prose) ModelProfile configured with dedicated chapter novelization limits."""
+    ctx = eff.chapter_context_size if eff.chapter_context_size is not None else eff.actor.context_size
+    return eff.actor.model_copy(
+        update={
+            "max_tokens": eff.chapter_max_tokens,
+            "temperature": eff.chapter_temperature,
+            "context_size": ctx,
+        }
     )
 
 

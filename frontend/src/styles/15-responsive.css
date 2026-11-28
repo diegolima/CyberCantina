@@ -515,7 +515,9 @@
 
   .codex-pers-split,
   .codex-psyche-grid,
-  .codex-mechanics-hood-grid {
+  .codex-mechanics-hood-grid,
+  .story-chapters-layout,
+  .admin-chapter-settings-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -811,6 +813,22 @@
 
   .gm-markdown pre {
     padding: 7px 8px;
+  }
+
+  .chapter-card-header,
+  .chapter-create-range-banner,
+  .story-chapter-reader-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .chapter-create-options-grid,
+  .story-chapter-boundary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .chapter-card-summary {
+    white-space: normal;
   }
 
   .gm-model-pill,

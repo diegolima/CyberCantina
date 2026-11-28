@@ -14,7 +14,7 @@ export type ProfileInitialTab =
   | "models"
   | "prompts"
   | "behavior";
-export type BehaviorIconKey = "dialogue" | "recaps" | "recall" | "engine" | "gm";
+export type BehaviorIconKey = "dialogue" | "recaps" | "recall" | "engine" | "gm" | "chapters";
 
 const FALLBACK_ACTOR_CONTEXT_SIZE = 12288;
 const FALLBACK_CLERK_CONTEXT_SIZE = 8192;
@@ -49,6 +49,9 @@ export interface ProfileModelDraft {
   gmTemperature: number;
   gmMaxTokens: number;
   gmToolsEnabled: boolean;
+  chapterMaxTokens: number;
+  chapterContextSize: number | null;
+  chapterTemperature: number;
   activePromptPresetId: string | null;
 }
 
@@ -89,6 +92,12 @@ export const BEHAVIOR_CARD_META: readonly BehaviorCardMeta[] = [
     title: "GM Talk",
     subtitle: "Neuromancer · OOC Assistant",
     accent: "var(--accent-violet, #a78bfa)",
+  },
+  {
+    id: "chapters",
+    title: "Chapter Novelization",
+    subtitle: "Prose LLM · Story Chapters",
+    accent: "var(--accent-amber)",
   },
 ] as const;
 
@@ -232,6 +241,15 @@ export function extractDraftFromProfileSettings(
     gmToolsEnabled: useDefaults
       ? (data.default_gm_tools_enabled ?? false)
       : (data.user_gm_tools_enabled ?? data.default_gm_tools_enabled ?? false),
+    chapterMaxTokens: useDefaults
+      ? (data.default_chapter_max_tokens ?? 4096)
+      : (data.user_chapter_max_tokens ?? data.default_chapter_max_tokens ?? 4096),
+    chapterContextSize: useDefaults
+      ? (data.default_chapter_context_size ?? null)
+      : (data.user_chapter_context_size ?? data.default_chapter_context_size ?? null),
+    chapterTemperature: useDefaults
+      ? (data.default_chapter_temperature ?? 0.7)
+      : (data.user_chapter_temperature ?? data.default_chapter_temperature ?? 0.7),
     activePromptPresetId: data.active_prompt_preset_id ?? null,
   };
 }
@@ -278,6 +296,9 @@ export function buildUserModelSettingsPayload(
     gm_temperature: draft.gmTemperature,
     gm_max_tokens: draft.gmMaxTokens,
     gm_tools_enabled: draft.gmToolsEnabled,
+    chapter_max_tokens: draft.chapterMaxTokens,
+    chapter_context_size: draft.chapterContextSize,
+    chapter_temperature: draft.chapterTemperature,
   };
 }
 
@@ -326,6 +347,9 @@ export function serializeProfileModelPayload(
     gm_temperature: payload.gm_temperature ?? null,
     gm_max_tokens: payload.gm_max_tokens ?? null,
     gm_tools_enabled: payload.gm_tools_enabled ?? null,
+    chapter_max_tokens: payload.chapter_max_tokens ?? null,
+    chapter_context_size: payload.chapter_context_size ?? null,
+    chapter_temperature: payload.chapter_temperature ?? null,
   });
 }
 

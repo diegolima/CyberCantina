@@ -1,0 +1,203 @@
+import type { CampaignChapterRecord, TurnNodeRecord } from "../../types";
+
+export interface IndexedBranchTurn {
+  turn: TurnNodeRecord;
+  turnIdx: number;
+}
+
+export type ChapterFeedSegment =
+  | {
+      kind: "chapter";
+      chapter: CampaignChapterRecord;
+      turns: IndexedBranchTurn[];
+    }
+  | {
+      kind: "turn";
+      turn: TurnNodeRecord;
+      turnIdx: number;
+    };
+
+/** Partition active-branch turns into contiguous chapter segments followed by open turns. */
+export function groupBranchTurnsByChapters(
+  turns: readonly TurnNodeRecord[],
+  chapters: readonly CampaignChapterRecord[] | undefined | null
+): ChapterFeedSegment[] {
+  if (!turns.length) return [];
+  const activeChapters = chapters ?? [];
+  if (!activeChapters.length) {
+    return turns.map((turn, turnIdx) => ({ kind: "turn", turn, turnIdx }));
+  }
+
+  const idxById = new Map<string, number>();
+  turns.forEach((t, idx) => idxById.set(t.id, idx));
+
+  const validSpans: Array<{
+    chapter: CampaignChapterRecord;
+    startIdx: number;
+    endIdx: number;
+  }> = [];
+
+  for (const ch of activeChapters) {
+    const startIdx = idxById.get(ch.start_turn_id);
+    const endIdx = idxById.get(ch.end_turn_id);
+    if (startIdx !== undefined && endIdx !== undefined && startIdx <= endIdx) {
+      validSpans.push({ chapter: ch, startIdx, endIdx });
+    }
+  }
+  validSpans.sort((a, b) => a.startIdx - b.startIdx);
+
+  const segments: ChapterFeedSegment[] = [];
+  let cursor = 0;
+
+  for (const span of validSpans) {
+    if (span.startIdx < cursor) {
+      continue;
+    }
+    while (cursor < span.startIdx) {
+      segments.push({ kind: "turn", turn: turns[cursor], turnIdx: cursor });
+      cursor += 1;
+    }
+    const slice: IndexedBranchTurn[] = [];
+    for (let i = span.startIdx; i <= span.endIdx; i += 1) {
+      slice.push({ turn: turns[i], turnIdx: i });
+    }
+    segments.push({ kind: "chapter", chapter: span.chapter, turns: slice });
+    cursor = span.endIdx + 1;
+  }
+
+  while (cursor < turns.length) {
+    segments.push({ kind: "turn", turn: turns[cursor], turnIdx: cursor });
+    cursor += 1;
+  }
+
+  return segments;
+}
+
+/** Find the closed chapter containing `turnId` on the active branch, if any. */
+export function findChapterForTurnId(
+  turns: readonly TurnNodeRecord[],
+  chapters: readonly CampaignChapterRecord[] | undefined | null,
+  turnId: string | null | undefined
+): CampaignChapterRecord | null {
+  if (!turnId || !turns.length || !chapters?.length) return null;
+  const idxById = new Map<string, number>();
+  turns.forEach((t, idx) => idxById.set(t.id, idx));
+  const targetIdx = idxById.get(turnId);
+  if (targetIdx === undefined) return null;
+
+  for (const ch of chapters) {
+    const startIdx = idxById.get(ch.start_turn_id);
+    const endIdx = idxById.get(ch.end_turn_id);
+    if (
+      startIdx !== undefined &&
+      endIdx !== undefined &&
+      targetIdx >= startIdx &&
+      targetIdx <= endIdx
+    ) {
+      return ch;
+    }
+  }
+  return null;
+}
+
+/** Return the next contiguous opening turn on the branch (Turn #0 if no chapters exist). */
+export function getNextChapterStartTurn(
+  turns: readonly TurnNodeRecord[],
+  chapters: readonly CampaignChapterRecord[] | undefined | null
+): TurnNodeRecord | null {
+  if (turns.length < 2) return null;
+  const list = chapters ?? [];
+  if (!list.length) return turns[0];
+  const idxById = new Map<string, number>();
+  turns.forEach((t, idx) => idxById.set(t.id, idx));
+  const last = list[list.length - 1];
+  const lastEndIdx = idxById.get(last.end_turn_id);
+  if (lastEndIdx === undefined) return turns[0];
+  return turns[lastEndIdx + 1] ?? null;
+}
+
+/** Return unchaptered turns eligible to close the next contiguous chapter (depth >= 1). */
+export function getEligibleNewChapterEndTurns(
+  turns: readonly TurnNodeRecord[],
+  chapters: readonly CampaignChapterRecord[] | undefined | null
+): TurnNodeRecord[] {
+  const startTurn = getNextChapterStartTurn(turns, chapters);
+  if (!startTurn) return [];
+  const startIdx = turns.findIndex((t) => t.id === startTurn.id);
+  if (startIdx < 0) return [];
+  return turns.slice(startIdx).filter((t) => t.depth_index >= 1);
+}
+
+/** Return true if `turnId` anchors a closed chapter boundary (blocking deletion). */
+export function isTurnProtectedByChapterBoundary(
+  turnId: string | null | undefined,
+  chapters: readonly CampaignChapterRecord[] | undefined | null
+): boolean {
+  if (!turnId || !chapters?.length) return false;
+  return chapters.some(
+    (ch) => ch.start_turn_id === turnId || ch.end_turn_id === turnId
+  );
+}
+
+/** Return interior turns inside `chapter` where splitting is permitted. */
+export function getEligibleSplitAfterTurns(
+  turns: readonly TurnNodeRecord[],
+  chapter: CampaignChapterRecord
+): TurnNodeRecord[] {
+  const startIdx = turns.findIndex((t) => t.id === chapter.start_turn_id);
+  const endIdx = turns.findIndex((t) => t.id === chapter.end_turn_id);
+  if (startIdx < 0 || endIdx <= startIdx) return [];
+  return turns
+    .slice(startIdx, endIdx)
+    .filter((t) => t.depth_index >= 1);
+}
+
+/** Return valid end turns when moving `chapter`'s closing boundary along the active branch. */
+export function getEligibleBoundaryEndTurns(
+  turns: readonly TurnNodeRecord[],
+  chapters: readonly CampaignChapterRecord[],
+  chapter: CampaignChapterRecord
+): TurnNodeRecord[] {
+  const idx = chapters.findIndex((c) => c.id === chapter.id);
+  const startIdx = turns.findIndex((t) => t.id === chapter.start_turn_id);
+  if (idx < 0 || startIdx < 0) return [];
+  const nextChapter = idx < chapters.length - 1 ? chapters[idx + 1] : null;
+  const maxEndIdx = nextChapter
+    ? turns.findIndex((t) => t.id === nextChapter.end_turn_id) - 1
+    : turns.length - 1;
+  if (maxEndIdx < startIdx) return [];
+  return turns
+    .slice(startIdx, maxEndIdx + 1)
+    .filter((t) => t.depth_index >= 1);
+}
+
+/** Format all active-branch chapters into a single downloadable Markdown novella. */
+export function formatCampaignStoryMarkdown(
+  campaignName: string,
+  chapters: readonly CampaignChapterRecord[]
+): string {
+  const safeName = (campaignName || "Campaign Story").trim();
+  const lines: string[] = [`# ${safeName}`, ""];
+
+  for (const ch of chapters) {
+    const title = ch.title.trim() || `Chapter ${ch.chapter_number}`;
+    lines.push(`## Chapter ${ch.chapter_number}: ${title}`);
+    lines.push(
+      `<!-- Turns #${ch.start_turn_depth}–#${ch.end_turn_depth} -->`
+    );
+    if (ch.summary.trim()) {
+      lines.push("");
+      lines.push(`*${ch.summary.trim()}*`);
+    }
+    lines.push("");
+    lines.push(
+      ch.novel_prose.trim() ||
+        "*(No novel prose written for this chapter yet.)*"
+    );
+    lines.push("");
+    lines.push("---");
+    lines.push("");
+  }
+
+  return lines.join("\n").trimEnd() + "\n";
+}

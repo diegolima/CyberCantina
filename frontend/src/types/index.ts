@@ -1,5 +1,6 @@
 export * from "./affective";
 export * from "./adminMessages";
+export * from "./chapter";
 export * from "./character";
 export * from "./world";
 export * from "./seed";

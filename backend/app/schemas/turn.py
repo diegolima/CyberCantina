@@ -32,6 +32,7 @@ from app.schemas.character import (
     CognitionBlock,
     MemoryShard,
 )
+from app.schemas.chapter import CampaignChapterRecord
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID as USER_PARTY_MEMBER_ID,
     LocationOverrideMoveMode as LocationOverrideMoveMode,
@@ -1512,6 +1513,7 @@ class CampaignStateBundle(BaseModel):
     world_lore_nodes: list[LoreNode] = Field(default_factory=list)
     episodic_chunks: list[EpisodicChunkRecord]
     all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
+    chapters: list[CampaignChapterRecord] = Field(default_factory=list)
 
 
 class CampaignMapUpdatePayload(BaseModel):

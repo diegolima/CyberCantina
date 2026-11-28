@@ -458,6 +458,75 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                     </p>
                   </div>
 
+                  {/* Novel Chapter Generation Defaults */}
+                  <div className="model-role-card">
+                    <div className="model-role-title">Chapter Novelization Defaults</div>
+                    <div className="admin-chapter-settings-grid">
+                      <div className="field-group">
+                        <label>Chapter Max Output Tokens</label>
+                        <input
+                          type="number"
+                          min={512}
+                          max={16384}
+                          className="field-input"
+                          value={appSettingsForm.chapter_max_tokens ?? 4096}
+                          onChange={(e) =>
+                            setAppSettingsForm({
+                              ...appSettingsForm,
+                              chapter_max_tokens: Math.min(
+                                16384,
+                                Math.max(512, Number(e.target.value) || 4096)
+                              ),
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label>Chapter Context Window (Optional)</label>
+                        <input
+                          type="number"
+                          min={4096}
+                          max={131072}
+                          placeholder="Inherit Actor"
+                          className="field-input"
+                          value={appSettingsForm.chapter_context_size ?? ""}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            setAppSettingsForm({
+                              ...appSettingsForm,
+                              chapter_context_size: raw
+                                ? Math.min(131072, Math.max(4096, Number(raw) || 12288))
+                                : null,
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label>Chapter Temperature</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          className="field-input"
+                          value={appSettingsForm.chapter_temperature ?? 0.7}
+                          onChange={(e) => {
+                            const num = Number(e.target.value);
+                            setAppSettingsForm({
+                              ...appSettingsForm,
+                              chapter_temperature: Number.isFinite(num)
+                                ? Math.min(2, Math.max(0, num))
+                                : 0.7,
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="form-hint" style={{ fontSize: "0.74rem" }}>
+                      Exclusive limits for novelizing closed campaign chapters. Leave Context Window blank to inherit the Actor profile&apos;s window (recommended for local Ollama so VRAM is not reloaded). Oversized chapters automatically split into multi-chunk drafts.
+                    </div>
+                  </div>
+
                   <div
                     style={{
                       display: "flex",

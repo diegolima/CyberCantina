@@ -79,6 +79,17 @@ from app.routers.campaign_routes.gm_routes import (
     search_campaign_gm_mentions,
     stream_campaign_gm_chat,
 )
+from app.routers.campaign_routes.chapter_routes import (
+    ChapterCreateResponse,
+    estimate_campaign_chapter,
+    create_campaign_chapter,
+    stream_campaign_chapter_generation,
+    update_campaign_chapter,
+    update_campaign_chapter_boundary,
+    split_campaign_chapter,
+    merge_campaign_chapters,
+    delete_campaign_chapter,
+)
 
 __all__ = [
     "logger",
@@ -141,4 +152,13 @@ __all__ = [
     "clear_campaign_gm_messages",
     "search_campaign_gm_mentions",
     "stream_campaign_gm_chat",
+    "ChapterCreateResponse",
+    "estimate_campaign_chapter",
+    "create_campaign_chapter",
+    "stream_campaign_chapter_generation",
+    "update_campaign_chapter",
+    "update_campaign_chapter_boundary",
+    "split_campaign_chapter",
+    "merge_campaign_chapters",
+    "delete_campaign_chapter",
 ]

@@ -1,6 +1,7 @@
 import { adminMessagesApi } from "./adminMessages";
 import { authApi } from "./auth";
 import { campaignsApi } from "./campaigns";
+import { chaptersApi } from "./chapters";
 import { charactersApi } from "./characters";
 import { gmApi } from "./gm";
 import { importExportApi } from "./importExport";
@@ -37,5 +38,6 @@ export const api = {
   ...importExportApi,
   ...personasApi,
   ...campaignsApi,
+  ...chaptersApi,
   ...gmApi,
 };

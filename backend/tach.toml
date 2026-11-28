@@ -320,6 +320,16 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.chapter_novelizer"
+depends_on = [
+    "app.config",
+    "app.engine.llm_client",
+    "app.prompts",
+    "app.schemas",
+    "app.security",
+]
+
+[[modules]]
 path = "app.engine.gm_talk"
 depends_on = [
     "app.config",
@@ -396,6 +406,7 @@ depends_on = [
     "app.db",
     "app.dependencies",
     "app.engine.affective_engine",
+    "app.engine.chapter_novelizer",
     "app.engine.choices",
     "app.engine.clerk_placement",
     "app.engine.gm_codex",

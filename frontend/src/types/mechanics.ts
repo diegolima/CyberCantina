@@ -164,6 +164,7 @@ export type MechanicsTopicId =
   | "timelines-branching"
   | "timelines-graph-bookmarks"
   | "timelines-major-events"
+  | "timelines-chapters"
   | "gm-neuromancer"
   | "gm-mode"
   | "gm-overrides-locks";

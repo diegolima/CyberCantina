@@ -78,6 +78,8 @@ export interface ChatStageProps {
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onOpenCodex?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  onOpenChapterInStory?: (chapterId: string) => void;
+  onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
 }
 
 export function normalizeCampaignStreamError(

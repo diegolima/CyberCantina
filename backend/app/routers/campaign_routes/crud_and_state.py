@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from app.auth import get_current_user
-from app.db.repository import UNSET
+from app.db.repository import UNSET, ChapterBoundaryConflictError
 from app.dependencies import (
     get_effective_user_model_settings,
     get_repo,
@@ -552,6 +552,8 @@ async def delete_campaign_last_turn(
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ChapterBoundaryConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -573,6 +575,10 @@ async def delete_campaign_turn(
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ChapterBoundaryConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -154,6 +154,9 @@ export interface UserModelSettingsPayload {
   gm_temperature?: number | null;
   gm_max_tokens?: number | null;
   gm_tools_enabled?: boolean | null;
+  chapter_max_tokens?: number | null;
+  chapter_context_size?: number | null;
+  chapter_temperature?: number | null;
 }
 
 export interface ProfileModelSettingsResponse {
@@ -182,6 +185,9 @@ export interface ProfileModelSettingsResponse {
   effective_gm_temperature?: number;
   effective_gm_max_tokens?: number;
   effective_gm_tools_enabled?: boolean;
+  effective_chapter_max_tokens?: number;
+  effective_chapter_context_size?: number | null;
+  effective_chapter_temperature?: number;
   user_actor_profile?: ModelProfile | null;
   user_clerk_profile?: ModelProfile | null;
   user_working_memory_turns?: number | null;
@@ -199,6 +205,9 @@ export interface ProfileModelSettingsResponse {
   user_gm_temperature?: number | null;
   user_gm_max_tokens?: number | null;
   user_gm_tools_enabled?: boolean | null;
+  user_chapter_max_tokens?: number | null;
+  user_chapter_context_size?: number | null;
+  user_chapter_temperature?: number | null;
   active_prompt_preset_id?: string | null;
   default_actor_profile: ModelProfile;
   default_clerk_profile: ModelProfile;
@@ -217,5 +226,8 @@ export interface ProfileModelSettingsResponse {
   default_gm_temperature?: number;
   default_gm_max_tokens?: number;
   default_gm_tools_enabled?: boolean;
+  default_chapter_max_tokens?: number;
+  default_chapter_context_size?: number | null;
+  default_chapter_temperature?: number;
   default_embedding_profile?: AppSettings["embedding_profile"];
 }

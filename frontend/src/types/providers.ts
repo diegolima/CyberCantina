@@ -55,6 +55,9 @@ export interface AppSettings {
   allow_video_uploads?: boolean;
   max_video_upload_mb?: number;
   chloromancer_interval_minutes?: number;
+  chapter_max_tokens?: number;
+  chapter_context_size?: number | null;
+  chapter_temperature?: number;
 }
 
 export interface SettingsUpdateResponse extends AppSettings {

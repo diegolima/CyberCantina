@@ -55,6 +55,7 @@ flowchart TD
     b_2 --> b_7
     b_2 --> b_10
     b_2 --> b_12
+    b_2 --> b_13
     b_2 --> b_14
     b_2 --> b_15
     b_2 --> b_16
@@ -107,7 +108,9 @@ flowchart TD
     b_12 --> b_16
     b_12 --> b_20
     b_12 --> b_21
+    b_13 --> b_1
     b_13 --> b_2
+    b_13 --> b_5
     b_13 --> b_12
     b_13 --> b_16
     b_13 --> b_20
@@ -142,11 +145,11 @@ flowchart TD
 | Bucket | Files | Outgoing Dependencies |
 | :--- | ---: | :--- |
 | `App` | 1 | `api`, `components (root)`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `providers`, `types`, `utils` |
-| `api` | 15 | `types` |
-| `components (root)` | 26 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/prompts`, `components/shared`, `components/wizard`, `components/world`, `hooks`, `providers`, `types`, `utils` |
+| `api` | 16 | `types` |
+| `components (root)` | 26 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `providers`, `types`, `utils` |
 | `components/auth` | 14 | `api`, `components (root)`, `components/models`, `components/providers`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
-| `components/chat` | 23 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/chat` | 24 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/inspector` | 7 | `components/map`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 20 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `types` |
@@ -154,13 +157,13 @@ flowchart TD
 | `components/prompts` | 3 | *(leaf)* |
 | `components/providers` | 5 | `api`, `local`, `providers`, `types` |
 | `components/shared` | 11 | `hooks`, `types`, `utils` |
-| `components/story` | 5 | `components (root)`, `components/shared`, `hooks`, `types` |
+| `components/story` | 8 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 17 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 8 | `api`, `providers`, `types`, `utils` |
 | `local` | 7 | `types` |
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 2 | `api`, `local`, `types`, `utils` |
-| `types` | 20 | *(leaf)* |
+| `types` | 21 | *(leaf)* |
 | `utils` | 20 | `types` |
 | `vite-env.d` | 1 | *(leaf)* |

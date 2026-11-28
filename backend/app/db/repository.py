@@ -7,6 +7,8 @@ from app.db.repos import (
     AuthUsersMixin,
     CampaignMapOpsMixin,
     CampaignsMixin,
+    ChapterBoundaryConflictError,
+    ChaptersMixin,
     CharactersMixin,
     ChloromancerMixin,
     GmChatMixin,
@@ -36,6 +38,7 @@ class CantinaRepository(
     ChloromancerMixin,
     GmChatMixin,
     CampaignMapOpsMixin,
+    ChaptersMixin,
     TurnsBranchesMixin,
     PromptPresetsMixin,
     CampaignsMixin,
@@ -53,6 +56,7 @@ class CantinaRepository(
 
 __all__ = [
     "CantinaRepository",
+    "ChapterBoundaryConflictError",
     "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
     "UNSET",
     "WEBAUTHN_CHALLENGE_TTL_SECONDS",

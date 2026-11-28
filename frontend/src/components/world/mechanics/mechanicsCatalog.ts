@@ -1699,6 +1699,53 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "memory-lore-flags",
     ],
   },
+  {
+    id: "timelines-chapters",
+    subcategoryId: "timelines",
+    title: "Campaign Chapters & Novelization",
+    shortTitle: "Campaign Chapters",
+    keywords: [
+      "chapters",
+      "novel",
+      "prose",
+      "collapse",
+      "fold",
+      "split",
+      "merge",
+      "export story",
+      "markdown",
+    ],
+    inOneLine:
+      "Close contiguous active-branch turns into collapsible novel chapters with Prose LLM novelization, manual editing, and Story Markdown export—without altering AI memory.",
+    scales: [
+      {
+        label: "Contiguous Folding",
+        rangeOrTag: "From Turn #0",
+        meaning:
+          "Chapter 1 starts at Turn #0 with no gaps or overlaps. Closed chapters collapse by default when opening a campaign.",
+        accent: "cyan",
+      },
+      {
+        label: "Branch & Turn Safety",
+        rangeOrTag: "Dynamic Numbering",
+        meaning:
+          "Chapters belong only to the active branch; deleting a chapter-closing turn is blocked until the chapter is reopened or adjusted.",
+        accent: "amber",
+      },
+    ],
+    howItChanges: [
+      "Completely isolated from episodic summaries, RAG vectors, and Phase 2–4 turn prompts—editing or regenerating novel prose never mutates AI memory.",
+      "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters.",
+    ],
+    effectOnPlay: [
+      "Click the Close Chapter icon on any unchaptered turn card or open Story → Chapters to create, read, edit, split, merge, or export your campaign story (.md).",
+    ],
+    relatedTopicIds: [
+      "timelines-branching",
+      "timelines-graph-bookmarks",
+      "memory-3-tier",
+    ],
+  },
 
   // =========================================================================
   // 7. GM Tools & Overrides

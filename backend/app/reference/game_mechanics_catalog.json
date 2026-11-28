@@ -1568,6 +1568,49 @@
       ]
     },
     {
+      "id": "timelines-chapters",
+      "subcategory_id": "timelines",
+      "title": "Campaign Chapters & Novelization",
+      "short_title": "Campaign Chapters",
+      "keywords": [
+        "chapters",
+        "novel",
+        "prose",
+        "collapse",
+        "fold",
+        "split",
+        "merge",
+        "export story",
+        "markdown"
+      ],
+      "in_one_line": "Close contiguous active-branch turns into collapsible novel chapters with Prose LLM novelization, manual editing, and Story Markdown export—without altering AI memory.",
+      "scales": [
+        {
+          "label": "Contiguous Folding",
+          "range_or_tag": "From Turn #0",
+          "meaning": "Chapter 1 starts at Turn #0 with no gaps or overlaps. Closed chapters collapse by default when opening a campaign."
+        },
+        {
+          "label": "Branch & Turn Safety",
+          "range_or_tag": "Dynamic Numbering",
+          "meaning": "Chapters belong only to the active branch; deleting a chapter-closing turn is blocked until the chapter is reopened or adjusted."
+        }
+      ],
+      "how_it_changes": [
+        "Completely isolated from episodic summaries, RAG vectors, and Phase 2–4 turn prompts—editing or regenerating novel prose never mutates AI memory.",
+        "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters."
+      ],
+      "effect_on_play": [
+        "Click the Close Chapter icon on any unchaptered turn card or open Story → Chapters to create, read, edit, split, merge, or export your campaign story (.md)."
+      ],
+      "under_the_hood": null,
+      "related_topic_ids": [
+        "timelines-branching",
+        "timelines-graph-bookmarks",
+        "memory-3-tier"
+      ]
+    },
+    {
       "id": "gm-neuromancer",
       "subcategory_id": "gm",
       "title": "GM Talk (Neuromancer)",

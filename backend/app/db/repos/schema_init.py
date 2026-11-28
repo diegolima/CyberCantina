@@ -912,6 +912,47 @@ class SchemaInitMixin:
                 conn.execute(
                     "ALTER TABLE user_model_settings ADD COLUMN gm_tools_enabled INTEGER NULL"
                 )
+            if "chapter_max_tokens" not in ums_cols:
+                conn.execute(
+                    "ALTER TABLE user_model_settings ADD COLUMN chapter_max_tokens INTEGER NULL"
+                )
+            if "chapter_context_size" not in ums_cols:
+                conn.execute(
+                    "ALTER TABLE user_model_settings ADD COLUMN chapter_context_size INTEGER NULL"
+                )
+            if "chapter_temperature" not in ums_cols:
+                conn.execute(
+                    "ALTER TABLE user_model_settings ADD COLUMN chapter_temperature REAL NULL"
+                )
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS campaign_chapters (
+                    id TEXT PRIMARY KEY,
+                    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+                    start_turn_id TEXT NOT NULL REFERENCES turn_nodes(id) ON DELETE CASCADE,
+                    end_turn_id TEXT NOT NULL REFERENCES turn_nodes(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL DEFAULT '',
+                    summary TEXT NOT NULL DEFAULT '',
+                    novel_prose TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'generating', 'ready', 'error')),
+                    error_message TEXT NULL,
+                    user_edited INTEGER NOT NULL DEFAULT 0,
+                    pov_mode TEXT NOT NULL DEFAULT 'third_person' CHECK (pov_mode IN ('third_person', 'first_person', 'second_person')),
+                    length_preset TEXT NOT NULL DEFAULT 'standard' CHECK (length_preset IN ('concise', 'standard', 'detailed')),
+                    steering_note TEXT NOT NULL DEFAULT '',
+                    prose_model_name TEXT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_campaign_chapters_campaign ON campaign_chapters(campaign_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_campaign_chapters_end_turn ON campaign_chapters(campaign_id, end_turn_id)"
+            )
 
             conn.execute(
                 """

@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS user_model_settings (
     gm_temperature REAL NULL,
     gm_max_tokens INTEGER NULL,
     gm_tools_enabled INTEGER NULL,
+    chapter_max_tokens INTEGER NULL,
+    chapter_context_size INTEGER NULL,
+    chapter_temperature REAL NULL,
     updated_at TEXT NOT NULL
 );
 
@@ -625,3 +628,27 @@ CREATE TABLE IF NOT EXISTS gm_chat_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_gm_chat_messages_campaign
     ON gm_chat_messages(campaign_id, anchor_turn_id, created_at);
+
+-- User-defined story chapters anchored to contiguous branch turn spans
+CREATE TABLE IF NOT EXISTS campaign_chapters (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    start_turn_id TEXT NOT NULL REFERENCES turn_nodes(id) ON DELETE CASCADE,
+    end_turn_id TEXT NOT NULL REFERENCES turn_nodes(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    novel_prose TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'generating', 'ready', 'error')),
+    error_message TEXT NULL,
+    user_edited INTEGER NOT NULL DEFAULT 0,
+    pov_mode TEXT NOT NULL DEFAULT 'third_person' CHECK (pov_mode IN ('third_person', 'first_person', 'second_person')),
+    length_preset TEXT NOT NULL DEFAULT 'standard' CHECK (length_preset IN ('concise', 'standard', 'detailed')),
+    steering_note TEXT NOT NULL DEFAULT '',
+    prose_model_name TEXT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_campaign_chapters_campaign
+    ON campaign_chapters(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_campaign_chapters_end_turn
+    ON campaign_chapters(campaign_id, end_turn_id);

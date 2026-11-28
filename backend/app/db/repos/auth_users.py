@@ -489,7 +489,8 @@ class AuthUsersMixin:
                        agent_dispatch_mode, persona_disclosure_mode, clerk_mirrors_actor,
                        min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                        zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
-                       gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled
+                       gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
+                       chapter_max_tokens, chapter_context_size, chapter_temperature
                 FROM user_model_settings WHERE user_id = ?
                 """,
                 (user_id,),
@@ -554,6 +555,9 @@ class AuthUsersMixin:
                     if "gm_tools_enabled" in rkeys and row["gm_tools_enabled"] is not None
                     else None
                 ),
+                chapter_max_tokens=row["chapter_max_tokens"] if "chapter_max_tokens" in rkeys else None,
+                chapter_context_size=row["chapter_context_size"] if "chapter_context_size" in rkeys else None,
+                chapter_temperature=row["chapter_temperature"] if "chapter_temperature" in rkeys else None,
             )
         finally:
             conn.close()
@@ -596,9 +600,10 @@ class AuthUsersMixin:
                     min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                     zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
                     gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
+                    chapter_max_tokens, chapter_context_size, chapter_temperature,
                     updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     actor_profile_json = excluded.actor_profile_json,
                     clerk_profile_json = excluded.clerk_profile_json,
@@ -619,6 +624,9 @@ class AuthUsersMixin:
                     gm_temperature = excluded.gm_temperature,
                     gm_max_tokens = excluded.gm_max_tokens,
                     gm_tools_enabled = excluded.gm_tools_enabled,
+                    chapter_max_tokens = excluded.chapter_max_tokens,
+                    chapter_context_size = excluded.chapter_context_size,
+                    chapter_temperature = excluded.chapter_temperature,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -642,6 +650,9 @@ class AuthUsersMixin:
                     payload.gm_temperature,
                     payload.gm_max_tokens,
                     gm_tools_val,
+                    payload.chapter_max_tokens,
+                    payload.chapter_context_size,
+                    payload.chapter_temperature,
                     now,
                 ),
             )

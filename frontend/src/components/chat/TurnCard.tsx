@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Bookmark,
+  BookPlus,
   Bot,
   Brain,
   ChevronDown,
@@ -92,6 +93,9 @@ export interface TurnCardProps {
   onCloseSwipePopover?: () => void;
   initialDeleteConfirm?: boolean;
   onOpenContextHealthForTurn?: (turn: TurnNodeRecord) => void;
+  isInsideClosedChapter?: boolean;
+  isChapterBoundaryLocked?: boolean;
+  onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
 }
 
 export const TurnCard: React.FC<TurnCardProps> = ({
@@ -135,6 +139,9 @@ export const TurnCard: React.FC<TurnCardProps> = ({
   onCloseSwipePopover,
   initialDeleteConfirm = false,
   onOpenContextHealthForTurn,
+  isInsideClosedChapter = false,
+  isChapterBoundaryLocked = false,
+  onRequestCloseChapter,
 }) => {
   const [selectedCognitionCharIdByTurn, setSelectedCognitionCharIdByTurn] = useState<Record<string, string>>({});
   const [showRetainedIds, setShowRetainedIds] = useState<Record<string, boolean>>({});
@@ -422,6 +429,21 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                         fill={turn.is_bookmarked ? "currentColor" : "none"}
                       />
                     </button>
+                    {!isArrivalTurn &&
+                      !isInsideClosedChapter &&
+                      onRequestCloseChapter && (
+                        <button
+                          type="button"
+                          className="turn-chapter-close-btn"
+                          data-turn-close-chapter={turn.id}
+                          disabled={isBusy || isDeletingTurn}
+                          aria-label={`Close chapter at Turn #${turn.depth_index}`}
+                          title={`Close chapter ending at Turn #${turn.depth_index}`}
+                          onClick={() => onRequestCloseChapter(turn)}
+                        >
+                          <BookPlus size={14} />
+                        </button>
+                      )}
                   </div>
                   <div className="turn-prompt-slot">
                     {isEditingThisTurn && (
@@ -1355,7 +1377,7 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                           className={`btn btn-danger turn-action-btn turn-delete-btn ${
                             confirmDelete ? "turn-delete-btn--confirm" : ""
                           }`}
-                          disabled={isBusy || isDeletingTurn || hasDescendants}
+                          disabled={isBusy || isDeletingTurn || hasDescendants || isChapterBoundaryLocked}
                           onClick={() => {
                             if (!confirmDelete) {
                               setConfirmDelete(true);
@@ -1365,14 +1387,18 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                             handleDeleteLast();
                           }}
                           aria-label={
-                            hasDescendants
+                            isChapterBoundaryLocked
+                              ? "Cannot delete a turn that closes a chapter — reopen or adjust the chapter first"
+                              : hasDescendants
                               ? "Cannot delete a turn that has descendant branches"
                               : confirmDelete
                               ? "Confirm delete last turn and unfollowed swipes"
                               : "Delete last message and its unfollowed swipes"
                           }
                           title={
-                            hasDescendants
+                            isChapterBoundaryLocked
+                              ? "Cannot delete a turn that closes a chapter — reopen or adjust the chapter first"
+                              : hasDescendants
                               ? "Cannot delete a turn that has descendant branches"
                               : confirmDelete
                               ? "Tap again to permanently delete last turn and unfollowed swipes"

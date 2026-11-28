@@ -9,6 +9,8 @@ PROMPT_KEY_ACTOR_STORYTELLER_ZONE1 = "actor_zone1_storyteller_system"
 PROMPT_KEY_NARRATOR_ZONE1 = "narrator_zone1_system"
 PROMPT_KEY_GM_TALK_SYSTEM = "gm_talk_system"
 PROMPT_KEY_GM_CODEX_DRAFT = "gm_codex_draft"
+PROMPT_KEY_CHAPTER_NOVELIZER = "chapter_novelizer_system"
+PROMPT_KEY_CHAPTER_METADATA = "chapter_metadata_system"
 PROMPT_KEY_CLERK_PRE_TURN = "clerk_pre_turn_system"
 PROMPT_KEY_CHARACTER_COGNITION = "character_cognition_system"
 PROMPT_KEY_CLERK_SUMMARY = "clerk_episodic_summary_system"
@@ -31,6 +33,8 @@ ALL_PROMPT_KEYS = [
     PROMPT_KEY_NARRATOR_ZONE1,
     PROMPT_KEY_GM_TALK_SYSTEM,
     PROMPT_KEY_GM_CODEX_DRAFT,
+    PROMPT_KEY_CHAPTER_NOVELIZER,
+    PROMPT_KEY_CHAPTER_METADATA,
     PROMPT_KEY_CLERK_PRE_TURN,
     PROMPT_KEY_CHARACTER_COGNITION,
     PROMPT_KEY_CLERK_SUMMARY,
@@ -596,6 +600,31 @@ DEFAULT_GM_CODEX_DRAFT = (
     "{spoiler_policy}"
 )
 
+DEFAULT_CHAPTER_NOVELIZER_SYSTEM = (
+    "You are a literary novelist adapting an interactive roleplay scene log from {world_name} "
+    "into polished, cohesive novel prose in Markdown.\n\n"
+    "=== STORYTELLING & ADAPTATION RULES ===\n"
+    "- Perspective & Tense: {pov_directive}\n"
+    "- Length & Pacing: {length_directive}\n"
+    "- Fidelity to Events: Preserve every meaningful character decision, revelation, spatial movement, "
+    "emotional beat, and spoken line's intent from the transcript without inventing new plot twists or contradicting canon.\n"
+    "- Clean Prose Only: Omit game-system artifacts—never mention turn numbers, dice rolls, skill checks, "
+    "DCs, HP/stats, [bracketed cues], or out-of-character notes.\n"
+    "- Internal Subtext: Do not quote hidden system tags. Render emotional tension through observable action, "
+    "sensory grounding, subtext, and natural dialogue (spoken dialogue in \"quotes\", emphasis in *italics*).\n"
+    "- Formatting: Write continuous literary Markdown paragraphs (use `* * *` for clear scene breaks if locations or time shift). "
+    "Do NOT wrap the prose in a 'Chapter N:' heading or add meta commentary before or after the story.\n"
+    "{steering_directive}"
+)
+
+DEFAULT_CHAPTER_METADATA_SYSTEM = (
+    "You are the Chapter Editor for an interactive novel.\n"
+    "Given a completed novel chapter (or scene summary), return ONLY valid JSON matching ChapterMetadataLLMOutput:\n"
+    "- title: An evocative 2-7 word literary chapter title (no 'Chapter N:' prefix, no surrounding quotes).\n"
+    "- summary: Strictly ONE crisp, evocative sentence (15-25 words) teasing the core dramatic arc of the chapter "
+    "for a collapsed chapter card."
+)
+
 _STORYTELLER_CORE_DIRECTIVES = (
     "=== AFFECTIVE MASKING & COMPOSURE DIRECTIVE ===\n"
     "Translate each character's <internal_affective_state> and <feeling> attributes into outward narrative performance:\n"
@@ -673,6 +702,8 @@ FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_NARRATOR_ZONE1: DEFAULT_NARRATOR_ZONE1_SYSTEM,
     PROMPT_KEY_GM_TALK_SYSTEM: DEFAULT_GM_TALK_SYSTEM,
     PROMPT_KEY_GM_CODEX_DRAFT: DEFAULT_GM_CODEX_DRAFT,
+    PROMPT_KEY_CHAPTER_NOVELIZER: DEFAULT_CHAPTER_NOVELIZER_SYSTEM,
+    PROMPT_KEY_CHAPTER_METADATA: DEFAULT_CHAPTER_METADATA_SYSTEM,
     PROMPT_KEY_CLERK_PRE_TURN: DEFAULT_CLERK_PRE_TURN_SYSTEM,
     PROMPT_KEY_CHARACTER_COGNITION: DEFAULT_CHARACTER_COGNITION_SYSTEM,
     PROMPT_KEY_CLERK_SUMMARY: DEFAULT_CLERK_EPISODIC_SUMMARY_SYSTEM,
@@ -1054,6 +1085,31 @@ PROMPTS_METADATA = [
         ],
         # Draft extraction enforces GmWorldLoreDraftLLMOutput via constrained JSON schema.
         "required_tags": [],
+    },
+    {
+        "key": PROMPT_KEY_CHAPTER_NOVELIZER,
+        "title": "Chapter Novelizer (Prose LLM)",
+        "description": (
+            "Transforms a closed chapter's turn transcript into literary Markdown novel prose "
+            "using the configured POV, pacing preset, and optional user steering note."
+        ),
+        "available_variables": [
+            {"name": "world_name", "description": "Name of the active campaign world"},
+            {"name": "pov_directive", "description": "Perspective and tense instructions (3rd/1st/2nd person)"},
+            {"name": "length_directive", "description": "Pacing and target length guidance (concise/standard/detailed)"},
+            {"name": "steering_directive", "description": "Optional user direction or empty string"},
+        ],
+        "required_tags": [],
+    },
+    {
+        "key": PROMPT_KEY_CHAPTER_METADATA,
+        "title": "Chapter Title & Card Summary (Clerk LLM)",
+        "description": (
+            "Generates a short evocative chapter title and one-line collapsed-card summary "
+            "after chapter novel prose completes."
+        ),
+        "available_variables": [],
+        "required_tags": ["ChapterMetadataLLMOutput"],
     },
     {
         "key": PROMPT_KEY_WIZARD_WORLD,

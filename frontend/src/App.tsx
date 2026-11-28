@@ -22,6 +22,8 @@ import {
 import type { CodexFocusRequest } from "./components/world/WorldCodexTab";
 import { PartyManagementModal } from "./components/party/PartyManagementModal";
 import { StoryModal, type StoryModalTab } from "./components/story/StoryModal";
+import { ChapterCreateModal } from "./components/story/ChapterCreateModal";
+import type { PendingChapterStreamRequest } from "./components/story/StoryChaptersTab";
 import { ExportCampaignModal } from "./components/ExportCampaignModal";
 import { countVisibleTimelines } from "./components/story/branchGraphLayout";
 import { buildCampaignCharacterEntries } from "./components/world/codexHelpers";
@@ -120,6 +122,10 @@ const AppShell: React.FC = () => {
     useState<CodexFocusRequest | null>(null);
   const codexFocusNonceRef = useRef(0);
   const [storyModalTab, setStoryModalTab] = useState<StoryModalTab | null>(null);
+  const [storyInitialChapterId, setStoryInitialChapterId] = useState<string | null>(null);
+  const [pendingChapterStream, setPendingChapterStream] =
+    useState<PendingChapterStreamRequest | null>(null);
+  const [chapterCreateTargetTurnId, setChapterCreateTargetTurnId] = useState<string | null>(null);
   const [scrollTargetTurn, setScrollTargetTurn] = useState<{
     turnId: string;
     nonce: number;
@@ -1165,6 +1171,14 @@ const AppShell: React.FC = () => {
             setCampaignWorldSheetTab("codex");
           }}
           onOpenMechanicsHelp={handleOpenMechanicsGuide}
+          onOpenChapterInStory={(chapterId) => {
+            layout.closeOverlays();
+            setStoryInitialChapterId(chapterId);
+            setStoryModalTab("chapters");
+          }}
+          onRequestCloseChapter={(turn) => {
+            setChapterCreateTargetTurnId(turn.id);
+          }}
         />
       ) : (
         <HomeScreen
@@ -1337,7 +1351,17 @@ const AppShell: React.FC = () => {
         <StoryModal
           isOpen={storyModalTab !== null}
           initialTab={storyModalTab}
-          onClose={() => setStoryModalTab(null)}
+          initialChapterId={storyInitialChapterId}
+          pendingChapterStream={pendingChapterStream}
+          onClearPendingChapterStream={() => setPendingChapterStream(null)}
+          onCampaignBundleChange={setBundle}
+          onOpenNewChapterModal={() => {
+            setChapterCreateTargetTurnId("");
+          }}
+          onClose={() => {
+            setStoryModalTab(null);
+            setStoryInitialChapterId(null);
+          }}
           bundle={bundle}
           memoryConfig={appSettings?.memory_config}
           isMutatingLocked={isStreaming || isPhase4Running}
@@ -1347,6 +1371,43 @@ const AppShell: React.FC = () => {
           onUpdateMajorEvent={handleUpdateCampaignMajorEvent}
           onDeleteMajorEvent={handleDeleteCampaignMajorEvent}
           onOpenMechanicsHelp={handleOpenMechanicsGuide}
+        />
+      )}
+
+      {bundle && chapterCreateTargetTurnId !== null && (
+        <ChapterCreateModal
+          isOpen={chapterCreateTargetTurnId !== null}
+          campaignId={bundle.campaign.id}
+          turns={bundle.active_branch_turns}
+          chapters={bundle.chapters ?? []}
+          initialEndTurnId={chapterCreateTargetTurnId || null}
+          isBusy={isStreaming || isPhase4Running}
+          onClose={() => setChapterCreateTargetTurnId(null)}
+          onCreatedManual={(updatedBundle) => {
+            setBundle(updatedBundle);
+            setChapterCreateTargetTurnId(null);
+          }}
+          onCreateAndStream={({
+            bundle: updatedBundle,
+            chapterId,
+            povMode,
+            lengthPreset,
+            steeringNote,
+            keepExistingTitle,
+          }) => {
+            setBundle(updatedBundle);
+            setChapterCreateTargetTurnId(null);
+            setStoryInitialChapterId(chapterId);
+            setPendingChapterStream({
+              chapterId,
+              povMode,
+              lengthPreset,
+              steeringNote,
+              keepExistingTitle,
+              overwriteUserEdits: true,
+            });
+            setStoryModalTab("chapters");
+          }}
         />
       )}
 

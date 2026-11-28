@@ -19,6 +19,7 @@ from app.db.repos.world_locations import WorldLocationsMixin
 from app.db.repos.characters import CharactersMixin
 from app.db.repos.personas import PersonasMixin
 from app.db.repos.campaigns import CampaignsMixin
+from app.db.repos.chapters import ChapterBoundaryConflictError, ChaptersMixin
 from app.db.repos.prompt_presets import PromptPresetsMixin
 from app.db.repos.turns import TurnsBranchesMixin
 from app.db.repos.campaign_spatial import CampaignMapOpsMixin

@@ -8,6 +8,7 @@ from typing import Any
 import uuid
 import numpy as np
 from app.db.vector_store import combine_entry_text, embed_text
+from app.db.repos.chapters import ChapterBoundaryConflictError
 from app.schemas.character import (
     CharacterRecord,
     CharacterStateSnapshot,
@@ -1349,6 +1350,21 @@ class TurnsBranchesMixin:
 
             placeholders = ",".join("?" for _ in deleted_ids)
 
+            # 0. Block deleting turns that anchor a closed chapter boundary
+            chapter_hit = conn.execute(
+                f"""
+                SELECT id FROM campaign_chapters
+                WHERE campaign_id = ?
+                  AND (end_turn_id IN ({placeholders}) OR start_turn_id IN ({placeholders}))
+                LIMIT 1
+                """,
+                [campaign_id, *deleted_ids, *deleted_ids],
+            ).fetchone()
+            if chapter_hit is not None:
+                raise ChapterBoundaryConflictError(
+                    "Cannot delete a turn that closes a chapter. Reopen or adjust the chapter first."
+                )
+
             # 1. Roll back active_leaf_turn_id to parent_id if the active leaf is being deleted
             if leaf_turn.id in deleted_ids:
                 conn.execute(
@@ -1642,6 +1658,7 @@ class TurnsBranchesMixin:
             world_lore_nodes=world_filtered.lore_nodes,
             episodic_chunks=episodic_chunks,
             all_episodic_chunks=all_episodic_chunks,
+            chapters=self.list_campaign_chapters_for_branch(campaign_id, branch_turns),
         )
 
     def _filter_deleted_turn_media(self, turns: list[TurnNodeRecord]) -> None:

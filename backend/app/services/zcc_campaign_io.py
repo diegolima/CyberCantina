@@ -242,6 +242,19 @@ def extract_campaign_export_bundle(
                     (campaign_id, *turn_params),
                 ).fetchall()
             ]
+            campaign_chapters = [
+                dict(r)
+                for r in conn.execute(
+                    f"""
+                    SELECT * FROM campaign_chapters
+                    WHERE campaign_id = ?
+                      AND start_turn_id IN ({placeholders})
+                      AND end_turn_id IN ({placeholders})
+                    ORDER BY created_at ASC, rowid ASC
+                    """,
+                    (campaign_id, *turn_params, *turn_params),
+                ).fetchall()
+            ]
 
             # Improvised map deltas belonging strictly to exported_turn_ids
             world_id = str(camp_row["world_id"])
@@ -332,6 +345,7 @@ def extract_campaign_export_bundle(
             persona_turn_states = []
             spatial_overrides = []
             episodic_chunks = []
+            campaign_chapters = []
             imp_containers = []
             imp_locations = []
             imp_edges = []
@@ -484,6 +498,7 @@ def extract_campaign_export_bundle(
             "container_lore_overrides": cont_lore_overrides,
         },
         "episodic_chunks": episodic_chunks,
+        "campaign_chapters": campaign_chapters,
         "vector_entries": exported_vectors,
         "gm_chat_messages": gm_chat_messages,
     }
@@ -1729,6 +1744,51 @@ def ingest_campaigns_atomic(
                         _remap_id_list_json(ch.get("witness_character_ids_json"), id_remap),
                         int(ch.get("salience_score") or 5),
                         str(ch.get("created_at") or now),
+                    ),
+                )
+
+            # 10b. Insert campaign_chapters (remapping start/end turn IDs)
+            for chap in camp.get("campaign_chapters") or []:
+                if not isinstance(chap, dict):
+                    continue
+                mapped_start = id_remap.get(str(chap.get("start_turn_id") or ""))
+                mapped_end = id_remap.get(str(chap.get("end_turn_id") or ""))
+                if not mapped_start or not mapped_end:
+                    continue
+                raw_status = str(chap.get("status") or "draft")
+                chap_status = "draft" if raw_status == "generating" else (
+                    raw_status if raw_status in ("draft", "ready", "error") else "draft"
+                )
+                raw_pov = str(chap.get("pov_mode") or "third_person")
+                chap_pov = raw_pov if raw_pov in ("third_person", "first_person", "second_person") else "third_person"
+                raw_len = str(chap.get("length_preset") or "standard")
+                chap_len = raw_len if raw_len in ("concise", "standard", "detailed") else "standard"
+                conn.execute(
+                    """
+                    INSERT INTO campaign_chapters (
+                        id, campaign_id, start_turn_id, end_turn_id, title, summary,
+                        novel_prose, status, error_message, user_edited, pov_mode,
+                        length_preset, steering_note, prose_model_name, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"chap_{uuid.uuid4().hex[:12]}",
+                        new_camp_id,
+                        mapped_start,
+                        mapped_end,
+                        str(chap.get("title") or ""),
+                        str(chap.get("summary") or ""),
+                        str(chap.get("novel_prose") or ""),
+                        chap_status,
+                        chap.get("error_message"),
+                        1 if chap.get("user_edited") else 0,
+                        chap_pov,
+                        chap_len,
+                        str(chap.get("steering_note") or ""),
+                        chap.get("prose_model_name"),
+                        str(chap.get("created_at") or now),
+                        str(chap.get("updated_at") or now),
                     ),
                 )
 

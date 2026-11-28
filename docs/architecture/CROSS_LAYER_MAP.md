@@ -31,6 +31,14 @@
 | `GET` | `/api/campaigns` | `app.routers.campaign_routes.crud_and_state.list_campaigns` | `list` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns` | `app.routers.campaign_routes.crud_and_state.create_campaign` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign` | `dict` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/chapters` | `app.routers.campaign_routes.chapter_routes.create_campaign_chapter` | `ChapterCreateResponse` | `frontend/src/api/chapters.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/chapters/estimate` | `app.routers.campaign_routes.chapter_routes.estimate_campaign_chapter` | `ChapterEstimateResponse` | `frontend/src/api/chapters.ts` |
+| `DELETE` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}` | `app.routers.campaign_routes.chapter_routes.delete_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}` | `app.routers.campaign_routes.chapter_routes.update_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/boundary` | `app.routers.campaign_routes.chapter_routes.update_campaign_chapter_boundary` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/generate/stream` | `app.routers.campaign_routes.chapter_routes.stream_campaign_chapter_generation` | — | `frontend/src/api/chapters.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/merge` | `app.routers.campaign_routes.chapter_routes.merge_campaign_chapters` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/split` | `app.routers.campaign_routes.chapter_routes.split_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters` | `app.routers.campaign_routes.crud_and_state.add_campaign_character` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_character_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/memories` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_memories` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -189,6 +197,8 @@
 
 ```mermaid
 erDiagram
+    campaigns ||--o{ campaign_chapters : references
+    turn_nodes ||--o{ campaign_chapters : references
     campaigns ||--o{ campaign_character_memories : references
     characters ||--o{ campaign_character_memories : references
     campaigns ||--o{ campaign_characters : references
@@ -292,6 +302,7 @@ erDiagram
 | `chloromancer_runs` | — |
 | `admin_messages` | — |
 | `gm_chat_messages` | `campaigns`, `turn_nodes` |
+| `campaign_chapters` | `campaigns`, `turn_nodes` |
 
 ## 3. Domain Package File Index
 
@@ -341,6 +352,7 @@ erDiagram
 | `backend/app/db/repos/campaign_map_update.py` | Campaign full map bulk update and spatial synchronization. |
 | `backend/app/db/repos/campaign_spatial.py` | Campaign location overrides, edges, spatial projections, and row mappers. |
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
+| `backend/app/db/repos/chapters.py` | Branch-aware SQLite persistence for user-defined campaign chapters. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
 | `backend/app/db/repos/chloromancer.py` | Chloromancer housekeeping run-history persistence. |
@@ -382,6 +394,12 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/affective_engine.py` | CARE-v1 Affective Mathematics, Lexical Rendering, Hydration & Post-Turn Appraisal Engine. |
+
+#### `app.engine.chapter_novelizer`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/chapter_novelizer.py` | Novel chapter transcript preparation, streaming novelization, and metadata synthesis. |
 
 #### `app.engine.char_agent`
 
@@ -617,6 +635,7 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/routers/campaign_routes/__init__.py` | Campaign REST & SSE endpoints package. |
+| `backend/app/routers/campaign_routes/chapter_routes.py` | REST and SSE streaming endpoints for user-defined campaign chapters. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
@@ -631,6 +650,7 @@ erDiagram
 | `backend/app/schemas/admin_messages.py` | Pydantic v2 schemas for Admin Communication Messages. |
 | `backend/app/schemas/affective.py` | Core Pydantic schemas, enums, and archetype presets for the CARE psychology engine. |
 | `backend/app/schemas/auth.py` | Pydantic schemas for Multi-User Authentication, WebAuthn Passkeys, Profile, and Admin. |
+| `backend/app/schemas/chapter.py` | Leaf schemas for user-defined campaign chapters and novelization. |
 | `backend/app/schemas/character.py` | Character, psyche, memory shard, and cognition schemas. |
 | `backend/app/schemas/enrich.py` | Pydantic schemas for the AI Magic Wand text enrichment endpoint. |
 | `backend/app/schemas/gm.py` | Leaf Pydantic v2 schemas for GM Talk ('Neuromancer') out-of-character chat. |
@@ -707,6 +727,7 @@ erDiagram
 | `frontend/src/api/adminMessages.ts` |
 | `frontend/src/api/auth.ts` |
 | `frontend/src/api/campaigns.ts` |
+| `frontend/src/api/chapters.ts` |
 | `frontend/src/api/characters.ts` |
 | `frontend/src/api/client.ts` |
 | `frontend/src/api/gm.ts` |
@@ -792,6 +813,7 @@ erDiagram
 | File |
 | :--- |
 | `frontend/src/components/chat/ArrivalDescriptionCards.tsx` |
+| `frontend/src/components/chat/ChapterCard.tsx` |
 | `frontend/src/components/chat/ChatComposer.tsx` |
 | `frontend/src/components/chat/ContextHealthModal.tsx` |
 | `frontend/src/components/chat/ContextHealthPill.tsx` |
@@ -914,8 +936,11 @@ erDiagram
 | File |
 | :--- |
 | `frontend/src/components/story/BranchGraphCanvas.tsx` |
+| `frontend/src/components/story/ChapterCreateModal.tsx` |
+| `frontend/src/components/story/StoryChaptersTab.tsx` |
 | `frontend/src/components/story/StoryModal.tsx` |
 | `frontend/src/components/story/branchGraphLayout.ts` |
+| `frontend/src/components/story/chapterHelpers.ts` |
 | `frontend/src/components/story/storyBookmarks.ts` |
 | `frontend/src/components/story/storyMajorEvents.ts` |
 
@@ -993,6 +1018,7 @@ erDiagram
 | `frontend/src/types/adminMessages.ts` |
 | `frontend/src/types/affective.ts` |
 | `frontend/src/types/auth.ts` |
+| `frontend/src/types/chapter.ts` |
 | `frontend/src/types/character.ts` |
 | `frontend/src/types/gm.ts` |
 | `frontend/src/types/importExport.ts` |

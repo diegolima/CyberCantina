@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   GitBranch,
@@ -32,13 +33,21 @@ import {
   buildStoryMajorEvents,
   type StoryMajorEventItem,
 } from "./storyMajorEvents";
+import {
+  type PendingChapterStreamRequest,
+  StoryChaptersTab,
+} from "./StoryChaptersTab";
 
-export type StoryModalTab = "summary" | "major_events" | "timelines" | "bookmarks";
+export type StoryModalTab = "chapters" | "summary" | "major_events" | "timelines" | "bookmarks";
 
 const STORY_TAB_HELP: Record<
   StoryModalTab,
   { topicId: MechanicsTopicId; label: string }
 > = {
+  chapters: {
+    topicId: "timelines-chapters",
+    label: "Campaign Chapters & Novelization",
+  },
   summary: {
     topicId: "memory-3-tier",
     label: "How the AI Remembers (3-Tier Memory)",
@@ -77,6 +86,11 @@ export interface StoryModalProps {
   ) => Promise<void> | void;
   onDeleteMajorEvent?: (turnId: string) => Promise<void> | void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  initialChapterId?: string | null;
+  pendingChapterStream?: PendingChapterStreamRequest | null;
+  onClearPendingChapterStream?: () => void;
+  onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
+  onOpenNewChapterModal?: () => void;
 }
 
 export const StoryModal: React.FC<StoryModalProps> = ({
@@ -94,8 +108,16 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   onUpdateMajorEvent,
   onDeleteMajorEvent,
   onOpenMechanicsHelp,
+  initialChapterId = null,
+  pendingChapterStream = null,
+  onClearPendingChapterStream,
+  onCampaignBundleChange,
+  onOpenNewChapterModal,
 }) => {
   const [activeTab, setActiveTab] = useState<StoryModalTab>(initialTab);
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(
+    initialChapterId
+  );
   const [bookmarkQuery, setBookmarkQuery] = useState("");
   const [focusedTimelineTurnId, setFocusedTimelineTurnId] = useState<string | null>(
     null
@@ -119,13 +141,14 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setSelectedChapterId(initialChapterId);
       setFocusedTimelineTurnId(null);
       setBookmarkQuery("");
       setExpandedMajorEventKey(initialExpandedMajorEventKey);
       setEditingEventKey(null);
       setMajorEventError(null);
     }
-  }, [isOpen, initialTab, initialExpandedMajorEventKey]);
+  }, [isOpen, initialTab, initialChapterId, initialExpandedMajorEventKey]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalDialog({
@@ -283,6 +306,21 @@ export const StoryModal: React.FC<StoryModalProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === "chapters"}
+              className={`story-modal-tab ${activeTab === "chapters" ? "active" : ""}`}
+              onClick={() => setActiveTab("chapters")}
+            >
+              <BookOpen size={14} />
+              <span>Chapters</span>
+              {(bundle.chapters?.length ?? 0) > 0 && (
+                <span className="story-modal-tab-count">
+                  {bundle.chapters?.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === "summary"}
               className={`story-modal-tab ${activeTab === "summary" ? "active" : ""}`}
               onClick={() => setActiveTab("summary")}
@@ -356,7 +394,18 @@ export const StoryModal: React.FC<StoryModalProps> = ({
         </div>
 
         <div className="story-modal-body">
-          {activeTab === "summary" ? (
+          {activeTab === "chapters" ? (
+            <StoryChaptersTab
+              bundle={bundle}
+              isMutatingLocked={isMutatingLocked}
+              selectedChapterId={selectedChapterId}
+              onSelectChapterId={setSelectedChapterId}
+              onCampaignBundleChange={onCampaignBundleChange}
+              onOpenNewChapterModal={onOpenNewChapterModal}
+              pendingStreamRequest={pendingChapterStream}
+              onClearPendingStreamRequest={onClearPendingChapterStream}
+            />
+          ) : activeTab === "summary" ? (
             <div className="story-summary-panel" role="tabpanel" aria-label="Story Summary">
               <div className="story-summary-scope-note">
                 Showing condensed episodic summaries for the{" "}

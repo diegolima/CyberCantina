@@ -7,6 +7,7 @@ import type {
   RelationalEventSpec,
   ThreatLevel,
 } from "./affective";
+import type { CampaignChapterRecord } from "./chapter";
 import type {
   CharacterObjective,
   CharacterRecord,
@@ -659,6 +660,7 @@ export interface CampaignStateBundle {
   world_lore_nodes?: LoreNode[];
   episodic_chunks: EpisodicChunkRecord[];
   all_episodic_chunks?: EpisodicChunkRecord[];
+  chapters?: CampaignChapterRecord[];
 }
 
 export interface LiveStreamState {

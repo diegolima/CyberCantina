@@ -75,7 +75,13 @@ import {
   type ChatStageProps,
 } from "./chat/chatHelpers";
 import { TurnCard } from "./chat/TurnCard";
+import { ChapterCard } from "./chat/ChapterCard";
 import { getLatestBranchTurnId } from "./chat/arrivalHelpers";
+import {
+  findChapterForTurnId,
+  groupBranchTurnsByChapters,
+  isTurnProtectedByChapterBoundary,
+} from "./story/chapterHelpers";
 import { LiveStreamingTurnCard } from "./chat/LiveStreamingTurnCard";
 import { ChatComposer } from "./chat/ChatComposer";
 import { GmTalkDrawer } from "./chat/GmTalkDrawer";
@@ -114,6 +120,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onCampaignBundleChange,
   onOpenCodex,
   onOpenMechanicsHelp,
+  onOpenChapterInStory,
+  onRequestCloseChapter,
 }) => {
   const isBusy = isStreaming || isPhase4Running;
   const [inputText, setInputText] = useState("");
@@ -150,6 +158,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   } | null>(null);
   const [inspectedTelemetryTurnId, setInspectedTelemetryTurnId] = useState<string | null>(null);
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
+  const [expandedChapterIds, setExpandedChapterIds] = useState<Record<string, boolean>>({});
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const turnFeedRef = useRef<HTMLDivElement | null>(null);
   const gmDrawerRef = useRef<HTMLElement | null>(null);
@@ -302,26 +311,48 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setArrivalManualOverrides({});
   }, [lastTurnId]);
 
+  // Collapse all closed chapters by default when opening or switching campaigns
+  useEffect(() => {
+    setExpandedChapterIds({});
+  }, [bundle.campaign.id]);
+
   // Scroll to a targeted turn card (from Story -> Branch Graph Zoom / Timeline Switch)
   useEffect(() => {
     if (!scrollTargetTurn) return;
     const targetId = scrollTargetTurn.turnId;
-    const feed = turnFeedRef.current;
-    if (!feed) return;
-    const cards = Array.from(feed.querySelectorAll<HTMLElement>("[data-turn-id]"));
-    const el = cards.find((node) => node.getAttribute("data-turn-id") === targetId);
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const containingChapter = findChapterForTurnId(
+      bundle.active_branch_turns,
+      bundle.chapters,
+      targetId
+    );
+    if (containingChapter) {
+      setExpandedChapterIds((prev) =>
+        prev[containingChapter.id] ? prev : { ...prev, [containingChapter.id]: true }
+      );
     }
+
+    const scrollTimer = window.setTimeout(() => {
+      const feed = turnFeedRef.current;
+      if (!feed) return;
+      const cards = Array.from(feed.querySelectorAll<HTMLElement>("[data-turn-id]"));
+      const el = cards.find((node) => node.getAttribute("data-turn-id") === targetId);
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 0);
+
+    let highlightTimer: number | undefined;
     if (scrollTargetTurn.highlight !== false) {
       setHighlightedTurnId(targetId);
-      const timer = window.setTimeout(() => {
+      highlightTimer = window.setTimeout(() => {
         setHighlightedTurnId((curr) => (curr === targetId ? null : curr));
       }, 1700);
-      return () => window.clearTimeout(timer);
     }
-    return undefined;
-  }, [scrollTargetTurn]);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
+    };
+  }, [scrollTargetTurn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focus composer after branching from Story -> Branch Graph
   useEffect(() => {
@@ -1931,91 +1962,130 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             setShowJumpToLatest((prev) => (prev === away ? prev : away));
           }}
         >
-        {bundle.active_branch_turns.map((turn, turnIdx) => {
-          const isRoot = turn.depth_index === 0;
-          const isLastTurn =
-            !isRoot && turnIdx === bundle.active_branch_turns.length - 1;
-          const isEditingThisTurn = isLastTurn && editingTurn?.id === turn.id;
-          const defaultCogOpen =
-            !isMobileLayout &&
-            turn.depth_index === bundle.active_branch_turns.length - 1;
-          const cogOpen = openCognitionIds[turn.id] ?? defaultCogOpen;
-          const memOpen = openMemoryIds[turn.id] ?? false;
-          const siblings = siblingsByParent[turn.parent_turn_id ?? "ROOT"] || [];
-          const hasDescendants = (childCountByParent[turn.id] ?? 0) > 0;
-
-          return (
-            <TurnCard
-              key={turn.id}
-              turn={turn}
-              turnIdx={turnIdx}
-              bundle={bundle}
-              character={character}
-              allCampaignCharacters={allCampaignCharacters}
-              presentCharacterIds={presentCharacterIds}
-              siblings={siblings}
-              isBusy={isBusy}
-              isDeletingTurn={isDeletingTurn}
-              isEditingThisTurn={isEditingThisTurn}
-              hasActiveEditingTurn={Boolean(editingTurn)}
-              hasDeleteLastHandler={Boolean(onDeleteLastTurn)}
-              hasDescendants={hasDescendants}
-              isHighlighted={highlightedTurnId === turn.id}
-              cogOpen={cogOpen}
-              memOpen={memOpen}
-              phase4ProgressByTurn={phase4ProgressByTurn}
-              lastTurnId={lastTurnId}
-              arrivalManualOverrides={arrivalManualOverrides}
-              onToggleArrivalCard={handleToggleArrivalCard}
-              onToggleCognition={toggleCognition}
-              onToggleMemories={toggleMemories}
-              onCheckoutTurn={(tid) => {
-                setOpenTurnPopover(null);
-                return onCheckoutTurn(tid);
-              }}
-              onBranchFromTurn={handleBranchFromTurn}
-              onStartEdit={handleStartEdit}
-              onCancelEdit={handleCancelEdit}
-              onSwipeRegenerate={handleSwipeRegenerate}
-              onDeleteLast={handleDeleteLast}
-              onOpenAgentModal={setActiveAgentModal}
-              onUpdateTurnBookmark={onUpdateTurnBookmark}
-              onSummarizeTurnForBookmark={onSummarizeTurnForBookmark}
-              childCountByTurnId={childCountByParent}
-              isModelPopoverOpen={
-                openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "model"
-              }
-              onToggleModelPopover={(tid) =>
-                setOpenTurnPopover((prev) =>
-                  prev?.turnId === tid && prev.kind === "model"
-                    ? null
-                    : { turnId: tid, kind: "model" }
-                )
-              }
-              onCloseModelPopover={() =>
-                setOpenTurnPopover((prev) => (prev?.kind === "model" ? null : prev))
-              }
-              isSwipePopoverOpen={
-                openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "swipe"
-              }
-              onToggleSwipePopover={(tid) =>
-                setOpenTurnPopover((prev) =>
-                  prev?.turnId === tid && prev.kind === "swipe"
-                    ? null
-                    : { turnId: tid, kind: "swipe" }
-                )
-              }
-              onCloseSwipePopover={() =>
-                setOpenTurnPopover((prev) => (prev?.kind === "swipe" ? null : prev))
-              }
-              onOpenContextHealthForTurn={(t) => {
-                setOpenTurnPopover(null);
-                setInspectedTelemetryTurnId(t.id);
-                setIsContextHealthOpen(true);
-              }}
-            />
+        {(() => {
+          const feedSegments = groupBranchTurnsByChapters(
+            bundle.active_branch_turns,
+            bundle.chapters
           );
-        })}
+          const renderTurnItem = (
+            turn: TurnNodeRecord,
+            turnIdx: number,
+            insideChapter: boolean
+          ) => {
+            const isRoot = turn.depth_index === 0;
+            const isLastTurn =
+              !isRoot && turnIdx === bundle.active_branch_turns.length - 1;
+            const isEditingThisTurn = isLastTurn && editingTurn?.id === turn.id;
+            const defaultCogOpen =
+              !isMobileLayout &&
+              turn.depth_index === bundle.active_branch_turns.length - 1;
+            const cogOpen = openCognitionIds[turn.id] ?? defaultCogOpen;
+            const memOpen = openMemoryIds[turn.id] ?? false;
+            const siblings = siblingsByParent[turn.parent_turn_id ?? "ROOT"] || [];
+            const hasDescendants = (childCountByParent[turn.id] ?? 0) > 0;
+            const isChapterBoundaryLocked = isTurnProtectedByChapterBoundary(
+              turn.id,
+              bundle.chapters
+            );
+
+            return (
+              <TurnCard
+                key={turn.id}
+                turn={turn}
+                turnIdx={turnIdx}
+                bundle={bundle}
+                character={character}
+                allCampaignCharacters={allCampaignCharacters}
+                presentCharacterIds={presentCharacterIds}
+                siblings={siblings}
+                isBusy={isBusy}
+                isDeletingTurn={isDeletingTurn}
+                isEditingThisTurn={isEditingThisTurn}
+                hasActiveEditingTurn={Boolean(editingTurn)}
+                hasDeleteLastHandler={Boolean(onDeleteLastTurn)}
+                hasDescendants={hasDescendants}
+                isHighlighted={highlightedTurnId === turn.id}
+                cogOpen={cogOpen}
+                memOpen={memOpen}
+                phase4ProgressByTurn={phase4ProgressByTurn}
+                lastTurnId={lastTurnId}
+                arrivalManualOverrides={arrivalManualOverrides}
+                onToggleArrivalCard={handleToggleArrivalCard}
+                onToggleCognition={toggleCognition}
+                onToggleMemories={toggleMemories}
+                onCheckoutTurn={(tid) => {
+                  setOpenTurnPopover(null);
+                  return onCheckoutTurn(tid);
+                }}
+                onBranchFromTurn={handleBranchFromTurn}
+                onStartEdit={handleStartEdit}
+                onCancelEdit={handleCancelEdit}
+                onSwipeRegenerate={handleSwipeRegenerate}
+                onDeleteLast={handleDeleteLast}
+                onOpenAgentModal={setActiveAgentModal}
+                onUpdateTurnBookmark={onUpdateTurnBookmark}
+                onSummarizeTurnForBookmark={onSummarizeTurnForBookmark}
+                childCountByTurnId={childCountByParent}
+                isModelPopoverOpen={
+                  openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "model"
+                }
+                onToggleModelPopover={(tid) =>
+                  setOpenTurnPopover((prev) =>
+                    prev?.turnId === tid && prev.kind === "model"
+                      ? null
+                      : { turnId: tid, kind: "model" }
+                  )
+                }
+                onCloseModelPopover={() =>
+                  setOpenTurnPopover((prev) => (prev?.kind === "model" ? null : prev))
+                }
+                isSwipePopoverOpen={
+                  openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "swipe"
+                }
+                onToggleSwipePopover={(tid) =>
+                  setOpenTurnPopover((prev) =>
+                    prev?.turnId === tid && prev.kind === "swipe"
+                      ? null
+                      : { turnId: tid, kind: "swipe" }
+                  )
+                }
+                onCloseSwipePopover={() =>
+                  setOpenTurnPopover((prev) => (prev?.kind === "swipe" ? null : prev))
+                }
+                onOpenContextHealthForTurn={(t) => {
+                  setOpenTurnPopover(null);
+                  setInspectedTelemetryTurnId(t.id);
+                  setIsContextHealthOpen(true);
+                }}
+                isInsideClosedChapter={insideChapter}
+                isChapterBoundaryLocked={isChapterBoundaryLocked}
+                onRequestCloseChapter={onRequestCloseChapter}
+              />
+            );
+          };
+
+          return feedSegments.map((seg) => {
+            if (seg.kind === "turn") {
+              return renderTurnItem(seg.turn, seg.turnIdx, false);
+            }
+            const isExpanded = Boolean(expandedChapterIds[seg.chapter.id]);
+            return (
+              <ChapterCard
+                key={seg.chapter.id}
+                chapter={seg.chapter}
+                isExpanded={isExpanded}
+                onToggleExpand={(cid) =>
+                  setExpandedChapterIds((prev) => ({ ...prev, [cid]: !prev[cid] }))
+                }
+                onOpenInStory={(cid) => onOpenChapterInStory?.(cid)}
+              >
+                {seg.turns.map((item) =>
+                  renderTurnItem(item.turn, item.turnIdx, true)
+                )}
+              </ChapterCard>
+            );
+          });
+        })()}
 
         {/* In-Stage Rewind Continuity Banner when active leaf has preserved future continuations */}
         {!liveStream && lastBranchTurn && activeLeafContinuationCount > 0 && (

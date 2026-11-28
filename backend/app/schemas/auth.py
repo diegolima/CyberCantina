@@ -333,6 +333,9 @@ class UserModelSettingsPayload(BaseModel):
     gm_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     gm_max_tokens: int | None = Field(default=None, ge=128, le=4096)
     gm_tools_enabled: bool | None = None
+    chapter_max_tokens: int | None = Field(default=None, ge=512, le=16384)
+    chapter_context_size: int | None = Field(default=None, ge=4096, le=131072)
+    chapter_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
 
 
 class EffectiveWarning(BaseModel):
@@ -376,6 +379,9 @@ class ProfileModelSettingsResponse(BaseModel):
     effective_gm_temperature: float = 0.5
     effective_gm_max_tokens: int = 1024
     effective_gm_tools_enabled: bool = False
+    effective_chapter_max_tokens: int = 4096
+    effective_chapter_context_size: int | None = None
+    effective_chapter_temperature: float = 0.7
     user_actor_profile: ModelProfile | None = None
     user_clerk_profile: ModelProfile | None = None
     user_working_memory_turns: int | None = None
@@ -393,6 +399,9 @@ class ProfileModelSettingsResponse(BaseModel):
     user_gm_temperature: float | None = None
     user_gm_max_tokens: int | None = None
     user_gm_tools_enabled: bool | None = None
+    user_chapter_max_tokens: int | None = None
+    user_chapter_context_size: int | None = None
+    user_chapter_temperature: float | None = None
     active_prompt_preset_id: str | None = None
     default_actor_profile: ModelProfile
     default_clerk_profile: ModelProfile
@@ -411,4 +420,7 @@ class ProfileModelSettingsResponse(BaseModel):
     default_gm_temperature: float = 0.5
     default_gm_max_tokens: int = 1024
     default_gm_tools_enabled: bool = False
+    default_chapter_max_tokens: int = 4096
+    default_chapter_context_size: int | None = None
+    default_chapter_temperature: float = 0.7
     default_embedding_profile: EmbeddingProfile | None = None

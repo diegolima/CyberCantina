@@ -267,6 +267,24 @@ class AppSettings(BaseModel):
         default=False,
         description="When True, GM Talk uses native LLM tool calling for read-only lookups and World Codex proposals (requires a tool-capable GM model).",
     )
+    chapter_max_tokens: int = Field(
+        default=4096,
+        ge=512,
+        le=16384,
+        description="Default maximum output tokens per novel chapter generation pass.",
+    )
+    chapter_context_size: int | None = Field(
+        default=None,
+        ge=4096,
+        le=131072,
+        description="Optional dedicated context window for novel chapter generation (None inherits Actor context_size to avoid Ollama VRAM reloads).",
+    )
+    chapter_temperature: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=2.0,
+        description="Default sampling temperature for novel chapter generation.",
+    )
     agent_dispatch_mode: AgentDispatchMode = Field(
         default="sequential",
         description=(

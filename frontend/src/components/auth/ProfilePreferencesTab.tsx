@@ -78,6 +78,9 @@ const INITIAL_DRAFT: ProfileModelDraft = {
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
   gmToolsEnabled: false,
+  chapterMaxTokens: 4096,
+  chapterContextSize: null,
+  chapterTemperature: 0.7,
   activePromptPresetId: null,
 };
 
@@ -97,6 +100,9 @@ const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorValues = {
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
   gmToolsEnabled: false,
+  chapterMaxTokens: 4096,
+  chapterContextSize: null,
+  chapterTemperature: 0.7,
 };
 
 function getBehaviorDefaultsFromSettings(
@@ -121,6 +127,9 @@ function getBehaviorDefaultsFromSettings(
     gmTemperature: settings.default_gm_temperature ?? 0.5,
     gmMaxTokens: settings.default_gm_max_tokens ?? 1024,
     gmToolsEnabled: settings.default_gm_tools_enabled ?? false,
+    chapterMaxTokens: settings.default_chapter_max_tokens ?? 4096,
+    chapterContextSize: settings.default_chapter_context_size ?? null,
+    chapterTemperature: settings.default_chapter_temperature ?? 0.7,
   };
 }
 
@@ -456,6 +465,9 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     gmTemperature: draft.gmTemperature,
     gmMaxTokens: draft.gmMaxTokens,
     gmToolsEnabled: draft.gmToolsEnabled,
+    chapterMaxTokens: draft.chapterMaxTokens,
+    chapterContextSize: draft.chapterContextSize,
+    chapterTemperature: draft.chapterTemperature,
   };
 
   const behaviorDefaults = getBehaviorDefaultsFromSettings(modelSettings);
