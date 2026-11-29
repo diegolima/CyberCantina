@@ -468,6 +468,11 @@ class SchemaInitMixin:
                 if "emotional_weight" not in existing_vec_cols:
                     conn.execute("ALTER TABLE vector_entries ADD COLUMN emotional_weight REAL NULL")
                     conn.commit()
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_vector_entries_campaign_source "
+                    "ON vector_entries(campaign_id, source_type)"
+                )
+                conn.commit()
 
             camp_table_exists = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaigns'"

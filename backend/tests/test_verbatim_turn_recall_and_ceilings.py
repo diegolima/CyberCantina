@@ -88,9 +88,9 @@ def test_openai_compat_ceiling_lookup_order_and_budget_scaling(
     )
     assert resolve_actor_context_ceiling(profile, provider_store=store) == (32768, 2048)
 
-    # Unknown model on OpenAI-compat returns (None, 0) rather than clamping to 12288
+    # Unknown model on OpenAI-compat uses 65,536 safety ceiling rather than clamping to 12288
     unknown_profile = profile.model_copy(update={"model": "unprobed/model-x"})
-    assert resolve_actor_context_ceiling(unknown_profile, provider_store=store) == (None, 0)
+    assert resolve_actor_context_ceiling(unknown_profile, provider_store=store) == (65536, 2048)
 
     # OpenRouter catalog takes precedence for OpenRouter endpoints
     monkeypatch.setattr(

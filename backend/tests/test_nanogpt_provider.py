@@ -275,8 +275,8 @@ async def test_nanogpt_inference_streaming_context_and_embeddings(monkeypatch: p
         resolved=endpoint,
     )
 
-    # Server-managed context ceiling should return (None, 0)
-    assert resolve_actor_context_ceiling(profile) == (None, 0)
+    # Unprobed OpenAI-compat endpoint applies 65,536 safety ceiling (ignores profile.context_size=16384)
+    assert resolve_actor_context_ceiling(profile) == (65536, 1024)
 
     # complete_text with disable_reasoning retries reasoning: {"exclude": True}
     completed = await llm.complete_text(

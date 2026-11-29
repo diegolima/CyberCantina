@@ -199,9 +199,9 @@ async def test_narrator_advance_with_explicit_duration(empty_repo: CantinaReposi
     ):
         events.append(packet)
 
-    final_packet = next(e for e in events if e["event"] == "phase4_complete")
-    new_bundle = final_packet["data"]["state_bundle"]
-    new_time = new_bundle["current_world_snapshot"]["world_timestamp"]
+    final_packet = next(e for e in events if e["event"] == "phase5_complete")
+    new_delta = final_packet["data"]["state_delta"]
+    new_time = new_delta["current_world_snapshot"]["world_timestamp"]
 
     # Verify clock actually moved forward
     assert new_time != init_time

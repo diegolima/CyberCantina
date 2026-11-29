@@ -98,12 +98,15 @@ def _lookup_openai_compat_context_length(
     return None
 
 
+DEFAULT_OPENAI_COMPAT_SAFETY_CEILING: int = 65_536
+
+
 def resolve_actor_context_ceiling(
     actor_profile: ModelProfile,
     *,
     provider_store: Any = None,
 ) -> tuple[int | None, int]:
-    """Return (max_context_tokens, reserved_output_tokens) for Ollama/WebGPU and probed OpenAI-compat models."""
+    """Return (max_context_tokens, reserved_output_tokens) for Ollama/WebGPU and OpenAI-compat models."""
     reserved_out = int(getattr(actor_profile, "max_tokens", 0) or 0)
     endpoint = getattr(actor_profile, "resolved", None)
     if endpoint is not None:
@@ -122,7 +125,7 @@ def resolve_actor_context_ceiling(
             )
             if probed_ctx is not None and probed_ctx > 0:
                 return probed_ctx, reserved_out
-            return None, 0
+            return DEFAULT_OPENAI_COMPAT_SAFETY_CEILING, reserved_out
 
     ctx = getattr(actor_profile, "context_size", None)
     if ctx is None:

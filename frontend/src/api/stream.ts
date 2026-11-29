@@ -1,10 +1,10 @@
 import type {
   AgentDispatchMode,
-  CampaignStateBundle,
   CharacterAgentDelta,
   CognitionBlock,
   Phase3ProgressEventPayload,
   Phase4AgentKind,
+  Phase5CompletePayload,
   Phase5ProgressEventPayload,
   PreTurnAnalysis,
   RecalledMemoryItem,
@@ -56,19 +56,13 @@ export interface TurnStreamCallbacks {
   onPhase5AgentComplete?: (data: Phase5ProgressEventPayload) => void;
   onPhase5AgentError?: (data: Phase5ProgressEventPayload) => void;
   onPhase5ArbitrationStart?: (data: Phase5ProgressEventPayload) => void;
-  onPhase5Complete?: (data: {
-    turn: TurnNodeRecord;
-    state_bundle: CampaignStateBundle;
-  }) => void;
+  onPhase5Complete?: (data: Phase5CompletePayload) => void;
   onPhase4Start?: (data: Phase4ProgressEventPayload) => void;
   onPhase4AgentStart?: (data: Phase4ProgressEventPayload) => void;
   onPhase4AgentComplete?: (data: Phase4ProgressEventPayload) => void;
   onPhase4AgentError?: (data: Phase4ProgressEventPayload) => void;
   onPhase4ArbitrationStart?: (data: Phase4ProgressEventPayload) => void;
-  onPhase4Complete?: (data: {
-    turn: TurnNodeRecord;
-    state_bundle: CampaignStateBundle;
-  }) => void;
+  onPhase4Complete?: (data: Phase5CompletePayload) => void;
   onError?: (err: string) => void;
 }
 
@@ -155,46 +149,88 @@ export async function streamCampaignTurn(
           callbacks.onTurnSaved?.(parsed);
           break;
         case "phase5_start":
-          callbacks.onPhase5Start?.(parsed);
-          callbacks.onPhase4Start?.(parsed);
+          if (callbacks.onPhase5Start) {
+            callbacks.onPhase5Start(parsed);
+          } else {
+            callbacks.onPhase4Start?.(parsed);
+          }
           break;
         case "phase5_agent_start":
-          callbacks.onPhase5AgentStart?.(parsed);
-          callbacks.onPhase4AgentStart?.(parsed);
+          if (callbacks.onPhase5AgentStart) {
+            callbacks.onPhase5AgentStart(parsed);
+          } else {
+            callbacks.onPhase4AgentStart?.(parsed);
+          }
           break;
         case "phase5_agent_complete":
-          callbacks.onPhase5AgentComplete?.(parsed);
-          callbacks.onPhase4AgentComplete?.(parsed);
+          if (callbacks.onPhase5AgentComplete) {
+            callbacks.onPhase5AgentComplete(parsed);
+          } else {
+            callbacks.onPhase4AgentComplete?.(parsed);
+          }
           break;
         case "phase5_agent_error":
-          callbacks.onPhase5AgentError?.(parsed);
-          callbacks.onPhase4AgentError?.(parsed);
+          if (callbacks.onPhase5AgentError) {
+            callbacks.onPhase5AgentError(parsed);
+          } else {
+            callbacks.onPhase4AgentError?.(parsed);
+          }
           break;
         case "phase5_arbitration_start":
-          callbacks.onPhase5ArbitrationStart?.(parsed);
-          callbacks.onPhase4ArbitrationStart?.(parsed);
+          if (callbacks.onPhase5ArbitrationStart) {
+            callbacks.onPhase5ArbitrationStart(parsed);
+          } else {
+            callbacks.onPhase4ArbitrationStart?.(parsed);
+          }
           break;
         case "phase5_complete":
-          callbacks.onPhase5Complete?.(parsed);
-          callbacks.onPhase4Complete?.(parsed);
+          if (callbacks.onPhase5Complete) {
+            callbacks.onPhase5Complete(parsed);
+          } else {
+            callbacks.onPhase4Complete?.(parsed);
+          }
           break;
         case "phase4_start":
-          callbacks.onPhase4Start?.(parsed);
+          if (callbacks.onPhase4Start) {
+            callbacks.onPhase4Start(parsed);
+          } else {
+            callbacks.onPhase5Start?.(parsed);
+          }
           break;
         case "phase4_agent_start":
-          callbacks.onPhase4AgentStart?.(parsed);
+          if (callbacks.onPhase4AgentStart) {
+            callbacks.onPhase4AgentStart(parsed);
+          } else {
+            callbacks.onPhase5AgentStart?.(parsed);
+          }
           break;
         case "phase4_agent_complete":
-          callbacks.onPhase4AgentComplete?.(parsed);
+          if (callbacks.onPhase4AgentComplete) {
+            callbacks.onPhase4AgentComplete(parsed);
+          } else {
+            callbacks.onPhase5AgentComplete?.(parsed);
+          }
           break;
         case "phase4_agent_error":
-          callbacks.onPhase4AgentError?.(parsed);
+          if (callbacks.onPhase4AgentError) {
+            callbacks.onPhase4AgentError(parsed);
+          } else {
+            callbacks.onPhase5AgentError?.(parsed);
+          }
           break;
         case "phase4_arbitration_start":
-          callbacks.onPhase4ArbitrationStart?.(parsed);
+          if (callbacks.onPhase4ArbitrationStart) {
+            callbacks.onPhase4ArbitrationStart(parsed);
+          } else {
+            callbacks.onPhase5ArbitrationStart?.(parsed);
+          }
           break;
         case "phase4_complete":
-          callbacks.onPhase4Complete?.(parsed);
+          if (callbacks.onPhase4Complete) {
+            callbacks.onPhase4Complete(parsed);
+          } else {
+            callbacks.onPhase5Complete?.(parsed);
+          }
           break;
         case "error":
           callbacks.onError?.(parsed.error || "Unknown stream error");

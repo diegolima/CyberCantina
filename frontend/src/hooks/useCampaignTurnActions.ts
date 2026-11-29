@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamCampaignTurn } from "../api";
+import { applyPhase5TurnDelta } from "../utils/turnDelta";
 import type {
   CampaignMajorEventUpdatePayload,
   CampaignStateBundle,
@@ -314,7 +315,7 @@ export function useCampaignTurnActions({
             setIsStreaming(false);
             setIsPhase4Running(true);
           },
-          onPhase4Start: (data) => {
+          onPhase5Start: (data) => {
             setIsPhase4Running(true);
             setPhase4ProgressByTurn((prev) => {
               const rosterAgents: Record<string, Phase4AgentProgressItem> = {};
@@ -341,7 +342,7 @@ export function useCampaignTurnActions({
               };
             });
           },
-          onPhase4AgentStart: (data) => {
+          onPhase5AgentStart: (data) => {
             if (!data.agent_key) return;
             setPhase4ProgressByTurn((prev) => {
               const current = prev[data.turn_id];
@@ -367,7 +368,7 @@ export function useCampaignTurnActions({
               };
             });
           },
-          onPhase4AgentComplete: (data) => {
+          onPhase5AgentComplete: (data) => {
             if (!data.agent_key) return;
             setPhase4ProgressByTurn((prev) => {
               const current = prev[data.turn_id];
@@ -396,7 +397,7 @@ export function useCampaignTurnActions({
               };
             });
           },
-          onPhase4AgentError: (data) => {
+          onPhase5AgentError: (data) => {
             if (!data.agent_key) return;
             setPhase4ProgressByTurn((prev) => {
               const current = prev[data.turn_id];
@@ -423,7 +424,7 @@ export function useCampaignTurnActions({
               };
             });
           },
-          onPhase4ArbitrationStart: (data) => {
+          onPhase5ArbitrationStart: (data) => {
             setPhase4ProgressByTurn((prev) => {
               const current = prev[data.turn_id];
               if (!current) return prev;
@@ -443,7 +444,7 @@ export function useCampaignTurnActions({
               };
             });
           },
-          onPhase4Complete: async (data) => {
+          onPhase5Complete: async (data) => {
             setIsPhase4Running(false);
             setPhase4ProgressByTurn((prev) => {
               const current = prev[data.turn.id];
@@ -466,11 +467,19 @@ export function useCampaignTurnActions({
               };
             });
             setPendingLocationOverrideId(null);
-            setBundle(data.state_bundle);
-            const updatedWorld = await api.getWorld(
-              data.state_bundle.campaign.world_id
-            );
-            setCampaignWorld(updatedWorld);
+            if (data.state_delta) {
+              const delta = data.state_delta;
+              setBundle((prev) => applyPhase5TurnDelta(prev, delta) ?? prev);
+            } else if (data.state_bundle) {
+              setBundle(data.state_bundle);
+            }
+            const worldId =
+              data.state_delta?.campaign.world_id ??
+              data.state_bundle?.campaign.world_id;
+            if (worldId) {
+              const updatedWorld = await api.getWorld(worldId);
+              setCampaignWorld(updatedWorld);
+            }
           },
           onError: (err) => {
             streamErrorOccurred = true;

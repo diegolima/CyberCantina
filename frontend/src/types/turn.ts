@@ -664,6 +664,32 @@ export interface CampaignStateBundle {
   chapters?: CampaignChapterRecord[];
 }
 
+export interface CampaignTurnDelta {
+  campaign: CampaignRecord;
+  turn: TurnNodeRecord;
+  current_world_snapshot: WorldStateSnapshot;
+  current_character_state: CharacterStateSnapshot;
+  current_persona_turn_state?: PersonaTurnStateSnapshot | null;
+  character_states?: Record<string, CharacterStateSnapshot>;
+  character_records?: Record<string, CharacterRecord>;
+  present_character_ids?: string[];
+  active_location: LocationNode;
+  neighbor_locations: NeighborLocationView[];
+  visible_locations: LocationNode[];
+  visible_edges?: LocationEdge[];
+  containers?: LocationContainer[];
+  world_lore_nodes?: LoreNode[];
+  episodic_chunks: EpisodicChunkRecord[];
+  all_episodic_chunks?: EpisodicChunkRecord[];
+  chapters?: CampaignChapterRecord[];
+}
+
+export interface Phase5CompletePayload {
+  turn: TurnNodeRecord;
+  state_delta?: CampaignTurnDelta;
+  state_bundle?: CampaignStateBundle;
+}
+
 export interface LiveStreamState {
   userMessage: string;
   preTurn: PreTurnAnalysis | null;

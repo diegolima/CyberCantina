@@ -1547,6 +1547,28 @@ class CampaignStateBundle(BaseModel):
     chapters: list[CampaignChapterRecord] = Field(default_factory=list)
 
 
+class CampaignTurnDelta(BaseModel):
+    """Slim incremental post-turn delta emitted by phase5_complete (omits O(N) turn arrays)."""
+
+    campaign: CampaignRecord
+    turn: TurnNodeRecord
+    current_world_snapshot: WorldStateSnapshot
+    current_character_state: CharacterStateSnapshot
+    current_persona_turn_state: PersonaTurnStateSnapshot | None = None
+    character_states: dict[str, CharacterStateSnapshot] = Field(default_factory=dict)
+    character_records: dict[str, CharacterRecord] = Field(default_factory=dict)
+    present_character_ids: list[str] = Field(default_factory=list)
+    containers: list[LocationContainer] = Field(default_factory=list)
+    active_location: LocationNode
+    neighbor_locations: list[NeighborLocationView]
+    visible_locations: list[LocationNode]
+    visible_edges: list[LocationEdge] = Field(default_factory=list)
+    world_lore_nodes: list[LoreNode] = Field(default_factory=list)
+    episodic_chunks: list[EpisodicChunkRecord]
+    all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
+    chapters: list[CampaignChapterRecord] = Field(default_factory=list)
+
+
 class CampaignMapUpdatePayload(BaseModel):
     """Atomic turn-anchored spatial map update payload during an active campaign."""
 

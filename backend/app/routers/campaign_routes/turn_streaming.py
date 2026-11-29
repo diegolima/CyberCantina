@@ -1152,12 +1152,6 @@ async def _execute_turn_stream_events_unlocked(
 
     async def _phase5_progress_cb(ev: Phase5ProgressEvent) -> None:
         await p5_queue.put(_StreamPacketItem(event=ev.event, data=ev.model_dump()))
-        # If event starts with phase5_, also send phase4_ alias for legacy SSE listeners
-        if ev.event.startswith("phase5_"):
-            legacy_ev = "phase4_" + ev.event[len("phase5_"):]
-            legacy_data = dict(ev.model_dump())
-            legacy_data["event"] = legacy_ev
-            await p5_queue.put(_StreamPacketItem(event=legacy_ev, data=legacy_data))
 
     async def _run_phase5_worker() -> None:
         try:
@@ -1188,14 +1182,12 @@ async def _execute_turn_stream_events_unlocked(
                 final_telemetry = telemetry_collector.build_snapshot(phase5_pending=False)
                 repo.update_turn_telemetry(saved_turn.id, final_telemetry)
                 updated_turn = updated_turn.model_copy(update={"telemetry": final_telemetry})
-            bundle = repo.get_campaign_state_bundle(campaign.id)
-            # Emit both phase5_complete and legacy phase4_complete
+            state_delta = repo.get_campaign_turn_delta(campaign.id)
             complete_payload = {
-                "turn": updated_turn.model_dump(),
-                "state_bundle": bundle.model_dump(),
+                "turn": state_delta.turn.model_dump(),
+                "state_delta": state_delta.model_dump(),
             }
             await p5_queue.put(_StreamPacketItem(event="phase5_complete", data=complete_payload))
-            await p5_queue.put(_StreamPacketItem(event="phase4_complete", data=complete_payload))
         except BaseException as exc:
             if not isinstance(exc, asyncio.CancelledError):
                 try:
@@ -1329,14 +1321,10 @@ async def submit_campaign_turn_sync(
 ) -> CampaignStateBundle:
     """Execute all 4 phases synchronously and return the updated CampaignStateBundle."""
     try:
-        final_bundle: dict[str, Any] | None = None
-        async for packet in _execute_turn_stream_events(
+        async for _packet in _execute_turn_stream_events(
             campaign_id, req, owner_id=current_user.id
         ):
-            if packet["event"] in ("phase5_complete", "phase4_complete"):
-                final_bundle = packet["data"]["state_bundle"]
-        if final_bundle is not None:
-            return CampaignStateBundle.model_validate(final_bundle)
+            pass
         return _resolve_facade_attr("get_repo", get_repo)().get_campaign_state_bundle(
             campaign_id, owner_id=current_user.id
         )

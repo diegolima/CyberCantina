@@ -273,7 +273,7 @@ async def test_llm_client_openai_compat_complete_and_stream(monkeypatch: pytest.
 
 @pytest.mark.asyncio
 async def test_embed_text_and_context_ceiling_for_openai_compat(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Context ceiling should be server-managed (None, 0)
+    # Unprobed OpenAI-compat uses 65,536 safety ceiling rather than clamping to legacy 12288
     ep = ResolvedEndpoint(
         provider_id="prov_oai_ctx",
         type="openai_compat",
@@ -287,7 +287,7 @@ async def test_embed_text_and_context_ceiling_for_openai_compat(monkeypatch: pyt
         max_tokens=1024,
         resolved=ep,
     )
-    assert resolve_actor_context_ceiling(actor) == (None, 0)
+    assert resolve_actor_context_ceiling(actor) == (65536, 1024)
 
     # Embeddings should skip /api/embed and call {root}/embeddings directly
     seen_urls: list[str] = []

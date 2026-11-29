@@ -1,0 +1,178 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { streamCampaignTurn } from "../../api/stream";
+import type {
+  CampaignStateBundle,
+  CampaignTurnDelta,
+  TurnNodeRecord,
+} from "../../types";
+import { applyPhase5TurnDelta } from "../turnDelta";
+
+function makeTurn(
+  id: string,
+  depth: number,
+  parentId: string | null,
+  worldTimestamp: string,
+  pending = false,
+): TurnNodeRecord {
+  return {
+    id,
+    campaign_id: "camp_1",
+    parent_turn_id: parentId,
+    depth_index: depth,
+    user_message: `Turn ${depth}`,
+    actor_id: "char_1",
+    raw_prose: `Prose ${depth}`,
+    cognition: { recall: "", feeling: "Calm", valence: 0, arousal: 0.3, want: "Watch", plan: "Stay put" },
+    pre_turn: {
+      user_sentiment: "neutral",
+      subtext_interpretation: "",
+      mentioned_entities: [],
+      memory_search_queries: [],
+      spatial_intent: "stay",
+      mechanics_check: {
+        requires_roll: false,
+        action_description: "",
+        skill_or_approach: "",
+        difficulty_class: 10,
+        relevant_modifier: 0,
+      },
+    },
+    world_snapshot: {
+      turn_id: id,
+      active_location_id: "loc_1",
+      world_timestamp: worldTimestamp,
+      campaign_elapsed_minutes: depth * 5,
+      scene_flags: [],
+      visited_location_ids: ["loc_1"],
+    },
+    character_state: {
+      turn_id: id,
+      character_id: "char_1",
+      current_location_id: "loc_1",
+      mood_label: "Calm",
+      valence: 0,
+      arousal: 0.3,
+      active_want: "Watch",
+      active_plan: "Stay put",
+      relationship_notes: {},
+      inventory: [],
+    },
+    recalled_items: [],
+    telemetry: { phase5_pending: pending } as any,
+    created_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+function makePrevBundle(turns: TurnNodeRecord[]): CampaignStateBundle {
+  const leaf = turns[turns.length - 1];
+  return {
+    campaign: {
+      id: "camp_1",
+      name: "Test Campaign",
+      world_id: "world_1",
+      character_id: "char_1",
+      active_leaf_turn_id: leaf.id,
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    active_branch_turns: turns,
+    all_turn_nodes: turns,
+    current_world_snapshot: leaf.world_snapshot,
+    current_character_state: leaf.character_state,
+    character_states: { char_1: leaf.character_state },
+    character_records: {},
+    present_character_ids: ["char_1"],
+    active_location: {
+      id: "loc_1",
+      world_id: "world_1",
+      name: "Cantina",
+      description: "Main bar",
+      summary: "A smoky frontier bar",
+      environmental_tags: [],
+      is_starting_location: true,
+    },
+    neighbor_locations: [],
+    visible_locations: [],
+    episodic_chunks: [],
+  };
+}
+
+describe("Batch 4 turnDelta & streamCampaignTurn", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("patches an in-place provisional turn saved by onTurnSaved and reconstructs branch history on divergence", () => {
+    const t0 = makeTurn("t0", 0, null, "Day 1, 10:00");
+    const t1Saved = makeTurn("t1", 1, "t0", "Day 1, 10:05", true);
+    const t1Final = makeTurn("t1", 1, "t0", "Day 1, 10:10", false);
+
+    const prev = makePrevBundle([t0, t1Saved]);
+    const delta: CampaignTurnDelta = {
+      campaign: { ...prev.campaign, active_leaf_turn_id: "t1" },
+      turn: t1Final,
+      current_world_snapshot: t1Final.world_snapshot,
+      current_character_state: t1Final.character_state,
+      character_states: { char_1: t1Final.character_state },
+      character_records: {},
+      present_character_ids: ["char_1"],
+      active_location: prev.active_location,
+      neighbor_locations: [],
+      visible_locations: [],
+      episodic_chunks: [],
+    };
+
+    const next = applyPhase5TurnDelta(prev, delta);
+    expect(next).not.toBeNull();
+    expect(next!.active_branch_turns).toHaveLength(2);
+    expect(next!.all_turn_nodes).toHaveLength(2);
+    expect(next!.active_branch_turns[1].world_snapshot.world_timestamp).toBe("Day 1, 10:10");
+    expect(next!.active_branch_turns[1].telemetry?.phase5_pending).toBe(false);
+    expect(next!.current_world_snapshot.world_timestamp).toBe("Day 1, 10:10");
+
+    // Swipe / divergent branch from t0 should rebuild [t0, t1b] cleanly while preserving t1 in all_turn_nodes
+    const t1b = makeTurn("t1b", 1, "t0", "Day 1, 10:12", false);
+    const swipeNext = applyPhase5TurnDelta(next, {
+      ...delta,
+      turn: t1b,
+      current_world_snapshot: t1b.world_snapshot,
+      current_character_state: t1b.character_state,
+    });
+    expect(swipeNext!.active_branch_turns.map((t) => t.id)).toEqual(["t0", "t1b"]);
+    expect(swipeNext!.all_turn_nodes.map((t) => t.id)).toEqual(["t0", "t1", "t1b"]);
+    expect(applyPhase5TurnDelta(null, delta)).toBeNull();
+  });
+
+  it("fires onPhase5Complete once without double-firing onPhase4Complete", async () => {
+    const encoder = new TextEncoder();
+    const t0 = makeTurn("t0", 0, null, "Day 1, 10:00");
+    const sseBody =
+      `event: phase5_start\ndata: ${JSON.stringify({ event: "phase5_start", turn_id: "t0", roster: [] })}\n\n` +
+      `event: phase5_complete\ndata: ${JSON.stringify({ turn: t0, state_delta: { ...makePrevBundle([t0]), turn: t0 } })}\n\n`;
+
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(sseBody));
+        controller.close();
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+
+    const onPhase5Start = vi.fn();
+    const onPhase5Complete = vi.fn();
+    const onPhase4Start = vi.fn();
+    const onPhase4Complete = vi.fn();
+
+    await streamCampaignTurn(
+      "camp_1",
+      { user_message: "hi" } as any,
+      { onPhase5Start, onPhase5Complete, onPhase4Start, onPhase4Complete },
+    );
+
+    expect(onPhase5Start).toHaveBeenCalledTimes(1);
+    expect(onPhase5Complete).toHaveBeenCalledTimes(1);
+    expect(onPhase4Start).not.toHaveBeenCalled();
+    expect(onPhase4Complete).not.toHaveBeenCalled();
+  });
+});

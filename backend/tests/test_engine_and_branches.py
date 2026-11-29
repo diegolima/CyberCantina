@@ -2331,7 +2331,7 @@ def test_resolve_actor_context_ceiling_skips_non_native_ollama_providers() -> No
     )
     assert resolve_actor_context_ceiling(native_resolved) == (12288, 1024)
 
-    # OpenRouter / AI Horde skip ceiling (hidden slider keeps default 12288 in JSON)
+    # OpenRouter / AI Horde skip legacy 12288 Ollama clamp and use 65,536 safety ceiling
     or_p = native_p.model_copy(
         update={
             "resolved": ResolvedEndpoint(
@@ -2341,7 +2341,7 @@ def test_resolve_actor_context_ceiling_skips_non_native_ollama_providers() -> No
             )
         }
     )
-    assert resolve_actor_context_ceiling(or_p) == (None, 0)
+    assert resolve_actor_context_ceiling(or_p) == (65536, 1024)
 
     horde_p = native_p.model_copy(
         update={
@@ -2352,9 +2352,9 @@ def test_resolve_actor_context_ceiling_skips_non_native_ollama_providers() -> No
             )
         }
     )
-    assert resolve_actor_context_ceiling(horde_p) == (None, 0)
+    assert resolve_actor_context_ceiling(horde_p) == (65536, 1024)
 
-    # Generic OpenAI-compat endpoint saved under type='ollama' skips ceiling when probed as openai_compat
+    # Generic OpenAI-compat endpoint saved under type='ollama' uses 65,536 ceiling when probed as openai_compat
     probe_service._cache[("prov_vllm", 1)] = (
         9999999999.0,
         ProviderProbeResponse(
@@ -2374,7 +2374,7 @@ def test_resolve_actor_context_ceiling_skips_non_native_ollama_providers() -> No
                 )
             }
         )
-        assert resolve_actor_context_ceiling(vllm_p) == (None, 0)
+        assert resolve_actor_context_ceiling(vllm_p) == (65536, 1024)
     finally:
         probe_service.invalidate("prov_vllm")
 

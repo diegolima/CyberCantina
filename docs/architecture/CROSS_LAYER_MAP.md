@@ -1062,6 +1062,7 @@ erDiagram
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |
 | `frontend/src/utils/spatialDistance.ts` |
+| `frontend/src/utils/turnDelta.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
 
 #### `vite-env.d`

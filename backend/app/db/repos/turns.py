@@ -21,7 +21,9 @@ from app.schemas.physical import normalize_physical_stance, sanitize_physical_co
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.turn import (
+    CampaignRecord,
     CampaignStateBundle,
+    CampaignTurnDelta,
     CharacterWhisper,
     EpisodicChunkRecord,
     PostTurnStateDelta,
@@ -1498,20 +1500,14 @@ class TurnsBranchesMixin:
             conn.close()
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
-    def get_campaign_state_bundle(
+    def _build_active_branch_state_fields(
         self,
-        campaign_id: str,
-        owner_id: str | None = None,
-    ) -> CampaignStateBundle:
-        """Assemble the full live state bundle for the active branch."""
-        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
-        if not campaign.active_leaf_turn_id:
-            raise RuntimeError(f"Campaign '{campaign_id}' has no root turn")
-
-        branch_turns = self.get_branch_turn_chain(campaign.active_leaf_turn_id)
+        campaign: CampaignRecord,
+        branch_turns: list[TurnNodeRecord],
+    ) -> dict[str, Any]:
+        """Assemble branch-scoped live world, location, character, and chunk fields."""
+        campaign_id = campaign.id
         valid_turn_ids = {t.id for t in branch_turns}
-        all_turns = self.list_campaign_turn_nodes(campaign_id)
-        self._filter_deleted_turn_media([*branch_turns, *all_turns])
         leaf_turn = branch_turns[-1]
 
         world_filtered = self.get_world(
@@ -1666,39 +1662,99 @@ class TurnsBranchesMixin:
                 }
             )
 
-        if not gm_lore_unlocked:
-            rev_props_set = set(leaf_snap.revealed_prop_ids or [])
-            for t in [*branch_turns, *all_turns]:
-                t_rev = set(t.world_snapshot.revealed_prop_ids or []) | rev_props_set
-                t.world_snapshot = t.world_snapshot.model_copy(
-                    update={
-                        "spawned_props": [
-                            sp
-                            for sp in (t.world_snapshot.spawned_props or [])
-                            if not sp.is_hidden or sp.id in t_rev
-                        ]
-                    }
-                )
+        return {
+            "campaign": campaign,
+            "current_world_snapshot": leaf_turn.world_snapshot,
+            "current_character_state": leaf_turn.character_state,
+            "current_persona_turn_state": persona_turn_state,
+            "character_states": leaf_turn.character_states,
+            "character_records": char_records,
+            "present_character_ids": present_ids,
+            "active_location": active_loc,
+            "neighbor_locations": neighbors,
+            "visible_locations": world_filtered.locations,
+            "visible_edges": visible_edges,
+            "containers": world_filtered.containers,
+            "world_lore_nodes": world_filtered.lore_nodes,
+            "episodic_chunks": episodic_chunks,
+            "all_episodic_chunks": all_episodic_chunks,
+            "chapters": self.list_campaign_chapters_for_branch(campaign_id, branch_turns),
+        }
 
+    @staticmethod
+    def _filter_turns_hidden_spawned_props(
+        turns: list[TurnNodeRecord],
+        leaf_snap: WorldStateSnapshot,
+        *,
+        gm_lore_unlocked: bool,
+    ) -> None:
+        if gm_lore_unlocked:
+            return
+        rev_props_set = set(leaf_snap.revealed_prop_ids or [])
+        seen_turns: set[int] = set()
+        for t in turns:
+            if id(t) in seen_turns:
+                continue
+            seen_turns.add(id(t))
+            t_rev = set(t.world_snapshot.revealed_prop_ids or []) | rev_props_set
+            t.world_snapshot = t.world_snapshot.model_copy(
+                update={
+                    "spawned_props": [
+                        sp
+                        for sp in (t.world_snapshot.spawned_props or [])
+                        if not sp.is_hidden or sp.id in t_rev
+                    ]
+                }
+            )
+
+    def get_campaign_state_bundle(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Assemble the full live state bundle for the active branch."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise RuntimeError(f"Campaign '{campaign_id}' has no root turn")
+
+        branch_turns = self.get_branch_turn_chain(campaign.active_leaf_turn_id)
+        all_turns = self.list_campaign_turn_nodes(campaign_id)
+        self._filter_deleted_turn_media([*branch_turns, *all_turns])
+        leaf_turn = branch_turns[-1]
+        self._filter_turns_hidden_spawned_props(
+            [*branch_turns, *all_turns],
+            leaf_turn.world_snapshot,
+            gm_lore_unlocked=bool(campaign.world_settings.unlock_lore),
+        )
+        fields = self._build_active_branch_state_fields(campaign, branch_turns)
         return CampaignStateBundle(
-            campaign=campaign,
             active_branch_turns=branch_turns,
             all_turn_nodes=all_turns,
-            current_world_snapshot=leaf_turn.world_snapshot,
-            current_character_state=leaf_turn.character_state,
-            current_persona_turn_state=persona_turn_state,
-            character_states=leaf_turn.character_states,
-            character_records=char_records,
-            present_character_ids=present_ids,
-            active_location=active_loc,
-            neighbor_locations=neighbors,
-            containers=world_filtered.containers,
-            visible_locations=world_filtered.locations,
-            visible_edges=visible_edges,
-            world_lore_nodes=world_filtered.lore_nodes,
-            episodic_chunks=episodic_chunks,
-            all_episodic_chunks=all_episodic_chunks,
-            chapters=self.list_campaign_chapters_for_branch(campaign_id, branch_turns),
+            **fields,
+        )
+
+    def get_campaign_turn_delta(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ) -> CampaignTurnDelta:
+        """Assemble the slim O(1) incremental post-turn state delta without O(N) turn arrays."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise RuntimeError(f"Campaign '{campaign_id}' has no root turn")
+
+        branch_turns = self.get_branch_turn_chain(campaign.active_leaf_turn_id)
+        leaf_turn = branch_turns[-1]
+        self._filter_deleted_turn_media([leaf_turn])
+        self._filter_turns_hidden_spawned_props(
+            [leaf_turn],
+            leaf_turn.world_snapshot,
+            gm_lore_unlocked=bool(campaign.world_settings.unlock_lore),
+        )
+        fields = self._build_active_branch_state_fields(campaign, branch_turns)
+        return CampaignTurnDelta(
+            turn=leaf_turn,
+            **fields,
         )
 
     def _filter_deleted_turn_media(self, turns: list[TurnNodeRecord]) -> None:
