@@ -485,11 +485,11 @@ async def test_fastembed_asymmetric_query_passage_and_honest_fallback_fingerprin
         def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
 
-        def query_embed(self, texts: list[str]) -> list[np.ndarray]:
+        def query_embed(self, texts: list[str], **_kwargs: Any) -> list[np.ndarray]:
             calls.append(("query", list(texts)))
             return [np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32) for _ in texts]
 
-        def passage_embed(self, texts: list[str]) -> list[np.ndarray]:
+        def passage_embed(self, texts: list[str], **_kwargs: Any) -> list[np.ndarray]:
             calls.append(("passage", list(texts)))
             return [np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32) for _ in texts]
 
@@ -910,4 +910,40 @@ async def test_compaction_across_sibling_branches_preserves_superseded_turn_ids(
         )
         assert all(s.id != "mem_aged_ephemeral" for s in (b_active or []))
         assert any(s.origin == "compacted" for s in (b_active or []))
+
+
+def test_fastembed_bounds_threads_and_batch_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify FastEmbed loader caps ONNX threads and inference batch_size by default with env overrides."""
+    from app.db.vector_math import _embed_fastembed_sync
+
+    recorded: list[dict[str, Any]] = []
+
+    class RecordingTextEmbedding:
+        def __init__(self, **kwargs: Any) -> None:
+            recorded.append({"init": kwargs})
+
+        def passage_embed(self, texts: list[str], **kwargs: Any) -> list[np.ndarray]:
+            recorded.append({"passage": kwargs, "count": len(texts)})
+            return [np.array([1.0, 0.0], dtype=np.float32) for _ in texts]
+
+    fake_mod = types.ModuleType("fastembed")
+    fake_mod.TextEmbedding = RecordingTextEmbedding  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fastembed", fake_mod)
+    monkeypatch.setattr(settings.embedding_profile, "mode", "fastembed")
+    monkeypatch.delenv("CYBERCANTINA_FASTEMBED_THREADS", raising=False)
+    monkeypatch.delenv("CYBERCANTINA_FASTEMBED_BATCH_SIZE", raising=False)
+    reset_fastembed_model_cache()
+
+    _embed_fastembed_sync(["one passage", "two passage"], is_query=False)
+    assert recorded[0]["init"]["threads"] in (1, 2)
+    assert recorded[1]["passage"]["batch_size"] == 2
+
+    # Env overrides take precedence
+    recorded.clear()
+    reset_fastembed_model_cache()
+    monkeypatch.setenv("CYBERCANTINA_FASTEMBED_THREADS", "4")
+    monkeypatch.setenv("CYBERCANTINA_FASTEMBED_BATCH_SIZE", "8")
+    _embed_fastembed_sync(["override passage"], is_query=False)
+    assert recorded[0]["init"]["threads"] == 4
+    assert recorded[1]["passage"]["batch_size"] == 8
 

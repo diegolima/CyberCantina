@@ -281,6 +281,32 @@ def reset_fastembed_model_cache() -> None:
         _FASTEMBED_MODEL = None
 
 
+def _resolve_fastembed_threads() -> int:
+    """Return bounded ONNX Runtime intra-op thread count so small hosts stay responsive."""
+    raw = os.environ.get("CYBERCANTINA_FASTEMBED_THREADS", "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+    return min(2, max(1, os.cpu_count() or 1))
+
+
+def _resolve_fastembed_batch_size() -> int:
+    """Return bounded ONNX inference batch size (default 2) to prevent OOM spikes on 1 GB hosts."""
+    raw = os.environ.get("CYBERCANTINA_FASTEMBED_BATCH_SIZE", "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
+    return 2
+
+
 def _get_fastembed_model() -> Any:
     """Thread-safe lazy loader for the pinned ONNX TextEmbedding model."""
     global _FASTEMBED_MODEL
@@ -289,7 +315,10 @@ def _get_fastembed_model() -> Any:
             from fastembed import TextEmbedding  # type: ignore
 
             cache_dir = os.environ.get("FASTEMBED_CACHE_PATH", "").strip() or None
-            kwargs: dict[str, Any] = {"model_name": FASTEMBED_MODEL_NAME}
+            kwargs: dict[str, Any] = {
+                "model_name": FASTEMBED_MODEL_NAME,
+                "threads": _resolve_fastembed_threads(),
+            }
             if cache_dir is not None:
                 kwargs["cache_dir"] = cache_dir
             _FASTEMBED_MODEL = TextEmbedding(**kwargs)
@@ -308,12 +337,13 @@ def load_fastembed_model_sync() -> bool:
 
 def _embed_fastembed_sync(texts: list[str], *, is_query: bool = False) -> list[np.ndarray]:
     model = _get_fastembed_model()
+    batch_size = _resolve_fastembed_batch_size()
     if is_query and hasattr(model, "query_embed"):
-        raw_iter = model.query_embed(texts)
+        raw_iter = model.query_embed(texts, batch_size=batch_size)
     elif not is_query and hasattr(model, "passage_embed"):
-        raw_iter = model.passage_embed(texts)
+        raw_iter = model.passage_embed(texts, batch_size=batch_size)
     else:
-        raw_iter = model.embed(texts)
+        raw_iter = model.embed(texts, batch_size=batch_size)
     vecs = _normalize_batch(list(raw_iter))
     if len(vecs) != len(texts):
         raise ValueError(f"FastEmbed returned {len(vecs)} vectors for {len(texts)} inputs")

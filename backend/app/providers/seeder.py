@@ -365,7 +365,7 @@ async def ensure_fastembed_default_and_migrate(
     settings_path: Path | None = None,
     probe_fastembed: Callable[[], bool] | None = None,
     embed_batch: Callable[[list[str]], Awaitable[list[np.ndarray]]] | None = None,
-    batch_size: int = 64,
+    batch_size: int = 8,
 ) -> asyncio.Task[None] | None:
     """Promote default local_hash installs to fastembed, migrating existing vectors in background without RAG downtime.
 
@@ -447,7 +447,7 @@ async def ensure_fastembed_default_and_migrate(
                             np.asarray(vec, dtype=np.float32).tobytes(),
                         )
                     )
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.05)
 
             if app_settings.embedding_profile.mode != "local_hash":
                 return
@@ -490,7 +490,7 @@ async def ensure_turn_verbatim_backfill(
     repo: Any,
     *,
     wait_for_task: asyncio.Task[None] | None = None,
-    batch_size: int = 64,
+    batch_size: int = 8,
 ) -> asyncio.Task[None] | None:
     """One-shot background backfill indexing pre-existing campaign turns as turn_verbatim entries.
 

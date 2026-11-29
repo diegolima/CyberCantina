@@ -307,7 +307,7 @@ class VectorStore:
         self,
         *,
         campaign_id: str | None = None,
-        batch_size: int = 64,
+        batch_size: int = 8,
         embed_batch: Callable[[Sequence[str]], Awaitable[tuple[list[np.ndarray], str]]] | None = None,
     ) -> int:
         """Index committed non-arrival turns missing turn_verbatim entries in batches."""
@@ -364,7 +364,7 @@ class VectorStore:
                 write.commit()
             finally:
                 write.close()
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.05)
         return inserted
 
     @staticmethod
