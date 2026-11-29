@@ -18,6 +18,7 @@ from app.schemas.affective import (
 from app.schemas.character import BaselinePsyche
 from app.schemas.turn import (
     CanonicalOutcomeTier,
+    CheckRole,
     ExtractedCharacterMemory,
 )
 from collections.abc import Mapping
@@ -80,6 +81,9 @@ GOTTMAN_OVERRIDE_GAMMA: Final[float] = 0.25
 
 
 GOTTMAN_BASE_POS_SLOPE: Final[float] = 1.35
+
+
+GOTTMAN_STRANGER_THAW_SLOPE_FRAC: Final[float] = 0.14
 
 
 GRIEVANCE_BASE_GAIN: Final[float] = 4.40
@@ -185,6 +189,7 @@ class MechanicalTurnSignals:
     """Deterministic simulation ground-truth fused with LLM observations in Phase 5."""
 
     roll_outcome: CanonicalOutcomeTier | None = None
+    roll_check_role: CheckRole | None = None
     seized_from_me_by: tuple[str, ...] = ()  # winner_ids from unrelinquished_transfer rulings
     extracted_memories: tuple[ExtractedCharacterMemory, ...] = ()
     visibility_ceiling_by_target: Mapping[str, VisibilityScope] | None = None

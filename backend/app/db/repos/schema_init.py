@@ -472,6 +472,10 @@ class SchemaInitMixin:
                     "CREATE INDEX IF NOT EXISTS idx_vector_entries_campaign_source "
                     "ON vector_entries(campaign_id, source_type)"
                 )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_vector_entries_source_char "
+                    "ON vector_entries(source_type, character_id)"
+                )
                 conn.commit()
 
             camp_table_exists = conn.execute(

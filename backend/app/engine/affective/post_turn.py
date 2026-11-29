@@ -448,38 +448,37 @@ _SEVERE_RUPTURE_NOTE_KEYWORDS: Final[tuple[str, ...]] = (
     "cruel",
 )
 
-_SEVERE_RECONCILIATION_NOTE_KEYWORDS: Final[tuple[str, ...]] = (
-    "restitut",
-    "return",
-    "repaid",
-    "repay",
-    "shield",
-    "saved",
-    "save ",
-    "rescu",
-    "risked",
-    "sacrific",
-    "took the hit",
-    "took a hit",
-    "took a ",
-    "pulled me",
-    "kept their word",
-    "kept your word",
-    "kept his word",
-    "kept her word",
-    "vow",
-    "oath",
-    "atoned",
-    "atone",
-    "proved",
-    "defend",
-    "protected",
-    "paid back",
-    "handed back",
-    "gave back",
-    "forgave",
-    "life",
+_SEVERE_RECONCILIATION_NOTE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:"
+    r"restitution"
+    r"|repaid|repay(?:ing)?"
+    r"|atoned|atonement|atone"
+    r"|compensat(?:ed|ion)|recompense|made\s+amends"
+    r"|(?:returned|gave\s+back|handed\s+back|paid\s+back)\s+(?:the|my|our|his|her|their|that|stolen)\s+\w+"
+    r"|sacrific(?:ed|ing)"
+    r"|shield(?:ed|ing)"
+    r"|rescu(?:ed|ing)"
+    r"|protected|defended"
+    r"|took\s+(?:the\s+hit|the\s+blow|a\s+bullet|a\s+blow)"
+    r"|bled\s+for"
+    r"|risked\s+(?:their|his|her|your|my)\s+(?:life|neck)"
+    r"|saved\s+(?:me|us|(?:my|our|his|her|their)\s+life)"
+    r"|(?:pulled|dragged)\s+(?:me|us)\s+(?:clear|out|to\s+safety)"
+    r"|kept\s+(?:their|your|his|her)\s+(?:word|oath|promise|vow)"
+    r")\b",
+    re.IGNORECASE,
 )
+
+
+def _has_player_favorable_roll_success(
+    signals: MechanicalTurnSignals | None,
+) -> bool:
+    """Return True for Clean/Critical Success unless the roll was an opponent's contested reaction."""
+    if signals is None:
+        return False
+    if signals.roll_outcome not in ("Clean Success", "Critical Success"):
+        return False
+    return signals.roll_check_role != "contested_reaction"
 
 
 def _has_explicit_affect_observation(
@@ -606,6 +605,10 @@ def _corroborate_relational_event_severity(
     alpha_surp: float,
     prior_edge: RelationalEdge | None = None,
     signals: MechanicalTurnSignals | None = None,
+    persona_name: str | None = None,
+    character_name_map: Mapping[str, str] | None = None,
+    candidate_target_ids: Sequence[str] = (),
+    single_target_id: str | None = None,
 ) -> RelationalEventSpec:
     """Soften uncorroborated severe negative or unearned reconciliation LLM over-classifications."""
     out = spec
@@ -658,21 +661,26 @@ def _corroborate_relational_event_severity(
             *(signals.extracted_memories if signals is not None else ()),
             *(delta.new_memories or ()),
         ]
-        has_bonding_or_vow = any(
-            m.significance in ("bonding", "vow") for m in all_memories
+        eff_candidates = list(candidate_target_ids) or [out.target]
+        eff_single = single_target_id if candidate_target_ids else out.target
+        has_costly_target_vow = any(
+            m.significance == "vow"
+            and bool(_SEVERE_RECONCILIATION_NOTE_RE.search(f"{m.title} {m.content}"))
+            and _memory_targets_match_id(
+                m,
+                target_id=out.target,
+                persona_name=persona_name,
+                character_name_map=character_name_map,
+                candidate_target_ids=eff_candidates,
+                single_target_id=eff_single,
+            )
+            for m in all_memories
         )
-        has_restitution_transfer = bool(delta.items_obtained) or (
-            out.obligation_shift == "strong_pos"
-        )
-        has_roll_success = (
-            signals is not None
-            and signals.roll_outcome in ("Clean Success", "Critical Success")
-        )
-        has_reconcil_keyword = any(
-            k in note_low for k in _SEVERE_RECONCILIATION_NOTE_KEYWORDS
-        )
+        has_restitution_transfer = bool(delta.items_obtained)
+        has_roll_success = _has_player_favorable_roll_success(signals)
+        has_reconcil_keyword = bool(_SEVERE_RECONCILIATION_NOTE_RE.search(out.note))
         if not (
-            has_bonding_or_vow
+            has_costly_target_vow
             or has_restitution_transfer
             or has_roll_success
             or has_reconcil_keyword
@@ -721,7 +729,7 @@ def resolve_post_turn_care_state(
         psyche=psyche,
     )
 
-    # 1. Layer 1: Transformative Memory Worldview shifts
+    # 1. Deduplicate extracted memories & precompute tactical appraisal + shock signals
     all_memories = list(delta.new_memories) + list(signals.extracted_memories)
     # Deduplicate by title if same memory passed in both lists
     dedup_memories: list[ExtractedCharacterMemory] = []
@@ -731,31 +739,6 @@ def resolve_post_turn_care_state(
         if t_key and t_key not in seen_titles:
             seen_titles.add(t_key)
             dedup_memories.append(m)
-
-    turn_bonding_corroborated = (
-        signals.roll_outcome in ("Clean Success", "Critical Success")
-        or bool(delta.items_obtained)
-        or any(
-            ev.obligation_shift == "strong_pos"
-            or ev.grievance_shift == "reconciled"
-            or (
-                ev.warmth_shift == "strong_pos"
-                and ev.trust_shift in ("mild_pos", "strong_pos")
-            )
-            or (
-                ev.trust_shift == "strong_pos"
-                and ev.warmth_shift in ("mild_pos", "strong_pos")
-            )
-            for ev in delta.relational_events
-        )
-    )
-    new_worldview, mem_categories, has_shock_mem = _apply_worldview_memory_shifts(
-        base_state.active_worldview,
-        dedup_memories,
-        temperament=psyche.temperament,
-        initial_worldview=psyche.initial_worldview,
-        bonding_corroborated=turn_bonding_corroborated,
-    )
 
     # 2. Layer 3: Asymmetric Tactical Appraisal (instant attack, exponential time decay)
     eff_threat_level = (
@@ -808,9 +791,9 @@ def resolve_post_turn_care_state(
         ambiguity=round(amb_new, 4),
     )
 
-    # 3. Layer 2: Composure & Discretized OU-Kalman Mood Filter
     u_mech, roll_shock_drain, is_roll_shock = _mechanical_roll_impulse(signals.roll_outcome)
     seizure_shock = 0.10 if signals.seized_from_me_by else 0.0
+    has_shock_mem = any(m.significance in ("trauma", "betrayal") for m in dedup_memories)
     is_shock = is_roll_shock or has_shock_mem or bool(signals.seized_from_me_by)
 
     new_composure = update_composure_step(
@@ -822,6 +805,85 @@ def resolve_post_turn_care_state(
         shock_drain=roll_shock_drain + seizure_shock,
     )
 
+    # 3. Layer 4 (Part A): Normalize relational events & corroborate BEFORE Layer 1 worldview
+    vis_ceiling = signals.visibility_ceiling_by_target or {}
+    raw_events = list(delta.relational_events)
+    existing_targets = {ev.target for ev in raw_events}
+    for winner_id in signals.seized_from_me_by:
+        if winner_id and winner_id != "none" and winner_id != self_id:
+            if winner_id not in existing_targets:
+                raw_events.append(
+                    RelationalEventSpec(
+                        target=winner_id,
+                        warmth_shift="mild_neg",
+                        trust_shift="strong_neg",
+                        power_shift="mild_neg",
+                        grievance_shift="grave_wrong",
+                        note="Forcibly took custody of a contested item against my will.",
+                    )
+                )
+
+    normalized = normalize_relational_events(
+        raw_events,
+        delta.stance_updates,
+        self_id=self_id,
+        self_name=self_name,
+        persona_name=persona_name,
+        allowed_target_ids=allowed_target_ids,
+        visibility_ceiling=vis_ceiling,
+        character_name_map=character_name_map,
+    )
+    candidate_targets = list(dict.fromkeys(spec.target for spec, _scope in normalized))
+    single_target_id = candidate_targets[0] if len(candidate_targets) == 1 else None
+
+    corroborated_events: list[tuple[RelationalEventSpec, VisibilityScope]] = []
+    for spec, scope in normalized:
+        tid = spec.target
+        prior_edge = base_state.relations.get(tid) or build_stranger_edge(
+            tid, base_state.active_worldview
+        )
+        corroborated_spec = _corroborate_relational_event_severity(
+            spec,
+            delta=delta,
+            cognition_impulse=cognition_impulse,
+            is_shock=is_shock,
+            tau_obs=tau_obs,
+            alpha_surp=alpha_surp,
+            prior_edge=prior_edge,
+            signals=signals,
+            persona_name=persona_name,
+            character_name_map=character_name_map,
+            candidate_target_ids=candidate_targets,
+            single_target_id=single_target_id,
+        )
+        corroborated_events.append((corroborated_spec, scope))
+
+    # 4. Layer 1: Transformative Memory Worldview shifts (gated strictly by post-corroboration events)
+    turn_bonding_corroborated = (
+        _has_player_favorable_roll_success(signals)
+        or bool(delta.items_obtained)
+        or any(
+            ev.grievance_shift == "reconciled"
+            or (
+                ev.warmth_shift == "strong_pos"
+                and ev.trust_shift in ("mild_pos", "strong_pos")
+            )
+            or (
+                ev.trust_shift == "strong_pos"
+                and ev.warmth_shift in ("mild_pos", "strong_pos")
+            )
+            for ev, _scope in corroborated_events
+        )
+    )
+    new_worldview, mem_categories, _ = _apply_worldview_memory_shifts(
+        base_state.active_worldview,
+        dedup_memories,
+        temperament=psyche.temperament,
+        initial_worldview=psyche.initial_worldview,
+        bonding_corroborated=turn_bonding_corroborated,
+    )
+
+    # 5. Layer 2: Discretized OU-Kalman Mood Filter anchored on updated resting baseline
     resting_tilde = _resting_pad_baseline(psyche, new_worldview)
     if not _has_explicit_affect_observation(delta, cognition_impulse, signals, is_shock):
         ou_only = project_care_to_minute(
@@ -861,35 +923,7 @@ def resolve_post_turn_care_state(
             is_shock=is_shock,
         )
 
-    # 4. Layer 4: Normalize relational events & fuse mechanical item seizures
-    vis_ceiling = signals.visibility_ceiling_by_target or {}
-    raw_events = list(delta.relational_events)
-    existing_targets = {ev.target for ev in raw_events}
-    for winner_id in signals.seized_from_me_by:
-        if winner_id and winner_id != "none" and winner_id != self_id:
-            if winner_id not in existing_targets:
-                raw_events.append(
-                    RelationalEventSpec(
-                        target=winner_id,
-                        warmth_shift="mild_neg",
-                        trust_shift="strong_neg",
-                        power_shift="mild_neg",
-                        grievance_shift="grave_wrong",
-                        note="Forcibly took custody of a contested item against my will.",
-                    )
-                )
-
-    normalized = normalize_relational_events(
-        raw_events,
-        delta.stance_updates,
-        self_id=self_id,
-        self_name=self_name,
-        persona_name=persona_name,
-        allowed_target_ids=allowed_target_ids,
-        visibility_ceiling=vis_ceiling,
-        character_name_map=character_name_map,
-    )
-
+    # 6. Layer 4 (Part B): Apply corroborated Gottman updates & anchor consolidation
     relations = {k: v.model_copy() for k, v in base_state.relations.items()}
     if "user" not in relations and "user" in allowed_target_ids:
         relations["user"] = build_stranger_edge("user", new_worldview)
@@ -898,22 +932,10 @@ def resolve_post_turn_care_state(
     anchor_memories = [
         m for m in dedup_memories if m.significance in ("bonding", "betrayal", "vow")
     ]
-    candidate_targets = list(dict.fromkeys(spec.target for spec, _scope in normalized))
-    single_target_id = candidate_targets[0] if len(candidate_targets) == 1 else None
 
-    for spec, scope in normalized:
-        tid = spec.target
+    for corroborated_spec, scope in corroborated_events:
+        tid = corroborated_spec.target
         prior_edge = relations.get(tid) or build_stranger_edge(tid, new_worldview)
-        corroborated_spec = _corroborate_relational_event_severity(
-            spec,
-            delta=delta,
-            cognition_impulse=cognition_impulse,
-            is_shock=is_shock,
-            tau_obs=tau_obs,
-            alpha_surp=alpha_surp,
-            prior_edge=prior_edge,
-            signals=signals,
-        )
         updated_edge, (u_w, u_r, u_t) = apply_gottman_relational_event(
             prior_edge, corroborated_spec, psyche.temperament
         )

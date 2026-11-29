@@ -24,6 +24,7 @@ from app.engine.affective.models import (
     COPING_TO_KAPPA,
     GOTTMAN_BASE_POS_SLOPE,
     GOTTMAN_OVERRIDE_GAMMA,
+    GOTTMAN_STRANGER_THAW_SLOPE_FRAC,
     GRIEVANCE_BASE_GAIN,
     GRIEVANCE_TO_STIMULUS,
     LAMBDA_APPRAISAL_DECAY,
@@ -360,11 +361,12 @@ def _gottman_influence(
     stimuli slowly build rapport even for high-threshold temperaments like 'paranoiac'.
     """
     if u > 0.0:
-        if u > theta_pos:
-            return s_pos * (u - theta_pos)
+        base = s_pos * (u - theta_pos) if u > theta_pos else 0.0
         if allow_stranger_thaw:
-            return s_pos * (u * _clamp(1.0 - theta_pos, 0.25, 0.70))
-        return 0.0
+            # Strictly continuous, monotonically non-decreasing upper envelope:
+            # guarded un-aggrieved strangers (e.g. paranoiac) thaw strictly slower than balanced.
+            return max(base, s_pos * GOTTMAN_STRANGER_THAW_SLOPE_FRAC * u)
+        return base
     eff_theta_neg = max(theta_neg, theta_neg_base) if u <= -0.70 else theta_neg
     if u < eff_theta_neg:
         return s_neg * (u - eff_theta_neg)
@@ -413,12 +415,8 @@ def apply_gottman_relational_event(
     )
     new_r = _weber_fechner_step(edge.respect, one_minus_r * inf_r, max_step=0.55)
 
-    eff_u_w = u_w
-    if temperament.archetype == "proud_rival" and u_w > 0.0 and new_r < 0.10:
-        eff_u_w = u_w * 0.45  # Proud Rival resists warming to unproven peers
-
     inf_w = _gottman_influence(
-        eff_u_w,
+        u_w,
         theta_neg=theta_neg,
         theta_neg_base=temperament.theta_neg_base,
         theta_pos=theta_pos,
@@ -426,6 +424,8 @@ def apply_gottman_relational_event(
         s_neg=s_neg,
         allow_stranger_thaw=allow_stranger_thaw,
     )
+    if temperament.archetype == "proud_rival" and inf_w > 0.0 and new_r < 0.10:
+        inf_w *= 0.45  # Proud Rival resists warming to unproven peers
     new_w = _weber_fechner_step(edge.warmth, one_minus_r * inf_w, max_step=0.55)
 
     inf_t = _gottman_influence(

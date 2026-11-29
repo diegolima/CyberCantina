@@ -512,6 +512,7 @@ CREATE INDEX IF NOT EXISTS idx_vector_entries_scope ON vector_entries(world_id, 
 CREATE INDEX IF NOT EXISTS idx_vector_entries_location ON vector_entries(world_id, location_id, campaign_id);
 CREATE INDEX IF NOT EXISTS idx_vector_entries_container ON vector_entries(world_id, container_id, campaign_id);
 CREATE INDEX IF NOT EXISTS idx_vector_entries_campaign_source ON vector_entries(campaign_id, source_type);
+CREATE INDEX IF NOT EXISTS idx_vector_entries_source_char ON vector_entries(source_type, character_id);
 
 CREATE TABLE IF NOT EXISTS user_notes (
     id TEXT PRIMARY KEY,

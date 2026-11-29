@@ -1782,6 +1782,7 @@ async def run_phase5_post_turn_clerk(
             )
             signals = MechanicalTurnSignals(
                 roll_outcome=char_roll.outcome_tier if char_roll else None,
+                roll_check_role=char_roll.check_role if char_roll else None,
                 seized_from_me_by=seized_from_me,
                 extracted_memories=tuple(c_delta.new_memories),
                 visibility_ceiling_by_target=vis_ceiling,

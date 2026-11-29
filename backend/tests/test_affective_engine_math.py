@@ -757,17 +757,25 @@ def test_paranoiac_stranger_thaws_slowly_while_grievance_reengages_dead_zone():
         trust_shift="mild_pos",
         note="Shared salvage and kept steady watch.",
     )
+    balanced_psyche = _make_psyche("balanced")
+    balanced_edge = seed_initial_care_state(balanced_psyche).relations["user"]
+    balanced_first, _ = apply_gottman_relational_event(
+        balanced_edge, helpful, balanced_psyche.temperament
+    )
     first_step, _ = apply_gottman_relational_event(edge, helpful, psyche.temperament)
-    assert 0.015 <= (first_step.trust - edge.trust) <= 0.045
-    assert 0.015 <= (first_step.warmth - edge.warmth) <= 0.045
-    assert 0.015 <= (first_step.respect - edge.respect) <= 0.045
+    assert 0.003 <= (first_step.trust - edge.trust) <= 0.010
+    assert 0.003 <= (first_step.warmth - edge.warmth) <= 0.010
+    assert 0.003 <= (first_step.respect - edge.respect) <= 0.010
+    # Guarded paranoiac must thaw strictly slower than balanced on identical mild_pos turns
+    assert (first_step.trust - edge.trust) < (balanced_first.trust - balanced_edge.trust)
+    assert (first_step.warmth - edge.warmth) < (balanced_first.warmth - balanced_edge.warmth)
 
     cur = first_step
-    for _ in range(14):
+    for _ in range(29):
         cur, _ = apply_gottman_relational_event(cur, helpful, psyche.temperament)
-    assert cur.trust > 0.10
-    assert cur.warmth > 0.12
-    assert cur.respect > 0.25
+    assert (cur.trust - edge.trust) >= 0.14
+    assert (cur.warmth - edge.warmth) >= 0.14
+    assert cur.respect > 0.05
 
     # Once slighted (grievance >= 0.15), Negative Sentiment Override re-engages hard dead-zone
     slight = RelationalEventSpec(

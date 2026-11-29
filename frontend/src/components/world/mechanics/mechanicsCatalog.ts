@@ -647,7 +647,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     howItChanges: [
       "Phase 5 Clerk scores directed interactions on a 5-point ordinal scale (strong negative to strong positive) plus Grievance shifts (reconciled, eased, none, slighted, grave wrong).",
-      "Symmetric corroboration gates severe shifts in both directions: uncorroborated severe ruptures soften to mild slights, while unearned reconciliation or strong positive leaps under distrust/grievance soften to eased/mild positive unless backed by a bonding/vow memory, restitution/item transfer, successful roll, or explicit sacrifice.",
+      "Symmetric corroboration gates severe shifts in both directions: uncorroborated severe ruptures soften to mild slights, while unearned reconciliation or strong positive leaps under distrust/grievance soften to eased/mild positive unless backed by an item handover, player-favorable d20 Clean/Critical Success (not contested enemy reactions), explicit restitution/sacrifice phrasing, or a target-scoped costly vow memory.",
       "Public room actions trigger Co-Present Witness Coupling: bystanders in the same room adjust their bonds with you based on what they saw and how allied they are with the target.",
       "Local @Character whispers keep relational shifts strictly between you and that character.",
     ],
