@@ -491,7 +491,7 @@ CREATE INDEX IF NOT EXISTS idx_episodic_chunks_campaign ON episodic_chunks(campa
 
 CREATE TABLE IF NOT EXISTS vector_entries (
     id TEXT PRIMARY KEY,
-    source_type TEXT NOT NULL, -- 'lore' | 'location_lore' | 'container_lore' | 'character_shard' | 'episodic_chunk'
+    source_type TEXT NOT NULL, -- 'lore' | 'location_lore' | 'container_lore' | 'character_shard' | 'episodic_chunk' | 'turn_verbatim'
     world_id TEXT NULL,
     location_id TEXT NULL,
     container_id TEXT NULL,

@@ -35,6 +35,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from typing import Any
 
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
 
@@ -63,28 +64,75 @@ def estimate_messages_tokens(messages: Sequence[Mapping[str, str]]) -> int:
     )
 
 
-def resolve_actor_context_ceiling(actor_profile: ModelProfile) -> tuple[int | None, int]:
-    """Return (max_context_tokens, reserved_output_tokens) for native Ollama; (None, 0) for server-managed providers."""
-    ctx = getattr(actor_profile, "context_size", None)
-    if ctx is None:
-        return None, 0
+def _lookup_openai_compat_context_length(
+    endpoint: Any,
+    model_name: str,
+    *,
+    provider_store: Any = None,
+) -> int | None:
+    """Resolve model context_length from OpenRouter catalog, live probe cache, or persisted provider cache."""
+    effective_model = (model_name or "").strip()
+    if not effective_model:
+        return None
+    if getattr(endpoint, "type", None) == "openrouter":
+        from app.providers.openrouter_catalog import openrouter_catalog_service
+
+        for m in openrouter_catalog_service.get_cached_models_sync():
+            if m.name == effective_model and m.context_length and m.context_length > 0:
+                return int(m.context_length)
+    from app.providers.probe import probe_service
+
+    provider_id = getattr(endpoint, "provider_id", None)
+    cached_ctx = probe_service.get_cached_model_context_length(provider_id, effective_model)
+    if cached_ctx and cached_ctx > 0:
+        return int(cached_ctx)
+    if provider_store is not None and provider_id:
+        try:
+            record = provider_store.get(provider_id)
+        except Exception:  # noqa: BLE001
+            record = None
+        if record is not None:
+            for m in getattr(record, "cached_models", None) or []:
+                if m.name == effective_model and m.context_length and m.context_length > 0:
+                    return int(m.context_length)
+    return None
+
+
+def resolve_actor_context_ceiling(
+    actor_profile: ModelProfile,
+    *,
+    provider_store: Any = None,
+) -> tuple[int | None, int]:
+    """Return (max_context_tokens, reserved_output_tokens) for Ollama/WebGPU and probed OpenAI-compat models."""
+    reserved_out = int(getattr(actor_profile, "max_tokens", 0) or 0)
     endpoint = getattr(actor_profile, "resolved", None)
     if endpoint is not None:
         from app.providers.openai_compat import is_openai_compat_provider
+        from app.providers.probe import probe_service
 
-        if is_openai_compat_provider(endpoint.type):
+        is_compat_ollama = (
+            endpoint.type == "ollama"
+            and probe_service.get_cached_protocol(endpoint.provider_id) == "openai_compat"
+        )
+        if is_openai_compat_provider(endpoint.type) or is_compat_ollama:
+            probed_ctx = _lookup_openai_compat_context_length(
+                endpoint,
+                getattr(actor_profile, "model", ""),
+                provider_store=provider_store,
+            )
+            if probed_ctx is not None and probed_ctx > 0:
+                return probed_ctx, reserved_out
             return None, 0
-        if endpoint.type == "webgpu":
-            from app.providers.webgpu_catalog import get_webgpu_max_context
 
-            clamped = min(int(ctx), get_webgpu_max_context(getattr(actor_profile, "model", None)))
-            return clamped, int(getattr(actor_profile, "max_tokens", 0) or 0)
-        if endpoint.type == "ollama":
-            from app.providers.probe import probe_service
+    ctx = getattr(actor_profile, "context_size", None)
+    if ctx is None:
+        return None, 0
+    if endpoint is not None and endpoint.type == "webgpu":
+        from app.providers.webgpu_catalog import get_webgpu_max_context
 
-            if probe_service.get_cached_protocol(endpoint.provider_id) == "openai_compat":
-                return None, 0
-    return int(ctx), int(getattr(actor_profile, "max_tokens", 0) or 0)
+        clamped = min(int(ctx), get_webgpu_max_context(getattr(actor_profile, "model", None)))
+        return clamped, reserved_out
+    return int(ctx), reserved_out
 
 
 _DISCOVERY_CHECK_STEMS = (

@@ -31,12 +31,14 @@ from app.engine.parties import (
     validate_party_action,
 )
 from app.engine.spatial_geometry import select_candidate_known_locations
+from app.db.provider_store import ProviderStore
 from app.db.repos.turns import resolve_effective_location_props
 from app.engine.phase1_pre import run_phase1_pre_analysis, select_prioritized_known_entities
 from app.engine.phase2_context import (
     assemble_four_zone_messages,
     resolve_actor_context_ceiling,
     resolve_character_previous_state,
+    resolve_effective_recall_prose_budget,
     resolve_phase2_turn_context,
     select_newly_discovered_hidden_props,
     select_newly_discovered_secret_edges,
@@ -808,6 +810,17 @@ async def _execute_turn_stream_events_unlocked(
         initial_search_depths[active_location.id] = next_depth
 
     # PHASE 2: Scoped RAG & Context Resolution
+    provider_store = getattr(repo, "providers", None) or (
+        ProviderStore(repo.db_path) if getattr(repo, "db_path", None) else None
+    )
+    actor_ctx_ceiling, actor_reserved_out = resolve_actor_context_ceiling(
+        eff_actor, provider_store=provider_store
+    )
+    eff_recall_prose_budget = resolve_effective_recall_prose_budget(
+        eff_models.recall_budget_prose_tokens,
+        has_user_override=eff_models.has_recall_prose_override,
+        actor_context_ceiling=actor_ctx_ceiling,
+    )
     context_bundle = await resolve_phase2_turn_context(
         repo=repo,
         campaign_id=campaign.id,
@@ -830,6 +843,7 @@ async def _execute_turn_stream_events_unlocked(
         current_player_state=current_player_state,
         decomposed_message=decomposed_msg,
         recall_budget_cognition_tokens=eff_models.recall_budget_cognition_tokens,
+        recall_budget_prose_tokens=eff_recall_prose_budget,
         narrative_voice=effective_narrative_voice,
     )
 
@@ -898,7 +912,6 @@ async def _execute_turn_stream_events_unlocked(
                 await p3_task
 
     # PHASE 4: Narrative Prose Generation & Streaming
-    actor_ctx_ceiling, actor_reserved_out = resolve_actor_context_ceiling(eff_actor)
     messages = assemble_four_zone_messages(
         world=world,
         character=character,
@@ -928,7 +941,7 @@ async def _execute_turn_stream_events_unlocked(
         lod_summary_chunks=eff_models.lod_summary_chunks,
         lod_importance_bonus=eff_models.lod_importance_bonus,
         zone2_budget_share_pct=eff_models.zone2_budget_share_pct,
-        recall_budget_prose_tokens=eff_models.recall_budget_prose_tokens,
+        recall_budget_prose_tokens=eff_recall_prose_budget,
         active_parties=active_parties,
         newly_discovered_edge_ids=newly_discovered_edge_ids,
         visible_location_props=visible_location_props,

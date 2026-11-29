@@ -57,6 +57,7 @@ from app.engine.context.zone2_episodic import (
     render_zone2_lod_episodic_summary,
     build_zone2_episodic_summary,
     format_arc_objective_prompt_line,
+    resolve_effective_recall_prose_budget,
     pack_recalled_items_to_budget,
     elevate_compacted_episode_turns,
 )
@@ -112,6 +113,7 @@ __all__ = [
     "render_zone2_lod_episodic_summary",
     "build_zone2_episodic_summary",
     "format_arc_objective_prompt_line",
+    "resolve_effective_recall_prose_budget",
     "pack_recalled_items_to_budget",
     "elevate_compacted_episode_turns",
     "_project_snapshot_to_elapsed",

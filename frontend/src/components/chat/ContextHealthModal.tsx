@@ -44,6 +44,7 @@ const RECALL_SOURCE_LABEL: Record<RecalledMemoryItem["source_type"], string> = {
   container_lore: "Cont Lore",
   character_shard: "Shard",
   episodic_chunk: "Episode",
+  turn_verbatim: "Turn",
   item_lore: "Item",
 };
 

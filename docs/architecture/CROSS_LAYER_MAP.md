@@ -336,6 +336,7 @@ erDiagram
 | `backend/app/db/seed.py` | Default showcase scenario seeder ('The Green Lie' & 'Yulia Halim'). |
 | `backend/app/db/seed_catalog.py` | Central registry and version-check helpers for built-in showcase seeds. |
 | `backend/app/db/seed_updates.py` | Player-triggered update and dismissal operations for seeded worlds and characters. |
+| `backend/app/db/turn_verbatim.py` | Pure verbatim turn vector specification builder, whisper sanitizer, and missing-turn collector. |
 | `backend/app/db/vector_math.py` | Embedding helpers, lexical TF-IDF activations, MMR, and RRF math. |
 | `backend/app/db/vector_store.py` | Hybrid semantic vector store and branch-aware memory retrieval. |
 

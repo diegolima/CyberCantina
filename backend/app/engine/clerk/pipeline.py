@@ -15,6 +15,7 @@ from app.config import (
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.db.repos.turns import resolve_effective_location_props
 from app.db.repository import CantinaRepository
+from app.db.turn_verbatim import build_turn_verbatim_index_specs
 from app.engine.affective_engine import (
     MechanicalTurnSignals,
     ResolvedWitnessEvent,
@@ -2137,6 +2138,37 @@ async def run_phase5_post_turn_clerk(
             title=f"Turn {completed_turn.depth_index} Event ({new_timestamp})",
             content=world_delta.notable_event_summary,
             keywords=completed_turn.pre_turn.mentioned_entities,
+        )
+
+    participant_name_lookup = {
+        c.id: c.name for c in (all_participants or scene_characters or [character])
+    }
+    speaker_label_tv = (
+        "Narrator"
+        if completed_turn.actor_id in ("__narrator__", "__solo__")
+        else participant_name_lookup.get(completed_turn.actor_id, character.name)
+    )
+    verbatim_specs = build_turn_verbatim_index_specs(
+        turn_id=completed_turn.id,
+        depth_index=completed_turn.depth_index,
+        actor_id=completed_turn.actor_id,
+        speaker_label=speaker_label_tv,
+        user_message=completed_turn.user_message,
+        raw_prose=completed_turn.raw_prose,
+        participant_names_by_id=participant_name_lookup,
+        mentioned_entities=completed_turn.pre_turn.mentioned_entities,
+    )
+    for tv_spec in verbatim_specs:
+        await repo.vector_store.aupsert_entry(
+            entry_id=tv_spec.entry_id,
+            source_type="turn_verbatim",
+            world_id=world_id,
+            character_id=tv_spec.character_id,
+            campaign_id=campaign_id,
+            anchor_turn_id=tv_spec.anchor_turn_id,
+            title=tv_spec.title,
+            content=tv_spec.content,
+            keywords=tv_spec.keywords,
         )
 
     if needs_chunk_summary and summary_output is not None:

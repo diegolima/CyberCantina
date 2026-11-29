@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 import json
 import sqlite3
 import sys
@@ -11,6 +12,10 @@ from typing import Any
 import numpy as np
 
 from app.config import settings
+from app.db.turn_verbatim import (
+    collect_missing_turn_verbatim_rows,
+    extract_turn_id_from_vector_entry_id,
+)
 from app.db.vector_math import (  # noqa: F401
     FASTEMBED_MODEL_NAME,
     ScopedMemoryRecallBundle,
@@ -29,6 +34,7 @@ from app.db.vector_math import (  # noqa: F401
     embed_text,
     embed_texts,
     embed_texts_with_fingerprint,
+    embed_texts_with_fingerprint_sync,
     embed_text_with_fingerprint_sync,
     combine_entry_text,
     embed_text_sync,
@@ -294,7 +300,72 @@ class VectorStore:
             done += len(batch)
             if progress is not None:
                 progress(done, total)
+        done += await self.backfill_missing_turn_verbatim(batch_size=batch_size)
         return done
+
+    async def backfill_missing_turn_verbatim(
+        self,
+        *,
+        campaign_id: str | None = None,
+        batch_size: int = 64,
+        embed_batch: Callable[[Sequence[str]], Awaitable[tuple[list[np.ndarray], str]]] | None = None,
+    ) -> int:
+        """Index committed non-arrival turns missing turn_verbatim entries in batches."""
+        conn = self._connect()
+        try:
+            try:
+                missing = collect_missing_turn_verbatim_rows(conn, campaign_id=campaign_id)
+            except sqlite3.OperationalError:
+                return 0
+        finally:
+            conn.close()
+
+        if not missing:
+            return 0
+
+        inserted = 0
+        step = max(1, batch_size)
+        for start in range(0, len(missing), step):
+            batch = missing[start : start + step]
+            texts = [
+                combine_entry_text(spec.title, spec.content, spec.keywords)
+                for _cid, _wid, spec in batch
+            ]
+            if embed_batch is not None:
+                vecs, actual_fp = await embed_batch(texts)
+            else:
+                vecs, actual_fp = await _resolve_batch_embeddings(texts, is_query=False)
+            write = self._connect()
+            try:
+                for (tv_cid, tv_wid, spec), vec in zip(batch, vecs, strict=True):
+                    cur = write.execute(
+                        """
+                        INSERT OR IGNORE INTO vector_entries (
+                            id, source_type, world_id, character_id, campaign_id,
+                            anchor_turn_id, title, content, keywords_json,
+                            embedding_blob, embedding_fingerprint
+                        )
+                        VALUES (?, 'turn_verbatim', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            spec.entry_id,
+                            tv_wid,
+                            spec.character_id,
+                            tv_cid,
+                            spec.anchor_turn_id,
+                            spec.title,
+                            spec.content,
+                            json.dumps(spec.keywords),
+                            np.asarray(vec, dtype=np.float32).tobytes(),
+                            actual_fp,
+                        ),
+                    )
+                    inserted += int(cur.rowcount or 0)
+                write.commit()
+            finally:
+                write.close()
+            await asyncio.sleep(0)
+        return inserted
 
     @staticmethod
     def _load_overridden_location_ids(conn: sqlite3.Connection, campaign_id: str) -> set[str]:
@@ -574,6 +645,91 @@ class VectorStore:
 
         return results, keyword_ranked, embedding_ranked, top_keyword_score
 
+    @staticmethod
+    def _select_balanced_recalled_items(
+        eligible_pairs: Sequence[tuple[RecalledMemoryItem, sqlite3.Row]],
+        eff_limit: int,
+        *,
+        episodic_chunk_spans: Mapping[str, tuple[int, int]] | None = None,
+        turn_depth_by_id: Mapping[str, int] | None = None,
+    ) -> list[RecalledMemoryItem]:
+        """Deduplicate overlapping turn/chunk memories and reserve a non-episodic slot when available."""
+        if eff_limit <= 0 or not eligible_pairs:
+            return []
+
+        episodic_types = {"episodic_chunk", "turn_verbatim"}
+        has_non_episodic = any(
+            item.source_type not in episodic_types for item, _row in eligible_pairs
+        )
+        episodic_cap = (
+            min(eff_limit, max(2, eff_limit - 1)) if has_non_episodic else eff_limit
+        )
+
+        seen_turn_ids: set[str] = set()
+        seen_turn_depths: set[int] = set()
+        seen_chunk_spans: list[tuple[int, int]] = []
+
+        def _is_episodic_duplicate(item: RecalledMemoryItem) -> bool:
+            tid = extract_turn_id_from_vector_entry_id(item.id, item.source_type)
+            if tid:
+                if tid in seen_turn_ids:
+                    return True
+                depth = turn_depth_by_id.get(tid) if turn_depth_by_id else None
+                if depth is not None and any(lo <= depth <= hi for lo, hi in seen_chunk_spans):
+                    return True
+                return False
+            if item.source_type == "episodic_chunk" and episodic_chunk_spans:
+                span = episodic_chunk_spans.get(item.id)
+                if span is not None:
+                    lo, hi = span
+                    if any(lo <= d <= hi for d in seen_turn_depths):
+                        return True
+                    if any(not (hi < s_lo or lo > s_hi) for s_lo, s_hi in seen_chunk_spans):
+                        return True
+            return False
+
+        def _mark_episodic_selected(item: RecalledMemoryItem) -> None:
+            tid = extract_turn_id_from_vector_entry_id(item.id, item.source_type)
+            if tid:
+                seen_turn_ids.add(tid)
+                depth = turn_depth_by_id.get(tid) if turn_depth_by_id else None
+                if depth is not None:
+                    seen_turn_depths.add(depth)
+            elif item.source_type == "episodic_chunk" and episodic_chunk_spans:
+                span = episodic_chunk_spans.get(item.id)
+                if span is not None:
+                    seen_chunk_spans.append(span)
+
+        selected: list[RecalledMemoryItem] = []
+        deferred_episodic: list[RecalledMemoryItem] = []
+        episodic_count = 0
+
+        for item, _row in eligible_pairs:
+            if len(selected) >= eff_limit:
+                break
+            if item.source_type in episodic_types:
+                if _is_episodic_duplicate(item):
+                    continue
+                if episodic_count >= episodic_cap:
+                    deferred_episodic.append(item)
+                    continue
+                selected.append(item)
+                episodic_count += 1
+                _mark_episodic_selected(item)
+            else:
+                selected.append(item)
+
+        if len(selected) < eff_limit and deferred_episodic:
+            for item in deferred_episodic:
+                if len(selected) >= eff_limit:
+                    break
+                if _is_episodic_duplicate(item):
+                    continue
+                selected.append(item)
+                _mark_episodic_selected(item)
+
+        return selected
+
     async def search_memories(
         self,
         *,
@@ -588,12 +744,16 @@ class VectorStore:
         exclude_container_id: str | None = None,
         overridden_container_ids: set[str] | None = None,
         character_present_turn_ids: Iterable[str] | None = None,
+        exclude_turn_ids: Iterable[str] | None = None,
+        episodic_chunk_spans: Mapping[str, tuple[int, int]] | None = None,
+        turn_depth_by_id: Mapping[str, int] | None = None,
         recent_turn_texts: Sequence[str] | None = None,
         use_dynamic_max: bool = False,
         top_k: int = 4,
     ) -> list[RecalledMemoryItem]:
         """Perform branch-safe hybrid BM25/IDF + MMR + RRF search across world, location, container, shard, and episodic scopes."""
         valid_turns = set(valid_branch_turn_ids)
+        excluded_turns = set(exclude_turn_ids) if exclude_turn_ids is not None else set()
         present_turns = (
             set(character_present_turn_ids)
             if character_present_turn_ids is not None
@@ -664,7 +824,7 @@ class VectorStore:
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'container_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR {char_clause}
-                   OR (campaign_id = ? AND source_type = 'episodic_chunk')
+                   OR (campaign_id = ? AND source_type IN ('episodic_chunk', 'turn_verbatim'))
                 """,
                 params,
             ).fetchall()
@@ -709,8 +869,22 @@ class VectorStore:
                 ):
                     continue
 
-            # Enforce spatial room isolation when provided for episodic memories
-            if (
+            # Enforce working-window exclusion, whisper privacy, and spatial room isolation
+            if stype == "turn_verbatim":
+                tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or anchor_turn
+                if tid and tid in excluded_turns:
+                    continue
+                row_cid = row["character_id"]
+                if row_cid and row_cid != character_id:
+                    continue
+                if (
+                    anchor_turn is not None
+                    and present_turns is not None
+                    and anchor_turn not in present_turns
+                    and row_cid != character_id
+                ):
+                    continue
+            elif (
                 stype == "episodic_chunk"
                 and anchor_turn is not None
                 and present_turns is not None
@@ -736,7 +910,12 @@ class VectorStore:
             if use_dynamic_max
             else top_k
         )
-        return [item for item, _row in ranked_pairs[:eff_limit]]
+        return self._select_balanced_recalled_items(
+            ranked_pairs,
+            eff_limit,
+            episodic_chunk_spans=episodic_chunk_spans,
+            turn_depth_by_id=turn_depth_by_id,
+        )
 
     async def search_memories_for_characters(
         self,
@@ -753,6 +932,10 @@ class VectorStore:
         overridden_container_ids: set[str] | None = None,
         present_turn_ids_by_char: Mapping[str, set[str]] | None = None,
         character_witnessed_turn_ids: Mapping[str, set[str]] | None = None,
+        exclude_turn_ids: Iterable[str] | None = None,
+        exclude_turn_ids_by_char: Mapping[str, Iterable[str]] | None = None,
+        episodic_chunk_spans: Mapping[str, tuple[int, int]] | None = None,
+        turn_depth_by_id: Mapping[str, int] | None = None,
         recent_turn_texts: Sequence[str] | None = None,
         use_dynamic_max: bool = False,
         top_k: int = 4,
@@ -767,6 +950,7 @@ class VectorStore:
             else (character_witnessed_turn_ids or {})
         )
         valid_turns = set(valid_branch_turn_ids)
+        shared_excluded_turns = set(exclude_turn_ids) if exclude_turn_ids is not None else set()
         char_set = set(character_ids)
         effective_queries, query_text = self._normalize_effective_queries(queries, mentioned_entities)
         if not effective_queries:
@@ -817,7 +1001,7 @@ class VectorStore:
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'container_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    {shard_clause}
-                   OR (campaign_id = ? AND source_type = 'episodic_chunk')
+                   OR (campaign_id = ? AND source_type IN ('episodic_chunk', 'turn_verbatim'))
                 """,
                 (world_id, campaign_id, world_id, campaign_id, world_id, campaign_id, *shard_params, campaign_id),
             ).fetchall()
@@ -888,8 +1072,8 @@ class VectorStore:
             else top_k
         )
 
-        # 1. Shared scene items: world lore + referenced remote location/container lore + witnessed episodic chunks
-        shared_scene_items: list[RecalledMemoryItem] = []
+        # 1. Shared scene items: world lore + referenced remote location/container lore + witnessed public episodic/turn memories
+        shared_eligible: list[tuple[RecalledMemoryItem, sqlite3.Row]] = []
         if not char_set:
             all_present_turn_ids = valid_turns
         else:
@@ -900,34 +1084,63 @@ class VectorStore:
         for item, row in scored_candidates:
             stype = row["source_type"]
             if stype in ("lore", "location_lore", "container_lore"):
-                shared_scene_items.append(item)
+                shared_eligible.append((item, row))
             elif stype == "episodic_chunk":
                 anchor_turn = row["anchor_turn_id"]
                 if anchor_turn is None or anchor_turn in all_present_turn_ids:
-                    shared_scene_items.append(item)
-            if len(shared_scene_items) >= eff_limit:
-                break
+                    shared_eligible.append((item, row))
+            elif stype == "turn_verbatim":
+                if row["character_id"]:
+                    continue  # Whisper-private verbatim turns never enter shared scene recall
+                tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or row["anchor_turn_id"]
+                if tid and tid in shared_excluded_turns:
+                    continue
+                anchor_turn = row["anchor_turn_id"]
+                if anchor_turn is None or anchor_turn in all_present_turn_ids:
+                    shared_eligible.append((item, row))
+
+        shared_scene_items = self._select_balanced_recalled_items(
+            shared_eligible,
+            eff_limit,
+            episodic_chunk_spans=episodic_chunk_spans,
+            turn_depth_by_id=turn_depth_by_id,
+        )
 
         # 2. Per-character items: strictly partitioned by character epistemic scope
         by_char: dict[str, list[RecalledMemoryItem]] = {cid: [] for cid in character_ids}
         for cid in character_ids:
             char_witnessed_turns = witnessed_by_char.get(cid, set())
-            c_items: list[RecalledMemoryItem] = []
+            char_excluded_turns = set(shared_excluded_turns)
+            if exclude_turn_ids_by_char and cid in exclude_turn_ids_by_char:
+                char_excluded_turns.update(exclude_turn_ids_by_char[cid])
+            char_eligible: list[tuple[RecalledMemoryItem, sqlite3.Row]] = []
             for item, row in scored_candidates:
                 stype = row["source_type"]
                 row_cid = row["character_id"]
                 if stype in ("lore", "location_lore", "container_lore"):
-                    c_items.append(item)
+                    char_eligible.append((item, row))
                 elif stype == "character_shard":
                     if row_cid == cid:
-                        c_items.append(item)
+                        char_eligible.append((item, row))
                 elif stype == "episodic_chunk":
                     anchor_turn = row["anchor_turn_id"]
                     if anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid:
-                        c_items.append(item)
-                if len(c_items) >= eff_limit:
-                    break
-            by_char[cid] = c_items
+                        char_eligible.append((item, row))
+                elif stype == "turn_verbatim":
+                    if row_cid and row_cid != cid:
+                        continue
+                    tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or row["anchor_turn_id"]
+                    if tid and tid in char_excluded_turns:
+                        continue
+                    anchor_turn = row["anchor_turn_id"]
+                    if anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid:
+                        char_eligible.append((item, row))
+            by_char[cid] = self._select_balanced_recalled_items(
+                char_eligible,
+                eff_limit,
+                episodic_chunk_spans=episodic_chunk_spans,
+                turn_depth_by_id=turn_depth_by_id,
+            )
 
         return ScopedMemoryRecallBundle(
             shared_scene_items=shared_scene_items,

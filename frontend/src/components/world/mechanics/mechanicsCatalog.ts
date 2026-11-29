@@ -1376,19 +1376,20 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "Tier 3 · Long-Term Shards & Vectors",
         rangeOrTag: "Zone 4 · Hybrid Search",
         meaning:
-          "Character Memory Shards, Lore, and Episode chunks embedded with local ONNX (BAAI/bge-small-en-v1.5 default), ranked via multi-query max-cosine MMR + BM25/IDF RRF, and dynamically elevated when recalled.",
+          "Character Memory Shards, Lore, Episode chunks, and compacted Verbatim Turns (turn_verbatim) embedded with local ONNX (BAAI/bge-small-en-v1.5 default), ranked via multi-query max-cosine MMR + BM25/IDF RRF, deduplicated by turn/span, and dynamically elevated on recall.",
         accent: "amber",
       },
     ],
     howItChanges: [
       "Once active history exceeds working_memory_turns (default 12), Phase 5 Clerk compresses the oldest 6-turn slice into an EpisodicChunkRecord.",
+      "Every committed non-arrival turn is also indexed as a branch-scoped turn_verbatim vector row (with private whisper-only turns strictly isolated to their recipients) and excluded from active Zone 3 working windows.",
       "High-salience episodes (critical d20 rolls, shattered composure, room transitions, secret reveals) resist LOD synopsis compression longer.",
       "Phase 5 Clerk also extracts transformative personal memories across 6 categories—including 'commitment' shards for concrete deals, contracts, and deadlines—and tracks multi-scene Arc Objectives between core_drive and active_want (pivoting only on completion, abandonment, Major Events, or severe shocks).",
       "After 40 turns, unpromoted clerk_ephemeral character shards compact into permanent Memory Shards without losing key facts.",
     ],
     effectOnPlay: [
-      "Even after 50+ turns, recalling an old episode dynamically elevates its matching verbatim turns (strictly gated by room presence) into Zone 4.",
-      "Phase 3 Cognition receives an epistemically filtered Zone 2 synopsis strip, a compact tail of witnessed recent turns, a quiet Arc Objective anchor, and up to 2 personal character_shard slots packed short-first so global lore or a long Rank 0 chunk never crowds out earlier commitments.",
+      "Even hundreds of turns later, recalling a compacted turn_verbatim entry, event hit, or episode chunk dynamically elevates the matching exchange (up to 300 user / 800 prose chars on >=32k contexts, strictly filtered by room presence and full-roster whispers) into Zone 4—and GM Talk surfaces deduplicated Turn Recaps.",
+      "Phase 3 Cognition clamps elevated turn excerpts to <= 300 chars and receives an epistemically filtered Zone 2 synopsis strip, a compact tail of witnessed recent turns, a quiet Arc Objective anchor, and up to 2 personal character_shard slots packed short-first while Vector Search reserves at least 1 non-episodic slot when lore/shard matches exist.",
     ],
     underTheHood: {
       summary:
@@ -1398,6 +1399,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         { label: "Episodic Chunk Size / Full LOD Cap", value: "6 turns / 6 full chunks" },
         { label: "High-Salience LOD Bonus", value: "salience ≥ 8 → +2 longevity positions" },
         { label: "Ephemeral Shard Compaction", value: "40 turns (branch-safe supersession + incremental embedding)" },
+        { label: "Verbatim Turn Recall", value: "turn_verbatim rows · Zone 3 excluded, whisper-scoped, deduplicated with chunks" },
         { label: "Default Vector Engine", value: "Local ONNX FastEmbed (BAAI/bge-small-en-v1.5, 384-dim) · multi-query max-cosine + RRF" },
       ],
     },
@@ -1459,7 +1461,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     howItChanges: [
       "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill—to inspect Telemetry, Scene & Recall (flags and recalled items), and the searchable Lore Index.",
-      "When local endpoints (like Ollama num_ctx) near their limit, overflow protection cascades oldest Zone 2 summaries down to synopses before trimming recent turns.",
+      "When endpoints near their context ceiling—resolved from Ollama num_ctx or OpenRouter / OpenAI-compat / NanoGPT / AI Horde model metadata (catalog, live probe, or persisted cache)—overflow protection cascades oldest Zone 2 summaries down to synopses before trimming recent turns.",
     ],
     effectOnPlay: [
       "Keeping volatile data in Zone 4 preserves local KV-cache prefixes so turns respond much faster on Ollama, llama.cpp, and vLLM.",
@@ -1467,10 +1469,12 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     underTheHood: {
       summary:
-        "Two-form RAG packing (`recall_budget_prose_tokens = 450`, `recall_budget_cognition_tokens = 450`) gives Zone 4 full Rank 0 detail while Phase 3 Cognition packs short-first across top recalls alongside a witnessed Zone 2 synopsis strip (~350 tok) and recent tail (~300 tok).",
+        "Two-form RAG packing (`recall_budget_prose_tokens` auto-scaled 450 → 900 → 1200 across <32k / 32k–63k / ≥64k contexts unless user-overridden; `recall_budget_cognition_tokens = 450`) gives Zone 4 full Rank 0 detail (capped ≤ 55% of budget when multiple hits exist) while Phase 3 Cognition packs short-first alongside a witnessed Zone 2 synopsis strip (~350 tok) and recent tail (~300 tok).",
       items: [
         { label: "Zone 2 Budget Share Cap", value: "45% of history budget" },
         { label: "Zone 3 Protected Floor", value: "4 turns (min_working_memory_turns)" },
+        { label: "Auto Recall Prose Budget", value: "450 tok (<32k / unknown) · 900 tok (32k–63k) · 1200 tok (≥64k)" },
+        { label: "Rank-0 Recall Share Cap", value: "≤ 55% of Zone 4 prose budget (120 tok floor)" },
       ],
     },
     relatedTopicIds: [

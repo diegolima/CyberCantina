@@ -426,4 +426,17 @@ def select_cognition_recalled_items(
     if not prioritized:
         return []
 
-    return pack_recalled_items_to_budget(prioritized, eff_budget, prefer_short_first=True)
+    capped_prioritized = [
+        m.model_copy(update={"content": m.content[:297].rstrip() + "..."})
+        if (
+            len(m.content) > 300
+            and (
+                m.source_type == "turn_verbatim"
+                or (m.source_type == "episodic_chunk" and "[Elevated Turn " in m.content)
+            )
+        )
+        else m
+        for m in prioritized
+    ]
+
+    return pack_recalled_items_to_budget(capped_prioritized, eff_budget, prefer_short_first=True)

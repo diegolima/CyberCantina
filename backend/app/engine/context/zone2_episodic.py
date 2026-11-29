@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.config import settings
+from app.db.turn_verbatim import extract_turn_id_from_vector_entry_id
 from app.db.vector_store import (
     build_short_memory_content,
     extract_context_activations,
@@ -10,6 +11,7 @@ from app.db.vector_store import (
 from app.engine.mentions import (
     DecomposedUserMessage,
     filter_user_message_for_character,
+    sanitize_history_for_episodic_summary,
 )
 from app.engine.world_clock import describe_world_timestamp
 from app.schemas.character import (
@@ -202,6 +204,51 @@ def build_zone2_episodic_summary(
     return rendered
 
 
+def resolve_effective_recall_prose_budget(
+    configured_budget: int,
+    *,
+    has_user_override: bool = False,
+    actor_context_ceiling: int | None = None,
+) -> int:
+    """Auto-scale Zone 4 recalled prose token budget by actor context window unless user-overridden."""
+    base = max(0, int(configured_budget))
+    if has_user_override or actor_context_ceiling is None:
+        return base
+    if actor_context_ceiling >= 64_000:
+        return max(base, 1200)
+    if actor_context_ceiling >= 32_000:
+        return max(base, 900)
+    return base
+
+
+def _clip_text_to_token_cap(prefix: str, text: str, max_tokens: int) -> str:
+    """Truncate text on a word boundary so prefix + truncated text fits within max_tokens."""
+    if max_tokens <= 0:
+        return ""
+    if estimate_text_tokens(f"{prefix}{text}") <= max_tokens:
+        return text
+    if not text:
+        return ""
+
+    lo = 0
+    hi = len(text)
+    best = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = text[:mid].rstrip()
+        if candidate and mid < len(text) and not text[mid].isspace():
+            last_space = candidate.rfind(" ")
+            if last_space > max(12, mid // 2):
+                candidate = candidate[:last_space].rstrip()
+        probe = f"{prefix}{candidate}..." if candidate else f"{prefix}..."
+        if estimate_text_tokens(probe) <= max_tokens:
+            best = f"{candidate}..." if candidate else ""
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
 def pack_recalled_items_to_budget(
     items: Sequence[RecalledMemoryItem],
     token_budget: int,
@@ -210,8 +257,10 @@ def pack_recalled_items_to_budget(
 ) -> list[RecalledMemoryItem]:
     """Best-first two-form (full + short) token budget packer for Zone 4 and Phase 3 recall.
 
-    - When `prefer_short_first=False` (default, Zone 4 prose): Rank 0 is always admitted in 'full' form,
-      and subsequent items reserve their 'short' 1-line synopsis cost first before upgrading.
+    - When `prefer_short_first=False` (default, Zone 4 prose): Rank 0 is always admitted in 'full' form
+      (capped to <= 55% of `token_budget` with a 120-token floor whenever additional items exist so
+      Rank 1+ entries retain room), and subsequent items reserve their 'short' 1-line synopsis cost
+      first before upgrading.
     - When `prefer_short_first=True` (Phase 3 Cognition): reserves 'short' cost from Rank 0 downward so
       more distinct top matches fit inside tight budgets before upgrading to 'full' with spare tokens.
     """
@@ -258,8 +307,21 @@ def pack_recalled_items_to_budget(
                 )
         return packed
 
-    # Always admit Rank 0 in full form
-    first_item, first_short, first_full_cost, _first_short_cost = prepared[0]
+    # Always admit Rank 0 in full form, but cap Rank 0's share when multiple candidates compete
+    first_item, first_short, first_full_cost, first_short_cost = prepared[0]
+    first_form: Literal["full", "short"] = "full"
+    if len(prepared) > 1:
+        rank0_cap = min(token_budget, max(120, int(token_budget * 0.55)))
+        if first_full_cost > rank0_cap:
+            prefix = f"  - [{first_item.source_type.upper()}] {first_item.title}: "
+            clipped = _clip_text_to_token_cap(prefix, first_item.content, rank0_cap)
+            if clipped and estimate_text_tokens(f"{prefix}{clipped}") >= first_short_cost:
+                first_item = first_item.model_copy(update={"content": clipped})
+                first_full_cost = max(1, estimate_text_tokens(f"{prefix}{clipped}"))
+            else:
+                first_form = "short"
+                first_full_cost = first_short_cost
+
     admitted = [
         (first_item, first_short, first_full_cost, first_full_cost)
     ]
@@ -275,7 +337,7 @@ def pack_recalled_items_to_budget(
     spare_tokens = max(0, token_budget - used_short_sum)
     packed = [
         first_item.model_copy(
-            update={"short_content": first_short, "render_form": "full"}
+            update={"short_content": first_short, "render_form": first_form}
         )
     ]
     for m, short_txt, full_cost, short_cost in admitted[1:]:
@@ -469,6 +531,21 @@ def build_cognition_recent_turns_tail(
     return "\n".join(lines)
 
 
+def _build_full_whisper_roster(
+    present_characters: Sequence[CharacterRecord] | None,
+    character_name_map: Mapping[str, str] | None,
+) -> list[CharacterRecord]:
+    """Assemble full campaign character roster from present objects + name map for whisper filtering."""
+    roster: list[CharacterRecord] = list(present_characters or [])
+    seen_ids = {c.id for c in roster}
+    for cid, cname in (character_name_map or {}).items():
+        if not cid or not cname or cid in seen_ids or cid.startswith("__"):
+            continue
+        roster.append(CharacterRecord.model_construct(id=cid, name=cname))
+        seen_ids.add(cid)
+    return roster
+
+
 def elevate_compacted_episode_turns(
     *,
     recalled_items: Sequence[RecalledMemoryItem],
@@ -482,18 +559,20 @@ def elevate_compacted_episode_turns(
     character_name_map: Mapping[str, str] | None = None,
     working_memory_turns: int | None = None,
     is_narrator: bool = False,
+    max_user_chars: int = 160,
+    max_prose_chars: int = 340,
 ) -> list[RecalledMemoryItem]:
-    """Dynamic Turn Elevation + Slotted Witness RAG for compacted episodic chunks.
+    """Dynamic Turn Elevation + Slotted Witness RAG for compacted episodes and verbatim turn hits.
 
-    When a recalled `episodic_chunk` refers to turns already compacted out of the character's
-    Zone 3 working window, searches the chunk's underlying `branch_turns` (strictly filtered by
-    `was_character_present_on_turn` for `target_character_id`) and attaches the highest-matching
-    verbatim exchange without mutating Zone 2.
+    Elevates `turn_verbatim`, `event_{turn_id}`, and matching `episodic_chunk` entries directly from
+    `branch_turns` (strictly filtered by `was_character_present_on_turn` and full-roster whisper
+    isolation) so characters recover exact dialogue/commitments cleanly.
     """
-    if not recalled_items or not episodic_chunks or not branch_turns:
+    if not recalled_items or not branch_turns:
         return list(recalled_items)
 
     chunks_by_id = {c.id: c for c in episodic_chunks}
+    turns_by_id = {t.id: t for t in branch_turns}
     max_sum_depth = max((c.end_turn_depth for c in episodic_chunks), default=-1)
     wm_limit = (
         working_memory_turns
@@ -514,14 +593,63 @@ def elevate_compacted_episode_turns(
     token_weights, entity_phrases = extract_context_activations(
         queries, mentioned_entities, recent_turn_texts
     )
+    whisper_roster = _build_full_whisper_roster(present_characters, character_name_map)
     name_lookup = dict(character_name_map or {})
     name_lookup["__narrator__"] = "Narrator"
     name_lookup["__solo__"] = "Narrator"
     for pc in present_characters or []:
         name_lookup.setdefault(pc.id, pc.name)
 
+    def _visible_user_text(t: TurnNodeRecord) -> str:
+        if is_narrator:
+            return t.user_message
+        if target_character_id is None:
+            return sanitize_history_for_episodic_summary(t.user_message, whisper_roster)
+        return filter_user_message_for_character(
+            t.user_message,
+            target_character_id=target_character_id,
+            campaign_characters=whisper_roster,
+        )
+
+    def _format_clean_exchange(t: TurnNodeRecord) -> tuple[str, str, str]:
+        vis_u = _visible_user_text(t)
+        u_clean = " ".join(vis_u.replace("\r", " ").replace("\n", " ").split()).strip()[:max_user_chars]
+        p_clean = " ".join(t.raw_prose.replace("\r", " ").replace("\n", " ").split()).strip()[:max_prose_chars]
+        speaker_label = name_lookup.get(t.actor_id, t.actor_id)
+        return u_clean, p_clean, speaker_label
+
     elevated_list: list[RecalledMemoryItem] = []
     for item in recalled_items:
+        direct_tid = extract_turn_id_from_vector_entry_id(item.id, item.source_type)
+        if direct_tid is not None and (item.source_type == "turn_verbatim" or item.source_type == "episodic_chunk"):
+            matched_turn = turns_by_id.get(direct_tid)
+            if matched_turn is None:
+                elevated_list.append(item)
+                continue
+            if (
+                not is_narrator
+                and target_character_id is not None
+                and not was_character_present_on_turn(matched_turn, target_character_id)
+            ):
+                continue
+            u_clean, p_clean, speaker_label = _format_clean_exchange(matched_turn)
+            if not u_clean and not p_clean:
+                continue
+            user_part = f'User: "{u_clean}" | ' if u_clean else ""
+            elevated_full = (
+                f'[Elevated Turn {matched_turn.depth_index} Recall — {user_part}{speaker_label}: "{p_clean}"]'
+            )
+            elevated_short = f'Turn {matched_turn.depth_index} ({speaker_label}): "{p_clean[:110]}"'
+            elevated_list.append(
+                item.model_copy(
+                    update={
+                        "content": elevated_full,
+                        "short_content": elevated_short,
+                    }
+                )
+            )
+            continue
+
         if item.source_type != "episodic_chunk" or item.id not in chunks_by_id:
             elevated_list.append(item)
             continue
@@ -544,15 +672,7 @@ def elevate_compacted_episode_turns(
 
         scored_turns: list[tuple[float, TurnNodeRecord]] = []
         for t in chunk_turns:
-            vis_user = (
-                t.user_message
-                if (is_narrator or target_character_id is None)
-                else filter_user_message_for_character(
-                    t.user_message,
-                    target_character_id=target_character_id,
-                    campaign_characters=list(present_characters or []),
-                )
-            )
+            vis_user = _visible_user_text(t)
             combined_txt = f"{vis_user} {t.raw_prose}".lower()
             t_score = 0.0
             for ent in entity_phrases:
@@ -570,26 +690,19 @@ def elevate_compacted_episode_turns(
 
         scored_turns.sort(key=lambda pair: (pair[0], pair[1].depth_index), reverse=True)
         best_turn = scored_turns[0][1]
-        best_user = (
-            best_turn.user_message
-            if (is_narrator or target_character_id is None)
-            else filter_user_message_for_character(
-                best_turn.user_message,
-                target_character_id=target_character_id,
-                campaign_characters=list(present_characters or []),
-            )
-        )
-        u_clean = " ".join(best_user.replace("\r", " ").replace("\n", " ").split()).strip()[:110]
-        p_clean = " ".join(best_turn.raw_prose.replace("\r", " ").replace("\n", " ").split()).strip()[:160]
-        speaker_label = name_lookup.get(best_turn.actor_id, best_turn.actor_id)
+        u_clean, p_clean, speaker_label = _format_clean_exchange(best_turn)
+        if not u_clean and not p_clean:
+            elevated_list.append(item)
+            continue
 
         base_synopsis = _chunk_synopsis_fallback(chunk)
+        user_part = f'User: "{u_clean}" | ' if u_clean else ""
         elevated_full = (
-            f"{item.content} "
-            f"[Elevated Turn {best_turn.depth_index} Recall — User: \"{u_clean}\" | {speaker_label}: \"{p_clean}\"]"
+            f"{base_synopsis} "
+            f'[Elevated Turn {best_turn.depth_index} Recall — {user_part}{speaker_label}: "{p_clean}"]'
         )
         elevated_short = (
-            f"{base_synopsis} [Turn {best_turn.depth_index}: \"{p_clean[:85]}\"]"
+            f'{base_synopsis} [Turn {best_turn.depth_index}: "{p_clean[:85]}"]'
         )
         elevated_list.append(
             item.model_copy(

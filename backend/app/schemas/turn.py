@@ -412,7 +412,7 @@ class PreTurnAnalysis(PreTurnLLMOutput):
 
 
 RecallSourceType = Literal[
-    "lore", "location_lore", "container_lore", "character_shard", "episodic_chunk", "item_lore"
+    "lore", "location_lore", "container_lore", "character_shard", "episodic_chunk", "turn_verbatim", "item_lore"
 ]
 
 

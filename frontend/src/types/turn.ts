@@ -47,6 +47,7 @@ export interface RecalledMemoryItem {
     | "container_lore"
     | "character_shard"
     | "episodic_chunk"
+    | "turn_verbatim"
     | "item_lore";
   title: string;
   content: string;

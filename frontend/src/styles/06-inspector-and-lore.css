@@ -552,6 +552,10 @@
   border-left-color: var(--accent-amber);
 }
 
+.memory-item-turn_verbatim {
+  border-left-color: var(--accent-amber);
+}
+
 .memory-item-item_lore {
   border-left-color: #f472b6;
 }

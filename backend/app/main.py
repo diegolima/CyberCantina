@@ -19,6 +19,7 @@ from app.providers.probe import probe_service, probe_system_providers
 from app.providers.seeder import (
     ensure_fastembed_default_and_migrate,
     ensure_first_boot_webgpu_default,
+    ensure_turn_verbatim_backfill,
     reconcile_settings_references,
     seed_providers,
 )
@@ -126,6 +127,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         settings,
         settings_path=config.SETTINGS_FILE_PATH,
     )
+    turn_backfill_task = await ensure_turn_verbatim_backfill(
+        repo,
+        wait_for_task=fastembed_migration_task,
+    )
     await auto_configure_ollama_models()
     pruner_task = asyncio.create_task(_periodic_entity_pruner())
     probe_task = asyncio.create_task(_periodic_provider_probe())
@@ -134,6 +139,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await chloromancer_scheduler.stop()
+        if turn_backfill_task is not None:
+            turn_backfill_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await turn_backfill_task
         if fastembed_migration_task is not None:
             fastembed_migration_task.cancel()
             with suppress(asyncio.CancelledError):

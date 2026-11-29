@@ -37,6 +37,7 @@ from typing import Any
 from app.engine.context.lore_scope import (
     _PROMPT_SAFETY_MARGIN_TOKENS,
     estimate_messages_tokens,
+    get_character_working_window,
     get_immediate_level1_container,
     logger,
     resolve_triggered_item_lore,
@@ -85,6 +86,7 @@ async def resolve_phase2_turn_context(
     current_player_state: PersonaTurnStateSnapshot | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
     recall_budget_cognition_tokens: int | None = None,
+    recall_budget_prose_tokens: int | None = None,
     narrative_voice: NarrativeVoice = "first_person",
 ) -> TurnContextBundle:
     """Phase 2: Scoped RAG & Context Resolution.
@@ -115,6 +117,34 @@ async def resolve_phase2_turn_context(
     if user_message and user_message.strip():
         effective_queries.append(user_message.strip())
 
+    shared_wm_ids = {
+        t.id
+        for t in get_character_working_window(
+            branch_turns,
+            episodic_chunks,
+            character_id=None,
+            is_narrator=is_narrator,
+            working_memory_turns=working_memory_turns,
+        )
+    }
+    exclude_turn_ids_by_char = {
+        c.id: {
+            t.id
+            for t in get_character_working_window(
+                branch_turns,
+                episodic_chunks,
+                character_id=c.id,
+                is_narrator=is_narrator,
+                working_memory_turns=working_memory_turns,
+            )
+        }
+        for c in present_characters
+    }
+    episodic_chunk_spans = {
+        c.id: (c.start_turn_depth, c.end_turn_depth) for c in episodic_chunks
+    }
+    turn_depth_by_id = {t.id: t.depth_index for t in branch_turns}
+
     imm_container = get_immediate_level1_container(active_location, world)
     recall_bundle = await repo.vector_store.search_memories_for_characters(
         queries=effective_queries,
@@ -124,6 +154,10 @@ async def resolve_phase2_turn_context(
         campaign_id=campaign_id,
         valid_branch_turn_ids=valid_branch_turn_ids,
         character_witnessed_turn_ids=character_witnessed_turn_ids,
+        exclude_turn_ids=shared_wm_ids,
+        exclude_turn_ids_by_char=exclude_turn_ids_by_char,
+        episodic_chunk_spans=episodic_chunk_spans,
+        turn_depth_by_id=turn_depth_by_id,
         recent_turn_texts=recent_turn_texts,
         use_dynamic_max=True,
         top_k=rag_top_k,
@@ -157,7 +191,15 @@ async def resolve_phase2_turn_context(
         working_memory_turns=working_memory_turns,
     )
 
-    # Phase D: Dynamic Turn Elevation for compacted episodic chunks (epistemically scoped per character)
+    # Phase D: Dynamic Turn Elevation for compacted chunks and verbatim turns
+    eff_prose_budget = (
+        recall_budget_prose_tokens
+        if recall_budget_prose_tokens is not None
+        else settings.memory_config.recall_budget_prose_tokens
+    )
+    elevate_user_chars = 300 if eff_prose_budget >= 800 else 160
+    elevate_prose_chars = 800 if eff_prose_budget >= 800 else 340
+
     shared_items = elevate_compacted_episode_turns(
         recalled_items=shared_items,
         episodic_chunks=episodic_chunks,
@@ -170,6 +212,8 @@ async def resolve_phase2_turn_context(
         character_name_map=character_name_map,
         working_memory_turns=working_memory_turns,
         is_narrator=is_narrator,
+        max_user_chars=elevate_user_chars,
+        max_prose_chars=elevate_prose_chars,
     )
     per_char_items = {
         cid: elevate_compacted_episode_turns(
@@ -184,6 +228,8 @@ async def resolve_phase2_turn_context(
             character_name_map=character_name_map,
             working_memory_turns=working_memory_turns,
             is_narrator=is_narrator,
+            max_user_chars=elevate_user_chars,
+            max_prose_chars=elevate_prose_chars,
         )
         for cid, items in per_char_items.items()
     }

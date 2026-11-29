@@ -37,6 +37,7 @@ logger = logging.getLogger("cybercantina.providers.seeder")
 
 SEED_META_KEY = "providers_seeded_v1"
 FASTEMBED_MIGRATION_META_KEY = "fastembed_default_migrated_v1"
+TURN_VERBATIM_BACKFILL_META_KEY = "turn_verbatim_backfilled_v1"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _DUMMY_KEYS = {"", "ollama"}
 
@@ -483,3 +484,46 @@ async def ensure_fastembed_default_and_migrate(
             )
 
     return asyncio.create_task(_run_background_migration())
+
+
+async def ensure_turn_verbatim_backfill(
+    repo: Any,
+    *,
+    wait_for_task: asyncio.Task[None] | None = None,
+    batch_size: int = 64,
+) -> asyncio.Task[None] | None:
+    """One-shot background backfill indexing pre-existing campaign turns as turn_verbatim entries.
+
+    Chained after any startup fastembed migration task so turns are embedded once into the final space.
+    """
+    if os.environ.get("CYBERCANTINA_DISABLE_AUTO_TURN_BACKFILL", "").strip().lower() in ("1", "true", "yes"):
+        return None
+
+    store: ProviderStore = repo.providers
+    if store.get_meta(TURN_VERBATIM_BACKFILL_META_KEY) is not None:
+        return None
+
+    async def _run_backfill() -> None:
+        try:
+            if wait_for_task is not None:
+                try:
+                    await wait_for_task
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001
+                    pass
+            inserted = await repo.vector_store.backfill_missing_turn_verbatim(
+                batch_size=batch_size
+            )
+            store.set_meta(TURN_VERBATIM_BACKFILL_META_KEY, "1")
+            if inserted:
+                logger.info(
+                    "Backfilled %d historical turn_verbatim vector entries in background.",
+                    inserted,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("Background turn_verbatim backfill failed.")
+
+    return asyncio.create_task(_run_backfill())

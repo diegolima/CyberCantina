@@ -435,17 +435,30 @@ def combine_entry_text(title: str, content: str, keywords: list[str] | None = No
     return f"{title}. {content}. {' '.join(kw_list)}"
 
 
-def embed_text_with_fingerprint_sync(text: str, *, is_query: bool = False) -> tuple[np.ndarray, str]:
-    """Synchronous embedding helper returning both vector and the actual fingerprint produced."""
+def embed_texts_with_fingerprint_sync(
+    texts: Sequence[str],
+    *,
+    is_query: bool = False,
+) -> tuple[list[np.ndarray], str]:
+    """Synchronous batched embedding helper returning vectors and the actual fingerprint produced."""
     profile = settings.embedding_profile
+    text_list = [str(t) for t in texts]
+    if not text_list:
+        return [], current_embedding_fingerprint()
     if profile.mode == "local_hash":
-        return compute_local_hash_embedding(text, dims=profile.dimensions), f"local_hash|{profile.dimensions}"
+        return (
+            [compute_local_hash_embedding(t, dims=profile.dimensions) for t in text_list],
+            f"local_hash|{profile.dimensions}",
+        )
     if profile.mode == "fastembed":
         try:
-            vecs = _embed_fastembed_sync([text], is_query=is_query)
-            return vecs[0], f"fastembed|{FASTEMBED_MODEL_NAME}"
+            vecs = _embed_fastembed_sync(text_list, is_query=is_query)
+            return vecs, f"fastembed|{FASTEMBED_MODEL_NAME}"
         except Exception:
-            return compute_local_hash_embedding(text, dims=profile.dimensions), f"local_hash|{profile.dimensions}"
+            return (
+                [compute_local_hash_embedding(t, dims=profile.dimensions) for t in text_list],
+                f"local_hash|{profile.dimensions}",
+            )
 
     try:
         loop = asyncio.get_running_loop()
@@ -456,9 +469,15 @@ def embed_text_with_fingerprint_sync(text: str, *, is_query: bool = False) -> tu
         import concurrent.futures
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            vecs, fp = pool.submit(lambda: asyncio.run(embed_texts_with_fingerprint([text], is_query=is_query))).result()
-            return vecs[0], fp
-    vecs, fp = asyncio.run(embed_texts_with_fingerprint([text], is_query=is_query))
+            return pool.submit(
+                lambda: asyncio.run(embed_texts_with_fingerprint(text_list, is_query=is_query))
+            ).result()
+    return asyncio.run(embed_texts_with_fingerprint(text_list, is_query=is_query))
+
+
+def embed_text_with_fingerprint_sync(text: str, *, is_query: bool = False) -> tuple[np.ndarray, str]:
+    """Synchronous embedding helper returning both vector and the actual fingerprint produced."""
+    vecs, fp = embed_texts_with_fingerprint_sync([text], is_query=is_query)
     return vecs[0], fp
 
 

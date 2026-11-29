@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from app.config import settings
 from app.db.repos.turns import resolve_effective_location_props
 from app.db.repository import CantinaRepository
+from app.db.turn_verbatim import extract_turn_id_from_vector_entry_id
 from app.engine.game_mechanics import (
     CARRYOVER_MATCH_MIN_SCORE,
     UMBRELLA_MECHANIC_ID,
@@ -1081,6 +1082,7 @@ async def build_gm_context_and_messages(
         lore.id: (lore, scope) for lore, scope, _lid, _cid in permitted_lore_entries
     }
     pinned_lore_ids = {s.id for s in pinned_sources if s.kind == "lore"}
+    pinned_turn_ids = {s.id for s in pinned_sources if s.kind == "turn"}
 
     rag_query = user_message.strip()
     if len(rag_query) < 40 and prior_gm_messages:
@@ -1128,12 +1130,33 @@ async def build_gm_context_and_messages(
         elif hit.source_type == "episodic_chunk":
             if hit.id in retrieved_ids:
                 continue
+            tid = extract_turn_id_from_vector_entry_id(hit.id, "episodic_chunk")
+            if tid and (tid in pinned_turn_ids or tid in retrieved_ids):
+                continue
             block = f"- [Episodic Recap] {hit.title}: {hit.content}"
             tok = _estimate_tokens(block)
             if rag_tokens + tok <= rag_budget or not retrieved_blocks:
                 retrieved_blocks.append(block)
                 retrieved_sources.append(GmSourceRef(kind="episodic", id=hit.id, label=hit.title or "Episode"))
                 retrieved_ids.add(hit.id)
+                if tid:
+                    retrieved_ids.add(tid)
+                rag_tokens += tok
+        elif hit.source_type == "turn_verbatim":
+            if hit.id in retrieved_ids:
+                continue
+            tid = extract_turn_id_from_vector_entry_id(hit.id, "turn_verbatim")
+            if tid and (tid in pinned_turn_ids or tid in retrieved_ids):
+                continue
+            excerpt = hit.content[:450]
+            block = f"- [Turn Recap] {hit.title}: {excerpt}"
+            tok = _estimate_tokens(block)
+            if rag_tokens + tok <= rag_budget or not retrieved_blocks:
+                retrieved_blocks.append(block)
+                retrieved_sources.append(GmSourceRef(kind="episodic", id=hit.id, label=hit.title or "Turn"))
+                retrieved_ids.add(hit.id)
+                if tid:
+                    retrieved_ids.add(tid)
                 rag_tokens += tok
 
     # Keyword / entity_tag fallback (ensures offline retrieval AND retrieves secret lore when unlock_lore=True)

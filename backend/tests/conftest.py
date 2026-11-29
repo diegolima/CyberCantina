@@ -38,6 +38,7 @@ def isolate_provider_state(
     from app.services.import_export_service import clear_staged_imports
 
     monkeypatch.setenv("CYBERCANTINA_DISABLE_AUTO_FASTEMBED", "1")
+    monkeypatch.setenv("CYBERCANTINA_DISABLE_AUTO_TURN_BACKFILL", "1")
     reset_fastembed_model_cache()
 
     defaults = AppSettings()

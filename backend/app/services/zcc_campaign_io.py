@@ -12,10 +12,12 @@ from typing import Any, Literal
 import numpy as np
 
 from app.db.repository import CantinaRepository, utc_now_iso
+from app.db.turn_verbatim import collect_missing_turn_verbatim_rows
 from app.db.vector_math import (
     combine_entry_text,
     current_embedding_fingerprint,
     embed_text_sync,
+    embed_texts_with_fingerprint_sync,
 )
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
 from app.schemas.world import (
@@ -408,6 +410,8 @@ def extract_campaign_export_bundle(
         ).fetchall()
         exported_vectors: list[dict[str, Any]] = []
         for vr in raw_vectors:
+            if vr["source_type"] == "turn_verbatim":
+                continue  # Rebuilt cleanly on .zcc import to keep archives lean
             anchor = vr["anchor_turn_id"]
             if anchor and str(anchor) not in exported_turn_ids:
                 continue
@@ -1890,6 +1894,38 @@ def ingest_campaigns_atomic(
                         emb_fp,
                     ),
                 )
+
+            # 11b. Rebuild lean turn_verbatim entries for imported non-arrival turns
+            missing_tv = collect_missing_turn_verbatim_rows(conn, campaign_id=new_camp_id)
+            if missing_tv:
+                tv_texts = [
+                    combine_entry_text(spec.title, spec.content, spec.keywords)
+                    for _cid, _wid, spec in missing_tv
+                ]
+                tv_vecs, tv_fp = embed_texts_with_fingerprint_sync(tv_texts, is_query=False)
+                for (tv_cid, tv_wid, spec), tv_vec in zip(missing_tv, tv_vecs, strict=True):
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO vector_entries (
+                            id, source_type, world_id, character_id, campaign_id,
+                            anchor_turn_id, title, content, keywords_json,
+                            embedding_blob, embedding_fingerprint
+                        )
+                        VALUES (?, 'turn_verbatim', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            spec.entry_id,
+                            tv_wid,
+                            spec.character_id,
+                            tv_cid,
+                            spec.anchor_turn_id,
+                            spec.title,
+                            spec.content,
+                            json.dumps(spec.keywords),
+                            np.asarray(tv_vec, dtype=np.float32).tobytes(),
+                            tv_fp,
+                        ),
+                    )
 
             # 12. Insert optional GM Talk messages (remapping anchor_turn_id & mention/source IDs)
             for gm_row in camp.get("gm_chat_messages") or []:

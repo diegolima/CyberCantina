@@ -91,6 +91,7 @@ class EffectiveModels:
     chapter_max_tokens: int = 4096
     chapter_context_size: int | None = None
     chapter_temperature: float = 0.7
+    has_recall_prose_override: bool = False
 
 
 def _finalize_profile(
@@ -202,6 +203,7 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
     )
     actor_src, clerk_src = default_actor, default_clerk
     actor_from_user = clerk_from_user = False
+    has_recall_prose_override = False
     if user_settings:
         if user_settings.actor_profile is not None:
             actor_src, actor_from_user = user_settings.actor_profile, True
@@ -225,6 +227,7 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
             z2_share = user_settings.zone2_budget_share_pct
         if user_settings.recall_budget_prose_tokens is not None:
             recall_prose = user_settings.recall_budget_prose_tokens
+            has_recall_prose_override = True
         if user_settings.recall_budget_cognition_tokens is not None:
             recall_cog = user_settings.recall_budget_cognition_tokens
         if user_settings.gm_model_role in ("primary", "clerk"):
@@ -298,6 +301,7 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         chapter_max_tokens=chap_tokens,
         chapter_context_size=chap_ctx,
         chapter_temperature=chap_temp,
+        has_recall_prose_override=has_recall_prose_override,
     )
 
 

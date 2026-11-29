@@ -1,0 +1,335 @@
+"""Pure verbatim turn vector specification builder, whisper sanitizer, and missing-turn collector."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import json
+import re
+import sqlite3
+
+_SMART_DOUBLE_QUOTES = ("“", "”", "„", "‟", "«", "»")
+_SMART_SINGLE_QUOTES = ("‘", "’", "‚", "‛")
+_MENTION_LINE_RE = re.compile(r"^@(?P<name>[^:\n]+):(?P<content>.*)$")
+
+
+@dataclass(frozen=True)
+class TurnVerbatimIndexSpec:
+    """Normalized vector_entries payload for a committed turn."""
+
+    entry_id: str
+    character_id: str | None
+    anchor_turn_id: str
+    title: str
+    content: str
+    keywords: list[str]
+
+
+def _normalize_quotes(text: str) -> str:
+    if not text:
+        return ""
+    out = text
+    for q in _SMART_DOUBLE_QUOTES:
+        out = out.replace(q, '"')
+    for q in _SMART_SINGLE_QUOTES:
+        out = out.replace(q, "'")
+    return out
+
+
+def _normalize_name_key(name: str) -> str:
+    return " ".join(name.strip().lower().split())
+
+
+def _extract_quoted_speech(content: str) -> list[str]:
+    normalized = _normalize_quotes(content).strip()
+    if not normalized or '"' not in normalized:
+        return []
+    parts = normalized.split('"')
+    return [
+        parts[idx].strip()
+        for idx in range(1, len(parts), 2)
+        if parts[idx].strip()
+    ]
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join((text or "").replace("\r", " ").replace("\n", " ").split()).strip()
+
+
+def _truncate_excerpt(user_text: str, prose_text: str, *, speaker_label: str, is_scene_start: bool, max_chars: int) -> str:
+    clean_prose = _collapse_ws(prose_text)
+    if is_scene_start:
+        base = f"{speaker_label}: {clean_prose}" if clean_prose else ""
+        return base[:max_chars].rstrip()
+    clean_user = _collapse_ws(user_text)
+    if not clean_user and not clean_prose:
+        return ""
+    if not clean_user:
+        return f"{speaker_label}: {clean_prose}"[:max_chars].rstrip()
+    if not clean_prose:
+        return f"User: {clean_user}"[:max_chars].rstrip()
+
+    sep = f" | {speaker_label}: "
+    prefix = "User: "
+    overhead = len(prefix) + len(sep)
+    avail = max(80, max_chars - overhead)
+    if len(clean_user) + len(clean_prose) <= avail:
+        return f"{prefix}{clean_user}{sep}{clean_prose}"
+
+    # Allocate up to ~30% to user prompt and ~70% to prose, letting either side borrow unused slack
+    user_cap = min(len(clean_user), max(40, int(avail * 0.30)))
+    prose_cap = min(len(clean_prose), max(60, avail - user_cap))
+    if prose_cap < len(clean_prose) and user_cap < len(clean_user):
+        pass
+    elif prose_cap == len(clean_prose):
+        user_cap = min(len(clean_user), avail - prose_cap)
+    return f"{prefix}{clean_user[:user_cap].rstrip()}{sep}{clean_prose[:prose_cap].rstrip()}"
+
+
+def build_turn_verbatim_index_specs(
+    *,
+    turn_id: str,
+    depth_index: int,
+    actor_id: str,
+    speaker_label: str,
+    user_message: str,
+    raw_prose: str,
+    participant_names_by_id: Mapping[str, str],
+    mentioned_entities: Sequence[str] = (),
+    max_chars: int = 1500,
+) -> list[TurnVerbatimIndexSpec]:
+    """Build whisper-safe TurnVerbatimIndexSpec row(s) for a committed turn.
+
+    - Skips synthetic ``__arrival__`` turns.
+    - For public or mixed turns, scrubs private sensory whispers while retaining public text and
+      spoken mention dialogue under shared ``turn_{turn_id}`` (``character_id=None``).
+    - For 100% private whisper-only turns (empty public text), emits strictly character-scoped
+      ``turn_priv_{turn_id}`` (or ``turn_priv_{turn_id}_{cid}``) rows so co-present peers can never
+      retrieve or score private whispers.
+    """
+    if actor_id == "__arrival__":
+        return []
+
+    raw_user = user_message or ""
+    raw_body = raw_prose or ""
+    is_scene_start = depth_index == 0 and raw_user.strip() == "[Scene Start]"
+    if (not raw_user.strip() or is_scene_start) and not raw_body.strip():
+        return []
+
+    name_to_id: dict[str, tuple[str, str]] = {}
+    for cid, cname in participant_names_by_id.items():
+        clean_name = (cname or "").strip()
+        if clean_name:
+            name_to_id[_normalize_name_key(clean_name)] = (cid, clean_name)
+
+    public_lines: list[str] = []
+    whispers_by_char: dict[str, list[str]] = {}
+    whisper_order: list[str] = []
+    spoken_lines: list[str] = []
+
+    if not is_scene_start:
+        for raw_line in raw_user.splitlines():
+            norm_line = _normalize_quotes(raw_line)
+            match = _MENTION_LINE_RE.match(norm_line)
+            if match:
+                cand_key = _normalize_name_key(match.group("name"))
+                matched = name_to_id.get(cand_key)
+                if matched is not None:
+                    cid, cname = matched
+                    if cid not in whispers_by_char:
+                        whispers_by_char[cid] = []
+                        whisper_order.append(cid)
+                    whispers_by_char[cid].append(raw_line)
+                    speeches = _extract_quoted_speech(match.group("content").lstrip())
+                    if speeches:
+                        speech_str = " ".join(f'"{s}"' for s in speeches)
+                        spoken_lines.append(f"[{cname}]: {speech_str}")
+                    continue
+            public_lines.append(raw_line)
+
+    public_text = "\n".join(public_lines).strip()
+    clean_keywords = list(
+        dict.fromkeys(str(k).strip() for k in mentioned_entities if isinstance(k, str) and k.strip())
+    )[:12]
+    title = f"Turn {depth_index} ({speaker_label})"
+
+    if not is_scene_start and not public_text and whisper_order:
+        specs: list[TurnVerbatimIndexSpec] = []
+        multi = len(whisper_order) > 1
+        for cid in whisper_order:
+            priv_user = "\n".join(whispers_by_char[cid]).strip()
+            excerpt = _truncate_excerpt(
+                priv_user,
+                raw_body,
+                speaker_label=speaker_label,
+                is_scene_start=False,
+                max_chars=max_chars,
+            )
+            if not excerpt:
+                continue
+            entry_id = f"turn_priv_{turn_id}::{cid}" if multi else f"turn_priv_{turn_id}"
+            specs.append(
+                TurnVerbatimIndexSpec(
+                    entry_id=entry_id,
+                    character_id=cid,
+                    anchor_turn_id=turn_id,
+                    title=title,
+                    content=excerpt,
+                    keywords=clean_keywords,
+                )
+            )
+        return specs
+
+    sanitized_user = "\n".join([*([public_text] if public_text else []), *spoken_lines]).strip()
+    excerpt = _truncate_excerpt(
+        sanitized_user,
+        raw_body,
+        speaker_label=speaker_label,
+        is_scene_start=is_scene_start,
+        max_chars=max_chars,
+    )
+    if not excerpt:
+        return []
+    return [
+        TurnVerbatimIndexSpec(
+            entry_id=f"turn_{turn_id}",
+            character_id=None,
+            anchor_turn_id=turn_id,
+            title=title,
+            content=excerpt,
+            keywords=clean_keywords,
+        )
+    ]
+
+
+def extract_turn_id_from_vector_entry_id(entry_id: str, source_type: str | None = None) -> str | None:
+    """Extract the underlying turn_id from event_{turn_id} or turn_[priv_]{turn_id} vector IDs."""
+    if not entry_id:
+        return None
+    if entry_id.startswith("event_"):
+        return entry_id[len("event_") :] or None
+    if source_type == "turn_verbatim" or entry_id.startswith(("turn_", "turn_priv_")):
+        if entry_id.startswith("turn_priv_"):
+            rest = entry_id[len("turn_priv_") :]
+            if "::" in rest:
+                return rest.split("::", 1)[0] or None
+            return rest or None
+        if entry_id.startswith("turn_"):
+            return entry_id[len("turn_") :] or None
+    return None
+
+
+def collect_missing_turn_verbatim_rows(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str | None = None,
+) -> list[tuple[str, str, TurnVerbatimIndexSpec]]:
+    """Find committed non-arrival turns lacking a turn_verbatim vector row and build their specs."""
+    if campaign_id is not None:
+        turn_rows = conn.execute(
+            """
+            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json
+            FROM turn_nodes t
+            JOIN campaigns c ON c.id = t.campaign_id
+            WHERE t.campaign_id = ?
+              AND t.actor_id != '__arrival__'
+              AND NOT EXISTS (
+                  SELECT 1 FROM vector_entries v
+                  WHERE v.campaign_id = t.campaign_id
+                    AND v.source_type = 'turn_verbatim'
+                    AND v.anchor_turn_id = t.id
+              )
+            ORDER BY t.depth_index ASC, t.created_at ASC
+            """,
+            (campaign_id,),
+        ).fetchall()
+    else:
+        turn_rows = conn.execute(
+            """
+            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json
+            FROM turn_nodes t
+            JOIN campaigns c ON c.id = t.campaign_id
+            WHERE t.actor_id != '__arrival__'
+              AND NOT EXISTS (
+                  SELECT 1 FROM vector_entries v
+                  WHERE v.campaign_id = t.campaign_id
+                    AND v.source_type = 'turn_verbatim'
+                    AND v.anchor_turn_id = t.id
+              )
+            ORDER BY t.campaign_id ASC, t.depth_index ASC, t.created_at ASC
+            """
+        ).fetchall()
+
+    if not turn_rows:
+        return []
+
+    camp_ids = sorted({str(r["campaign_id"]) for r in turn_rows})
+    placeholders = ",".join("?" for _ in camp_ids)
+    char_rows = conn.execute(
+        f"""
+        SELECT cc.campaign_id, ch.id AS char_id, ch.name AS char_name
+        FROM campaign_characters cc
+        JOIN characters ch ON ch.id = cc.character_id
+        WHERE cc.campaign_id IN ({placeholders})
+        """,
+        camp_ids,
+    ).fetchall()
+    participants_by_camp: dict[str, dict[str, str]] = {}
+    for cr in char_rows:
+        participants_by_camp.setdefault(str(cr["campaign_id"]), {})[str(cr["char_id"])] = str(
+            cr["char_name"]
+        )
+
+    # Ensure primary character is always present in participant map
+    primary_ids = {str(r["primary_char_id"]) for r in turn_rows if r["primary_char_id"]}
+    if primary_ids:
+        p_holders = ",".join("?" for _ in primary_ids)
+        prim_rows = conn.execute(
+            f"SELECT id, name FROM characters WHERE id IN ({p_holders})",
+            sorted(primary_ids),
+        ).fetchall()
+        prim_name_map = {str(r["id"]): str(r["name"]) for r in prim_rows}
+    else:
+        prim_name_map = {}
+
+    results: list[tuple[str, str, TurnVerbatimIndexSpec]] = []
+    for row in turn_rows:
+        cid = str(row["campaign_id"])
+        wid = str(row["world_id"])
+        pmap = dict(participants_by_camp.get(cid, {}))
+        p_char_id = str(row["primary_char_id"] or "")
+        if p_char_id and p_char_id not in pmap and p_char_id in prim_name_map:
+            pmap[p_char_id] = prim_name_map[p_char_id]
+
+        actor_id = str(row["actor_id"])
+        if actor_id in ("__narrator__", "__solo__"):
+            speaker_label = "Narrator"
+        else:
+            speaker_label = pmap.get(actor_id, actor_id)
+
+        mentioned: list[str] = []
+        raw_pre = row["pre_turn_json"]
+        if isinstance(raw_pre, str) and raw_pre.strip():
+            try:
+                parsed_pre = json.loads(raw_pre)
+                if isinstance(parsed_pre, dict) and isinstance(parsed_pre.get("mentioned_entities"), list):
+                    mentioned = [str(e) for e in parsed_pre["mentioned_entities"] if isinstance(e, str)]
+            except Exception:
+                mentioned = []
+
+        specs = build_turn_verbatim_index_specs(
+            turn_id=str(row["id"]),
+            depth_index=int(row["depth_index"] or 0),
+            actor_id=actor_id,
+            speaker_label=speaker_label,
+            user_message=str(row["user_message"] or ""),
+            raw_prose=str(row["raw_prose"] or ""),
+            participant_names_by_id=pmap,
+            mentioned_entities=mentioned,
+        )
+        for spec in specs:
+            results.append((cid, wid, spec))
+
+    return results

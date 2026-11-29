@@ -574,12 +574,15 @@ def test_password_protected_zcc_unlock_and_vector_reembed_on_fingerprint_mismatc
         conn = empty_repo._connect()
         try:
             vec_rows = conn.execute(
-                "SELECT embedding_fingerprint, embedding_blob FROM vector_entries WHERE campaign_id = ?",
+                "SELECT source_type, embedding_fingerprint, embedding_blob FROM vector_entries WHERE campaign_id = ?",
                 (new_camp.id,),
             ).fetchall()
-            assert len(vec_rows) == 1
-            assert vec_rows[0]["embedding_fingerprint"] == current_embedding_fingerprint()
-            assert len(vec_rows[0]["embedding_blob"]) > 0
+            non_verbatim = [r for r in vec_rows if r["source_type"] != "turn_verbatim"]
+            assert len(non_verbatim) == 1
+            assert any(r["source_type"] == "turn_verbatim" for r in vec_rows)
+            for row in vec_rows:
+                assert row["embedding_fingerprint"] == current_embedding_fingerprint()
+                assert len(row["embedding_blob"]) > 0
         finally:
             conn.close()
     finally:
