@@ -52,6 +52,7 @@ export interface ChatStageProps {
   onDismissStreamError?: () => void;
   onStopTurn?: () => void;
   onOpenSettings?: () => void;
+  onRetryPhase5?: (turnId: string) => Promise<void> | void;
   onSendTurn: (
     opts: CampaignTurnSendOptions
   ) => Promise<CampaignTurnSendOutcome> | void;

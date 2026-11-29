@@ -366,6 +366,30 @@ describe("Campaign stream Stop button & error recovery", () => {
     expect(postSaveHtml).not.toContain(">Retry<");
     expect(postSaveHtml).not.toContain("Model Settings");
 
+    const postSaveRetryHtml = ReactDOMServer.renderToStaticMarkup(
+      <ChatStage
+        bundle={TEST_BUNDLE}
+        world={TEST_WORLD}
+        character={TEST_CHAR}
+        isStreaming={false}
+        liveStream={null}
+        streamError={{
+          kind: "turn_post_save",
+          message: "Clerk timed out",
+          retryable: true,
+          failedTurnId: "turn_1",
+        }}
+        onDismissStreamError={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onRetryPhase5={vi.fn()}
+        onSendTurn={vi.fn()}
+        onCheckoutTurn={vi.fn()}
+      />
+    );
+    expect(postSaveRetryHtml).toContain("Turn Finalization Error:");
+    expect(postSaveRetryHtml).toContain("Retry State Sync");
+    expect(postSaveRetryHtml).not.toContain("Model Settings");
+
     const actionHtml = ReactDOMServer.renderToStaticMarkup(
       <ChatStage
         bundle={TEST_BUNDLE}

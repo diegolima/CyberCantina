@@ -1763,6 +1763,65 @@ class TurnsBranchesMixin:
         finally:
             conn.close()
 
+    def restore_turn_canonical_states(
+        self,
+        *,
+        turn_id: str,
+        character_states: list[CharacterStateSnapshot],
+        telemetry: TurnTelemetry | None = None,
+    ) -> None:
+        """Restore canonical non-provisional character states if Phase 5 Clerk fails."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            exists = conn.execute(
+                "SELECT 1 FROM turn_nodes WHERE id = ?",
+                (turn_id,),
+            ).fetchone()
+            if not exists:
+                conn.rollback()
+                return
+            for st in character_states:
+                conn.execute(
+                    """
+                    UPDATE character_states
+                    SET mood_label = ?,
+                        valence = ?,
+                        arousal = ?,
+                        active_want = ?,
+                        active_plan = ?,
+                        affective_state_json = ?,
+                        physical_stance = ?,
+                        physical_context = ?,
+                        arc_objective_json = ?
+                    WHERE turn_id = ? AND character_id = ?
+                    """,
+                    (
+                        st.mood_label,
+                        st.valence,
+                        st.arousal,
+                        st.active_want,
+                        st.active_plan,
+                        _dump_care_state_json(st.care_state),
+                        normalize_physical_stance(st.physical_stance),
+                        sanitize_physical_context(st.physical_context),
+                        _dump_arc_objective_json(st.arc_objective),
+                        turn_id,
+                        st.character_id,
+                    ),
+                )
+            if telemetry is not None:
+                conn.execute(
+                    "UPDATE turn_nodes SET telemetry_json = ? WHERE id = ?",
+                    (telemetry.model_dump_json(), turn_id),
+                )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
     def update_turn_bookmark(
         self,
         campaign_id: str,

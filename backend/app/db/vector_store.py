@@ -935,6 +935,7 @@ class VectorStore:
         exclude_turn_ids: Iterable[str] | None = None,
         exclude_turn_ids_by_char: Mapping[str, Iterable[str]] | None = None,
         episodic_chunk_spans: Mapping[str, tuple[int, int]] | None = None,
+        episodic_chunk_witnesses: Mapping[str, Iterable[str]] | None = None,
         turn_depth_by_id: Mapping[str, int] | None = None,
         recent_turn_texts: Sequence[str] | None = None,
         use_dynamic_max: bool = False,
@@ -975,6 +976,25 @@ class VectorStore:
                 else self._load_overridden_container_ids(conn, campaign_id)
             )
             tombstoned_lore_ids = self._load_tombstoned_lore_ids(conn, campaign_id, valid_turns)
+            chunk_witnesses_by_id: dict[str, set[str]] = {}
+            if episodic_chunk_witnesses is not None:
+                chunk_witnesses_by_id = {
+                    chunk_id: set(wids) for chunk_id, wids in episodic_chunk_witnesses.items()
+                }
+            else:
+                chunk_rows = conn.execute(
+                    "SELECT id, witness_character_ids_json FROM episodic_chunks WHERE campaign_id = ?",
+                    (campaign_id,),
+                ).fetchall()
+                for crow in chunk_rows:
+                    try:
+                        raw_w = json.loads(crow["witness_character_ids_json"] or "[]")
+                        if isinstance(raw_w, list):
+                            chunk_witnesses_by_id[crow["id"]] = {
+                                str(w) for w in raw_w if isinstance(w, str) and w.strip()
+                            }
+                    except Exception:
+                        chunk_witnesses_by_id[crow["id"]] = set()
             chars_with_camp_shards: set[str] = set()
             shard_clause = ""
             shard_params: tuple[str, ...] = ()
@@ -1086,9 +1106,15 @@ class VectorStore:
             if stype in ("lore", "location_lore", "container_lore"):
                 shared_eligible.append((item, row))
             elif stype == "episodic_chunk":
-                anchor_turn = row["anchor_turn_id"]
-                if anchor_turn is None or anchor_turn in all_present_turn_ids:
+                if not char_set:
                     shared_eligible.append((item, row))
+                elif row["id"] in chunk_witnesses_by_id:
+                    if chunk_witnesses_by_id[row["id"]] & char_set:
+                        shared_eligible.append((item, row))
+                else:
+                    anchor_turn = row["anchor_turn_id"]
+                    if anchor_turn is None or anchor_turn in all_present_turn_ids:
+                        shared_eligible.append((item, row))
             elif stype == "turn_verbatim":
                 if row["character_id"]:
                     continue  # Whisper-private verbatim turns never enter shared scene recall
@@ -1123,9 +1149,13 @@ class VectorStore:
                     if row_cid == cid:
                         char_eligible.append((item, row))
                 elif stype == "episodic_chunk":
-                    anchor_turn = row["anchor_turn_id"]
-                    if anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid:
-                        char_eligible.append((item, row))
+                    if row["id"] in chunk_witnesses_by_id:
+                        if cid in chunk_witnesses_by_id[row["id"]]:
+                            char_eligible.append((item, row))
+                    else:
+                        anchor_turn = row["anchor_turn_id"]
+                        if anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid:
+                            char_eligible.append((item, row))
                 elif stype == "turn_verbatim":
                     if row_cid and row_cid != cid:
                         continue

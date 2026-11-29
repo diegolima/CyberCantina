@@ -341,6 +341,7 @@ const AppShell: React.FC = () => {
     setPendingLocationOverrideId,
     liveStream,
     handleSendTurn,
+    handleRetryPhase5,
     handleOverrideLocation,
     handleOverrideCharacterLocation,
     handleOverrideCharacterPhysicalState,
@@ -1146,6 +1147,7 @@ const AppShell: React.FC = () => {
           onDismissStreamError={dismissStreamError}
           onStopTurn={stopTurnStream}
           onOpenSettings={handleOpenModelSettings}
+          onRetryPhase5={handleRetryPhase5}
           onSendTurn={handleSendTurn}
           onCheckoutTurn={handleCheckoutTurn}
           onDeleteLastTurn={handleDeleteLastTurn}

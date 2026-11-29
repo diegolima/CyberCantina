@@ -102,6 +102,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onDismissStreamError,
   onStopTurn,
   onOpenSettings,
+  onRetryPhase5,
   onSendTurn,
   onCheckoutTurn,
   onDeleteLastTurn,
@@ -2176,6 +2177,22 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                     Model Settings
                   </button>
                 )}
+                {normalizedError.kind === "turn_post_save" &&
+                  normalizedError.retryable &&
+                  normalizedError.failedTurnId &&
+                  onRetryPhase5 && (
+                    <button
+                      type="button"
+                      className="btn btn-amber"
+                      disabled={isBusy}
+                      onClick={() => {
+                        void onRetryPhase5(normalizedError.failedTurnId!);
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      <span>Retry State Sync</span>
+                    </button>
+                  )}
                 {onDismissStreamError && (
                   <button
                     type="button"

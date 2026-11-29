@@ -414,6 +414,14 @@ export const campaignsApi = {
       }
     ),
 
+  retryTurnPhase5: (campaignId: string, turnId: string) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/turns/${encodeURIComponent(turnId)}/retry-phase5`,
+      {
+        method: "POST",
+      }
+    ),
+
   previewChoices: (
     req: {
       choice_set: CharacterChoiceSet;

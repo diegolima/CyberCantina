@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.config import settings
 from app.engine.mentions import (
     DecomposedUserMessage,
+    build_full_whisper_roster,
     decompose_user_message,
     filter_user_message_for_character,
 )
@@ -143,6 +144,9 @@ async def resolve_phase2_turn_context(
     episodic_chunk_spans = {
         c.id: (c.start_turn_depth, c.end_turn_depth) for c in episodic_chunks
     }
+    episodic_chunk_witnesses = {
+        c.id: set(c.witness_character_ids) for c in episodic_chunks
+    }
     turn_depth_by_id = {t.id: t.depth_index for t in branch_turns}
 
     imm_container = get_immediate_level1_container(active_location, world)
@@ -157,6 +161,7 @@ async def resolve_phase2_turn_context(
         exclude_turn_ids=shared_wm_ids,
         exclude_turn_ids_by_char=exclude_turn_ids_by_char,
         episodic_chunk_spans=episodic_chunk_spans,
+        episodic_chunk_witnesses=episodic_chunk_witnesses,
         turn_depth_by_id=turn_depth_by_id,
         recent_turn_texts=recent_turn_texts,
         use_dynamic_max=True,
@@ -384,6 +389,10 @@ def assemble_four_zone_messages(
         if is_narrator
         else ("__solo__" if eff_is_solo else zone_pov_char.id)
     )
+    full_whisper_roster = build_full_whisper_roster(
+        present_characters or [zone_pov_char],
+        name_lookup,
+    )
     zone3_turn_entries: list[list[dict[str, str]]] = []
     for turn in working_window:
         prose_text = turn.raw_prose
@@ -410,7 +419,7 @@ def assemble_four_zone_messages(
             else filter_user_message_for_character(
                 turn.user_message,
                 target_character_id=zone_pov_char.id,
-                campaign_characters=present_characters or [zone_pov_char],
+                campaign_characters=full_whisper_roster,
             )
         )
 

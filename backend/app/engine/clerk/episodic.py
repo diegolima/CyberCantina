@@ -10,7 +10,10 @@ from app.config import (
 )
 from app.engine.llm_client import llm_client
 from app.engine.telemetry import telemetry_phase_scope
-from app.engine.mentions import sanitize_history_for_episodic_summary
+from app.engine.mentions import (
+    build_full_whisper_roster,
+    sanitize_history_for_episodic_summary,
+)
 from app.engine.phase2_context import was_character_present_on_turn
 from app.prompts import (
     get_default_prompt,
@@ -174,15 +177,13 @@ def _derive_fallback_episodic_fields(
     )
 
 
-async def summarize_turn_chunk(
+def _build_episodic_transcript(
     turns: list[TurnNodeRecord],
     character: CharacterRecord,
-    profile: ModelProfile | None = None,
-    prompt_template: str | None = None,
-    character_name_map: dict[str, str] | None = None,
+    name_lookup: dict[str, str],
+    whisper_roster: list[CharacterRecord],
 ) -> str:
-    """Summarize a slice of working memory turns into an objective storyline episodic paragraph."""
-    name_lookup = character_name_map or {character.id: character.name}
+    """Format an episodic slice with full-roster whisper sanitization."""
     transcript_lines: list[str] = []
     for t in turns:
         speaker_label = (
@@ -195,11 +196,24 @@ async def summarize_turn_chunk(
             if t.world_snapshot.scene_flags
             else ""
         )
-        sanitized_u = sanitize_history_for_episodic_summary(t.user_message, [character])
+        sanitized_u = sanitize_history_for_episodic_summary(t.user_message, whisper_roster)
         transcript_lines.append(
             f"Turn {t.depth_index}{flags_str} | User: {sanitized_u}\n{speaker_label}: {t.raw_prose}"
         )
-    transcript = "\n".join(transcript_lines)
+    return "\n".join(transcript_lines)
+
+
+async def summarize_turn_chunk(
+    turns: list[TurnNodeRecord],
+    character: CharacterRecord,
+    profile: ModelProfile | None = None,
+    prompt_template: str | None = None,
+    character_name_map: dict[str, str] | None = None,
+) -> str:
+    """Summarize a slice of working memory turns into an objective storyline episodic paragraph."""
+    name_lookup = character_name_map or {character.id: character.name}
+    whisper_roster = build_full_whisper_roster([character], name_lookup)
+    transcript = _build_episodic_transcript(turns, character, name_lookup, whisper_roster)
     system_prompt = render_template(
         prompt_template or get_default_prompt("clerk_episodic_summary_system")
     )
@@ -226,7 +240,11 @@ async def summarize_turn_chunk(
     end_d = turns[-1].depth_index
     snippets: list[str] = []
     for t in turns:
-        u_short = t.user_message.strip().replace("\n", " ")[:70]
+        u_short = (
+            sanitize_history_for_episodic_summary(t.user_message, whisper_roster)
+            .strip()
+            .replace("\n", " ")[:70]
+        )
         if t.post_turn and t.post_turn.notable_event_summary:
             outcome_short = t.post_turn.notable_event_summary.strip()[:80]
             snippets.append(f"[T{t.depth_index}] {outcome_short}")
@@ -262,23 +280,8 @@ async def summarize_turn_chunk_structured(
         return _derive_fallback_episodic_fields(turns, raw_summary)
 
     name_lookup = character_name_map or {character.id: character.name}
-    transcript_lines: list[str] = []
-    for t in turns:
-        speaker_label = (
-            "Narrator"
-            if t.actor_id in ("__narrator__", "__solo__")
-            else name_lookup.get(t.actor_id, character.name)
-        )
-        flags_str = (
-            f" [Flags: {', '.join(t.world_snapshot.scene_flags[-3:])}]"
-            if t.world_snapshot.scene_flags
-            else ""
-        )
-        sanitized_u = sanitize_history_for_episodic_summary(t.user_message, [character])
-        transcript_lines.append(
-            f"Turn {t.depth_index}{flags_str} | User: {sanitized_u}\n{speaker_label}: {t.raw_prose}"
-        )
-    transcript = "\n".join(transcript_lines)
+    whisper_roster = build_full_whisper_roster([character], name_lookup)
+    transcript = _build_episodic_transcript(turns, character, name_lookup, whisper_roster)
     system_prompt = render_template(
         prompt_template or get_default_prompt("clerk_episodic_summary_system")
     )

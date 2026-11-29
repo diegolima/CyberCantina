@@ -53,6 +53,7 @@ export function useCampaignTurnActions({
   const [liveStream, setLiveStream] = useState<LiveStreamState | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const hasTurnSavedRef = useRef<boolean>(false);
+  const savedTurnIdRef = useRef<string | null>(null);
 
   const activeCampaignId = bundle?.campaign.id ?? null;
 
@@ -85,6 +86,7 @@ export function useCampaignTurnActions({
     const controller = new AbortController();
     streamAbortRef.current = controller;
     hasTurnSavedRef.current = false;
+    savedTurnIdRef.current = null;
     let streamErrorOccurred = false;
 
     setIsStreaming(true);
@@ -277,6 +279,7 @@ export function useCampaignTurnActions({
           },
           onTurnSaved: (savedTurn) => {
             hasTurnSavedRef.current = true;
+            savedTurnIdRef.current = savedTurn.id;
             setPendingLocationOverrideId(null);
             setBundle((prev) => {
               if (!prev) return prev;
@@ -472,11 +475,13 @@ export function useCampaignTurnActions({
           onError: (err) => {
             streamErrorOccurred = true;
             const postSave = hasTurnSavedRef.current;
+            const savedId = savedTurnIdRef.current;
             setStreamError({
               kind: postSave ? "turn_post_save" : "turn_pre_save",
               message: err,
-              retryable: !postSave,
+              retryable: postSave ? Boolean(savedId) : true,
               failedTurnOpts: postSave ? null : opts,
+              failedTurnId: postSave ? savedId : null,
             });
           },
         },
@@ -497,11 +502,13 @@ export function useCampaignTurnActions({
         return "aborted";
       }
       const postSave = hasTurnSavedRef.current;
+      const savedId = savedTurnIdRef.current;
       setStreamError({
         kind: postSave ? "turn_post_save" : "turn_pre_save",
         message: err instanceof Error ? err.message : String(err),
-        retryable: !postSave,
+        retryable: postSave ? Boolean(savedId) : true,
         failedTurnOpts: postSave ? null : opts,
+        failedTurnId: postSave ? savedId : null,
       });
       return postSave ? "failed_post_save" : "failed_pre_save";
     } finally {
@@ -882,6 +889,30 @@ export function useCampaignTurnActions({
     return res.summary;
   };
 
+  const handleRetryPhase5 = useCallback(
+    async (turnId: string): Promise<void> => {
+      if (!bundle || isStreaming || isPhase4Running) return;
+      setIsPhase4Running(true);
+      setStreamError(null);
+      try {
+        const updated = await api.retryTurnPhase5(bundle.campaign.id, turnId);
+        setBundle(updated);
+        const updatedWorld = await api.getWorld(updated.campaign.world_id);
+        setCampaignWorld(updatedWorld);
+      } catch (err) {
+        setStreamError({
+          kind: "turn_post_save",
+          message: err instanceof Error ? err.message : String(err),
+          retryable: true,
+          failedTurnId: turnId,
+        });
+      } finally {
+        setIsPhase4Running(false);
+      }
+    },
+    [bundle, isPhase4Running, isStreaming, setBundle, setCampaignWorld]
+  );
+
   return {
     isStreaming,
     phase3Progress,
@@ -895,6 +926,7 @@ export function useCampaignTurnActions({
     setPendingLocationOverrideId,
     liveStream,
     handleSendTurn,
+    handleRetryPhase5,
     handleOverrideLocation,
     handleOverrideCharacterLocation,
     handleOverrideCharacterPhysicalState,

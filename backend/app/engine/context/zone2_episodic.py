@@ -10,6 +10,7 @@ from app.db.vector_store import (
 )
 from app.engine.mentions import (
     DecomposedUserMessage,
+    build_full_whisper_roster,
     filter_user_message_for_character,
     sanitize_history_for_episodic_summary,
 )
@@ -531,19 +532,7 @@ def build_cognition_recent_turns_tail(
     return "\n".join(lines)
 
 
-def _build_full_whisper_roster(
-    present_characters: Sequence[CharacterRecord] | None,
-    character_name_map: Mapping[str, str] | None,
-) -> list[CharacterRecord]:
-    """Assemble full campaign character roster from present objects + name map for whisper filtering."""
-    roster: list[CharacterRecord] = list(present_characters or [])
-    seen_ids = {c.id for c in roster}
-    for cid, cname in (character_name_map or {}).items():
-        if not cid or not cname or cid in seen_ids or cid.startswith("__"):
-            continue
-        roster.append(CharacterRecord.model_construct(id=cid, name=cname))
-        seen_ids.add(cid)
-    return roster
+_build_full_whisper_roster = build_full_whisper_roster
 
 
 def elevate_compacted_episode_turns(

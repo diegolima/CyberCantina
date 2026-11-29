@@ -706,4 +706,5 @@ export interface CampaignStreamError {
   message: string;
   retryable: boolean;
   failedTurnOpts?: CampaignTurnSendOptions | null;
+  failedTurnId?: string | null;
 }

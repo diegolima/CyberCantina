@@ -1816,11 +1816,17 @@ async def run_phase5_post_turn_clerk(
     # 4.5. Prose-Verified Gossip Protocol & Player Direct Revelations
     verified_gossip: list[PersonaGossipEvent] = []
     if persona_snapshot is not None:
+        gossip_speaker_id = (
+            completed_turn.actor_id
+            if completed_turn.actor_id not in ("__narrator__", "__solo__", "__arrival__")
+            else None
+        )
         verified_gossip = verify_prose_gossip_exchanges(
             raw_prose=completed_turn.raw_prose,
             present_characters=scene_characters,
             all_character_states=updated_states_by_char,
             persona_snapshot=persona_snapshot,
+            speaker_id=gossip_speaker_id,
         )
         updated_states_by_char, current_player_state = apply_turn_persona_state_and_gossip(
             turn_id=completed_turn.id,

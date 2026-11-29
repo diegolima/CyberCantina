@@ -847,13 +847,18 @@ async def _execute_turn_stream_events_unlocked(
         narrative_voice=effective_narrative_voice,
     )
 
+    recall_owner_id = (
+        primary_character.id
+        if (effective_narrative_voice == "first_person" and primary_is_present)
+        else character.id
+    )
     seen_recall_ids: set[str] = set()
     recalled_items: list[RecalledMemoryItem] = []
     for m in (
         *context_bundle.shared_scene_items,
         *(
-            context_bundle.per_character_recalled_items.get(character.id, [])
-            if character.id in present_char_ids
+            context_bundle.per_character_recalled_items.get(recall_owner_id, [])
+            if recall_owner_id in present_char_ids
             else []
         ),
     ):
@@ -1040,6 +1045,19 @@ async def _execute_turn_stream_events_unlocked(
     initial_char_loc_id = (
         active_location.id if character.id in present_char_ids else primary_true_loc_id
     )
+    canonical_primary_care = base_primary_care.model_copy(update={"is_provisional": False})
+    canonical_primary_state = materialize_snapshot_with_care(
+        base_primary_state, canonical_primary_care
+    ).model_copy(
+        update={
+            "turn_id": new_turn_id,
+            "current_location_id": initial_char_loc_id,
+            "mood_label": base_primary_state.mood_label,
+            "active_want": base_primary_state.active_want,
+            "active_plan": base_primary_state.active_plan,
+            "arc_objective": base_primary_state.arc_objective,
+        }
+    )
     initial_char_state = CharacterStateSnapshot(
         turn_id=new_turn_id,
         character_id=character.id,
@@ -1053,6 +1071,7 @@ async def _execute_turn_stream_events_unlocked(
         arousal=base_primary_state.arousal if is_sentinel_scene else provisional_primary_care.arousal,
         active_want=base_primary_state.active_want if is_sentinel_scene else (final_cognition.want or base_primary_state.active_want),
         active_plan=base_primary_state.active_plan if is_sentinel_scene else (final_cognition.plan or base_primary_state.active_plan),
+        arc_objective=base_primary_state.arc_objective,
         relationship_notes=dict(base_primary_state.relationship_notes),
         equipped=list(base_primary_state.equipped),
         inventory=list(base_primary_state.inventory),
@@ -1065,19 +1084,30 @@ async def _execute_turn_stream_events_unlocked(
 
     # Seed all participant character states so UI doesn't drop co-present character state
     extra_character_states = []
+    canonical_extra_states = []
     for p in participants:
         if p.id != character.id and p.id in context_bundle.all_character_states:
             st = context_bundle.all_character_states[p.id].model_copy(update={"turn_id": new_turn_id})
+            p_base_care = ensure_snapshot_care_state(
+                st,
+                p.baseline_psyche,
+                elapsed_minutes=parent_elapsed,
+            ).model_copy(update={"is_provisional": False})
+            canonical_extra_states.append(
+                materialize_snapshot_with_care(st, p_base_care).model_copy(
+                    update={
+                        "mood_label": st.mood_label,
+                        "active_want": st.active_want,
+                        "active_plan": st.active_plan,
+                        "arc_objective": st.arc_objective,
+                    }
+                )
+            )
             cog = established_cognitions.get(p.id)
             if cog and not cog.skipped and not is_narrator:
-                p_care = ensure_snapshot_care_state(
-                    st,
-                    p.baseline_psyche,
-                    elapsed_minutes=parent_elapsed,
-                )
                 p_roll = pre_turn.character_rolls.get(p.id)
                 p_prov = compute_provisional_cognition_preview(
-                    p_care,
+                    p_base_care,
                     cog.to_feeling_impulse(),
                     roll_outcome=p_roll.outcome_tier if p_roll else None,
                 )
@@ -1169,6 +1199,23 @@ async def _execute_turn_stream_events_unlocked(
             await p5_queue.put(_StreamPacketItem(event="phase5_complete", data=complete_payload))
             await p5_queue.put(_StreamPacketItem(event="phase4_complete", data=complete_payload))
         except BaseException as exc:
+            if not isinstance(exc, asyncio.CancelledError):
+                try:
+                    failed_telemetry = (
+                        telemetry_collector.build_snapshot(phase5_pending=True)
+                        if telemetry_collector is not None
+                        else None
+                    )
+                    repo.restore_turn_canonical_states(
+                        turn_id=saved_turn.id,
+                        character_states=[canonical_primary_state, *canonical_extra_states],
+                        telemetry=failed_telemetry,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to restore canonical states after Phase 5 error on turn '%s'",
+                        sanitize_log_value(saved_turn.id),
+                    )
             await p5_queue.put(_StreamErrorItem(exception=exc))
         finally:
             await p5_queue.put(_StreamDoneSentinel())
@@ -1297,3 +1344,195 @@ async def submit_campaign_turn_sync(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/campaigns/{campaign_id}/turns/{turn_id}/retry-phase5",
+    response_model=CampaignStateBundle,
+)
+async def retry_turn_phase5(
+    campaign_id: str,
+    turn_id: str,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Retry Phase 5 post-turn Clerk reconciliation for a saved turn whose finalization failed."""
+    repo = _resolve_facade_attr("get_repo", get_repo)()
+    telemetry_tok = active_turn_telemetry.set(TurnTelemetryCollector())
+    try:
+        async with campaign_turn_gate.lock_for(campaign_id):
+            try:
+                campaign = repo.get_campaign(campaign_id, owner_id=current_user.id)
+                saved_turn = repo.get_turn_node(turn_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
+
+            if saved_turn.campaign_id != campaign.id:
+                raise HTTPException(status_code=404, detail="Turn not found in campaign.")
+
+            # Idempotent guard: already finalized turns return current bundle without re-running Clerk
+            is_pending = bool(saved_turn.telemetry and saved_turn.telemetry.phase5_pending)
+            if saved_turn.post_turn is not None and not is_pending:
+                return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+
+            branch_turns = repo.get_branch_turn_chain(saved_turn.id, campaign_id=campaign.id)
+            if not branch_turns:
+                raise HTTPException(status_code=404, detail="Turn branch not found.")
+            valid_turn_ids = {t.id for t in branch_turns}
+            parent_turn = branch_turns[-2] if len(branch_turns) >= 2 else None
+
+            world = repo.get_world(
+                campaign.world_id,
+                valid_turn_ids=valid_turn_ids,
+                campaign_id=campaign.id,
+            )
+            primary_character = repo.get_character(
+                campaign.character_id,
+                campaign_id=campaign.id,
+                valid_turn_ids=valid_turn_ids,
+            )
+            participant_ids = campaign.participant_character_ids or [campaign.character_id]
+            participants: list[CharacterRecord] = []
+            for cid in participant_ids:
+                try:
+                    participants.append(
+                        repo.get_character(
+                            cid,
+                            campaign_id=campaign.id,
+                            valid_turn_ids=valid_turn_ids,
+                        )
+                    )
+                except KeyError:
+                    continue
+            if not participants:
+                participants = [primary_character]
+            participants_by_id = {c.id: c for c in participants}
+
+            active_location = repo.get_location(
+                saved_turn.world_snapshot.active_location_id,
+                campaign_id=campaign.id,
+            )
+            all_neighbors = repo.get_neighbor_locations(
+                world.id,
+                active_location.id,
+                valid_turn_ids=valid_turn_ids,
+                campaign_id=campaign.id,
+            )
+            revealed_edge_id_set, revealed_edge_pairs = repo._resolve_revealed_edge_state(
+                world.id,
+                list(saved_turn.world_snapshot.revealed_edge_ids or []),
+            )
+            neighbors = [
+                nb
+                for nb in all_neighbors
+                if not nb.is_secret
+                or is_edge_revealed(
+                    nb.edge_id,
+                    active_location.id,
+                    nb.destination.id,
+                    revealed_edge_id_set,
+                    revealed_edge_pairs,
+                )
+            ]
+            newly_discovered_edge_ids: set[str] = set()
+            if parent_turn is not None:
+                prior_edges = set(parent_turn.world_snapshot.revealed_edge_ids or [])
+                newly_discovered_edge_ids = set(
+                    saved_turn.world_snapshot.revealed_edge_ids or []
+                ) - prior_edges
+
+            if saved_turn.actor_id == "__solo__":
+                present_characters: list[CharacterRecord] = []
+            else:
+                present_characters = [
+                    c
+                    for c in participants
+                    if (
+                        (
+                            saved_turn.character_states.get(c.id)
+                            or (parent_turn.character_states.get(c.id) if parent_turn else None)
+                        )
+                        is not None
+                        and (
+                            saved_turn.character_states.get(c.id)
+                            or parent_turn.character_states.get(c.id)
+                        ).current_location_id
+                        == active_location.id
+                    )
+                ]
+
+            if saved_turn.actor_id in ("__narrator__", "__solo__", "__arrival__"):
+                character = primary_character
+            else:
+                character = participants_by_id.get(saved_turn.actor_id) or primary_character
+
+            persona_snapshot: PersonaRecord | None = campaign.persona_snapshot
+            state_source_turn_id = parent_turn.id if parent_turn is not None else saved_turn.id
+            current_player_state: PersonaTurnStateSnapshot | None = repo.get_campaign_persona_turn_state(
+                state_source_turn_id
+            )
+            if current_player_state is None:
+                current_player_state = PersonaTurnStateSnapshot(
+                    turn_id=state_source_turn_id,
+                    equipped=list(persona_snapshot.equipped) if persona_snapshot is not None else [],
+                    inventory=list(persona_snapshot.inventory) if persona_snapshot is not None else [],
+                    physical_stance="unspecified",
+                    physical_context="",
+                )
+
+            _eff_actor, eff_clerk, eff_wm_turns, _eff_del, eff_max_flags = (
+                get_effective_user_model_settings(current_user.id)
+            )
+            eff_dispatch_mode = get_effective_agent_dispatch_mode(current_user.id)
+            effective_prompts = repo.resolve_effective_prompts(
+                user_id=current_user.id,
+                campaign_id=campaign.id,
+            )
+
+            try:
+                await _resolve_facade_attr(
+                    "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
+                )(
+                    repo=repo,
+                    campaign_id=campaign.id,
+                    world_id=world.id,
+                    character=character,
+                    completed_turn=saved_turn,
+                    active_location=active_location,
+                    neighbors=neighbors,
+                    present_characters=present_characters,
+                    all_participants=participants,
+                    profile=eff_clerk,
+                    dispatch_mode=eff_dispatch_mode,
+                    working_memory_turns=eff_wm_turns,
+                    max_scene_flags=eff_max_flags,
+                    post_turn_prompt_template=effective_prompts.get("clerk_post_turn_system"),
+                    character_post_turn_prompt_template=effective_prompts.get(
+                        "character_post_turn_system"
+                    ),
+                    arbitration_prompt_template=effective_prompts.get("clerk_arbitration_system"),
+                    summary_prompt_template=effective_prompts.get(
+                        "clerk_episodic_summary_system"
+                    ),
+                    persona_snapshot=persona_snapshot,
+                    current_player_state=current_player_state,
+                    newly_discovered_edge_ids=newly_discovered_edge_ids,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Phase 5 retry failed for campaign '%s' turn '%s'",
+                    sanitize_log_value(campaign_id),
+                    sanitize_log_value(turn_id),
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail="Post-turn state finalization failed. Please retry.",
+                ) from exc
+
+            telemetry_collector = active_turn_telemetry.get()
+            if telemetry_collector is not None:
+                final_telemetry = telemetry_collector.build_snapshot(phase5_pending=False)
+                repo.update_turn_telemetry(saved_turn.id, final_telemetry)
+
+            return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+    finally:
+        active_turn_telemetry.reset(telemetry_tok)

@@ -57,23 +57,187 @@ def merge_scene_flags(
     return merged
 
 
+_QUOTED_DIALOGUE_RE = re.compile(r'"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d')
+_DIRECTIONAL_PREP_RE = re.compile(
+    r"\b(?:to|toward|towards|at|with|for|about|from|against|near|beside|past)\s*$",
+    re.I,
+)
+_SPEECH_ATTRIBUTION_VERB_RE = re.compile(
+    r"\b(?:said|says|asked|asks|whispered|whispers|muttered|mutters|warned|warns|"
+    r"replied|replies|answered|answers|added|adds|murmured|murmurs|snapped|snaps|"
+    r"called|calls|shouted|shouts|told|tells|groaned|groans|laughed|laughs|"
+    r"sighed|sighs|explained|explains|admitted|admits|confessed|confesses|"
+    r"breathed|breathes|hissed|hisses|spoke|speaks)\b",
+    re.I,
+)
+_AGE_PREFIX_WORDS = (
+    r"(?:age(?:d)?|turning|turned|turns|i['’]?m|he['’]?s|she['’]?s|they['’]?re|you['’]?re|"
+    r"only|just|almost|barely)"
+)
+_AGE_SUFFIX_WORDS = r"(?:years?\s+old|yrs?\s+old|y/?o)"
+
+
+def _build_character_name_patterns(
+    present_characters: list[CharacterRecord],
+) -> list[tuple[str, re.Pattern[str]]]:
+    """Build non-possessive word-boundary patterns for present character names & unique first names."""
+    first_name_counts: dict[str, int] = {}
+    for ch in present_characters:
+        parts = ch.name.strip().split()
+        if parts and len(parts[0]) >= 2:
+            first_low = parts[0].lower()
+            first_name_counts[first_low] = first_name_counts.get(first_low, 0) + 1
+
+    patterns: list[tuple[str, re.Pattern[str]]] = []
+    for ch in present_characters:
+        full_name = ch.name.strip()
+        if not full_name:
+            continue
+        aliases = [full_name]
+        parts = full_name.split()
+        if parts and len(parts[0]) >= 2 and first_name_counts.get(parts[0].lower(), 0) == 1:
+            if parts[0].lower() != full_name.lower():
+                aliases.append(parts[0])
+        alias_alt = "|".join(re.escape(a) for a in sorted(aliases, key=len, reverse=True))
+        pat = re.compile(rf"\b(?:{alias_alt})\b(?!['’]s\b)", re.I)
+        patterns.append((ch.id, pat))
+    return patterns
+
+
+def _find_clause_speakers(
+    clause: str,
+    name_patterns: list[tuple[str, re.Pattern[str]]],
+) -> list[tuple[int, str]]:
+    """Return ordered (char_offset, character_id) hits excluding prepositional objects ('toward Nyx')."""
+    hits: list[tuple[int, str]] = []
+    for cid, pat in name_patterns:
+        for m in pat.finditer(clause):
+            prefix = clause[max(0, m.start() - 24) : m.start()]
+            if _DIRECTIONAL_PREP_RE.search(prefix):
+                continue
+            hits.append((m.start(), cid))
+    hits.sort(key=lambda item: item[0])
+    return hits
+
+
+def _attribute_quote_speakers(
+    raw_prose: str,
+    q_start: int,
+    q_end: int,
+    quote_inner: str,
+    *,
+    present_char_ids: set[str],
+    name_patterns: list[tuple[str, re.Pattern[str]]],
+    speaker_id: str | None,
+) -> set[str]:
+    """Attribute a quoted dialogue span to its likely speaker(s) in present_characters."""
+    para_sep = raw_prose.rfind("\n\n", 0, q_start)
+    para_start = (para_sep + 2) if para_sep != -1 else 0
+    para_end_sep = raw_prose.find("\n\n", q_end)
+    para_end = para_end_sep if para_end_sep != -1 else len(raw_prose)
+
+    # 1. Immediate post-quote speech tag (e.g., '"...", Bob warned.' or '"..." Bob said.')
+    post_limit = min(para_end, q_end + 56)
+    post_slice = raw_prose[q_end:post_limit]
+    term_idx = len(post_slice)
+    for sep in (".", "!", "?", "\n", '"', "\u201c"):
+        idx = post_slice.find(sep)
+        if idx != -1 and idx < term_idx:
+            term_idx = idx
+    post_clause = post_slice[:term_idx]
+    post_hits = _find_clause_speakers(post_clause, name_patterns)
+    if post_hits and (
+        quote_inner.rstrip().endswith(",") or _SPEECH_ATTRIBUTION_VERB_RE.search(post_clause)
+    ):
+        return {post_hits[0][1]}
+
+    # 2. Immediate pre-quote clause in the same sentence/line
+    pre_window = raw_prose[max(para_start, q_start - 100) : q_start]
+    clause_cut = 0
+    for sep in (".", "!", "?", "\n", '"', "\u201d"):
+        idx = pre_window.rfind(sep)
+        if idx != -1 and idx + 1 > clause_cut:
+            clause_cut = idx + 1
+    pre_clause = pre_window[clause_cut:]
+    pre_hits = _find_clause_speakers(pre_clause, name_patterns)
+    if pre_hits:
+        return {pre_hits[-1][1]}
+
+    # 3. Continuation quote or unattributed dialogue: prefer explicit turn speaker_id if present
+    if speaker_id and speaker_id in present_char_ids:
+        return {speaker_id}
+
+    # 4. Legacy caller compatibility when speaker_id is omitted: check paragraph prefix subjects
+    para_prefix = raw_prose[para_start:q_start]
+    para_hits = _find_clause_speakers(para_prefix, name_patterns)
+    if para_hits:
+        return {para_hits[-1][1]}
+    return set(present_char_ids)
+
+
+def _match_secret_keyword_in_quote(
+    quote_text: str,
+    *,
+    trait_key: str,
+    kw_clean: str,
+) -> re.Match[str] | None:
+    """Match a secret trigger keyword inside quoted dialogue, requiring age context for bare numbers."""
+    if trait_key == "age" and kw_clean.isdigit():
+        age_pattern = (
+            rf"(?:\b{_AGE_PREFIX_WORDS}\s+{re.escape(kw_clean)}\b|"
+            rf"\b{re.escape(kw_clean)}\s*{_AGE_SUFFIX_WORDS}\b)"
+        )
+        return re.search(age_pattern, quote_text, flags=re.I)
+    if len(kw_clean) >= 3 or (trait_key == "age" and len(kw_clean) >= 1):
+        return re.search(rf"\b{re.escape(kw_clean)}\b", quote_text, flags=re.I)
+    return None
+
+
 def verify_prose_gossip_exchanges(
     *,
     raw_prose: str,
     present_characters: list[CharacterRecord],
     all_character_states: dict[str, CharacterStateSnapshot],
     persona_snapshot: PersonaRecord | None,
+    speaker_id: str | None = None,
 ) -> list[PersonaGossipEvent]:
-    """Inspect raw_prose to verify if an NPC possessing a secret verbalized it to a co-present NPC.
+    """Inspect raw_prose to verify if an NPC possessing a secret verbalized it in quoted dialogue.
 
     Prose-Verified Gossip Protocol:
     1. Both source and recipient NPCs must be present in the room.
     2. The source NPC must already have unlocked the secret trait in their unlocked_persona_keys.
     3. The recipient NPC must NOT already have unlocked the secret trait.
-    4. The secret's keyword or title must actually appear in raw_prose with word boundaries.
+    4. The secret's keyword or title must appear inside quoted dialogue attributed to the source NPC
+       (with explicit age context required for purely numeric age secrets).
     """
     if persona_snapshot is None or len(present_characters) < 2 or not raw_prose.strip():
         return []
+
+    quote_spans: list[tuple[str, int, int]] = []
+    for qm in _QUOTED_DIALOGUE_RE.finditer(raw_prose):
+        inner = qm.group(1) if qm.group(1) is not None else (qm.group(2) or "")
+        if inner.strip():
+            quote_spans.append((inner, qm.start(), qm.end()))
+    if not quote_spans:
+        return []
+
+    present_char_ids = {c.id for c in present_characters}
+    name_patterns = _build_character_name_patterns(present_characters)
+    attributed_quotes: list[tuple[str, set[str]]] = [
+        (
+            inner,
+            _attribute_quote_speakers(
+                raw_prose,
+                q_start,
+                q_end,
+                inner,
+                present_char_ids=present_char_ids,
+                name_patterns=name_patterns,
+                speaker_id=speaker_id,
+            ),
+        )
+        for inner, q_start, q_end in quote_spans
+    ]
 
     # Build map of secret trait_key -> list of trigger keywords
     trait_keywords_map: dict[str, list[str]] = {}
@@ -103,16 +267,23 @@ def verify_prose_gossip_exchanges(
         for trait_key in src_keys:
             kw_candidates = trait_keywords_map.get(trait_key, [])
             matched_snippet = None
-            for kw in kw_candidates:
-                kw_clean = kw.strip().lower()
-                if len(kw_clean) >= 3 or (trait_key == "age" and len(kw_clean) >= 1):
-                    pattern = rf"\b{re.escape(kw_clean)}\b"
-                    m = re.search(pattern, raw_prose, flags=re.I)
+            for quote_text, quote_speakers in attributed_quotes:
+                if src.id not in quote_speakers:
+                    continue
+                for kw in kw_candidates:
+                    kw_clean = kw.strip().lower()
+                    m = _match_secret_keyword_in_quote(
+                        quote_text,
+                        trait_key=trait_key,
+                        kw_clean=kw_clean,
+                    )
                     if m:
                         start = max(0, m.start() - 25)
-                        end = min(len(raw_prose), m.end() + 25)
-                        matched_snippet = raw_prose[start:end].strip()
+                        end = min(len(quote_text), m.end() + 25)
+                        matched_snippet = quote_text[start:end].strip()
                         break
+                if matched_snippet:
+                    break
 
             if not matched_snippet:
                 continue

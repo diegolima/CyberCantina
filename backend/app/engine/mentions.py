@@ -7,6 +7,7 @@ for @Character Name: directed dialogue and sensory cues across the 5-phase pipel
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -263,3 +264,18 @@ def sanitize_history_for_episodic_summary(
             summary_parts.append(f"[{whisper.character_name}]: {speech_str}")
 
     return "\n".join(summary_parts).strip()
+
+
+def build_full_whisper_roster(
+    present_characters: Sequence[CharacterRecord] | None,
+    character_name_map: Mapping[str, str] | None,
+) -> list[CharacterRecord]:
+    """Assemble full campaign character roster from present objects + name map for whisper filtering."""
+    roster: list[CharacterRecord] = list(present_characters or [])
+    seen_ids = {c.id for c in roster}
+    for cid, cname in (character_name_map or {}).items():
+        if not cid or not cname or cid in seen_ids or cid.startswith("__"):
+            continue
+        roster.append(CharacterRecord.model_construct(id=cid, name=cname))
+        seen_ids.add(cid)
+    return roster

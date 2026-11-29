@@ -81,6 +81,7 @@
 | `DELETE` | `/api/campaigns/{campaign_id}/turns/{turn_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_turn` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `PATCH` | `/api/campaigns/{campaign_id}/turns/{turn_id}/bookmark` | `app.routers.campaign_routes.crud_and_state.update_campaign_turn_bookmark` | `TurnNodeRecord` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/bookmark-summary` | `app.routers.campaign_routes.crud_and_state.summarize_campaign_turn_for_bookmark` | `TurnBookmarkSummaryResponse` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/retry-phase5` | `app.routers.campaign_routes.turn_streaming.retry_turn_phase5` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/world-settings` | `app.routers.campaign_routes.crud_and_state.update_campaign_world_settings` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/characters` | `app.routers.characters.list_characters` | `list` | `frontend/src/api/characters.ts` |
 | `DELETE` | `/api/characters/{character_id}` | `app.routers.characters.delete_character` | `dict` | `frontend/src/api/characters.ts` |
