@@ -386,7 +386,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     howItChanges: [
       "Temperament Archetype, Baseline Mood, Core Drive, and Core Fear are authored on the character's Personality profile.",
-      "Active Worldview starts from the character's baseline profile (or Temperament preset) and shifts only slowly through sustained, transformative campaign experiences.",
+      "Active Worldview starts from the character's baseline profile (or Temperament preset) and shifts only slowly through sustained, transformative campaign experiences: memory deltas scale by temperament openness (`1 - relational_inertia`), compress near `±1.0` via boundary damping, remain tethered within `±0.65` of `initial_worldview`, and require corroboration for `bonding` shifts.",
     ],
     effectOnPlay: [
       "A Guarded Paranoiac discounts small favors and treats insults harshly, whereas a Warm Confidant builds trust quickly but feels betrayal deeply.",
@@ -663,8 +663,8 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       items: [
         {
           label: "Two-Timescale Consolidation",
-          value: "14-day anchor half-life",
-          detail: "Long-time allies don't drop to strangers after one awkward exchange.",
+          value: "Continuous 14-day anchor half-life",
+          detail: "Bond relaxation toward consolidated anchors runs smoothly across all elapsed minutes (no 24h step cliff); pivotal memories consolidate per referenced target while gradual relationship turns consolidate gently (~10% blend) so earned bonds endure multi-day gaps.",
         },
         {
           label: "Gottman Negativity Override",
@@ -1312,6 +1312,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     howItChanges: [
       "Phase 5 World Clerk (for You) and Character State Agents (for present NPCs) carry forward prior physical state verbatim unless turn prose depicts an explicit bodily or micro-spatial change.",
+      "Returning off-screen NPCs measure staleness using their full accumulated campaign idle minutes (`char_idle_elapsed`), so transient poses like Lying Down or Grappling reset naturally after prolonged absence.",
       "Zone 4 injects non-unspecified positions as Starting Physical State—explicitly framed as a starting point, never a static lock—paired with a blocking continuity cue.",
       "Zone 1 renders static character card Posture separately as Habitual Bearing so lasting mannerisms never collide with transient turn poses.",
     ],
@@ -1382,26 +1383,26 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      "Once active history exceeds working_memory_turns (default 12), Phase 5 Clerk compresses the oldest 6-turn slice into an EpisodicChunkRecord.",
+      "Once active history exceeds working_memory_turns (default 12), Phase 5 Clerk compresses the oldest 6-turn slice (starting from Turn 0) into an EpisodicChunkRecord.",
       "Every committed non-arrival turn is also indexed as a branch-scoped turn_verbatim vector row (with private whisper-only turns strictly isolated to their recipients) and excluded from active Zone 3 working windows.",
-      "High-salience episodes (critical d20 rolls, shattered composure, room transitions, secret reveals) resist LOD synopsis compression longer.",
-      "Phase 5 Clerk also extracts transformative personal memories across 6 categories—including 'commitment' shards for concrete deals, contracts, and deadlines—and tracks multi-scene Arc Objectives between core_drive and active_want (pivoting only on completion, abandonment, Major Events, or severe shocks).",
-      "After 40 turns, unpromoted clerk_ephemeral character shards compact into permanent Memory Shards without losing key facts.",
+      "High-salience episodes (salience ≥ 8 from critical d20 rolls, shattered composure, room transitions, or secret reveals) resist LOD synopsis compression longer, and tight Zone 2 token budgets drop lowest-salience old chunks first while protecting high-salience and the newest 2 chunks.",
+      "Phase 5 Clerk also extracts transformative personal memories across 6 categories—including 'commitment' shards for concrete deals, contracts, and deadlines—and tracks multi-scene Arc Objectives between core_drive and active_want (guarding refinements for continuity, gating early abandons on disruption/failure, and waking scene characters on parallel Major Events).",
+      "After 40 turns, aged clerk_ephemeral shards batch-compact (≥ 3 aged shards or +20 turn buffer) into permanent compacted shards capped at 20 active consolidated entries per character, while Vector Search breaks character_shard ties using stored emotional_weight (up to +0.06 boost).",
     ],
     effectOnPlay: [
       "Even hundreds of turns later, recalling a compacted turn_verbatim entry, event hit, or episode chunk dynamically elevates the matching exchange (up to 300 user / 800 prose chars on >=32k contexts, strictly filtered by room presence and full-roster whispers) into Zone 4—and GM Talk surfaces deduplicated Turn Recaps.",
-      "Phase 3 Cognition clamps elevated turn excerpts to <= 300 chars and receives an epistemically filtered Zone 2 synopsis strip, a compact tail of witnessed recent turns, a quiet Arc Objective anchor, and up to 2 personal character_shard slots packed short-first while Vector Search reserves at least 1 non-episodic slot when lore/shard matches exist.",
+      "Zone 4 and Phase 3 Cognition both merge shared scene hits with personal character_shard quota protection sorted by hybrid relevance score so high-impact personal shards claim Rank 0 budget, while Vector Search reserves at least 1 non-episodic slot when lore/shard matches exist.",
     ],
     underTheHood: {
       summary:
         "Default memory pipeline parameters (tunable in User Profile / Server Settings).",
       items: [
         { label: "Working Memory Default / Floor", value: "12 turns (min 4 protected)" },
-        { label: "Episodic Chunk Size / Full LOD Cap", value: "6 turns / 6 full chunks" },
-        { label: "High-Salience LOD Bonus", value: "salience ≥ 8 → +2 longevity positions" },
-        { label: "Ephemeral Shard Compaction", value: "40 turns (branch-safe supersession + incremental embedding)" },
+        { label: "Episodic Chunk Size / Full LOD Cap", value: "6 turns (from Turn 0) / 6 full chunks" },
+        { label: "High-Salience LOD Bonus", value: "salience ≥ 8 → +2 longevity & protected eviction" },
+        { label: "Ephemeral & Permanent Compaction", value: "≥ 3 aged shards @ 40 turns (+20t max) · cap 20 active compacted" },
         { label: "Verbatim Turn Recall", value: "turn_verbatim rows · Zone 3 excluded, whisper-scoped, deduplicated with chunks" },
-        { label: "Default Vector Engine", value: "Local ONNX FastEmbed (BAAI/bge-small-en-v1.5, 384-dim) · multi-query max-cosine + RRF" },
+        { label: "Default Vector Engine", value: "Local ONNX FastEmbed (BAAI/bge-small-en-v1.5, 384-dim) · RRF + emotional_weight salience" },
       ],
     },
     relatedTopicIds: [

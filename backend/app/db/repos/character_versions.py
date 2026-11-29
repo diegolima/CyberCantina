@@ -160,7 +160,8 @@ class CharacterVersionsMixin:
             existing_rows = conn.execute(
                 """
                 SELECT id, title, content, keywords_json, embedding_blob, embedding_fingerprint,
-                       anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json
+                       anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
+                       emotional_weight
                 FROM vector_entries
                 WHERE campaign_id = ? AND character_id = ? AND source_type = 'character_shard'
                 """,
@@ -200,6 +201,8 @@ class CharacterVersionsMixin:
                 sup_ids_json = json.dumps(clean_sup_ids) if clean_sup_ids else None
 
                 existing_row = existing_by_id.get(vec_id)
+                clean_ew = round(max(0.0, min(1.0, float(shard.emotional_weight))), 4)
+                existing_ew = existing_row["emotional_weight"] if existing_row is not None else None
                 if (
                     existing_row is not None
                     and existing_row["embedding_fingerprint"] == current_fp
@@ -208,6 +211,7 @@ class CharacterVersionsMixin:
                     and existing_row["anchor_turn_id"] == shard.anchor_turn_id
                     and existing_row["superseded_at_turn_id"] == shard.superseded_at_turn_id
                     and existing_row["superseded_at_turn_ids_json"] == sup_ids_json
+                    and existing_ew == clean_ew
                 ):
                     continue
 
@@ -244,6 +248,7 @@ class CharacterVersionsMixin:
                     keywords=shard.keywords,
                     embedding=precomputed_vec,
                     embedding_fingerprint=precomputed_fp,
+                    emotional_weight=shard.emotional_weight,
                     conn=conn,
                 )
             conn.commit()
@@ -756,9 +761,10 @@ class CharacterVersionsMixin:
                         """
                         INSERT INTO vector_entries (
                             id, source_type, world_id, character_id, campaign_id,
-                            anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint
+                            anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                            emotional_weight
                         )
-                        VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
+                        VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             shard_id,
@@ -769,6 +775,7 @@ class CharacterVersionsMixin:
                             kw_json,
                             existing_shard_blobs[blob_key],
                             current_fp,
+                            round(max(0.0, min(1.0, float(shard.emotional_weight))), 4),
                         ),
                     )
                 else:
@@ -789,6 +796,7 @@ class CharacterVersionsMixin:
                         keywords=shard.keywords,
                         embedding=pre_vec,
                         embedding_fingerprint=pre_fp,
+                        emotional_weight=shard.emotional_weight,
                         conn=conn,
                     )
 
@@ -1132,9 +1140,9 @@ class CharacterVersionsMixin:
                     """
                     INSERT INTO vector_entries (
                         id, source_type, world_id, character_id, campaign_id,
-                        anchor_turn_id, title, content, keywords_json, embedding_blob
+                        anchor_turn_id, title, content, keywords_json, embedding_blob, emotional_weight
                     )
-                    VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?)
+                    VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
                     """,
                     (
                         shard_id,
@@ -1144,6 +1152,7 @@ class CharacterVersionsMixin:
                         shard.content,
                         json.dumps(shard.keywords),
                         b"",
+                        round(max(0.0, min(1.0, float(shard.emotional_weight))), 4),
                     ),
                 )
             conn.commit()

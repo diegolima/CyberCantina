@@ -465,6 +465,9 @@ class SchemaInitMixin:
                 if "embedding_fingerprint" not in existing_vec_cols:
                     conn.execute("ALTER TABLE vector_entries ADD COLUMN embedding_fingerprint TEXT NULL")
                     conn.commit()
+                if "emotional_weight" not in existing_vec_cols:
+                    conn.execute("ALTER TABLE vector_entries ADD COLUMN emotional_weight REAL NULL")
+                    conn.commit()
 
             camp_table_exists = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaigns'"

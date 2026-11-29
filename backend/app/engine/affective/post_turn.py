@@ -15,6 +15,7 @@ from app.schemas.affective import (
     RelationalEventSpec,
     SituationalAppraisal,
     TONE_TO_VALENCE,
+    TemperamentConfig,
     VisibilityScope,
     WorldviewProfile,
 )
@@ -213,12 +214,22 @@ def normalize_relational_events(
 # Phase 5 Post-Turn CARE Solver & Co-Present Witness Coupling
 # ---------------------------------------------------------------------------
 
+WORLDVIEW_MAX_EXCURSION: Final[float] = 0.65
+
+_BONDING_CORROBORATION_RE = re.compile(
+    r"\b(?:saved|rescued|shielded|sacrificed|bled|took\s+the\s+hit|risked|swore|oath|vow|life\s+debt|protected)\b"
+)
+
 
 def _apply_worldview_memory_shifts(
     worldview: WorldviewProfile,
     memories: Sequence[ExtractedCharacterMemory],
+    *,
+    temperament: TemperamentConfig | None = None,
+    initial_worldview: WorldviewProfile | None = None,
+    bonding_corroborated: bool = True,
 ) -> tuple[WorldviewProfile, set[str], bool]:
-    """Apply tectonic Layer 1 shifts from transformative extracted memories.
+    """Apply inertial, boundary-damped Layer 1 shifts from transformative extracted memories.
 
     Returns (updated_worldview, consolidated_shift_categories, has_shock_memory).
     """
@@ -227,27 +238,62 @@ def _apply_worldview_memory_shifts(
     age = worldview.agency
     categories: set[str] = set()
     has_shock = False
+    inertia_scale = (
+        1.0 - _clamp(temperament.relational_inertia, 0.0, 0.95)
+        if temperament is not None
+        else 1.0
+    )
 
     for mem in memories:
         sig = mem.significance
         weight_scale = _clamp(mem.emotional_weight, 0.5, 1.0)
         categories.add(sig)
+        step_scale = weight_scale * inertia_scale
+        d_ben = 0.0
+        d_bel = 0.0
+        d_age = 0.0
         if sig == "trauma":
-            ben -= 0.08 * weight_scale
-            age -= 0.06 * weight_scale
+            d_ben = -0.08 * step_scale
+            d_age = -0.06 * step_scale
             has_shock = True
         elif sig == "betrayal":
-            ben -= 0.10 * weight_scale
-            bel -= 0.08 * weight_scale
+            d_ben = -0.10 * step_scale
+            d_bel = -0.08 * step_scale
             has_shock = True
         elif sig == "bonding":
-            ben += 0.08 * weight_scale
-            bel += 0.10 * weight_scale
+            mem_text = f"{mem.title} {mem.content}".lower()
+            if bonding_corroborated or bool(_BONDING_CORROBORATION_RE.search(mem_text)):
+                d_ben = 0.08 * step_scale
+                d_bel = 0.10 * step_scale
         elif sig == "vow":
-            age += 0.08 * weight_scale
-            bel += 0.05 * weight_scale
+            d_age = 0.08 * step_scale
+            d_bel = 0.05 * step_scale
         elif sig == "revelation":
-            age += 0.04 * weight_scale
+            d_age = 0.04 * step_scale
+
+        if d_ben:
+            ben = _weber_fechner_step(ben, d_ben)
+        if d_bel:
+            bel = _weber_fechner_step(bel, d_bel)
+        if d_age:
+            age = _weber_fechner_step(age, d_age)
+
+    if initial_worldview is not None:
+        ben = _clamp(
+            ben,
+            max(-1.0, initial_worldview.benevolence - WORLDVIEW_MAX_EXCURSION),
+            min(1.0, initial_worldview.benevolence + WORLDVIEW_MAX_EXCURSION),
+        )
+        bel = _clamp(
+            bel,
+            max(-1.0, initial_worldview.belonging - WORLDVIEW_MAX_EXCURSION),
+            min(1.0, initial_worldview.belonging + WORLDVIEW_MAX_EXCURSION),
+        )
+        age = _clamp(
+            age,
+            max(-1.0, initial_worldview.agency - WORLDVIEW_MAX_EXCURSION),
+            min(1.0, initial_worldview.agency + WORLDVIEW_MAX_EXCURSION),
+        )
 
     return (
         WorldviewProfile(
@@ -258,6 +304,75 @@ def _apply_worldview_memory_shifts(
         categories,
         has_shock,
     )
+
+
+def _build_target_aliases(
+    target_id: str,
+    *,
+    persona_name: str | None,
+    character_name_map: Mapping[str, str] | None,
+) -> set[str]:
+    aliases: set[str] = {target_id.strip().lower()}
+    if target_id == "user":
+        aliases.update({"user", "player"})
+        if persona_name and persona_name.strip():
+            p_low = persona_name.strip().lower()
+            aliases.add(p_low)
+            p_first = p_low.split()[0]
+            if len(p_first) >= 3:
+                aliases.add(p_first)
+    elif character_name_map and target_id in character_name_map:
+        c_low = character_name_map[target_id].strip().lower()
+        if c_low:
+            aliases.add(c_low)
+            c_first = c_low.split()[0]
+            if len(c_first) >= 3:
+                aliases.add(c_first)
+    return {a for a in aliases if a}
+
+
+def _alias_matches_text(alias: str, haystack: str) -> bool:
+    if len(alias) < 2:
+        return False
+    return bool(re.search(rf"\b{re.escape(alias)}\b", haystack))
+
+
+def _memory_targets_match_id(
+    mem: ExtractedCharacterMemory,
+    *,
+    target_id: str,
+    persona_name: str | None,
+    character_name_map: Mapping[str, str] | None,
+    candidate_target_ids: Sequence[str],
+    single_target_id: str | None,
+) -> bool:
+    """Return True if an anchor memory applies specifically to `target_id` without cross-target bleed."""
+    haystack = f"{mem.title} {mem.content} {' '.join(mem.keywords)}".lower()
+    target_aliases = _build_target_aliases(
+        target_id,
+        persona_name=persona_name,
+        character_name_map=character_name_map,
+    )
+    if any(_alias_matches_text(alias, haystack) for alias in target_aliases):
+        return True
+
+    # If the memory explicitly names a different participant, never bleed consolidation to this target
+    other_ids = set(candidate_target_ids)
+    if character_name_map:
+        other_ids.update(character_name_map.keys())
+    other_ids.add("user")
+    other_ids.discard(target_id)
+    for other_id in other_ids:
+        other_aliases = _build_target_aliases(
+            other_id,
+            persona_name=persona_name,
+            character_name_map=character_name_map,
+        )
+        if any(_alias_matches_text(alias, haystack) for alias in other_aliases):
+            return False
+
+    # Unnamed generic anchor memory: only credit when this target is the sole relational target this turn
+    return single_target_id == target_id
 
 
 def _observation_pad_from_delta(
@@ -617,8 +732,29 @@ def resolve_post_turn_care_state(
             seen_titles.add(t_key)
             dedup_memories.append(m)
 
+    turn_bonding_corroborated = (
+        signals.roll_outcome in ("Clean Success", "Critical Success")
+        or bool(delta.items_obtained)
+        or any(
+            ev.obligation_shift == "strong_pos"
+            or ev.grievance_shift == "reconciled"
+            or (
+                ev.warmth_shift == "strong_pos"
+                and ev.trust_shift in ("mild_pos", "strong_pos")
+            )
+            or (
+                ev.trust_shift == "strong_pos"
+                and ev.warmth_shift in ("mild_pos", "strong_pos")
+            )
+            for ev in delta.relational_events
+        )
+    )
     new_worldview, mem_categories, has_shock_mem = _apply_worldview_memory_shifts(
-        base_state.active_worldview, dedup_memories
+        base_state.active_worldview,
+        dedup_memories,
+        temperament=psyche.temperament,
+        initial_worldview=psyche.initial_worldview,
+        bonding_corroborated=turn_bonding_corroborated,
     )
 
     # 2. Layer 3: Asymmetric Tactical Appraisal (instant attack, exponential time decay)
@@ -759,7 +895,11 @@ def resolve_post_turn_care_state(
         relations["user"] = build_stranger_edge("user", new_worldview)
 
     witness_events: list[ResolvedWitnessEvent] = []
-    consolidate_anchor = bool(mem_categories & {"bonding", "betrayal", "vow"})
+    anchor_memories = [
+        m for m in dedup_memories if m.significance in ("bonding", "betrayal", "vow")
+    ]
+    candidate_targets = list(dict.fromkeys(spec.target for spec, _scope in normalized))
+    single_target_id = candidate_targets[0] if len(candidate_targets) == 1 else None
 
     for spec, scope in normalized:
         tid = spec.target
@@ -777,7 +917,18 @@ def resolve_post_turn_care_state(
         updated_edge, (u_w, u_r, u_t) = apply_gottman_relational_event(
             prior_edge, corroborated_spec, psyche.temperament
         )
-        if consolidate_anchor:
+        target_anchor_hit = any(
+            _memory_targets_match_id(
+                m,
+                target_id=tid,
+                persona_name=persona_name,
+                character_name_map=character_name_map,
+                candidate_target_ids=candidate_targets,
+                single_target_id=single_target_id,
+            )
+            for m in anchor_memories
+        )
+        if target_anchor_hit:
             updated_edge = updated_edge.model_copy(
                 update={
                     "consolidated_warmth": round(
@@ -786,6 +937,20 @@ def resolve_post_turn_care_state(
                     ),
                     "consolidated_trust": round(
                         0.40 * updated_edge.consolidated_trust + 0.60 * updated_edge.trust,
+                        4,
+                    ),
+                }
+            )
+        elif abs(u_w) > 1e-4 or abs(u_t) > 1e-4:
+            # Gentle (~10%) per-turn anchor consolidation so sustained gradual bonds survive time skips
+            updated_edge = updated_edge.model_copy(
+                update={
+                    "consolidated_warmth": round(
+                        0.90 * updated_edge.consolidated_warmth + 0.10 * updated_edge.warmth,
+                        4,
+                    ),
+                    "consolidated_trust": round(
+                        0.90 * updated_edge.consolidated_trust + 0.10 * updated_edge.trust,
                         4,
                     ),
                 }

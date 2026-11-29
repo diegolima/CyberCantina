@@ -1872,9 +1872,10 @@ def ingest_campaigns_atomic(
                     INSERT INTO vector_entries (
                         id, source_type, world_id, location_id, container_id, character_id,
                         campaign_id, anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
-                        title, content, keywords_json, embedding_blob, embedding_fingerprint
+                        title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                        emotional_weight
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_ve_id,
@@ -1892,6 +1893,7 @@ def ingest_campaigns_atomic(
                         keywords_json,
                         emb_blob,
                         emb_fp,
+                        ve.get("emotional_weight"),
                     ),
                 )
 

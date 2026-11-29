@@ -116,6 +116,7 @@ class VectorStore:
         superseded_at_turn_ids: list[str] | None = None,
         embedding: np.ndarray | None = None,
         embedding_fingerprint: str | None = None,
+        emotional_weight: float | None = None,
         conn: sqlite3.Connection | None = None,
     ) -> None:
         """Insert or update a vector memory entry."""
@@ -131,6 +132,11 @@ class VectorStore:
         blob = vec.astype(np.float32).tobytes()
         clean_sup_ids = merge_superseded_turn_ids(None, superseded_at_turn_ids)
         sup_ids_json = json.dumps(clean_sup_ids) if clean_sup_ids else None
+        clean_ew = (
+            round(max(0.0, min(1.0, float(emotional_weight))), 4)
+            if emotional_weight is not None
+            else None
+        )
 
         owns_conn = conn is None
         active_conn = conn or self._connect()
@@ -140,9 +146,10 @@ class VectorStore:
                 INSERT INTO vector_entries (
                     id, source_type, world_id, location_id, container_id, character_id, campaign_id,
                     anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
-                    title, content, keywords_json, embedding_blob, embedding_fingerprint
+                    title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                    emotional_weight
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     source_type = excluded.source_type,
                     world_id = excluded.world_id,
@@ -156,7 +163,8 @@ class VectorStore:
                     embedding_fingerprint = excluded.embedding_fingerprint,
                     anchor_turn_id = excluded.anchor_turn_id,
                     superseded_at_turn_id = excluded.superseded_at_turn_id,
-                    superseded_at_turn_ids_json = excluded.superseded_at_turn_ids_json
+                    superseded_at_turn_ids_json = excluded.superseded_at_turn_ids_json,
+                    emotional_weight = excluded.emotional_weight
                 """,
                 (
                     entry_id,
@@ -174,6 +182,7 @@ class VectorStore:
                     json.dumps(kw_list),
                     blob,
                     actual_fp,
+                    clean_ew,
                 ),
             )
             if owns_conn:
@@ -200,6 +209,7 @@ class VectorStore:
         superseded_at_turn_ids: list[str] | None = None,
         embedding: np.ndarray | None = None,
         embedding_fingerprint: str | None = None,
+        emotional_weight: float | None = None,
         conn: sqlite3.Connection | None = None,
     ) -> None:
         """Asynchronously compute the embedding using embed_text and upsert a vector memory entry."""
@@ -229,6 +239,7 @@ class VectorStore:
             superseded_at_turn_ids=superseded_at_turn_ids,
             embedding=vec,
             embedding_fingerprint=actual_fp,
+            emotional_weight=emotional_weight,
             conn=conn,
         )
 
@@ -522,6 +533,13 @@ class VectorStore:
             ):
                 continue
 
+            row_keys = row.keys()
+            raw_ew = row["emotional_weight"] if "emotional_weight" in row_keys else None
+            emotional_boost = (
+                max(0.0, (min(1.0, max(0.0, float(raw_ew))) - 0.5) * 0.12)
+                if (stype == "character_shard" and raw_ew is not None)
+                else 0.0
+            )
             pre_scored.append(
                 {
                     "id": row["id"],
@@ -533,6 +551,7 @@ class VectorStore:
                     "kw_or_title_tokens": kw_or_title_tokens,
                     "entity_boost": entity_boost,
                     "overlap_count": overlap_count,
+                    "emotional_boost": emotional_boost,
                 }
             )
 
@@ -555,14 +574,18 @@ class VectorStore:
         # Ranker 1: BM25/IDF + Entity Match
         lexical_pool = [c for c in pre_scored if c["lexical_rank_score"] > 0.0]
         lexical_pool.sort(
-            key=lambda c: (c["lexical_rank_score"], c["cosine_sim"]),
+            key=lambda c: (c["lexical_rank_score"], c["cosine_sim"], c["emotional_boost"]),
             reverse=True,
         )
         keyword_ranked = [c["id"] for c in lexical_pool]
         top_keyword_score = lexical_pool[0]["lexical_rank_score"] if lexical_pool else 0.0
 
         # Ranker 2: Max-Cosine Similarity + Sub-Query Seeded MMR Diversity
-        cosine_sorted = sorted(pre_scored, key=lambda c: c["cosine_sim"], reverse=True)
+        cosine_sorted = sorted(
+            pre_scored,
+            key=lambda c: (c["cosine_sim"], c["emotional_boost"]),
+            reverse=True,
+        )
         mmr_pool_size = min(len(cosine_sorted), 16)
         mmr_pool: list[dict] = []
         mmr_pool_ids: set[str] = set()
@@ -605,12 +628,25 @@ class VectorStore:
         rrf_rank_map = {cid: idx for idx, (cid, _val) in enumerate(fused_pairs)}
         max_rrf = 2.0 / 61.0
 
+        for c in pre_scored:
+            rrf_norm = rrf_map.get(c["id"], 0.0) / max_rrf
+            lexical_boost = min(0.30, c["bm25_idf_sum"] * 0.06 + c["overlap_count"] * 0.03)
+            c["raw_score"] = (
+                0.45 * c["cosine_sim"]
+                + 0.55 * rrf_norm
+                + c["entity_boost"]
+                + lexical_boost
+                + c["emotional_boost"]
+            )
+
         ordered_candidates = sorted(
             pre_scored,
             key=lambda c: (
+                c["raw_score"],
                 -rrf_rank_map.get(c["id"], 99999),
                 c["lexical_rank_score"],
                 c["cosine_sim"],
+                c["emotional_boost"],
             ),
             reverse=True,
         )
@@ -619,14 +655,7 @@ class VectorStore:
         prev_score: float | None = None
         for c in ordered_candidates:
             row = c["row"]
-            rrf_norm = rrf_map.get(c["id"], 0.0) / max_rrf
-            lexical_boost = min(0.30, c["bm25_idf_sum"] * 0.06 + c["overlap_count"] * 0.03)
-            raw_score = (
-                0.45 * c["cosine_sim"]
-                + 0.55 * rrf_norm
-                + c["entity_boost"]
-                + lexical_boost
-            )
+            raw_score = c["raw_score"]
             if prev_score is not None and raw_score >= prev_score:
                 raw_score = max(0.0001, prev_score - 0.0001)
             final_score = round(raw_score, 4)
@@ -818,7 +847,8 @@ class VectorStore:
                 f"""
                 SELECT id, source_type, location_id, container_id, character_id, campaign_id,
                        anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
-                       title, content, keywords_json, embedding_blob, embedding_fingerprint
+                       title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                       emotional_weight
                 FROM vector_entries
                 WHERE (world_id = ? AND source_type = 'lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
@@ -1015,7 +1045,8 @@ class VectorStore:
                 f"""
                 SELECT id, source_type, location_id, container_id, character_id, campaign_id,
                        anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
-                       title, content, keywords_json, embedding_blob, embedding_fingerprint
+                       title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                       emotional_weight
                 FROM vector_entries
                 WHERE (world_id = ? AND source_type = 'lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))

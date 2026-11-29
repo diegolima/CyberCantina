@@ -2058,7 +2058,7 @@ async def test_clerk_ephemeral_memory_branch_isolation_promotion_and_40_turn_com
         s.model_copy(update={"origin": "clerk_promoted"}) if s.origin == "clerk_ephemeral" else s
         for s in shards_on_a
     ]
-    # Also add two unpromoted ephemeral memories at depth 2 and depth 3
+    # Also add three unpromoted ephemeral memories at depths 2, 3, and 4 (matching >= 3 batch threshold)
     ephem_shard_1 = MemoryShard(
         id="ephem_test_1",
         title="Trauma in Sector 4",
@@ -2081,10 +2081,21 @@ async def test_clerk_ephemeral_memory_branch_isolation_promotion_and_40_turn_com
         anchor_turn_id="turn_branch_a1",
         created_at_depth=3,
     )
+    ephem_shard_3 = MemoryShard(
+        id="ephem_test_3",
+        title="Dockside Patrol Sighting",
+        content="Kira spotted Helix sweepers moving containers near Pier 7.",
+        keywords=["Pier 7", "patrol", "containers"],
+        emotional_weight=0.65,
+        origin="clerk_ephemeral",
+        significance="revelation",
+        anchor_turn_id="turn_branch_a1",
+        created_at_depth=4,
+    )
     await empty_repo.aupdate_campaign_character_memories(
         campaign_id=camp_id,
         character_id=kira_id,
-        memory_shards=[*promoted_shards, ephem_shard_1, ephem_shard_2],
+        memory_shards=[*promoted_shards, ephem_shard_1, ephem_shard_2, ephem_shard_3],
     )
 
     # Now simulate Turn at depth 45 (age of ephem_shard_1 is 43 >= 40, age of ephem_shard_2 is 42 >= 40)
@@ -2134,17 +2145,17 @@ async def test_clerk_ephemeral_memory_branch_isolation_promotion_and_40_turn_com
 
     # 1. The manually promoted memory is untouched!
     assert any(s.origin == "clerk_promoted" and s.significance == "vow" for s in shards_a45)
-    # 2. The two aged ephemeral memories were compacted into 1 'compacted' permanent memory!
+    # 2. The three aged ephemeral memories were compacted into 1 'compacted' permanent memory!
     assert not any(s.origin == "clerk_ephemeral" for s in shards_a45)
     compacted_list = [s for s in shards_a45 if s.origin == "compacted"]
     assert len(compacted_list) == 1
     assert compacted_list[0].significance == "consolidated"
 
-    # 3. If user rewinds back to turn_branch_a1 (before compaction turn_branch_a45), the 2 ephemeral memories are restored!
+    # 3. If user rewinds back to turn_branch_a1 (before compaction turn_branch_a45), the 3 ephemeral memories are restored!
     empty_repo.checkout_turn_branch(camp_id, "turn_branch_a1")
     bundle_rewound = empty_repo.get_campaign_state_bundle(camp_id)
     shards_rewound = bundle_rewound.character_records[kira_id].memory_shards
-    assert len([s for s in shards_rewound if s.origin == "clerk_ephemeral"]) == 2
+    assert len([s for s in shards_rewound if s.origin == "clerk_ephemeral"]) == 3
     assert not any(s.origin == "compacted" for s in shards_rewound)
 
 

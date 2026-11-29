@@ -848,7 +848,7 @@ async def test_compaction_across_sibling_branches_preserves_superseded_turn_ids(
     char = empty_repo.get_character(char_id)
     loc = world.locations[0]
 
-    # Seed an aged ephemeral shard on the shared ancestor turn (created_at_depth=0)
+    # Seed 3 aged ephemeral shards on the shared ancestor turn (created_at_depth=0, matching >= 3 batch threshold)
     anc_shard = MemoryShard(
         id="mem_aged_ephemeral",
         title="Dockside Vow",
@@ -859,8 +859,28 @@ async def test_compaction_across_sibling_branches_preserves_superseded_turn_ids(
         anchor_turn_id=t_anc_id,
         created_at_depth=0,
     )
+    anc_shard_2 = MemoryShard(
+        id="mem_aged_ephemeral_2",
+        title="Dockside Signal",
+        content="Noted the blue harbor lantern at curfew.",
+        keywords=["lantern", "harbor"],
+        origin="clerk_ephemeral",
+        significance="commitment",
+        anchor_turn_id=t_anc_id,
+        created_at_depth=0,
+    )
+    anc_shard_3 = MemoryShard(
+        id="mem_aged_ephemeral_3",
+        title="Syndicate Courier",
+        content="Recognized the courier's brass signet.",
+        keywords=["courier", "signet"],
+        origin="clerk_ephemeral",
+        significance="revelation",
+        anchor_turn_id=t_anc_id,
+        created_at_depth=0,
+    )
     await empty_repo.aupdate_campaign_character_memories(
-        camp_id, char_id, [anc_shard], preserve_other_branches=False
+        camp_id, char_id, [anc_shard, anc_shard_2, anc_shard_3], preserve_other_branches=False
     )
 
     t_a = empty_repo.get_turn_node(t_a_id)

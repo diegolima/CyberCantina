@@ -169,16 +169,30 @@ def render_zone2_lod_episodic_summary(
                 return 0
             return estimate_messages_tokens([{"role": "system", "content": txt}])
 
-        # Pass 1: Demote oldest 'summary' -> 'synopsis' one by one
-        for c in ordered:
+        # Pass 1: Demote lowest-salience oldest 'summary' -> 'synopsis' first, protecting high-salience (>= 8) longest
+        demote_order = sorted(
+            enumerate(ordered),
+            key=lambda pair: (getattr(pair[1], "salience_score", 5) >= 8, pair[0]),
+        )
+        for _idx, c in demote_order:
             if _cost(rendered) <= budget_tokens:
                 break
             if tiers[c.id] == "summary":
                 tiers[c.id] = "synopsis"
                 rendered = _render_from_tiers()
 
-        # Pass 2: Drop oldest 'synopsis' -> 'dropped' one by one
-        for c in ordered:
+        # Pass 2: Drop lowest-salience oldest chunks first while protecting high-salience (>= 8) & newest 2 chunks
+        protected_recent_ids = {c.id for c in ordered[-2:]} if len(ordered) > 2 else set()
+        drop_order = sorted(
+            ordered,
+            key=lambda c: (
+                c.id in protected_recent_ids,
+                getattr(c, "salience_score", 5) >= 8,
+                getattr(c, "salience_score", 5),
+                c.end_turn_depth,
+            ),
+        )
+        for c in drop_order:
             if _cost(rendered) <= budget_tokens:
                 break
             if tiers[c.id] != "dropped":
@@ -354,6 +368,65 @@ def pack_recalled_items_to_budget(
             )
 
     return packed
+
+
+def merge_zone4_recalled_items(
+    shared_scene_items: Sequence[RecalledMemoryItem],
+    character_recalled_items: Sequence[RecalledMemoryItem],
+    *,
+    personal_shard_quota: int = 2,
+) -> list[RecalledMemoryItem]:
+    """Merge shared scene items and character-scoped memories ordered by score with shard protection.
+
+    Deduplicates by memory ID (keeping the higher-scoring entry), protects up to
+    `personal_shard_quota` top personal `character_shard` memories against shared-lore
+    starvation, and allows the highest-scoring item overall to hold Rank 0 for full-form budget.
+    """
+    best_by_id: dict[str, tuple[RecalledMemoryItem, bool]] = {}
+    for m in character_recalled_items:
+        is_personal_shard = m.source_type == "character_shard"
+        existing = best_by_id.get(m.id)
+        if existing is None or m.score > existing[0].score:
+            best_by_id[m.id] = (m, is_personal_shard)
+    for m in shared_scene_items:
+        existing = best_by_id.get(m.id)
+        if existing is None:
+            best_by_id[m.id] = (m, False)
+        elif m.score > existing[0].score:
+            best_by_id[m.id] = (m, existing[1])
+
+    personal_shards: list[RecalledMemoryItem] = []
+    other_items: list[RecalledMemoryItem] = []
+    for item, is_personal_shard in best_by_id.values():
+        if is_personal_shard:
+            personal_shards.append(item)
+        else:
+            other_items.append(item)
+
+    personal_shards.sort(key=lambda x: x.score, reverse=True)
+    other_items.sort(key=lambda x: x.score, reverse=True)
+
+    reserved_shards = personal_shards[: max(0, personal_shard_quota)]
+    reserved_ids = {m.id for m in reserved_shards}
+    remaining_pool = [
+        m for m in (*personal_shards[len(reserved_shards) :], *other_items) if m.id not in reserved_ids
+    ]
+    remaining_pool.sort(key=lambda x: x.score, reverse=True)
+
+    prioritized: list[RecalledMemoryItem] = []
+    if reserved_shards and remaining_pool:
+        if reserved_shards[0].score >= remaining_pool[0].score:
+            prioritized.append(reserved_shards[0])
+            prioritized.append(remaining_pool[0])
+            prioritized.extend(reserved_shards[1:])
+            prioritized.extend(remaining_pool[1:])
+        else:
+            prioritized.append(remaining_pool[0])
+            prioritized.extend(reserved_shards)
+            prioritized.extend(remaining_pool[1:])
+    else:
+        prioritized = [*reserved_shards, *remaining_pool]
+    return prioritized
 
 
 def format_arc_objective_prompt_line(

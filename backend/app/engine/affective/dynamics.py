@@ -113,9 +113,9 @@ def project_care_to_minute(
     else:
         c_new = care_state.composure
 
-    # Ultra-slow 14-day plastic consolidation over multi-day separations (> 24h)
+    # Ultra-slow 14-day exponential relaxation toward consolidated anchor across all dt > 0 (exact semigroup)
     relations = dict(care_state.relations)
-    if dt > 1440:
+    if dt > 0:
         phi_bond = math.exp(-LAMBDA_BOND_CONSOLIDATION * dt)
         for tid, edge in relations.items():
             w_rel = edge.consolidated_warmth + phi_bond * (

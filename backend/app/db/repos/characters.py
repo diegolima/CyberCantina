@@ -210,6 +210,7 @@ class CharactersMixin(CharacterVersionsMixin):
                     content=shard.content,
                     keywords=shard.keywords,
                     embedding=precomputed,
+                    emotional_weight=shard.emotional_weight,
                     conn=conn,
                 )
 

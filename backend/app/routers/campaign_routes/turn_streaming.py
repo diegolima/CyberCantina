@@ -36,6 +36,7 @@ from app.db.repos.turns import resolve_effective_location_props
 from app.engine.phase1_pre import run_phase1_pre_analysis, select_prioritized_known_entities
 from app.engine.phase2_context import (
     assemble_four_zone_messages,
+    merge_zone4_recalled_items,
     resolve_actor_context_ceiling,
     resolve_character_previous_state,
     resolve_effective_recall_prose_budget,
@@ -75,7 +76,6 @@ from app.schemas.turn import (
     Phase3ProgressEvent,
     Phase5ProgressEvent,
     PreTurnAnalysis,
-    RecalledMemoryItem,
     SpawnedLocationProp,
     TurnSubmitRequest,
     WorldStateSnapshot,
@@ -852,19 +852,15 @@ async def _execute_turn_stream_events_unlocked(
         if (effective_narrative_voice == "first_person" and primary_is_present)
         else character.id
     )
-    seen_recall_ids: set[str] = set()
-    recalled_items: list[RecalledMemoryItem] = []
-    for m in (
-        *context_bundle.shared_scene_items,
-        *(
-            context_bundle.per_character_recalled_items.get(recall_owner_id, [])
-            if recall_owner_id in present_char_ids
-            else []
-        ),
-    ):
-        if m.id not in seen_recall_ids:
-            seen_recall_ids.add(m.id)
-            recalled_items.append(m)
+    owner_char_items = (
+        context_bundle.per_character_recalled_items.get(recall_owner_id, [])
+        if recall_owner_id in present_char_ids
+        else []
+    )
+    recalled_items = merge_zone4_recalled_items(
+        context_bundle.shared_scene_items,
+        owner_char_items,
+    )
 
     yield {
         "event": "phase1_complete",

@@ -504,7 +504,8 @@ CREATE TABLE IF NOT EXISTS vector_entries (
     content TEXT NOT NULL,
     keywords_json TEXT NOT NULL DEFAULT '[]',
     embedding_blob BLOB NOT NULL,
-    embedding_fingerprint TEXT NULL -- NULL = legacy row, treated as current
+    embedding_fingerprint TEXT NULL, -- NULL = legacy row, treated as current
+    emotional_weight REAL NULL -- Optional normalized affect weight (0..1) for character_shard salience tie-breaking
 );
 
 CREATE INDEX IF NOT EXISTS idx_vector_entries_scope ON vector_entries(world_id, character_id, campaign_id);

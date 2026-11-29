@@ -189,12 +189,34 @@ def should_fast_path_passive_bystander(
     return True
 
 
+_ARC_OBJ_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "from", "into", "onto", "that", "this", "have",
+        "will", "been", "being", "about", "after", "before", "under", "over",
+        "through", "while", "where", "when", "what", "which", "their", "there",
+        "them", "they", "your", "ours", "her", "his", "its", "out", "off", "all",
+        "any", "but", "not", "can", "could", "would", "should", "must", "still",
+        "just", "now", "via",
+    }
+)
+
+
+def _arc_objective_content_tokens(text: str) -> set[str]:
+    """Extract lowercase content tokens (>= 3 chars, excluding stopwords) for objective continuity checks."""
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9]{3,}", text.lower())
+        if tok not in _ARC_OBJ_STOPWORDS
+    }
+
+
 def resolve_post_turn_arc_objective(
     prev_objective: CharacterObjective | None,
     delta: CharacterAgentDelta,
     *,
     turn_depth: int,
     disruption_triggered: bool,
+    roll_outcome: str | None = None,
 ) -> tuple[CharacterObjective | None, ObjectiveTransitionRecord | None, CharacterAgentDelta]:
     """Resolve post-turn Arc Objective transitions with deterministic anti-churn guardrails."""
     action = getattr(delta, "objective_action", "keep") or "keep"
@@ -262,6 +284,21 @@ def resolve_post_turn_arc_objective(
                     }
                 ),
             )
+        if not disruption_triggered:
+            prev_tokens = _arc_objective_content_tokens(prev_objective.summary)
+            cand_tokens = _arc_objective_content_tokens(clean_sum)
+            if prev_tokens and cand_tokens and not (prev_tokens & cand_tokens):
+                return (
+                    prev_objective,
+                    None,
+                    delta.model_copy(
+                        update={
+                            "objective_action": "keep",
+                            "objective_summary": None,
+                            "objective_deadline_cue": None,
+                        }
+                    ),
+                )
         eff_dl = clean_dl if clean_dl is not None else prev_objective.deadline_cue
         if clean_sum == prev_objective.summary and eff_dl == prev_objective.deadline_cue:
             return (
@@ -310,6 +347,24 @@ def resolve_post_turn_arc_objective(
                 }
             ),
         )
+    if action == "abandon":
+        obj_age = max(0, int(turn_depth) - int(prev_objective.set_at_turn_depth))
+        has_failure_signal = (
+            getattr(delta, "goal_congruence", "neutral") == "strong_neg"
+            or roll_outcome in ("Critical Failure", "Failure with Consequences")
+        )
+        if not (disruption_triggered or obj_age >= 3 or has_failure_signal):
+            return (
+                prev_objective,
+                None,
+                delta.model_copy(
+                    update={
+                        "objective_action": "keep",
+                        "objective_summary": None,
+                        "objective_deadline_cue": None,
+                    }
+                ),
+            )
     return (
         None,
         ObjectiveTransitionRecord(
@@ -806,7 +861,7 @@ async def run_phase5_post_turn_clerk(
 
     # Check Rolling Episodic Compression threshold upfront
     existing_chunks = repo.get_branch_episodic_chunks(campaign_id, valid_turn_ids)
-    max_summarized_depth = max((c.end_turn_depth for c in existing_chunks), default=0)
+    max_summarized_depth = max((c.end_turn_depth for c in existing_chunks), default=-1)
 
     unsummarized = [
         t
@@ -874,14 +929,20 @@ async def run_phase5_post_turn_clerk(
             world_delta = gathered[0]
             for cid, c_delta in gathered[1:]:
                 char_deltas[cid] = c_delta
-        if world_delta.major_event is not None and fast_pathed_char_ids:
-            me_note = f"Major Event ({world_delta.major_event.scope}): {world_delta.major_event.summary}"
-            wake_chars = [ch for ch in scene_characters if ch.id in fast_pathed_char_ids]
-            woken = await asyncio.gather(
-                *(_run_single_char_agent(ch, disruption_note=me_note) for ch in wake_chars)
-            )
-            for cid, c_delta in woken:
-                char_deltas[cid] = c_delta
+        if world_delta.major_event is not None:
+            wake_chars = [
+                ch
+                for ch in scene_characters
+                if ch.id in fast_pathed_char_ids
+                or prev_states_by_char[ch.id].arc_objective is not None
+            ]
+            if wake_chars:
+                me_note = f"Major Event ({world_delta.major_event.scope}): {world_delta.major_event.summary}"
+                woken = await asyncio.gather(
+                    *(_run_single_char_agent(ch, disruption_note=me_note) for ch in wake_chars)
+                )
+                for cid, c_delta in woken:
+                    char_deltas[cid] = c_delta
     else:
         # Sequential dispatch: strictly 1 LLM request in-flight at a time for single-GPU local servers.
         # Run World Clerk first, then character agents, then summarization.
@@ -1532,13 +1593,17 @@ async def run_phase5_post_turn_clerk(
                 next_ctx = prev_st.physical_context
                 reset_reason = None
             else:
+                char_idle_elapsed = max(
+                    turn_elapsed,
+                    new_campaign_elapsed - prior_care.state_elapsed_minutes,
+                )
                 next_stance, next_ctx, reset_reason = resolve_post_turn_physical_state(
                     prev_st.physical_stance,
                     prev_st.physical_context,
                     prev_st.physical_stance,
                     prev_st.physical_context,
                     location_changed=(char_end_loc != prev_st.current_location_id),
-                    time_elapsed_minutes=turn_elapsed,
+                    time_elapsed_minutes=char_idle_elapsed,
                 )
             if reset_reason is not None:
                 physical_reset_reasons[ch.id] = reset_reason
@@ -1634,13 +1699,22 @@ async def run_phase5_post_turn_clerk(
                     for it in new_inventory
                 ):
                     new_inventory.append(claimed_item)
+            prev_care_for_idle = ensure_snapshot_care_state(
+                prev_st,
+                ch.baseline_psyche,
+                elapsed_minutes=prior_elapsed,
+            )
+            char_idle_elapsed = max(
+                turn_elapsed,
+                new_campaign_elapsed - prev_care_for_idle.state_elapsed_minutes,
+            )
             next_stance, next_ctx, char_reset_reason = resolve_post_turn_physical_state(
                 prev_st.physical_stance,
                 prev_st.physical_context,
                 c_delta.physical_stance,
                 c_delta.physical_context,
                 location_changed=(char_loc_id != prev_st.current_location_id),
-                time_elapsed_minutes=turn_elapsed,
+                time_elapsed_minutes=char_idle_elapsed,
             )
             if char_reset_reason is not None:
                 physical_reset_reasons[ch.id] = char_reset_reason
@@ -1651,6 +1725,7 @@ async def run_phase5_post_turn_clerk(
                 }
             )
 
+            char_roll = resolve_roll_for_character(completed_turn.pre_turn, ch.id)
             disruption_triggered = _is_character_objective_disrupted(
                 char_deltas[ch.id],
                 major_event_fired=(world_delta.major_event is not None),
@@ -1660,6 +1735,7 @@ async def run_phase5_post_turn_clerk(
                 char_deltas[ch.id],
                 turn_depth=completed_turn.depth_index,
                 disruption_triggered=disruption_triggered,
+                roll_outcome=char_roll.outcome_tier if char_roll else None,
             )
             char_deltas[ch.id] = cleaned_obj_delta
             if obj_transition is not None:
@@ -1697,7 +1773,6 @@ async def run_phase5_post_turn_clerk(
                 ):
                     vis_ceiling["user"] = "local_whisper"
 
-            char_roll = resolve_roll_for_character(completed_turn.pre_turn, ch.id)
             seized_from_me = tuple(
                 r.winner_id
                 for r in arbitration_rulings
@@ -1852,46 +1927,33 @@ async def run_phase5_post_turn_clerk(
         completed_turn=completed_turn,
     )
 
-    lifespan_limit = (
-        ephemeral_lifespan_turns
-        if ephemeral_lifespan_turns is not None
-        else settings.memory_config.ephemeral_memory_lifespan_turns
-    )
-    compaction_jobs: list[tuple[CharacterRecord, list[int], list[MemoryShard]]] = []
-    for ch in scene_characters:
-        char_shards = raw_shards_by_char.get(ch.id, [])
-        aged_indices: list[int] = []
-        aged_shards: list[MemoryShard] = []
-        for idx, s in enumerate(char_shards):
-            if (
-                s.origin == "clerk_ephemeral"
-                and repo._is_shard_active_on_branch(s, valid_turn_ids)
-                and s.created_at_depth is not None
-                and (completed_turn.depth_index - s.created_at_depth) >= lifespan_limit
-            ):
-                aged_indices.append(idx)
-                aged_shards.append(s)
-        if aged_shards:
-            compaction_jobs.append((ch, aged_indices, aged_shards))
+    EPHEMERAL_COMPACTION_MIN_BATCH = 3
+    EPHEMERAL_COMPACTION_FORCE_AGE_BUFFER = 20
+    COMPACTED_SHARD_ACTIVE_CAP = 20
+    COMPACTED_SHARD_TARGET_AFTER_CAP = 15
 
-    if compaction_jobs:
-        if eff_dispatch == "parallel" and len(compaction_jobs) > 1:
+    async def _run_and_apply_compaction_jobs(
+        jobs: list[tuple[CharacterRecord, list[int], list[MemoryShard]]],
+    ) -> None:
+        if not jobs:
+            return
+        from app.schemas.character import merge_superseded_turn_ids
+
+        if eff_dispatch == "parallel" and len(jobs) > 1:
             compacted_specs = await asyncio.gather(
                 *(
                     compact_character_memories(aged_s, ch, profile=clerk_prof)
-                    for ch, _idxs, aged_s in compaction_jobs
+                    for ch, _idxs, aged_s in jobs
                 )
             )
         else:
             compacted_specs = [
                 await compact_character_memories(aged_s, ch, profile=clerk_prof)
-                for ch, _idxs, aged_s in compaction_jobs
+                for ch, _idxs, aged_s in jobs
             ]
 
-        for (ch, aged_indices, _aged_shards), compacted_spec in zip(compaction_jobs, compacted_specs, strict=True):
+        for (ch, aged_indices, _aged_shards), compacted_spec in zip(jobs, compacted_specs, strict=True):
             char_shards = raw_shards_by_char.get(ch.id, [])
-            from app.schemas.character import merge_superseded_turn_ids
-
             for idx in aged_indices:
                 existing_shard = char_shards[idx]
                 merged_sup = merge_superseded_turn_ids(
@@ -1921,6 +1983,65 @@ async def run_phase5_post_turn_clerk(
             char_shards.append(consolidated_shard)
             raw_shards_by_char[ch.id] = char_shards
             modified_char_ids.add(ch.id)
+
+    lifespan_limit = (
+        ephemeral_lifespan_turns
+        if ephemeral_lifespan_turns is not None
+        else settings.memory_config.ephemeral_memory_lifespan_turns
+    )
+    compaction_jobs: list[tuple[CharacterRecord, list[int], list[MemoryShard]]] = []
+    for ch in scene_characters:
+        char_shards = raw_shards_by_char.get(ch.id, [])
+        aged_indices: list[int] = []
+        aged_shards: list[MemoryShard] = []
+        for idx, s in enumerate(char_shards):
+            if (
+                s.origin == "clerk_ephemeral"
+                and repo._is_shard_active_on_branch(s, valid_turn_ids)
+                and s.created_at_depth is not None
+                and (completed_turn.depth_index - s.created_at_depth) >= lifespan_limit
+            ):
+                aged_indices.append(idx)
+                aged_shards.append(s)
+        if aged_shards and (
+            len(aged_shards) >= EPHEMERAL_COMPACTION_MIN_BATCH
+            or max(
+                completed_turn.depth_index - (s.created_at_depth or 0)
+                for s in aged_shards
+            )
+            >= (lifespan_limit + EPHEMERAL_COMPACTION_FORCE_AGE_BUFFER)
+        ):
+            compaction_jobs.append((ch, aged_indices, aged_shards))
+
+    await _run_and_apply_compaction_jobs(compaction_jobs)
+
+    # Re-consolidate oldest permanent 'compacted' shards when active count exceeds cap
+    recompaction_jobs: list[tuple[CharacterRecord, list[int], list[MemoryShard]]] = []
+    for ch in scene_characters:
+        char_shards = raw_shards_by_char.get(ch.id, [])
+        active_compacted = [
+            (idx, s)
+            for idx, s in enumerate(char_shards)
+            if s.origin == "compacted" and repo._is_shard_active_on_branch(s, valid_turn_ids)
+        ]
+        if len(active_compacted) > COMPACTED_SHARD_ACTIVE_CAP:
+            active_compacted.sort(
+                key=lambda pair: (
+                    pair[1].created_at_depth if pair[1].created_at_depth is not None else -1,
+                    pair[0],
+                )
+            )
+            batch_count = max(5, len(active_compacted) - COMPACTED_SHARD_TARGET_AFTER_CAP)
+            batch_pairs = active_compacted[:batch_count]
+            recompaction_jobs.append(
+                (
+                    ch,
+                    [idx for idx, _s in batch_pairs],
+                    [s for _idx, s in batch_pairs],
+                )
+            )
+
+    await _run_and_apply_compaction_jobs(recompaction_jobs)
 
     # Assemble composite PostTurnStateDelta (preserving legacy top-level fields + per-character audit map)
     speaker_delta = char_deltas.get(character.id)
