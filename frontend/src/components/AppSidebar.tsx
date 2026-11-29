@@ -358,7 +358,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             type="button"
             className={`sidebar-nav-item ${isStoryOpen ? "active" : ""}`}
             onClick={openStoryAction}
-            title="Open Story Summary & Branch Graph"
+            title="Open Story Chapters & Timelines"
             aria-pressed={isStoryOpen}
           >
             <span className="sidebar-nav-item-main">
@@ -369,7 +369,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               {hasStoryAttention && (
                 <span
                   className="sidebar-story-attention-dot"
-                  title="New story summary generated this turn"
+                  title="New major story event recorded this turn"
                 />
               )}
               {typeof storyCount === "number" && storyCount > 0 && (

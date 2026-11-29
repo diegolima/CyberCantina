@@ -1392,6 +1392,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     effectOnPlay: [
       "Even hundreds of turns later, recalling a compacted turn_verbatim entry, event hit, or episode chunk dynamically elevates the matching exchange (up to 300 user / 800 prose chars on >=32k contexts, strictly filtered by room presence and full-roster whispers) into Zone 4—and GM Talk surfaces deduplicated Turn Recaps.",
       "Zone 4 and Phase 3 Cognition both merge shared scene hits with personal character_shard quota protection sorted by hybrid relevance score so high-impact personal shards claim Rank 0 budget, while Vector Search reserves at least 1 non-episodic slot when lore/shard matches exist.",
+      "Open Context Health → Episodic Memory (or use the 1-click AI episodic memory link inside Story → Chapters) to inspect sealed Zone 2 chunks, salience scores, witness rosters, and keywords—scoped automatically when inspecting historical turns.",
     ],
     underTheHood: {
       summary:
@@ -1462,7 +1463,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       ...PHASE_CONTEXT_SCALES,
     ],
     howItChanges: [
-      "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill—to inspect Telemetry, Scene & Recall (flags and recalled items), and the searchable Lore Index.",
+      "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill—to inspect Telemetry, Scene & Recall (flags and recalled items), Episodic Memory (sealed Zone 2 rolling summaries with salience, witnesses, and keywords), and the searchable Lore Index.",
       "When endpoints near their context ceiling—resolved from Ollama num_ctx or OpenRouter / OpenAI-compat / NanoGPT / AI Horde model metadata (catalog, live probe, or persisted cache)—overflow protection cascades oldest Zone 2 summaries down to synopses before trimming recent turns.",
     ],
     effectOnPlay: [
@@ -1745,7 +1746,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters.",
     ],
     effectOnPlay: [
-      "Click the Close Chapter icon on any unchaptered turn card or open Story → Chapters to create, read, edit, split, merge, or export your campaign story (.md).",
+      "Click the Close Chapter icon on any unchaptered turn card or open Story (which opens directly to Chapters) to create, read, edit, split, merge, or export your campaign story (.md). Use the AI episodic memory link inside Story → Chapters at any time to jump straight to Context Health → Episodic Memory.",
     ],
     relatedTopicIds: [
       "timelines-branching",

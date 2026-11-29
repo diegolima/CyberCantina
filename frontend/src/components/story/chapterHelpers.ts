@@ -128,6 +128,31 @@ export function getEligibleNewChapterEndTurns(
   return turns.slice(startIdx).filter((t) => t.depth_index >= 1);
 }
 
+export interface OpenChapterTurnSpan {
+  startTurnDepth: number;
+  endTurnDepth: number;
+  turnCount: number;
+}
+
+/** Return the trailing unchaptered turn range ready to close into a chapter, if any. */
+export function getOpenChapterTurnSpan(
+  turns: readonly TurnNodeRecord[],
+  chapters: readonly CampaignChapterRecord[] | undefined | null
+): OpenChapterTurnSpan | null {
+  const startTurn = getNextChapterStartTurn(turns, chapters);
+  if (!startTurn) return null;
+  const startIdx = turns.findIndex((t) => t.id === startTurn.id);
+  if (startIdx < 0) return null;
+  const eligible = turns.slice(startIdx).filter((t) => t.depth_index >= 1);
+  if (!eligible.length) return null;
+  const lastEligible = eligible[eligible.length - 1];
+  return {
+    startTurnDepth: startTurn.depth_index,
+    endTurnDepth: lastEligible.depth_index,
+    turnCount: turns.length - startIdx,
+  };
+}
+
 /** Return true if `turnId` anchors a closed chapter boundary (blocking deletion). */
 export function isTurnProtectedByChapterBoundary(
   turnId: string | null | undefined,

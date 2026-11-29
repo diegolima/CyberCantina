@@ -468,25 +468,7 @@
   transition: width 0.3s ease, left 0.3s ease;
 }
 
-/* Inspector: story & internals */
-.story-chunk {
-  font-size: 0.75rem;
-  line-height: 1.5;
-  background: var(--bg-card);
-  padding: 8px 10px;
-  border-radius: 6px;
-  border-left: 2px solid var(--accent-amber);
-}
-
-.story-chunk-range {
-  font-size: 0.66rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--accent-amber);
-  margin-bottom: 3px;
-}
-
+/* Inspector: internals */
 .internals-stats {
   font-size: 0.68rem;
   color: var(--text-muted);

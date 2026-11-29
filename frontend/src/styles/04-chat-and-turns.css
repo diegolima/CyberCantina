@@ -2112,6 +2112,7 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
@@ -2381,7 +2382,126 @@
   color: var(--text-secondary);
 }
 
+.context-health-episodic-scope-note {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  padding: 8px 11px;
+  border-radius: var(--radius-lg);
+  background: var(--violet-bg-subtle);
+  border: 1px solid var(--violet-border-subtle);
+}
+
+.context-health-episodic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.context-health-episodic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+
+.context-health-episodic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.context-health-episodic-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.context-health-episodic-range {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--violet-bg);
+  border: 1px solid var(--violet-border-subtle);
+  color: var(--violet-fg);
+}
+
+.context-health-episodic-title {
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.context-health-episodic-salience {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--slate-bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.context-health-episodic-salience.is-high {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-fg);
+}
+
+.context-health-episodic-body {
+  font-size: 0.83rem;
+  line-height: 1.52;
+  color: var(--text-soft);
+  white-space: pre-wrap;
+}
+
+.context-health-episodic-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-glass-subtle);
+}
+
+.context-health-episodic-witnesses,
+.context-health-episodic-keywords {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.context-health-episodic-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.69rem;
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.context-health-episodic-chip--witness {
+  background: var(--cyan-bg-subtle);
+  border-color: var(--cyan-border-subtle);
+  color: var(--cyan-fg);
+}
+
 @media (max-width: 620px) {
+  .context-health-tabs {
+    padding: 8px 12px;
+  }
   .context-health-summary-bar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

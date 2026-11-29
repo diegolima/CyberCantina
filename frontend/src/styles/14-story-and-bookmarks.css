@@ -175,7 +175,6 @@
   overflow: hidden;
 }
 
-.story-summary-panel,
 .story-bookmarks-panel {
   flex: 1;
   overflow-y: auto;
@@ -194,7 +193,6 @@
   border: 1px solid var(--amber-border-subtle);
 }
 
-.story-summary-list,
 .story-bookmarks-list {
   display: flex;
   flex-direction: column;
@@ -1300,4 +1298,76 @@
   color: var(--text-muted);
   font-size: 0.84rem;
   padding: 18px 0;
+}
+
+.story-inline-link {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--cyan-fg);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.story-inline-link:hover {
+  color: var(--cyan-fg-bright);
+}
+
+.story-chapters-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  text-align: left;
+}
+
+.story-chapters-empty-text {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.story-chapters-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.story-chapter-open-footer {
+  margin-top: 4px;
+  text-align: left;
+  background: var(--bg-panel);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.story-chapter-open-footer:hover:not(:disabled) {
+  border-color: var(--cyan-border-subtle);
+  background: var(--cyan-bg-subtle);
+}
+
+.story-chapter-open-footer:disabled,
+.story-chapter-open-footer.is-static {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.story-chapter-open-label {
+  font-weight: 700;
+  color: var(--cyan-fg);
+}
+
+.story-chapter-open-sub {
+  font-size: 0.74rem;
+  color: var(--text-muted);
 }

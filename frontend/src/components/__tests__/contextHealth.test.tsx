@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   CampaignStateBundle,
   CharacterRecord,
+  EpisodicChunkRecord,
   TurnNodeRecord,
   TurnTelemetry,
   WorldRecord,
@@ -14,8 +15,11 @@ import { splitWorldClockDisplay } from "../chat/worldClockDisplay";
 import {
   buildActionableRecommendation,
   buildContextHealthTooltip,
+  buildWitnessNameMap,
   formatCompactTokens,
   getMicroBarHeightPct,
+  getScopedEpisodicChunks,
+  resolveWitnessNames,
 } from "../chat/contextHealthHelpers";
 
 const SAMPLE_WARNING_TELEMETRY: TurnTelemetry = {
@@ -210,7 +214,7 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     expect(critHtml).toContain("is-overflow");
   });
 
-  it("renders 3 tabs in ContextHealthModal including Turn #0 diagnostics and historical Scene & Recall / Lore Index", () => {
+  it("renders 4 tabs in ContextHealthModal including Turn #0 diagnostics, historical Scene & Recall, Episodic Memory, and Lore Index", () => {
     const world: WorldRecord = {
       id: "world_1",
       name: "Night City",
@@ -399,7 +403,7 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
       episodic_chunks: [],
     };
 
-    // Turn #0 idle state still exposes all 3 tabs
+    // Turn #0 idle state still exposes all 4 tabs
     const turn0Html = ReactDOMServer.renderToStaticMarkup(
       <ContextHealthModal
         isOpen={true}
@@ -412,6 +416,7 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     );
     expect(turn0Html).toContain("Telemetry");
     expect(turn0Html).toContain("Scene &amp; Recall");
+    expect(turn0Html).toContain("Episodic Memory");
     expect(turn0Html).toContain("Lore Index");
     expect(turn0Html).toContain("No turn telemetry recorded yet.");
 
@@ -480,5 +485,251 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
       />
     );
     expect(streamingStageHtml).toContain("stage-clock-colon--blinking");
+  });
+
+  it("scopes Episodic Memory chunks to historical turns and renders diagnostic cards with witnesses and salience", () => {
+    const t0: TurnNodeRecord = {
+      id: "t0",
+      campaign_id: "camp_ep",
+      parent_turn_id: null,
+      depth_index: 0,
+      user_message: "",
+      actor_id: "char_1",
+      raw_prose: "Opening.",
+      cognition: { recall: "", feeling: "calm", valence: 0, arousal: 0.2, want: "", plan: "" },
+      pre_turn: {
+        user_sentiment: "calm",
+        subtext_interpretation: "",
+        mentioned_entities: [],
+        memory_search_queries: [],
+        spatial_intent: "stay",
+        mechanics_check: {
+          requires_roll: false,
+          action_description: "",
+          skill_or_approach: "",
+          difficulty_class: 10,
+          relevant_modifier: 0,
+        },
+      },
+      recalled_items: [],
+      world_snapshot: {
+        turn_id: "t0",
+        world_timestamp: "2094-11-14 23:00",
+        active_location_id: "loc_1",
+        scene_flags: [],
+        revealed_lore_ids: [],
+      },
+      character_state: {
+        turn_id: "t0",
+        character_id: "char_1",
+        current_location_id: "loc_1",
+        mood_label: "calm",
+        valence: 0,
+        arousal: 0.2,
+        active_want: "",
+        active_plan: "",
+        inventory: [],
+        relationship_notes: {},
+      },
+      created_at: "2026-10-01T00:00:00Z",
+    };
+    const t1: TurnNodeRecord = { ...t0, id: "t1", parent_turn_id: "t0", depth_index: 1 };
+    const t2: TurnNodeRecord = { ...t0, id: "t2", parent_turn_id: "t1", depth_index: 2 };
+    const t3: TurnNodeRecord = { ...t0, id: "t3", parent_turn_id: "t2", depth_index: 3 };
+    const t4: TurnNodeRecord = { ...t0, id: "t4", parent_turn_id: "t3", depth_index: 4 };
+
+    const chunk1: EpisodicChunkRecord = {
+      id: "ep_1",
+      campaign_id: "camp_ep",
+      start_turn_depth: 0,
+      end_turn_depth: 1,
+      leaf_turn_id: "t2",
+      title: "Pier Contact",
+      summary_text: "Kira and Deckard traded keys at the pier.",
+      keywords: ["pier", "keys"],
+      witness_character_ids: ["char_1", "persona_1", "char_1"],
+      salience_score: 9,
+      created_at: "2026-10-01T00:02:00Z",
+    };
+    const chunk2: EpisodicChunkRecord = {
+      id: "ep_2",
+      campaign_id: "camp_ep",
+      start_turn_depth: 2,
+      end_turn_depth: 3,
+      leaf_turn_id: "t4",
+      title: "Vault Breach",
+      summary_text: "Alarm tripped inside the vault.",
+      keywords: ["vault"],
+      witness_character_ids: ["char_1"],
+      salience_score: 5,
+      created_at: "2026-10-01T00:04:00Z",
+    };
+    const fallbackChunk: EpisodicChunkRecord = {
+      id: "ep_fallback",
+      campaign_id: "camp_ep",
+      start_turn_depth: 0,
+      end_turn_depth: 1,
+      leaf_turn_id: "missing_turn_id",
+      summary_text: "Fallback span check.",
+      created_at: "2026-10-01T00:01:00Z",
+    };
+
+    const charKira: CharacterRecord = {
+      id: "char_1",
+      world_id: "world_1",
+      name: "Kira",
+      tagline: "Netrunner",
+      core_persona: "Sharp.",
+      communication_style: [],
+      quirks_flaws: [],
+      distinctive_features: [],
+      moral_code: [],
+      initial_message: "",
+      voice_anchors: [],
+      baseline_psyche: {
+        mood_label: "calm",
+        valence: 0,
+        arousal: 0.2,
+        core_drive: "",
+        core_fear: "",
+        default_want: "",
+        default_plan: "",
+      },
+      equipped: [],
+      inventory: [],
+      memory_shards: [],
+      portraits: {},
+      gallery: [],
+      tags: [],
+      creator: "test",
+      creator_notes: "",
+      version: 1,
+      created_at: "2026-10-01T00:00:00Z",
+    };
+
+    const bundle: CampaignStateBundle = {
+      campaign: {
+        id: "camp_ep",
+        name: "Pier Run",
+        world_id: "world_1",
+        character_id: "char_1",
+        persona_id: "persona_1",
+        persona_snapshot: {
+          id: "persona_1",
+          owner_id: "user_1",
+          name: "Deckard",
+          age_is_secret: false,
+          equipped: [],
+          inventory: [],
+          lore_entries: [],
+          created_at: "2026-10-01T00:00:00Z",
+          updated_at: "2026-10-01T00:00:00Z",
+        },
+        active_leaf_turn_id: "t4",
+        created_at: "2026-10-01T00:00:00Z",
+      },
+      active_location: {
+        id: "loc_1",
+        world_id: "world_1",
+        is_starting_location: true,
+        name: "Pier 9",
+        summary: "Foggy docks",
+        description: "Rust and rain.",
+        environmental_tags: [],
+        lore_nodes: [],
+      },
+      neighbor_locations: [],
+      visible_locations: [],
+      current_world_snapshot: t4.world_snapshot,
+      current_character_state: t4.character_state,
+      active_branch_turns: [t0, t1, t2, t3, t4],
+      all_turn_nodes: [t0, t1, t2, t3, t4],
+      episodic_chunks: [chunk2, chunk1],
+    };
+
+    // Pure helper unit assertions
+    const fullScope = getScopedEpisodicChunks(bundle, t4, false);
+    expect(fullScope.chunks.map((c) => c.id)).toEqual(["ep_1", "ep_2"]);
+    expect(fullScope.laterChunksCount).toBe(0);
+
+    // At Turn #1, chunk1 (leaf_turn_id = t2) did NOT exist yet even though end_turn_depth=1
+    const atTurn1 = getScopedEpisodicChunks(bundle, t1, true);
+    expect(atTurn1.chunks).toEqual([]);
+    expect(atTurn1.laterChunksCount).toBe(2);
+
+    // At Turn #2, chunk1 (leaf_turn_id = t2) exists; chunk2 (leaf_turn_id = t4) does not
+    const atTurn2 = getScopedEpisodicChunks(bundle, t2, true);
+    expect(atTurn2.chunks.map((c) => c.id)).toEqual(["ep_1"]);
+    expect(atTurn2.laterChunksCount).toBe(1);
+
+    // Fallback when leaf_turn_id is absent from active_branch_turns
+    const fallbackScope = getScopedEpisodicChunks(
+      { ...bundle, episodic_chunks: [fallbackChunk] },
+      t1,
+      true,
+    );
+    expect(fallbackScope.chunks.map((c) => c.id)).toEqual(["ep_fallback"]);
+
+    const witnessMap = buildWitnessNameMap(bundle, [charKira]);
+    expect(resolveWitnessNames(chunk1.witness_character_ids, witnessMap)).toEqual([
+      "Kira",
+      "Deckard",
+    ]);
+
+    // SSR: latest branch view
+    const latestHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={null}
+        bundle={bundle}
+        characters={[charKira]}
+        memoryConfig={{ working_memory_turns: 12, episodic_chunk_size: 6 }}
+        initialTab="episodic_memory"
+        onOpenMechanicsHelp={() => {}}
+      />
+    );
+    expect(latestHtml).toContain("Pier Contact");
+    expect(latestHtml).toContain("Vault Breach");
+    expect(latestHtml).toContain("Turns 0–1");
+    expect(latestHtml).toContain("Salience 9/10");
+    expect(latestHtml).toContain("Kira");
+    expect(latestHtml).toContain("Deckard");
+    expect(latestHtml).toContain("pier");
+    expect(latestHtml).toContain("WM 12 / chunk 6");
+    expect(latestHtml).toContain("Learn about How the AI Remembers (3-Tier Memory)");
+
+    // SSR: historical Turn #2 scopes out chunk2 and surfaces later-chunks notice
+    const histHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={null}
+        turnDepth={2}
+        bundle={bundle}
+        characters={[charKira]}
+        inspectedTurn={t2}
+        initialTab="episodic_memory"
+      />
+    );
+    expect(histHtml).toContain("Pier Contact");
+    expect(histHtml).not.toContain("Vault Breach");
+    expect(histHtml).toContain("1 later chunk exists on this branch");
+
+    // SSR: empty state cites memoryConfig
+    const emptyHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={null}
+        bundle={{ ...bundle, episodic_chunks: [] }}
+        characters={[charKira]}
+        memoryConfig={{ working_memory_turns: 12, episodic_chunk_size: 6 }}
+        initialTab="episodic_memory"
+      />
+    );
+    expect(emptyHtml).toContain("No episodic summaries yet.");
+    expect(emptyHtml).toContain("exceeds 12 turns");
+    expect(emptyHtml).toContain("oldest 6 turns");
   });
 });

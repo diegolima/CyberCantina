@@ -29,7 +29,10 @@ import {
 import { api } from "../api";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import { ContextHealthPill } from "./chat/ContextHealthPill";
-import { ContextHealthModal } from "./chat/ContextHealthModal";
+import {
+  ContextHealthModal,
+  type ContextHealthTab,
+} from "./chat/ContextHealthModal";
 import { getActiveTurnForTelemetry } from "./chat/contextHealthHelpers";
 import {
   isChoiceSlashCommand,
@@ -123,6 +126,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onOpenMechanicsHelp,
   onOpenChapterInStory,
   onRequestCloseChapter,
+  contextHealthRequest = null,
+  memoryConfig,
 }) => {
   const isBusy = isStreaming || isPhase4Running;
   const [inputText, setInputText] = useState("");
@@ -153,6 +158,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const [customDirectiveText, setCustomDirectiveText] = useState("");
   const [activeAgentModal, setActiveAgentModal] = useState<ActiveAgentModalTarget | null>(null);
   const [isContextHealthOpen, setIsContextHealthOpen] = useState(false);
+  const [contextHealthInitialTab, setContextHealthInitialTab] =
+    useState<ContextHealthTab>("telemetry");
   const [openTurnPopover, setOpenTurnPopover] = useState<{
     turnId: string;
     kind: "model" | "swipe";
@@ -217,8 +224,16 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     onClose: () => {
       setIsContextHealthOpen(false);
       setInspectedTelemetryTurnId(null);
+      setContextHealthInitialTab("telemetry");
     },
   });
+
+  useEffect(() => {
+    if (!contextHealthRequest) return;
+    setInspectedTelemetryTurnId(null);
+    setContextHealthInitialTab(contextHealthRequest.tab);
+    setIsContextHealthOpen(true);
+  }, [contextHealthRequest]);
 
   // Clicking outside the GM slide-out and reused composer minimizes GM Talk
   useEffect(() => {
@@ -1799,6 +1814,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                 telemetry={activeTurnTelemetry}
                 onClick={() => {
                   setInspectedTelemetryTurnId(null);
+                  setContextHealthInitialTab("telemetry");
                   setIsContextHealthOpen(true);
                 }}
               />
@@ -2056,6 +2072,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                 onOpenContextHealthForTurn={(t) => {
                   setOpenTurnPopover(null);
                   setInspectedTelemetryTurnId(t.id);
+                  setContextHealthInitialTab("telemetry");
                   setIsContextHealthOpen(true);
                 }}
                 isInsideClosedChapter={insideChapter}
@@ -2419,6 +2436,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onClose={() => {
           setIsContextHealthOpen(false);
           setInspectedTelemetryTurnId(null);
+          setContextHealthInitialTab("telemetry");
         }}
         telemetry={modalTelemetryTurn?.telemetry ?? null}
         turnDepth={modalTelemetryTurn?.depth_index ?? null}
@@ -2426,6 +2444,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         world={world ?? null}
         characters={allCampaignCharacters}
         inspectedTurn={modalTelemetryTurn ?? null}
+        memoryConfig={memoryConfig}
+        initialTab={contextHealthInitialTab}
         onOpenSettings={onOpenSettings}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
       />

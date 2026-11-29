@@ -561,7 +561,7 @@ describe("Story Modal, Branch Buttons, Sidebar & Inspector UI (SSR markup)", () 
     expect(arrivalHtml).not.toContain("Branch from here");
   });
 
-  it("renders StoryModal Summary and Timelines (Branch Graph) with scoped Zoom to moment and Switch to this timeline actions", () => {
+  it("defaults StoryModal to Chapters (4 player tabs, no Summary tab) and renders Timelines (Branch Graph) with scoped actions", () => {
     const t0 = makeTurn({ id: "t0", parentId: null, depth: 0 });
     const t1 = makeTurn({
       id: "t1",
@@ -592,22 +592,25 @@ describe("Story Modal, Branch Buttons, Sidebar & Inspector UI (SSR markup)", () 
     const bundle = makeBundle([t0, t1, t2a, t2aSwipe, t3a, altMid, altTip1, altTip2], [t0, t1, t2a, t3a], [chunk]);
     const noop = vi.fn();
 
-    // 1. Summary tab
-    const summaryHtml = renderToStaticMarkup(
+    // 1. Default tab is Chapters (no standalone Summary tab; offers 1-click AI episodic memory bridge)
+    const defaultHtml = renderToStaticMarkup(
       <StoryModal
         isOpen
-        initialTab="summary"
         onClose={noop}
         bundle={bundle}
         onZoomToTurn={noop}
         onSwitchTimeline={noop}
         onBranchFromTurn={noop}
+        onOpenEpisodicMemory={noop}
       />
     );
-    expect(summaryHtml).toContain("Summary");
-    expect(summaryHtml).toContain("Timelines");
-    expect(summaryHtml).toContain("Turns 1–3");
-    expect(summaryHtml).toContain("Kira accepted the job and opened the northern gate.");
+    expect(defaultHtml).toContain("Chapters");
+    expect(defaultHtml).toContain("Major Events");
+    expect(defaultHtml).toContain("Timelines");
+    expect(defaultHtml).toContain("Bookmarks");
+    expect(defaultHtml).not.toMatch(/role="tab"[^>]*>.*Summary/);
+    expect(defaultHtml).toContain("Inspect AI Episodic Memory (1)");
+    expect(defaultHtml).toContain("Turns #0–#3");
 
     // 2. Timelines tab with active-branch interior node selected (t1): Zoom to moment + Branch from here, NO Switch to this timeline
     const activeSelHtml = renderToStaticMarkup(

@@ -1,6 +1,8 @@
 import type {
   CampaignStateBundle,
+  CharacterRecord,
   ContextHealthStatus,
+  EpisodicChunkRecord,
   PhaseTelemetrySummary,
   TelemetryPhaseKey,
   TurnNodeRecord,
@@ -200,4 +202,93 @@ export function buildActionableRecommendation(telemetry: TurnTelemetry | null): 
   }
 
   return "One or more phases are above 90% context utilization. Increase Context Size in Model Settings to leave headroom and avoid cropping.";
+}
+
+export interface ScopedEpisodicChunksResult {
+  chunks: EpisodicChunkRecord[];
+  totalBranchCount: number;
+  laterChunksCount: number;
+}
+
+/**
+ * Scope active-branch episodic chunks to the inspected turn (or full branch when
+ * inspecting the latest turn), sorted chronologically by turn span.
+ */
+export function getScopedEpisodicChunks(
+  bundle: CampaignStateBundle | null | undefined,
+  inspectedTurn: TurnNodeRecord | null | undefined,
+  isHistoricalTurn: boolean,
+): ScopedEpisodicChunksResult {
+  const sorted = [...(bundle?.episodic_chunks ?? [])].sort(
+    (a, b) =>
+      a.start_turn_depth - b.start_turn_depth ||
+      a.end_turn_depth - b.end_turn_depth,
+  );
+  if (!isHistoricalTurn || !inspectedTurn) {
+    return {
+      chunks: sorted,
+      totalBranchCount: sorted.length,
+      laterChunksCount: 0,
+    };
+  }
+
+  const turnDepthById = new Map<string, number>();
+  for (const turn of bundle?.active_branch_turns ?? []) {
+    turnDepthById.set(turn.id, turn.depth_index);
+  }
+
+  const chunks = sorted.filter((chunk) => {
+    const leafDepth = turnDepthById.get(chunk.leaf_turn_id);
+    if (leafDepth !== undefined) {
+      return leafDepth <= inspectedTurn.depth_index;
+    }
+    return chunk.end_turn_depth <= inspectedTurn.depth_index;
+  });
+
+  return {
+    chunks,
+    totalBranchCount: sorted.length,
+    laterChunksCount: Math.max(0, sorted.length - chunks.length),
+  };
+}
+
+/** Build a lookup map from character/persona IDs to human-readable display names. */
+export function buildWitnessNameMap(
+  bundle: CampaignStateBundle | null | undefined,
+  characters: readonly CharacterRecord[] = [],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const char of characters) {
+    if (char.id && char.name) {
+      map.set(char.id, char.name);
+    }
+  }
+  for (const char of Object.values(bundle?.character_records ?? {})) {
+    if (char?.id && char?.name && !map.has(char.id)) {
+      map.set(char.id, char.name);
+    }
+  }
+  const personaId = bundle?.campaign?.persona_id;
+  const personaName = bundle?.campaign?.persona_snapshot?.name;
+  if (personaId && personaName && !map.has(personaId)) {
+    map.set(personaId, personaName);
+  }
+  return map;
+}
+
+/** Resolve deduplicated witness display names for an episodic chunk. */
+export function resolveWitnessNames(
+  witnessIds: readonly string[] | undefined,
+  witnessNameMap: ReadonlyMap<string, string>,
+): string[] {
+  if (!witnessIds?.length) return [];
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  for (const rawId of witnessIds) {
+    const id = rawId.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    resolved.push(witnessNameMap.get(id) ?? id);
+  }
+  return resolved;
 }

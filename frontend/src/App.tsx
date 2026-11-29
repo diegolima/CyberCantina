@@ -9,6 +9,7 @@ import {
   InitialSetupScreen,
 } from "./components/AuthModals";
 import { ChatStage } from "./components/ChatStage";
+import type { ContextHealthTab } from "./components/chat/ContextHealthModal";
 import { type DeleteTarget } from "./components/DeleteConfirmationModal";
 import { LiveInspector } from "./components/LiveInspector";
 import { HomeScreen } from "./components/HomeScreen";
@@ -123,6 +124,10 @@ const AppShell: React.FC = () => {
   const codexFocusNonceRef = useRef(0);
   const [storyModalTab, setStoryModalTab] = useState<StoryModalTab | null>(null);
   const [storyInitialChapterId, setStoryInitialChapterId] = useState<string | null>(null);
+  const [contextHealthRequest, setContextHealthRequest] = useState<{
+    tab: ContextHealthTab;
+    nonce: number;
+  } | null>(null);
   const [pendingChapterStream, setPendingChapterStream] =
     useState<PendingChapterStreamRequest | null>(null);
   const [chapterCreateTargetTurnId, setChapterCreateTargetTurnId] = useState<string | null>(null);
@@ -473,6 +478,7 @@ const AppShell: React.FC = () => {
     setCampaignWorldSheetTab(null);
     setCodexFocusRequest(null);
     setStoryModalTab(null);
+    setContextHealthRequest(null);
     setScrollTargetTurn(null);
     setIsPartyModalOpen(false);
     setExportingCampaign(null);
@@ -560,20 +566,20 @@ const AppShell: React.FC = () => {
 
   const storyMetrics = useMemo(() => {
     if (!bundle) {
-      return { timelineCount: 0, storyAttention: false };
+      return { timelineCount: 0, chapterCount: 0, storyAttention: false };
     }
     const lastTurn =
       bundle.active_branch_turns[bundle.active_branch_turns.length - 1];
     const storyAttention = Boolean(
-      lastTurn &&
-        bundle.episodic_chunks.some((c) => c.leaf_turn_id === lastTurn.id)
+      lastTurn?.post_turn?.major_event && !lastTurn.post_turn.major_event.deleted
     );
     const timelineCount = countVisibleTimelines(
       bundle.all_turn_nodes,
       bundle.active_branch_turns,
       bundle.campaign.active_leaf_turn_id
     );
-    return { timelineCount, storyAttention };
+    const chapterCount = bundle.chapters?.length ?? 0;
+    return { timelineCount, chapterCount, storyAttention };
   }, [bundle]);
 
   const handleZoomToStoryTurn = useCallback((turnId: string) => {
@@ -1077,15 +1083,17 @@ const AppShell: React.FC = () => {
           setCampaignWorldSheetTab("codex");
         }}
         storyCount={
-          storyMetrics.timelineCount > 1
-            ? storyMetrics.timelineCount
-            : bundle?.episodic_chunks.length ?? 0
+          storyMetrics.chapterCount > 0
+            ? storyMetrics.chapterCount
+            : storyMetrics.timelineCount > 1
+              ? storyMetrics.timelineCount
+              : 0
         }
         hasStoryAttention={storyMetrics.storyAttention}
         isStoryOpen={storyModalTab !== null}
         onOpenStory={() => {
           layout.closeOverlays();
-          setStoryModalTab("summary");
+          setStoryModalTab("chapters");
         }}
         partyCount={getActiveParties(bundle).length}
         isPartyOpen={isPartyModalOpen}
@@ -1181,6 +1189,8 @@ const AppShell: React.FC = () => {
           onRequestCloseChapter={(turn) => {
             setChapterCreateTargetTurnId(turn.id);
           }}
+          contextHealthRequest={contextHealthRequest}
+          memoryConfig={appSettings?.memory_config}
         />
       ) : (
         <HomeScreen
@@ -1365,7 +1375,6 @@ const AppShell: React.FC = () => {
             setStoryInitialChapterId(null);
           }}
           bundle={bundle}
-          memoryConfig={appSettings?.memory_config}
           isMutatingLocked={isStreaming || isPhase4Running}
           onZoomToTurn={handleZoomToStoryTurn}
           onSwitchTimeline={handleSwitchStoryTimeline}
@@ -1373,6 +1382,14 @@ const AppShell: React.FC = () => {
           onUpdateMajorEvent={handleUpdateCampaignMajorEvent}
           onDeleteMajorEvent={handleDeleteCampaignMajorEvent}
           onOpenMechanicsHelp={handleOpenMechanicsGuide}
+          onOpenEpisodicMemory={() => {
+            setStoryModalTab(null);
+            setStoryInitialChapterId(null);
+            setContextHealthRequest({
+              tab: "episodic_memory",
+              nonce: Date.now(),
+            });
+          }}
         />
       )}
 

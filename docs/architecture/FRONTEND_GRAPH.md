@@ -38,6 +38,7 @@ flowchart TD
     b_22["vite-env.d"]
     b_0 --> b_1
     b_0 --> b_2
+    b_0 --> b_5
     b_0 --> b_9
     b_0 --> b_12
     b_0 --> b_13
@@ -144,7 +145,7 @@ flowchart TD
 
 | Bucket | Files | Outgoing Dependencies |
 | :--- | ---: | :--- |
-| `App` | 1 | `api`, `components (root)`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `providers`, `types`, `utils` |
+| `App` | 1 | `api`, `components (root)`, `components/chat`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `providers`, `types`, `utils` |
 | `api` | 16 | `types` |
 | `components (root)` | 26 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `providers`, `types`, `utils` |
 | `components/auth` | 14 | `api`, `components (root)`, `components/models`, `components/providers`, `components/shared`, `hooks`, `types`, `utils` |

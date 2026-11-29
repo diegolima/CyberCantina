@@ -1,5 +1,6 @@
 import React from "react";
 import { Eye, MessageSquare, Radio } from "lucide-react";
+import type { ContextHealthTab } from "./ContextHealthModal";
 import type {
   CampaignStateBundle,
   CampaignStreamError,
@@ -81,6 +82,8 @@ export interface ChatStageProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onOpenChapterInStory?: (chapterId: string) => void;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
+  contextHealthRequest?: { tab: ContextHealthTab; nonce: number } | null;
+  memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };
 }
 
 export function normalizeCampaignStreamError(

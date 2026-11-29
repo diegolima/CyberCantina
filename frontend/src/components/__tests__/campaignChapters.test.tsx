@@ -20,6 +20,7 @@ import {
   getEligibleNewChapterEndTurns,
   getEligibleSplitAfterTurns,
   getNextChapterStartTurn,
+  getOpenChapterTurnSpan,
   groupBranchTurnsByChapters,
   isTurnProtectedByChapterBoundary,
 } from "../story/chapterHelpers";
@@ -356,11 +357,51 @@ describe("Campaign Chapters helpers & SSR components", () => {
         onZoomToTurn={vi.fn()}
         onSwitchTimeline={vi.fn()}
         onBranchFromTurn={vi.fn()}
+        onOpenNewChapterModal={vi.fn()}
+        onOpenEpisodicMemory={vi.fn()}
       />
     );
     expect(storyHtml).toContain("Chapters");
     expect(storyHtml).toContain("Rain at the Sluice");
     expect(storyHtml).toContain("Export Story (.md)");
     expect(storyHtml).toContain("Rain hammered the iron shutters");
+    expect(storyHtml).toContain("AI episodic memory");
+    expect(storyHtml).toContain("Open Turns");
+    expect(storyHtml).toContain("#3–#3");
+    expect(storyHtml).toContain("1 unchaptered turn");
+
+    // Open-turn span helper covers empty, Turn #0-only, trailing open, and fully closed states
+    expect(getOpenChapterTurnSpan([TURNS[0]], [])).toBeNull();
+    expect(getOpenChapterTurnSpan(TURNS, [])).toEqual({
+      startTurnDepth: 0,
+      endTurnDepth: 3,
+      turnCount: 4,
+    });
+    expect(getOpenChapterTurnSpan(TURNS, [CHAPTER_1])).toEqual({
+      startTurnDepth: 3,
+      endTurnDepth: 3,
+      turnCount: 1,
+    });
+    expect(
+      getOpenChapterTurnSpan(TURNS.slice(0, 3), [CHAPTER_1])
+    ).toBeNull();
+
+    // Empty Chapters state surfaces open turn span + 1-click Inspect AI Episodic Memory CTA
+    const emptyChaptersHtml = renderToStaticMarkup(
+      <StoryModal
+        isOpen={true}
+        onClose={vi.fn()}
+        bundle={makeBundle([])}
+        onZoomToTurn={vi.fn()}
+        onSwitchTimeline={vi.fn()}
+        onBranchFromTurn={vi.fn()}
+        onOpenNewChapterModal={vi.fn()}
+        onOpenEpisodicMemory={vi.fn()}
+      />
+    );
+    expect(emptyChaptersHtml).toContain("Turns #0–#3");
+    expect(emptyChaptersHtml).toContain("4 open turns");
+    expect(emptyChaptersHtml).toContain("New Chapter");
+    expect(emptyChaptersHtml).toContain("Inspect AI Episodic Memory");
   });
 });

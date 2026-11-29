@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Activity,
   BookOpen,
   BookPlus,
   Check,
@@ -29,6 +30,7 @@ import {
   getEligibleBoundaryEndTurns,
   getEligibleNewChapterEndTurns,
   getEligibleSplitAfterTurns,
+  getOpenChapterTurnSpan,
 } from "./chapterHelpers";
 
 export interface PendingChapterStreamRequest {
@@ -47,6 +49,7 @@ export interface StoryChaptersTabProps {
   onSelectChapterId: (chapterId: string | null) => void;
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onOpenNewChapterModal?: () => void;
+  onOpenEpisodicMemory?: () => void;
   pendingStreamRequest?: PendingChapterStreamRequest | null;
   onClearPendingStreamRequest?: () => void;
 }
@@ -58,6 +61,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   onSelectChapterId,
   onCampaignBundleChange,
   onOpenNewChapterModal,
+  onOpenEpisodicMemory,
   pendingStreamRequest = null,
   onClearPendingStreamRequest,
 }) => {
@@ -75,6 +79,11 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     () => getEligibleNewChapterEndTurns(bundle.active_branch_turns, chapters).length > 0,
     [bundle.active_branch_turns, chapters]
   );
+  const openTurnSpan = useMemo(
+    () => getOpenChapterTurnSpan(bundle.active_branch_turns, chapters),
+    [bundle.active_branch_turns, chapters]
+  );
+  const episodicChunkCount = bundle.episodic_chunks.length;
 
   // Live SSE streaming state
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -339,7 +348,19 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     <div className="story-chapters-panel" role="tabpanel" aria-label="Story Chapters">
       <div className="story-chapters-toolbar">
         <div className="story-summary-scope-note" style={{ flex: 1 }}>
-          User-curated chapters on the <strong>active branch</strong>. Chapters do not modify AI memory or rolling summaries.
+          User-curated chapters on the <strong>active branch</strong>. Chapters do not modify{" "}
+          {onOpenEpisodicMemory ? (
+            <button
+              type="button"
+              className="story-inline-link"
+              onClick={onOpenEpisodicMemory}
+            >
+              AI episodic memory
+            </button>
+          ) : (
+            "AI episodic memory"
+          )}
+          .
         </div>
         <div className="story-chapters-toolbar-actions">
           {chapters.length > 0 && (
@@ -380,9 +401,53 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
       )}
 
       {chapters.length === 0 ? (
-        <div className="inspector-empty ui-empty-state ui-empty-state--dashed-dark">
-          No chapters closed on this branch yet. Click <strong>New Chapter</strong> above or use the{" "}
-          <strong>Close Chapter</strong> icon on any turn card in chat to fold turns into a novel chapter.
+        <div className="story-chapters-empty-card inspector-empty ui-empty-state ui-empty-state--dashed-dark">
+          <p className="story-chapters-empty-text">
+            {openTurnSpan ? (
+              <>
+                No chapters closed on this branch yet.{" "}
+                <strong>
+                  Turns #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
+                </strong>{" "}
+                ({openTurnSpan.turnCount} open{" "}
+                {openTurnSpan.turnCount === 1 ? "turn" : "turns"}) are ready to fold into Chapter 1.
+              </>
+            ) : (
+              <>
+                No chapters closed on this branch yet. Play at least one turn beyond Turn #0,
+                then click <strong>New Chapter</strong> or use the{" "}
+                <strong>Close Chapter</strong> icon on any turn card in chat.
+              </>
+            )}
+          </p>
+          {((onOpenNewChapterModal && canCreateNew) || onOpenEpisodicMemory) && (
+            <div className="story-chapters-empty-actions">
+              {onOpenNewChapterModal && canCreateNew && (
+                <button
+                  type="button"
+                  className="btn btn-amber"
+                  onClick={onOpenNewChapterModal}
+                  disabled={isMutatingLocked || Boolean(streamingChapterId)}
+                >
+                  <BookPlus size={13} />
+                  <span>New Chapter</span>
+                </button>
+              )}
+              {onOpenEpisodicMemory && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={onOpenEpisodicMemory}
+                >
+                  <Activity size={13} />
+                  <span>
+                    Inspect AI Episodic Memory
+                    {episodicChunkCount > 0 ? ` (${episodicChunkCount})` : ""}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="story-chapters-layout">
@@ -420,6 +485,40 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                 </button>
               );
             })}
+            {openTurnSpan &&
+              (onOpenNewChapterModal ? (
+                <button
+                  type="button"
+                  className="story-chapter-open-footer"
+                  onClick={onOpenNewChapterModal}
+                  disabled={isMutatingLocked || Boolean(streamingChapterId)}
+                  title="Close trailing unchaptered turns into the next chapter"
+                >
+                  <div className="story-chapter-nav-top">
+                    <span className="story-chapter-open-label">Open Turns</span>
+                    <span className="story-chapter-nav-span">
+                      #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
+                    </span>
+                  </div>
+                  <div className="story-chapter-open-sub">
+                    {openTurnSpan.turnCount} unchaptered{" "}
+                    {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
+                  </div>
+                </button>
+              ) : (
+                <div className="story-chapter-open-footer is-static">
+                  <div className="story-chapter-nav-top">
+                    <span className="story-chapter-open-label">Open Turns</span>
+                    <span className="story-chapter-nav-span">
+                      #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
+                    </span>
+                  </div>
+                  <div className="story-chapter-open-sub">
+                    {openTurnSpan.turnCount} unchaptered{" "}
+                    {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
+                  </div>
+                </div>
+              ))}
           </aside>
 
           {selectedChapter && (

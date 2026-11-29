@@ -533,10 +533,25 @@ describe("Codex Game Mechanics UI & Contextual ? Deep-Links (SSR)", () => {
     );
     expect(partyHtml).toContain("Learn about Parties &amp; Strict Co-Location");
 
-    const storySummaryHtml = renderToStaticMarkup(
+    const contextEpisodicHtml = renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={noop}
+        telemetry={null}
+        bundle={bundle}
+        characters={[char]}
+        initialTab="episodic_memory"
+        onOpenMechanicsHelp={onHelp}
+      />
+    );
+    expect(contextEpisodicHtml).toContain(
+      "Learn about How the AI Remembers (3-Tier Memory)"
+    );
+
+    const storyChaptersHtml = renderToStaticMarkup(
       <StoryModal
         isOpen={true}
-        initialTab="summary"
+        initialTab="chapters"
         onClose={noop}
         bundle={bundle}
         onZoomToTurn={noop}
@@ -545,7 +560,9 @@ describe("Codex Game Mechanics UI & Contextual ? Deep-Links (SSR)", () => {
         onOpenMechanicsHelp={onHelp}
       />
     );
-    expect(storySummaryHtml).toContain("Learn about How the AI Remembers (3-Tier Memory)");
+    expect(storyChaptersHtml).toContain(
+      "Learn about Campaign Chapters &amp; Novelization"
+    );
 
     const storyTimelineHtml = renderToStaticMarkup(
       <StoryModal

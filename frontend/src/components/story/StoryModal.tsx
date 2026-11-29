@@ -38,7 +38,7 @@ import {
   StoryChaptersTab,
 } from "./StoryChaptersTab";
 
-export type StoryModalTab = "chapters" | "summary" | "major_events" | "timelines" | "bookmarks";
+export type StoryModalTab = "chapters" | "major_events" | "timelines" | "bookmarks";
 
 const STORY_TAB_HELP: Record<
   StoryModalTab,
@@ -47,10 +47,6 @@ const STORY_TAB_HELP: Record<
   chapters: {
     topicId: "timelines-chapters",
     label: "Campaign Chapters & Novelization",
-  },
-  summary: {
-    topicId: "memory-3-tier",
-    label: "How the AI Remembers (3-Tier Memory)",
   },
   major_events: {
     topicId: "timelines-major-events",
@@ -71,7 +67,6 @@ export interface StoryModalProps {
   initialTab?: StoryModalTab;
   onClose: () => void;
   bundle: CampaignStateBundle;
-  memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };
   isMutatingLocked?: boolean;
   /** Optional initial selected node ID for the Branch Graph (helpful in tests). */
   initialSelectedNodeId?: string | null;
@@ -86,6 +81,7 @@ export interface StoryModalProps {
   ) => Promise<void> | void;
   onDeleteMajorEvent?: (turnId: string) => Promise<void> | void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  onOpenEpisodicMemory?: () => void;
   initialChapterId?: string | null;
   pendingChapterStream?: PendingChapterStreamRequest | null;
   onClearPendingChapterStream?: () => void;
@@ -95,10 +91,9 @@ export interface StoryModalProps {
 
 export const StoryModal: React.FC<StoryModalProps> = ({
   isOpen,
-  initialTab = "summary",
+  initialTab = "chapters",
   onClose,
   bundle,
-  memoryConfig,
   isMutatingLocked = false,
   initialSelectedNodeId,
   initialExpandedMajorEventKey = null,
@@ -108,6 +103,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   onUpdateMajorEvent,
   onDeleteMajorEvent,
   onOpenMechanicsHelp,
+  onOpenEpisodicMemory,
   initialChapterId = null,
   pendingChapterStream = null,
   onClearPendingChapterStream,
@@ -321,21 +317,6 @@ export const StoryModal: React.FC<StoryModalProps> = ({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === "summary"}
-              className={`story-modal-tab ${activeTab === "summary" ? "active" : ""}`}
-              onClick={() => setActiveTab("summary")}
-            >
-              <ScrollText size={14} />
-              <span>Summary</span>
-              {bundle.episodic_chunks.length > 0 && (
-                <span className="story-modal-tab-count">
-                  {bundle.episodic_chunks.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={activeTab === "major_events"}
               className={`story-modal-tab ${
                 activeTab === "major_events" ? "active" : ""
@@ -402,36 +383,10 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               onSelectChapterId={setSelectedChapterId}
               onCampaignBundleChange={onCampaignBundleChange}
               onOpenNewChapterModal={onOpenNewChapterModal}
+              onOpenEpisodicMemory={onOpenEpisodicMemory}
               pendingStreamRequest={pendingChapterStream}
               onClearPendingStreamRequest={onClearPendingChapterStream}
             />
-          ) : activeTab === "summary" ? (
-            <div className="story-summary-panel" role="tabpanel" aria-label="Story Summary">
-              <div className="story-summary-scope-note">
-                Showing condensed episodic summaries for the{" "}
-                <strong>currently active timeline branch</strong> (
-                {bundle.active_branch_turns.length}{" "}
-                {bundle.active_branch_turns.length === 1 ? "turn" : "turns"}).
-              </div>
-              {bundle.episodic_chunks.length === 0 ? (
-                <div className="inspector-empty ui-empty-state ui-empty-state--dashed-dark">
-                  No summaries yet.
-                  {memoryConfig &&
-                    ` Once the story exceeds ${memoryConfig.working_memory_turns} turns, the oldest ${memoryConfig.episodic_chunk_size} are condensed into a summary here.`}
-                </div>
-              ) : (
-                <div className="story-summary-list">
-                  {bundle.episodic_chunks.map((chunk) => (
-                    <div key={chunk.id} className="story-chunk">
-                      <div className="story-chunk-range">
-                        Turns {chunk.start_turn_depth}–{chunk.end_turn_depth}
-                      </div>
-                      {chunk.summary_text}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           ) : activeTab === "major_events" ? (
             <div
               className="story-major-events-panel"
