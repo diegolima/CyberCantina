@@ -455,6 +455,9 @@ def extract_campaign_export_bundle(
                     "keywords_json": vr["keywords_json"],
                     "embedding_blob_b64": blob_b64,
                     "embedding_fingerprint": vr["embedding_fingerprint"],
+                    "emotional_weight": (
+                        vr["emotional_weight"] if "emotional_weight" in vr.keys() else None
+                    ),
                 }
             )
 

@@ -314,7 +314,7 @@ def _build_target_aliases(
 ) -> set[str]:
     aliases: set[str] = {target_id.strip().lower()}
     if target_id == "user":
-        aliases.update({"user", "player"})
+        aliases.update({"user", "player", "you"})
         if persona_name and persona_name.strip():
             p_low = persona_name.strip().lower()
             aliases.add(p_low)
@@ -963,8 +963,11 @@ def resolve_post_turn_care_state(
                     ),
                 }
             )
-        elif abs(u_w) > 1e-4 or abs(u_t) > 1e-4:
-            # Gentle (~10%) per-turn anchor consolidation so sustained gradual bonds survive time skips
+        elif (
+            abs(updated_edge.warmth - prior_edge.warmth) > 1e-4
+            or abs(updated_edge.trust - prior_edge.trust) > 1e-4
+        ):
+            # Gentle (~10%) per-turn anchor consolidation only when Gottman actually shifted the edge
             updated_edge = updated_edge.model_copy(
                 update={
                     "consolidated_warmth": round(

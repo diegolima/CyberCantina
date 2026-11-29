@@ -99,6 +99,43 @@ export function normalizeCampaignStreamError(
 }
 
 /**
+ * Resolve the effective banner error from either live `streamError` state or a
+ * persisted `phase5_pending` active leaf turn loaded from disk/reload.
+ */
+export function resolveEffectiveTurnError(
+  streamError: CampaignStreamError | string | null | undefined,
+  activeBranchTurns: readonly TurnNodeRecord[],
+  activeLeafTurnId: string | null | undefined,
+  isBusy: boolean
+): { error: CampaignStreamError | null; isPersistedPending: boolean } {
+  const normalized = normalizeCampaignStreamError(streamError);
+  if (normalized) {
+    return { error: normalized, isPersistedPending: false };
+  }
+  if (isBusy || activeBranchTurns.length === 0) {
+    return { error: null, isPersistedPending: false };
+  }
+  const leafTurn = activeBranchTurns[activeBranchTurns.length - 1];
+  if (
+    leafTurn &&
+    (!activeLeafTurnId || leafTurn.id === activeLeafTurnId) &&
+    leafTurn.telemetry?.phase5_pending === true
+  ) {
+    return {
+      error: {
+        kind: "turn_post_save",
+        message:
+          "This turn's prose was saved, but post-turn state synchronization did not complete. Retry State Sync before continuing.",
+        retryable: true,
+        failedTurnId: leafTurn.id,
+      },
+      isPersistedPending: true,
+    };
+  }
+  return { error: null, isPersistedPending: false };
+}
+
+/**
  * True when the turn feed is scrolled noticeably above the bottom edge so a
  * floating "Jump to latest" pill should be surfaced.
  */

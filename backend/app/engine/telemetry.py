@@ -263,3 +263,47 @@ class TurnTelemetryCollector:
             phase5_pending=phase5_pending,
             phases=phases,
         )
+
+    def merge_retry_into(
+        self,
+        prior: TurnTelemetry | None,
+        *,
+        phase5_pending: bool = False,
+    ) -> TurnTelemetry:
+        """Merge retried Phase 5 Clerk calls into prior Phase 1–4 turn telemetry."""
+        if prior is None:
+            return self.build_snapshot(phase5_pending=phase5_pending)
+
+        merged_phases: dict[TelemetryPhaseKey, PhaseTelemetrySummary] = dict(prior.phases)
+        phase5_calls = [c for c in self._calls if c.phase == "phase5_clerk"]
+        merged_phases["phase5_clerk"] = classify_phase_telemetry(
+            "phase5_clerk", phase5_calls, None
+        )
+        for phase in ALL_TELEMETRY_PHASES:
+            if phase not in merged_phases:
+                merged_phases[phase] = classify_phase_telemetry(phase, [], None)
+
+        all_calls = [
+            call
+            for summary in merged_phases.values()
+            for call in summary.calls
+        ]
+        overall = _worst_status([summary.status for summary in merged_phases.values()])
+        total_prompt = (
+            sum(c.prompt_tokens for c in all_calls)
+            if all_calls
+            else sum(summary.total_prompt_tokens for summary in merged_phases.values())
+        )
+        total_completion = (
+            sum(c.completion_tokens for c in all_calls)
+            if all_calls
+            else sum(summary.total_completion_tokens for summary in merged_phases.values())
+        )
+        return TurnTelemetry(
+            overall_status=overall,
+            total_prompt_tokens=total_prompt,
+            total_completion_tokens=total_completion,
+            usage_source=_aggregate_usage_source([c.usage_source for c in all_calls]),
+            phase5_pending=phase5_pending,
+            phases=merged_phases,
+        )

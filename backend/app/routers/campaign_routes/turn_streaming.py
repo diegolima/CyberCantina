@@ -162,6 +162,18 @@ async def _execute_turn_stream_events(
         active_turn_telemetry.reset(telemetry_tok)
 
 
+def _assert_parent_turn_finalized(parent_turn: Any) -> None:
+    """Reject advancing or branching from a turn whose Phase 5 state sync is still pending."""
+    if parent_turn.telemetry and parent_turn.telemetry.phase5_pending:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The active turn is still awaiting state finalization (Phase 5). "
+                "Retry State Sync before continuing or branching from it."
+            ),
+        )
+
+
 async def _execute_turn_stream_events_unlocked(
     campaign_id: str,
     req: TurnSubmitRequest,
@@ -180,6 +192,7 @@ async def _execute_turn_stream_events_unlocked(
         raise KeyError(f"Turn '{parent_id}' not found in campaign '{campaign_id}'")
     valid_turn_ids = {t.id for t in branch_turns}
     parent_turn = branch_turns[-1]
+    _assert_parent_turn_finalized(parent_turn)
 
     persona_snapshot: PersonaRecord | None = campaign.persona_snapshot
     current_player_state: PersonaTurnStateSnapshot | None = repo.get_campaign_persona_turn_state(parent_turn.id)
@@ -1241,6 +1254,16 @@ async def stream_campaign_turn(
     current_user: UserProfile = Depends(get_current_user),
 ) -> StreamingResponse:
     """SSE endpoint streaming Phase 1, Phase 3 (<cognition> + prose), and Phase 4 updates."""
+    repo = _resolve_facade_attr("get_repo", get_repo)()
+    try:
+        campaign = repo.get_campaign(campaign_id, owner_id=current_user.id)
+        parent_id = req.parent_turn_id or campaign.active_leaf_turn_id
+        if parent_id:
+            parent_turn = repo.get_turn_node(parent_id)
+            if parent_turn.campaign_id == campaign.id:
+                _assert_parent_turn_finalized(parent_turn)
+    except KeyError:
+        pass
 
     async def _sse_generator() -> AsyncIterator[str]:
         try:
@@ -1276,7 +1299,12 @@ async def stream_campaign_turn(
                 exc.status_code,
                 sanitize_log_value(campaign_id),
             )
-            err_payload = json.dumps({"error": "Invalid turn or party command request."})
+            detail_msg = (
+                exc.detail
+                if exc.status_code == 409 and isinstance(exc.detail, str)
+                else "Invalid turn or party command request."
+            )
+            err_payload = json.dumps({"error": detail_msg})
             yield f"event: error\ndata: {err_payload}\n\n"
         except KeyError as exc:
             logger.warning(
@@ -1354,6 +1382,12 @@ async def retry_turn_phase5(
 
             if saved_turn.campaign_id != campaign.id:
                 raise HTTPException(status_code=404, detail="Turn not found in campaign.")
+
+            if campaign.active_leaf_turn_id != saved_turn.id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="State Sync can only be retried on the active leaf turn.",
+                )
 
             # Idempotent guard: already finalized turns return current bundle without re-running Clerk
             is_pending = bool(saved_turn.telemetry and saved_turn.telemetry.phase5_pending)
@@ -1516,7 +1550,9 @@ async def retry_turn_phase5(
 
             telemetry_collector = active_turn_telemetry.get()
             if telemetry_collector is not None:
-                final_telemetry = telemetry_collector.build_snapshot(phase5_pending=False)
+                final_telemetry = telemetry_collector.merge_retry_into(
+                    saved_turn.telemetry, phase5_pending=False
+                )
                 repo.update_turn_telemetry(saved_turn.id, final_telemetry)
 
             return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)

@@ -358,6 +358,38 @@ def resolve_dice_check(
     )
 
 
+_PLAYER_SOCIAL_CONTEST_RE = re.compile(
+    r"\b(?:"
+    r"persuad\w*|convinc\w*|bluff\w*|deceiv\w*|deception|intimidat\w*|coerc\w*"
+    r"|interrogat\w*|negotiat\w*|bargain\w*|haggl\w*|charm\w*|seduc\w*|coax\w*"
+    r"|plead\w*|manipulat\w*|smooth[- ]talk\w*|fast[- ]talk\w*|sweet[- ]talk\w*"
+    r"|lie\s+to|lying\s+to|social\s*/\s*persuasion|diplomacy"
+    r")\b",
+    re.I,
+)
+
+
+def _infer_fallback_check_role(
+    user_message: str,
+    fallback_trigger: MechanicsTrigger,
+) -> CheckRole:
+    """Infer contested_reaction on player-directed social persuasion/bluff outside /party commands."""
+    if user_message.lstrip().lower().startswith("/party"):
+        return "active_attempt"
+    haystack = "\n".join(
+        part
+        for part in (
+            user_message,
+            fallback_trigger.skill_or_approach or "",
+            fallback_trigger.action_description or "",
+        )
+        if part
+    )
+    if _PLAYER_SOCIAL_CONTEST_RE.search(haystack):
+        return "contested_reaction"
+    return "active_attempt"
+
+
 def resolve_character_dice_checks(
     present_characters: list[CharacterRecord],
     *,
@@ -384,6 +416,7 @@ def resolve_character_dice_checks(
     chars_by_id = {c.id: c for c in present_characters}
     effective_speaker_id = active_speaker_id or (present_characters[0].id if present_characters else None)
     active_gate_specs = gate_specs or {}
+    fallback_check_role = _infer_fallback_check_role(user_message, fallback_trigger)
 
     # 1. Resolve choice gate specs first (Decision D1: replaces character's roll)
     for char in present_characters:
@@ -433,11 +466,16 @@ def resolve_character_dice_checks(
                     )
                 else:
                     is_speaker = char.id == effective_speaker_id
-                    role: CheckRole = "active_attempt" if is_speaker else "co_present_bystander"
+                    role: CheckRole = fallback_check_role if is_speaker else "co_present_bystander"
+                    default_speaker_desc = (
+                        f"{char.name} resists or evaluates the player's attempt"
+                        if fallback_check_role == "contested_reaction"
+                        else f"{char.name} acts under pressure"
+                    )
                     desc = (
                         fallback_trigger.action_description
                         if is_speaker and fallback_trigger.action_description
-                        else (f"{char.name} acts under pressure" if is_speaker else f"{char.name} observes the situation")
+                        else (default_speaker_desc if is_speaker else f"{char.name} observes the situation")
                     )
                     mod = fallback_trigger.relevant_modifier if is_speaker else 0
                     synth_spec = CharacterCheckSpec(
@@ -476,20 +514,25 @@ def resolve_character_dice_checks(
         if not results and effective_speaker_id and effective_speaker_id in chars_by_id:
             char = chars_by_id[effective_speaker_id]
             spec = spec_by_char.get(char.id)
+            default_speaker_desc = (
+                f"{char.name} resists or evaluates the player's attempt"
+                if fallback_check_role == "contested_reaction"
+                else f"{char.name} acts/responds in the scene"
+            )
             if spec:
                 forced_spec = spec.model_copy(
                     update={
                         "requires_roll": True,
-                        "check_role": "active_attempt",
-                        "action_description": spec.action_description or f"{char.name} acts/responds in the scene",
+                        "check_role": spec.check_role or fallback_check_role,
+                        "action_description": spec.action_description or default_speaker_desc,
                     }
                 )
             else:
                 forced_spec = CharacterCheckSpec(
                     character_id=char.id,
                     requires_roll=True,
-                    check_role="active_attempt",
-                    action_description=fallback_trigger.action_description or f"{char.name} acts/responds in the scene",
+                    check_role=fallback_check_role,
+                    action_description=fallback_trigger.action_description or default_speaker_desc,
                     skill_or_approach=fallback_trigger.skill_or_approach or "General",
                     difficulty_class=fallback_trigger.difficulty_class,
                     relevant_modifier=fallback_trigger.relevant_modifier,
@@ -523,11 +566,16 @@ def resolve_character_dice_checks(
     if not results and fallback_trigger.requires_roll:
         if effective_speaker_id and effective_speaker_id in chars_by_id:
             char = chars_by_id[effective_speaker_id]
+            default_speaker_desc = (
+                f"{char.name} resists or evaluates the player's attempt"
+                if fallback_check_role == "contested_reaction"
+                else f"{char.name} acts/responds in the scene"
+            )
             synth_spec = CharacterCheckSpec(
                 character_id=char.id,
                 requires_roll=True,
-                check_role="active_attempt",
-                action_description=fallback_trigger.action_description or f"{char.name} acts/responds in the scene",
+                check_role=fallback_check_role,
+                action_description=fallback_trigger.action_description or default_speaker_desc,
                 skill_or_approach=fallback_trigger.skill_or_approach,
                 difficulty_class=fallback_trigger.difficulty_class,
                 relevant_modifier=fallback_trigger.relevant_modifier,

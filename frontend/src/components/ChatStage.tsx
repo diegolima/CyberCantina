@@ -71,7 +71,7 @@ import {
 } from "./inspector/AgentChangesModal";
 import {
   isTurnFeedScrolledAwayFromBottom,
-  normalizeCampaignStreamError,
+  resolveEffectiveTurnError,
   type ChatStageProps,
 } from "./chat/chatHelpers";
 import { TurnCard } from "./chat/TurnCard";
@@ -2127,7 +2127,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         )}
 
         {(() => {
-          const normalizedError = normalizeCampaignStreamError(streamError);
+          const { error: normalizedError, isPersistedPending } = resolveEffectiveTurnError(
+            streamError,
+            bundle.active_branch_turns,
+            bundle.campaign.active_leaf_turn_id,
+            isBusy || Boolean(liveStream)
+          );
           if (!normalizedError) return null;
           const heading =
             normalizedError.kind === "action"
@@ -2193,7 +2198,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                       <span>Retry State Sync</span>
                     </button>
                   )}
-                {onDismissStreamError && (
+                {!isPersistedPending && onDismissStreamError && (
                   <button
                     type="button"
                     className="btn btn-ghost"

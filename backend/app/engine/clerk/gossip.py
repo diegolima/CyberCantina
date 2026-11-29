@@ -62,19 +62,37 @@ _DIRECTIONAL_PREP_RE = re.compile(
     r"\b(?:to|toward|towards|at|with|for|about|from|against|near|beside|past)\s*$",
     re.I,
 )
-_SPEECH_ATTRIBUTION_VERB_RE = re.compile(
-    r"\b(?:said|says|asked|asks|whispered|whispers|muttered|mutters|warned|warns|"
+_SPEECH_VERBS_ALT = (
+    r"(?:said|says|asked|asks|whispered|whispers|muttered|mutters|warned|warns|"
     r"replied|replies|answered|answers|added|adds|murmured|murmurs|snapped|snaps|"
     r"called|calls|shouted|shouts|told|tells|groaned|groans|laughed|laughs|"
     r"sighed|sighs|explained|explains|admitted|admits|confessed|confesses|"
-    r"breathed|breathes|hissed|hisses|spoke|speaks)\b",
+    r"breathed|breathes|hissed|hisses|spoke|speaks)"
+)
+_SPEECH_ATTRIBUTION_VERB_RE = re.compile(rf"\b{_SPEECH_VERBS_ALT}\b", re.I)
+_TRANSITIVE_RECIPIENT_PREFIX_RE = re.compile(
+    r"(?:\b\w+\s+(?:told|tells|asked|asks|warned|warns|assured|assures|"
+    r"informed|informs|reminded|reminds|promised|promises|begged|begs|"
+    r"urged|urges|addressed|addresses)|"
+    r"\b(?:told|tells))\s*$",
+    re.I,
+)
+_NON_NPC_SPEAKER_TAG_RE = re.compile(
+    rf"\b(?:(?:you|i)\s+{_SPEECH_VERBS_ALT}|"
+    rf"(?:the|a|an)\s+[a-z]+\s+{_SPEECH_VERBS_ALT})\b",
     re.I,
 )
 _AGE_PREFIX_WORDS = (
-    r"(?:age(?:d)?|turning|turned|turns|i['’]?m|he['’]?s|she['’]?s|they['’]?re|you['’]?re|"
-    r"only|just|almost|barely)"
+    r"(?:age(?:d)?|turning|turned|turns|i['’]?m|he['’]?s|she['’]?s|they['’]?re|you['’]?re)"
 )
 _AGE_SUFFIX_WORDS = r"(?:years?\s+old|yrs?\s+old|y/?o)"
+_NON_AGE_UNIT_FOLLOW_RE = re.compile(
+    r"^\s*(?:%|(?:credits?|creds?|dollars?|euros?|coins?|chips?|bucks?|meters?|metres?|"
+    r"feet|ft|miles?|km|yards?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|"
+    r"seconds?|secs?|rounds?|shots?|percent|kg|lbs?|pounds?|floors?|steps?|blocks?|"
+    r"crates?|bottles?|drinks?)\b)",
+    re.I,
+)
 
 
 def _build_character_name_patterns(
@@ -108,12 +126,12 @@ def _find_clause_speakers(
     clause: str,
     name_patterns: list[tuple[str, re.Pattern[str]]],
 ) -> list[tuple[int, str]]:
-    """Return ordered (char_offset, character_id) hits excluding prepositional objects ('toward Nyx')."""
+    """Return ordered (char_offset, character_id) hits excluding prepositional/transitive objects."""
     hits: list[tuple[int, str]] = []
     for cid, pat in name_patterns:
         for m in pat.finditer(clause):
-            prefix = clause[max(0, m.start() - 24) : m.start()]
-            if _DIRECTIONAL_PREP_RE.search(prefix):
+            prefix = clause[max(0, m.start() - 36) : m.start()]
+            if _DIRECTIONAL_PREP_RE.search(prefix) or _TRANSITIVE_RECIPIENT_PREFIX_RE.search(prefix):
                 continue
             hits.append((m.start(), cid))
     hits.sort(key=lambda item: item[0])
@@ -150,6 +168,8 @@ def _attribute_quote_speakers(
         quote_inner.rstrip().endswith(",") or _SPEECH_ATTRIBUTION_VERB_RE.search(post_clause)
     ):
         return {post_hits[0][1]}
+    if _SPEECH_ATTRIBUTION_VERB_RE.search(post_clause) and _NON_NPC_SPEAKER_TAG_RE.search(post_clause):
+        return set()
 
     # 2. Immediate pre-quote clause in the same sentence/line
     pre_window = raw_prose[max(para_start, q_start - 100) : q_start]
@@ -162,17 +182,19 @@ def _attribute_quote_speakers(
     pre_hits = _find_clause_speakers(pre_clause, name_patterns)
     if pre_hits:
         return {pre_hits[-1][1]}
+    if _NON_NPC_SPEAKER_TAG_RE.search(pre_clause):
+        return set()
 
     # 3. Continuation quote or unattributed dialogue: prefer explicit turn speaker_id if present
     if speaker_id and speaker_id in present_char_ids:
         return {speaker_id}
 
-    # 4. Legacy caller compatibility when speaker_id is omitted: check paragraph prefix subjects
+    # 4. Legacy caller compatibility when speaker_id is omitted: check paragraph prefix subjects (no wildcard)
     para_prefix = raw_prose[para_start:q_start]
     para_hits = _find_clause_speakers(para_prefix, name_patterns)
     if para_hits:
         return {para_hits[-1][1]}
-    return set(present_char_ids)
+    return set()
 
 
 def _match_secret_keyword_in_quote(
@@ -187,7 +209,10 @@ def _match_secret_keyword_in_quote(
             rf"(?:\b{_AGE_PREFIX_WORDS}\s+{re.escape(kw_clean)}\b|"
             rf"\b{re.escape(kw_clean)}\s*{_AGE_SUFFIX_WORDS}\b)"
         )
-        return re.search(age_pattern, quote_text, flags=re.I)
+        m = re.search(age_pattern, quote_text, flags=re.I)
+        if m is not None and _NON_AGE_UNIT_FOLLOW_RE.match(quote_text[m.end() :]):
+            return None
+        return m
     if len(kw_clean) >= 3 or (trait_key == "age" and len(kw_clean) >= 1):
         return re.search(rf"\b{re.escape(kw_clean)}\b", quote_text, flags=re.I)
     return None

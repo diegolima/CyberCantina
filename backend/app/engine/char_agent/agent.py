@@ -384,7 +384,7 @@ def heuristic_character_agent_delta(
             r"shielded (?:me|you|her|him)|blood oath|solemn(?:ly)? (?:swear|vow))\b",
             combined_lower,
         ):
-            note = "Holds cautious, deepening trust bound by costly proof of commitment."
+            note = "Holds cautious, deepening trust after restitution and shielding from harm."
             stances["user"] = note
             rel_events.append(
                 RelationalEventSpec(
