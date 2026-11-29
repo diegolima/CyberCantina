@@ -732,10 +732,36 @@ async def run_character_post_turn_agent(
         if disruption_note and disruption_note.strip()
         else ""
     )
+    persona_line = (
+        f"- Core Persona: {character.core_persona[:400]}\n"
+        if character.core_persona and character.core_persona.strip()
+        else ""
+    )
+    temperament_line = f"- Temperament: {character.baseline_psyche.temperament.archetype}\n"
+    traits_line = (
+        f"- Personality Traits: {', '.join(character.personality_traits)}\n"
+        if character.personality_traits
+        else ""
+    )
+    boundaries_line = (
+        f"- Moral Code / Boundaries: {', '.join(character.moral_code)}\n"
+        if character.moral_code
+        else ""
+    )
+    quirks_line = (
+        f"- Quirks & Flaws: {', '.join(character.quirks_flaws)}\n"
+        if character.quirks_flaws
+        else ""
+    )
     user_prompt = (
         f"Character Identity:\n"
         f"- Name: {character.name} (id='{character.id}')\n"
         f"- Tagline: {character.tagline}\n"
+        f"{temperament_line}"
+        f"{traits_line}"
+        f"{boundaries_line}"
+        f"{quirks_line}"
+        f"{persona_line}"
         f"- Core Drive: {character.baseline_psyche.core_drive}\n"
         f"- Core Fear: {character.baseline_psyche.core_fear}\n"
         f"- Role This Turn: {'Primary Speaking Character' if is_speaker else 'Co-Present Witness in Scene'}\n\n"

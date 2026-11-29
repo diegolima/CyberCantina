@@ -408,10 +408,31 @@ async def run_character_cognition_agent(
         else ""
     )
 
+    temperament_line = f"- Temperament: {character.baseline_psyche.temperament.archetype}\n"
+    traits_line = (
+        f"- Personality Traits: {', '.join(character.personality_traits)}\n"
+        if character.personality_traits
+        else ""
+    )
+    boundaries_line = (
+        f"- Moral Code / Boundaries: {', '.join(character.moral_code)}\n"
+        if character.moral_code
+        else ""
+    )
+    quirks_line = (
+        f"- Quirks & Flaws: {', '.join(character.quirks_flaws)}\n"
+        if character.quirks_flaws
+        else ""
+    )
+
     user_prompt = (
         f"Character: {character.name} (id='{character.id}', Role in scene: {role})\n"
         f"- Tagline: {character.tagline}\n"
-        f"- Core Persona: {character.core_persona[:250]}\n"
+        f"{temperament_line}"
+        f"{traits_line}"
+        f"{boundaries_line}"
+        f"{quirks_line}"
+        f"- Core Persona: {character.core_persona[:600]}\n"
         f"- Core Drive: {character.baseline_psyche.core_drive}\n"
         f"- Core Fear: {character.baseline_psyche.core_fear}\n"
         f"- Voice Quotes: {', '.join(voice_quotes) or 'None'}\n\n"
@@ -906,6 +927,7 @@ async def run_phase3_multi_cognition(
                 cue_base_care,
                 cog.to_feeling_impulse(),
                 roll_outcome=c_tier,
+                composure_resilience=char.baseline_psyche.temperament.composure_resilience,
             )
             prior_cues.append(
                 PriorCognitionCue(

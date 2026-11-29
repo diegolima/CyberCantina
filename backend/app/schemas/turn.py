@@ -302,8 +302,33 @@ class DiceRollResult(BaseModel):
         return v
 
 
+_PRE_TURN_LLM_REQUIRED_KEYS: tuple[str, ...] = (
+    "user_sentiment",
+    "subtext_interpretation",
+    "mentioned_entities",
+    "memory_search_queries",
+    "spatial_intent",
+    "target_location_hint",
+    "active_speaker_id",
+    "speaker_order",
+    "mechanics_check",
+    "character_checks",
+    "revealed_persona_keys",
+)
+
+
 class PreTurnLLMOutput(BaseModel):
     """Grammar-safe Phase 1 output produced by the Auxiliary Pre-Processor LLM."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=[
+                k
+                for k in _PRE_TURN_LLM_REQUIRED_KEYS
+                if k in schema.get("properties", {})
+            ]
+        )
+    )
 
     user_sentiment: str = Field(
         default="neutral, attentive",
@@ -1186,6 +1211,12 @@ class ArbitrationRulingRecord(BaseModel):
 
 class InventoryArbitrationResult(BaseModel):
     """Clerk arbitration output resolving contested item claims across Character Agents."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=list(schema.get("properties", {}).keys())
+        )
+    )
 
     decisions: list[DisputedItemDecision] = Field(default_factory=list)
 

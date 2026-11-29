@@ -139,6 +139,7 @@ depends_on = [
 path = "app.engine.phase1_pre"
 depends_on = [
     "app.config",
+    "app.engine.affective_engine",
     "app.engine.choices",
     "app.engine.llm_client",
     "app.engine.mentions",

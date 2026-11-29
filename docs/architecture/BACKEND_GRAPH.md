@@ -28,7 +28,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.llm_client` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.mentions` | `app.schemas` |
 | `app.engine.parties` | `app.schemas` |
-| `app.engine.phase1_pre` | `app.config`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
+| `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.phase2_context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.context`, `app.engine.mentions`, `app.engine.parties`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
 | `app.engine.phase3_actor` | `app.engine.llm_client`, `app.engine.phase3_cognition`, `app.engine.phase4_prose`, `app.schemas` |
 | `app.engine.phase3_cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.cognition`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.phase2_context`, `app.prompts`, `app.schemas` |
@@ -170,6 +170,7 @@ graph TD
     app.engine.mentions --> app.schemas
     app.engine.parties --> app.schemas
     app.engine.phase1_pre --> app.config
+    app.engine.phase1_pre --> app.engine.affective_engine
     app.engine.phase1_pre --> app.engine.choices
     app.engine.phase1_pre --> app.engine.llm_client
     app.engine.phase1_pre --> app.engine.mentions

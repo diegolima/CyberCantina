@@ -11,6 +11,7 @@ from app.schemas.affective import (
     GrievanceShift,
     INTENSITY_TO_AROUSAL,
     OrdinalImpact,
+    RelationalEdge,
     RelationalEventSpec,
     SituationalAppraisal,
     TONE_TO_VALENCE,
@@ -332,6 +333,39 @@ _SEVERE_RUPTURE_NOTE_KEYWORDS: Final[tuple[str, ...]] = (
     "cruel",
 )
 
+_SEVERE_RECONCILIATION_NOTE_KEYWORDS: Final[tuple[str, ...]] = (
+    "restitut",
+    "return",
+    "repaid",
+    "repay",
+    "shield",
+    "saved",
+    "save ",
+    "rescu",
+    "risked",
+    "sacrific",
+    "took the hit",
+    "took a hit",
+    "took a ",
+    "pulled me",
+    "kept their word",
+    "kept your word",
+    "kept his word",
+    "kept her word",
+    "vow",
+    "oath",
+    "atoned",
+    "atone",
+    "proved",
+    "defend",
+    "protected",
+    "paid back",
+    "handed back",
+    "gave back",
+    "forgave",
+    "life",
+)
+
 
 def _has_explicit_affect_observation(
     delta: CharacterAgentDelta,
@@ -455,17 +489,11 @@ def _corroborate_relational_event_severity(
     is_shock: bool,
     tau_obs: float,
     alpha_surp: float,
+    prior_edge: RelationalEdge | None = None,
+    signals: MechanicalTurnSignals | None = None,
 ) -> RelationalEventSpec:
-    """Soften uncorroborated strong_neg / grave_wrong LLM over-classifications in calm banter."""
-    has_severe_neg = (
-        spec.warmth_shift == "strong_neg"
-        or spec.trust_shift == "strong_neg"
-        or spec.respect_shift == "strong_neg"
-        or spec.grievance_shift == "grave_wrong"
-    )
-    if not has_severe_neg:
-        return spec
-
+    """Soften uncorroborated severe negative or unearned reconciliation LLM over-classifications."""
+    out = spec
     eff_tone = (
         delta.affect_tone
         or (cognition_impulse.tone if cognition_impulse is not None else None)
@@ -474,26 +502,80 @@ def _corroborate_relational_event_severity(
         delta.affect_intensity
         or (cognition_impulse.intensity if cognition_impulse is not None else None)
     )
-    note_low = spec.note.lower()
-    is_corroborated = (
-        is_shock
-        or tau_obs >= 0.45
-        or alpha_surp >= 0.75
-        or eff_tone in ("hostile", "anguished", "bitter")
-        or eff_intensity in ("high", "extreme")
-        or any(k in note_low for k in _SEVERE_RUPTURE_NOTE_KEYWORDS)
-    )
-    if is_corroborated:
-        return spec
+    note_low = out.note.lower()
 
-    return spec.model_copy(
-        update={
-            "warmth_shift": "mild_neg" if spec.warmth_shift == "strong_neg" else spec.warmth_shift,
-            "trust_shift": "mild_neg" if spec.trust_shift == "strong_neg" else spec.trust_shift,
-            "respect_shift": "mild_neg" if spec.respect_shift == "strong_neg" else spec.respect_shift,
-            "grievance_shift": "slighted" if spec.grievance_shift == "grave_wrong" else spec.grievance_shift,
-        }
+    has_severe_neg = (
+        out.warmth_shift == "strong_neg"
+        or out.trust_shift == "strong_neg"
+        or out.respect_shift == "strong_neg"
+        or out.grievance_shift == "grave_wrong"
     )
+    if has_severe_neg:
+        is_neg_corroborated = (
+            is_shock
+            or tau_obs >= 0.45
+            or alpha_surp >= 0.75
+            or eff_tone in ("hostile", "anguished", "bitter")
+            or eff_intensity in ("high", "extreme")
+            or any(k in note_low for k in _SEVERE_RUPTURE_NOTE_KEYWORDS)
+        )
+        if not is_neg_corroborated:
+            out = out.model_copy(
+                update={
+                    "warmth_shift": "mild_neg" if out.warmth_shift == "strong_neg" else out.warmth_shift,
+                    "trust_shift": "mild_neg" if out.trust_shift == "strong_neg" else out.trust_shift,
+                    "respect_shift": "mild_neg" if out.respect_shift == "strong_neg" else out.respect_shift,
+                    "grievance_shift": "slighted" if out.grievance_shift == "grave_wrong" else out.grievance_shift,
+                }
+            )
+
+    has_reconciled = out.grievance_shift == "reconciled"
+    is_distrusted_or_aggrieved = prior_edge is not None and (
+        prior_edge.grievance >= 0.25 or prior_edge.trust <= -0.20
+    )
+    has_strong_pos = (
+        out.warmth_shift == "strong_pos"
+        or out.trust_shift == "strong_pos"
+        or out.respect_shift == "strong_pos"
+    )
+    if has_reconciled or (has_strong_pos and is_distrusted_or_aggrieved):
+        all_memories = [
+            *(signals.extracted_memories if signals is not None else ()),
+            *(delta.new_memories or ()),
+        ]
+        has_bonding_or_vow = any(
+            m.significance in ("bonding", "vow") for m in all_memories
+        )
+        has_restitution_transfer = bool(delta.items_obtained) or (
+            out.obligation_shift == "strong_pos"
+        )
+        has_roll_success = (
+            signals is not None
+            and signals.roll_outcome in ("Clean Success", "Critical Success")
+        )
+        has_reconcil_keyword = any(
+            k in note_low for k in _SEVERE_RECONCILIATION_NOTE_KEYWORDS
+        )
+        if not (
+            has_bonding_or_vow
+            or has_restitution_transfer
+            or has_roll_success
+            or has_reconcil_keyword
+        ):
+            pos_updates: dict[str, str] = {}
+            if has_reconciled:
+                pos_updates["grievance_shift"] = "eased"
+            if is_distrusted_or_aggrieved:
+                if out.warmth_shift == "strong_pos":
+                    pos_updates["warmth_shift"] = "mild_pos"
+                if out.trust_shift == "strong_pos":
+                    pos_updates["trust_shift"] = "mild_pos"
+                if out.respect_shift == "strong_pos":
+                    pos_updates["respect_shift"] = "mild_pos"
+            if pos_updates:
+                out = out.model_copy(update=pos_updates)
+
+    return out
 
 
 def resolve_post_turn_care_state(
@@ -681,6 +763,7 @@ def resolve_post_turn_care_state(
 
     for spec, scope in normalized:
         tid = spec.target
+        prior_edge = relations.get(tid) or build_stranger_edge(tid, new_worldview)
         corroborated_spec = _corroborate_relational_event_severity(
             spec,
             delta=delta,
@@ -688,8 +771,9 @@ def resolve_post_turn_care_state(
             is_shock=is_shock,
             tau_obs=tau_obs,
             alpha_surp=alpha_surp,
+            prior_edge=prior_edge,
+            signals=signals,
         )
-        prior_edge = relations.get(tid) or build_stranger_edge(tid, new_worldview)
         updated_edge, (u_w, u_r, u_t) = apply_gottman_relational_event(
             prior_edge, corroborated_spec, psyche.temperament
         )

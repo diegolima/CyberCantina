@@ -1038,6 +1038,7 @@ async def _execute_turn_stream_events_unlocked(
             base_primary_care,
             final_cognition.to_feeling_impulse(),
             roll_outcome=primary_roll.outcome_tier if primary_roll else None,
+            composure_resilience=character.baseline_psyche.temperament.composure_resilience,
         )
     else:
         provisional_primary_care = base_primary_care
@@ -1110,6 +1111,7 @@ async def _execute_turn_stream_events_unlocked(
                     p_base_care,
                     cog.to_feeling_impulse(),
                     roll_outcome=p_roll.outcome_tier if p_roll else None,
+                    composure_resilience=p.baseline_psyche.temperament.composure_resilience,
                 )
                 st = materialize_snapshot_with_care(st, p_prov).model_copy(
                     update={

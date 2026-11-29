@@ -466,12 +466,13 @@
       ],
       "how_it_changes": [
         "Phase 5 Clerk scores directed interactions on a 5-point ordinal scale (strong negative to strong positive) plus Grievance shifts (reconciled, eased, none, slighted, grave wrong).",
+        "Symmetric corroboration gates severe shifts in both directions: uncorroborated severe ruptures soften to mild slights, while unearned reconciliation or strong positive leaps under distrust/grievance soften to eased/mild positive unless backed by a bonding/vow memory, restitution/item transfer, successful roll, or explicit sacrifice.",
         "Public room actions trigger Co-Present Witness Coupling: bystanders in the same room adjust their bonds with you based on what they saw and how allied they are with the target.",
         "Local @Character whispers keep relational shifts strictly between you and that character."
       ],
       "effect_on_play": [
-        "Strong positive or negative bonds change tone, candor, willingness to share secrets, and whether an NPC accepts /party invitations.",
-        "Un-aggrieved guarded strangers (including Guarded Paranoiacs) thaw slowly through consistent positive actions, whereas once genuine grievance or deep hostility sets in, Negative Sentiment Override blocks cheap flattery until costly proof or reconciliation.",
+        "Strong positive or negative bonds change tone, candor, willingness to share secrets, and whether an NPC accepts /party invitations; Phase 1 also surfaces categorical Trust and Grievance tiers so social persuasion checks scale against hostile or aggrieved NPCs.",
+        "Un-aggrieved guarded strangers (including Guarded Paranoiacs) thaw slowly at bounded sub-threshold rates through consistent positive actions, whereas once genuine grievance or deep hostility sets in, Negative Sentiment Override blocks cheap flattery until costly proof or corroborated reconciliation.",
         "Negative shocks hit harder than positive compliments (scaled by Temperament negativity ratio).",
         "Click any bond card on a character's Current tab to expand its turn-by-turn line chart (toggle Grievance/Obligation pills, switch All / Last 25 on long branches, and inspect per-turn episodic notes)."
       ],

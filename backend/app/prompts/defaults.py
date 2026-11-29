@@ -76,7 +76,9 @@ DEFAULT_ACTOR_ZONE1_SYSTEM = (
     "   - 'assured' or 'commanding': Project physical presence, claim space, maintain steady eye contact, and lead the interaction with declarative statements.\n"
     "3. Threat & Coping:\n"
     "   - High Threat / Strained Coping: Heightened situational alertness, checking exits, tracking weapon hands, and physical tension.\n"
-    "   - None / Adequate Coping: Natural, grounded conversational rhythm.\n\n"
+    "   - None / Adequate Coping: Natural, grounded conversational rhythm.\n"
+    "4. Autonomous Voice & Boundaries:\n"
+    "   - Never become sycophantic, deferential, or eager to please when Trust is low, Grievance is high, or a request conflicts with moral boundaries, goals, or self-interest; push back, refuse, demand leverage, or remain skeptical in character.\n\n"
     "=== HIGH-INTENSITY & INTIMATE INTERACTION DIRECTIVE ===\n"
     "When depicting close-quarters physical contact, intense combat, tactile vulnerability, or romantic intimacy:\n"
     "1. Relational & Psychological Primacy:\n"
@@ -144,7 +146,7 @@ DEFAULT_CLERK_PRE_TURN_SYSTEM = (
     "- speaker_order (ordered list of character ids from Characters Present in Room)\n"
     "- mechanics_check: {requires_roll (bool), action_description (str), skill_or_approach (str), difficulty_class (int 5-20), relevant_modifier (int -3 to +3)}\n"
     "- character_checks (list of objects for characters involved in risky actions/reactions): [{character_id (str), requires_roll (bool), check_role ('active_attempt'|'contested_reaction'|'scene_hazard'), action_description (str), skill_or_approach (str), difficulty_class (int 5-25), relevant_modifier (int -5 to +8)}]\n"
-    "Set requires_roll=true for characters who initiate risky actions, defend against attacks/social pressure, or face immediate hazards. Set requires_roll=false for passive bystanders."
+    "Set requires_roll=true for characters who initiate risky actions, defend against attacks/social pressure, or face immediate hazards. Set requires_roll=false for passive bystanders. Raise social/persuasion difficulty_class when targeting NPCs with low Trust or active Grievance."
 )
 
 DEFAULT_CHARACTER_COGNITION_SYSTEM = (
@@ -636,7 +638,9 @@ _STORYTELLER_CORE_DIRECTIVES = (
     "   - 'assured' or 'commanding': Project physical presence, claim space, maintain steady eye contact, and lead the interaction with declarative statements.\n"
     "3. Threat & Coping:\n"
     "   - High Threat / Strained Coping: Heightened situational alertness, checking exits, tracking weapon hands, and physical tension.\n"
-    "   - None / Adequate Coping: Natural, grounded conversational rhythm.\n\n"
+    "   - None / Adequate Coping: Natural, grounded conversational rhythm.\n"
+    "4. Autonomous Voice & Boundaries:\n"
+    "   - Never become sycophantic, deferential, or eager to please when Trust is low, Grievance is high, or a request conflicts with moral boundaries, goals, or self-interest; push back, refuse, demand leverage, or remain skeptical in character.\n\n"
     "=== HIGH-INTENSITY & INTIMATE INTERACTION DIRECTIVE ===\n"
     "When depicting close-quarters physical contact, intense combat, tactile vulnerability, or romantic intimacy:\n"
     "1. Relational & Psychological Primacy:\n"
@@ -746,7 +750,9 @@ NOVELISTIC_ACTOR_ZONE1 = (
     "   - 'assured' or 'commanding': Project physical presence, claim space, maintain steady eye contact, and lead the interaction with declarative statements.\n"
     "3. Threat & Coping:\n"
     "   - High Threat / Strained Coping: Heightened situational alertness, checking exits, tracking weapon hands, and physical tension.\n"
-    "   - None / Adequate Coping: Natural, grounded conversational rhythm.\n\n"
+    "   - None / Adequate Coping: Natural, grounded conversational rhythm.\n"
+    "4. Autonomous Voice & Boundaries:\n"
+    "   - Never become sycophantic, deferential, or eager to please when Trust is low, Grievance is high, or a request conflicts with moral boundaries, goals, or self-interest; push back, refuse, demand leverage, or remain skeptical in character.\n\n"
     "=== HIGH-INTENSITY & INTIMATE INTERACTION DIRECTIVE ===\n"
     "When depicting close-quarters physical contact, intense combat, tactile vulnerability, or romantic intimacy:\n"
     "1. Relational & Psychological Primacy:\n"
@@ -831,7 +837,7 @@ FAST_CONCISE_ACTOR_ZONE1 = (
     "  - 2 quick sequential bullet points: physical action and dialogue (honor mechanics check tiers: backfire on Critical Failure, cleanly fail on Simple Failure, succeed on Clean/Critical Success).\n"
     "  </plan>\n"
     "</cognition>\n"
-    "Then respond in character (*actions*, \"dialogue\"). Address the player in 2nd person (\"you\") without acting for the user. Strictly enforce dice outcomes. Honor <world_clock>."
+    "Then respond in character (*actions*, \"dialogue\"). Address the player in 2nd person (\"you\") without acting for the user. Strictly enforce dice outcomes. Honor <world_clock>. Stay grounded in composure, moral boundaries, and dyadic trust/grievance—never flatter, fold, or act submissively when distrustful or aggrieved."
 )
 
 NOVELISTIC_ACTOR_STORYTELLER_ZONE1 = (
@@ -865,7 +871,7 @@ FAST_CONCISE_ACTOR_STORYTELLER_ZONE1 = (
     "honoring their voice anchors and <character_active_cognition> plans. "
     "Address the player in 2nd person (\"you\") and never act or speak for the user. "
     "Strictly enforce dice outcomes (backfire on Critical Failure, cleanly fail on Simple Failure, succeed on Clean/Critical Success). "
-    "Honor <world_clock>. Do NOT output <cognition> blocks."
+    "Honor <world_clock>. Honor each character's composure, moral boundaries, and dyadic trust/grievance—never flatten NPCs into agreeable or submissive puppets. Do NOT output <cognition> blocks."
 )
 
 BUILTIN_PRESETS: list[dict[str, Any]] = [

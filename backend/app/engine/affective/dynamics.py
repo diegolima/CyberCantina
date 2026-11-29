@@ -360,10 +360,10 @@ def _gottman_influence(
     stimuli slowly build rapport even for high-threshold temperaments like 'paranoiac'.
     """
     if u > 0.0:
-        if allow_stranger_thaw:
-            return s_pos * max(u - theta_pos, u * _clamp(1.0 - theta_pos, 0.25, 1.0))
         if u > theta_pos:
             return s_pos * (u - theta_pos)
+        if allow_stranger_thaw:
+            return s_pos * (u * _clamp(1.0 - theta_pos, 0.25, 0.70))
         return 0.0
     eff_theta_neg = max(theta_neg, theta_neg_base) if u <= -0.70 else theta_neg
     if u < eff_theta_neg:
@@ -391,7 +391,7 @@ def apply_gottman_relational_event(
 ) -> tuple[RelationalEdge, tuple[float, float, float]]:
     """Apply a single RelationalEventSpec to edge. Returns (updated_edge, (u_w, u_r, u_t))."""
     rapport, theta_neg, theta_pos = gottman_effective_thresholds(edge, temperament)
-    allow_stranger_thaw = not (edge.grievance >= 0.15 or rapport <= -0.35)
+    allow_stranger_thaw = edge.grievance < 0.15 and -0.35 < rapport < 0.15
     one_minus_r = 1.0 - temperament.relational_inertia
     s_pos = GOTTMAN_BASE_POS_SLOPE
     s_neg = GOTTMAN_BASE_POS_SLOPE * temperament.negativity_ratio
@@ -492,6 +492,7 @@ def compute_provisional_cognition_preview(
     *,
     roll_outcome: CanonicalOutcomeTier | None = None,
     primary_target_id: str = "user",
+    composure_resilience: float = 1.0,
 ) -> AffectiveCareState:
     """Non-destructive Phase 3 -> Phase 4 preview.
 
@@ -542,7 +543,7 @@ def compute_provisional_cognition_preview(
         threat=eff_tau,
         coping=kappa,
         dt_minutes=1,
-        composure_resilience=1.0,
+        composure_resilience=composure_resilience,
         shock_drain=shock_drain,
     )
     preview_appraisal = committed_care.appraisal.model_copy(

@@ -7,6 +7,11 @@ import random
 import re
 
 from app.config import ModelProfile, settings
+from app.engine.affective_engine import (
+    describe_trust_tier,
+    ensure_snapshot_care_state,
+    seed_initial_care_state,
+)
 from app.engine.llm_client import llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import DecomposedUserMessage, MentionTargetScope, decompose_user_message
@@ -1072,7 +1077,24 @@ async def run_phase1_pre_analysis(
             gear_str = f" | Equipped: {', '.join(eq_names)}" if eq_names else ""
             if inv_names:
                 gear_str += f" | Carried: {', '.join(inv_names)}"
-            present_desc_lines.append(f"- id='{c.id}': {c.name} ({c.tagline}){gear_str}")
+            c_care = (
+                ensure_snapshot_care_state(c_st, c.baseline_psyche)
+                if c_st is not None
+                else seed_initial_care_state(c.baseline_psyche)
+            )
+            user_edge = c_care.relations.get("user")
+            disp_str = ""
+            if user_edge is not None:
+                trust_label = describe_trust_tier(user_edge.trust)
+                disp_parts = [f"Trust={trust_label}"]
+                if user_edge.grievance >= 0.60:
+                    disp_parts.append("Grievance=High")
+                elif user_edge.grievance >= 0.35:
+                    disp_parts.append("Grievance=Moderate")
+                elif user_edge.grievance >= 0.15:
+                    disp_parts.append("Grievance=Mild")
+                disp_str = f" | Disposition toward player: {', '.join(disp_parts)}"
+            present_desc_lines.append(f"- id='{c.id}': {c.name} ({c.tagline}){gear_str}{disp_str}")
         present_desc = "\n".join(present_desc_lines)
 
     mode_prompt_hint = ""

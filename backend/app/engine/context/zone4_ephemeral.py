@@ -341,6 +341,7 @@ def build_zone4_ephemeral_tail_frame(
                             oc_care,
                             oc_cog.to_feeling_impulse(),
                             roll_outcome=oc_roll.outcome_tier if oc_roll else None,
+                            composure_resilience=oc.baseline_psyche.temperament.composure_resilience,
                         )
                     demeanor_info = f" [Demeanor: {oc_care.outward_demeanor}]"
                     player_edge = oc_care.relations.get("user")
@@ -454,6 +455,7 @@ def build_zone4_ephemeral_tail_frame(
                 active_care,
                 active_cog.to_feeling_impulse(),
                 roll_outcome=char_roll_for_anchor.outcome_tier if char_roll_for_anchor else None,
+                composure_resilience=character.baseline_psyche.temperament.composure_resilience,
             )
 
         co_present_npc_ids = {
