@@ -931,8 +931,7 @@
   }
 
   .routing-global-controls,
-  .routing-two-col,
-  .routing-three-col {
+  .routing-two-col {
     grid-template-columns: 1fr;
   }
 

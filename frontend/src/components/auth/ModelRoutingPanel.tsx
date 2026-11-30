@@ -26,6 +26,7 @@ import {
   reorderRoutingRules,
 } from "../chat/routingHelpers";
 import { ModelPicker } from "../models/ModelPicker";
+import { InfoTooltip } from "../shared/InfoTooltip";
 import { RoutingRuleEditorModal } from "./RoutingRuleEditorModal";
 
 export interface ModelRoutingPanelProps {
@@ -171,15 +172,14 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
   return (
     <div className="model-role-card routing-panel">
       <div className="routing-panel-header">
-        <div>
-          <div className="model-role-title routing-panel-title">
-            <GitBranch size={15} />
-            <span>Situational Model Routing</span>
-          </div>
-          <p className="routing-panel-subtitle">
-            Automatically route matching turns and chapters to specialized models
-            without manual switching or Zone 1 jailbreak prompt bloat.
-          </p>
+        <div className="model-role-title routing-panel-title">
+          <GitBranch size={15} />
+          <span>Situational Model Routing</span>
+          <InfoTooltip
+            align="left"
+            placement="bottom"
+            text="Automatically route matching turns and chapters to specialized models without manual switching or Zone 1 jailbreak prompt bloat."
+          />
         </div>
         <label className="routing-inline-toggle">
           <input
@@ -203,10 +203,11 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
               disabled={isLocked}
               onChange={(e) => handleToggleDedicatedClassifier(e.target.checked)}
             />
-            <span>
-              Use dedicated Classifier model (unchecked piggybacks on Phase 1 Clerk
-              with 0 extra calls)
-            </span>
+            <span>Use dedicated Classifier model</span>
+            <InfoTooltip
+              align="left"
+              text="When unchecked, piggybacks on Phase 1 Clerk with zero extra LLM calls."
+            />
           </label>
           {config.classifier_profile && (
             <div style={{ marginTop: 8 }}>
@@ -235,12 +236,18 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
         </div>
 
         <div className="routing-control-box">
-          <label
-            htmlFor={`routing-fallback-select-${scope}`}
-            className="routing-control-label"
-          >
-            Reactive Hard-Block Fallback Rule
-          </label>
+          <div className="routing-label-row">
+            <label
+              htmlFor={`routing-fallback-select-${scope}`}
+              className="routing-control-label"
+            >
+              Reactive Hard-Block Fallback Rule
+            </label>
+            <InfoTooltip
+              align="right"
+              text="Retries once automatically if a provider returns an explicit safety or content-filter block before prose begins streaming."
+            />
+          </div>
           <select
             id={`routing-fallback-select-${scope}`}
             className="field-select"
@@ -261,19 +268,18 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
               </option>
             ))}
           </select>
-          <div className="form-hint">
-            Retries once automatically if a provider returns an explicit safety /
-            content-filter block before prose begins streaming.
-          </div>
         </div>
       </div>
 
       {/* Priority Rule List */}
       <div className="routing-rules-section">
         <div className="routing-rules-toolbar">
-          <span className="routing-rules-count">
-            Priority Rules ({config.rules.length}/{MAX_ROUTING_RULES}) — top
-            matching rule wins
+          <span className="routing-rules-count routing-label-row">
+            <span>
+              Routing Rules ({config.rules.length}/{MAX_ROUTING_RULES}) — strict
+              tier first, then highest confidence
+            </span>
+            <InfoTooltip text="Matched rules in the Strict tier always outrank non-strict rules. Within each tier, the highest-confidence match wins, and list order (#1, #2...) breaks exact ties and fast-trigger ties." />
           </span>
           {!isLocked && (
             <div className="routing-add-actions">
@@ -362,7 +368,7 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
                     {rule.strict_no_primary_fallback && (
                       <span
                         className="routing-badge routing-badge--strict"
-                        title="Never falls back to Primary if unavailable"
+                        title="Strict: outranks non-strict rules, resists non-strict cooldown preemption, and never falls back to Primary"
                       >
                         <ShieldAlert size={10} />
                         Strict

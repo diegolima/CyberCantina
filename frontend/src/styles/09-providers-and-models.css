@@ -983,11 +983,10 @@
   gap: 7px;
 }
 
-.routing-panel-subtitle {
-  font-size: 0.78rem;
-  color: var(--text-secondary);
-  margin-top: 2px;
-  line-height: 1.4;
+.routing-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .routing-inline-toggle {
@@ -1217,10 +1216,8 @@
   gap: 10px;
 }
 
-.routing-three-col {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+.routing-threshold-cooldown-row {
+  align-items: start;
 }
 
 .routing-sandbox-actions {
@@ -1314,9 +1311,19 @@
   color: var(--text-muted);
 }
 
+.routing-rule-backdrop {
+  z-index: 120;
+}
+
 .routing-rule-modal {
   max-width: 720px;
   width: 94vw;
+}
+
+.routing-rule-modal .nsf-header .form-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .routing-rule-form {
@@ -1330,6 +1337,23 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
+}
+
+.routing-rule-name-group {
+  flex: 1;
+}
+
+.routing-rule-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.routing-context-ceiling-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .routing-mode-checks {

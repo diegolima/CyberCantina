@@ -935,6 +935,7 @@ erDiagram
 | `frontend/src/components/shared/AdminMessageBannerList.tsx` |
 | `frontend/src/components/shared/ClickToEditField.tsx` |
 | `frontend/src/components/shared/ImageLightboxModal.tsx` |
+| `frontend/src/components/shared/InfoTooltip.tsx` |
 | `frontend/src/components/shared/MechanicsHelpButton.tsx` |
 | `frontend/src/components/shared/NavigationGuardModal.tsx` |
 | `frontend/src/components/shared/PhysicalStateControl.tsx` |

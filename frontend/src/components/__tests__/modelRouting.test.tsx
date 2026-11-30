@@ -14,6 +14,8 @@ import type {
 import { STARTER_ROUTING_TEMPLATES } from "../../types";
 import { ProvidersProvider } from "../providers/ProvidersContext";
 import { ModelRoutingPanel } from "../auth/ModelRoutingPanel";
+import { RoutingRuleEditorModal } from "../auth/RoutingRuleEditorModal";
+import { InfoTooltip } from "../shared/InfoTooltip";
 import { TurnProseModelPill } from "../chat/TurnProseModelPill";
 import { ChatComposer } from "../chat/ChatComposer";
 import {
@@ -307,7 +309,10 @@ describe("Situational model routing helpers & SSR UI", () => {
     expect(html).toContain("Situational Model Routing");
     expect(html).toContain("Mature / Intimate");
     expect(html).toContain("routing-badge--strict");
-    expect(html).toContain("Never falls back to Primary if unavailable");
+    expect(html).toContain(
+      "Strict: outranks non-strict rules, resists non-strict cooldown preemption, and never falls back to Primary"
+    );
+    expect(html).toContain("ui-info-tooltip__trigger");
     expect(html).toContain("Test Rules Sandbox");
 
     const lockedHtml = ReactDOMServer.renderToStaticMarkup(
@@ -324,6 +329,50 @@ describe("Situational model routing helpers & SSR UI", () => {
       </ProvidersProvider>
     );
     expect(lockedHtml).toContain('disabled=""');
+  });
+
+  it("renders RoutingRuleEditorModal framed with sliders, tooltips, external warning, and collapsed Advanced", () => {
+    const rule = makeRule({
+      scope: "actor_only",
+      fast_trigger_keywords: ["intimate", "kiss"],
+      prompt_addendum: "Sensory warmth.",
+    });
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <RoutingRuleEditorModal
+          rule={rule}
+          scope="user"
+          defaultActorProfile={DEFAULT_ACTOR}
+          defaultClerkProfile={DEFAULT_CLERK}
+          clerkMirrorsActor={true}
+          onSave={() => {}}
+          onClose={() => {}}
+        />
+      </ProvidersProvider>
+    );
+    expect(html).toContain("modal-backdrop routing-rule-backdrop");
+    expect(html).toContain("modal-panel routing-rule-modal");
+    expect(html).toContain("modal-sheet-form");
+    expect(html).toContain("modal-body routing-rule-form");
+    expect(html).toContain("modal-footer");
+    // Sliders for Confidence Threshold + Actor Temperature + Max Tokens + Context size (fallback default is local Ollama)
+    expect(html).toContain("Confidence Threshold");
+    expect(html).toContain("Temperature");
+    expect(html).toContain("Max Tokens");
+    expect(html).toContain("Context size (num_ctx)");
+    expect(html).toContain('class="nsf"');
+    // Collapsed Advanced disclosure with live summary and visible mirrored Clerk warning outside
+    expect(html).toContain('class="disclosure-header"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Actor only · 2 keywords · Addendum");
+    expect(html).toContain("Clerk currently mirrors your Primary Actor.");
+    // InfoTooltip inline bubbles
+    const tipHtml = ReactDOMServer.renderToStaticMarkup(
+      <InfoTooltip text="Helpful hint inside tooltip" />
+    );
+    expect(tipHtml).toContain('type="button"');
+    expect(tipHtml).toContain('role="tooltip"');
+    expect(tipHtml).toContain("Helpful hint inside tooltip");
   });
 
   it("renders TurnProseModelPill routed badge & open popover routing details without breaking primary state", () => {

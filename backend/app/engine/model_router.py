@@ -71,18 +71,25 @@ def match_fast_trigger(
     user_message: str,
     narrative_mode: str = "standard",
 ) -> tuple[ModelRoutingRule, str] | None:
-    """Evaluate deterministic fast-triggers in priority order (O(n) literal matching)."""
+    """Evaluate deterministic fast-triggers (strict rules first, then priority order)."""
     msg = user_message or ""
-    for rule in rules:
-        if not rule.enabled:
-            continue
-        if narrative_mode != "standard" and narrative_mode in rule.fast_trigger_narrative_modes:
-            return rule, f"Matched narrative mode '{narrative_mode}'."
-        if msg and rule.fast_trigger_keywords:
-            for kw in rule.fast_trigger_keywords:
-                pat = _compile_literal_keyword_pattern(kw)
-                if pat is not None and pat.search(msg):
-                    return rule, f"Matched fast-trigger keyword '{kw}'."
+    for strict_pass in (True, False):
+        for rule in rules:
+            if (
+                not rule.enabled
+                or bool(rule.strict_no_primary_fallback) is not strict_pass
+            ):
+                continue
+            if (
+                narrative_mode != "standard"
+                and narrative_mode in rule.fast_trigger_narrative_modes
+            ):
+                return rule, f"Matched narrative mode '{narrative_mode}'."
+            if msg and rule.fast_trigger_keywords:
+                for kw in rule.fast_trigger_keywords:
+                    pat = _compile_literal_keyword_pattern(kw)
+                    if pat is not None and pat.search(msg):
+                        return rule, f"Matched fast-trigger keyword '{kw}'."
     return None
 
 
@@ -150,15 +157,26 @@ def select_winning_rule(
     rules: Sequence[ModelRoutingRule],
     scores: Sequence[RuleClassificationScore],
 ) -> tuple[ModelRoutingRule | None, RuleClassificationScore | None]:
-    """Return the highest-priority enabled rule whose confidence meets its threshold."""
+    """Return the winning enabled rule whose confidence meets its threshold.
+
+    Strict rules (``strict_no_primary_fallback=True``) always take precedence over
+    non-strict rules when both meet their threshold. Within each tier, the highest
+    confidence wins, with rule list order breaking exact ties.
+    """
     score_by_id = {s.rule_id: s for s in scores}
-    for rule in rules:
+    best: tuple[tuple[int, float, int], ModelRoutingRule, RuleClassificationScore] | None = None
+    for idx, rule in enumerate(rules):
         if not rule.enabled:
             continue
         sc = score_by_id.get(rule.id)
-        if sc is not None and sc.confidence >= rule.confidence_threshold:
-            return rule, sc
-    return None, None
+        if sc is None or sc.confidence < rule.confidence_threshold:
+            continue
+        rank = (1 if rule.strict_no_primary_fallback else 0, sc.confidence, -idx)
+        if best is None or rank > best[0]:
+            best = (rank, rule, sc)
+    if best is None:
+        return None, None
+    return best[1], best[2]
 
 
 def resolve_sticky_carryover(
@@ -467,25 +485,31 @@ def finalize_classification_or_sticky(
     classifier_warning: str | None = None,
 ) -> ResolvedRouteExecution:
     """Resolve winning rule from classifier scores, falling back to sticky cooldown or Primary."""
-    winning_rule, winning_score = select_winning_rule(routing_config.rules, scores)
-    if winning_rule is not None and winning_score is not None:
-        return build_rule_execution(
-            winning_rule,
-            default_actor=default_actor,
-            default_clerk=default_clerk,
-            source=classification_source,
-            confidence=winning_score.confidence,
-            reason=winning_score.reason or f"Matched rule '{winning_rule.name}'.",
-            sticky_cooldown_remaining=winning_rule.cooldown_turns,
-            warning=classifier_warning,
-        )
-
     sticky = resolve_sticky_carryover(
         routing_config.rules,
         parent_routing,
         location_changed=location_changed,
         release_sticky_route=release_sticky_route,
     )
+    winning_rule, winning_score = select_winning_rule(routing_config.rules, scores)
+    if winning_rule is not None and winning_score is not None:
+        # Protect active strict sticky cooldown from being preempted by non-strict matches.
+        if not (
+            sticky is not None
+            and sticky[0].strict_no_primary_fallback
+            and not winning_rule.strict_no_primary_fallback
+        ):
+            return build_rule_execution(
+                winning_rule,
+                default_actor=default_actor,
+                default_clerk=default_clerk,
+                source=classification_source,
+                confidence=winning_score.confidence,
+                reason=winning_score.reason or f"Matched rule '{winning_rule.name}'.",
+                sticky_cooldown_remaining=winning_rule.cooldown_turns,
+                warning=classifier_warning,
+            )
+
     if sticky is not None:
         sticky_rule, remaining = sticky
         return build_rule_execution(
@@ -566,19 +590,24 @@ def resolve_chapter_routing_sync(
         if t.routing is not None and t.routing.rule_id
     }
     if matched_rule_ids:
-        for rule in routing_config.rules:
-            if rule.enabled and rule.id in matched_rule_ids:
-                return (
-                    build_rule_execution(
-                        rule,
-                        default_actor=default_actor,
-                        default_clerk=default_clerk,
-                        source="chapter_inherited",
-                        confidence=1.0,
-                        reason=f"Inherited rule '{rule.name}' from turns in this chapter.",
-                    ),
-                    False,
-                )
+        for strict_pass in (True, False):
+            for rule in routing_config.rules:
+                if (
+                    rule.enabled
+                    and bool(rule.strict_no_primary_fallback) is strict_pass
+                    and rule.id in matched_rule_ids
+                ):
+                    return (
+                        build_rule_execution(
+                            rule,
+                            default_actor=default_actor,
+                            default_clerk=default_clerk,
+                            source="chapter_inherited",
+                            confidence=1.0,
+                            reason=f"Inherited rule '{rule.name}' from turns in this chapter.",
+                        ),
+                        False,
+                    )
 
     combined_text = "\n".join(
         part

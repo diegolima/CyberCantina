@@ -19,6 +19,7 @@ from app.engine.model_router import (
     classify_routing_standalone,
     finalize_classification_or_sticky,
     match_fast_trigger,
+    resolve_chapter_routing_sync,
     resolve_rule_profiles,
 )
 from app.engine.phase1_pre import run_phase1_pre_analysis
@@ -168,7 +169,7 @@ def test_priority_tie_breaker_and_threshold_gating() -> None:
     default_actor = _make_profile(model="primary-actor")
     default_clerk = _make_profile(model="primary-clerk")
 
-    # Both pass thresholds -> highest priority wins even if lower priority has higher raw score
+    # Within same tier (non-strict), highest confidence above threshold wins
     res = finalize_classification_or_sticky(
         routing_config=cfg,
         scores=[
@@ -182,10 +183,26 @@ def test_priority_tie_breaker_and_threshold_gating() -> None:
         location_changed=False,
         release_sticky_route=False,
     )
-    assert res.decision.rule_id == "r_high"
+    assert res.decision.rule_id == "r_low"
     assert res.actor_profile.model == "routed-actor-24b"
 
-    # High misses threshold -> lower priority wins
+    # Exact confidence tie within same tier -> list order breaks the tie
+    res_tie = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_high", confidence=0.85, reason="Matches high"),
+            RuleClassificationScore(rule_id="r_low", confidence=0.85, reason="Matches low"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=None,
+        location_changed=False,
+        release_sticky_route=False,
+    )
+    assert res_tie.decision.rule_id == "r_high"
+
+    # High misses threshold -> lower rule wins
     res2 = finalize_classification_or_sticky(
         routing_config=cfg,
         scores=[
@@ -200,6 +217,190 @@ def test_priority_tie_breaker_and_threshold_gating() -> None:
         release_sticky_route=False,
     )
     assert res2.decision.rule_id == "r_low"
+
+
+def test_strict_tier_precedence_and_cooldown_protection() -> None:
+    r_violence = _make_rule(
+        "r_violence",
+        "Gritty Violence",
+        confidence_threshold=0.70,
+        fast_trigger_keywords=["blood"],
+        strict_no_primary_fallback=False,
+        cooldown_turns=2,
+    )
+    r_mature = _make_rule(
+        "r_mature",
+        "Mature / Intimate",
+        confidence_threshold=0.70,
+        fast_trigger_keywords=["intimate"],
+        strict_no_primary_fallback=True,
+        cooldown_turns=2,
+    )
+    r_strict_extra = _make_rule(
+        "r_strict_extra",
+        "Strict Extra",
+        confidence_threshold=0.70,
+        fast_trigger_keywords=["secret"],
+        strict_no_primary_fallback=True,
+        cooldown_turns=2,
+    )
+    cfg = ModelRoutingConfig(enabled=True, rules=[r_violence, r_mature, r_strict_extra])
+    default_actor = _make_profile(model="primary-actor")
+    default_clerk = _make_profile(model="primary-clerk")
+
+    # 1. Strict rule at 75% beats non-strict rule at 95% even when listed later
+    res_strict = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_violence", confidence=0.95, reason="Gritty"),
+            RuleClassificationScore(rule_id="r_mature", confidence=0.75, reason="Intimate"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=None,
+        location_changed=False,
+        release_sticky_route=False,
+    )
+    assert res_strict.decision.rule_id == "r_mature"
+
+    # 2. If strict misses threshold, non-strict still applies
+    res_fallback_tier = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_violence", confidence=0.95, reason="Gritty"),
+            RuleClassificationScore(rule_id="r_mature", confidence=0.55, reason="Too low"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=None,
+        location_changed=False,
+        release_sticky_route=False,
+    )
+    assert res_fallback_tier.decision.rule_id == "r_violence"
+
+    # 3. Multiple strict matches -> highest confidence strict rule wins
+    res_multi_strict = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_mature", confidence=0.75, reason="Intimate"),
+            RuleClassificationScore(rule_id="r_strict_extra", confidence=0.92, reason="Secret"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=None,
+        location_changed=False,
+        release_sticky_route=False,
+    )
+    assert res_multi_strict.decision.rule_id == "r_strict_extra"
+
+    # 4. Fast-trigger strict rule listed later beats earlier non-strict keyword
+    fast = match_fast_trigger(
+        cfg.rules,
+        user_message="A secret blood ritual and intimate vow.",
+    )
+    assert fast is not None
+    assert fast[0].id == "r_mature"
+
+    # 5. Active strict sticky cooldown resists non-strict classifier preemption
+    active_strict_parent = TurnRoutingDecision(
+        source="classifier_phase1",
+        rule_id="r_mature",
+        rule_name="Mature / Intimate",
+        scope="actor_only",
+        confidence=0.80,
+        sticky_cooldown_remaining=2,
+        actor_model="routed-actor-24b",
+    )
+    res_sticky_protected = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_violence", confidence=0.95, reason="Gritty"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=active_strict_parent,
+        location_changed=False,
+        release_sticky_route=False,
+    )
+    assert res_sticky_protected.decision.source == "sticky_cooldown"
+    assert res_sticky_protected.decision.rule_id == "r_mature"
+    assert res_sticky_protected.decision.sticky_cooldown_remaining == 1
+
+    # 6. Another strict rule IS allowed to switch away during active strict cooldown
+    res_strict_switch = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_strict_extra", confidence=0.88, reason="Secret"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=active_strict_parent,
+        location_changed=False,
+        release_sticky_route=False,
+    )
+    assert res_strict_switch.decision.rule_id == "r_strict_extra"
+
+    # 7. Location change or release_sticky_route allows switching back to non-strict
+    res_released = finalize_classification_or_sticky(
+        routing_config=cfg,
+        scores=[
+            RuleClassificationScore(rule_id="r_violence", confidence=0.95, reason="Gritty"),
+        ],
+        classification_source="classifier_phase1",
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+        parent_routing=active_strict_parent,
+        location_changed=True,
+        release_sticky_route=False,
+    )
+    assert res_released.decision.rule_id == "r_violence"
+
+
+def test_chapter_routing_inherits_strict_rule_before_non_strict() -> None:
+    from app.schemas.turn import TurnNodeRecord
+
+    r_violence = _make_rule("r_violence", "Gritty Violence", strict_no_primary_fallback=False)
+    r_mature = _make_rule("r_mature", "Mature / Intimate", strict_no_primary_fallback=True)
+    cfg = ModelRoutingConfig(enabled=True, rules=[r_violence, r_mature])
+    default_actor = _make_profile(model="primary-actor")
+    default_clerk = _make_profile(model="primary-clerk")
+
+    t1 = TurnNodeRecord.model_construct(
+        id="t1",
+        campaign_id="camp1",
+        user_message="Fight",
+        routing=TurnRoutingDecision(
+            source="classifier_phase1",
+            rule_id="r_violence",
+            rule_name="Gritty Violence",
+            actor_model="routed-actor-24b",
+        ),
+    )
+    t2 = TurnNodeRecord.model_construct(
+        id="t2",
+        campaign_id="camp1",
+        user_message="Embrace",
+        routing=TurnRoutingDecision(
+            source="classifier_phase1",
+            rule_id="r_mature",
+            rule_name="Mature / Intimate",
+            actor_model="routed-actor-24b",
+        ),
+    )
+    resolved, deferred = resolve_chapter_routing_sync(
+        turns=[t1, t2],
+        routing_config=cfg,
+        default_actor=default_actor,
+        default_clerk=default_clerk,
+    )
+    assert not deferred
+    assert resolved.decision.source == "chapter_inherited"
+    assert resolved.decision.rule_id == "r_mature"
 
 
 @pytest.mark.asyncio
@@ -438,6 +639,35 @@ async def test_stickiness_zone4_context_ceiling_and_clerk_swap_e2e(
     rd4 = next(d for e, d in evs4 if e == "routing_decision")
     assert rd4["source"] == "primary"
     assert seen_prose_models[-1] == "primary-14b"
+    turn4_id = next(d for e, d in evs4 if e == "turn_saved")["id"]
+
+    # Active strict rule sticky cooldown resists non-strict fast-trigger in SSE streaming
+    strict_high = rule_high.model_copy(update={"strict_no_primary_fallback": True})
+    monkeypatch.setattr(
+        settings,
+        "model_routing",
+        ModelRoutingConfig(enabled=True, rules=[strict_high, rule_low]),
+    )
+    r5 = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Hold the amber charm.", "parent_turn_id": turn4_id},
+    )
+    assert r5.status_code == 200
+    evs5 = _parse_sse_events(r5.text)
+    turn5_id = next(d for e, d in evs5 if e == "turn_saved")["id"]
+
+    r6 = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Step into shadow.", "parent_turn_id": turn5_id},
+    )
+    assert r6.status_code == 200
+    evs6 = _parse_sse_events(r6.text)
+    rd6 = next(d for e, d in evs6 if e == "routing_decision")
+    assert rd6["source"] == "sticky_cooldown"
+    assert rd6["rule_id"] == "rule_high"
+    assert rd6["sticky_cooldown_remaining"] == 1
 
     # Location-change clears sticky carryover
     sticky_cleared = finalize_classification_or_sticky(

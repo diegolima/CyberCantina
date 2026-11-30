@@ -593,3 +593,86 @@
   color: var(--accent-cyan);
   outline: none;
 }
+
+/* ==========================================================================
+   Inline Info Tooltip (.ui-info-tooltip*)
+   ========================================================================== */
+.ui-info-tooltip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.ui-info-tooltip__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.ui-info-tooltip__trigger:hover,
+.ui-info-tooltip__trigger:focus-visible {
+  color: var(--accent-cyan);
+  background: var(--surface-glass-3);
+  outline: none;
+}
+
+.ui-info-tooltip__bubble {
+  position: absolute;
+  z-index: calc(var(--z-modal) + 10);
+  width: max-content;
+  max-width: min(280px, 78vw);
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-glass-strong);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, visibility 0.14s ease;
+}
+
+.ui-info-tooltip__bubble--top {
+  bottom: calc(100% + 6px);
+}
+
+.ui-info-tooltip__bubble--bottom {
+  top: calc(100% + 6px);
+}
+
+.ui-info-tooltip__bubble--align-center {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.ui-info-tooltip__bubble--align-left {
+  left: 0;
+}
+
+.ui-info-tooltip__bubble--align-right {
+  right: 0;
+}
+
+.ui-info-tooltip:hover .ui-info-tooltip__bubble,
+.ui-info-tooltip:focus-within .ui-info-tooltip__bubble,
+.ui-info-tooltip[data-open="true"] .ui-info-tooltip__bubble {
+  opacity: 1;
+  visibility: visible;
+}

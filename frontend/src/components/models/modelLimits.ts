@@ -67,6 +67,23 @@ export const TEMPERATURE_SPEC: SliderSpec = {
   notches: TEMPERATURE_NOTCHES,
 };
 
+const CONFIDENCE_THRESHOLD_NOTCHES: Notch[] = [
+  { value: 0.5, label: "50%" },
+  { value: 0.7, label: "70%" },
+  { value: 0.85, label: "85%" },
+];
+
+export const CONFIDENCE_THRESHOLD_SPEC: SliderSpec = {
+  hardMin: 0.1,
+  hardMax: 1.0,
+  trackMin: 0.1,
+  trackMax: 1.0,
+  step: 0.05,
+  precision: 2,
+  scale: "linear",
+  notches: CONFIDENCE_THRESHOLD_NOTCHES,
+};
+
 export function maxTokensSpec(role: ModelRole): SliderSpec {
   const notches = role === "actor" ? ACTOR_TOKEN_NOTCHES : CLERK_TOKEN_NOTCHES;
   return {

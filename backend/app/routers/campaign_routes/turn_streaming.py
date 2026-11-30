@@ -37,6 +37,7 @@ from app.engine.model_router import (
     match_fast_trigger,
     resolve_fallback_rule,
     resolve_rule_profiles,
+    resolve_sticky_carryover,
 )
 from app.engine.parties import (
     is_party_slash_command,
@@ -684,7 +685,17 @@ async def _execute_turn_stream_events_unlocked(
             user_message=effective_user_message,
             narrative_mode=req.narrative_mode,
         )
-        if fast_match is not None:
+        sticky_guard = resolve_sticky_carryover(
+            routing_config.rules,
+            parent_turn.routing,
+            location_changed=location_changed,
+            release_sticky_route=req.release_sticky_route,
+        )
+        if fast_match is not None and not (
+            sticky_guard is not None
+            and sticky_guard[0].strict_no_primary_fallback
+            and not fast_match[0].strict_no_primary_fallback
+        ):
             matched_rule, fast_reason = fast_match
             route_exec = build_rule_execution(
                 matched_rule,
