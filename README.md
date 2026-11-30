@@ -39,6 +39,16 @@ CyberCantina takes a different approach by giving your models a persistent world
 
 </div>
 
+<div align="center">
+
+**Mobile-Ready Interface & Installable PWA**
+
+<img src="docs/assets/mobile-workspace.png" alt="CyberCantina Mobile Campaign Workspace" width="260" />&nbsp;&nbsp;&nbsp;<img src="docs/assets/mobile-spatial-map.png" alt="CyberCantina Mobile Interactive Spatial Topology Map" width="260" />
+
+<sub>Responsive touch layout and installable Progressive Web App with swipeable drawers, compact composer controls, and full-screen interactive topology mapping.</sub>
+
+</div>
+
 ---
 
 ## Key Features
@@ -48,6 +58,7 @@ CyberCantina takes a different approach by giving your models a persistent world
 * **Player Personas with Secrets:** Create player identities with custom gear and hidden backstory/items that characters only learn when revealed in-scene (or spread through witness gossip).
 * **Import & Share:** Share exact, lossless `.zcc` bundles of worlds, characters, and personas—or import existing `.png` / `.json` character cards (experimental).
 * **Live Inspector & Interactive Map:** Watch character moods, stances, recalled memories, and timeline branches in real time, or expand the zoomable map to edit rooms and fix drift.
+* **Mobile-Ready & Installable PWA:** Play from phones and tablets with a responsive touch interface, swipeable inspector drawers, full-screen pinch-to-zoom spatial maps, and an installable [Progressive Web App (PWA)](https://github.com/diegolima/CyberCantina/wiki/Installation-and-Setup#installing-as-a-desktop-or-mobile-app-pwa) shell for Android and iOS/iPadOS.
 * **Local, Cloud, or Hybrid Models:** Run 100% locally via Ollama or OpenAI-compatible servers, connect OpenRouter or AI Horde, mix a cloud **Actor** with a local `3B–8B` Ollama **Clerk** to cut token costs, or test without a GPU using built-in offline simulation.
 * **Self-Hosted & Multi-User Ready:** Use passwordless single-user local mode or enable multi-user accounts with Argon2id passwords, WebAuthn Passkeys, and optional Bring Your Own Provider (BYOP) policies.
 
