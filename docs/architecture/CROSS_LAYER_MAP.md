@@ -1029,6 +1029,7 @@ erDiagram
 | `frontend/src/local/remoteProviderDriver.ts` |
 | `frontend/src/local/types.ts` |
 | `frontend/src/local/webgpu.worker.ts` |
+| `frontend/src/local/webgpuCapabilities.ts` |
 | `frontend/src/local/webgpuCatalog.ts` |
 | `frontend/src/local/webgpuDriver.ts` |
 
@@ -1101,6 +1102,7 @@ erDiagram
 | `frontend/src/utils/themeRuntime.ts` |
 | `frontend/src/utils/turnDelta.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
+| `frontend/src/utils/webgpuProfileSwitch.ts` |
 
 #### `vite-env.d`
 

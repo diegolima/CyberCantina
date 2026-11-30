@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
+import { assessWebGpuModelFit } from "../../local/webgpuCapabilities";
 import { getWebGpuModelSpec } from "../../local/webgpuCatalog";
+import { useOptionalLocalRelay } from "../../providers/LocalRelayContext";
 import { LLMProvider } from "../../types";
 import { ProviderColorPill, ScopeBadge, StatusDot } from "../providers/ProviderBadges";
 import { useProviders } from "../providers/ProvidersContext";
@@ -41,6 +43,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   disabled,
 }) => {
   const store = useProviders();
+  const relay = useOptionalLocalRelay();
   const [showAll, setShowAll] = useState(false);
   const [comboboxOpen, setComboboxOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(-1);
@@ -71,6 +74,14 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   const isWebGpu = selected?.type === "webgpu";
   const isCombobox = isOpenrouter || isAihorde || isNanoGpt || isOpenAiCompat;
   const webgpuSpec = isWebGpu ? getWebGpuModelSpec(value.model) : undefined;
+  const selectedWebGpuFit =
+    isWebGpu && webgpuSpec
+      ? assessWebGpuModelFit(
+          webgpuSpec,
+          relay?.webgpuCapabilities,
+          Boolean(relay?.cachedWebGpuModels?.has(webgpuSpec.name))
+        )
+      : null;
 
   const catalogSuggestions = useMemo(() => {
     if (!isOpenrouter && !isNanoGpt && !isOpenAiCompat) return [];
@@ -250,14 +261,39 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
               {value.model && !modelInList && (
                 <option value={value.model}>{value.model} (not installed)</option>
               )}
-              {visibleModels.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name}
-                  {m.parameter_size ? ` (${m.parameter_size}${m.quantization_level ? `, ${m.quantization_level}` : ""})` : ""}
-                  {m.size_mb ? ` · ${m.size_mb} MB` : ""}
-                  {source === "cached" ? " · cached" : ""}
-                </option>
-              ))}
+              {visibleModels.map((m) => {
+                let webgpuSuffix = "";
+                if (isWebGpu) {
+                  const spec = getWebGpuModelSpec(m.name);
+                  const isCached = Boolean(relay?.cachedWebGpuModels?.has(m.name));
+                  const fit = spec
+                    ? assessWebGpuModelFit(spec, relay?.webgpuCapabilities, isCached)
+                    : null;
+                  if (fit?.status === "incompatible") {
+                    webgpuSuffix = " · Unsupported";
+                  } else if (fit?.status === "risky") {
+                    webgpuSuffix = fit.reason?.startsWith("Tight storage")
+                      ? " · Tight storage"
+                      : " · High VRAM risk";
+                    if (isCached) webgpuSuffix += " · Cached";
+                  } else if (fit?.status === "recommended") {
+                    webgpuSuffix = isCached ? " · Recommended · Cached" : " · Recommended";
+                  } else if (isCached) {
+                    webgpuSuffix = " · Cached";
+                  }
+                }
+                return (
+                  <option key={m.name} value={m.name}>
+                    {m.name}
+                    {m.parameter_size
+                      ? ` (${m.parameter_size}${m.quantization_level ? `, ${m.quantization_level}` : ""})`
+                      : ""}
+                    {m.size_mb ? ` · ${m.size_mb} MB` : ""}
+                    {!isWebGpu && source === "cached" ? " · cached" : ""}
+                    {webgpuSuffix}
+                  </option>
+                );
+              })}
             </select>
           ) : (
             <input
@@ -288,6 +324,14 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
           <AlertTriangle size={13} /> Choose a provider to continue.
         </div>
       )}
+      {selectedWebGpuFit &&
+        (selectedWebGpuFit.status === "risky" ||
+          selectedWebGpuFit.status === "incompatible") &&
+        selectedWebGpuFit.reason && (
+          <div className="provider-warning" role="alert">
+            <AlertTriangle size={13} /> {selectedWebGpuFit.reason}
+          </div>
+        )}
       {webgpuSpec && (
         <div className="form-hint" style={{ marginTop: 4 }}>
           {webgpuSpec.note} · Max context: {webgpuSpec.maxContextTokens} tokens

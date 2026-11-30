@@ -91,6 +91,83 @@ export interface ContextClampNotice {
   effectiveContext: number;
 }
 
+export type WebGpuTier =
+  | "unsupported"
+  | "low"
+  | "standard"
+  | "mid_4b_candidate"
+  | "high_candidate";
+
+export interface WebGpuAdapterInfoSnapshot {
+  vendor: string;
+  architecture: string;
+  device: string;
+  description: string;
+}
+
+export interface WebGpuCapabilities {
+  supported: boolean;
+  adapterFound: boolean;
+  reason?: string;
+  hasShaderF16: boolean;
+  isFallbackAdapter: boolean;
+  maxBufferSize: number | null;
+  maxStorageBufferBindingSize: number | null;
+  adapterInfo: WebGpuAdapterInfoSnapshot;
+  deviceMemoryGb: number | null;
+  isMobile: boolean;
+  storageQuotaBytes: number | null;
+  storageUsageBytes: number | null;
+  storageAvailableBytes: number | null;
+  tier: WebGpuTier;
+  recommendedDefaultModel: string | null;
+  recommendedUpgradeModel: string | null;
+  recommendedUpgradeContext: number | null;
+  tierReason: string;
+}
+
+export type WebGpuModelFitStatus =
+  | "recommended"
+  | "compatible"
+  | "risky"
+  | "incompatible";
+
+export interface WebGpuModelFit {
+  status: WebGpuModelFitStatus;
+  reason?: string;
+  isCached: boolean;
+}
+
+export type WebGpuErrorKind =
+  | "oom_or_device_lost"
+  | "storage_quota"
+  | "shader_unsupported"
+  | "unknown";
+
+export interface WebGpuFailureRecovery {
+  model: string;
+  kind: WebGpuErrorKind;
+  message: string;
+  fallbackModel: string | null;
+}
+
+export interface WebGpuSpeedMetrics {
+  model: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  evalDurationMs: number;
+  tokensPerSec: number | null;
+}
+
+export interface WebGpuSpeedNudge {
+  direction: "upgrade" | "downgrade";
+  currentModel: string;
+  targetModel: string;
+  targetContextSize: number;
+  medianTokensPerSec: number;
+  reason: string;
+}
+
 export interface BrowserOllamaProbeOutcome {
   reachable: boolean;
   protocol: "ollama_native" | "openai_compat" | null;

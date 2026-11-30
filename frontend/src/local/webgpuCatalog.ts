@@ -152,31 +152,3 @@ export function clampWebGpuContext(
 export function isWebGpuApiPresent(): boolean {
   return typeof navigator !== "undefined" && "gpu" in navigator && !!(navigator as any).gpu;
 }
-
-export async function checkWebGpuAdapter(): Promise<{
-  supported: boolean;
-  reason?: string;
-}> {
-  if (!isWebGpuApiPresent()) {
-    return {
-      supported: false,
-      reason:
-        "WebGPU is not available in this browser (note: Firefox on Linux requires dom.webgpu.enabled = true in about:config).",
-    };
-  }
-  try {
-    const adapter = await (navigator as any).gpu.requestAdapter();
-    if (!adapter) {
-      return {
-        supported: false,
-        reason: "No compatible WebGPU adapter/GPU was found.",
-      };
-    }
-    return { supported: true };
-  } catch (err: any) {
-    return {
-      supported: false,
-      reason: err?.message || "Failed to initialize WebGPU adapter.",
-    };
-  }
-}

@@ -56,6 +56,11 @@ import {
   isServerUnreachableError,
 } from "./utils/serverReachability";
 import {
+  buildWebGpuSystemSettingsSwitchPayload,
+  buildWebGpuUserProfileSwitchPayload,
+  computeWebGpuEditPermissions,
+} from "./utils/webgpuProfileSwitch";
+import {
   AppRoute,
   AppSettings,
   AuthSessionResponse,
@@ -999,6 +1004,72 @@ const AppShell: React.FC = () => {
     [bundle, campaignCharacter, campaignParticipants]
   );
 
+  const effectiveActorModel = useMemo(
+    () =>
+      profileModels?.effective_actor_profile
+        ? {
+            providerId: profileModels.effective_actor_profile.provider_id,
+            model: profileModels.effective_actor_profile.model,
+            contextSize: profileModels.effective_actor_profile.context_size,
+          }
+        : appSettings?.actor_profile
+          ? {
+              providerId: appSettings.actor_profile.provider_id,
+              model: appSettings.actor_profile.model,
+              contextSize: appSettings.actor_profile.context_size,
+            }
+          : null,
+    [profileModels?.effective_actor_profile, appSettings?.actor_profile]
+  );
+
+  const webgpuEditPermissions = useMemo(
+    () =>
+      computeWebGpuEditPermissions({
+        role: currentUser?.role,
+        singleUserMode,
+        profileModels,
+        appSettings,
+      }),
+    [currentUser?.role, singleUserMode, profileModels, appSettings]
+  );
+
+  const handleSwitchWebGpuModel = useCallback(
+    async (nextModel: string, opts?: { targetContextSize?: number }) => {
+      const perms = computeWebGpuEditPermissions({
+        role: currentUser?.role,
+        singleUserMode,
+        profileModels,
+        appSettings,
+      });
+      if (perms.branch === "user_profile" && profileModels) {
+        const payload = buildWebGpuUserProfileSwitchPayload(
+          profileModels,
+          nextModel,
+          opts?.targetContextSize
+        );
+        const updated = await api.updateProfileModels(payload);
+        setProfileModels(updated);
+        return;
+      }
+      if (perms.branch === "system_settings" && appSettings) {
+        const nextSettings = buildWebGpuSystemSettingsSwitchPayload(
+          appSettings,
+          nextModel,
+          opts?.targetContextSize
+        );
+        const res = await api.updateSettings(nextSettings);
+        setAppSettings(res);
+        const refreshed = await api.getProfileModels().catch(() => null);
+        if (refreshed) {
+          setProfileModels(refreshed);
+        }
+        return;
+      }
+      throw new Error("You do not have permission to change the active WebGPU model.");
+    },
+    [appSettings, currentUser?.role, profileModels, singleUserMode]
+  );
+
   if (authChecking) {
     return (
       <div className="auth-stage-backdrop">
@@ -1067,7 +1138,12 @@ const AppShell: React.FC = () => {
 
   return (
     <ThemeProvider currentUser={currentUser}>
-    <LocalRelayProvider currentUser={currentUser}>
+    <LocalRelayProvider
+      currentUser={currentUser}
+      effectiveActorModel={effectiveActorModel}
+      canEditWebGpuModel={webgpuEditPermissions.canEditWebGpuModel}
+      onSwitchWebGpuModel={handleSwitchWebGpuModel}
+    >
     <div className={getShellClassNames(layout, Boolean(bundle))}>
       {bundle && layout.showBackdrop && (
         <div
@@ -1262,21 +1338,7 @@ const AppShell: React.FC = () => {
               setShowProfileModal(true);
             }
           }}
-          effectiveActorModel={
-            profileModels?.effective_actor_profile
-              ? {
-                  providerId: profileModels.effective_actor_profile.provider_id,
-                  model: profileModels.effective_actor_profile.model,
-                  contextSize: profileModels.effective_actor_profile.context_size,
-                }
-              : appSettings?.actor_profile
-              ? {
-                  providerId: appSettings.actor_profile.provider_id,
-                  model: appSettings.actor_profile.model,
-                  contextSize: appSettings.actor_profile.context_size,
-                }
-              : null
-          }
+          effectiveActorModel={effectiveActorModel}
           allowUserProviders={Boolean(
             profileModels?.allow_user_providers ?? appSettings?.allow_user_providers
           )}

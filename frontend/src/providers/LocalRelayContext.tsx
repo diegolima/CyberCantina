@@ -24,13 +24,36 @@ import {
   extractCostUsd,
   RelayLlmRequest,
   RelayProbeRequest,
+  WebGpuCapabilities,
+  WebGpuFailureRecovery,
   WebGpuProgress,
+  WebGpuSpeedNudge,
 } from "../local/types";
-import { checkWebGpuAdapter, getWebGpuModelInfos } from "../local/webgpuCatalog";
+import {
+  LOW_TIER_WEBGPU_MODEL,
+  WebGpuSpeedSample,
+  checkWebGpuAdapter,
+  evaluateWebGpuSpeedNudge,
+  mapWebGpuRelayErrorCode,
+  probeCachedWebGpuModels,
+  probeWebGpuCapabilities,
+  recordWebGpuSpeedSample,
+} from "../local/webgpuCapabilities";
+import {
+  DEFAULT_WEBGPU_MODEL,
+  getWebGpuModelInfos,
+  getWebGpuModelSpec,
+} from "../local/webgpuCatalog";
 import { webGpuDriver } from "../local/webgpuDriver";
 import { LLMProvider, UserProfile } from "../types";
 
 export type RelayWsState = "idle" | "connecting" | "connected" | "reconnecting";
+
+export interface EffectiveActorModelRef {
+  providerId?: string | null;
+  model?: string;
+  contextSize?: number | null;
+}
 
 export interface LocalRelayContextValue {
   currentUserId: string | null;
@@ -41,17 +64,32 @@ export interface LocalRelayContextValue {
   activeJobs: number;
   webgpuSupported: boolean | null;
   webgpuError: string | null;
+  webgpuCapabilities: WebGpuCapabilities | null;
+  cachedWebGpuModels: ReadonlySet<string>;
+  cachedWebGpuModelsLoaded: boolean;
+  refreshWebGpuCacheStatus: () => Promise<void>;
   webgpuLoadedModel: string | null;
   webgpuProgress: WebGpuProgress | null;
   clampNotice: ContextClampNotice | null;
   dismissClampNotice: () => void;
+  webgpuFailureRecovery: WebGpuFailureRecovery | null;
+  dismissFailureRecovery: () => void;
+  webgpuSpeedNudge: WebGpuSpeedNudge | null;
+  dismissSpeedNudge: () => void;
+  webgpuAutoDowngradedFrom: string | null;
+  dismissAutoDowngradeNotice: () => void;
+  canEditWebGpuModel: boolean;
+  switchWebGpuModel: (
+    nextModel: string,
+    opts?: { targetContextSize?: number }
+  ) => Promise<void>;
   preloadWebGpu: (model: string, contextSize?: number | null) => Promise<void>;
   unloadWebGpu: () => Promise<void>;
   refreshProviders: () => Promise<void>;
   ensureConnected: () => void;
 }
 
-const LocalRelayContext = createContext<LocalRelayContextValue | null>(null);
+export const LocalRelayContext = createContext<LocalRelayContextValue | null>(null);
 
 export function useLocalRelay(): LocalRelayContextValue {
   const ctx = useContext(LocalRelayContext);
@@ -71,10 +109,237 @@ function buildWsUrl(): string {
   return `${proto}//${window.location.host}/api/local-relay/ws?tab_id=${tabId}`;
 }
 
+function speedNudgeDismissKey(userId: string | null, model: string): string {
+  return `cantina_webgpu_speed_nudge_dismissed_v1:${userId ?? "anon"}:${model}`;
+}
+
+function lowTierHandledKey(userId: string | null): string {
+  return userId
+    ? `cantina_webgpu_low_tier_handled_v1:${userId}`
+    : "cantina_webgpu_low_tier_handled_v1";
+}
+
+function readStorageFlag(key: string): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStorageFlag(key: string): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(key, "1");
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface LocalRelayToastStackProps {
+  webgpuProgress: WebGpuProgress | null;
+  clampNotice: ContextClampNotice | null;
+  onDismissClamp: () => void;
+  webgpuFailureRecovery: WebGpuFailureRecovery | null;
+  onDismissRecovery: () => void;
+  webgpuSpeedNudge: WebGpuSpeedNudge | null;
+  onDismissSpeedNudge: () => void;
+  canEditWebGpuModel: boolean;
+  onSwitchWebGpuModel?: (
+    nextModel: string,
+    opts?: { targetContextSize?: number }
+  ) => Promise<void>;
+}
+
+export const LocalRelayToastStack: React.FC<LocalRelayToastStackProps> = ({
+  webgpuProgress,
+  clampNotice,
+  onDismissClamp,
+  webgpuFailureRecovery,
+  onDismissRecovery,
+  webgpuSpeedNudge,
+  onDismissSpeedNudge,
+  canEditWebGpuModel,
+  onSwitchWebGpuModel,
+}) => {
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSwitchError(null);
+  }, [webgpuFailureRecovery, webgpuSpeedNudge]);
+
+  if (!webgpuProgress && !clampNotice && !webgpuFailureRecovery && !webgpuSpeedNudge) {
+    return null;
+  }
+
+  const handleToastSwitch = async (nextModel: string, targetContextSize: number) => {
+    if (!onSwitchWebGpuModel || switching) return;
+    setSwitching(true);
+    setSwitchError(null);
+    try {
+      await onSwitchWebGpuModel(nextModel, { targetContextSize });
+    } catch (err) {
+      setSwitchError(
+        err instanceof Error ? err.message : "Failed to switch WebGPU model."
+      );
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const fallbackSpec = webgpuFailureRecovery?.fallbackModel
+    ? getWebGpuModelSpec(webgpuFailureRecovery.fallbackModel)
+    : undefined;
+  const nudgeTargetSpec = webgpuSpeedNudge
+    ? getWebGpuModelSpec(webgpuSpeedNudge.targetModel)
+    : undefined;
+
+  return (
+    <div className="local-relay-toast-stack" role="status" aria-live="polite">
+      {webgpuProgress && (
+        <div className="local-relay-toast local-relay-toast--progress">
+          <div className="local-relay-toast-title">
+            Loading WebGPU Model · {Math.round(webgpuProgress.progress * 100)}%
+          </div>
+          <div className="local-relay-toast-sub">{webgpuProgress.text}</div>
+          <div className="local-relay-progress-bar">
+            <div
+              className="local-relay-progress-fill"
+              style={{
+                width: `${Math.min(100, Math.max(2, Math.round(webgpuProgress.progress * 100)))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {clampNotice && (
+        <div className="local-relay-toast local-relay-toast--warn">
+          <div className="local-relay-toast-row">
+            <div className="local-relay-toast-title">WebGPU Context Clamped</div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "1px 6px", fontSize: "0.7rem" }}
+              onClick={onDismissClamp}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="local-relay-toast-sub">
+            <strong>{clampNotice.model}</strong> was capped from {clampNotice.requestedContext} to{" "}
+            {clampNotice.effectiveContext} tokens to fit browser VRAM limits.
+          </div>
+        </div>
+      )}
+      {webgpuFailureRecovery && (
+        <div className="local-relay-toast local-relay-toast--error" role="alert">
+          <div className="local-relay-toast-row">
+            <div className="local-relay-toast-title">
+              {webgpuFailureRecovery.kind === "storage_quota"
+                ? "Browser Cache Quota Exceeded"
+                : webgpuFailureRecovery.kind === "shader_unsupported"
+                  ? "WebGPU Feature Unsupported"
+                  : "WebGPU Out of Memory / Device Lost"}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "1px 6px", fontSize: "0.7rem" }}
+              onClick={onDismissRecovery}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="local-relay-toast-sub">
+            <strong>{getWebGpuModelSpec(webgpuFailureRecovery.model)?.label ?? webgpuFailureRecovery.model}</strong>{" "}
+            could not finish on this GPU ({webgpuFailureRecovery.message}).
+            {!webgpuFailureRecovery.fallbackModel &&
+              " Consider switching to Local Ollama or a cloud provider in Profile > Models."}
+          </div>
+          {switchError && <div className="local-relay-toast-error">{switchError}</div>}
+          {webgpuFailureRecovery.fallbackModel && canEditWebGpuModel && onSwitchWebGpuModel && (
+            <div className="local-relay-toast-actions">
+              <button
+                type="button"
+                className="btn btn-amber btn-sm"
+                disabled={switching}
+                onClick={() =>
+                  void handleToastSwitch(
+                    webgpuFailureRecovery.fallbackModel!,
+                    fallbackSpec?.maxContextTokens ?? 4096
+                  )
+                }
+              >
+                {switching
+                  ? "Switching…"
+                  : `Switch to ${fallbackSpec?.label ?? webgpuFailureRecovery.fallbackModel}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {webgpuSpeedNudge && !webgpuFailureRecovery && (
+        <div className="local-relay-toast local-relay-toast--nudge">
+          <div className="local-relay-toast-row">
+            <div className="local-relay-toast-title">
+              {webgpuSpeedNudge.direction === "upgrade"
+                ? "Faster WebGPU Upgrade Available"
+                : "WebGPU Speed Tip"}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "1px 6px", fontSize: "0.7rem" }}
+              onClick={onDismissSpeedNudge}
+            >
+              Dismiss
+            </button>
+          </div>
+          <div className="local-relay-toast-sub">{webgpuSpeedNudge.reason}</div>
+          {switchError && <div className="local-relay-toast-error">{switchError}</div>}
+          {canEditWebGpuModel && onSwitchWebGpuModel && (
+            <div className="local-relay-toast-actions">
+              <button
+                type="button"
+                className="btn btn-amber btn-sm"
+                disabled={switching}
+                onClick={() =>
+                  void handleToastSwitch(
+                    webgpuSpeedNudge.targetModel,
+                    webgpuSpeedNudge.targetContextSize
+                  )
+                }
+              >
+                {switching
+                  ? "Switching…"
+                  : `Switch to ${nudgeTargetSpec?.label ?? webgpuSpeedNudge.targetModel}`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const LocalRelayProvider: React.FC<{
   currentUser: UserProfile | null;
+  effectiveActorModel?: EffectiveActorModelRef | null;
+  canEditWebGpuModel?: boolean;
+  onSwitchWebGpuModel?: (
+    nextModel: string,
+    opts?: { targetContextSize?: number }
+  ) => Promise<void>;
   children: React.ReactNode;
-}> = ({ currentUser, children }) => {
+}> = ({
+  currentUser,
+  effectiveActorModel = null,
+  canEditWebGpuModel = false,
+  onSwitchWebGpuModel,
+  children,
+}) => {
   const [allProviders, setAllProviders] = useState<LLMProvider[]>([]);
   const [browserProviders, setBrowserProviders] = useState<LLMProvider[]>([]);
   const [forceConnect, setForceConnect] = useState(false);
@@ -82,18 +347,40 @@ export const LocalRelayProvider: React.FC<{
   const [activeJobs, setActiveJobs] = useState(0);
   const [webgpuSupported, setWebgpuSupported] = useState<boolean | null>(null);
   const [webgpuError, setWebgpuError] = useState<string | null>(null);
+  const [webgpuCapabilities, setWebgpuCapabilities] = useState<WebGpuCapabilities | null>(null);
+  const [cachedWebGpuModels, setCachedWebGpuModels] = useState<Set<string>>(() => new Set());
+  const [cachedWebGpuModelsLoaded, setCachedWebGpuModelsLoaded] = useState(false);
   const [webgpuLoadedModel, setWebgpuLoadedModel] = useState<string | null>(() =>
     webGpuDriver.getLoadedModel()
   );
   const [webgpuProgress, setWebgpuProgress] = useState<WebGpuProgress | null>(null);
   const [clampNotice, setClampNotice] = useState<ContextClampNotice | null>(null);
+  const [webgpuFailureRecovery, setWebgpuFailureRecovery] = useState<WebGpuFailureRecovery | null>(
+    null
+  );
+  const [webgpuSpeedNudge, setWebgpuSpeedNudge] = useState<WebGpuSpeedNudge | null>(null);
+  const [webgpuAutoDowngradedFrom, setWebgpuAutoDowngradedFrom] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const inflightRef = useRef<Map<string, AbortController>>(new Map());
   const mountedRef = useRef(true);
-  const webgpuCapRef = useRef<{ supported: boolean; reason?: string }>({ supported: false });
+  const webgpuCapRef = useRef<{
+    supported: boolean;
+    reason?: string;
+    capabilities?: WebGpuCapabilities;
+  }>({ supported: false });
   const allProvidersRef = useRef<LLMProvider[]>([]);
   allProvidersRef.current = allProviders;
+  const activeJobsRef = useRef(0);
+  activeJobsRef.current = activeJobs;
+  const canEditWebGpuModelRef = useRef(canEditWebGpuModel);
+  canEditWebGpuModelRef.current = canEditWebGpuModel;
+  const activeUserIdRef = useRef<string | null>(currentUser?.id ?? null);
+  activeUserIdRef.current = currentUser?.id ?? null;
+  const effectiveActorModelRef = useRef<EffectiveActorModelRef | null>(effectiveActorModel);
+  effectiveActorModelRef.current = effectiveActorModel;
+  const speedSamplesRef = useRef<Map<string, WebGpuSpeedSample[]>>(new Map());
+  const autoDowngradeAttemptedRef = useRef<Set<string>>(new Set());
 
   const hasBrowserProviders = allProviders.some(
     (p) =>
@@ -103,6 +390,7 @@ export const LocalRelayProvider: React.FC<{
         p.type === "webgpu" ||
         p.credential_storage === "browser")
   );
+  const hasWebGpuProvider = allProviders.some((p) => p.type === "webgpu");
   const shouldConnect = Boolean(currentUser && (hasBrowserProviders || forceConnect));
 
   const refreshProviders = useCallback(async () => {
@@ -128,6 +416,19 @@ export const LocalRelayProvider: React.FC<{
     }
   }, [currentUser]);
 
+  const refreshWebGpuCacheStatus = useCallback(async () => {
+    try {
+      const { cached, ok } = await probeCachedWebGpuModels();
+      if (!mountedRef.current) return;
+      if (ok) {
+        setCachedWebGpuModels(cached);
+        setCachedWebGpuModelsLoaded(true);
+      }
+    } catch {
+      // Leave cachedWebGpuModelsLoaded unchanged if cache inspection fails.
+    }
+  }, []);
+
   const ensureConnected = useCallback(() => {
     setForceConnect(true);
   }, []);
@@ -145,18 +446,23 @@ export const LocalRelayProvider: React.FC<{
 
   useEffect(() => {
     let cancelled = false;
-    void checkWebGpuAdapter().then((res) => {
+    void probeWebGpuCapabilities().then((caps) => {
       if (cancelled || !mountedRef.current) return;
-      webgpuCapRef.current = res;
-      setWebgpuSupported(res.supported);
-      setWebgpuError(res.reason || null);
+      webgpuCapRef.current = {
+        supported: caps.supported,
+        reason: caps.reason,
+        capabilities: caps,
+      };
+      setWebgpuCapabilities(caps);
+      setWebgpuSupported(caps.supported);
+      setWebgpuError(caps.reason || null);
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(
           JSON.stringify({
             type: "relay.hello",
-            webgpu_supported: res.supported,
-            webgpu_error: res.reason || null,
+            webgpu_supported: caps.supported,
+            webgpu_error: caps.reason || null,
             loaded_webgpu_model: webGpuDriver.getLoadedModel(),
           })
         );
@@ -168,6 +474,11 @@ export const LocalRelayProvider: React.FC<{
   }, []);
 
   useEffect(() => {
+    if (!hasWebGpuProvider) return;
+    void refreshWebGpuCacheStatus();
+  }, [hasWebGpuProvider, refreshWebGpuCacheStatus]);
+
+  useEffect(() => {
     return webGpuDriver.subscribe({
       onProgress: (p) => {
         if (mountedRef.current) setWebgpuProgress(p);
@@ -175,6 +486,9 @@ export const LocalRelayProvider: React.FC<{
       onLoadedModelChange: (m) => {
         if (mountedRef.current) {
           setWebgpuLoadedModel(m);
+          if (m) {
+            void refreshWebGpuCacheStatus();
+          }
           const ws = wsRef.current;
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(
@@ -191,8 +505,34 @@ export const LocalRelayProvider: React.FC<{
       onContextClamped: (notice) => {
         if (mountedRef.current) setClampNotice(notice);
       },
+      onFailureRecovery: (recovery) => {
+        if (mountedRef.current) {
+          setWebgpuFailureRecovery(recovery);
+        }
+      },
+      onSpeedMetrics: (metrics) => {
+        if (!mountedRef.current) return;
+        const prev = speedSamplesRef.current.get(metrics.model) ?? [];
+        const next = recordWebGpuSpeedSample(prev, {
+          completionTokens: metrics.completionTokens,
+          evalDurationMs: metrics.evalDurationMs,
+        });
+        speedSamplesRef.current.set(metrics.model, next);
+
+        if (!canEditWebGpuModelRef.current) return;
+        if (readStorageFlag(speedNudgeDismissKey(activeUserIdRef.current, metrics.model))) return;
+
+        const nudge = evaluateWebGpuSpeedNudge({
+          model: metrics.model,
+          samples: next,
+          capabilities: webgpuCapRef.current.capabilities,
+        });
+        if (nudge) {
+          setWebgpuSpeedNudge(nudge);
+        }
+      },
     });
-  }, []);
+  }, [refreshWebGpuCacheStatus]);
 
   // Warn before closing tab if a browser-local generation is in progress.
   useEffect(() => {
@@ -206,6 +546,109 @@ export const LocalRelayProvider: React.FC<{
   }, [activeJobs]);
 
   const activeUserId = currentUser?.id ?? null;
+
+  useEffect(() => {
+    speedSamplesRef.current.clear();
+    setWebgpuFailureRecovery(null);
+    setWebgpuSpeedNudge(null);
+    setWebgpuAutoDowngradedFrom(null);
+  }, [activeUserId]);
+
+  useEffect(() => {
+    setWebgpuFailureRecovery(null);
+    setWebgpuSpeedNudge(null);
+    if (effectiveActorModel?.model && effectiveActorModel.model !== LOW_TIER_WEBGPU_MODEL) {
+      setWebgpuAutoDowngradedFrom(null);
+    }
+  }, [effectiveActorModel?.providerId, effectiveActorModel?.model]);
+
+  const dismissClampNotice = useCallback(() => setClampNotice(null), []);
+  const dismissFailureRecovery = useCallback(() => setWebgpuFailureRecovery(null), []);
+  const dismissAutoDowngradeNotice = useCallback(() => setWebgpuAutoDowngradedFrom(null), []);
+  const dismissSpeedNudge = useCallback(() => {
+    setWebgpuSpeedNudge((prev) => {
+      if (prev) {
+        writeStorageFlag(speedNudgeDismissKey(activeUserIdRef.current, prev.currentModel));
+      }
+      return null;
+    });
+  }, []);
+
+  const preloadWebGpu = useCallback(async (model: string, contextSize?: number | null) => {
+    await webGpuDriver.preload(model, contextSize);
+  }, []);
+  const unloadWebGpu = useCallback(async () => {
+    await webGpuDriver.unload();
+  }, []);
+
+  const switchWebGpuModel = useCallback(
+    async (nextModel: string, opts?: { targetContextSize?: number }) => {
+      const currentRef = effectiveActorModelRef.current;
+      const activeProvider = currentRef?.providerId
+        ? allProvidersRef.current.find((p) => p.id === currentRef.providerId)
+        : undefined;
+      if (activeProvider && activeProvider.type !== "webgpu") {
+        // User already switched away from WebGPU; clear stale toasts without overwriting their active provider.
+        setWebgpuFailureRecovery(null);
+        setWebgpuSpeedNudge(null);
+        return;
+      }
+      if (onSwitchWebGpuModel) {
+        await onSwitchWebGpuModel(nextModel, opts);
+      }
+      setWebgpuFailureRecovery(null);
+      setWebgpuSpeedNudge(null);
+      if (
+        activeJobsRef.current === 0 &&
+        webGpuDriver.getLoadedModel() &&
+        webGpuDriver.getLoadedModel() !== nextModel
+      ) {
+        await webGpuDriver.unload();
+      }
+    },
+    [onSwitchWebGpuModel]
+  );
+
+  // Guarded one-time Low-tier auto-down-tier from untouched, uncached 3B default to SmolLM2 1.7B.
+  useEffect(() => {
+    if (!currentUser || !canEditWebGpuModel || !onSwitchWebGpuModel) return;
+    if (!webgpuCapabilities || webgpuCapabilities.tier !== "low") return;
+    if (!cachedWebGpuModelsLoaded) return;
+    if (!effectiveActorModel?.providerId || effectiveActorModel.model !== DEFAULT_WEBGPU_MODEL) {
+      return;
+    }
+    const activeProvider = allProviders.find((p) => p.id === effectiveActorModel.providerId);
+    if (!activeProvider || activeProvider.type !== "webgpu") return;
+    if (cachedWebGpuModels.has(DEFAULT_WEBGPU_MODEL)) return;
+
+    const flagKey = lowTierHandledKey(currentUser.id);
+    if (autoDowngradeAttemptedRef.current.has(flagKey) || readStorageFlag(flagKey)) {
+      return;
+    }
+
+    autoDowngradeAttemptedRef.current.add(flagKey);
+    void switchWebGpuModel(LOW_TIER_WEBGPU_MODEL, { targetContextSize: 4096 })
+      .then(() => {
+        writeStorageFlag(flagKey);
+        if (mountedRef.current) {
+          setWebgpuAutoDowngradedFrom(DEFAULT_WEBGPU_MODEL);
+        }
+      })
+      .catch(() => {
+        autoDowngradeAttemptedRef.current.delete(flagKey);
+      });
+  }, [
+    allProviders,
+    cachedWebGpuModels,
+    cachedWebGpuModelsLoaded,
+    canEditWebGpuModel,
+    currentUser,
+    effectiveActorModel?.model,
+    effectiveActorModel?.providerId,
+    onSwitchWebGpuModel,
+    switchWebGpuModel,
+    webgpuCapabilities,
+  ]);
 
   useEffect(() => {
     if (!shouldConnect) {
@@ -349,8 +792,8 @@ export const LocalRelayProvider: React.FC<{
             code = err.code;
           } else if (err?.code === "tools_unsupported") {
             code = "tools_unsupported";
-          } else if (req.driver === "webgpu" && (lower.includes("webgpu") || lower.includes("adapter"))) {
-            code = "webgpu_unsupported";
+          } else if (req.driver === "webgpu") {
+            code = mapWebGpuRelayErrorCode(err);
           } else if (lower.includes("not installed") || (lower.includes("model") && lower.includes("not found"))) {
             code = "model_not_found";
           } else if (err instanceof TypeError || lower.includes("failed to fetch") || lower.includes("networkerror")) {
@@ -374,8 +817,13 @@ export const LocalRelayProvider: React.FC<{
     const handleProbeRequest = async (ws: WebSocket, req: RelayProbeRequest) => {
       if (req.driver === "webgpu") {
         const check = await checkWebGpuAdapter();
-        webgpuCapRef.current = check;
+        webgpuCapRef.current = {
+          supported: check.supported,
+          reason: check.reason,
+          capabilities: check.capabilities,
+        };
         if (mountedRef.current) {
+          setWebgpuCapabilities(check.capabilities);
           setWebgpuSupported(check.supported);
           setWebgpuError(check.reason || null);
         }
@@ -524,14 +972,6 @@ export const LocalRelayProvider: React.FC<{
     };
   }, [shouldConnect, activeUserId]);
 
-  const dismissClampNotice = useCallback(() => setClampNotice(null), []);
-  const preloadWebGpu = useCallback(async (model: string, contextSize?: number | null) => {
-    await webGpuDriver.preload(model, contextSize);
-  }, []);
-  const unloadWebGpu = useCallback(async () => {
-    await webGpuDriver.unload();
-  }, []);
-
   const value = useMemo<LocalRelayContextValue>(
     () => ({
       currentUserId: activeUserId,
@@ -542,10 +982,22 @@ export const LocalRelayProvider: React.FC<{
       activeJobs,
       webgpuSupported,
       webgpuError,
+      webgpuCapabilities,
+      cachedWebGpuModels,
+      cachedWebGpuModelsLoaded,
+      refreshWebGpuCacheStatus,
       webgpuLoadedModel,
       webgpuProgress,
       clampNotice,
       dismissClampNotice,
+      webgpuFailureRecovery,
+      dismissFailureRecovery,
+      webgpuSpeedNudge,
+      dismissSpeedNudge,
+      webgpuAutoDowngradedFrom,
+      dismissAutoDowngradeNotice,
+      canEditWebGpuModel,
+      switchWebGpuModel,
       preloadWebGpu,
       unloadWebGpu,
       refreshProviders,
@@ -560,10 +1012,22 @@ export const LocalRelayProvider: React.FC<{
       activeJobs,
       webgpuSupported,
       webgpuError,
+      webgpuCapabilities,
+      cachedWebGpuModels,
+      cachedWebGpuModelsLoaded,
+      refreshWebGpuCacheStatus,
       webgpuLoadedModel,
       webgpuProgress,
       clampNotice,
       dismissClampNotice,
+      webgpuFailureRecovery,
+      dismissFailureRecovery,
+      webgpuSpeedNudge,
+      dismissSpeedNudge,
+      webgpuAutoDowngradedFrom,
+      dismissAutoDowngradeNotice,
+      canEditWebGpuModel,
+      switchWebGpuModel,
       preloadWebGpu,
       unloadWebGpu,
       refreshProviders,
@@ -574,44 +1038,17 @@ export const LocalRelayProvider: React.FC<{
   return (
     <LocalRelayContext.Provider value={value}>
       {children}
-      {(webgpuProgress || clampNotice) && (
-        <div className="local-relay-toast-stack" role="status" aria-live="polite">
-          {webgpuProgress && (
-            <div className="local-relay-toast local-relay-toast--progress">
-              <div className="local-relay-toast-title">
-                Loading WebGPU Model · {Math.round(webgpuProgress.progress * 100)}%
-              </div>
-              <div className="local-relay-toast-sub">{webgpuProgress.text}</div>
-              <div className="local-relay-progress-bar">
-                <div
-                  className="local-relay-progress-fill"
-                  style={{ width: `${Math.min(100, Math.max(2, Math.round(webgpuProgress.progress * 100)))}%` }}
-                />
-              </div>
-            </div>
-          )}
-          {clampNotice && (
-            <div className="local-relay-toast local-relay-toast--warn">
-              <div className="local-relay-toast-row">
-                <div className="local-relay-toast-title">WebGPU Context Clamped</div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ padding: "1px 6px", fontSize: "0.7rem" }}
-                  onClick={dismissClampNotice}
-                >
-                  Dismiss
-                </button>
-              </div>
-              <div className="local-relay-toast-sub">
-                <strong>{clampNotice.model}</strong> was capped from{" "}
-                {clampNotice.requestedContext} to {clampNotice.effectiveContext} tokens to fit
-                browser VRAM limits.
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      <LocalRelayToastStack
+        webgpuProgress={webgpuProgress}
+        clampNotice={clampNotice}
+        onDismissClamp={dismissClampNotice}
+        webgpuFailureRecovery={webgpuFailureRecovery}
+        onDismissRecovery={dismissFailureRecovery}
+        webgpuSpeedNudge={webgpuSpeedNudge}
+        onDismissSpeedNudge={dismissSpeedNudge}
+        canEditWebGpuModel={canEditWebGpuModel}
+        onSwitchWebGpuModel={onSwitchWebGpuModel ? switchWebGpuModel : undefined}
+      />
     </LocalRelayContext.Provider>
   );
 };

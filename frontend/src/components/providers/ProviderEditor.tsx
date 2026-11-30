@@ -11,7 +11,14 @@ import {
   probeRemoteProvider,
   RemoteProviderDriverType,
 } from "../../local/remoteProviderDriver";
-import { checkWebGpuAdapter, getWebGpuModelInfos } from "../../local/webgpuCatalog";
+import { WebGpuCapabilities } from "../../local/types";
+import {
+  checkWebGpuAdapter,
+  formatBytesShort,
+  formatWebGpuTierLabel,
+  probeWebGpuCapabilities,
+} from "../../local/webgpuCapabilities";
+import { getWebGpuModelInfos } from "../../local/webgpuCatalog";
 import { useOptionalLocalRelay } from "../../providers/LocalRelayContext";
 import {
   LLMProvider,
@@ -144,7 +151,9 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProviderProbeResponse | null>(null);
   const [needsCorsSetup, setNeedsCorsSetup] = useState(false);
-  const [webgpuCheck, setWebgpuCheck] = useState<{ supported: boolean; reason?: string } | null>(null);
+  const [webgpuCheck, setWebgpuCheck] = useState<WebGpuCapabilities | null>(
+    () => relay?.webgpuCapabilities ?? null
+  );
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [blockers, setBlockers] = useState<ProviderReference[]>([]);
@@ -208,7 +217,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
   useEffect(() => {
     if (!isWebGpu) return;
     let cancelled = false;
-    void checkWebGpuAdapter().then((res) => {
+    void probeWebGpuCapabilities().then((res) => {
       if (!cancelled) setWebgpuCheck(res);
     });
     return () => {
@@ -298,7 +307,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
       if (isWebGpu) {
         relay?.ensureConnected();
         const check = await checkWebGpuAdapter();
-        setWebgpuCheck(check);
+        setWebgpuCheck(check.capabilities);
         const models = check.supported ? getWebGpuModelInfos() : [];
         if (existing) {
           const synced = await api.reportClientProbe(existing.id, {
@@ -652,11 +661,53 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             windows are automatically clamped to 4k–8k tokens per model to fit GPU memory.
           </div>
           {webgpuCheck && (
-            <div style={{ marginTop: 6, color: webgpuCheck.supported ? "var(--accent-emerald)" : "var(--accent-amber)" }}>
-              {webgpuCheck.supported
-                ? "✓ WebGPU adapter detected in this browser."
-                : `⚠ ${webgpuCheck.reason}`}
-            </div>
+            <>
+              <div style={{ marginTop: 6, color: webgpuCheck.supported ? "var(--accent-emerald)" : "var(--accent-amber)" }}>
+                {webgpuCheck.supported
+                  ? `✓ WebGPU adapter ready (${formatWebGpuTierLabel(webgpuCheck.tier)}).`
+                  : `⚠ ${webgpuCheck.reason}`}
+              </div>
+              <div className="webgpu-diag-grid">
+                <div className="webgpu-diag-item">
+                  <span className="webgpu-diag-label">Adapter</span>
+                  <span className="webgpu-diag-value">
+                    {!webgpuCheck.adapterFound
+                      ? "N/A"
+                      : [webgpuCheck.adapterInfo.vendor, webgpuCheck.adapterInfo.architecture]
+                          .filter(Boolean)
+                          .join(" / ") || "Hidden by browser"}
+                  </span>
+                </div>
+                <div className="webgpu-diag-item">
+                  <span className="webgpu-diag-label">shader-f16</span>
+                  <span className="webgpu-diag-value">
+                    {!webgpuCheck.adapterFound
+                      ? "N/A"
+                      : webgpuCheck.hasShaderF16
+                        ? "Supported"
+                        : "Missing"}
+                  </span>
+                </div>
+                <div className="webgpu-diag-item">
+                  <span className="webgpu-diag-label">Buffer / Binding</span>
+                  <span className="webgpu-diag-value">
+                    {!webgpuCheck.adapterFound
+                      ? "N/A"
+                      : `${formatBytesShort(webgpuCheck.maxBufferSize)} / ${formatBytesShort(
+                          webgpuCheck.maxStorageBufferBindingSize
+                        )}`}
+                  </span>
+                </div>
+                <div className="webgpu-diag-item">
+                  <span className="webgpu-diag-label">Free Cache Quota</span>
+                  <span className="webgpu-diag-value">
+                    {webgpuCheck.storageAvailableBytes !== null
+                      ? formatBytesShort(webgpuCheck.storageAvailableBytes)
+                      : "Unknown"}
+                  </span>
+                </div>
+              </div>
+            </>
           )}
         </div>
       )}

@@ -17,7 +17,8 @@ import {
   probeRemoteProvider,
   RemoteProviderDriverType,
 } from "../../local/remoteProviderDriver";
-import { checkWebGpuAdapter, getWebGpuModelInfos } from "../../local/webgpuCatalog";
+import { checkWebGpuAdapter } from "../../local/webgpuCapabilities";
+import { getWebGpuModelInfos } from "../../local/webgpuCatalog";
 import { useOptionalLocalRelay } from "../../providers/LocalRelayContext";
 import {
   ClientProbeReport,
@@ -52,7 +53,7 @@ export interface ProvidersStore {
   remove: (id: string) => Promise<void>;
 }
 
-const ProvidersContext = createContext<ProvidersStore | null>(null);
+export const ProvidersContext = createContext<ProvidersStore | null>(null);
 
 /**
  * Single source of truth for providers and their live status. Every tab that shows providers
