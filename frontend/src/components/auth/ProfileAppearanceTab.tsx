@@ -45,6 +45,8 @@ export interface ProfileAppearanceTabProps {
   setStatusMsg: (msg: string | null) => void;
   setErrorMsg: (msg: string | null) => void;
   onOpenImportModal?: () => void;
+  onUserUpdated?: (updated: UserProfile) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type EditorSection = "colors" | "backgrounds" | "atmosphere";
@@ -126,6 +128,8 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
   setStatusMsg,
   setErrorMsg,
   onOpenImportModal,
+  onUserUpdated,
+  onDirtyChange,
 }) => {
   const {
     themes,
@@ -177,10 +181,15 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
   }, [livePreview, draft, selectedTheme.is_builtin, setPreviewTheme]);
 
   useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
     return () => {
+      onDirtyChange?.(false);
       setPreviewTheme(null);
     };
-  }, [setPreviewTheme]);
+  }, [onDirtyChange, setPreviewTheme]);
 
   const contrastIssues = useMemo(
     () => evaluateThemeContrast(draft.config.colors),
@@ -192,12 +201,24 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
   const uploadDisabledTooltip =
     "Image uploads are currently disabled by the server administrator.";
 
+  const refreshUserQuotaStats = () => {
+    void api
+      .getAuthStatus()
+      .then((st) => {
+        if (st.user) {
+          onUserUpdated?.(st.user);
+        }
+      })
+      .catch(() => {});
+  };
+
   const handleSelectThemeCard = (theme: ThemeRecord) => {
     setStatusMsg(null);
     setErrorMsg(null);
     setSelectedThemeId(theme.id);
     setDraft(cloneThemeRecord(theme));
     setDirty(false);
+    setLivePreview(false);
   };
 
   const handleSelectTarget = (target: SchematicTarget) => {
@@ -279,13 +300,28 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
 
   const handleSave = async (andApply: boolean) => {
     if (draft.is_builtin) return;
+    const cleanName = draft.name.trim();
+    const cleanTitle = draft.config.labels.home_title.trim();
+    const cleanSubtitle = draft.config.labels.home_subtitle.trim();
+    if (!cleanName || !cleanTitle || !cleanSubtitle) {
+      setErrorMsg("Theme name, Home Hero Title, and Home Hero Subtitle cannot be empty.");
+      return;
+    }
+    const cleanConfig: ThemeConfig = {
+      ...draft.config,
+      labels: {
+        ...draft.config.labels,
+        home_title: cleanTitle,
+        home_subtitle: cleanSubtitle,
+      },
+    };
     setBusy(true);
     setErrorMsg(null);
     try {
       const saved = await api.updateTheme(draft.id, {
-        name: draft.name,
-        description: draft.description,
-        config: draft.config,
+        name: cleanName,
+        description: draft.description.trim(),
+        config: cleanConfig,
       });
       if (andApply) {
         await activateTheme(saved.id);
@@ -319,6 +355,7 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
       const nextId = res.active_theme_id || BUILTIN_SCIFI_FALLBACK.id;
       setSelectedThemeId(nextId);
       setDirty(false);
+      refreshUserQuotaStats();
       setStatusMsg(`Deleted theme "${themeName}".`);
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to delete theme.");
@@ -353,6 +390,7 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
         },
       }));
       await refreshThemes();
+      refreshUserQuotaStats();
       setStatusMsg(`Uploaded background image for ${slot.replace(/_/g, " ")}.`);
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to upload theme background.");
@@ -383,6 +421,7 @@ export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({
         },
       }));
       await refreshThemes();
+      refreshUserQuotaStats();
       setStatusMsg(`Cleared background image for ${slot.replace(/_/g, " ")}.`);
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to clear background image.");

@@ -571,3 +571,180 @@ def test_zcc_theme_export_import_conflicts_and_graceful_fallbacks(
         headers=headers_dst,
     )
     assert bad_inspect.status_code == 400
+
+
+def test_theme_security_clamping_sanitization_and_zcc_edge_cases(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    """Cover audit findings: accent_error clamp, label sanitization, skip/ID-precedence, dedup, corrupt fallback."""
+    from app.schemas.theme import ThemeRecord
+    from app.services.import_export_service import _serialize_theme_for_zcc
+
+    client, repo, _media_dir = api_env
+    headers_a, user_a, _ = api_user_factory("audit_owner_a")
+    headers_b, user_b, _ = api_user_factory("audit_owner_b")
+
+    # 1. Protected accent_error: non-error hexes clamp to #f43f5e; built-in reds preserved
+    cfg_spoof = BUILTIN_THEMES[0].config.model_copy(deep=True)
+    cfg_spoof.colors.accent_error = "#10b981"
+    created = client.post(
+        "/api/themes",
+        json={"name": "Safe Err", "config": cfg_spoof.model_dump()},
+        headers=headers_a,
+    )
+    assert created.status_code == 201
+    assert created.json()["config"]["colors"]["accent_error"] == "#f43f5e"
+
+    cfg_red = BUILTIN_THEMES[1].config.model_copy(deep=True)
+    assert cfg_red.colors.accent_error == "#e11d48"
+    kept = client.post(
+        "/api/themes",
+        json={"name": "Crimson Err", "config": cfg_red.model_dump()},
+        headers=headers_a,
+    )
+    assert kept.status_code == 201
+    assert kept.json()["config"]["colors"]["accent_error"] == "#e11d48"
+
+    # 2. Direct repository sanitization strips HTML tags and control characters
+    sanitized_rec = repo.create_user_theme(
+        user_a,
+        name="  <b>Neon</b>\x07 Guild  ",
+        description="<script>alert(1)</script>Warm\tNotes",
+        config=ThemeConfig(),
+    )
+    assert sanitized_rec.name == "Neon Guild"
+    assert sanitized_rec.description == "alert(1)Warm Notes"
+
+    # 3. _serialize_theme_for_zcc refuses cross-tenant asset_id even if forced in config
+    up_a = client.post(
+        f"/api/themes/{created.json()['id']}/backgrounds/home_bg",
+        files={"file": ("bg.png", _png_bytes(120, 120), "image/png")},
+        headers=headers_a,
+    )
+    assert up_a.status_code == 200
+    a_asset_id = up_a.json()["config"]["backgrounds"]["home_bg"]["image_asset_id"]
+    evil_rec = ThemeRecord(
+        id="thm_cross",
+        name="Cross",
+        description="",
+        is_builtin=False,
+        config=up_a.json()["config"],
+        created_at="2026-01-01T00:00:00Z",
+        updated_at="2026-01-01T00:00:00Z",
+    )
+    media_out: dict[str, Path] = {}
+    _serialize_theme_for_zcc(
+        evil_rec, repo=repo, owner_id=user_b, media_sources=media_out, include_media=True
+    )
+    assert media_out == {}
+
+    # 4. .zcc import: default_conflict_strategy="skip" imports non-conflicting themes & skips conflicting
+    existing_b = repo.create_user_theme(user_b, name="Conflict Only", config=ThemeConfig())
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        shared_png = _png_bytes(160, 120, (70, 90, 140))
+        zf.writestr("media/themes/shared.png", shared_png)
+        zf.writestr("media/themes/corrupt.png", b"not-a-valid-image-payload")
+        themes_payload = [
+            {
+                "id": existing_b.id,
+                "name": "Conflict Only",
+                "description": "",
+                "config": ThemeConfig().model_dump(),
+            },
+            {
+                "id": "",  # ID-less brand-new theme sharing image across 2 slots + 1 corrupt slot
+                "name": "<i>Brand New Multi</i>",
+                "description": "<b>Fresh</b> theme",
+                "config": {
+                    "backgrounds": {
+                        "home_bg": {"fallback_color": "#111621", "bundled_image": "media/themes/shared.png"},
+                        "campaign_chat_bg": {"fallback_color": "#111621", "bundled_image": "media/themes/shared.png"},
+                        "campaign_left_pane_bg": {"fallback_color": "#111621", "bundled_image": "media/themes/corrupt.png"},
+                    }
+                },
+            },
+        ]
+        zf.writestr("themes.json", json.dumps(themes_payload))
+
+    insp = client.post(
+        "/api/import/inspect",
+        files={"file": ("audit_edge.zcc", zbuf.getvalue(), "application/octet-stream")},
+        headers=headers_b,
+    )
+    assert insp.status_code == 200
+    insp_data = insp.json()
+    assert insp_data["themes"][1]["name"] == "Brand New Multi"
+    assert insp_data["themes"][1]["description"] == "Fresh theme"
+    assert any(c["incoming_id"] == existing_b.id for c in insp_data["conflicts"])
+
+    commit_skip = client.post(
+        "/api/import/commit",
+        json={
+            "staged_token": insp_data["staged_token"],
+            "default_conflict_strategy": "skip",
+        },
+        headers=headers_b,
+    )
+    assert commit_skip.status_code == 200
+    cs = commit_skip.json()
+    assert len(cs["imported_themes"]) == 1  # Brand New Multi imported; Conflict Only skipped
+    assert "Theme: Conflict Only" in cs["skipped_entities"]
+    assert any("could not be processed" in w for w in cs["warnings"])
+
+    imported_multi = repo.get_user_theme(user_b, cs["imported_themes"][0])
+    a1 = imported_multi.config.backgrounds.home_bg.image_asset_id
+    a2 = imported_multi.config.backgrounds.campaign_chat_bg.image_asset_id
+    assert a1 is not None and a1 == a2  # deduplicated to a single media_assets row
+    assert imported_multi.config.backgrounds.campaign_left_pane_bg.image_asset_id is None
+    assert repo.count_theme_asset_references(user_b, a1) == 2
+
+    # 5. ID-first conflict precedence on overwrite (ID match wins over another theme matching name)
+    id_target = repo.create_user_theme(user_b, name="Original By ID", description="before", config=ThemeConfig())
+    _name_decoy = repo.create_user_theme(user_b, name="Target Name", description="decoy", config=ThemeConfig())
+    zbuf2 = io.BytesIO()
+    with zipfile.ZipFile(zbuf2, "w") as zf:
+        zf.writestr(
+            "themes.json",
+            json.dumps(
+                [
+                    {
+                        "id": id_target.id,
+                        "name": "Target Name",
+                        "description": "updated by id",
+                        "config": ThemeConfig().model_dump(),
+                    },
+                    {
+                        "id": "",  # ID-less conflict matching name
+                        "name": "Original By ID",
+                        "description": "",
+                        "config": ThemeConfig().model_dump(),
+                    },
+                ]
+            ),
+        )
+    insp2 = client.post(
+        "/api/import/inspect",
+        files={"file": ("precedence.zcc", zbuf2.getvalue(), "application/octet-stream")},
+        headers=headers_b,
+    ).json()
+    assert all(c["incoming_id"] for c in insp2["conflicts"])
+    assert any(
+        c["incoming_id"] == id_target.id and c["existing_id"] == id_target.id
+        for c in insp2["conflicts"]
+    )
+    ow_res = client.post(
+        "/api/import/commit",
+        json={
+            "staged_token": insp2["staged_token"],
+            "conflict_strategies": {
+                id_target.id: "overwrite",
+                "Original By ID": "skip",
+            },
+        },
+        headers=headers_b,
+    )
+    assert ow_res.status_code == 200
+    assert repo.get_user_theme(user_b, id_target.id).description == "updated by id"
+    assert a_asset_id != a1

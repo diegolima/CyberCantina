@@ -373,7 +373,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
             <Package size={18} />
             Export CyberCantina Package (.zcc)
           </span>
-          <button type="button" className="btn" onClick={onClose} disabled={exporting}>
+          <button type="button" className="btn" onClick={onClose} disabled={exporting} aria-label="Close">
             <X size={15} />
           </button>
         </div>

@@ -35,6 +35,7 @@ export interface ProfileModalProps {
   initialModelSettings?: ProfileModelSettingsResponse | null;
   onClose: () => void;
   onOpenImportModal?: () => void;
+  onAppearanceDirtyChange?: (dirty: boolean) => void;
   onUserUpdated: (updated: UserProfile, singleUserMode?: boolean) => void;
   onAccountReset: () => Promise<void>;
   onAccountDeleted: () => Promise<void>;
@@ -51,6 +52,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   initialModelSettings = null,
   onClose,
   onOpenImportModal,
+  onAppearanceDirtyChange,
   onUserUpdated,
   onAccountReset,
   onAccountDeleted,
@@ -209,6 +211,8 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
               setStatusMsg={setStatusMsg}
               setErrorMsg={setErrorMsg}
               onOpenImportModal={onOpenImportModal}
+              onUserUpdated={onUserUpdated}
+              onDirtyChange={onAppearanceDirtyChange}
             />
           )}
 

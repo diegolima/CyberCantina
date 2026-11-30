@@ -12,12 +12,9 @@
   overflow: hidden;
 }
 
-.chat-stage > :not(.theme-pane-backdrop) {
-  position: relative;
-  z-index: 1;
-}
-
 .stage-header {
+  position: relative;
+  z-index: 2;
   padding: 13px 22px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-dark-deep);
@@ -179,6 +176,7 @@
 
 .chat-stage-feed-region {
   position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 0;
   display: flex;

@@ -19,6 +19,7 @@ from app.schemas.theme import (
     ThemeConfig,
     ThemeRecord,
     get_builtin_theme,
+    sanitize_plain_label,
 )
 
 
@@ -222,9 +223,10 @@ class ThemesMixin:
         theme_id: str | None = None,
     ) -> ThemeRecord:
         """Create a new custom theme owned by user_id, verifying any referenced theme asset ownership."""
-        clean_name = name.strip()
+        clean_name = sanitize_plain_label(name)[:60]
         if not clean_name:
             raise ValueError("Theme name cannot be empty.")
+        clean_desc = sanitize_plain_label(description)[:200]
         tid = theme_id or f"thm_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
 
@@ -260,7 +262,7 @@ class ThemesMixin:
                 INSERT INTO user_themes (id, owner_id, name, description, config_json, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (tid, user_id, clean_name, description.strip(), stored_json, now, now),
+                (tid, user_id, clean_name, clean_desc, stored_json, now, now),
             )
             if activate:
                 conn.execute(
@@ -283,7 +285,8 @@ class ThemesMixin:
     ) -> ThemeRecord:
         """Clone a built-in or user-owned theme into a new persisted custom theme (sharing owned media refs)."""
         source = self.get_user_theme(user_id, source_theme_id)
-        copy_name = (name.strip() if isinstance(name, str) and name.strip() else f"{source.name} (Copy)")[:60]
+        sanitized_override = sanitize_plain_label(name) if isinstance(name, str) else ""
+        copy_name = (sanitized_override if sanitized_override else f"{source.name[:53]} (Copy)")[:60]
         return self.create_user_theme(
             user_id,
             name=copy_name,
@@ -320,8 +323,15 @@ class ThemesMixin:
             existing_cfg = ThemeConfig.model_validate(json.loads(row["config_json"] or "{}"))
             outgoing_asset_ids = _extract_slot_asset_ids(existing_cfg.model_dump())
 
-            new_name = name.strip() if isinstance(name, str) and name.strip() else str(row["name"])
-            new_desc = description.strip() if description is not None else str(row["description"] or "")
+            sanitized_name = sanitize_plain_label(name)[:60] if isinstance(name, str) else ""
+            if isinstance(name, str) and not sanitized_name:
+                raise ValueError("Theme name cannot be empty.")
+            new_name = sanitized_name if sanitized_name else str(row["name"])
+            new_desc = (
+                sanitize_plain_label(description)[:200]
+                if description is not None
+                else str(row["description"] or "")
+            )
 
             if config is not None:
                 merged_cfg = config.model_copy(deep=True)

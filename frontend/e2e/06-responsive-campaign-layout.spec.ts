@@ -21,6 +21,26 @@ test.describe("06 - Responsive 3-Pane Campaign Layout & Mobile Drawers", () => {
     await expect(chatStage).toBeVisible();
     await expect(rightInspector).toBeVisible();
 
+    // Verify composer-bar keeps elevated z-index over chat feed and Context Health modal stays fixed
+    const composerZ = await page.locator(".composer-bar").evaluate((el) => {
+      return Number(window.getComputedStyle(el).zIndex);
+    });
+    expect(composerZ).toBeGreaterThanOrEqual(25);
+    await page.locator(".context-health-pill").click();
+    const healthDialog = page.getByRole("dialog");
+    await expect(healthDialog).toBeVisible();
+    const modalBackdropStyles = await page
+      .locator(".modal-backdrop")
+      .first()
+      .evaluate((el) => {
+        const st = window.getComputedStyle(el);
+        return { position: st.position, zIndex: st.zIndex };
+      });
+    expect(modalBackdropStyles.position).toBe("fixed");
+    expect(Number(modalBackdropStyles.zIndex)).toBeGreaterThanOrEqual(50);
+    await page.keyboard.press("Escape");
+    await expect(healthDialog).toBeHidden();
+
     // 1. Collapse left sidebar to icon rail and expand it back
     await page
       .getByRole("button", { name: "Collapse sidebar to icon rail" })

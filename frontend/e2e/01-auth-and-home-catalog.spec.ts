@@ -66,6 +66,22 @@ test.describe("01 - Auth Gate, Admin Banners, Home Catalog & Browser Credential 
       page.getByText("Control Deck", { exact: true })
     ).toBeVisible();
 
+    // Verify Home Export modal backdrop keeps fixed full-screen stacking (above HomeScreen navbar)
+    await page.getByRole("button", { name: /^Export$/i }).click();
+    const exportDialog = page.getByRole("dialog");
+    await expect(exportDialog).toBeVisible();
+    const exportBackdropStyles = await page
+      .locator(".modal-backdrop")
+      .first()
+      .evaluate((el) => {
+        const st = window.getComputedStyle(el);
+        return { position: st.position, zIndex: st.zIndex };
+      });
+    expect(exportBackdropStyles.position).toBe("fixed");
+    expect(Number(exportBackdropStyles.zIndex)).toBeGreaterThanOrEqual(50);
+    await exportDialog.getByRole("button", { name: "Close" }).click();
+    await expect(exportDialog).toBeHidden();
+
     // Open Characters catalog picker from HomeScreen card
     await page.locator(".home-card", { hasText: "Characters" }).click();
     await expect(page.getByText("Select Character")).toBeVisible();

@@ -6,6 +6,12 @@ import type {
 import { parseHexRgb, relativeLuminance } from "./themeContrast";
 
 export const DEFAULT_THEME_ID = "builtin_scifi";
+export const DEFAULT_ERROR_HEX = "#f43f5e";
+export const PROTECTED_ERROR_HEXES: ReadonlySet<string> = new Set([
+  "#f43f5e",
+  "#e11d48",
+  "#ef4444",
+]);
 const CACHE_KEY_PREFIX = "cybercantina.active_theme.";
 
 export const BUILTIN_SCIFI_FALLBACK: ThemeRecord = {
@@ -119,8 +125,11 @@ export function buildThemeCssVariables(theme: ThemeRecord): Record<string, strin
       : mixHex(colors.accent_secondary, "#ffffff", 0.35);
   const secondaryBright = mixHex(colors.accent_secondary, "#ffffff", 0.25);
 
-  const errorFg = mixHex(colors.accent_error, "#ffffff", 0.45);
-  const errorFgSoft = mixHex(colors.accent_error, "#ffffff", 0.65);
+  const safeErrorColor = PROTECTED_ERROR_HEXES.has(colors.accent_error.toLowerCase())
+    ? colors.accent_error.toLowerCase()
+    : DEFAULT_ERROR_HEX;
+  const errorFg = mixHex(safeErrorColor, "#ffffff", 0.45);
+  const errorFgSoft = mixHex(safeErrorColor, "#ffffff", 0.65);
 
   return {
     "--bg-deep": colors.bg_deep,
@@ -135,7 +144,7 @@ export function buildThemeCssVariables(theme: ThemeRecord): Record<string, strin
 
     "--accent-primary": colors.accent_primary,
     "--accent-secondary": colors.accent_secondary,
-    "--accent-error": colors.accent_error,
+    "--accent-error": safeErrorColor,
 
     // Alias --accent-amber/--amber-* and --accent-cyan/--cyan-* to theme primary/secondary
     // so existing UI chrome re-themes cohesively while semantic warnings use --status-warning*.
@@ -157,11 +166,11 @@ export function buildThemeCssVariables(theme: ThemeRecord): Record<string, strin
     "--cyan-fg": secondaryFg,
     "--cyan-fg-bright": secondaryBright,
 
-    "--accent-rose": colors.accent_error,
-    "--rose-bg-subtle": hexToRgba(colors.accent_error, 0.10),
-    "--rose-bg": hexToRgba(colors.accent_error, 0.15),
-    "--rose-bg-hover": hexToRgba(colors.accent_error, 0.26),
-    "--rose-border": hexToRgba(colors.accent_error, 0.45),
+    "--accent-rose": safeErrorColor,
+    "--rose-bg-subtle": hexToRgba(safeErrorColor, 0.10),
+    "--rose-bg": hexToRgba(safeErrorColor, 0.15),
+    "--rose-bg-hover": hexToRgba(safeErrorColor, 0.26),
+    "--rose-border": hexToRgba(safeErrorColor, 0.45),
     "--rose-fg": errorFg,
     "--rose-fg-soft": errorFgSoft,
 

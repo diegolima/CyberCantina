@@ -226,6 +226,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
 }) => {
   const { invalidateThemeCache, refreshThemes } = useTheme();
   const [showThemeImportModal, setShowThemeImportModal] = useState(false);
+  const [appearanceDirty, setAppearanceDirty] = useState(false);
 
   useOverlayBackHandler({
     id: "seed-update-modal",
@@ -248,14 +249,22 @@ export const AppModals: React.FC<AppModalsProps> = ({
     },
   });
 
-  useOverlayBackHandler({
+  const { requestClose: requestProfileClose } = useOverlayBackHandler({
     id: "profile-modal",
     isOpen: Boolean(showProfileModal && currentUser),
+    isDirty: appearanceDirty,
     onClose: () => {
+      setAppearanceDirty(false);
       setShowProfileModal(false);
       setProfileInitialSubTab(undefined);
       void api.getProfileModels().then(setProfileModels).catch(() => {});
     },
+  });
+
+  useOverlayBackHandler({
+    id: "theme-import-modal",
+    isOpen: showThemeImportModal,
+    onClose: () => setShowThemeImportModal(false),
   });
 
   useOverlayBackHandler({
@@ -407,12 +416,10 @@ export const AppModals: React.FC<AppModalsProps> = ({
           appSettings={appSettings}
           initialTab={profileInitialTab}
           initialSubTab={profileInitialSubTab}
-          onClose={() => {
-            setShowProfileModal(false);
-            setProfileInitialSubTab(undefined);
-            void api.getProfileModels().then(setProfileModels).catch(() => {});
-          }}
+          onClose={requestProfileClose}
+          onAppearanceDirtyChange={setAppearanceDirty}
           onOpenImportModal={() => {
+            setAppearanceDirty(false);
             setShowProfileModal(false);
             setShowThemeImportModal(true);
           }}

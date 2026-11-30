@@ -346,4 +346,48 @@ describe("Appearance Studio & UI Theme Surfaces", () => {
     expect(html).toContain("UI Themes (0/2)");
     expect(html).toContain("Candlelit Tavern");
   });
+
+  it("renders schematic preview slot backgrounds as clipped <img> layers rather than inline CSS url()", () => {
+    const imgConfig = {
+      ...BUILTIN_SCIFI_FALLBACK.config,
+      backgrounds: {
+        ...BUILTIN_SCIFI_FALLBACK.config.backgrounds,
+        home_bg: {
+          ...BUILTIN_SCIFI_FALLBACK.config.backgrounds.home_bg,
+          image_asset_id: "tbg_abc",
+          image_url: "/api/media/assets/tbg_abc",
+          blur_px: 4,
+        },
+        campaign_chat_bg: {
+          ...BUILTIN_SCIFI_FALLBACK.config.backgrounds.campaign_chat_bg,
+          image_asset_id: "tbg_xyz",
+          image_url: "/api/media/assets/tbg_xyz",
+        },
+      },
+    };
+    const homeHtml = renderToStaticMarkup(
+      <ThemeSchematicPreview
+        config={imgConfig}
+        view="home"
+        onViewChange={vi.fn()}
+        selectedTarget={null}
+        onSelectTarget={vi.fn()}
+      />
+    );
+    expect(homeHtml).toContain('class="theme-schematic-bg-img"');
+    expect(homeHtml).toContain('src="/api/media/assets/tbg_abc"');
+    expect(homeHtml).not.toContain("background-image:url(");
+
+    const campHtml = renderToStaticMarkup(
+      <ThemeSchematicPreview
+        config={imgConfig}
+        view="campaign"
+        onViewChange={vi.fn()}
+        selectedTarget={null}
+        onSelectTarget={vi.fn()}
+      />
+    );
+    expect(campHtml).toContain('src="/api/media/assets/tbg_xyz"');
+    expect(campHtml).not.toContain("background-image:url(");
+  });
 });

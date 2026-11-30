@@ -14,12 +14,8 @@
   background: var(--theme-home-fallback, var(--bg-deep));
 }
 
-.home-screen > :not(.theme-pane-backdrop) {
-  position: relative;
-  z-index: 1;
-}
-
 .home-navbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -131,6 +127,8 @@
 }
 
 .home-body {
+  position: relative;
+  z-index: 1;
   flex: 1;
   overflow-y: auto;
   padding: 32px max(40px, env(safe-area-inset-right)) max(36px, env(safe-area-inset-bottom))

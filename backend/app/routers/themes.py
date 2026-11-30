@@ -106,12 +106,13 @@ def duplicate_theme(
     repo = get_repo()
     body = req or ThemeDuplicateRequest()
     try:
-        duplicated = repo.duplicate_theme(
-            current_user.id,
-            theme_id,
-            name=body.name,
-            activate=body.activate,
-        )
+        with get_user_media_lock(current_user.id):
+            duplicated = repo.duplicate_theme(
+                current_user.id,
+                theme_id,
+                name=body.name,
+                activate=body.activate,
+            )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Theme not found.") from exc
     except ValueError as exc:
@@ -153,7 +154,12 @@ def delete_theme(
     """Delete a user-owned custom theme and clean up any unreferenced background media."""
     repo = get_repo()
     try:
-        deleted = repo.delete_user_theme(current_user.id, theme_id)
+        with get_user_media_lock(current_user.id):
+            deleted = repo.delete_user_theme(current_user.id, theme_id)
+            if deleted:
+                active_id = repo.get_active_theme_id(current_user.id)
+            else:
+                active_id = ""
     except PermissionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
@@ -161,7 +167,7 @@ def delete_theme(
     return {
         "deleted": True,
         "theme_id": theme_id,
-        "active_theme_id": repo.get_active_theme_id(current_user.id),
+        "active_theme_id": active_id,
     }
 
 
@@ -266,7 +272,8 @@ def clear_theme_background(
     """Clear a custom theme's background slot image back to its fallback color."""
     repo = get_repo()
     try:
-        return repo.clear_theme_background_asset(current_user.id, theme_id, slot)
+        with get_user_media_lock(current_user.id):
+            return repo.clear_theme_background_asset(current_user.id, theme_id, slot)
     except PermissionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:

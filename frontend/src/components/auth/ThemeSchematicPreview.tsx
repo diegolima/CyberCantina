@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Image as ImageIcon, Layout, MessageSquare } from "lucide-react";
 import type { ThemeBackgroundSlot, ThemeConfig } from "../../types";
 import { ThemeHeroIconGlyph } from "../shared/ThemeHeroIconGlyph";
@@ -53,6 +53,63 @@ export const ThemeSchematicPreview: React.FC<ThemeSchematicPreviewProps> = ({
   const displayFont = FONT_PREVIEW_STACKS[atmosphere.font_preset];
   const cardRadius = RADIUS_PREVIEW_PX[atmosphere.radius_preset];
   const cardAlpha = Math.max(0.55, Math.min(1, atmosphere.card_opacity));
+
+  const [failedUrlsBySlot, setFailedUrlsBySlot] = useState<
+    Partial<Record<ThemeBackgroundSlot, string>>
+  >({});
+
+  useEffect(() => {
+    setFailedUrlsBySlot((prev) => {
+      let changed = false;
+      const next: Partial<Record<ThemeBackgroundSlot, string>> = { ...prev };
+      for (const slot of [
+        "home_bg",
+        "campaign_chat_bg",
+        "campaign_left_pane_bg",
+        "campaign_right_pane_bg",
+      ] as ThemeBackgroundSlot[]) {
+        if (next[slot] && next[slot] !== backgrounds[slot].image_url) {
+          delete next[slot];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [backgrounds]);
+
+  const renderSlotBackdrop = (slot: ThemeBackgroundSlot) => {
+    const slotCfg = backgrounds[slot];
+    if (!slotCfg.image_url || failedUrlsBySlot[slot] === slotCfg.image_url) {
+      return null;
+    }
+    const blurPx = Math.max(0, Math.min(6, Math.round(slotCfg.blur_px || 0)));
+    return (
+      <div className="theme-schematic-bg-layer" aria-hidden="true">
+        <img
+          src={slotCfg.image_url}
+          alt=""
+          className="theme-schematic-bg-img"
+          onError={() =>
+            setFailedUrlsBySlot((prev) => ({
+              ...prev,
+              [slot]: slotCfg.image_url ?? undefined,
+            }))
+          }
+          style={{
+            filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
+            transform: blurPx > 0 ? "scale(1.06)" : undefined,
+          }}
+        />
+        <div
+          className="theme-schematic-bg-scrim"
+          style={{
+            background: slotCfg.fallback_color,
+            opacity: slotCfg.dim_opacity,
+          }}
+        />
+      </div>
+    );
+  };
 
   const renderBgBadge = (slot: ThemeBackgroundSlot, title: string) => {
     const slotCfg = backgrounds[slot];
@@ -113,23 +170,7 @@ export const ThemeSchematicPreview: React.FC<ThemeSchematicPreviewProps> = ({
           style={{ background: backgrounds.home_bg.image_url ? backgrounds.home_bg.fallback_color : colors.bg_deep }}
           onClick={() => onSelectTarget({ kind: "color", role: "bg_deep" })}
         >
-          {backgrounds.home_bg.image_url && (
-            <div
-              className="theme-schematic-bg-layer"
-              style={{
-                backgroundImage: `url(${backgrounds.home_bg.image_url})`,
-                filter: backgrounds.home_bg.blur_px > 0 ? `blur(${Math.min(6, backgrounds.home_bg.blur_px)}px)` : undefined,
-              }}
-            >
-              <div
-                className="theme-schematic-bg-scrim"
-                style={{
-                  background: backgrounds.home_bg.fallback_color,
-                  opacity: backgrounds.home_bg.dim_opacity,
-                }}
-              />
-            </div>
-          )}
+          {renderSlotBackdrop("home_bg")}
 
           <div className="theme-schematic-home-content">
             <div
@@ -265,22 +306,7 @@ export const ThemeSchematicPreview: React.FC<ThemeSchematicPreviewProps> = ({
               onSelectTarget({ kind: "background", slot: "campaign_left_pane_bg" })
             }
           >
-            {backgrounds.campaign_left_pane_bg.image_url && (
-              <div
-                className="theme-schematic-bg-layer"
-                style={{
-                  backgroundImage: `url(${backgrounds.campaign_left_pane_bg.image_url})`,
-                }}
-              >
-                <div
-                  className="theme-schematic-bg-scrim"
-                  style={{
-                    background: backgrounds.campaign_left_pane_bg.fallback_color,
-                    opacity: backgrounds.campaign_left_pane_bg.dim_opacity,
-                  }}
-                />
-              </div>
-            )}
+            {renderSlotBackdrop("campaign_left_pane_bg")}
             <div className="theme-schematic-pane-inner">
               {renderBgBadge("campaign_left_pane_bg", "Left")}
               <div
@@ -311,22 +337,7 @@ export const ThemeSchematicPreview: React.FC<ThemeSchematicPreviewProps> = ({
               onSelectTarget({ kind: "background", slot: "campaign_chat_bg" })
             }
           >
-            {backgrounds.campaign_chat_bg.image_url && (
-              <div
-                className="theme-schematic-bg-layer"
-                style={{
-                  backgroundImage: `url(${backgrounds.campaign_chat_bg.image_url})`,
-                }}
-              >
-                <div
-                  className="theme-schematic-bg-scrim"
-                  style={{
-                    background: backgrounds.campaign_chat_bg.fallback_color,
-                    opacity: backgrounds.campaign_chat_bg.dim_opacity,
-                  }}
-                />
-              </div>
-            )}
+            {renderSlotBackdrop("campaign_chat_bg")}
             <div className="theme-schematic-pane-inner">
               {renderBgBadge("campaign_chat_bg", "Chat")}
               <div
@@ -385,22 +396,7 @@ export const ThemeSchematicPreview: React.FC<ThemeSchematicPreviewProps> = ({
               onSelectTarget({ kind: "background", slot: "campaign_right_pane_bg" })
             }
           >
-            {backgrounds.campaign_right_pane_bg.image_url && (
-              <div
-                className="theme-schematic-bg-layer"
-                style={{
-                  backgroundImage: `url(${backgrounds.campaign_right_pane_bg.image_url})`,
-                }}
-              >
-                <div
-                  className="theme-schematic-bg-scrim"
-                  style={{
-                    background: backgrounds.campaign_right_pane_bg.fallback_color,
-                    opacity: backgrounds.campaign_right_pane_bg.dim_opacity,
-                  }}
-                />
-              </div>
-            )}
+            {renderSlotBackdrop("campaign_right_pane_bg")}
             <div className="theme-schematic-pane-inner">
               {renderBgBadge("campaign_right_pane_bg", "Right")}
               <div

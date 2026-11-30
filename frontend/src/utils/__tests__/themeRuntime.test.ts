@@ -67,6 +67,17 @@ describe("themeContrast & themeRuntime", () => {
     expect(vars["--card-surface-opacity"]).toBe("0.9");
     expect(vars["--status-warning"]).toBeUndefined();
 
+    // Non-error accent_error values are clamped to #f43f5e
+    const clampedVars = buildThemeCssVariables({
+      ...animeTheme,
+      config: {
+        ...animeTheme.config,
+        colors: { ...animeTheme.config.colors, accent_error: "#10b981" },
+      },
+    });
+    expect(clampedVars["--accent-error"]).toBe("#f43f5e");
+    expect(clampedVars["--accent-rose"]).toBe("#f43f5e");
+
     // Verify applyThemeToDocument updates CSS vars, data attributes, and <meta name="theme-color">
     const props = new Map<string, string>();
     const attrs = new Map<string, string>();

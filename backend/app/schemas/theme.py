@@ -43,6 +43,8 @@ BUILTIN_THEME_IDS: Final[tuple[str, ...]] = (
     "builtin_anime",
 )
 
+DEFAULT_ERROR_HEX: Final[str] = "#f43f5e"
+PROTECTED_ERROR_HEXES: Final[frozenset[str]] = frozenset({"#f43f5e", "#e11d48", "#ef4444"})
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 _BUILTIN_TIMESTAMP = "2026-01-01T00:00:00+00:00"
@@ -57,12 +59,16 @@ def _normalize_hex_color(value: str) -> str:
     return cleaned.lower()
 
 
-def _sanitize_plain_label(value: str) -> str:
+def sanitize_plain_label(value: str) -> str:
+    """Strip ASCII control characters and HTML tags, collapsing excess whitespace."""
     if not isinstance(value, str):
         raise ValueError("Label must be a string.")
     no_ctrl = "".join(ch if (ch >= " " or ch == "\t") else " " for ch in value)
     no_tags = _HTML_TAG_RE.sub("", no_ctrl)
     return " ".join(no_tags.split()).strip()
+
+
+_sanitize_plain_label = sanitize_plain_label
 
 
 class ThemeColors(BaseModel):
@@ -74,7 +80,7 @@ class ThemeColors(BaseModel):
     border_subtle: str = "#252f42"
     accent_primary: str = "#f59e0b"
     accent_secondary: str = "#06b6d4"
-    accent_error: str = "#f43f5e"
+    accent_error: str = DEFAULT_ERROR_HEX
 
     @field_validator(
         "bg_deep",
@@ -89,6 +95,11 @@ class ThemeColors(BaseModel):
     @classmethod
     def _validate_hex(cls, value: str) -> str:
         return _normalize_hex_color(value)
+
+    @field_validator("accent_error", mode="after")
+    @classmethod
+    def _clamp_protected_error_color(cls, value: str) -> str:
+        return value if value in PROTECTED_ERROR_HEXES else DEFAULT_ERROR_HEX
 
 
 class ThemeBackgroundSlotConfig(BaseModel):
