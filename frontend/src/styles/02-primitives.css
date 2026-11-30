@@ -265,7 +265,7 @@
 .ui-empty-state--dashed-dark {
   border-radius: 10px;
   border: 1px dashed var(--border-subtle);
-  background: rgba(15, 23, 42, 0.35);
+  background: var(--surface-dark-soft);
 }
 
 .ui-empty-state--fill {

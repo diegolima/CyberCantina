@@ -8,6 +8,7 @@ import {
   Globe,
   Lock,
   Package,
+  Palette,
   Search,
   Square,
   Upload,
@@ -17,7 +18,12 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useModalDialog } from "../hooks/useModalDialog";
-import { CharacterRecord, PersonaRecord, WorldRecord } from "../types";
+import {
+  CharacterRecord,
+  PersonaRecord,
+  ThemeRecord,
+  WorldRecord,
+} from "../types";
 import {
   collectExportableVideos,
   computeSuggestedBundleName,
@@ -34,6 +40,7 @@ export interface ExportBundleModalProps {
   characters: CharacterRecord[];
   worlds: WorldRecord[];
   personas: PersonaRecord[];
+  themes?: ThemeRecord[];
   onClose: () => void;
 }
 
@@ -41,6 +48,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
   characters,
   worlds,
   personas,
+  themes = [],
   onClose,
 }) => {
   // Start with no elements selected by default
@@ -53,6 +61,9 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
   const [selectedPersonaIds, setSelectedPersonaIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [selectedThemeIds, setSelectedThemeIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   // Category search filters
   const [charSearch, setCharSearch] = useState("");
@@ -62,6 +73,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
   // Track user-typed bundle name (null means auto-naming is active)
   const [customName, setCustomName] = useState<string | null>(null);
   const [includeWorldMedia, setIncludeWorldMedia] = useState(true);
+  const [includeThemeMedia, setIncludeThemeMedia] = useState(true);
   const [includeVideos, setIncludeVideos] = useState(false);
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(
     () => new Set()
@@ -109,10 +121,20 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     () => personas.filter((p) => selectedPersonaIds.has(p.id)),
     [personas, selectedPersonaIds]
   );
+  const selectedThemes = useMemo(
+    () => themes.filter((t) => selectedThemeIds.has(t.id)),
+    [themes, selectedThemeIds]
+  );
 
   const suggestedName = useMemo(
-    () => computeSuggestedBundleName(selectedWorlds, selectedChars, selectedPersonas),
-    [selectedWorlds, selectedChars, selectedPersonas]
+    () =>
+      computeSuggestedBundleName(
+        selectedWorlds,
+        selectedChars,
+        selectedPersonas,
+        selectedThemes
+      ),
+    [selectedWorlds, selectedChars, selectedPersonas, selectedThemes]
   );
 
   const availableVideos = useMemo(
@@ -279,13 +301,25 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     [selectedWorldIds, worlds, selectedCharIds, characters]
   );
 
+  const toggleTheme = (id: string) => {
+    setSelectedThemeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const totalSelected =
-    selectedCharIds.size + selectedWorldIds.size + selectedPersonaIds.size;
+    selectedCharIds.size +
+    selectedWorldIds.size +
+    selectedPersonaIds.size +
+    selectedThemeIds.size;
 
   const handleExport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (totalSelected === 0) {
-      setError("Please select at least one character, world, or persona to export.");
+      setError("Please select at least one character, world, persona, or theme to export.");
       return;
     }
     const pwErr = validateExportPassword(passwordEnabled, password, confirmPassword);
@@ -307,8 +341,10 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
         character_ids: Array.from(selectedCharIds),
         world_ids: Array.from(selectedWorldIds),
         persona_ids: Array.from(selectedPersonaIds),
+        theme_ids: Array.from(selectedThemeIds),
         bundle_name: finalBundleName,
         include_world_media: includeWorldMedia,
+        include_theme_media: includeThemeMedia,
         include_videos: includeVideos,
         selected_video_ids: includeVideos ? Array.from(selectedVideoIds) : undefined,
         password: passwordEnabled ? password : null,
@@ -752,6 +788,63 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
             </div>
           </div>
 
+          {/* UI Themes Selection */}
+          {themes.length > 0 && (
+            <div className="field-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, margin: 0, color: "var(--accent-violet)" }}>
+                  <Palette size={15} />
+                  UI Themes ({selectedThemeIds.size}/{themes.length})
+                </label>
+              </div>
+              <div
+                style={{
+                  maxHeight: 110,
+                  overflowY: "auto",
+                  border: "1px solid var(--border-color)",
+                  borderRadius: 6,
+                  padding: 6,
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))",
+                  gap: 6,
+                }}
+              >
+                {themes.map((t) => {
+                  const selected = selectedThemeIds.has(t.id);
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => toggleTheme(t.id)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "6px 8px",
+                        borderRadius: 4,
+                        background: selected ? "var(--violet-bg)" : "var(--bg-card)",
+                        border: selected ? "1px solid var(--accent-violet)" : "1px solid transparent",
+                        cursor: "pointer",
+                        userSelect: "none",
+                      }}
+                    >
+                      {selected ? (
+                        <CheckSquare size={16} color="var(--accent-violet)" />
+                      ) : (
+                        <Square size={16} color="var(--text-muted)" />
+                      )}
+                      <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <div style={{ fontSize: "0.85rem", fontWeight: 500 }}>{t.name}</div>
+                        <div style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
+                          {t.is_builtin ? "Built-in Preset" : "Custom Theme"}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div
             style={{
               display: "flex",
@@ -772,6 +865,16 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                     onChange={(e) => setIncludeWorldMedia(e.target.checked)}
                   />
                   <span>Include world media</span>
+                </label>
+              )}
+              {selectedThemeIds.size > 0 && (
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", color: "var(--text-secondary)" }}>
+                  <input
+                    type="checkbox"
+                    checked={includeThemeMedia}
+                    onChange={(e) => setIncludeThemeMedia(e.target.checked)}
+                  />
+                  <span>Include theme backgrounds</span>
                 </label>
               )}
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", color: "var(--text-secondary)" }}>

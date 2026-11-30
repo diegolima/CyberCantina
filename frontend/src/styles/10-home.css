@@ -4,13 +4,19 @@
    Home Screen & Central Dashboard
    ========================================================================= */
 .home-screen {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100%;
   overflow: hidden;
-  background: var(--bg-deep);
+  background: var(--theme-home-fallback, var(--bg-deep));
+}
+
+.home-screen > :not(.theme-pane-backdrop) {
+  position: relative;
+  z-index: 1;
 }
 
 .home-navbar {
@@ -154,6 +160,7 @@
 }
 
 .home-title {
+  font-family: var(--font-display);
   font-size: 2.5rem;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -221,9 +228,9 @@
   padding: 10px 14px;
   margin-bottom: 16px;
   border-radius: 8px;
-  background: var(--amber-bg-subtle);
-  border: 1px solid var(--amber-border-subtle);
-  color: var(--amber-fg-soft);
+  background: var(--status-warning-bg-subtle);
+  border: 1px solid var(--status-warning-border-subtle);
+  color: var(--status-warning-fg-soft);
   font-size: 0.84rem;
 }
 
@@ -248,9 +255,13 @@
 
 .home-card {
   position: relative;
-  background: var(--bg-card);
+  background: color-mix(
+    in srgb,
+    var(--bg-card) calc(var(--card-surface-opacity, 1) * 100%),
+    transparent
+  );
   border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   aspect-ratio: 3 / 4;
   overflow: hidden;
   display: flex;
@@ -299,9 +310,9 @@
   inset: 0;
   background: linear-gradient(
     to bottom,
-    rgba(15, 23, 42, 0.65) 0%,
-    rgba(15, 23, 42, 0.85) 60%,
-    rgba(15, 23, 42, 0.98) 100%
+    color-mix(in srgb, var(--bg-deep) 62%, transparent) 0%,
+    color-mix(in srgb, var(--bg-deep) 84%, transparent) 60%,
+    color-mix(in srgb, var(--bg-deep) 96%, transparent) 100%
   );
   z-index: 2;
   pointer-events: none;

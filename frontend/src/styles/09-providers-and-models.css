@@ -149,8 +149,8 @@
   border: 1px solid var(--violet-border);
 }
 .home-webgpu-notice.is-unsupported {
-  background: var(--amber-bg-subtle);
-  border-color: var(--amber-border);
+  background: var(--status-warning-bg-subtle);
+  border-color: var(--status-warning-border);
 }
 .home-webgpu-notice-icon {
   margin-top: 2px;
@@ -413,9 +413,9 @@
   inset: 0;
   background: linear-gradient(
     to bottom,
-    rgba(15, 23, 42, 0.2) 0%,
-    rgba(15, 23, 42, 0.6) 70%,
-    rgba(15, 23, 42, 0.85) 100%
+    color-mix(in srgb, var(--bg-panel) 20%, transparent) 0%,
+    color-mix(in srgb, var(--bg-panel) 62%, transparent) 70%,
+    color-mix(in srgb, var(--bg-deep) 88%, transparent) 100%
   );
 }
 

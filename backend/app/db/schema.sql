@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
     display_name TEXT NOT NULL,
     password_hash TEXT NULL,
     role TEXT NOT NULL DEFAULT 'user', -- 'user' | 'admin'
+    active_theme_id TEXT NOT NULL DEFAULT 'builtin_scifi',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_login_at TEXT NULL,
@@ -17,6 +18,18 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_users_last_active ON users(role, last_active_at);
+
+CREATE TABLE IF NOT EXISTS user_themes (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    config_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_themes_owner ON user_themes(owner_id);
 
 CREATE TABLE IF NOT EXISTS user_passkeys (
     id TEXT PRIMARY KEY, -- credential_id (Base64URL)
@@ -103,9 +116,9 @@ CREATE TABLE IF NOT EXISTS worlds (
 CREATE TABLE IF NOT EXISTS media_assets (
     id TEXT PRIMARY KEY,
     owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
-    entity_scope TEXT NOT NULL CHECK (entity_scope IN ('character', 'persona', 'world')),
+    entity_scope TEXT NOT NULL CHECK (entity_scope IN ('character', 'persona', 'world', 'theme')),
     media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video', 'audio')),
-    role TEXT NOT NULL CHECK (role IN ('portrait', 'album', 'world_scene', 'linked_video')),
+    role TEXT NOT NULL CHECK (role IN ('portrait', 'album', 'world_scene', 'linked_video', 'theme_bg')),
     filename TEXT NOT NULL,
     label TEXT NOT NULL DEFAULT '',
     mime_type TEXT NOT NULL,

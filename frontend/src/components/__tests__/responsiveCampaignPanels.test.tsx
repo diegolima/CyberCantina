@@ -197,6 +197,7 @@ describe("Responsive campaign panels", () => {
     expect(railHtml).toContain("lucide-arrow-left");
     expect(railHtml).toContain("lucide-log-out");
     expect(railHtml).toContain("rail-badge-dot");
+    expect(railHtml).not.toContain("theme-pane-backdrop");
     expect(railHtml).toContain('aria-label="Open Admin Area"');
     expect(railHtml).not.toContain('aria-label="Personas');
     expect(railHtml).not.toContain('aria-label="Characters');
@@ -229,6 +230,8 @@ describe("Responsive campaign panels", () => {
     );
 
     expect(overlayHtml).toContain("sidebar--overlay");
+    expect(overlayHtml).toContain("theme-pane-backdrop");
+    expect(overlayHtml).toContain("sidebar-scroll-inner");
     expect(overlayHtml).toContain('aria-label="Close sidebar"');
     expect(overlayHtml).toContain("Operation Glass Horizon");
     expect(overlayHtml).toContain("Night Sector");
@@ -333,6 +336,8 @@ describe("Responsive campaign panels", () => {
       />
     );
     expect(overlayHtml).toContain("inspector--overlay");
+    expect(overlayHtml).toContain("theme-pane-backdrop");
+    expect(overlayHtml).toContain("inspector-scroll-inner");
     expect(overlayHtml).toContain('aria-label="Close inspector"');
   });
 });

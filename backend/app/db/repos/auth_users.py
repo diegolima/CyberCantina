@@ -147,6 +147,11 @@ class AuthUsersMixin:
             updated_at=row["updated_at"],
             last_login_at=row["last_login_at"] if "last_login_at" in row.keys() else None,
             last_active_at=row["last_active_at"] if "last_active_at" in row.keys() else None,
+            active_theme_id=(
+                str(row["active_theme_id"] or "builtin_scifi")
+                if "active_theme_id" in row.keys()
+                else "builtin_scifi"
+            ),
         )
 
     def get_user_by_username(self, username: str) -> UserProfile:
@@ -367,10 +372,15 @@ class AuthUsersMixin:
             private_assets = [dict(r) for r in private_media_rows]
             conn.execute("DELETE FROM media_assets WHERE owner_id = ? AND is_public = 0", (user_id,))
 
-            # 4. Delete user private notes and personas (collecting legacy persona media refs first)
+            # 4. Delete user private notes, personas, and custom UI themes (resetting active theme)
             persona_media_refs = self.list_user_persona_media_files(user_id)
             conn.execute("DELETE FROM user_notes WHERE owner_id = ?", (user_id,))
             conn.execute("DELETE FROM personas WHERE owner_id = ?", (user_id,))
+            conn.execute("DELETE FROM user_themes WHERE owner_id = ?", (user_id,))
+            conn.execute(
+                "UPDATE users SET active_theme_id = 'builtin_scifi' WHERE id = ?",
+                (user_id,),
+            )
 
             conn.commit()
         finally:

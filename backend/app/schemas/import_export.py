@@ -15,6 +15,7 @@ class ZccManifestContents(BaseModel):
     worlds_count: int = 0
     personas_count: int = 0
     campaigns_count: int = 0
+    themes_count: int = 0
     media_files_count: int = 0
     images_count: int = 0
     videos_count: int = 0
@@ -38,10 +39,19 @@ class ExportBundleRequest(BaseModel):
     character_ids: list[str] = Field(default_factory=list)
     world_ids: list[str] = Field(default_factory=list)
     persona_ids: list[str] = Field(default_factory=list)
+    theme_ids: list[str] = Field(default_factory=list)
     bundle_name: str = Field(default="cybercantina_export", max_length=100)
     include_world_media: bool = True
+    include_theme_media: bool = True
     include_videos: bool = False
     selected_video_ids: list[str] | None = None
+    password: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class ExportThemeOptions(BaseModel):
+    """Options when exporting an individual UI theme."""
+
+    include_media: bool = True
     password: str | None = Field(default=None, min_length=1, max_length=256)
 
 
@@ -84,7 +94,7 @@ class ImportUnlockRequest(BaseModel):
 class ImportEntityConflict(BaseModel):
     """Conflict information when an incoming entity matches an existing one."""
 
-    category: Literal["character", "world", "persona"]
+    category: Literal["character", "world", "persona", "theme"]
     incoming_id: str
     name: str
     existing_id: str
@@ -100,6 +110,20 @@ class EntitySummary(BaseModel):
     extra_info: dict[str, Any] = Field(default_factory=dict)
 
 
+class ImportThemeSummary(BaseModel):
+    """Preview metadata for a UI theme bundled in a .zcc archive."""
+
+    id: str
+    name: str
+    description: str = ""
+    swatches: list[str] = Field(default_factory=list)
+    images_count: int = 0
+    images_bytes: int = 0
+    will_strip_images_reason: Literal["uploads_disabled", "quota_exceeded"] | None = None
+    has_conflict: bool = False
+    existing_id: str | None = None
+
+
 class ImportInspectResponse(BaseModel):
     """Result of inspecting an uploaded archive or character card."""
 
@@ -112,6 +136,7 @@ class ImportInspectResponse(BaseModel):
     worlds: list[EntitySummary] = Field(default_factory=list)
     personas: list[EntitySummary] = Field(default_factory=list)
     campaigns: list[EntitySummary] = Field(default_factory=list)
+    themes: list[ImportThemeSummary] = Field(default_factory=list)
     conflicts: list[ImportEntityConflict] = Field(default_factory=list)
     sillytavern_draft: dict[str, Any] | None = None
     warnings: list[str] = Field(default_factory=list)
@@ -130,6 +155,7 @@ class ImportCommitRequest(BaseModel):
     import_images: bool = True
     import_videos: bool = True
     import_campaign_assets_as_standalone: bool = False
+    activate_theme_id: str | None = None
 
 
 class ImportCommitResponse(BaseModel):
@@ -140,6 +166,8 @@ class ImportCommitResponse(BaseModel):
     imported_worlds: list[str] = Field(default_factory=list)
     imported_personas: list[str] = Field(default_factory=list)
     imported_campaigns: list[str] = Field(default_factory=list)
+    imported_themes: list[str] = Field(default_factory=list)
+    activated_theme_id: str | None = None
     skipped_entities: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

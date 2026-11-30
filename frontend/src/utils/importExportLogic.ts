@@ -1,4 +1,4 @@
-import { CharacterRecord, PersonaRecord, WorldRecord } from "../types";
+import { CharacterRecord, PersonaRecord, ThemeRecord, WorldRecord } from "../types";
 
 export interface MissingWorldDependency {
   worldId: string;
@@ -92,7 +92,8 @@ export function sanitizeBundleFilename(name: string): string {
 export function computeSuggestedBundleName(
   selectedWorlds: WorldRecord[],
   selectedChars: CharacterRecord[],
-  selectedPersonas: PersonaRecord[]
+  selectedPersonas: PersonaRecord[],
+  selectedThemes: ThemeRecord[] = []
 ): string {
   if (selectedWorlds.length > 1) {
     return "Worlds";
@@ -111,6 +112,12 @@ export function computeSuggestedBundleName(
   }
   if (selectedPersonas.length === 1) {
     return selectedPersonas[0].name;
+  }
+  if (selectedThemes.length > 1) {
+    return "Themes";
+  }
+  if (selectedThemes.length === 1) {
+    return selectedThemes[0].name;
   }
   return "";
 }

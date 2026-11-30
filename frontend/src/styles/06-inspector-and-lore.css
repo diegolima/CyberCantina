@@ -2,11 +2,23 @@
 
 /* Right Inspector Panel */
 .inspector {
-  background: var(--bg-panel);
+  position: relative;
+  background: var(--theme-right-pane-fallback, var(--bg-panel));
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.inspector-scroll-inner {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .inspector-card {

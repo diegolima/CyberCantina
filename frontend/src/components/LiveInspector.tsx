@@ -7,6 +7,7 @@ import {
 import type { RightPanelMode } from "../utils/campaignLayout";
 import { useDrawerSwipeDismiss } from "../hooks/useDrawerSwipeDismiss";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
+import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import {
   CampaignStateBundle,
   CharacterRecord,
@@ -417,6 +418,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
       }
       {...(mode === "overlay" ? touchHandlers : {})}
     >
+      <ThemePaneBackdrop slot="campaign_right_pane_bg" />
+      <div className="inspector-scroll-inner">
       {/* 1. Where is here (Map) */}
       <InspectorLocationCard
         bundle={bundle}
@@ -558,6 +561,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
           {absentRows.map((row) => renderCharacterCard(row, true))}
         </InspectorSection>
       )}
+      </div>
     </aside>
   );
 };

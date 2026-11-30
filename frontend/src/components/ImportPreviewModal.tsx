@@ -11,6 +11,7 @@ import {
   FolderKanban,
   Loader2,
   Lock,
+  Palette,
   Sparkles,
   Unlock,
   X,
@@ -67,6 +68,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
     useState<ImportMediaSelection>({ importImages: true, importVideos: true });
   const [importCampaignAssetsAsStandalone, setImportCampaignAssetsAsStandalone] =
     useState(false);
+  const [activateThemeId, setActivateThemeId] = useState<string | null>(null);
   const [commitResult, setCommitResult] =
     useState<ImportCommitResponse | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -108,6 +110,14 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         initStrategies[c.incoming_id] = "copy";
       });
       setConflictStrategies(initStrategies);
+      const themes = res.themes ?? [];
+      const isThemeOnly =
+        themes.length === 1 &&
+        res.characters.length === 0 &&
+        res.worlds.length === 0 &&
+        res.personas.length === 0 &&
+        (res.campaigns?.length ?? 0) === 0;
+      setActivateThemeId(isThemeOnly ? themes[0].id || themes[0].name : null);
     } catch (err: any) {
       setError(err?.message || String(err));
     } finally {
@@ -140,6 +150,14 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         initStrategies[c.incoming_id] = "copy";
       });
       setConflictStrategies(initStrategies);
+      const themes = res.themes ?? [];
+      const isThemeOnly =
+        themes.length === 1 &&
+        res.characters.length === 0 &&
+        res.worlds.length === 0 &&
+        res.personas.length === 0 &&
+        (res.campaigns?.length ?? 0) === 0;
+      setActivateThemeId(isThemeOnly ? themes[0].id || themes[0].name : null);
     } catch (err: any) {
       setError(err?.message || String(err));
     } finally {
@@ -197,6 +215,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         import_images: importMediaSelection.importImages,
         import_videos: importMediaSelection.importVideos,
         import_campaign_assets_as_standalone: importCampaignAssetsAsStandalone,
+        activate_theme_id: activateThemeId,
       });
       setCommitResult(res);
       if (res.success) {
@@ -359,6 +378,12 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                 {commitResult.imported_personas.length > 0 && (
                   <div>
                     <strong>Personas:</strong> {commitResult.imported_personas.join(", ")}
+                  </div>
+                )}
+                {commitResult.imported_themes && commitResult.imported_themes.length > 0 && (
+                  <div>
+                    <strong>UI Themes:</strong> {commitResult.imported_themes.length} imported
+                    {commitResult.activated_theme_id ? " (activated)" : ""}
                   </div>
                 )}
               </div>
@@ -683,6 +708,107 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                     </div>
                   </div>
 
+                  {/* UI Themes Preview */}
+                  {inspectResult.themes && inspectResult.themes.length > 0 && (
+                    <div
+                      style={{
+                        border: "1px solid var(--violet-border)",
+                        background: "var(--violet-bg-subtle)",
+                        borderRadius: 8,
+                        padding: 12,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontWeight: 600,
+                          color: "var(--accent-violet)",
+                          fontSize: "0.86rem",
+                        }}
+                      >
+                        <Palette size={15} />
+                        UI Themes ({inspectResult.themes.length})
+                      </div>
+                      {inspectResult.themes.map((t) => {
+                        const targetKey = t.id || t.name;
+                        const isActivateChecked = activateThemeId === targetKey;
+                        return (
+                          <div
+                            key={targetKey}
+                            style={{
+                              padding: "8px 10px",
+                              borderRadius: 6,
+                              background: "var(--bg-card)",
+                              border: "1px solid var(--border-subtle)",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 6,
+                              fontSize: "0.82rem",
+                            }}
+                          >
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                              <strong>{t.name}</strong>
+                              {t.swatches && t.swatches.length > 0 && (
+                                <div className="import-theme-swatches" aria-hidden="true">
+                                  {t.swatches.map((sw, idx) => (
+                                    <span key={`${sw}-${idx}`} style={{ background: sw }} />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            {t.description && (
+                              <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                                {t.description}
+                              </div>
+                            )}
+                            {(t.images_count ?? 0) > 0 && (
+                              <div style={{ fontSize: "0.73rem", color: "var(--text-muted)" }}>
+                                {t.images_count} background image(s) (
+                                {formatMediaBytes(t.images_bytes ?? 0)})
+                              </div>
+                            )}
+                            {t.will_strip_images_reason && (
+                              <div
+                                style={{
+                                  fontSize: "0.73rem",
+                                  color: "var(--status-warning-fg-soft)",
+                                }}
+                              >
+                                {t.will_strip_images_reason === "uploads_disabled"
+                                  ? "Image uploads are disabled on this server; this theme will import with its fallback colors."
+                                  : "Remaining media quota is too tight for background images; this theme will import with its fallback colors."}
+                              </div>
+                            )}
+                            <label
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 6,
+                                cursor: "pointer",
+                                fontSize: "0.76rem",
+                                color: "var(--text-soft)",
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isActivateChecked}
+                                onChange={(e) =>
+                                  setActivateThemeId(e.target.checked ? targetKey : null)
+                                }
+                              />
+                              <span>Activate this theme after import</span>
+                            </label>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {/* Media Import Selection (.zcc archives with images/videos) */}
                   {((inspectResult.images_count ?? 0) > 0 ||
                     (inspectResult.videos_count ?? 0) > 0) && (
@@ -898,6 +1024,9 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                                 }}
                               >
                                 <option value="copy">Import as Copy</option>
+                                {c.category === "theme" && (
+                                  <option value="overwrite">Overwrite Existing</option>
+                                )}
                                 <option value="skip">Skip</option>
                               </select>
                             </div>

@@ -73,7 +73,7 @@
 }
 
 .codex-hub-card:hover:not(.is-disabled) {
-  background: rgba(30, 41, 59, 0.75);
+  background: var(--bg-card-hover);
   border-color: var(--codex-card-accent, var(--accent-cyan));
   transform: translateY(-1px);
 }
@@ -357,7 +357,7 @@
 
 .codex-list-row:hover {
   border-color: var(--border-subtle);
-  background: rgba(30, 41, 59, 0.8);
+  background: var(--bg-card-hover);
 }
 
 .codex-list-row.active {

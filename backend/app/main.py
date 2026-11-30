@@ -43,6 +43,7 @@ from app.routers.enrich import router as enrich_router
 from app.routers.import_export import router as import_export_router
 from app.routers.local_relay import router as local_relay_router
 from app.routers.mechanics import router as mechanics_router
+from app.routers.themes import router as themes_router
 from app.routers.media import router as media_router
 from app.routers.notes import router as notes_router
 from app.routers.personas import media_router as persona_media_router, router as personas_router
@@ -239,6 +240,7 @@ def create_app() -> FastAPI:
     app_instance.include_router(personas_router)
     app_instance.include_router(persona_media_router)
     app_instance.include_router(mechanics_router)
+    app_instance.include_router(themes_router)
     app_instance.include_router(campaigns_router)
     app_instance.include_router(enrich_router)
     app_instance.include_router(import_export_router)

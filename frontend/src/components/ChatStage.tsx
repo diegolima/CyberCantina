@@ -29,6 +29,7 @@ import {
 } from "../types";
 import { api } from "../api";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
+import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import { ContextHealthPill } from "./chat/ContextHealthPill";
 import {
   ContextHealthModal,
@@ -1874,6 +1875,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   return (
     <main className="chat-stage">
+      <ThemePaneBackdrop slot="campaign_chat_bg" />
       <header className="stage-header">
         <div className="stage-header-left">
           {showSidebarToggle && onToggleSidebar && (

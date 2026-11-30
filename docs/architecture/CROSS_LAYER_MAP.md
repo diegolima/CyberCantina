@@ -104,6 +104,8 @@
 | `POST` | `/api/export/campaign/{campaign_id}` | `app.routers.import_export.export_campaign` | — | `frontend/src/api/importExport.ts` |
 | `GET` | `/api/export/character/{character_id}` | `app.routers.import_export.export_single_character` | — | `frontend/src/api/importExport.ts` |
 | `POST` | `/api/export/character/{character_id}` | `app.routers.import_export.export_single_character_post` | — | `frontend/src/api/importExport.ts` |
+| `GET` | `/api/export/theme/{theme_id}` | `app.routers.import_export.export_single_theme` | — | `frontend/src/api/importExport.ts` |
+| `POST` | `/api/export/theme/{theme_id}` | `app.routers.import_export.export_single_theme_post` | — | `frontend/src/api/importExport.ts` |
 | `GET` | `/api/export/world/{world_id}` | `app.routers.import_export.export_single_world` | — | `frontend/src/api/importExport.ts` |
 | `POST` | `/api/export/world/{world_id}` | `app.routers.import_export.export_single_world_post` | — | `frontend/src/api/importExport.ts` |
 | `GET` | `/api/health` | `app.routers.settings.health_check` | `dict` | *(backend-only / test / SSE)* |
@@ -169,6 +171,14 @@
 | `POST` | `/api/routing/test` | `app.routers.settings.test_model_routing` | `RoutingTestResponse` | `frontend/src/api/settings.ts` |
 | `GET` | `/api/settings` | `app.routers.settings.get_settings` | `AppSettings` | `frontend/src/api/settings.ts` |
 | `PUT` | `/api/settings` | `app.routers.settings.update_settings` | `SettingsUpdateResponse` | `frontend/src/api/settings.ts` |
+| `GET` | `/api/themes` | `app.routers.themes.list_themes` | `ThemeLibraryResponse` | `frontend/src/api/themes.ts` |
+| `POST` | `/api/themes` | `app.routers.themes.create_theme` | `ThemeRecord` | `frontend/src/api/themes.ts` |
+| `PUT` | `/api/themes/active` | `app.routers.themes.activate_theme` | `ThemeLibraryResponse` | `frontend/src/api/themes.ts` |
+| `DELETE` | `/api/themes/{theme_id}` | `app.routers.themes.delete_theme` | `dict` | `frontend/src/api/themes.ts` |
+| `PUT` | `/api/themes/{theme_id}` | `app.routers.themes.update_theme` | `ThemeRecord` | `frontend/src/api/themes.ts` |
+| `DELETE` | `/api/themes/{theme_id}/backgrounds/{slot}` | `app.routers.themes.clear_theme_background` | `ThemeRecord` | `frontend/src/api/themes.ts` |
+| `POST` | `/api/themes/{theme_id}/backgrounds/{slot}` | `app.routers.themes.upload_theme_background` | `ThemeRecord` | `frontend/src/api/themes.ts` |
+| `POST` | `/api/themes/{theme_id}/duplicate` | `app.routers.themes.duplicate_theme` | `ThemeRecord` | `frontend/src/api/themes.ts` |
 | `POST` | `/api/wizards/character/commit` | `app.routers.characters.wizard_commit_character` | `CharacterRecord` | `frontend/src/api/characters.ts` |
 | `POST` | `/api/wizards/character/draft` | `app.routers.characters.wizard_draft_character` | `CharacterWizardDraft` | `frontend/src/api/characters.ts` |
 | `POST` | `/api/wizards/character/extract-features` | `app.routers.characters.extract_character_features` | `CharacterFeatureExtractionResponse` | `frontend/src/api/characters.ts` |
@@ -257,6 +267,7 @@ erDiagram
     users ||--o{ user_notes : references
     users ||--o{ user_passkeys : references
     users ||--o{ user_sessions : references
+    users ||--o{ user_themes : references
     users ||--o{ webauthn_challenges : references
     media_assets ||--o{ world_media_links : references
     worlds ||--o{ world_media_links : references
@@ -268,6 +279,7 @@ erDiagram
 | Table | Foreign-Key Parents |
 | :--- | :--- |
 | `users` | — |
+| `user_themes` | `users` |
 | `user_passkeys` | `users` |
 | `user_sessions` | `users` |
 | `prompt_presets` | `users` |
@@ -365,6 +377,7 @@ erDiagram
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
 | `backend/app/db/repos/prompt_presets.py` | Prompt preset CRUD and effective prompt resolution. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and legacy schema migrations. |
+| `backend/app/db/repos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
 | `backend/app/db/repos/turns.py` | Turn tree persistence, episodic chunks, branch checkout, and state bundles. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds.py` | World CRUD, scoped lore helpers, and pending-deletion pruning. |
@@ -637,6 +650,7 @@ erDiagram
 | `backend/app/routers/prompts.py` | Prompt presets and template customization router. |
 | `backend/app/routers/providers.py` | Provider fleet API: tenant-scoped CRUD, probing, and policy enforcement. |
 | `backend/app/routers/settings.py` | Health, Ollama status, runtime settings, and user model overrides router. |
+| `backend/app/routers/themes.py` | Router for user UI theme library management, activation, and background media uploads. |
 | `backend/app/routers/worlds.py` | Worlds and world creation wizard router. |
 
 #### `app.routers.campaign_routes`
@@ -676,6 +690,7 @@ erDiagram
 | `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
 | `backend/app/schemas/seed.py` | Leaf schemas for showcase/seed update inspection, confirmation, and dismissal. |
 | `backend/app/schemas/telemetry.py` | Leaf Pydantic v2 schemas for per-turn LLM token usage and Context Health telemetry. |
+| `backend/app/schemas/theme.py` | Leaf Pydantic schemas and built-in presets for customizable UI themes. |
 | `backend/app/schemas/turn.py` | Turn pipeline, mechanics/RNG, state snapshot, and campaign tree schemas. |
 | `backend/app/schemas/unsupported.py` | Shared bounded validation helpers for entity unsupported_fields extension containers. |
 | `backend/app/schemas/world.py` | World settings, spatial topology graph, and lore schemas. |
@@ -749,6 +764,7 @@ erDiagram
 | `frontend/src/api/providers.ts` |
 | `frontend/src/api/settings.ts` |
 | `frontend/src/api/stream.ts` |
+| `frontend/src/api/themes.ts` |
 | `frontend/src/api/worlds.ts` |
 
 #### `components (root)`
@@ -797,10 +813,12 @@ erDiagram
 | `frontend/src/components/auth/ModelRoutingPanel.tsx` |
 | `frontend/src/components/auth/PasswordField.tsx` |
 | `frontend/src/components/auth/ProfileAccountTab.tsx` |
+| `frontend/src/components/auth/ProfileAppearanceTab.tsx` |
 | `frontend/src/components/auth/ProfileBehaviorCards.tsx` |
 | `frontend/src/components/auth/ProfileModal.tsx` |
 | `frontend/src/components/auth/ProfilePreferencesTab.tsx` |
 | `frontend/src/components/auth/RoutingRuleEditorModal.tsx` |
+| `frontend/src/components/auth/ThemeSchematicPreview.tsx` |
 | `frontend/src/components/auth/authValidation.ts` |
 
 #### `components/character`
@@ -942,6 +960,8 @@ erDiagram
 | `frontend/src/components/shared/PwaUpdateBanner.tsx` |
 | `frontend/src/components/shared/ServerUnreachableScreen.tsx` |
 | `frontend/src/components/shared/SplitSaveButton.tsx` |
+| `frontend/src/components/shared/ThemeHeroIconGlyph.tsx` |
+| `frontend/src/components/shared/ThemePaneBackdrop.tsx` |
 | `frontend/src/components/shared/UnsupportedFieldsTab.tsx` |
 | `frontend/src/components/shared/VideoUploadControls.tsx` |
 
@@ -1024,6 +1044,7 @@ erDiagram
 | :--- |
 | `frontend/src/providers/LocalRelayContext.tsx` |
 | `frontend/src/providers/NavigationHistoryContext.tsx` |
+| `frontend/src/providers/ThemeContext.tsx` |
 
 #### `types`
 
@@ -1049,6 +1070,7 @@ erDiagram
 | `frontend/src/types/routing.ts` |
 | `frontend/src/types/seed.ts` |
 | `frontend/src/types/telemetry.ts` |
+| `frontend/src/types/theme.ts` |
 | `frontend/src/types/turn.ts` |
 | `frontend/src/types/world.ts` |
 
@@ -1075,6 +1097,8 @@ erDiagram
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |
 | `frontend/src/utils/spatialDistance.ts` |
+| `frontend/src/utils/themeContrast.ts` |
+| `frontend/src/utils/themeRuntime.ts` |
 | `frontend/src/utils/turnDelta.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
 

@@ -352,7 +352,7 @@
 .auth-stage-backdrop {
   position: fixed;
   inset: 0;
-  background: radial-gradient(circle at top, #171e2c 0%, #0b0e14 75%);
+  background: radial-gradient(circle at top, var(--bg-card) 0%, var(--bg-deep) 75%);
   display: flex;
   align-items: center;
   justify-content: center;

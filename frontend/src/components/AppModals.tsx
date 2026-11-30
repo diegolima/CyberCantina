@@ -1,12 +1,15 @@
-import React from "react";
+import React, { useState } from "react";
 import { api } from "../api";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
+import { useTheme } from "../providers/ThemeContext";
+import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { AdminModal, ProfileModal } from "./AuthModals";
 import { DeleteConfirmationModal, type DeleteTarget } from "./DeleteConfirmationModal";
 import {
   CharacterInspectorModal,
   WorldInspectorModal,
 } from "./EntityEditorModals";
+import { ImportPreviewModal } from "./ImportPreviewModal";
 import { NewCampaignModal } from "./NewCampaignModal";
 import { NotesModal } from "./NotesDrawer";
 import { PersonaEditorModal } from "./PersonaEditorModal";
@@ -78,7 +81,7 @@ export interface AppModalsProps {
   setShowWorldWizard: React.Dispatch<React.SetStateAction<boolean>>;
   showProfileModal: boolean;
   setShowProfileModal: React.Dispatch<React.SetStateAction<boolean>>;
-  profileInitialTab: "identity" | "account" | "preferences" | "models" | "prompts" | "behavior";
+  profileInitialTab: ProfileInitialTab;
   profileInitialSubTab: "behavior" | "prompts" | "models" | "providers" | undefined;
   setProfileInitialSubTab: React.Dispatch<
     React.SetStateAction<"behavior" | "prompts" | "models" | "providers" | undefined>
@@ -221,6 +224,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
   onConfirmSeedUpdate,
   onDismissSeedUpdate,
 }) => {
+  const { invalidateThemeCache, refreshThemes } = useTheme();
+  const [showThemeImportModal, setShowThemeImportModal] = useState(false);
+
   useOverlayBackHandler({
     id: "seed-update-modal",
     isOpen: Boolean(seedUpdateTarget),
@@ -398,6 +404,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
           user={currentUser}
           singleUserMode={singleUserMode}
           inactiveUserPurgeDays={inactiveUserPurgeDays}
+          appSettings={appSettings}
           initialTab={profileInitialTab}
           initialSubTab={profileInitialSubTab}
           onClose={() => {
@@ -405,17 +412,41 @@ export const AppModals: React.FC<AppModalsProps> = ({
             setProfileInitialSubTab(undefined);
             void api.getProfileModels().then(setProfileModels).catch(() => {});
           }}
+          onOpenImportModal={() => {
+            setShowProfileModal(false);
+            setShowThemeImportModal(true);
+          }}
           onUserUpdated={async (updated) => {
             setCurrentUser(updated);
             await refreshAuthStatus();
           }}
           onAccountReset={async () => {
+            invalidateThemeCache();
+            await refreshThemes();
             await loadWorkspaceData();
           }}
           onDefaultsRestored={async () => {
             await loadWorkspaceData();
           }}
           onAccountDeleted={handleAccountDeleted}
+        />
+      )}
+
+      {showThemeImportModal && (
+        <ImportPreviewModal
+          onClose={() => setShowThemeImportModal(false)}
+          onImportSuccess={() => {
+            void refreshThemes();
+            void loadWorkspaceData();
+          }}
+          onOpenCharacterWizardWithDraft={(draft, autoWorld, preassignedId, mediaWarning) => {
+            setWizardInitialDraft(draft);
+            setWizardInitialWorldDraft(autoWorld ?? null);
+            setWizardInitialPreassignedId(preassignedId || null);
+            setWizardInitialMediaWarning?.(mediaWarning ?? null);
+            setShowThemeImportModal(false);
+            setShowCharWizard(true);
+          }}
         />
       )}
 

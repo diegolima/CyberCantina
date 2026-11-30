@@ -33,6 +33,13 @@ import {
   NavigationHistoryProvider,
   useNavigationHistory,
 } from "./providers/NavigationHistoryContext";
+import { ThemeProvider } from "./providers/ThemeContext";
+import type { ProfileInitialTab } from "./utils/profilePreferences";
+import {
+  applyThemeToDocument,
+  BUILTIN_SCIFI_FALLBACK,
+  clearCachedTheme,
+} from "./utils/themeRuntime";
 import { NavigationGuardModal } from "./components/shared/NavigationGuardModal";
 import { PwaUpdateBanner } from "./components/shared/PwaUpdateBanner";
 import { ServerUnreachableScreen } from "./components/shared/ServerUnreachableScreen";
@@ -82,9 +89,8 @@ const AppShell: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showAdminModal, setShowAdminModal] = useState(false);
-  const [profileInitialTab, setProfileInitialTab] = useState<
-    "identity" | "account" | "preferences" | "models" | "prompts" | "behavior"
-  >("preferences");
+  const [profileInitialTab, setProfileInitialTab] =
+    useState<ProfileInitialTab>("preferences");
   const [profileInitialSubTab, setProfileInitialSubTab] = useState<
     "behavior" | "prompts" | "models" | "providers" | undefined
   >(undefined);
@@ -751,6 +757,8 @@ const AppShell: React.FC = () => {
   const handleLogout = async () => {
     campaignLoadSeqRef.current += 1;
     setWorkspaceLoaded(false);
+    clearCachedTheme(currentUser?.id);
+    applyThemeToDocument(BUILTIN_SCIFI_FALLBACK);
     await api.logout();
     const status = await refreshAuthStatus();
     if (!status.authenticated) {
@@ -1058,6 +1066,7 @@ const AppShell: React.FC = () => {
   }
 
   return (
+    <ThemeProvider currentUser={currentUser}>
     <LocalRelayProvider currentUser={currentUser}>
     <div className={getShellClassNames(layout, Boolean(bundle))}>
       {bundle && layout.showBackdrop && (
@@ -1650,6 +1659,7 @@ const AppShell: React.FC = () => {
       />
     </div>
     </LocalRelayProvider>
+    </ThemeProvider>
   );
 };
 

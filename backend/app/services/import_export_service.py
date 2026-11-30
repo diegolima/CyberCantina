@@ -48,8 +48,15 @@ from app.schemas.import_export import (
     ImportCommitResponse,
     ImportEntityConflict,
     ImportInspectResponse,
+    ImportThemeSummary,
     ZccManifest,
     ZccManifestContents,
+)
+from app.schemas.theme import (
+    MAX_CUSTOM_THEMES_PER_USER,
+    THEME_BACKGROUND_SLOTS,
+    ThemeConfig,
+    ThemeRecord,
 )
 from app.schemas.persona import (
     CANONICAL_PERSONA_RECORD_KEYS,
@@ -657,6 +664,38 @@ def _resolve_zip_member(rel_path: Any, zip_names: set[str]) -> str | None:
     return None
 
 
+def _serialize_theme_for_zcc(
+    theme: ThemeRecord,
+    *,
+    repo: CantinaRepository,
+    media_sources: dict[str, Path],
+    include_media: bool = True,
+) -> dict[str, Any]:
+    """Serialize a UI theme for .zcc export, bundling theme background images under media/themes/."""
+    theme_data = theme.model_dump()
+    cfg = theme_data.get("config") or {}
+    bgs = cfg.get("backgrounds") or {}
+    for slot in THEME_BACKGROUND_SLOTS:
+        slot_cfg = bgs.get(slot)
+        if not isinstance(slot_cfg, dict):
+            continue
+        aid = slot_cfg.get("image_asset_id")
+        slot_cfg["image_url"] = None
+        slot_cfg["image_asset_id"] = None
+        if include_media and isinstance(aid, str) and aid.strip():
+            asset = repo.get_media_asset(aid.strip())
+            if asset is not None and asset.get("entity_scope") == "theme":
+                try:
+                    disk_path = repo.resolve_asset_disk_path(asset)
+                except Exception:
+                    disk_path = None
+                if disk_path is not None and disk_path.is_file():
+                    rel_path = f"media/themes/{aid.strip()}.webp"
+                    media_sources[rel_path] = disk_path
+                    slot_cfg["bundled_image"] = rel_path
+    return theme_data
+
+
 def build_zcc_export_to_file(
     repo: CantinaRepository,
     character_ids: list[str],
@@ -670,10 +709,13 @@ def build_zcc_export_to_file(
     campaigns_json: list[dict[str, Any]] | None = None,
     base_only_worlds: bool = False,
     password: str | None = None,
+    theme_ids: list[str] | None = None,
+    include_theme_media: bool = True,
 ) -> Path:
-    """Stream selected characters, worlds, personas, optional campaigns, and media into a .zcc file on disk."""
+    """Stream selected characters, worlds, personas, themes, optional campaigns, and media into a .zcc file on disk."""
     worlds: list[WorldRecord] = []
     personas: list[PersonaRecord] = []
+    themes: list[ThemeRecord] = []
     video_filter = set(selected_video_ids) if selected_video_ids is not None else None
 
     for wid in world_ids:
@@ -690,6 +732,12 @@ def build_zcc_export_to_file(
             if p:
                 personas.append(p)
         except Exception:
+            continue
+
+    for tid in theme_ids or []:
+        try:
+            themes.append(repo.get_user_theme(owner_id, tid))
+        except KeyError:
             continue
 
     media_sources: dict[str, Path] = {}
@@ -791,6 +839,16 @@ def build_zcc_export_to_file(
         for p in personas
     ]
 
+    exported_themes_json = [
+        _serialize_theme_for_zcc(
+            t,
+            repo=repo,
+            media_sources=media_sources,
+            include_media=include_theme_media,
+        )
+        for t in themes
+    ]
+
     exported_campaigns_json = list(campaigns_json or [])
     videos_count = sum(1 for p in media_sources if "/videos/" in p)
     images_count = len(media_sources) - videos_count
@@ -805,6 +863,7 @@ def build_zcc_export_to_file(
             worlds_count=len(exported_worlds_json),
             personas_count=len(exported_personas_json),
             campaigns_count=len(exported_campaigns_json),
+            themes_count=len(exported_themes_json),
             media_files_count=len(media_sources),
             images_count=images_count,
             videos_count=videos_count,
@@ -835,6 +894,11 @@ def build_zcc_export_to_file(
                 zf.writestr(
                     "personas.json",
                     json.dumps(exported_personas_json, indent=2, ensure_ascii=False),
+                )
+            if exported_themes_json:
+                zf.writestr(
+                    "themes.json",
+                    json.dumps(exported_themes_json, indent=2, ensure_ascii=False),
                 )
             if exported_campaigns_json:
                 zf.writestr(
@@ -940,6 +1004,7 @@ def _count_zcc_media(
     characters_raw: list[dict[str, Any]],
     worlds_raw: list[dict[str, Any]],
     personas_raw: list[dict[str, Any]],
+    themes_raw: list[dict[str, Any]] | None = None,
 ) -> tuple[int, int, int, int]:
     """Count unique image and video entries referenced in a .zcc archive and sum uncompressed sizes."""
     zip_names = set(zf.namelist())
@@ -992,6 +1057,19 @@ def _count_zcc_media(
             if vm:
                 video_members.add(vm)
 
+    for t in themes_raw or []:
+        if not isinstance(t, dict):
+            continue
+        bgs = (t.get("config") or {}).get("backgrounds") or {}
+        if not isinstance(bgs, dict):
+            continue
+        for slot in THEME_BACKGROUND_SLOTS:
+            slot_cfg = bgs.get(slot)
+            if isinstance(slot_cfg, dict):
+                tm = _resolve_zip_member(slot_cfg.get("bundled_image", ""), zip_names)
+                if tm:
+                    image_members.add(tm)
+
     def _sum_members(members: set[str]) -> int:
         tot = 0
         for name in members:
@@ -1020,6 +1098,7 @@ def _inspect_zcc_archive(
         worlds_raw: list[dict[str, Any]] = []
         personas_raw: list[dict[str, Any]] = []
         campaigns_raw: list[dict[str, Any]] = []
+        themes_raw: list[dict[str, Any]] = []
 
         if "manifest.json" in zf.namelist():
             try:
@@ -1052,20 +1131,39 @@ def _inspect_zcc_archive(
             except Exception as exc:
                 logger.warning("campaigns.json parse failure: %s", sanitize_log_value(exc))
 
+        if "themes.json" in zf.namelist():
+            try:
+                loaded_themes = json.loads(zf.read("themes.json").decode("utf-8"))
+                if isinstance(loaded_themes, list):
+                    themes_raw = loaded_themes
+            except Exception as exc:
+                logger.warning("themes.json parse failure: %s", sanitize_log_value(exc))
+
         if (
             not manifest
             and not characters_raw
             and not worlds_raw
             and not personas_raw
             and not campaigns_raw
+            and not themes_raw
         ):
             raise HTTPException(
                 status_code=400,
                 detail="Archive is not a valid CyberCantina package (no manifest or entity files found).",
             )
 
+        for t_raw in themes_raw:
+            if not isinstance(t_raw, dict):
+                raise HTTPException(status_code=400, detail="Invalid theme entry in archive.")
+            try:
+                ThemeConfig.model_validate(t_raw.get("config") or {})
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail="Invalid theme configuration in archive."
+                ) from exc
+
         images_count, images_bytes, videos_count, videos_bytes = _count_zcc_media(
-            zf, characters_raw, worlds_raw, personas_raw
+            zf, characters_raw, worlds_raw, personas_raw, themes_raw
         )
 
         if not manifest:
@@ -1079,6 +1177,7 @@ def _inspect_zcc_archive(
                     worlds_count=len(worlds_raw),
                     personas_count=len(personas_raw),
                     campaigns_count=len(campaigns_raw),
+                    themes_count=len(themes_raw),
                     media_files_count=images_count + videos_count,
                     images_count=images_count,
                     videos_count=videos_count,
@@ -1128,6 +1227,29 @@ def _inspect_zcc_archive(
                         incoming_id=str(p.get("id") or ""),
                         name=p_name,
                         existing_id=user_persona_names[p_name.lower()],
+                    )
+                )
+
+        existing_custom_themes = [t for t in repo.list_user_themes(user_id) if not t.is_builtin]
+        user_theme_by_name = {t.name.strip().lower(): t.id for t in existing_custom_themes}
+        user_theme_ids = {t.id for t in existing_custom_themes}
+        theme_conflict_map: dict[str, str] = {}
+        for t_raw in themes_raw:
+            t_id = str(t_raw.get("id") or "").strip()
+            t_name = str(t_raw.get("name") or "Imported Theme").strip()
+            matched_existing_id: str | None = None
+            if t_id and t_id in user_theme_ids:
+                matched_existing_id = t_id
+            elif t_name.lower() in user_theme_by_name:
+                matched_existing_id = user_theme_by_name[t_name.lower()]
+            if matched_existing_id is not None:
+                theme_conflict_map[t_id or t_name] = matched_existing_id
+                conflicts.append(
+                    ImportEntityConflict(
+                        category="theme",
+                        incoming_id=t_id,
+                        name=t_name,
+                        existing_id=matched_existing_id,
                     )
                 )
 
@@ -1244,12 +1366,73 @@ def _inspect_zcc_archive(
                 )
             )
 
+        zip_names_inspect = set(zf.namelist())
+        used_bytes_inspect = (
+            get_user_media_usage_bytes(repo, user_id) if actor_user is not None else 0
+        )
+        quota_bytes_inspect = get_user_quota_bytes(actor_user) if actor_user is not None else None
+        theme_summaries: list[ImportThemeSummary] = []
+        for t_raw in themes_raw:
+            t_id = str(t_raw.get("id") or "").strip()
+            t_name = str(t_raw.get("name") or "Imported Theme").strip() or "Imported Theme"
+            t_desc = str(t_raw.get("description") or "").strip()
+            cfg = ThemeConfig.model_validate(t_raw.get("config") or {})
+            bgs = (t_raw.get("config") or {}).get("backgrounds") or {}
+            t_img_members: set[str] = set()
+            if isinstance(bgs, dict):
+                for slot in THEME_BACKGROUND_SLOTS:
+                    slot_cfg = bgs.get(slot)
+                    if isinstance(slot_cfg, dict):
+                        tm = _resolve_zip_member(slot_cfg.get("bundled_image", ""), zip_names_inspect)
+                        if tm:
+                            t_img_members.add(tm)
+            t_img_bytes = 0
+            for tm in t_img_members:
+                try:
+                    t_img_bytes += int(zf.getinfo(tm).file_size or 0)
+                except KeyError:
+                    pass
+            strip_reason: Literal["uploads_disabled", "quota_exceeded"] | None = None
+            if len(t_img_members) > 0:
+                if not is_admin and not settings.allow_image_uploads:
+                    strip_reason = "uploads_disabled"
+                elif (
+                    quota_bytes_inspect is not None
+                    and (used_bytes_inspect + images_bytes) > quota_bytes_inspect
+                ):
+                    strip_reason = "quota_exceeded"
+                    warnings.append(
+                        f"Theme '{t_name}' background images exceed your remaining media quota; "
+                        "it will import using its fallback colors."
+                    )
+            conflict_id = theme_conflict_map.get(t_id or t_name)
+            theme_summaries.append(
+                ImportThemeSummary(
+                    id=t_id,
+                    name=t_name,
+                    description=t_desc,
+                    swatches=[
+                        cfg.colors.bg_deep,
+                        cfg.colors.bg_panel,
+                        cfg.colors.bg_card,
+                        cfg.colors.accent_primary,
+                        cfg.colors.accent_secondary,
+                    ],
+                    images_count=len(t_img_members),
+                    images_bytes=t_img_bytes,
+                    will_strip_images_reason=strip_reason,
+                    has_conflict=conflict_id is not None,
+                    existing_id=conflict_id,
+                )
+            )
+
         parsed_payload = {
             "manifest": manifest.model_dump(),
             "characters": characters_raw,
             "worlds": worlds_raw,
             "personas": personas_raw,
             "campaigns": campaigns_raw,
+            "themes": themes_raw,
             "images_count": images_count,
             "videos_count": videos_count,
         }
@@ -1287,6 +1470,7 @@ def _inspect_zcc_archive(
             worlds=world_summaries,
             personas=persona_summaries,
             campaigns=campaign_summaries,
+            themes=theme_summaries,
             conflicts=conflicts,
             warnings=warnings,
             images_count=images_count,
@@ -1608,6 +1792,7 @@ async def commit_staged_import(
     worlds_data: list[dict[str, Any]] = staged.parsed_payload.get("worlds", [])
     personas_data: list[dict[str, Any]] = staged.parsed_payload.get("personas", [])
     campaigns_data: list[dict[str, Any]] = staged.parsed_payload.get("campaigns", [])
+    themes_data: list[dict[str, Any]] = staged.parsed_payload.get("themes", [])
 
     has_campaigns = len(campaigns_data) > 0
     standalone_campaign_assets = bool(req.import_campaign_assets_as_standalone)
@@ -1657,6 +1842,7 @@ async def commit_staged_import(
     pre_rendered_media: dict[tuple[int, str, str], bytes] = {}
     pre_rendered_world_media: dict[tuple[int, int], bytes] = {}
     pre_rendered_persona_media: dict[tuple[int, str, str], bytes] = {}
+    pre_rendered_theme_media: dict[tuple[int, str], bytes] = {}
     staged_videos: dict[tuple[str, int, int], tuple[Path, VideoProbeMetadata]] = {}
     temp_staging_files: list[Path] = []
     zip_names = set(zf.namelist())
@@ -1777,10 +1963,52 @@ async def commit_staged_import(
                         ),
                     )
 
+        theme_media_bytes = 0
+        if eff_images and themes_data:
+            for t_idx, t_raw in enumerate(themes_data):
+                if not isinstance(t_raw, dict):
+                    continue
+                old_t_id = str(t_raw.get("id") or "").strip()
+                t_name = str(t_raw.get("name") or "Imported Theme").strip()
+                t_strategy = (
+                    req.conflict_strategies.get(old_t_id)
+                    or req.conflict_strategies.get(t_name)
+                    or req.default_conflict_strategy
+                )
+                if t_strategy == "skip":
+                    continue
+                bgs = (t_raw.get("config") or {}).get("backgrounds") or {}
+                if not isinstance(bgs, dict):
+                    continue
+                for slot in THEME_BACKGROUND_SLOTS:
+                    slot_cfg = bgs.get(slot)
+                    if not isinstance(slot_cfg, dict):
+                        continue
+                    zip_member = _resolve_zip_member(slot_cfg.get("bundled_image", ""), zip_names)
+                    if zip_member:
+                        webp_bytes = render_webp_bytes(
+                            zf.read(zip_member), square_crop=False, max_size=2560
+                        )
+                        pre_rendered_theme_media[(t_idx, slot)] = webp_bytes
+                        theme_media_bytes += len(webp_bytes)
+
+        if quota_bytes is not None and actor_user is not None and theme_media_bytes > 0:
+            with get_user_media_lock(actor_user.id):
+                used_bytes = get_user_media_usage_bytes(repo, actor_user.id)
+                remaining_headroom = quota_bytes - used_bytes - total_media_bytes
+                if theme_media_bytes > remaining_headroom:
+                    pre_rendered_theme_media.clear()
+                    commit_warnings.append(
+                        "Theme background images exceed your remaining media quota; "
+                        "themes were imported using their fallback colors."
+                    )
+
         imported_characters: list[str] = []
         imported_worlds: list[str] = []
         imported_personas: list[str] = []
         imported_campaigns: list[str] = []
+        imported_themes: list[str] = []
+        activated_theme_id: str | None = None
         skipped_entities: list[str] = []
         errors: list[str] = []
 
@@ -2745,6 +2973,110 @@ async def commit_staged_import(
             imported_campaigns.extend(camp_names)
             errors.extend(camp_errors)
 
+        # 5. Ingest UI Themes (strict schema validation + fallback color resilience)
+        for t_idx, t_raw in enumerate(themes_data):
+            if not isinstance(t_raw, dict):
+                continue
+            old_t_id = str(t_raw.get("id") or "").strip()
+            t_name = str(t_raw.get("name") or "Imported Theme").strip() or "Imported Theme"
+            t_desc = str(t_raw.get("description") or "").strip()
+            strategy = (
+                req.conflict_strategies.get(old_t_id)
+                or req.conflict_strategies.get(t_name)
+                or req.default_conflict_strategy
+            )
+            if strategy == "skip":
+                skipped_entities.append(f"Theme: {t_name}")
+                continue
+
+            written_theme_files: list[Path] = []
+            registered_theme_asset_ids: list[str] = []
+            try:
+                cfg = ThemeConfig.model_validate(t_raw.get("config") or {})
+                for slot in THEME_BACKGROUND_SLOTS:
+                    slot_cfg = getattr(cfg.backgrounds, slot)
+                    slot_cfg.image_asset_id = None
+                    slot_cfg.image_url = None
+                    pre_bytes = pre_rendered_theme_media.get((t_idx, slot))
+                    if pre_bytes is not None:
+                        aid = f"tbg_{uuid.uuid4().hex[:10]}"
+                        fname = f"{aid}.webp"
+                        t_path = safe_resolve_asset_path(
+                            "images", fname, media_dir=repo.media_dir
+                        )
+                        t_path.parent.mkdir(parents=True, exist_ok=True)
+                        t_path.write_bytes(pre_bytes)
+                        written_theme_files.append(t_path)
+                        repo.register_media_asset(
+                            asset_id=aid,
+                            owner_id=user_id,
+                            entity_scope="theme",
+                            media_type="image",
+                            role="theme_bg",
+                            filename=fname,
+                            mime_type="image/webp",
+                            byte_size=len(pre_bytes),
+                        )
+                        registered_theme_asset_ids.append(aid)
+                        slot_cfg.image_asset_id = aid
+
+                existing_custom = [t for t in repo.list_user_themes(user_id) if not t.is_builtin]
+                existing_match = next(
+                    (
+                        t
+                        for t in existing_custom
+                        if (old_t_id and t.id == old_t_id)
+                        or t.name.strip().lower() == t_name.lower()
+                    ),
+                    None,
+                )
+
+                saved_theme: ThemeRecord
+                if strategy == "overwrite" and existing_match is not None:
+                    saved_theme = repo.update_user_theme(
+                        user_id,
+                        existing_match.id,
+                        name=t_name[:60],
+                        description=t_desc[:200],
+                        config=cfg,
+                        allow_asset_replace=True,
+                    )
+                else:
+                    final_t_name = t_name
+                    if existing_match is not None:
+                        existing_names = {t.name.strip().lower() for t in existing_custom}
+                        candidate = f"{t_name[:49]} (Imported)"
+                        suffix_num = 2
+                        while candidate.strip().lower() in existing_names:
+                            candidate = f"{t_name[:45]} (Imported {suffix_num})"
+                            suffix_num += 1
+                        final_t_name = candidate
+                    saved_theme = repo.create_user_theme(
+                        user_id,
+                        name=final_t_name[:60],
+                        description=t_desc[:200],
+                        config=cfg,
+                        activate=False,
+                    )
+
+                imported_themes.append(saved_theme.id)
+                if req.activate_theme_id and req.activate_theme_id in (old_t_id, saved_theme.id, t_name):
+                    repo.set_active_theme_id(user_id, saved_theme.id)
+                    activated_theme_id = saved_theme.id
+            except Exception as exc:
+                for aid in registered_theme_asset_ids:
+                    repo.delete_media_asset(aid)
+                for tf in written_theme_files:
+                    tf.unlink(missing_ok=True)
+                logger.warning(
+                    "Failed importing theme '%s': %s",
+                    sanitize_log_value(t_name),
+                    sanitize_log_value(type(exc).__name__),
+                )
+                errors.append(
+                    f"Theme '{t_name}': failed to import (custom theme limit may be reached: max {MAX_CUSTOM_THEMES_PER_USER})."
+                )
+
         with _staged_imports_lock:
             popped = _staged_imports.pop(req.staged_token, None)
         _cleanup_staged_entry_paths(popped)
@@ -2756,6 +3088,8 @@ async def commit_staged_import(
         ]
         if imported_campaigns:
             parts.append(f"{len(imported_campaigns)} campaign(s)")
+        if imported_themes:
+            parts.append(f"{len(imported_themes)} theme(s)")
         msg = f"Import completed: {', '.join(parts)}."
         if skipped_entities:
             msg += f" Skipped {len(skipped_entities)} entities."
@@ -2770,6 +3104,8 @@ async def commit_staged_import(
             imported_worlds=imported_worlds,
             imported_personas=imported_personas,
             imported_campaigns=imported_campaigns,
+            imported_themes=imported_themes,
+            activated_theme_id=activated_theme_id,
             skipped_entities=skipped_entities,
             errors=errors,
             warnings=commit_warnings,

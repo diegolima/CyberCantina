@@ -75,6 +75,54 @@ body {
   height: 100dvh;
 }
 
+/* Clipped Theme Pane Backdrops (Home, Chat Stage, Sidebar, Inspector) */
+.theme-pane-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.theme-pane-backdrop-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+
+.theme-pane-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+}
+
+.theme-pane-backdrop-gradient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+[data-theme-gradient="scifi_grid"] .theme-pane-backdrop-gradient {
+  background:
+    radial-gradient(circle at 20% 15%, var(--cyan-bg-subtle), transparent 52%),
+    radial-gradient(circle at 82% 80%, var(--amber-bg-subtle), transparent 48%);
+}
+
+[data-theme-gradient="fantasy_hearth"] .theme-pane-backdrop-gradient {
+  background:
+    radial-gradient(ellipse at 50% 12%, var(--amber-bg), transparent 62%),
+    radial-gradient(circle at 85% 88%, var(--cyan-bg-subtle), transparent 50%);
+}
+
+[data-theme-gradient="anime_twilight"] .theme-pane-backdrop-gradient {
+  background:
+    radial-gradient(circle at 18% 18%, var(--amber-bg), transparent 54%),
+    radial-gradient(circle at 82% 24%, var(--cyan-bg), transparent 52%);
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

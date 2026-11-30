@@ -21,8 +21,10 @@ import {
   UserProfile,
 } from "../types";
 import type { LeftPanelMode } from "../utils/campaignLayout";
+import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { useDrawerSwipeDismiss } from "../hooks/useDrawerSwipeDismiss";
 import { RelaySidebarBadge } from "./RelaySidebarBadge";
+import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 
 export interface AppSidebarProps {
   id?: string;
@@ -49,11 +51,7 @@ export interface AppSidebarProps {
   singleUserMode: boolean;
   setNotesModalInitialId: React.Dispatch<React.SetStateAction<string | undefined>>;
   setShowNotesModal: React.Dispatch<React.SetStateAction<boolean>>;
-  setProfileInitialTab: React.Dispatch<
-    React.SetStateAction<
-      "identity" | "account" | "preferences" | "models" | "prompts" | "behavior"
-    >
-  >;
+  setProfileInitialTab: React.Dispatch<React.SetStateAction<ProfileInitialTab>>;
   setShowProfileModal: React.Dispatch<React.SetStateAction<boolean>>;
   setAdminInitialTab: React.Dispatch<
     React.SetStateAction<
@@ -284,6 +282,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       }
       {...(mode === "overlay" ? touchHandlers : {})}
     >
+      <ThemePaneBackdrop slot="campaign_left_pane_bg" />
+      <div className="sidebar-scroll-inner">
       <div className="brand-header">
         <div
           className="brand-title"
@@ -532,6 +532,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <span>Admin Area</span>
           </button>
         )}
+      </div>
       </div>
     </aside>
   );

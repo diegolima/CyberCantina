@@ -28,6 +28,7 @@ from app.db.repos.chloromancer import ChloromancerMixin
 from app.db.repos.gm_chat import GmChatMixin
 from app.db.repos.media_assets import MediaAssetsMixin
 from app.db.repos.notes import NotesMixin
+from app.db.repos.themes import ThemesMixin
 from app.db.repos.base import (
     STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS,
     UNSET,

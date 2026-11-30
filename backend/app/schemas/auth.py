@@ -110,6 +110,7 @@ class UserProfile(BaseModel):
     updated_at: str
     last_login_at: str | None = None
     last_active_at: str | None = None
+    active_theme_id: str = "builtin_scifi"
     media_bytes_used: int | None = None
     media_quota_bytes: int | None = None
 

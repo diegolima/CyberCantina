@@ -22,6 +22,7 @@ import {
   type PurgeMediaSelection,
   computePurgeToggleState,
 } from "../../utils/importExportLogic";
+import { useTheme } from "../../providers/ThemeContext";
 
 export interface AdminServerConfigTabProps {
   appSettingsForm: AppSettings | null;
@@ -56,6 +57,7 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
   setErrorMsg,
   onUsersChanged,
 }) => {
+  const { invalidateThemeCache, refreshThemes } = useTheme();
   const [chloromancerStatus, setChloromancerStatus] =
     useState<ChloromancerStatusResponse | null>(null);
   const [purgePreview, setPurgePreview] = useState<PurgePreviewResponse | null>(
@@ -660,6 +662,10 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
                       setStatusMsg(
                         `Purged ${res.images_deleted} image(s) and ${res.videos_deleted} video(s), reclaiming ${formatBytes(res.bytes_reclaimed)}.`
                       );
+                      if (mediaPurgeSelection.purgeImages) {
+                        invalidateThemeCache();
+                        void refreshThemes();
+                      }
                       await onUsersChanged?.();
                     } catch (err: any) {
                       setErrorMsg(

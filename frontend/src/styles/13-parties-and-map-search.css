@@ -588,9 +588,9 @@
 }
 
 .map-mobile-pill-btn--warn {
-  color: #fcd34d;
-  background: rgba(120, 53, 15, 0.85);
-  border-color: var(--amber-border);
+  color: var(--status-warning-fg-soft);
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
 }
 
 .map-canvas-bl-controls {
@@ -751,10 +751,10 @@
 
 /* Inline Edge Distance Overlay Controls */
 .map-inline-edge-stepper {
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid #334155;
+  background: var(--bg-card-hover);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  color: #cbd5e1;
+  color: var(--text-soft);
   width: 20px;
   height: 22px;
   font-size: 13px;
@@ -773,9 +773,9 @@
   font-size: 12px;
   font-weight: 600;
   text-align: center;
-  background: #111827;
-  color: #f1f5f9;
-  border: 1px solid #1e293b;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
   border-radius: 4px;
   outline: none;
   padding: 0 3px;
@@ -783,7 +783,7 @@
 
 .map-inline-edge-walk-hint {
   font-size: 10px;
-  color: #67e8f9;
+  color: var(--cyan-fg);
   white-space: nowrap;
   padding: 0 3px;
   user-select: none;

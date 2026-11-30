@@ -550,6 +550,10 @@ class SchemaInitMixin:
                         conn.execute(
                             "UPDATE users SET last_active_at = created_at WHERE last_active_at IS NULL"
                         )
+                if "active_theme_id" not in existing_user_cols:
+                    conn.execute(
+                        "ALTER TABLE users ADD COLUMN active_theme_id TEXT NOT NULL DEFAULT 'builtin_scifi'"
+                    )
                 conn.commit()
 
             conn.executescript(sql)
@@ -1718,8 +1722,85 @@ class SchemaInitMixin:
             )
             conn.commit()
             self._migrate_to_unified_media_assets(conn)
+            self._migrate_media_assets_theme_scope(conn)
         finally:
             conn.close()
+
+    @staticmethod
+    def _migrate_media_assets_theme_scope(conn: sqlite3.Connection) -> None:
+        """Idempotently rebuild media_assets when CHECK constraints lack 'theme' / 'theme_bg'."""
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='media_assets'"
+        ).fetchone()
+        if not row:
+            return
+        ddl_sql = str(row["sql"] or "")
+        if "'theme'" in ddl_sql and "'theme_bg'" in ddl_sql:
+            return
+
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute("DROP TABLE IF EXISTS media_assets_migrated;")
+            conn.execute(
+                """
+                CREATE TABLE media_assets_migrated (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    entity_scope TEXT NOT NULL CHECK (entity_scope IN ('character', 'persona', 'world', 'theme')),
+                    media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video', 'audio')),
+                    role TEXT NOT NULL CHECK (role IN ('portrait', 'album', 'world_scene', 'linked_video', 'theme_bg')),
+                    filename TEXT NOT NULL,
+                    label TEXT NOT NULL DEFAULT '',
+                    mime_type TEXT NOT NULL,
+                    byte_size INTEGER NOT NULL DEFAULT 0,
+                    is_public INTEGER NOT NULL DEFAULT 0,
+                    seed_key TEXT NULL,
+                    parent_image_id TEXT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+                    duration_ms INTEGER NULL,
+                    width INTEGER NULL,
+                    height INTEGER NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO media_assets_migrated (
+                    id, owner_id, entity_scope, media_type, role, filename, label,
+                    mime_type, byte_size, is_public, seed_key, parent_image_id,
+                    duration_ms, width, height, created_at
+                )
+                SELECT
+                    id, owner_id, entity_scope, media_type, role, filename, label,
+                    mime_type, byte_size, is_public, seed_key, parent_image_id,
+                    duration_ms, width, height, created_at
+                FROM media_assets
+                """
+            )
+            conn.execute("DROP TABLE media_assets;")
+            conn.execute("ALTER TABLE media_assets_migrated RENAME TO media_assets;")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_media_assets_owner ON media_assets(owner_id)"
+            )
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_media_assets_parent_image
+                    ON media_assets(parent_image_id)
+                    WHERE parent_image_id IS NOT NULL
+                """
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_violations:
+            raise RuntimeError("Foreign key check failed after media_assets migration.")
 
     def _migrate_to_unified_media_assets(self, conn: sqlite3.Connection) -> None:
         """Idempotently migrate legacy world_media and per-entity character/persona media into media_assets."""

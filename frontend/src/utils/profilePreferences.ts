@@ -6,11 +6,12 @@ import type {
   UserModelSettingsPayload,
 } from "../types";
 
-export type ProfileTopTab = "preferences" | "account";
+export type ProfileTopTab = "appearance" | "preferences" | "account";
 export type ProfilePrefSubTab = "providers" | "models" | "prompts" | "behavior";
 export type ProfileInitialTab =
   | "identity"
   | "account"
+  | "appearance"
   | "preferences"
   | "models"
   | "prompts"
@@ -139,6 +140,9 @@ export function resolveProfileInitialTab(
 ): ProfileTopTab {
   if (initialTab === "account" || initialTab === "identity") {
     return "account";
+  }
+  if (initialTab === "appearance") {
+    return "appearance";
   }
   return "preferences";
 }

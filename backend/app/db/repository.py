@@ -19,6 +19,7 @@ from app.db.repos import (
     RepositoryBase,
     STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS,
     SchemaInitMixin,
+    ThemesMixin,
     TurnsBranchesMixin,
     UNSET,
     WEBAUTHN_CHALLENGE_TTL_SECONDS,
@@ -35,6 +36,7 @@ from app.db.vector_store import embed_text, embed_texts
 class CantinaRepository(
     AdminMessagesMixin,
     NotesMixin,
+    ThemesMixin,
     ChloromancerMixin,
     GmChatMixin,
     CampaignMapOpsMixin,

@@ -2,13 +2,19 @@
 
 /* Center Roleplay Chat Stage */
 .chat-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
   min-width: 0;
-  background: radial-gradient(circle at top, #151c2c 0%, var(--bg-deep) 70%);
+  background: var(--theme-chat-fallback, var(--bg-deep));
   overflow: hidden;
+}
+
+.chat-stage > :not(.theme-pane-backdrop) {
+  position: relative;
+  z-index: 1;
 }
 
 .stage-header {
@@ -214,9 +220,13 @@
 }
 
 .turn-card {
-  background: rgba(23, 30, 44, 0.88);
+  background: color-mix(
+    in srgb,
+    var(--bg-card) calc(var(--card-surface-opacity, 1) * 100%),
+    transparent
+  );
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
@@ -655,7 +665,7 @@
 .arrival-card-item {
   border: 1px solid var(--emerald-border);
   border-radius: 6px;
-  background: rgba(11, 18, 28, 0.72);
+  background: var(--surface-dark-med);
   overflow: hidden;
 }
 
@@ -895,7 +905,7 @@
 
 /* Director Choices Drawer & Badges */
 .choices-drawer-box {
-  background: rgba(17, 24, 39, 0.95);
+  background: var(--surface-dark-deep);
   border: 1px solid var(--emerald-border);
   border-radius: 8px;
   padding: 10px 14px;
@@ -1005,7 +1015,7 @@
 .choices-gate-select {
   padding: 4px 8px;
   font-size: 0.74rem;
-  background: #111827;
+  background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   color: var(--text-secondary);
@@ -1116,7 +1126,7 @@
 }
 
 .cog-step {
-  background: rgba(23, 30, 44, 0.9);
+  background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 7px 9px;
@@ -1139,8 +1149,8 @@
 
 /* Skipped Cognition Banner & State */
 .cognition-box-skipped {
-  border-color: var(--amber-border);
-  background: rgba(30, 22, 12, 0.85);
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg-subtle);
 }
 
 .cognition-skipped-pill {
@@ -1983,7 +1993,7 @@
 }
 
 .context-health-pill:hover {
-  background: rgba(30, 41, 59, 0.85);
+  background: var(--bg-card-hover);
   border-color: rgba(255, 255, 255, 0.24);
 }
 

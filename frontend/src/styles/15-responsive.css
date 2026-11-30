@@ -946,6 +946,17 @@
   .chapter-routing-select {
     width: 100%;
   }
+
+  .appearance-colors-grid,
+  .appearance-backgrounds-grid,
+  .appearance-atmosphere-grid,
+  .theme-schematic-campaign-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .theme-schematic-cards-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

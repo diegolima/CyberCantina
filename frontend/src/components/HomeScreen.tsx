@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpCircle,
-  Computer,
   Cpu,
   Download,
   FileArchive,
@@ -20,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useOptionalLocalRelay } from "../providers/LocalRelayContext";
+import { useTheme } from "../providers/ThemeContext";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import {
   CampaignRecord,
@@ -30,6 +30,8 @@ import {
   WorldRecord,
 } from "../types";
 import { AdminMessageBannerList } from "./shared/AdminMessageBannerList";
+import { ThemeHeroIconGlyph } from "./shared/ThemeHeroIconGlyph";
+import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import {
   EntityCategory,
   getCategoryPrimaryImages,
@@ -275,6 +277,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenCharacterWizardWithDraft,
 }) => {
   const relay = useOptionalLocalRelay();
+  const { themes, effectiveTheme, refreshThemes } = useTheme();
+  const heroLabels = effectiveTheme.config.labels;
   const [activePickerCategory, setActivePickerCategory] = useState<EntityCategory | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -407,6 +411,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         }
       }}
     >
+      <ThemePaneBackdrop slot="home_bg" />
       {/* Top Hub Navigation Bar */}
       <header className="home-navbar">
         <div className="home-nav-brand" aria-label="CyberCantina">
@@ -503,11 +508,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {/* Hero Header */}
           <div className="home-header">
             <div className="home-title">
-              <Computer size={32} color="var(--accent-amber)" />
-              <span>Control Deck</span>
+              <ThemeHeroIconGlyph icon={heroLabels.home_icon} size={32} />
+              <span>{heroLabels.home_title}</span>
             </div>
             <div className="home-subtitle">
-              Welcome to your central control deck. Explore worlds, manage characters, configure personas, or dive straight into active campaigns.
+              {heroLabels.home_subtitle}
             </div>
           </div>
 
@@ -523,7 +528,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {routeNotice && (
             <div className="home-route-notice" role="status">
               <div className="home-route-notice-main">
-                <AlertTriangle size={16} color="var(--accent-amber)" />
+                <AlertTriangle size={16} color="var(--status-warning)" />
                 <span>{routeNotice}</span>
               </div>
               {onDismissRouteNotice && (
@@ -765,6 +770,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           characters={characters}
           worlds={worlds}
           personas={personas}
+          themes={themes}
           onClose={() => setShowExportModal(false)}
         />
       )}
@@ -778,6 +784,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             setDroppedFile(null);
           }}
           onImportSuccess={() => {
+            void refreshThemes();
             onRefreshData?.();
           }}
           onOpenCharacterWizardWithDraft={onOpenCharacterWizardWithDraft}

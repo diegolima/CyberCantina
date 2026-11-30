@@ -19,3 +19,4 @@ export * from "./gm";
 export * from "./importExport";
 export * from "./navigation";
 export * from "./pwa";
+export * from "./theme";

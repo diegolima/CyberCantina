@@ -31,6 +31,7 @@ export interface UserProfile {
   updated_at: string;
   last_login_at?: string | null;
   last_active_at?: string | null;
+  active_theme_id?: string;
   media_bytes_used?: number;
   media_quota_bytes?: number | null;
 }

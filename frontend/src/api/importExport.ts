@@ -83,6 +83,25 @@ export const importExportApi = {
     return blob;
   },
 
+  exportTheme: async (
+    themeId: string,
+    includeMedia: boolean = true,
+    password?: string | null
+  ) => {
+    const url = `${API_BASE}/export/theme/${encodeURIComponent(themeId)}`;
+    const { blob, filename } = password
+      ? await fetchBlob(url, {
+          method: "POST",
+          body: JSON.stringify({
+            include_media: includeMedia,
+            password,
+          }),
+        })
+      : await fetchBlob(`${url}?include_media=${includeMedia}`);
+    triggerDownload(blob, filename || `theme_${themeId}.zcc`);
+    return blob;
+  },
+
   inspectImport: (file: File) => {
     const formData = new FormData();
     formData.append("file", file);

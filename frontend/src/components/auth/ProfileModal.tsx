@@ -3,13 +3,14 @@ import {
   AlertTriangle,
   Check,
   Lock,
+  Palette,
   Sliders,
   User,
   X,
 } from "lucide-react";
 import { api } from "../../api";
 import { useModalDialog } from "../../hooks/useModalDialog";
-import { ProfileModelSettingsResponse, UserProfile } from "../../types";
+import { AppSettings, ProfileModelSettingsResponse, UserProfile } from "../../types";
 import {
   hasExplicitPrefSubTab,
   ProfileInitialTab,
@@ -21,16 +22,19 @@ import {
 import { FeedbackModal } from "./FeedbackModal";
 import { ProvidersProvider } from "../providers/ProvidersContext";
 import { ProfileAccountTab } from "./ProfileAccountTab";
+import { ProfileAppearanceTab } from "./ProfileAppearanceTab";
 import { ProfilePreferencesTab } from "./ProfilePreferencesTab";
 
 export interface ProfileModalProps {
   user: UserProfile;
   singleUserMode: boolean;
   inactiveUserPurgeDays?: number | null;
+  appSettings?: AppSettings | null;
   initialTab?: ProfileInitialTab;
   initialSubTab?: ProfilePrefSubTab;
   initialModelSettings?: ProfileModelSettingsResponse | null;
   onClose: () => void;
+  onOpenImportModal?: () => void;
   onUserUpdated: (updated: UserProfile, singleUserMode?: boolean) => void;
   onAccountReset: () => Promise<void>;
   onAccountDeleted: () => Promise<void>;
@@ -41,10 +45,12 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   user,
   singleUserMode,
   inactiveUserPurgeDays = null,
+  appSettings = null,
   initialTab,
   initialSubTab,
   initialModelSettings = null,
   onClose,
+  onOpenImportModal,
   onUserUpdated,
   onAccountReset,
   onAccountDeleted,
@@ -126,7 +132,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
           </button>
         </div>
 
-        {/* Profile Modal Tabs (Preferences -> Account) */}
+        {/* Profile Modal Tabs (Preferences -> Appearance -> Account) */}
         <div className="modal-tabs" role="tablist" aria-label="Profile sections">
           <button
             type="button"
@@ -142,6 +148,18 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
             {preferencesLocked && (
               <span className="modal-tab-badge">Locked</span>
             )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "appearance"}
+            className={`modal-tab-btn ${
+              activeTab === "appearance" ? "active" : ""
+            }`}
+            onClick={() => handleSelectTab("appearance")}
+          >
+            <Palette size={14} />
+            Appearance
           </button>
           <button
             type="button"
@@ -181,6 +199,16 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
               setErrorMsg={setErrorMsg}
               onLockStateChange={setPreferencesLocked}
               initialModelSettings={initialModelSettings}
+            />
+          )}
+
+          {activeTab === "appearance" && (
+            <ProfileAppearanceTab
+              user={user}
+              appSettings={appSettings}
+              setStatusMsg={setStatusMsg}
+              setErrorMsg={setErrorMsg}
+              onOpenImportModal={onOpenImportModal}
             />
           )}
 

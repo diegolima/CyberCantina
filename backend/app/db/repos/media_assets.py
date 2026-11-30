@@ -557,6 +557,8 @@ class MediaAssetsMixin:
                     ):
                         return True
                 return False
+            if row["entity_scope"] == "theme":
+                return row["owner_id"] == user_id
             return False
         finally:
             conn.close()
@@ -1044,6 +1046,28 @@ class MediaAssetsMixin:
                             conn.execute(
                                 "UPDATE campaigns SET persona_snapshot_json = ? WHERE id = ?",
                                 (json.dumps(snap), camp_row["id"]),
+                            )
+
+                    for t_row in conn.execute(
+                        "SELECT id, config_json FROM user_themes"
+                    ).fetchall():
+                        try:
+                            t_cfg = json.loads(t_row["config_json"] or "{}")
+                        except Exception:
+                            continue
+                        bgs = t_cfg.get("backgrounds") if isinstance(t_cfg, dict) else None
+                        if not isinstance(bgs, dict):
+                            continue
+                        changed = False
+                        for slot_val in bgs.values():
+                            if isinstance(slot_val, dict) and slot_val.get("image_asset_id") in deleted_ids:
+                                slot_val["image_asset_id"] = None
+                                slot_val["image_url"] = None
+                                changed = True
+                        if changed:
+                            conn.execute(
+                                "UPDATE user_themes SET config_json = ? WHERE id = ?",
+                                (json.dumps(t_cfg), t_row["id"]),
                             )
 
                 conn.commit()

@@ -17,6 +17,7 @@ from app.schemas.import_export import (
     ExportBundleRequest,
     ExportCampaignRequest,
     ExportCharacterOptions,
+    ExportThemeOptions,
     ExportWorldOptions,
     ImportCommitRequest,
     ImportCommitResponse,
@@ -49,9 +50,14 @@ async def export_bundle(
     req: ExportBundleRequest,
     current_user: UserProfile = Depends(get_current_user),
 ) -> FileResponse:
-    """Bundle selected characters, worlds, and personas into a .zcc archive."""
+    """Bundle selected characters, worlds, personas, and UI themes into a .zcc archive."""
     repo = get_repo()
-    if not req.character_ids and not req.world_ids and not req.persona_ids:
+    if (
+        not req.character_ids
+        and not req.world_ids
+        and not req.persona_ids
+        and not req.theme_ids
+    ):
         raise HTTPException(status_code=400, detail="At least one entity must be selected for export.")
 
     tmp_path = build_zcc_export_to_file(
@@ -59,9 +65,11 @@ async def export_bundle(
         character_ids=req.character_ids,
         world_ids=req.world_ids,
         persona_ids=req.persona_ids,
+        theme_ids=req.theme_ids,
         owner_id=current_user.id,
         description=f"Export bundle: {req.bundle_name}",
         include_world_media=req.include_world_media,
+        include_theme_media=req.include_theme_media,
         include_videos=req.include_videos,
         selected_video_ids=req.selected_video_ids,
         password=req.password,
@@ -256,6 +264,71 @@ async def export_campaign(
         raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
 
     safe_name = _slugify_filename(f"campaign_{camp_name}")
+    return FileResponse(
+        tmp_path,
+        media_type="application/octet-stream",
+        filename=f"{safe_name}.zcc",
+        background=BackgroundTask(safe_unlink_file, tmp_path),
+    )
+
+
+@router.get("/api/export/theme/{theme_id}")
+async def export_single_theme(
+    theme_id: str,
+    include_media: bool = Query(default=True),
+    current_user: UserProfile = Depends(get_current_user),
+) -> FileResponse:
+    """Export a single UI theme (built-in or user-owned) as a .zcc archive."""
+    repo = get_repo()
+    try:
+        theme = repo.get_user_theme(current_user.id, theme_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Theme not found.") from None
+
+    tmp_path = build_zcc_export_to_file(
+        repo=repo,
+        character_ids=[],
+        world_ids=[],
+        persona_ids=[],
+        theme_ids=[theme_id],
+        owner_id=current_user.id,
+        description=f"Theme export: {theme.name}",
+        include_theme_media=include_media,
+    )
+    safe_name = _slugify_filename(f"theme_{theme.name}")
+    return FileResponse(
+        tmp_path,
+        media_type="application/octet-stream",
+        filename=f"{safe_name}.zcc",
+        background=BackgroundTask(safe_unlink_file, tmp_path),
+    )
+
+
+@router.post("/api/export/theme/{theme_id}")
+async def export_single_theme_post(
+    theme_id: str,
+    req: ExportThemeOptions,
+    current_user: UserProfile = Depends(get_current_user),
+) -> FileResponse:
+    """Export a single UI theme as a .zcc archive with optional password encryption."""
+    repo = get_repo()
+    try:
+        theme = repo.get_user_theme(current_user.id, theme_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Theme not found.") from None
+
+    tmp_path = build_zcc_export_to_file(
+        repo=repo,
+        character_ids=[],
+        world_ids=[],
+        persona_ids=[],
+        theme_ids=[theme_id],
+        owner_id=current_user.id,
+        description=f"Theme export: {theme.name}",
+        include_theme_media=req.include_media,
+        password=req.password,
+    )
+    safe_name = _slugify_filename(f"theme_{theme.name}")
     return FileResponse(
         tmp_path,
         media_type="application/octet-stream",

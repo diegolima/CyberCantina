@@ -6,6 +6,7 @@ export interface ZccManifestContents {
   worlds_count: number;
   personas_count: number;
   campaigns_count?: number;
+  themes_count?: number;
   media_files_count: number;
   images_count?: number;
   videos_count?: number;
@@ -25,8 +26,10 @@ export interface ExportBundleRequest {
   character_ids: string[];
   world_ids: string[];
   persona_ids: string[];
+  theme_ids?: string[];
   bundle_name?: string;
   include_world_media?: boolean;
+  include_theme_media?: boolean;
   include_videos?: boolean;
   selected_video_ids?: string[] | null;
   password?: string | null;
@@ -48,7 +51,7 @@ export interface ImportUnlockRequest {
 }
 
 export interface ImportEntityConflict {
-  category: "character" | "world" | "persona";
+  category: "character" | "world" | "persona" | "theme";
   incoming_id: string;
   name: string;
   existing_id: string;
@@ -62,6 +65,18 @@ export interface EntitySummary {
   extra_info?: Record<string, any>;
 }
 
+export interface ImportThemeSummary {
+  id: string;
+  name: string;
+  description?: string;
+  swatches?: string[];
+  images_count?: number;
+  images_bytes?: number;
+  will_strip_images_reason?: "uploads_disabled" | "quota_exceeded" | null;
+  has_conflict?: boolean;
+  existing_id?: string | null;
+}
+
 export interface ImportInspectResponse {
   is_native: boolean;
   format_type: "zcc" | "sillytavern_png" | "sillytavern_json" | "unknown";
@@ -72,6 +87,7 @@ export interface ImportInspectResponse {
   worlds: EntitySummary[];
   personas: EntitySummary[];
   campaigns?: EntitySummary[];
+  themes?: ImportThemeSummary[];
   conflicts: ImportEntityConflict[];
   sillytavern_draft?: any;
   warnings?: string[];
@@ -88,6 +104,7 @@ export interface ImportCommitRequest {
   import_images?: boolean;
   import_videos?: boolean;
   import_campaign_assets_as_standalone?: boolean;
+  activate_theme_id?: string | null;
 }
 
 export interface ImportCommitResponse {
@@ -96,6 +113,8 @@ export interface ImportCommitResponse {
   imported_worlds: string[];
   imported_personas: string[];
   imported_campaigns?: string[];
+  imported_themes?: string[];
+  activated_theme_id?: string | null;
   skipped_entities: string[];
   errors: string[];
   warnings?: string[];
