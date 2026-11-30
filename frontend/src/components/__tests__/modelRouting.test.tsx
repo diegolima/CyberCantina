@@ -356,6 +356,7 @@ describe("Situational model routing helpers & SSR UI", () => {
     expect(disabledHtml).toContain("Situational Model Routing");
     expect(disabledHtml).toContain("1 rule saved");
     expect(disabledHtml).toContain("Reset Routing");
+    expect(disabledHtml).toContain('class="btn btn-sm routing-reset-btn"');
     expect(disabledHtml).toContain("Reset routing settings to system defaults");
     expect(disabledHtml).not.toContain("Classifier Execution");
     expect(disabledHtml).not.toContain("Test Rules Sandbox");

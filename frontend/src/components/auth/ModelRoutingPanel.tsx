@@ -191,7 +191,7 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
           {onReset && !isLocked && (
             <button
               type="button"
-              className="btn-secondary routing-reset-btn"
+              className="btn btn-sm routing-reset-btn"
               title="Reset routing settings to system defaults"
               aria-label="Reset routing settings to system defaults"
               onClick={onReset}
