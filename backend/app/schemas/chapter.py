@@ -6,10 +6,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.routing import TurnRoutingDecision
+
 ChapterStatus = Literal["draft", "generating", "ready", "error"]
 ChapterPovMode = Literal["third_person", "first_person", "second_person"]
 ChapterLengthPreset = Literal["concise", "standard", "detailed"]
 ChapterMergeDirection = Literal["prev", "next"]
+ChapterRoutingMode = Literal["auto", "primary", "rule"]
 
 
 class CampaignChapterRecord(BaseModel):
@@ -75,6 +78,8 @@ class ChapterEstimateRequest(BaseModel):
     pov_mode: ChapterPovMode = "third_person"
     length_preset: ChapterLengthPreset = "standard"
     steering_note: str = Field(default="", max_length=600)
+    routing_mode: ChapterRoutingMode = "auto"
+    routing_rule_id: str | None = Field(default=None, max_length=64)
 
 
 class ChapterEstimateResponse(BaseModel):
@@ -91,6 +96,8 @@ class ChapterEstimateResponse(BaseModel):
     chunk_count: int
     effective_context_size: int
     chapter_max_tokens: int
+    routing_decision: TurnRoutingDecision | None = None
+    classification_deferred: bool = False
 
 
 class ChapterCreateRequest(BaseModel):
@@ -114,6 +121,8 @@ class ChapterGenerateRequest(BaseModel):
     steering_note: str = Field(default="", max_length=600)
     keep_existing_title: bool = False
     overwrite_user_edits: bool = False
+    routing_mode: ChapterRoutingMode = "auto"
+    routing_rule_id: str | None = Field(default=None, max_length=64)
 
 
 class ChapterUpdateRequest(BaseModel):

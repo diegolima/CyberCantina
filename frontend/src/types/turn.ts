@@ -27,6 +27,7 @@ import type {
 } from "./party";
 import type { PersonaRecord, PersonaTurnStateSnapshot } from "./persona";
 import type { PhysicalStance, PhysicalStateResetReason } from "./physical";
+import type { CampaignRoutingMode, TurnRoutingDecision } from "./routing";
 import type { TurnTelemetry } from "./telemetry";
 import type {
   CompassDirection,
@@ -90,6 +91,8 @@ export interface CampaignWorldSettings {
   unlock_lore?: boolean;
   auto_spawn_props_on_search_crit?: boolean;
   narrative_voice?: NarrativeVoice;
+  routing_mode?: CampaignRoutingMode;
+  pinned_routing_rule_id?: string | null;
 }
 
 export interface MajorEventRecord {
@@ -535,6 +538,8 @@ export interface TurnSubmitOptions {
   party_action?: PartyActionSpec | null;
   search_action?: boolean;
   search_focus?: string | null;
+  route_override_rule_id?: string | null;
+  release_sticky_route?: boolean;
 }
 
 export type MentionTargetScope = "local" | "remote";
@@ -598,6 +603,7 @@ export interface TurnNodeRecord {
   whispers?: CharacterWhisper[];
   recalled_items: RecalledMemoryItem[];
   telemetry?: TurnTelemetry | null;
+  routing?: TurnRoutingDecision | null;
   is_bookmarked?: boolean;
   user_note?: string | null;
   created_at: string;
@@ -693,6 +699,7 @@ export interface Phase5CompletePayload {
 export interface LiveStreamState {
   userMessage: string;
   preTurn: PreTurnAnalysis | null;
+  routingDecision?: TurnRoutingDecision | null;
   recalledItems: RecalledMemoryItem[];
   cognitionRaw: string;
   cognitionParsed: CognitionBlock | null;
@@ -725,6 +732,8 @@ export interface CampaignTurnSendOptions {
   partyAction?: PartyActionSpec | null;
   searchAction?: boolean;
   searchFocus?: string | null;
+  routeOverrideRuleId?: string | null;
+  releaseStickyRoute?: boolean;
 }
 
 export interface CampaignStreamError {

@@ -1,9 +1,11 @@
+import type { TurnRoutingDecision } from "./routing";
 import type { CampaignStateBundle } from "./turn";
 
 export type ChapterStatus = "draft" | "generating" | "ready" | "error";
 export type ChapterPovMode = "third_person" | "first_person" | "second_person";
 export type ChapterLengthPreset = "concise" | "standard" | "detailed";
 export type ChapterMergeDirection = "prev" | "next";
+export type ChapterRoutingMode = "auto" | "primary" | "rule";
 
 export interface CampaignChapterRecord {
   id: string;
@@ -34,6 +36,8 @@ export interface ChapterEstimatePayload {
   pov_mode?: ChapterPovMode;
   length_preset?: ChapterLengthPreset;
   steering_note?: string;
+  routing_mode?: ChapterRoutingMode;
+  routing_rule_id?: string | null;
 }
 
 export interface ChapterEstimateResponse {
@@ -48,6 +52,8 @@ export interface ChapterEstimateResponse {
   chunk_count: number;
   effective_context_size: number;
   chapter_max_tokens: number;
+  routing_decision?: TurnRoutingDecision | null;
+  classification_deferred?: boolean;
 }
 
 export interface ChapterCreatePayload {
@@ -72,6 +78,8 @@ export interface ChapterGeneratePayload {
   steering_note?: string;
   keep_existing_title?: boolean;
   overwrite_user_edits?: boolean;
+  routing_mode?: ChapterRoutingMode;
+  routing_rule_id?: string | null;
 }
 
 export interface ChapterUpdatePayload {

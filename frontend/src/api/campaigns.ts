@@ -138,7 +138,10 @@ export const campaignsApi = {
       }
     ),
 
-  updateWorldSettings: (campaignId: string, worldSettings: CampaignWorldSettings) =>
+  updateWorldSettings: (
+    campaignId: string,
+    worldSettings: Partial<CampaignWorldSettings>
+  ) =>
     fetchJson<CampaignStateBundle>(
       `${API_BASE}/campaigns/${campaignId}/world-settings`,
       {

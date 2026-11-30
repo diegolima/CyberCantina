@@ -3,6 +3,7 @@ import { api, streamCampaignTurn } from "../api";
 import { applyPhase5TurnDelta } from "../utils/turnDelta";
 import type {
   CampaignMajorEventUpdatePayload,
+  CampaignRoutingMode,
   CampaignStateBundle,
   CampaignStreamError,
   CampaignTurnSendOptions,
@@ -133,12 +134,21 @@ export function useCampaignTurnActions({
           ...(opts.partyAction ? { party_action: opts.partyAction } : {}),
           ...(opts.searchAction ? { search_action: true } : {}),
           ...(opts.searchFocus ? { search_focus: opts.searchFocus } : {}),
+          ...(opts.routeOverrideRuleId
+            ? { route_override_rule_id: opts.routeOverrideRuleId }
+            : {}),
+          ...(opts.releaseStickyRoute ? { release_sticky_route: true } : {}),
         },
         {
           onChoicesAdjusted: (data) => {
             console.warn(
               "Director choices adjusted - dropped characters:",
               data.dropped_character_ids
+            );
+          },
+          onRoutingDecision: (decision) => {
+            setLiveStream((prev) =>
+              prev ? { ...prev, routingDecision: decision } : null
             );
           },
           onPhase1Complete: (data) => {
@@ -672,6 +682,29 @@ export function useCampaignTurnActions({
     setBundle(updated);
   };
 
+  const handleUpdateCampaignRoutingMode = useCallback(
+    async (
+      routingMode: CampaignRoutingMode,
+      pinnedRuleId?: string | null
+    ) => {
+      if (!bundle || isStreaming || isPhase4Running) return;
+      const nextWorldSettings: CampaignWorldSettings = {
+        describe_on_first_visit:
+          bundle.campaign.world_settings?.describe_on_first_visit ?? false,
+        ...bundle.campaign.world_settings,
+        routing_mode: routingMode,
+        pinned_routing_rule_id:
+          routingMode === "pinned" ? pinnedRuleId ?? null : null,
+      };
+      const updated = await api.updateWorldSettings(
+        bundle.campaign.id,
+        nextWorldSettings
+      );
+      setBundle(updated);
+    },
+    [bundle, isPhase4Running, isStreaming, setBundle]
+  );
+
   const handleToggleItemEquip = async (payload: ItemEquipActionPayload) => {
     if (!bundle || isStreaming || isPhase4Running) return;
     try {
@@ -944,6 +977,7 @@ export function useCampaignTurnActions({
     handleCreateNpcParty,
     handleDisbandParty,
     handleUpdateCampaignWorldSettings,
+    handleUpdateCampaignRoutingMode,
     handleToggleItemEquip,
     handleUpdateCampaignMemories,
     handleSaveCampaignWorldLore,

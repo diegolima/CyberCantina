@@ -67,6 +67,24 @@ def apply_settings(
             ("embedding", updated.embedding_profile),
         ):
             _require_system_provider(store, profile.provider_id, role)
+        if updated.model_routing.classifier_profile is not None:
+            _require_system_provider(
+                store,
+                updated.model_routing.classifier_profile.provider_id,
+                "routing classifier",
+            )
+        for rule in updated.model_routing.rules:
+            _require_system_provider(
+                store,
+                rule.actor_profile.provider_id,
+                f"routing rule '{rule.name}' Actor",
+            )
+            if rule.clerk_profile is not None:
+                _require_system_provider(
+                    store,
+                    rule.clerk_profile.provider_id,
+                    f"routing rule '{rule.name}' Clerk",
+                )
 
         if updated.provider_credential_store == "browser_only":
             affected_providers, affected_users = store.count_user_stored_credentials()
@@ -97,6 +115,7 @@ def apply_settings(
             settings.allow_video_uploads = updated.allow_video_uploads
             settings.max_video_upload_mb = updated.max_video_upload_mb
             settings.chloromancer_interval_minutes = updated.chloromancer_interval_minutes
+            settings.model_routing = updated.model_routing
             settings.settings_revision = settings.settings_revision + 1
             persist(settings)
         except Exception:

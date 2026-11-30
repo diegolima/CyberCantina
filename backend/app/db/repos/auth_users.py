@@ -6,7 +6,7 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from app.config import ModelProfile
+from app.config import ModelProfile, ModelRoutingConfig
 from app.schemas.auth import (
     PasskeyInfo,
     UserModelSettingsPayload,
@@ -490,7 +490,8 @@ class AuthUsersMixin:
                        min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                        zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
                        gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
-                       chapter_max_tokens, chapter_context_size, chapter_temperature
+                       chapter_max_tokens, chapter_context_size, chapter_temperature,
+                       model_routing_json
                 FROM user_model_settings WHERE user_id = ?
                 """,
                 (user_id,),
@@ -529,6 +530,12 @@ class AuthUsersMixin:
             pdm = raw_pdm if raw_pdm in ("llm_intent", "token_matching", "hybrid") else "llm_intent"
             raw_gm_role = row["gm_model_role"] if "gm_model_role" in rkeys else None
             gm_role = raw_gm_role if raw_gm_role in ("primary", "clerk") else None
+            routing_cfg = None
+            if "model_routing_json" in rkeys and row["model_routing_json"]:
+                try:
+                    routing_cfg = ModelRoutingConfig.model_validate_json(row["model_routing_json"])
+                except Exception:
+                    routing_cfg = None
             return UserModelSettingsPayload(
                 actor_profile=actor,
                 clerk_profile=clerk,
@@ -558,6 +565,7 @@ class AuthUsersMixin:
                 chapter_max_tokens=row["chapter_max_tokens"] if "chapter_max_tokens" in rkeys else None,
                 chapter_context_size=row["chapter_context_size"] if "chapter_context_size" in rkeys else None,
                 chapter_temperature=row["chapter_temperature"] if "chapter_temperature" in rkeys else None,
+                model_routing=routing_cfg,
             )
         finally:
             conn.close()
@@ -591,6 +599,11 @@ class AuthUsersMixin:
             gm_tools_val = (
                 None if payload.gm_tools_enabled is None else (1 if payload.gm_tools_enabled else 0)
             )
+            routing_json = (
+                payload.model_routing.model_dump_json()
+                if payload.model_routing is not None
+                else None
+            )
             conn.execute(
                 """
                 INSERT INTO user_model_settings (
@@ -601,9 +614,9 @@ class AuthUsersMixin:
                     zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
                     gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
                     chapter_max_tokens, chapter_context_size, chapter_temperature,
-                    updated_at
+                    model_routing_json, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     actor_profile_json = excluded.actor_profile_json,
                     clerk_profile_json = excluded.clerk_profile_json,
@@ -627,6 +640,7 @@ class AuthUsersMixin:
                     chapter_max_tokens = excluded.chapter_max_tokens,
                     chapter_context_size = excluded.chapter_context_size,
                     chapter_temperature = excluded.chapter_temperature,
+                    model_routing_json = excluded.model_routing_json,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -653,6 +667,7 @@ class AuthUsersMixin:
                     payload.chapter_max_tokens,
                     payload.chapter_context_size,
                     payload.chapter_temperature,
+                    routing_json,
                     now,
                 ),
             )

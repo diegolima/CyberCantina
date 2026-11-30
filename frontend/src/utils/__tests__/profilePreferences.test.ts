@@ -144,6 +144,21 @@ describe("profilePreferences helpers", () => {
     expect(serializeProfileModelPayload(payloadC)).not.toBe(
       serializeProfileModelPayload(payloadA)
     );
+
+    const payloadRoutingEnabled = buildUserModelSettingsPayload(
+      {
+        ...draft,
+        modelRouting: {
+          ...draft.modelRouting,
+          enabled: true,
+        },
+      },
+      SAMPLE_SETTINGS
+    );
+    expect(serializeProfileModelPayload(payloadRoutingEnabled)).not.toBe(
+      serializeProfileModelPayload(payloadA)
+    );
+    expect(payloadRoutingEnabled.model_routing?.enabled).toBe(true);
   });
 
   it("gates auto-save on lock state, field validity, and provider/model completeness", () => {

@@ -6,13 +6,14 @@ from collections.abc import Mapping, Sequence
 import random
 import re
 
-from app.config import ModelProfile, settings
+from app.config import ModelProfile, ModelRoutingRule, settings
 from app.engine.affective_engine import (
     describe_trust_tier,
     ensure_snapshot_care_state,
     seed_initial_care_state,
 )
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.model_router import format_routing_rules_prompt_block, get_llm_scorable_rules
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import DecomposedUserMessage, MentionTargetScope, decompose_user_message
 from app.engine.parties import build_party_invite_roll_directives
@@ -44,6 +45,7 @@ from app.schemas.turn import (
     MechanicsTrigger,
     PreTurnAnalysis,
     PreTurnLLMOutput,
+    PreTurnWithRoutingLLMOutput,
 )
 from app.schemas.world import LocationNode, NeighborLocationView
 
@@ -1086,6 +1088,9 @@ async def run_phase1_pre_analysis(
     is_search_action: bool = False,
     search_focus: str | None = None,
     other_known_locations: list[CandidateKnownLocation] | None = None,
+    recent_turns_excerpt: str = "",
+    scene_flags: Sequence[str] = (),
+    routing_rules: Sequence[ModelRoutingRule] = (),
 ) -> PreTurnAnalysis:
     """Execute Phase 1 Pre-Turn Analysis via the Auxiliary Clerk (with offline fallback) and resolve RNG."""
     original_dice_mode = dice_mode
@@ -1236,16 +1241,34 @@ async def run_phase1_pre_analysis(
         if other_known_locations
         else ""
     )
+    scorable_routing_rules = get_llm_scorable_rules(routing_rules)
+    routing_prompt_block = ""
+    if scorable_routing_rules:
+        rules_lines = format_routing_rules_prompt_block(scorable_routing_rules)
+        flags_line = f"\nActive Scene Flags: {', '.join(scene_flags[:10])}" if scene_flags else ""
+        excerpt_line = (
+            f"\nRecent Turns Excerpt (for situational continuity):\n{recent_turns_excerpt.strip()}"
+            if recent_turns_excerpt.strip()
+            else ""
+        )
+        routing_prompt_block = (
+            f"\n\nSituational Model Routing Classification:{flags_line}{excerpt_line}\n"
+            f"Score each rule below (0.0=unrelated, 0.7+=clear match, 0.9+=direct match) in `routing_scores` "
+            f"(with exact `rule_id`, `confidence`, and brief neutral `reason`):\n{rules_lines}"
+        )
     user_prompt = (
         f"Characters Present in Room ({active_location.name}):\n{present_desc}\n"
         f"Previous Turn Speaker ID: {previous_speaker_id or ('__solo__' if is_solo else character.id)}\n"
         f"Current Location: {active_location.name} ({active_location.summary})\n"
         f"Adjacent Exits: {neighbor_desc}{other_known_block}\n"
-        f"Known Entities/Lore Keywords: {', '.join(known_entities[:PHASE1_KNOWN_ENTITIES_LIMIT])}\n{mode_prompt_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}\n\n"
+        f"Known Entities/Lore Keywords: {', '.join(known_entities[:PHASE1_KNOWN_ENTITIES_LIMIT])}\n{mode_prompt_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}{routing_prompt_block}\n\n"
         f"User Message:\n{user_message}"
     )
 
     clerk_prof = profile or settings.clerk_profile
+    schema_cls: type[PreTurnLLMOutput] = (
+        PreTurnWithRoutingLLMOutput if scorable_routing_rules else PreTurnLLMOutput
+    )
     try:
         with telemetry_phase_scope("phase1_pre", "Pre-Turn Analysis"):
             raw_output = await llm_client.complete_structured(
@@ -1253,10 +1276,12 @@ async def run_phase1_pre_analysis(
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                PreTurnLLMOutput,
+                schema_cls,
                 profile=clerk_prof,
             )
         analysis = PreTurnAnalysis(**raw_output.model_dump())
+    except ContentFilterBlockedError:
+        raise
     except Exception:
         if not settings.allow_offline_fallback:
             raise

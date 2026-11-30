@@ -13,9 +13,11 @@ import {
 import { api } from "../../api";
 import { PromptPresetsManager } from "../PromptPresetsManager";
 import {
+  ModelRoutingConfig,
   ProfileModelSettingsResponse,
   UserModelSettingsPayload,
 } from "../../types";
+import { ModelRoutingPanel } from "./ModelRoutingPanel";
 import {
   buildUserModelSettingsPayload,
   canAutoSaveProfileModels,
@@ -82,6 +84,12 @@ const INITIAL_DRAFT: ProfileModelDraft = {
   chapterContextSize: null,
   chapterTemperature: 0.7,
   activePromptPresetId: null,
+  modelRouting: {
+    enabled: false,
+    classifier_profile: null,
+    fallback_rule_id: null,
+    rules: [],
+  },
 };
 
 const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorValues = {
@@ -635,24 +643,35 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       {/* Models Sub-tab */}
       {!modelLoading && activePrefTab === "models" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {modelSettings?.warnings?.map((w, i) => (
-            <div key={i} className="provider-warning" role="alert">
-              <AlertTriangle size={13} />
-              <span>
-                Your saved {w.role} choice is not usable (
-                {w.code === "byop_disabled"
-                  ? "personal providers are disabled"
-                  : w.code === "browser_storage_disabled"
-                    ? "browser-stored provider credentials are disabled"
-                    : w.code === "disabled"
-                      ? "the provider is disabled"
-                      : w.code === "missing_provider"
-                        ? "no provider selected"
-                        : "the provider is gone"}
-                ). The system default is used until you choose again.
-              </span>
-            </div>
-          ))}
+          {modelSettings?.warnings?.map((w, i) => {
+            const roleLabel =
+              w.role === "routing_classifier"
+                ? "routing classifier"
+                : w.role === "routing_actor"
+                  ? "routing rule actor"
+                  : w.role === "routing_clerk"
+                    ? "routing rule clerk"
+                    : w.role;
+            return (
+              <div key={i} className="provider-warning" role="alert">
+                <AlertTriangle size={13} />
+                <span>
+                  Your saved {roleLabel}
+                  {w.detail ? ` (${w.detail})` : ""} choice is not usable (
+                  {w.code === "byop_disabled"
+                    ? "personal providers are disabled"
+                    : w.code === "browser_storage_disabled"
+                      ? "browser-stored provider credentials are disabled"
+                      : w.code === "disabled"
+                        ? "the provider is disabled"
+                        : w.code === "missing_provider"
+                          ? "no provider selected"
+                          : "the provider is gone"}
+                  ). The system default is used until you choose again.
+                </span>
+              </div>
+            );
+          })}
 
           {modelSettings && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -752,6 +771,54 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
                 maxSceneFlags={modelSettings.effective_max_scene_flags ?? 10}
                 onInvalidChange={setModelsDeckInvalid}
               />
+
+              <ModelRoutingPanel
+                scope="user"
+                config={draft.modelRouting}
+                onChange={(next) =>
+                  updateDraft({ modelRouting: next }, { immediate: true })
+                }
+                defaultActorProfile={modelSettings.effective_actor_profile}
+                defaultClerkProfile={modelSettings.effective_clerk_profile}
+                clerkMirrorsActor={draft.clerkMirrorsActor}
+                isLocked={!modelSettings.allow_user_model_overrides}
+              />
+
+              {modelSettings.allow_user_model_overrides &&
+                (modelSettings.user_model_routing != null ||
+                  JSON.stringify(draft.modelRouting) !==
+                    JSON.stringify(
+                      modelSettings.default_model_routing ??
+                        ({
+                          enabled: false,
+                          classifier_profile: null,
+                          fallback_rule_id: null,
+                          rules: [],
+                        } satisfies ModelRoutingConfig)
+                    )) && (
+                  <div className="routing-reset-row">
+                    <button
+                      type="button"
+                      className="btn-secondary routing-reset-btn"
+                      onClick={() => {
+                        const defRouting: ModelRoutingConfig =
+                          modelSettings.default_model_routing ?? {
+                            enabled: false,
+                            classifier_profile: null,
+                            fallback_rule_id: null,
+                            rules: [],
+                          };
+                        updateDraft(
+                          { modelRouting: defRouting },
+                          { immediate: true }
+                        );
+                      }}
+                    >
+                      <RotateCcw size={13} />
+                      Reset Routing to System Defaults
+                    </button>
+                  </div>
+                )}
             </div>
           )}
         </div>

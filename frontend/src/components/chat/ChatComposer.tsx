@@ -8,6 +8,7 @@ import {
   Dices,
   Edit3,
   Eye,
+  GitBranch,
   ListChecks,
   Loader2,
   Lock,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import {
   ActiveSlashCommand,
+  CampaignRoutingMode,
   CharacterChoiceOption,
   CharacterChoiceSet,
   CharacterRecord,
@@ -35,10 +37,13 @@ import {
   GmMentionCategory,
   GmMentionRef,
   MechanicsTopicId,
+  ModelRoutingConfig,
   NarrativeMode,
   NeighborLocationView,
   TurnNodeRecord,
+  TurnRoutingDecision,
 } from "../../types";
+import { formatStickyRouteStatusText } from "./routingHelpers";
 import {
   GM_MENTION_CATEGORIES,
   GM_NAME,
@@ -182,6 +187,19 @@ export interface ChatComposerProps {
   handleSend: (e: React.FormEvent) => void;
   onOpenGmTalk?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  routingConfig?: ModelRoutingConfig | null;
+  campaignRoutingMode?: CampaignRoutingMode;
+  pinnedRoutingRuleId?: string | null;
+  activeStickyRouting?: TurnRoutingDecision | null;
+  releaseStickyPending?: boolean;
+  nextTurnRouteOverride?: string | null;
+  onNextTurnRouteOverrideChange?: (ruleId: string | null) => void;
+  onChangeCampaignRoutingMode?: (
+    mode: CampaignRoutingMode,
+    pinnedRuleId?: string | null
+  ) => Promise<void> | void;
+  onReleaseStickyRoute?: () => void;
+  onUndoReleaseStickyRoute?: () => void;
   gmMode?: ChatComposerGmProps;
 }
 
@@ -267,8 +285,28 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   handleSend,
   onOpenGmTalk,
   onOpenMechanicsHelp,
+  routingConfig = null,
+  campaignRoutingMode = "auto",
+  pinnedRoutingRuleId = null,
+  activeStickyRouting = null,
+  releaseStickyPending = false,
+  nextTurnRouteOverride = null,
+  onNextTurnRouteOverrideChange,
+  onChangeCampaignRoutingMode,
+  onReleaseStickyRoute,
+  onUndoReleaseStickyRoute,
   gmMode,
 }) => {
+  const [routeMenuOpen, setRouteMenuOpen] = React.useState(false);
+  const enabledRoutingRules = React.useMemo(
+    () => (routingConfig?.rules ?? []).filter((r) => r.enabled),
+    [routingConfig]
+  );
+  const showRouteControls =
+    !gmMode?.isActive &&
+    (Boolean(routingConfig?.enabled) ||
+      campaignRoutingMode !== "auto" ||
+      Boolean(pinnedRoutingRuleId));
   const isGmActive = Boolean(gmMode?.isActive);
   const activeSlashSpec =
     !isGmActive && activeSlash ? getSlashCommandSpec(activeSlash.command) : null;
@@ -447,6 +485,39 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             onInsertCommand={(cmd) => onInsertSlashFromHelp?.(cmd)}
             onClose={() => setActiveTray("none")}
           />
+        )}
+
+        {/* Active Sticky Route Banner */}
+        {!isGmActive && !editingTurn && (activeStickyRouting || releaseStickyPending) && (
+          <div className="composer-sticky-route-bar" role="status">
+            <div className="composer-sticky-route-info">
+              <GitBranch size={13} aria-hidden="true" />
+              <span>
+                {releaseStickyPending
+                  ? "Next turn will return to Primary model"
+                  : activeStickyRouting
+                    ? formatStickyRouteStatusText(activeStickyRouting)
+                    : ""}
+              </span>
+            </div>
+            {releaseStickyPending ? (
+              <button
+                type="button"
+                className="btn composer-sticky-route-btn"
+                onClick={() => onUndoReleaseStickyRoute?.()}
+              >
+                Keep Route
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn composer-sticky-route-btn"
+                onClick={() => onReleaseStickyRoute?.()}
+              >
+                Return to Primary
+              </button>
+            )}
+          </div>
         )}
 
         {/* Unified Modern Composer Card */}
@@ -1263,6 +1334,170 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             </div>
 
             <div className="composer-footer-right">
+              {showRouteControls && (
+                <div className="composer-popover-anchor">
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={routeMenuOpen}
+                    aria-label="Situational Route"
+                    disabled={isBusy}
+                    className={`btn composer-action-btn composer-route-btn${
+                      campaignRoutingMode === "pinned" || nextTurnRouteOverride
+                        ? " composer-route-btn--active"
+                        : campaignRoutingMode === "off"
+                          ? " composer-route-btn--off"
+                          : ""
+                    }`}
+                    onClick={() => setRouteMenuOpen((prev) => !prev)}
+                    title="Control campaign model routing (Auto / Off / Pin / Next-turn override)"
+                  >
+                    <GitBranch size={12} aria-hidden="true" />
+                    <span className="composer-action-label">
+                      {nextTurnRouteOverride
+                        ? nextTurnRouteOverride === "primary"
+                          ? "Next: Primary"
+                          : `Next: ${
+                              enabledRoutingRules.find(
+                                (r) => r.id === nextTurnRouteOverride
+                              )?.name ?? "Rule"
+                            }`
+                        : campaignRoutingMode === "off"
+                          ? "Route: Off"
+                          : campaignRoutingMode === "pinned"
+                            ? `Pin: ${
+                                enabledRoutingRules.find(
+                                  (r) => r.id === pinnedRoutingRuleId
+                                )?.name ?? "Rule"
+                              }`
+                            : "Route: Auto"}
+                    </span>
+                    <ChevronDown size={11} className="composer-action-caret" />
+                  </button>
+
+                  {routeMenuOpen && (
+                    <div
+                      className="composer-flyout-menu composer-route-menu"
+                      role="menu"
+                    >
+                      <div className="composer-flyout-header">
+                        <GitBranch size={11} />
+                        <span>Campaign Routing Mode</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`composer-flyout-item${
+                          campaignRoutingMode === "auto" ? " active" : ""
+                        }`}
+                        onClick={() => {
+                          setRouteMenuOpen(false);
+                          void onChangeCampaignRoutingMode?.("auto", null);
+                        }}
+                      >
+                        <div className="composer-flyout-item-text">
+                          <strong>Auto</strong>
+                          <span>Classify turns &amp; match situational rules</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`composer-flyout-item${
+                          campaignRoutingMode === "off" ? " active" : ""
+                        }`}
+                        onClick={() => {
+                          setRouteMenuOpen(false);
+                          void onChangeCampaignRoutingMode?.("off", null);
+                        }}
+                      >
+                        <div className="composer-flyout-item-text">
+                          <strong>Off</strong>
+                          <span>Always use Primary Actor in this campaign</span>
+                        </div>
+                      </button>
+                      {enabledRoutingRules.map((rule) => (
+                        <button
+                          key={`pin-${rule.id}`}
+                          type="button"
+                          role="menuitem"
+                          className={`composer-flyout-item${
+                            campaignRoutingMode === "pinned" &&
+                            pinnedRoutingRuleId === rule.id
+                              ? " active"
+                              : ""
+                          }`}
+                          onClick={() => {
+                            setRouteMenuOpen(false);
+                            void onChangeCampaignRoutingMode?.("pinned", rule.id);
+                          }}
+                        >
+                          <div className="composer-flyout-item-text">
+                            <strong>Pin: {rule.name}</strong>
+                            <span>{rule.actor_profile.model}</span>
+                          </div>
+                        </button>
+                      ))}
+
+                      <div className="composer-flyout-header">
+                        <span>One-Shot Next Turn Override</span>
+                      </div>
+                      {nextTurnRouteOverride && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="composer-flyout-item"
+                          onClick={() => {
+                            setRouteMenuOpen(false);
+                            onNextTurnRouteOverrideChange?.(null);
+                          }}
+                        >
+                          <div className="composer-flyout-item-text">
+                            <strong>Clear Next-Turn Override</strong>
+                            <span>Resume normal campaign mode</span>
+                          </div>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`composer-flyout-item${
+                          nextTurnRouteOverride === "primary" ? " active" : ""
+                        }`}
+                        onClick={() => {
+                          setRouteMenuOpen(false);
+                          onNextTurnRouteOverrideChange?.("primary");
+                        }}
+                      >
+                        <div className="composer-flyout-item-text">
+                          <strong>Next turn: Primary Model</strong>
+                          <span>Force primary model once</span>
+                        </div>
+                      </button>
+                      {enabledRoutingRules.map((rule) => (
+                        <button
+                          key={`once-${rule.id}`}
+                          type="button"
+                          role="menuitem"
+                          className={`composer-flyout-item${
+                            nextTurnRouteOverride === rule.id ? " active" : ""
+                          }`}
+                          onClick={() => {
+                            setRouteMenuOpen(false);
+                            onNextTurnRouteOverrideChange?.(rule.id);
+                          }}
+                        >
+                          <div className="composer-flyout-item-text">
+                            <strong>Next turn: {rule.name}</strong>
+                            <span>Force rule once ({rule.actor_profile.model})</span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Dice Mode Toggle & Override Input */}
               <button
                 type="button"

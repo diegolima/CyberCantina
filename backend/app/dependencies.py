@@ -23,6 +23,8 @@ from app.config import (
     DEFAULT_CLERK_CONTEXT_SIZE,
     AgentDispatchMode,
     ModelProfile,
+    ModelRoutingConfig,
+    ModelRoutingRule,
     settings,
 )
 from app.db.repository import CantinaRepository
@@ -92,6 +94,7 @@ class EffectiveModels:
     chapter_context_size: int | None = None
     chapter_temperature: float = 0.7
     has_recall_prose_override: bool = False
+    model_routing: ModelRoutingConfig = field(default_factory=ModelRoutingConfig)
 
 
 def _finalize_profile(
@@ -120,6 +123,97 @@ def _finalize_profile(
             return profile
         warnings.append(EffectiveWarning(role=role, code=exc.code, provider_id=exc.provider_id))  # type: ignore[arg-type]
         return _finalize_profile(default, role, user_id=None, from_user=False, default=default, warnings=warnings)
+
+
+def _finalize_routing_profile(
+    profile: ModelProfile,
+    role: Literal["routing_classifier", "routing_actor", "routing_clerk"],
+    *,
+    user_id: str | None,
+    from_user: bool,
+    default_actor: ModelProfile,
+    warnings: list[EffectiveWarning],
+    detail: str | None = None,
+) -> ModelProfile:
+    """Resolve a routing rule or classifier profile without silently substituting Primary."""
+    if from_user and not profile.provider_id and default_actor.provider_id:
+        warnings.append(EffectiveWarning(role=role, code="missing_provider", detail=detail))
+        return profile.model_copy(update={"resolved": None})
+    try:
+        endpoint = resolve_endpoint(profile, user_id=user_id if from_user else None, role=role)
+        if endpoint is not None and user_id is not None and endpoint.caller_user_id is None:
+            endpoint = dataclasses.replace(endpoint, caller_user_id=user_id)
+        return attach_endpoint(profile, endpoint)
+    except ProviderUnavailableError as exc:
+        if not from_user:
+            logger.warning("System %s provider unavailable: %s", role, exc)
+        else:
+            warnings.append(
+                EffectiveWarning(
+                    role=role,
+                    code=exc.code,
+                    provider_id=exc.provider_id,
+                    detail=detail,
+                )
+            )
+        return profile.model_copy(update={"resolved": None})
+
+
+def _finalize_routing_config(
+    routing_src: ModelRoutingConfig,
+    *,
+    user_id: str | None,
+    from_user: bool,
+    default_actor: ModelProfile,
+    warnings: list[EffectiveWarning],
+) -> ModelRoutingConfig:
+    """Resolve all nested endpoints inside a ModelRoutingConfig."""
+    classifier_prof = (
+        _finalize_routing_profile(
+            routing_src.classifier_profile,
+            "routing_classifier",
+            user_id=user_id,
+            from_user=from_user,
+            default_actor=default_actor,
+            warnings=warnings,
+            detail="Classifier",
+        )
+        if routing_src.classifier_profile is not None
+        else None
+    )
+    resolved_rules: list[ModelRoutingRule] = []
+    for rule in routing_src.rules:
+        actor_prof = _finalize_routing_profile(
+            rule.actor_profile,
+            "routing_actor",
+            user_id=user_id,
+            from_user=from_user,
+            default_actor=default_actor,
+            warnings=warnings,
+            detail=rule.name,
+        )
+        clerk_prof = (
+            _finalize_routing_profile(
+                rule.clerk_profile,
+                "routing_clerk",
+                user_id=user_id,
+                from_user=from_user,
+                default_actor=default_actor,
+                warnings=warnings,
+                detail=rule.name,
+            )
+            if rule.clerk_profile is not None
+            else None
+        )
+        resolved_rules.append(
+            rule.model_copy(update={"actor_profile": actor_prof, "clerk_profile": clerk_prof})
+        )
+    return routing_src.model_copy(
+        update={
+            "classifier_profile": classifier_prof,
+            "rules": resolved_rules,
+        }
+    )
 
 
 def _normalize_host_url(url: str | None) -> str:
@@ -202,13 +296,16 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         else None
     )
     actor_src, clerk_src = default_actor, default_clerk
-    actor_from_user = clerk_from_user = False
+    routing_src = settings.model_routing
+    actor_from_user = clerk_from_user = routing_from_user = False
     has_recall_prose_override = False
     if user_settings:
         if user_settings.actor_profile is not None:
             actor_src, actor_from_user = user_settings.actor_profile, True
         if user_settings.clerk_profile is not None:
             clerk_src, clerk_from_user = user_settings.clerk_profile, True
+        if user_settings.model_routing is not None:
+            routing_src, routing_from_user = user_settings.model_routing, True
         if user_settings.working_memory_turns is not None:
             wm_turns = user_settings.working_memory_turns
         if user_settings.delegate_cognition_to_clerk is not None:
@@ -280,6 +377,13 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
                     "context_size": actor.context_size,
                 }
             )
+    effective_routing = _finalize_routing_config(
+        routing_src,
+        user_id=user_id,
+        from_user=routing_from_user,
+        default_actor=default_actor,
+        warnings=warnings,
+    )
     return EffectiveModels(
         actor,
         clerk,
@@ -302,6 +406,7 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         chapter_context_size=chap_ctx,
         chapter_temperature=chap_temp,
         has_recall_prose_override=has_recall_prose_override,
+        model_routing=effective_routing,
     )
 
 
@@ -324,10 +429,15 @@ def resolve_gm_profile(eff: EffectiveModels) -> tuple[ModelProfile, Literal["pri
     )
 
 
-def resolve_chapter_profile(eff: EffectiveModels) -> ModelProfile:
+def resolve_chapter_profile(
+    eff: EffectiveModels,
+    *,
+    actor_override: ModelProfile | None = None,
+) -> ModelProfile:
     """Build the Actor (Prose) ModelProfile configured with dedicated chapter novelization limits."""
-    ctx = eff.chapter_context_size if eff.chapter_context_size is not None else eff.actor.context_size
-    return eff.actor.model_copy(
+    base = actor_override or eff.actor
+    ctx = eff.chapter_context_size if eff.chapter_context_size is not None else base.context_size
+    return base.model_copy(
         update={
             "max_tokens": eff.chapter_max_tokens,
             "temperature": eff.chapter_temperature,

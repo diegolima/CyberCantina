@@ -18,6 +18,7 @@ from app.schemas.character import (
 )
 from app.schemas.party import PartyRecord
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.turn import (
@@ -147,6 +148,7 @@ class TurnsBranchesMixin:
         post_turn: PostTurnStateDelta | None = None,
         extra_character_states: list[CharacterStateSnapshot] | None = None,
         telemetry: TurnTelemetry | None = None,
+        routing: TurnRoutingDecision | None = None,
     ) -> TurnNodeRecord:
         """Persist a new turn node + snapshots and advance campaign active_leaf_turn_id."""
         now = utc_now_iso()
@@ -171,9 +173,9 @@ class TurnsBranchesMixin:
                 INSERT INTO turn_nodes (
                     id, campaign_id, parent_turn_id, depth_index, user_message,
                     actor_id, raw_prose, cognition_json, cognitions_json, whispers_json, pre_turn_json,
-                    post_turn_json, recalled_items_json, telemetry_json, created_at
+                    post_turn_json, recalled_items_json, telemetry_json, routing_json, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn_id,
@@ -190,6 +192,7 @@ class TurnsBranchesMixin:
                     post_turn.model_dump_json() if post_turn else None,
                     json.dumps([item.model_dump() for item in recalled_items]),
                     telemetry.model_dump_json() if telemetry else None,
+                    routing.model_dump_json() if routing else None,
                     now,
                 ),
             )
@@ -1980,6 +1983,13 @@ class TurnsBranchesMixin:
             except Exception:
                 telemetry_obj = None
 
+        routing_obj: TurnRoutingDecision | None = None
+        if "routing_json" in r.keys() and r["routing_json"]:
+            try:
+                routing_obj = TurnRoutingDecision.model_validate_json(r["routing_json"])
+            except Exception:
+                routing_obj = None
+
         spawned_props_list: list[SpawnedLocationProp] = []
         if "spawned_props_json" in r.keys() and r["spawned_props_json"]:
             try:
@@ -2111,6 +2121,7 @@ class TurnsBranchesMixin:
                 for item in json.loads(r["recalled_items_json"] or "[]")
             ],
             telemetry=telemetry_obj,
+            routing=routing_obj,
             is_bookmarked=(
                 bool(r["is_bookmarked"])
                 if "is_bookmarked" in r.keys() and r["is_bookmarked"]

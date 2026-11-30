@@ -9,6 +9,7 @@ import type {
   PreTurnAnalysis,
   RecalledMemoryItem,
   TurnNodeRecord,
+  TurnRoutingDecision,
   TurnSubmitOptions,
   WorldPostTurnDelta,
 } from "../types";
@@ -38,6 +39,7 @@ export interface Phase4ProgressEventPayload {
 
 export interface TurnStreamCallbacks {
   onChoicesAdjusted?: (data: { dropped_character_ids: string[] }) => void;
+  onRoutingDecision?: (decision: TurnRoutingDecision) => void;
   onPhase1Complete?: (data: {
     pre_turn: PreTurnAnalysis;
     recalled_items: RecalledMemoryItem[];
@@ -117,6 +119,9 @@ export async function streamCampaignTurn(
       switch (eventName) {
         case "choices_adjusted":
           callbacks.onChoicesAdjusted?.(parsed);
+          break;
+        case "routing_decision":
+          callbacks.onRoutingDecision?.(parsed);
           break;
         case "phase1_complete":
           callbacks.onPhase1Complete?.(parsed);

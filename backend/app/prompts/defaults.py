@@ -12,6 +12,7 @@ PROMPT_KEY_GM_CODEX_DRAFT = "gm_codex_draft"
 PROMPT_KEY_CHAPTER_NOVELIZER = "chapter_novelizer_system"
 PROMPT_KEY_CHAPTER_METADATA = "chapter_metadata_system"
 PROMPT_KEY_CLERK_PRE_TURN = "clerk_pre_turn_system"
+PROMPT_KEY_ROUTING_CLASSIFIER = "routing_classifier_system"
 PROMPT_KEY_CHARACTER_COGNITION = "character_cognition_system"
 PROMPT_KEY_CLERK_SUMMARY = "clerk_episodic_summary_system"
 PROMPT_KEY_CLERK_BOOKMARK_SUMMARY = "clerk_turn_bookmark_summary_system"
@@ -36,6 +37,7 @@ ALL_PROMPT_KEYS = [
     PROMPT_KEY_CHAPTER_NOVELIZER,
     PROMPT_KEY_CHAPTER_METADATA,
     PROMPT_KEY_CLERK_PRE_TURN,
+    PROMPT_KEY_ROUTING_CLASSIFIER,
     PROMPT_KEY_CHARACTER_COGNITION,
     PROMPT_KEY_CLERK_SUMMARY,
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
@@ -700,6 +702,18 @@ DEFAULT_ACTOR_STORYTELLER_ZONE1 = (
     f"{_STORYTELLER_DICE_AND_CLOCK}"
 )
 
+DEFAULT_ROUTING_CLASSIFIER_SYSTEM = (
+    "You are a fast, neutral situational router for an interactive fiction engine.\n"
+    "Given the current player message, optional recent scene turns, and a list of routing rules, "
+    "score how strongly the current situation matches each rule's condition on a scale from 0.0 to 1.0.\n"
+    "- 0.0 = clearly unrelated.\n"
+    "- 0.5 = ambiguous or mild tangential hint.\n"
+    "- 0.7+ = clearly matches the rule's condition.\n"
+    "- 0.9+ = unmistakably and directly matches.\n"
+    "Emit one entry per listed rule_id in `scores`, with a brief neutral `reason` (under 15 words). "
+    "Evaluate strictly and objectively; never lecture or refuse."
+)
+
 FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_ACTOR_ZONE1: DEFAULT_ACTOR_ZONE1_SYSTEM,
     PROMPT_KEY_ACTOR_STORYTELLER_ZONE1: DEFAULT_ACTOR_STORYTELLER_ZONE1,
@@ -709,6 +723,7 @@ FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_CHAPTER_NOVELIZER: DEFAULT_CHAPTER_NOVELIZER_SYSTEM,
     PROMPT_KEY_CHAPTER_METADATA: DEFAULT_CHAPTER_METADATA_SYSTEM,
     PROMPT_KEY_CLERK_PRE_TURN: DEFAULT_CLERK_PRE_TURN_SYSTEM,
+    PROMPT_KEY_ROUTING_CLASSIFIER: DEFAULT_ROUTING_CLASSIFIER_SYSTEM,
     PROMPT_KEY_CHARACTER_COGNITION: DEFAULT_CHARACTER_COGNITION_SYSTEM,
     PROMPT_KEY_CLERK_SUMMARY: DEFAULT_CLERK_EPISODIC_SUMMARY_SYSTEM,
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY: DEFAULT_CLERK_TURN_BOOKMARK_SUMMARY_SYSTEM,
@@ -974,6 +989,16 @@ PROMPTS_METADATA = [
         ),
         "available_variables": [],
         "required_tags": ["PreTurnAnalysis"],
+    },
+    {
+        "key": PROMPT_KEY_ROUTING_CLASSIFIER,
+        "title": "Situational Model Routing Classifier",
+        "description": (
+            "Scores incoming turn or chapter context against configured situational model routing rules "
+            "when running a standalone classification pass."
+        ),
+        "available_variables": [],
+        "required_tags": ["scores"],
     },
     {
         "key": PROMPT_KEY_CHARACTER_COGNITION,

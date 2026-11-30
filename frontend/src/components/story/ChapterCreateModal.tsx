@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BookPlus, Loader2, Sparkles, X } from "lucide-react";
+import { BookPlus, GitBranch, Loader2, Sparkles, X } from "lucide-react";
 import { api } from "../../api";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import type {
@@ -8,8 +8,14 @@ import type {
   ChapterEstimateResponse,
   ChapterLengthPreset,
   ChapterPovMode,
+  ChapterRoutingMode,
+  ModelRoutingConfig,
   TurnNodeRecord,
 } from "../../types";
+import {
+  formatRoutingSourceLabel,
+  isNonPrimaryRoutingDecision,
+} from "../chat/routingHelpers";
 import {
   getEligibleNewChapterEndTurns,
   getNextChapterStartTurn,
@@ -22,6 +28,7 @@ export interface ChapterCreateModalProps {
   chapters: readonly CampaignChapterRecord[];
   initialEndTurnId?: string | null;
   isBusy?: boolean;
+  routingConfig?: ModelRoutingConfig | null;
   onClose: () => void;
   onCreateAndStream: (opts: {
     bundle: CampaignStateBundle;
@@ -30,6 +37,8 @@ export interface ChapterCreateModalProps {
     lengthPreset: ChapterLengthPreset;
     steeringNote: string;
     keepExistingTitle: boolean;
+    routingMode?: ChapterRoutingMode;
+    routingRuleId?: string | null;
   }) => void;
   onCreatedManual: (bundle: CampaignStateBundle, chapterId: string) => void;
 }
@@ -41,6 +50,7 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
   chapters,
   initialEndTurnId = null,
   isBusy = false,
+  routingConfig = null,
   onClose,
   onCreateAndStream,
   onCreatedManual,
@@ -63,10 +73,23 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
   const [povMode, setPovMode] = useState<ChapterPovMode>("third_person");
   const [lengthPreset, setLengthPreset] =
     useState<ChapterLengthPreset>("standard");
+  const [selectedRouteOverride, setSelectedRouteOverride] =
+    useState<string>("auto");
   const [estimate, setEstimate] = useState<ChapterEstimateResponse | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const chapterRoutingMode: ChapterRoutingMode =
+    selectedRouteOverride === "primary"
+      ? "primary"
+      : selectedRouteOverride === "auto"
+        ? "auto"
+        : "rule";
+  const chapterRoutingRuleId: string | null =
+    selectedRouteOverride !== "auto" && selectedRouteOverride !== "primary"
+      ? selectedRouteOverride
+      : null;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -80,6 +103,7 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
     setSteeringNote("");
     setPovMode("third_person");
     setLengthPreset("standard");
+    setSelectedRouteOverride("auto");
     setErrorMsg(null);
   }, [isOpen, initialEndTurnId, eligibleEndTurns]);
 
@@ -98,6 +122,8 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
           pov_mode: povMode,
           length_preset: lengthPreset,
           steering_note: steeringNote,
+          routing_mode: chapterRoutingMode,
+          routing_rule_id: chapterRoutingRuleId,
         },
         ctrl.signal
       )
@@ -117,7 +143,16 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
         }
       });
     return () => ctrl.abort();
-  }, [isOpen, campaignId, endTurnId, povMode, lengthPreset, steeringNote]);
+  }, [
+    isOpen,
+    campaignId,
+    endTurnId,
+    povMode,
+    lengthPreset,
+    steeringNote,
+    chapterRoutingMode,
+    chapterRoutingRuleId,
+  ]);
 
   if (!isOpen) return null;
 
@@ -157,6 +192,8 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
           lengthPreset,
           steeringNote: steeringNote.trim(),
           keepExistingTitle: Boolean(cleanTitle),
+          routingMode: chapterRoutingMode,
+          routingRuleId: chapterRoutingRuleId,
         });
       } else {
         onCreatedManual(res.bundle, res.chapter.id);
@@ -234,6 +271,56 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
                   )}
                 </div>
               </div>
+
+              {(routingConfig?.enabled ||
+                estimate?.classification_deferred ||
+                isNonPrimaryRoutingDecision(estimate?.routing_decision)) && (
+                <div className="chapter-routing-row">
+                  <div className="chapter-routing-badge">
+                    <GitBranch size={12} aria-hidden="true" />
+                    <span>
+                      {estimate?.routing_decision &&
+                      isNonPrimaryRoutingDecision(estimate.routing_decision)
+                        ? `Route: ${
+                            estimate.routing_decision.rule_name ||
+                            estimate.routing_decision.actor_model
+                          } (${formatRoutingSourceLabel(
+                            estimate.routing_decision.source
+                          )})`
+                        : estimate?.classification_deferred
+                          ? "Route: Auto-detect at generation start"
+                          : "Route: Primary Model"}
+                    </span>
+                  </div>
+                  {routingConfig?.enabled &&
+                    routingConfig.rules.some((r) => r.enabled) && (
+                      <select
+                        id="chapter-create-route"
+                        aria-label="Chapter Model Route"
+                        className="field-select chapter-routing-select"
+                        value={selectedRouteOverride}
+                        onChange={(e) =>
+                          setSelectedRouteOverride(e.target.value)
+                        }
+                        disabled={submitting}
+                      >
+                        <option value="auto">
+                          Auto (Inherit turns / Classify)
+                        </option>
+                        <option value="primary">
+                          Force Primary Model
+                        </option>
+                        {routingConfig.rules
+                          .filter((r) => r.enabled)
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              Rule: {r.name} ({r.actor_profile.model})
+                            </option>
+                          ))}
+                      </select>
+                    )}
+                </div>
+              )}
 
               <div className="form-group">
                 <label htmlFor="chapter-create-end-turn">Closing Turn</label>

@@ -166,6 +166,7 @@
 | `PUT` | `/api/providers/{provider_id}` | `app.routers.providers.update_provider` | `ProviderResponse` | `frontend/src/api/providers.ts` |
 | `POST` | `/api/providers/{provider_id}/client-probe` | `app.routers.providers.report_client_probe` | `ProviderProbeResponse` | `frontend/src/api/providers.ts` |
 | `POST` | `/api/providers/{provider_id}/probe` | `app.routers.providers.probe_provider` | `ProviderProbeResponse` | *(backend-only / test / SSE)* |
+| `POST` | `/api/routing/test` | `app.routers.settings.test_model_routing` | `RoutingTestResponse` | `frontend/src/api/settings.ts` |
 | `GET` | `/api/settings` | `app.routers.settings.get_settings` | `AppSettings` | `frontend/src/api/settings.ts` |
 | `PUT` | `/api/settings` | `app.routers.settings.update_settings` | `SettingsUpdateResponse` | `frontend/src/api/settings.ts` |
 | `POST` | `/api/wizards/character/commit` | `app.routers.characters.wizard_commit_character` | `CharacterRecord` | `frontend/src/api/characters.ts` |
@@ -498,6 +499,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/mentions.py` | Targeted Character Mentions and Mixed Sensory Whisper Engine. |
 
+#### `app.engine.model_router`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/model_router.py` | Situational model routing engine: fast-triggers, standalone classifier, priority & sticky state. |
+
 #### `app.engine.parties`
 
 | File | Summary |
@@ -666,6 +673,7 @@ erDiagram
 | `backend/app/schemas/physical.py` | Leaf physical stance & motion continuity schemas, normalization, and staleness resolution. |
 | `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, and Documentation. |
 | `backend/app/schemas/provider.py` | Pydantic schemas and domain records for LLM providers. |
+| `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
 | `backend/app/schemas/seed.py` | Leaf schemas for showcase/seed update inspection, confirmation, and dismissal. |
 | `backend/app/schemas/telemetry.py` | Leaf Pydantic v2 schemas for per-turn LLM token usage and Context Health telemetry. |
 | `backend/app/schemas/turn.py` | Turn pipeline, mechanics/RNG, state snapshot, and campaign tree schemas. |
@@ -786,11 +794,13 @@ erDiagram
 | `frontend/src/components/auth/AuthScreen.tsx` |
 | `frontend/src/components/auth/FeedbackModal.tsx` |
 | `frontend/src/components/auth/InitialSetupScreen.tsx` |
+| `frontend/src/components/auth/ModelRoutingPanel.tsx` |
 | `frontend/src/components/auth/PasswordField.tsx` |
 | `frontend/src/components/auth/ProfileAccountTab.tsx` |
 | `frontend/src/components/auth/ProfileBehaviorCards.tsx` |
 | `frontend/src/components/auth/ProfileModal.tsx` |
 | `frontend/src/components/auth/ProfilePreferencesTab.tsx` |
+| `frontend/src/components/auth/RoutingRuleEditorModal.tsx` |
 | `frontend/src/components/auth/authValidation.ts` |
 
 #### `components/character`
@@ -837,6 +847,7 @@ erDiagram
 | `frontend/src/components/chat/chatHelpers.tsx` |
 | `frontend/src/components/chat/contextHealthHelpers.ts` |
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
+| `frontend/src/components/chat/routingHelpers.ts` |
 | `frontend/src/components/chat/worldClockDisplay.ts` |
 
 #### `components/inspector`
@@ -1034,6 +1045,7 @@ erDiagram
 | `frontend/src/types/prompts.ts` |
 | `frontend/src/types/providers.ts` |
 | `frontend/src/types/pwa.ts` |
+| `frontend/src/types/routing.ts` |
 | `frontend/src/types/seed.ts` |
 | `frontend/src/types/telemetry.ts` |
 | `frontend/src/types/turn.ts` |

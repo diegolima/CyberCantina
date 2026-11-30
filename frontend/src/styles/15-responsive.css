@@ -929,6 +929,24 @@
     bottom: max(12px, env(safe-area-inset-bottom));
     max-width: none;
   }
+
+  .routing-global-controls,
+  .routing-two-col,
+  .routing-three-col {
+    grid-template-columns: 1fr;
+  }
+
+  .routing-panel-header,
+  .routing-rule-top-row,
+  .composer-sticky-route-bar,
+  .chapter-routing-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .chapter-routing-select {
+    width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

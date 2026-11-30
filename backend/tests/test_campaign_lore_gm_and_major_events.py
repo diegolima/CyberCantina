@@ -208,6 +208,8 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "unlock_lore": False,
         "auto_spawn_props_on_search_crit": False,
         "narrative_voice": "first_person",
+        "routing_mode": "auto",
+        "pinned_routing_rule_id": None,
     }
 
     res2 = client.patch(
@@ -220,6 +222,8 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "unlock_lore": True,
         "auto_spawn_props_on_search_crit": False,
         "narrative_voice": "first_person",
+        "routing_mode": "auto",
+        "pinned_routing_rule_id": None,
     }
 
 

@@ -80,6 +80,72 @@ class ToolsUnsupportedError(RuntimeError):
     """Raised when the selected provider, model, or chat template does not support native tools."""
 
 
+class ContentFilterBlockedError(RuntimeError):
+    """Raised when a provider explicitly blocks a prompt or completion via safety/content filtering."""
+
+    def __init__(
+        self,
+        reason: str = "content_filter",
+        *,
+        provider_type: str = "",
+        model: str = "",
+    ) -> None:
+        self.reason = reason
+        self.provider_type = provider_type
+        self.model = model
+        super().__init__(
+            f"Provider blocked generation via safety filter ({reason})."
+        )
+
+
+_SAFETY_FINISH_REASONS: frozenset[str] = frozenset(
+    {
+        "content_filter",
+        "safety",
+        "prohibited_content",
+        "recitation",
+        "blocklist",
+    }
+)
+
+_SAFETY_HTTP_MARKERS: tuple[str, ...] = (
+    "content_filter",
+    "content_policy_violation",
+    "content policy",
+    "safety_settings",
+    "safety filter",
+    "prohibited_content",
+    "moderation",
+    "blocked_by_safety",
+    "violates our usage",
+    "flagged as",
+)
+
+
+def _is_safety_finish_reason(reason: Any) -> bool:
+    norm = str(reason or "").strip().lower()
+    if not norm:
+        return False
+    return norm in _SAFETY_FINISH_REASONS or "content_filter" in norm or "safety" in norm
+
+
+def _is_safety_http_error(status_code: int, err_text: str) -> bool:
+    if status_code not in (400, 403, 422, 451):
+        return False
+    lower = (err_text or "").lower()
+    return any(marker in lower for marker in _SAFETY_HTTP_MARKERS)
+
+
+def _is_safety_relay_error(exc: RelayRemoteError) -> bool:
+    code = str(getattr(exc, "code", "") or "").lower()
+    msg = str(exc or "").lower()
+    return (
+        "content_filter" in code
+        or "safety" in code
+        or any(marker in msg for marker in _SAFETY_HTTP_MARKERS)
+    )
+
+
 _TOOL_UNSUPPORTED_MARKERS = (
     "does not support tools",
     "support tool",
@@ -788,22 +854,31 @@ class LLMClient:
             ctx = getattr(active_profile, "context_size", None)
             if target.provider_type == "webgpu" and ctx is not None:
                 ctx = min(int(ctx), get_webgpu_max_context(active_profile.model))
-            res = await local_relay_hub.complete(
-                user_id=target.owner_id or target.caller_user_id or relay_user_context.get(),
-                driver=target.provider_type,  # type: ignore[arg-type]
-                base_url=target.root_url,
-                model=active_profile.model,
-                messages=messages,
-                temperature=temp,
-                max_tokens=max_tok,
-                context_size=int(ctx) if ctx is not None else None,
-                keep_alive=format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
-                json_mode=json_mode,
-                json_schema=json_schema,
-                disable_reasoning=disable_reasoning,
-                timeout=active_profile.timeout_seconds,
-                provider_id=target.provider_id,
-            )
+            try:
+                res = await local_relay_hub.complete(
+                    user_id=target.owner_id or target.caller_user_id or relay_user_context.get(),
+                    driver=target.provider_type,  # type: ignore[arg-type]
+                    base_url=target.root_url,
+                    model=active_profile.model,
+                    messages=messages,
+                    temperature=temp,
+                    max_tokens=max_tok,
+                    context_size=int(ctx) if ctx is not None else None,
+                    keep_alive=format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
+                    json_mode=json_mode,
+                    json_schema=json_schema,
+                    disable_reasoning=disable_reasoning,
+                    timeout=active_profile.timeout_seconds,
+                    provider_id=target.provider_id,
+                )
+            except RelayRemoteError as exc:
+                if _is_safety_relay_error(exc):
+                    raise ContentFilterBlockedError(
+                        "content_filter",
+                        provider_type=target.provider_type,
+                        model=active_profile.model,
+                    ) from exc
+                raise
             content = (res.content or "").strip()
             thinking_text = (res.thinking or "").strip()
             final_text = content or (thinking_text if thinking_text and "{" in thinking_text else content)
@@ -822,6 +897,12 @@ class LLMClient:
                 eval_duration_ms=res.eval_duration_ms,
                 cost_usd=res.cost_usd,
             )
+            if _is_safety_finish_reason(res.done_reason) and not final_text.strip():
+                raise ContentFilterBlockedError(
+                    str(res.done_reason or "content_filter"),
+                    provider_type=target.provider_type,
+                    model=active_profile.model,
+                )
             return final_text
 
         client = await self.get_http_client(timeout=active_profile.timeout_seconds)
@@ -849,6 +930,12 @@ class LLMClient:
             try:
                 ollama_retries = 0
                 resp = await client.post(ollama_chat_url, headers=target.native_headers, json=ollama_payload, timeout=active_profile.timeout_seconds)
+                if _is_safety_http_error(resp.status_code, resp.text):
+                    raise ContentFilterBlockedError(
+                        f"http_{resp.status_code}",
+                        provider_type=target.provider_type,
+                        model=active_profile.model,
+                    )
                 if resp.status_code == 400:
                     ollama_retries += 1
                     retry_payload = {k: v for k, v in ollama_payload.items() if k != "think"}
@@ -856,11 +943,23 @@ class LLMClient:
                         active_profile, temperature=temp, num_predict=max(max_tok * 3, 4096)
                     )
                     resp = await client.post(ollama_chat_url, headers=target.native_headers, json=retry_payload, timeout=active_profile.timeout_seconds)
+                    if _is_safety_http_error(resp.status_code, resp.text):
+                        raise ContentFilterBlockedError(
+                            f"http_{resp.status_code}",
+                            provider_type=target.provider_type,
+                            model=active_profile.model,
+                        )
 
                 if resp.status_code == 200:
                     data = resp.json()
                     msg = data.get("message") or {}
                     content = (msg.get("content") or "").strip()
+                    if _is_safety_finish_reason(data.get("done_reason")) and not content:
+                        raise ContentFilterBlockedError(
+                            str(data.get("done_reason") or "content_filter"),
+                            provider_type=target.provider_type,
+                            model=active_profile.model,
+                        )
                     if content:
                         _record_llm_telemetry(
                             messages=messages,
@@ -978,12 +1077,25 @@ class LLMClient:
             resp = await client.post(v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds)
             attempt = 0
             while resp.status_code == 400:
+                if _is_safety_http_error(resp.status_code, resp.text):
+                    raise ContentFilterBlockedError(
+                        f"http_{resp.status_code}",
+                        provider_type=target.provider_type,
+                        model=active_profile.model,
+                    )
                 retry_payload = adapter.next_bad_request_payload(active_payload, resp.text.lower(), attempt)
                 if retry_payload is None:
                     break
                 active_payload = retry_payload
                 attempt += 1
                 resp = await client.post(v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds)
+
+            if _is_safety_http_error(resp.status_code, resp.text):
+                raise ContentFilterBlockedError(
+                    f"http_{resp.status_code}",
+                    provider_type=target.provider_type,
+                    model=str(active_payload.get("model") or active_profile.model),
+                )
 
             fallback, fatal_err = await adapter.resolve_model_fallback(
                 client, target.root_url, headers, active_profile.model, resp.status_code, resp.text
@@ -1039,6 +1151,12 @@ class LLMClient:
             retries=attempt,
             cost_usd=_coerce_opt_cost_usd(usage.get("cost")),
         )
+        if _is_safety_finish_reason(choice0.get("finish_reason")) and not str(final_text or "").strip():
+            raise ContentFilterBlockedError(
+                str(choice0.get("finish_reason") or "content_filter"),
+                provider_type=target.provider_type,
+                model=str(active_payload.get("model") or active_profile.model),
+            )
         return final_text
 
     async def complete_structured(
@@ -1071,7 +1189,7 @@ class LLMClient:
             )
             parsed = extract_json_object(raw)
             return schema_cls.model_validate(parsed)
-        except (RelayUnavailableError, ProviderUnavailableError):
+        except (RelayUnavailableError, ProviderUnavailableError, ContentFilterBlockedError):
             raise
         except Exception as first_exc:
             logger.warning(
@@ -1415,6 +1533,14 @@ class LLMClient:
                         first_token_at = time.monotonic()
                     output_parts.append(delta)
                     yield delta
+            except RelayRemoteError as exc:
+                if _is_safety_relay_error(exc):
+                    raise ContentFilterBlockedError(
+                        "content_filter",
+                        provider_type=target.provider_type,
+                        model=active_profile.model,
+                    ) from exc
+                raise
             finally:
                 u = usage_out[-1] if usage_out else None
                 _record_llm_telemetry(
@@ -1436,6 +1562,17 @@ class LLMClient:
                     ),
                     eval_duration_ms=u.eval_duration_ms if u else None,
                     cost_usd=u.cost_usd if u else None,
+                )
+            u_final = usage_out[-1] if usage_out else None
+            if (
+                u_final is not None
+                and _is_safety_finish_reason(u_final.done_reason)
+                and not "".join(output_parts).strip()
+            ):
+                raise ContentFilterBlockedError(
+                    str(u_final.done_reason or "content_filter"),
+                    provider_type=target.provider_type,
+                    model=active_profile.model,
                 )
             return
 
@@ -1485,10 +1622,9 @@ class LLMClient:
                                         ollama_comp_tok = chunk.get("eval_count")
                                         ollama_done_reason = chunk.get("done_reason")
                                         ollama_eval_duration_ns = chunk.get("eval_duration")
-                                        return
+                                        break
                                 except json.JSONDecodeError:
                                     continue
-                            return
                         finally:
                             _record_llm_telemetry(
                                 messages=messages,
@@ -1509,8 +1645,32 @@ class LLMClient:
                                 ),
                                 eval_duration_ms=_ns_to_ms(ollama_eval_duration_ns),
                             )
+                        if _is_safety_finish_reason(ollama_done_reason) and not "".join(ollama_stream_parts).strip():
+                            raise ContentFilterBlockedError(
+                                str(ollama_done_reason or "content_filter"),
+                                provider_type=target.provider_type,
+                                model=active_profile.model,
+                            )
+                        return
                     elif resp.status_code == 400:
+                        err_bytes = await resp.aread()
+                        err_text = err_bytes.decode("utf-8", errors="ignore")
+                        if _is_safety_http_error(resp.status_code, err_text):
+                            raise ContentFilterBlockedError(
+                                f"http_{resp.status_code}",
+                                provider_type=target.provider_type,
+                                model=active_profile.model,
+                            )
                         need_retry_without_think = True
+                    elif resp.status_code == 403:
+                        err_bytes = await resp.aread()
+                        err_text = err_bytes.decode("utf-8", errors="ignore")
+                        if _is_safety_http_error(resp.status_code, err_text):
+                            raise ContentFilterBlockedError(
+                                f"http_{resp.status_code}",
+                                provider_type=target.provider_type,
+                                model=active_profile.model,
+                            )
                     elif resp.status_code == 404:
                         err_bytes = await resp.aread()
                         err_text = err_bytes.decode("utf-8", errors="ignore")
@@ -1547,10 +1707,9 @@ class LLMClient:
                                             ollama_comp_tok = chunk.get("eval_count")
                                             ollama_done_reason = chunk.get("done_reason")
                                             ollama_eval_duration_ns = chunk.get("eval_duration")
-                                            return
+                                            break
                                     except json.JSONDecodeError:
                                         continue
-                                return
                             finally:
                                 _record_llm_telemetry(
                                     messages=messages,
@@ -1572,6 +1731,13 @@ class LLMClient:
                                     ),
                                     eval_duration_ms=_ns_to_ms(ollama_eval_duration_ns),
                                 )
+                            if _is_safety_finish_reason(ollama_done_reason) and not "".join(ollama_stream_parts).strip():
+                                raise ContentFilterBlockedError(
+                                    str(ollama_done_reason or "content_filter"),
+                                    provider_type=target.provider_type,
+                                    model=active_profile.model,
+                                )
+                            return
             except RuntimeError:
                 raise
             except httpx.HTTPError:
@@ -1607,6 +1773,12 @@ class LLMClient:
                         if resp.status_code == 400:
                             err_bytes = await resp.aread()
                             err_text = err_bytes.decode("utf-8", errors="ignore").lower()
+                            if _is_safety_http_error(resp.status_code, err_text):
+                                raise ContentFilterBlockedError(
+                                    f"http_{resp.status_code}",
+                                    provider_type=target.provider_type,
+                                    model=current_model,
+                                )
                             if "stream_options" in active_payload and "stream_options" in err_text:
                                 active_payload = {k: v for k, v in active_payload.items() if k != "stream_options"}
                                 continue
@@ -1621,6 +1793,12 @@ class LLMClient:
                         if resp.status_code in (403, 404):
                             err_bytes = await resp.aread()
                             err_text = err_bytes.decode("utf-8", errors="ignore")
+                            if _is_safety_http_error(resp.status_code, err_text):
+                                raise ContentFilterBlockedError(
+                                    f"http_{resp.status_code}",
+                                    provider_type=target.provider_type,
+                                    model=current_model,
+                                )
                             fallback, fatal_err = await adapter.resolve_model_fallback(
                                 client,
                                 target.root_url,
@@ -1642,6 +1820,15 @@ class LLMClient:
                             if fatal_err:
                                 raise RuntimeError(fatal_err)
 
+                        if resp.status_code >= 400:
+                            err_bytes = await resp.aread()
+                            err_text = err_bytes.decode("utf-8", errors="ignore")
+                            if _is_safety_http_error(resp.status_code, err_text):
+                                raise ContentFilterBlockedError(
+                                    f"http_{resp.status_code}",
+                                    provider_type=target.provider_type,
+                                    model=current_model,
+                                )
                         resp.raise_for_status()
                         stream_ok = True
                         oai_stream_parts = []
@@ -1704,8 +1891,16 @@ class LLMClient:
                                 ),
                                 cost_usd=oai_cost_usd,
                             )
+                        if _is_safety_finish_reason(oai_finish_reason) and not "".join(oai_stream_parts).strip():
+                            raise ContentFilterBlockedError(
+                                str(oai_finish_reason or "content_filter"),
+                                provider_type=target.provider_type,
+                                model=current_model,
+                            )
                     if stream_ok:
                         break
+                except ContentFilterBlockedError:
+                    raise
                 except Exception:
                     if attempt == 3 or not is_openai_compat_provider(target.provider_type):
                         raise

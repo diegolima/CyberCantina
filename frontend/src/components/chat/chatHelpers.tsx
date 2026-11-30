@@ -2,6 +2,7 @@ import React from "react";
 import { Eye, MessageSquare, Radio } from "lucide-react";
 import type { ContextHealthTab } from "./ContextHealthModal";
 import type {
+  CampaignRoutingMode,
   CampaignStateBundle,
   CampaignStreamError,
   CampaignTurnSendOptions,
@@ -10,6 +11,7 @@ import type {
   CharacterWhisper,
   LiveStreamState,
   MechanicsTopicId,
+  ModelRoutingConfig,
   Phase3TurnProgress,
   Phase4TurnProgress,
   TurnBookmarkUpdatePayload,
@@ -84,6 +86,11 @@ export interface ChatStageProps {
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
   contextHealthRequest?: { tab: ContextHealthTab; nonce: number } | null;
   memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };
+  routingConfig?: ModelRoutingConfig | null;
+  onUpdateCampaignRoutingMode?: (
+    mode: CampaignRoutingMode,
+    pinnedRuleId?: string | null
+  ) => Promise<void> | void;
 }
 
 export function normalizeCampaignStreamError(

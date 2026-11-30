@@ -936,6 +936,10 @@ class SchemaInitMixin:
                 conn.execute(
                     "ALTER TABLE user_model_settings ADD COLUMN chapter_temperature REAL NULL"
                 )
+            if "model_routing_json" not in ums_cols:
+                conn.execute(
+                    "ALTER TABLE user_model_settings ADD COLUMN model_routing_json TEXT NULL"
+                )
 
             conn.execute(
                 """
@@ -1112,6 +1116,10 @@ class SchemaInitMixin:
             if "telemetry_json" not in tn_cols:
                 conn.execute(
                     "ALTER TABLE turn_nodes ADD COLUMN telemetry_json TEXT NULL"
+                )
+            if "routing_json" not in tn_cols:
+                conn.execute(
+                    "ALTER TABLE turn_nodes ADD COLUMN routing_json TEXT NULL"
                 )
             if "is_bookmarked" not in tn_cols:
                 conn.execute(

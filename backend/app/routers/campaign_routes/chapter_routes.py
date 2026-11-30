@@ -23,7 +23,15 @@ from app.engine.chapter_novelizer import (
     estimate_chapter_generation,
     stream_chapter_novelization,
 )
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.model_router import (
+    StrictRoutingUnavailableError,
+    build_chapter_routing_digest,
+    classify_routing_standalone,
+    finalize_classification_or_sticky,
+    resolve_chapter_routing_sync,
+    resolve_fallback_rule,
+)
 from app.providers.local_relay import (
     RelayRemoteError,
     RelayUnavailableError,
@@ -86,8 +94,20 @@ def estimate_campaign_chapter(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     eff = _resolve_facade_attr("resolve_effective_models", resolve_effective_models)(current_user.id)
-    chapter_profile = resolve_chapter_profile(eff)
-    return estimate_chapter_generation(
+    try:
+        route_exec, classification_deferred = resolve_chapter_routing_sync(
+            turns=turn_slice,
+            routing_config=eff.model_routing,
+            default_actor=eff.actor,
+            default_clerk=eff.clerk,
+            routing_mode=req.routing_mode,
+            routing_rule_id=req.routing_rule_id,
+            steering_note=req.steering_note,
+        )
+    except StrictRoutingUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    chapter_profile = resolve_chapter_profile(eff, actor_override=route_exec.actor_profile)
+    estimate = estimate_chapter_generation(
         turn_slice,
         bundle,
         chapter_profile=chapter_profile,
@@ -95,6 +115,12 @@ def estimate_campaign_chapter(
         pov_mode=req.pov_mode,
         length_preset=req.length_preset,
         steering_note=req.steering_note,
+    )
+    return estimate.model_copy(
+        update={
+            "routing_decision": route_exec.decision,
+            "classification_deferred": classification_deferred,
+        }
     )
 
 
@@ -162,7 +188,6 @@ async def stream_campaign_chapter_generation(
 
     world = repo.get_world(bundle.campaign.world_id)
     eff = _resolve_facade_attr("resolve_effective_models", resolve_effective_models)(current_user.id)
-    chapter_profile = resolve_chapter_profile(eff)
     resolved_prompts = repo.resolve_effective_prompts(
         user_id=current_user.id,
         campaign_id=campaign_id,
@@ -180,7 +205,7 @@ async def stream_campaign_chapter_generation(
             pov_mode=req.pov_mode,
             length_preset=req.length_preset,
             steering_note=req.steering_note.strip(),
-            prose_model_name=chapter_profile.model,
+            prose_model_name=eff.actor.model,
         )
 
     async def event_stream() -> AsyncIterator[str]:
@@ -193,63 +218,168 @@ async def stream_campaign_chapter_generation(
         completed = False
 
         try:
-            async for evt in stream_chapter_novelization(
-                turn_slice,
-                bundle,
-                world_name=world.name,
-                chapter_number=chapter.chapter_number,
-                chapter_profile=chapter_profile,
-                clerk_profile=eff.clerk,
-                chapter_max_tokens=eff.chapter_max_tokens,
-                resolved_prompts=resolved_prompts,
-                pov_mode=req.pov_mode,
-                length_preset=req.length_preset,
+            route_exec, needs_llm_classify = resolve_chapter_routing_sync(
+                turns=turn_slice,
+                routing_config=eff.model_routing,
+                default_actor=eff.actor,
+                default_clerk=eff.clerk,
+                routing_mode=req.routing_mode,
+                routing_rule_id=req.routing_rule_id,
                 steering_note=req.steering_note,
-                existing_title=chapter.title,
-                keep_existing_title=keep_title,
-                llm=active_llm,
-            ):
-                ev_type = evt.get("event")
-                if ev_type == "phase":
-                    yield _sse_packet("phase", dict(evt))
-                elif ev_type == "delta":
-                    delta_text = str(evt.get("text") or "")
-                    if delta_text:
-                        streamed_parts.append(delta_text)
-                        yield _sse_packet("token", {"text": delta_text})
-                elif ev_type == "metadata":
-                    if not keep_title:
-                        final_title = str(evt.get("title") or final_title)
-                    final_summary = str(evt.get("summary") or final_summary)
-                    yield _sse_packet("metadata", {"title": final_title, "summary": final_summary})
-                elif ev_type == "complete":
-                    final_prose = str(evt.get("novel_prose") or "".join(streamed_parts)).strip()
-                    async with campaign_turn_gate.lock_for(campaign_id):
-                        await asyncio.to_thread(
-                            repo.update_campaign_chapter_generation,
-                            campaign_id,
-                            chapter_id,
-                            status="ready",
-                            title=final_title,
-                            summary=final_summary,
-                            novel_prose=final_prose,
-                            clear_error=True,
-                            user_edited=False,
-                            prose_model_name=chapter_profile.model,
-                        )
-                        updated_bundle = await asyncio.to_thread(
-                            repo.get_campaign_state_bundle,
-                            campaign_id,
-                            owner_id=current_user.id,
-                        )
-                    completed = True
-                    yield _sse_packet(
-                        "done",
-                        {
-                            "chapter_id": chapter_id,
-                            "bundle": updated_bundle.model_dump(),
-                        },
+            )
+            if needs_llm_classify:
+                classifier_prof = eff.model_routing.classifier_profile or eff.clerk
+                digest = build_chapter_routing_digest(
+                    turn_slice, steering_note=req.steering_note
+                )
+                try:
+                    scores, _lat_ms, clf_warning = await classify_routing_standalone(
+                        user_message=digest or "Summarize chapter scene.",
+                        rules=eff.model_routing.rules,
+                        classifier_profile=classifier_prof,
+                        location_name=world.name,
+                        prompt_template=resolved_prompts.get("routing_classifier_system"),
                     )
+                    route_exec = finalize_classification_or_sticky(
+                        routing_config=eff.model_routing,
+                        scores=scores,
+                        classification_source="classifier_standalone",
+                        default_actor=eff.actor,
+                        default_clerk=eff.clerk,
+                        parent_routing=None,
+                        location_changed=False,
+                        release_sticky_route=True,
+                        classifier_warning=clf_warning,
+                    )
+                except ContentFilterBlockedError:
+                    fb_exec = resolve_fallback_rule(
+                        eff.model_routing,
+                        default_actor=eff.actor,
+                        default_clerk=eff.clerk,
+                        fallback_reason="classifier_content_filter",
+                    )
+                    if fb_exec is None:
+                        raise
+                    route_exec = fb_exec
+
+            chapter_profile = resolve_chapter_profile(
+                eff, actor_override=route_exec.actor_profile
+            )
+            yield _sse_packet("routing", route_exec.decision.model_dump())
+
+            for ch_attempt in range(2):
+                try:
+                    async for evt in stream_chapter_novelization(
+                        turn_slice,
+                        bundle,
+                        world_name=world.name,
+                        chapter_number=chapter.chapter_number,
+                        chapter_profile=chapter_profile,
+                        clerk_profile=route_exec.clerk_profile,
+                        chapter_max_tokens=eff.chapter_max_tokens,
+                        resolved_prompts=resolved_prompts,
+                        pov_mode=req.pov_mode,
+                        length_preset=req.length_preset,
+                        steering_note=req.steering_note,
+                        routing_prompt_addendum=route_exec.prompt_addendum,
+                        existing_title=chapter.title,
+                        keep_existing_title=keep_title,
+                        llm=active_llm,
+                    ):
+                        ev_type = evt.get("event")
+                        if ev_type == "phase":
+                            yield _sse_packet("phase", dict(evt))
+                        elif ev_type == "delta":
+                            delta_text = str(evt.get("text") or "")
+                            if delta_text:
+                                streamed_parts.append(delta_text)
+                                yield _sse_packet("token", {"text": delta_text})
+                        elif ev_type == "metadata":
+                            if not keep_title:
+                                final_title = str(evt.get("title") or final_title)
+                            final_summary = str(evt.get("summary") or final_summary)
+                            yield _sse_packet("metadata", {"title": final_title, "summary": final_summary})
+                        elif ev_type == "complete":
+                            final_prose = str(evt.get("novel_prose") or "".join(streamed_parts)).strip()
+                            async with campaign_turn_gate.lock_for(campaign_id):
+                                await asyncio.to_thread(
+                                    repo.update_campaign_chapter_generation,
+                                    campaign_id,
+                                    chapter_id,
+                                    status="ready",
+                                    title=final_title,
+                                    summary=final_summary,
+                                    novel_prose=final_prose,
+                                    clear_error=True,
+                                    user_edited=False,
+                                    prose_model_name=chapter_profile.model,
+                                )
+                                updated_bundle = await asyncio.to_thread(
+                                    repo.get_campaign_state_bundle,
+                                    campaign_id,
+                                    owner_id=current_user.id,
+                                )
+                            completed = True
+                            yield _sse_packet(
+                                "done",
+                                {
+                                    "chapter_id": chapter_id,
+                                    "bundle": updated_bundle.model_dump(),
+                                },
+                            )
+                    break
+                except ContentFilterBlockedError:
+                    if (
+                        ch_attempt == 0
+                        and not streamed_parts
+                        and not route_exec.decision.fallback_triggered
+                    ):
+                        fb_exec = resolve_fallback_rule(
+                            eff.model_routing,
+                            default_actor=eff.actor,
+                            default_clerk=eff.clerk,
+                            fallback_reason="chapter_content_filter",
+                        )
+                        if fb_exec is not None:
+                            route_exec = fb_exec
+                            chapter_profile = resolve_chapter_profile(
+                                eff, actor_override=route_exec.actor_profile
+                            )
+                            yield _sse_packet("routing", route_exec.decision.model_dump())
+                            continue
+                    raise
+        except StrictRoutingUnavailableError as exc:
+            logger.warning(
+                "Chapter generation strict routing unavailable for campaign '%s' rule '%s'",
+                sanitize_log_value(campaign_id),
+                sanitize_log_value(exc.rule_id),
+            )
+            msg = str(exc)
+            async with campaign_turn_gate.lock_for(campaign_id):
+                await asyncio.to_thread(
+                    repo.update_campaign_chapter_generation,
+                    campaign_id,
+                    chapter_id,
+                    status="error",
+                    error_message=msg,
+                )
+            yield _sse_packet("error", {"detail": msg})
+        except ContentFilterBlockedError:
+            logger.warning(
+                "Chapter generation content filter blocked for campaign '%s' chapter '%s'",
+                sanitize_log_value(campaign_id),
+                sanitize_log_value(chapter_id),
+            )
+            msg = "The selected model's safety filter blocked this chapter. Choose another routing rule or configure a safety fallback rule."
+            async with campaign_turn_gate.lock_for(campaign_id):
+                await asyncio.to_thread(
+                    repo.update_campaign_chapter_generation,
+                    campaign_id,
+                    chapter_id,
+                    status="error",
+                    error_message=msg,
+                )
+            yield _sse_packet("error", {"detail": msg})
         except asyncio.CancelledError:
             partial = "".join(streamed_parts).strip()
             preserve_prose = partial if len(partial) >= 80 else chapter.novel_prose

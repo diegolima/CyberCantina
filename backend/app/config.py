@@ -6,10 +6,11 @@ import json
 import logging
 import os
 import tempfile
+import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.providers.endpoint import ResolvedEndpoint
 
@@ -22,9 +23,12 @@ SETTINGS_FILE_PATH = Path(
 
 AgentDispatchMode = Literal["sequential", "parallel"]
 ProviderCredentialStoreMode = Literal["server_only", "prefer_server", "prefer_browser", "browser_only"]
+RoutingScope = Literal["actor_only", "actor_and_clerk"]
+NarrativeModeTrigger = Literal["describe", "advance", "complication", "custom"]
 
 DEFAULT_ACTOR_CONTEXT_SIZE = 12288
 DEFAULT_CLERK_CONTEXT_SIZE = 8192
+MAX_ROUTING_RULES: Final[int] = 16
 
 
 class ModelProfile(BaseModel):
@@ -99,6 +103,155 @@ class EmbeddingProfile(BaseModel):
     api_key: str = Field(default="ollama", exclude=True, repr=False)
     model: str = Field(default="nomic-embed-text")
     dimensions: int = Field(default=384, ge=64, le=4096)
+
+
+class ModelRoutingRule(BaseModel):
+    """Single ordered situational model routing rule."""
+
+    id: str = Field(
+        default_factory=lambda: f"rule_{uuid.uuid4().hex[:8]}",
+        min_length=1,
+        max_length=64,
+        description="Stable rule identifier.",
+    )
+    name: str = Field(..., min_length=1, max_length=60, description="Display label for this routing rule.")
+    enabled: bool = Field(default=True, description="Whether this rule participates in routing.")
+    condition: str = Field(
+        default="",
+        max_length=600,
+        description="Natural-language condition evaluated by the classifier.",
+    )
+    confidence_threshold: float = Field(
+        default=0.7,
+        ge=0.1,
+        le=1.0,
+        description="Minimum classifier confidence required to trigger this rule.",
+    )
+    fast_trigger_keywords: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Optional literal phrases matched case-insensitively on word boundaries before LLM classification.",
+    )
+    fast_trigger_narrative_modes: list[NarrativeModeTrigger] = Field(
+        default_factory=list,
+        description="Optional narrator modes that deterministically trigger this rule.",
+    )
+    actor_profile: ModelProfile = Field(
+        default_factory=ModelProfile,
+        description="Target Actor (Prose) model profile used when this rule matches.",
+    )
+    scope: RoutingScope = Field(
+        default="actor_only",
+        description="Whether only Phase 4 Actor ('actor_only') or Actor + Clerk ('actor_and_clerk') switches.",
+    )
+    clerk_profile: ModelProfile | None = Field(
+        default=None,
+        description="Optional Clerk profile when scope='actor_and_clerk' (None mirrors actor_profile with Clerk sampling).",
+    )
+    cooldown_turns: int = Field(
+        default=2,
+        ge=0,
+        le=12,
+        description="Number of consecutive non-matching turns to remain on this route before reverting to Primary.",
+    )
+    prompt_addendum: str = Field(
+        default="",
+        max_length=600,
+        description="Optional concise tone/style guidance injected into Zone 4 when this rule is active.",
+    )
+    strict_no_primary_fallback: bool = Field(
+        default=False,
+        description="When True, abort rather than silently falling back to Primary if this rule's provider is unavailable.",
+    )
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _normalize_id(cls, value: object) -> str:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            return f"rule_{uuid.uuid4().hex[:8]}"
+        return cleaned[:64]
+
+    @field_validator("name", "condition", "prompt_addendum", mode="before")
+    @classmethod
+    def _clean_rule_text(cls, value: object) -> str:
+        return " ".join(str(value or "").split()).strip()
+
+    @field_validator("fast_trigger_keywords", mode="before")
+    @classmethod
+    def _clean_keywords(cls, value: object) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for raw in value:
+            kw = " ".join(str(raw or "").split()).strip()[:64]
+            if not kw:
+                continue
+            low = kw.casefold()
+            if low in seen:
+                continue
+            seen.add(low)
+            cleaned.append(kw)
+            if len(cleaned) >= 20:
+                break
+        return cleaned
+
+    @field_validator("fast_trigger_narrative_modes", mode="before")
+    @classmethod
+    def _dedupe_modes(cls, value: object) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        seen: set[str] = set()
+        out: list[str] = []
+        for raw in value:
+            s = str(raw or "").strip()
+            if s in ("describe", "advance", "complication", "custom") and s not in seen:
+                seen.add(s)
+                out.append(s)
+        return out
+
+
+class ModelRoutingConfig(BaseModel):
+    """Ordered situational model routing configuration."""
+
+    enabled: bool = Field(
+        default=False,
+        description="Master enable toggle for situational model routing.",
+    )
+    classifier_profile: ModelProfile | None = Field(
+        default=None,
+        description="Optional dedicated Classifier model profile (None piggybacks on Phase 1 Clerk).",
+    )
+    fallback_rule_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional rule ID used for reactive hard-block safety fallback.",
+    )
+    rules: list[ModelRoutingRule] = Field(
+        default_factory=list,
+        max_length=MAX_ROUTING_RULES,
+        description="Ordered priority list of routing rules (index 0 is highest priority).",
+    )
+
+    @model_validator(mode="after")
+    def _dedupe_rules_and_validate_fallback(self) -> "ModelRoutingConfig":
+        seen_ids: set[str] = set()
+        unique_rules: list[ModelRoutingRule] = []
+        for rule in self.rules[:MAX_ROUTING_RULES]:
+            rid = rule.id
+            if rid in seen_ids:
+                rid = f"rule_{uuid.uuid4().hex[:8]}"
+                rule = rule.model_copy(update={"id": rid})
+            seen_ids.add(rid)
+            unique_rules.append(rule)
+        self.rules = unique_rules
+        if self.fallback_rule_id:
+            fb = self.fallback_rule_id.strip()
+            self.fallback_rule_id = fb if fb in seen_ids else None
+        else:
+            self.fallback_rule_id = None
+        return self
 
 
 class MemoryTierConfig(BaseModel):
@@ -335,6 +488,10 @@ class AppSettings(BaseModel):
         ge=5,
         le=10080,
         description="Background interval in minutes between scheduled Chloromancer housekeeping ticks.",
+    )
+    model_routing: ModelRoutingConfig = Field(
+        default_factory=ModelRoutingConfig,
+        description="Situational model routing rules, optional dedicated classifier, and safety fallback rule.",
     )
 
     @model_validator(mode="after")

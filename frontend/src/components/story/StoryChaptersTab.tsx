@@ -6,6 +6,7 @@ import {
   BookPlus,
   Check,
   Download,
+  GitBranch,
   GitMerge,
   Loader2,
   Pencil,
@@ -23,8 +24,15 @@ import type {
   CampaignStateBundle,
   ChapterLengthPreset,
   ChapterPovMode,
+  ChapterRoutingMode,
+  ModelRoutingConfig,
+  TurnRoutingDecision,
 } from "../../types";
 import { renderFormattedProse } from "../chat/chatHelpers";
+import {
+  formatRoutingSourceLabel,
+  isNonPrimaryRoutingDecision,
+} from "../chat/routingHelpers";
 import {
   formatCampaignStoryMarkdown,
   getEligibleBoundaryEndTurns,
@@ -40,6 +48,8 @@ export interface PendingChapterStreamRequest {
   steeringNote: string;
   keepExistingTitle: boolean;
   overwriteUserEdits: boolean;
+  routingMode?: ChapterRoutingMode;
+  routingRuleId?: string | null;
 }
 
 export interface StoryChaptersTabProps {
@@ -52,6 +62,7 @@ export interface StoryChaptersTabProps {
   onOpenEpisodicMemory?: () => void;
   pendingStreamRequest?: PendingChapterStreamRequest | null;
   onClearPendingStreamRequest?: () => void;
+  routingConfig?: ModelRoutingConfig | null;
 }
 
 export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
@@ -64,6 +75,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   onOpenEpisodicMemory,
   pendingStreamRequest = null,
   onClearPendingStreamRequest,
+  routingConfig = null,
 }) => {
   const chapters = useMemo(() => bundle.chapters ?? [], [bundle.chapters]);
   const selectedChapter: CampaignChapterRecord | null = useMemo(() => {
@@ -92,6 +104,8 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   const [streamProse, setStreamProse] = useState<string>("");
   const [streamTitle, setStreamTitle] = useState<string>("");
   const [streamSummary, setStreamSummary] = useState<string>("");
+  const [streamRouting, setStreamRouting] =
+    useState<TurnRoutingDecision | null>(null);
 
   // Edit mode state
   const [isEditing, setIsEditing] = useState(false);
@@ -105,6 +119,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   const [regenLength, setRegenLength] = useState<ChapterLengthPreset>("standard");
   const [regenSteering, setRegenSteering] = useState("");
   const [regenKeepTitle, setRegenKeepTitle] = useState(false);
+  const [regenRouteOverride, setRegenRouteOverride] = useState<string>("auto");
   const [confirmOverwriteEdits, setConfirmOverwriteEdits] = useState(false);
 
   // Boundary tools panel state
@@ -131,6 +146,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     setRegenPov(selectedChapter.pov_mode);
     setRegenLength(selectedChapter.length_preset);
     setRegenSteering(selectedChapter.steering_note);
+    setRegenRouteOverride("auto");
     setBoundaryEndTurnId(selectedChapter.end_turn_id);
     const splitOpts = getEligibleSplitAfterTurns(
       bundle.active_branch_turns,
@@ -148,6 +164,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     setStreamProse("");
     setStreamTitle("");
     setStreamSummary("");
+    setStreamRouting(null);
     setErrorMsg(null);
     setShowRegenPanel(false);
     setIsEditing(false);
@@ -162,10 +179,15 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
           steering_note: req.steeringNote,
           keep_existing_title: req.keepExistingTitle,
           overwrite_user_edits: req.overwriteUserEdits,
+          routing_mode: req.routingMode ?? "auto",
+          routing_rule_id: req.routingRuleId ?? null,
         },
         {
           onPhase: (p) => {
             if (p.detail) setStreamPhaseText(p.detail);
+          },
+          onRouting: (decision) => {
+            setStreamRouting(decision);
           },
           onToken: (delta) => {
             setStreamProse((prev) => prev + delta);
@@ -533,11 +555,27 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       {selectedChapter.end_turn_depth} ({selectedChapter.turn_count}{" "}
                       {selectedChapter.turn_count === 1 ? "turn" : "turns"})
                     </span>
-                    {selectedChapter.prose_model_name && (
+                    {isSelectedStreaming &&
+                    streamRouting &&
+                    (isNonPrimaryRoutingDecision(streamRouting) ||
+                      streamRouting.warning) ? (
                       <>
                         <span>•</span>
-                        <span>{selectedChapter.prose_model_name}</span>
+                        <span className="chapter-routing-inline">
+                          <GitBranch size={11} aria-hidden="true" />
+                          <span>
+                            {streamRouting.rule_name || streamRouting.actor_model} (
+                            {formatRoutingSourceLabel(streamRouting.source)})
+                          </span>
+                        </span>
                       </>
+                    ) : (
+                      selectedChapter.prose_model_name && (
+                        <>
+                          <span>•</span>
+                          <span>{selectedChapter.prose_model_name}</span>
+                        </>
+                      )
                     )}
                   </div>
                   <h3 className="story-chapter-reader-title">
@@ -668,6 +706,30 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       placeholder="Optional tone, focus, or pacing direction..."
                     />
                   </div>
+                  {routingConfig?.enabled &&
+                    routingConfig.rules.some((r) => r.enabled) && (
+                      <div className="form-group">
+                        <label htmlFor="chapter-regen-route">Model Route</label>
+                        <select
+                          id="chapter-regen-route"
+                          className="field-select"
+                          value={regenRouteOverride}
+                          onChange={(e) => setRegenRouteOverride(e.target.value)}
+                        >
+                          <option value="auto">
+                            Auto (Inherit turns / Classify)
+                          </option>
+                          <option value="primary">Force Primary Model</option>
+                          {routingConfig.rules
+                            .filter((r) => r.enabled)
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                Rule: {r.name} ({r.actor_profile.model})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
                   <label className="provider-inline-check" style={{ fontSize: "0.8rem" }}>
                     <input
                       type="checkbox"
@@ -713,6 +775,17 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                           overwriteUserEdits: selectedChapter.user_edited
                             ? confirmOverwriteEdits
                             : true,
+                          routingMode:
+                            regenRouteOverride === "primary"
+                              ? "primary"
+                              : regenRouteOverride === "auto"
+                                ? "auto"
+                                : "rule",
+                          routingRuleId:
+                            regenRouteOverride !== "auto" &&
+                            regenRouteOverride !== "primary"
+                              ? regenRouteOverride
+                              : null,
                         })
                       }
                     >

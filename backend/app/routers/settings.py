@@ -13,25 +13,41 @@ from app.config import (
     DEFAULT_CLERK_CONTEXT_SIZE,
     AppSettings,
     ModelProfile,
+    ModelRoutingConfig,
+    ModelRoutingRule,
     persist_settings,
     settings,
 )
 from app.db.vector_store import current_embedding_fingerprint
 from app.dependencies import (
+    _finalize_routing_config,
     get_effective_agent_dispatch_mode,
     get_effective_persona_disclosure_mode,
     get_repo,
     resolve_effective_models,
 )
-from app.engine.llm_client import OllamaStatusResponse, query_ollama_status
+from app.engine.llm_client import ContentFilterBlockedError, OllamaStatusResponse, query_ollama_status
+from app.engine.model_router import (
+    classify_routing_standalone,
+    get_llm_scorable_rules,
+    match_fast_trigger,
+    select_winning_rule,
+)
+from app.providers.local_relay import relay_tab_context, relay_user_context
 from app.providers.probe import probe_service
 from app.providers.resolver import ProviderUnavailableError, resolve_endpoint
 from app.providers.settings_service import CredentialPurgeRequiredError, apply_settings
 from app.security.url_policy import UrlBlockedError, assert_url_allowed, normalize_base_url
 from app.schemas.auth import (
+    EffectiveWarning,
     ProfileModelSettingsResponse,
     UserModelSettingsPayload,
     UserProfile,
+)
+from app.schemas.routing import (
+    RoutingTestRequest,
+    RoutingTestResponse,
+    RuleClassificationScore,
 )
 
 logger = logging.getLogger("cybercantina.routers.settings")
@@ -57,6 +73,12 @@ def _redacted_for_user(source: AppSettings) -> AppSettings:
     public.media_dir = ""
     for profile in (public.actor_profile, public.clerk_profile, public.embedding_profile):
         profile.base_url = ""
+    if public.model_routing.classifier_profile is not None:
+        public.model_routing.classifier_profile.base_url = ""
+    for rule in public.model_routing.rules:
+        rule.actor_profile.base_url = ""
+        if rule.clerk_profile is not None:
+            rule.clerk_profile.base_url = ""
     return public
 
 
@@ -221,6 +243,91 @@ def _sanitize_user_profile(
     return clean
 
 
+def _public_routing_config(
+    config: ModelRoutingConfig, user: UserProfile
+) -> ModelRoutingConfig:
+    """Redact endpoint URLs on all nested routing profiles for non-admin responses."""
+    classifier_pub = (
+        _public_profile(
+            config.classifier_profile,
+            user,
+            fallback_ctx=settings.clerk_profile.context_size or DEFAULT_CLERK_CONTEXT_SIZE,
+        )
+        if config.classifier_profile is not None
+        else None
+    )
+    rules_pub: list[ModelRoutingRule] = []
+    for rule in config.rules:
+        actor_pub = _public_profile(
+            rule.actor_profile,
+            user,
+            fallback_ctx=settings.actor_profile.context_size or DEFAULT_ACTOR_CONTEXT_SIZE,
+        )
+        clerk_pub = (
+            _public_profile(
+                rule.clerk_profile,
+                user,
+                fallback_ctx=settings.clerk_profile.context_size or DEFAULT_CLERK_CONTEXT_SIZE,
+            )
+            if rule.clerk_profile is not None
+            else None
+        )
+        rules_pub.append(
+            rule.model_copy(update={"actor_profile": actor_pub, "clerk_profile": clerk_pub})
+        )
+    return config.model_copy(
+        update={"classifier_profile": classifier_pub, "rules": rules_pub}
+    )
+
+
+def _sanitize_user_routing_config(
+    config: ModelRoutingConfig, user: UserProfile
+) -> ModelRoutingConfig:
+    """Sanitize all nested profiles inside a user-supplied or draft ModelRoutingConfig."""
+    classifier_clean = (
+        _sanitize_user_profile(
+            config.classifier_profile,
+            "routing_classifier",
+            user,
+            settings.clerk_profile,
+        )
+        if config.classifier_profile is not None
+        else None
+    )
+    cleaned_rules: list[ModelRoutingRule] = []
+    for rule in config.rules:
+        actor_clean = _sanitize_user_profile(
+            rule.actor_profile,
+            "routing_actor",
+            user,
+            settings.actor_profile,
+        )
+        clerk_clean = (
+            _sanitize_user_profile(
+                rule.clerk_profile,
+                "routing_clerk",
+                user,
+                settings.clerk_profile,
+            )
+            if rule.clerk_profile is not None
+            else None
+        )
+        cleaned_rules.append(
+            rule.model_copy(
+                update={
+                    "actor_profile": actor_clean,
+                    "clerk_profile": clerk_clean,
+                }
+            )
+        )
+    return config.model_copy(
+        update={
+            "classifier_profile": classifier_clean,
+            "rules": cleaned_rules,
+        }
+    )
+
+
 @router.get("/api/profile/models", response_model=ProfileModelSettingsResponse)
 def get_profile_models(
     current_user: UserProfile = Depends(get_current_user),
@@ -253,6 +360,7 @@ def get_profile_models(
         or user_override.chapter_max_tokens is not None
         or user_override.chapter_context_size is not None
         or user_override.chapter_temperature is not None
+        or user_override.model_routing is not None
     )
     actor_ctx_fallback = settings.actor_profile.context_size or DEFAULT_ACTOR_CONTEXT_SIZE
     clerk_ctx_fallback = settings.clerk_profile.context_size or DEFAULT_CLERK_CONTEXT_SIZE
@@ -283,6 +391,7 @@ def get_profile_models(
         effective_chapter_max_tokens=eff.chapter_max_tokens,
         effective_chapter_context_size=eff.chapter_context_size,
         effective_chapter_temperature=eff.chapter_temperature,
+        effective_model_routing=_public_routing_config(eff.model_routing, current_user),
         user_actor_profile=_public_profile(user_override.actor_profile, current_user, fallback_ctx=actor_ctx_fallback) if user_override and user_override.actor_profile else None,
         user_clerk_profile=_public_profile(user_override.clerk_profile, current_user, fallback_ctx=clerk_ctx_fallback) if user_override and user_override.clerk_profile else None,
         user_working_memory_turns=user_override.working_memory_turns if user_override else None,
@@ -304,6 +413,11 @@ def get_profile_models(
         user_chapter_max_tokens=user_override.chapter_max_tokens if user_override else None,
         user_chapter_context_size=user_override.chapter_context_size if user_override else None,
         user_chapter_temperature=user_override.chapter_temperature if user_override else None,
+        user_model_routing=(
+            _public_routing_config(user_override.model_routing, current_user)
+            if user_override and user_override.model_routing is not None
+            else None
+        ),
         active_prompt_preset_id=user_override.active_prompt_preset_id if user_override else None,
         default_actor_profile=_public_profile(settings.actor_profile, current_user, fallback_ctx=actor_ctx_fallback),
         default_clerk_profile=_public_profile(settings.clerk_profile, current_user, fallback_ctx=clerk_ctx_fallback),
@@ -326,6 +440,7 @@ def get_profile_models(
         default_chapter_max_tokens=settings.chapter_max_tokens,
         default_chapter_context_size=settings.chapter_context_size,
         default_chapter_temperature=settings.chapter_temperature,
+        default_model_routing=_public_routing_config(settings.model_routing, current_user),
         default_embedding_profile=(
             settings.embedding_profile
             if current_user.role == "admin"
@@ -340,7 +455,11 @@ def update_profile_models(
     current_user: UserProfile = Depends(get_current_user),
 ) -> ProfileModelSettingsResponse:
     if not settings.allow_user_model_overrides and not settings.allow_user_providers and current_user.role != "admin":
-        if payload.actor_profile is not None or payload.clerk_profile is not None:
+        if (
+            payload.actor_profile is not None
+            or payload.clerk_profile is not None
+            or payload.model_routing is not None
+        ):
             raise HTTPException(
                 status_code=403,
                 detail="Per-user model overrides are currently disabled by the system administrator.",
@@ -365,6 +484,10 @@ def update_profile_models(
         payload.clerk_profile = _sanitize_user_profile(
             payload.clerk_profile, "clerk", current_user, settings.clerk_profile
         )
+    if payload.model_routing is not None:
+        payload.model_routing = _sanitize_user_routing_config(
+            payload.model_routing, current_user
+        )
     if payload.active_prompt_preset_id is None:
         existing = repo.get_user_model_settings(current_user.id)
         if existing and existing.active_prompt_preset_id:
@@ -380,3 +503,119 @@ def reset_profile_models(
     repo = get_repo()
     repo.delete_user_model_settings(current_user.id)
     return get_profile_models(current_user=current_user)
+
+
+@router.post("/api/routing/test", response_model=RoutingTestResponse)
+async def test_model_routing(
+    payload: RoutingTestRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> RoutingTestResponse:
+    """Dry-run situational model routing against effective or draft rules."""
+    eff = resolve_effective_models(current_user.id)
+    if payload.draft_config is not None:
+        if (
+            not settings.allow_user_model_overrides
+            and not settings.allow_user_providers
+            and current_user.role != "admin"
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Per-user model overrides are currently disabled by the system administrator.",
+            )
+        sanitized = _sanitize_user_routing_config(payload.draft_config, current_user)
+        draft_warnings: list[EffectiveWarning] = []
+        routing_config = _finalize_routing_config(
+            sanitized,
+            user_id=current_user.id,
+            from_user=True,
+            default_actor=settings.actor_profile,
+            warnings=draft_warnings,
+        )
+    else:
+        routing_config = eff.model_routing
+
+    if not any(r.enabled for r in routing_config.rules):
+        return RoutingTestResponse(
+            winning_rule_id=None,
+            winning_rule_name=None,
+            source="primary",
+            scores=[],
+            latency_ms=0,
+            classifier_model=(
+                routing_config.classifier_profile.model
+                if routing_config.classifier_profile is not None
+                else eff.clerk.model
+            ),
+            warning="No enabled routing rules configured.",
+        )
+
+    fast_match = match_fast_trigger(
+        routing_config.rules,
+        user_message=payload.user_message,
+        narrative_mode=payload.narrative_mode,
+    )
+    if fast_match is not None:
+        rule, reason = fast_match
+        return RoutingTestResponse(
+            winning_rule_id=rule.id,
+            winning_rule_name=rule.name,
+            source="fast_trigger",
+            scores=[
+                RuleClassificationScore(rule_id=rule.id, confidence=1.0, reason=reason[:200])
+            ],
+            latency_ms=0,
+            classifier_model="fast-trigger",
+        )
+
+    scorable = get_llm_scorable_rules(routing_config.rules)
+    classifier_prof = routing_config.classifier_profile or eff.clerk
+    if not scorable:
+        return RoutingTestResponse(
+            winning_rule_id=None,
+            winning_rule_name=None,
+            source="primary",
+            scores=[],
+            latency_ms=0,
+            classifier_model=classifier_prof.model,
+            warning="Enabled rules have no natural-language conditions; only fast-triggers apply.",
+        )
+
+    repo = get_repo()
+    effective_prompts = repo.resolve_effective_prompts(user_id=current_user.id)
+    tab_id = relay_tab_context.get()
+    user_tok = relay_user_context.set(current_user.id)
+    tab_tok = relay_tab_context.set(tab_id)
+    try:
+        try:
+            scores, latency_ms, clf_warning = await classify_routing_standalone(
+                user_message=payload.user_message,
+                rules=scorable,
+                classifier_profile=classifier_prof,
+                recent_turns_excerpt=payload.recent_turns_excerpt,
+                narrative_mode=payload.narrative_mode,
+                prompt_template=effective_prompts.get("routing_classifier_system"),
+            )
+        except ContentFilterBlockedError:
+            return RoutingTestResponse(
+                winning_rule_id=None,
+                winning_rule_name=None,
+                source="primary",
+                scores=[],
+                latency_ms=0,
+                classifier_model=classifier_prof.model,
+                warning="The classifier model's safety filter blocked the sample input.",
+            )
+    finally:
+        relay_tab_context.reset(tab_tok)
+        relay_user_context.reset(user_tok)
+
+    winning_rule, _winning_score = select_winning_rule(routing_config.rules, scores)
+    return RoutingTestResponse(
+        winning_rule_id=winning_rule.id if winning_rule is not None else None,
+        winning_rule_name=winning_rule.name if winning_rule is not None else None,
+        source="classifier_standalone" if winning_rule is not None else "primary",
+        scores=scores,
+        latency_ms=latency_ms,
+        classifier_model=classifier_prof.model,
+        warning=clf_warning,
+    )

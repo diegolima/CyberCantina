@@ -8,6 +8,7 @@ export * from "./mechanics";
 export * from "./telemetry";
 export * from "./turn";
 export * from "./providers";
+export * from "./routing";
 export * from "./auth";
 export * from "./prompts";
 export * from "./notes";

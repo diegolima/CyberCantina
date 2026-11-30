@@ -1,3 +1,4 @@
+import type { ModelRoutingConfig } from "./routing";
 import type { AgentDispatchMode } from "./turn";
 
 export interface ModelProfile {
@@ -58,6 +59,7 @@ export interface AppSettings {
   chapter_max_tokens?: number;
   chapter_context_size?: number | null;
   chapter_temperature?: number;
+  model_routing?: ModelRoutingConfig;
 }
 
 export interface SettingsUpdateResponse extends AppSettings {
@@ -201,7 +203,12 @@ export interface ProviderReference {
 }
 
 export interface EffectiveWarning {
-  role: "actor" | "clerk";
+  role:
+    | "actor"
+    | "clerk"
+    | "routing_classifier"
+    | "routing_actor"
+    | "routing_clerk";
   code:
     | "not_found"
     | "disabled"
@@ -210,6 +217,7 @@ export interface EffectiveWarning {
     | "no_token"
     | "missing_provider";
   provider_id?: string | null;
+  detail?: string | null;
 }
 
 export interface OllamaModelInfo {

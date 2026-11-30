@@ -22,7 +22,22 @@ from app.engine.affective_engine import (
     ensure_snapshot_care_state,
     materialize_snapshot_with_care,
 )
+from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
+from app.engine.model_router import (
+    ResolvedRouteExecution,
+    StrictRoutingUnavailableError,
+    build_primary_execution,
+    build_recent_turns_excerpt,
+    build_rule_execution,
+    classify_routing_standalone,
+    finalize_classification_or_sticky,
+    find_rule_by_id,
+    get_llm_scorable_rules,
+    match_fast_trigger,
+    resolve_fallback_rule,
+    resolve_rule_profiles,
+)
 from app.engine.parties import (
     is_party_slash_command,
     parse_party_slash_command,
@@ -376,6 +391,8 @@ async def _execute_turn_stream_events_unlocked(
 
     eff_actor, eff_clerk, eff_wm_turns, eff_delegate_cognition, eff_max_flags = get_effective_user_model_settings(owner_id)
     eff_models = resolve_effective_models(owner_id)
+    base_actor = eff_actor
+    base_clerk = eff_clerk
     eff_dispatch_mode = get_effective_agent_dispatch_mode(owner_id)
     eff_disclosure_mode = get_effective_persona_disclosure_mode(owner_id)
     effective_prompts = repo.resolve_effective_prompts(user_id=owner_id, campaign_id=campaign.id)
@@ -601,6 +618,135 @@ async def _execute_turn_stream_events_unlocked(
         present_character_ids=present_char_ids,
     )
 
+    # Pre-Phase-1 Situational Model Routing Resolution
+    routing_config = eff_models.model_routing
+    location_changed = active_location.id != parent_active_loc_id
+    recent_turns_excerpt = build_recent_turns_excerpt(branch_turns)
+    active_scene_flags = list(parent_turn.world_snapshot.scene_flags or [])
+    route_exec: ResolvedRouteExecution | None = None
+    phase1_routing_rules = []
+
+    if req.route_override_rule_id:
+        if req.route_override_rule_id == "primary":
+            route_exec = build_primary_execution(
+                base_actor,
+                base_clerk,
+                source="turn_override",
+                reason="Manual per-turn override to Primary model.",
+            )
+        else:
+            ov_rule = find_rule_by_id(routing_config.rules, req.route_override_rule_id)
+            if ov_rule is not None and ov_rule.enabled:
+                route_exec = build_rule_execution(
+                    ov_rule,
+                    default_actor=base_actor,
+                    default_clerk=base_clerk,
+                    source="turn_override",
+                    confidence=1.0,
+                    reason=f"Manual per-turn override to '{ov_rule.name}'.",
+                    sticky_cooldown_remaining=ov_rule.cooldown_turns,
+                )
+            else:
+                route_exec = build_primary_execution(
+                    base_actor,
+                    base_clerk,
+                    source="turn_override",
+                    warning="Requested override rule was not found or disabled; using Primary model.",
+                )
+    elif campaign.world_settings.routing_mode == "off":
+        route_exec = build_primary_execution(base_actor, base_clerk, source="primary")
+    elif campaign.world_settings.routing_mode == "pinned":
+        pinned_rule = find_rule_by_id(
+            routing_config.rules, campaign.world_settings.pinned_routing_rule_id
+        )
+        if pinned_rule is not None and pinned_rule.enabled:
+            route_exec = build_rule_execution(
+                pinned_rule,
+                default_actor=base_actor,
+                default_clerk=base_clerk,
+                source="campaign_pinned",
+                confidence=1.0,
+                reason=f"Pinned campaign route '{pinned_rule.name}'.",
+                sticky_cooldown_remaining=0,
+            )
+        else:
+            route_exec = build_primary_execution(
+                base_actor,
+                base_clerk,
+                source="primary",
+                warning="Pinned campaign routing rule was not found or disabled; using Primary model.",
+            )
+    elif not routing_config.enabled or not any(r.enabled for r in routing_config.rules):
+        route_exec = build_primary_execution(base_actor, base_clerk, source="primary")
+    else:
+        fast_match = match_fast_trigger(
+            routing_config.rules,
+            user_message=effective_user_message,
+            narrative_mode=req.narrative_mode,
+        )
+        if fast_match is not None:
+            matched_rule, fast_reason = fast_match
+            route_exec = build_rule_execution(
+                matched_rule,
+                default_actor=base_actor,
+                default_clerk=base_clerk,
+                source="fast_trigger",
+                confidence=1.0,
+                reason=fast_reason,
+                sticky_cooldown_remaining=matched_rule.cooldown_turns,
+            )
+        else:
+            scorable_rules = get_llm_scorable_rules(routing_config.rules)
+            if not scorable_rules:
+                route_exec = finalize_classification_or_sticky(
+                    routing_config=routing_config,
+                    scores=[],
+                    classification_source="primary",
+                    default_actor=base_actor,
+                    default_clerk=base_clerk,
+                    parent_routing=parent_turn.routing,
+                    location_changed=location_changed,
+                    release_sticky_route=req.release_sticky_route,
+                )
+            elif routing_config.classifier_profile is not None or is_narrator:
+                classifier_prof = routing_config.classifier_profile or base_clerk
+                try:
+                    scores, _lat_ms, clf_warning = await classify_routing_standalone(
+                        user_message=effective_user_message,
+                        rules=scorable_rules,
+                        classifier_profile=classifier_prof,
+                        recent_turns_excerpt=recent_turns_excerpt,
+                        scene_flags=active_scene_flags,
+                        location_name=active_location.name,
+                        narrative_mode=req.narrative_mode,
+                        prompt_template=effective_prompts.get("routing_classifier_system"),
+                    )
+                    route_exec = finalize_classification_or_sticky(
+                        routing_config=routing_config,
+                        scores=scores,
+                        classification_source="classifier_standalone",
+                        default_actor=base_actor,
+                        default_clerk=base_clerk,
+                        parent_routing=parent_turn.routing,
+                        location_changed=location_changed,
+                        release_sticky_route=req.release_sticky_route,
+                        classifier_warning=clf_warning,
+                    )
+                except ContentFilterBlockedError:
+                    fb_exec = resolve_fallback_rule(
+                        routing_config,
+                        default_actor=base_actor,
+                        default_clerk=base_clerk,
+                        fallback_reason="classifier_content_filter",
+                    )
+                    if fb_exec is None:
+                        raise
+                    route_exec = fb_exec
+            else:
+                phase1_routing_rules = scorable_rules
+
+    phase1_clerk_profile = route_exec.clerk_profile if route_exec is not None else base_clerk
+
     # PHASE 1: Auxiliary Pre-Turn Analysis, Multi-Character Speaker Orchestration & RNG Mechanics
     known_entities = select_prioritized_known_entities(
         user_message=effective_user_message,
@@ -661,7 +807,7 @@ async def _execute_turn_stream_events_unlocked(
             active_location.id if primary_is_present else primary_true_loc_id,
         )
     elif is_solo:
-        pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(
+        p1_kwargs = dict(
             user_message=effective_user_message,
             character=primary_character,
             active_location=active_location,
@@ -672,7 +818,7 @@ async def _execute_turn_stream_events_unlocked(
             present_characters=[],
             previous_speaker_id=parent_turn.actor_id,
             character_states={},
-            profile=eff_clerk,
+            profile=phase1_clerk_profile,
             prompt_template=effective_prompts.get("clerk_pre_turn_system"),
             character_choices=applied_choices,
             message_is_synthetic=message_is_synthetic,
@@ -684,7 +830,25 @@ async def _execute_turn_stream_events_unlocked(
             is_search_action=is_search_action,
             search_focus=search_focus,
             other_known_locations=candidate_known_locations,
+            recent_turns_excerpt=recent_turns_excerpt,
+            scene_flags=active_scene_flags,
+            routing_rules=phase1_routing_rules,
         )
+        try:
+            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
+        except ContentFilterBlockedError:
+            fb_exec = resolve_fallback_rule(
+                routing_config,
+                default_actor=base_actor,
+                default_clerk=base_clerk,
+                fallback_reason="phase1_content_filter",
+            )
+            if fb_exec is None:
+                raise
+            route_exec = fb_exec
+            p1_kwargs["profile"] = fb_exec.clerk_profile
+            p1_kwargs["routing_rules"] = []
+            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
         character = primary_character
         actor_id = "__solo__"
         prev_char_state = resolve_character_previous_state(
@@ -697,7 +861,7 @@ async def _execute_turn_stream_events_unlocked(
             c.id: resolve_character_previous_state(branch_turns, c, active_location.id)
             for c in present_characters
         }
-        pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(
+        p1_kwargs = dict(
             user_message=effective_user_message,
             character=present_characters[0],
             active_location=active_location,
@@ -708,7 +872,7 @@ async def _execute_turn_stream_events_unlocked(
             present_characters=present_characters,
             previous_speaker_id=parent_turn.actor_id,
             character_states=char_states_for_p1,
-            profile=eff_clerk,
+            profile=phase1_clerk_profile,
             prompt_template=effective_prompts.get("clerk_pre_turn_system"),
             character_choices=applied_choices,
             message_is_synthetic=message_is_synthetic,
@@ -720,7 +884,25 @@ async def _execute_turn_stream_events_unlocked(
             is_search_action=is_search_action,
             search_focus=search_focus,
             other_known_locations=candidate_known_locations,
+            recent_turns_excerpt=recent_turns_excerpt,
+            scene_flags=active_scene_flags,
+            routing_rules=phase1_routing_rules,
         )
+        try:
+            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
+        except ContentFilterBlockedError:
+            fb_exec = resolve_fallback_rule(
+                routing_config,
+                default_actor=base_actor,
+                default_clerk=base_clerk,
+                fallback_reason="phase1_content_filter",
+            )
+            if fb_exec is None:
+                raise
+            route_exec = fb_exec
+            p1_kwargs["profile"] = fb_exec.clerk_profile
+            p1_kwargs["routing_rules"] = []
+            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
         # Resolve active speaker selected by Phase 1 from characters present in the room
         character = (
             participants_by_id.get(pre_turn.active_speaker_id or "")
@@ -733,6 +915,28 @@ async def _execute_turn_stream_events_unlocked(
             character,
             active_location.id,
         )
+
+    if route_exec is None:
+        route_exec = finalize_classification_or_sticky(
+            routing_config=routing_config,
+            scores=pre_turn.routing_scores,
+            classification_source="classifier_phase1",
+            default_actor=base_actor,
+            default_clerk=base_clerk,
+            parent_routing=parent_turn.routing,
+            location_changed=location_changed,
+            release_sticky_route=req.release_sticky_route,
+        )
+
+    eff_actor = route_exec.actor_profile
+    eff_clerk = route_exec.clerk_profile
+    routing_prompt_addendum = route_exec.prompt_addendum
+    if (
+        routing_config.enabled
+        or route_exec.decision.source != "primary"
+        or route_exec.decision.warning is not None
+    ):
+        yield {"event": "routing_decision", "data": route_exec.decision.model_dump()}
 
     # Evaluate same-turn discovery of secret passages right after Phase 1
     newly_discovered_edges = select_newly_discovered_secret_edges(
@@ -926,48 +1130,54 @@ async def _execute_turn_stream_events_unlocked(
                 await p3_task
 
     # PHASE 4: Narrative Prose Generation & Streaming
-    messages = assemble_four_zone_messages(
-        world=world,
-        character=character,
-        branch_turns=branch_turns,
-        episodic_chunks=episodic_chunks,
-        active_location=active_location,
-        neighbors=neighbors,
-        origin_location_id=origin_location_id,
-        recalled_items=recalled_items,
-        pre_turn=pre_turn,
-        user_message=effective_user_message,
-        present_characters=present_characters,
-        character_name_map={c.id: c.name for c in participants},
-        working_memory_turns=eff_wm_turns,
-        actor_system_prompt_template=effective_zone1_template,
-        is_narrator=is_narrator,
-        is_solo=is_solo,
-        narrative_mode=req.narrative_mode if is_narrator else None,
-        narrator_directive=req.narrator_directive if is_narrator else None,
-        established_cognitions=established_cognitions,
-        persona_snapshot=persona_snapshot,
-        current_player_state=current_player_state,
-        decomposed_message=decomposed_msg,
-        max_context_tokens=actor_ctx_ceiling,
-        reserved_output_tokens=actor_reserved_out,
-        min_working_memory_turns=eff_models.min_working_memory_turns,
-        lod_summary_chunks=eff_models.lod_summary_chunks,
-        lod_importance_bonus=eff_models.lod_importance_bonus,
-        zone2_budget_share_pct=eff_models.zone2_budget_share_pct,
-        recall_budget_prose_tokens=eff_recall_prose_budget,
-        active_parties=active_parties,
-        newly_discovered_edge_ids=newly_discovered_edge_ids,
-        visible_location_props=visible_location_props,
-        newly_revealed_prop_ids=newly_revealed_prop_ids,
-        newly_spawned_prop_ids=newly_spawned_prop_ids,
-        narrative_voice=effective_narrative_voice,
-        pov_character=(
-            primary_character
-            if (effective_narrative_voice == "first_person" and primary_is_present)
-            else None
-        ),
-    )
+    def _assemble_p4_messages(
+        ctx_ceiling: int | None, reserved_out: int, addendum: str
+    ) -> list[dict[str, str]]:
+        return assemble_four_zone_messages(
+            world=world,
+            character=character,
+            branch_turns=branch_turns,
+            episodic_chunks=episodic_chunks,
+            active_location=active_location,
+            neighbors=neighbors,
+            origin_location_id=origin_location_id,
+            recalled_items=recalled_items,
+            pre_turn=pre_turn,
+            user_message=effective_user_message,
+            present_characters=present_characters,
+            character_name_map={c.id: c.name for c in participants},
+            working_memory_turns=eff_wm_turns,
+            actor_system_prompt_template=effective_zone1_template,
+            is_narrator=is_narrator,
+            is_solo=is_solo,
+            narrative_mode=req.narrative_mode if is_narrator else None,
+            narrator_directive=req.narrator_directive if is_narrator else None,
+            established_cognitions=established_cognitions,
+            persona_snapshot=persona_snapshot,
+            current_player_state=current_player_state,
+            decomposed_message=decomposed_msg,
+            max_context_tokens=ctx_ceiling,
+            reserved_output_tokens=reserved_out,
+            min_working_memory_turns=eff_models.min_working_memory_turns,
+            lod_summary_chunks=eff_models.lod_summary_chunks,
+            lod_importance_bonus=eff_models.lod_importance_bonus,
+            zone2_budget_share_pct=eff_models.zone2_budget_share_pct,
+            recall_budget_prose_tokens=eff_recall_prose_budget,
+            active_parties=active_parties,
+            newly_discovered_edge_ids=newly_discovered_edge_ids,
+            visible_location_props=visible_location_props,
+            newly_revealed_prop_ids=newly_revealed_prop_ids,
+            newly_spawned_prop_ids=newly_spawned_prop_ids,
+            narrative_voice=effective_narrative_voice,
+            pov_character=(
+                primary_character
+                if (effective_narrative_voice == "first_person" and primary_is_present)
+                else None
+            ),
+            routing_prompt_addendum=addendum,
+        )
+
+    messages = _assemble_p4_messages(actor_ctx_ceiling, actor_reserved_out, routing_prompt_addendum)
 
     is_sentinel_scene = is_narrator or is_solo
     primary_cognition = (
@@ -986,32 +1196,68 @@ async def _execute_turn_stream_events_unlocked(
     final_cognition = primary_cognition
     final_prose = ""
 
-    async for item in _resolve_facade_attr("stream_phase4_prose", stream_phase4_prose)(
-        messages=messages,
-        user_message=effective_user_message,
-        character=character,
-        previous_state=prev_char_state,
-        active_location=active_location,
-        neighbors=neighbors,
-        recalled_items=recalled_items,
-        pre_turn=pre_turn,
-        present_characters=present_characters,
-        all_character_states=context_bundle.all_character_states,
-        established_cognitions=established_cognitions,
-        profile=eff_actor,
-        is_narrator=is_narrator,
-        is_solo=is_solo,
-        narrative_mode=req.narrative_mode if is_narrator else None,
-        narrator_directive=req.narrator_directive if is_narrator else None,
-        persona_snapshot=persona_snapshot,
-        current_player_state=current_player_state,
-        decomposed_message=decomposed_msg,
-    ):
-        if item["event"] == "actor_finished":
-            final_cognition = CognitionBlock.model_validate(item["data"]["cognition"])
-            final_prose = item["data"]["raw_prose"]
-        else:
-            yield item
+    emitted_any_prose = False
+    cognition_emitted_to_sse = False
+    for p4_attempt in range(2):
+        try:
+            async for item in _resolve_facade_attr("stream_phase4_prose", stream_phase4_prose)(
+                messages=messages,
+                user_message=effective_user_message,
+                character=character,
+                previous_state=prev_char_state,
+                active_location=active_location,
+                neighbors=neighbors,
+                recalled_items=recalled_items,
+                pre_turn=pre_turn,
+                present_characters=present_characters,
+                all_character_states=context_bundle.all_character_states,
+                established_cognitions=established_cognitions,
+                profile=eff_actor,
+                is_narrator=is_narrator,
+                is_solo=is_solo,
+                narrative_mode=req.narrative_mode if is_narrator else None,
+                narrator_directive=req.narrator_directive if is_narrator else None,
+                persona_snapshot=persona_snapshot,
+                current_player_state=current_player_state,
+                decomposed_message=decomposed_msg,
+            ):
+                if item["event"] == "actor_finished":
+                    final_cognition = CognitionBlock.model_validate(item["data"]["cognition"])
+                    final_prose = item["data"]["raw_prose"]
+                elif item["event"] == "cognition_complete":
+                    if not cognition_emitted_to_sse:
+                        cognition_emitted_to_sse = True
+                        yield item
+                else:
+                    if item["event"] == "prose_delta" and str(item.get("data", {}).get("delta") or ""):
+                        emitted_any_prose = True
+                    yield item
+            break
+        except ContentFilterBlockedError:
+            if (
+                p4_attempt == 0
+                and not emitted_any_prose
+                and not route_exec.decision.fallback_triggered
+            ):
+                fb_exec = resolve_fallback_rule(
+                    routing_config,
+                    default_actor=base_actor,
+                    default_clerk=base_clerk,
+                    fallback_reason="actor_content_filter",
+                )
+                if fb_exec is not None:
+                    route_exec = fb_exec
+                    eff_actor = fb_exec.actor_profile
+                    eff_clerk = fb_exec.clerk_profile
+                    fb_ctx_ceiling, fb_reserved_out = resolve_actor_context_ceiling(
+                        eff_actor, provider_store=provider_store
+                    )
+                    messages = _assemble_p4_messages(
+                        fb_ctx_ceiling, fb_reserved_out, fb_exec.prompt_addendum
+                    )
+                    yield {"event": "routing_decision", "data": route_exec.decision.model_dump()}
+                    continue
+            raise
 
     # Persist initial Turn Node prior to Phase 5 Post-Turn Clerk
     new_turn_id = f"turn_{uuid.uuid4().hex[:10]}"
@@ -1156,6 +1402,7 @@ async def _execute_turn_stream_events_unlocked(
         extra_character_states=extra_character_states,
         recalled_items=recalled_items,
         telemetry=provisional_telemetry,
+        routing=route_exec.decision,
     )
 
     yield {"event": "turn_saved", "data": saved_turn.model_dump()}
@@ -1273,6 +1520,28 @@ async def stream_campaign_turn(
                 ev_name = packet["event"]
                 payload = json.dumps(packet["data"])
                 yield f"event: {ev_name}\ndata: {payload}\n\n"
+        except StrictRoutingUnavailableError as exc:
+            logger.warning(
+                "Strict routing unavailable for campaign '%s' rule '%s'",
+                sanitize_log_value(campaign_id),
+                sanitize_log_value(exc.rule_id),
+            )
+            err_payload = json.dumps({"error": str(exc)})
+            yield f"event: error\ndata: {err_payload}\n\n"
+        except ContentFilterBlockedError:
+            logger.warning(
+                "Provider content filter blocked turn stream for campaign '%s'",
+                sanitize_log_value(campaign_id),
+            )
+            err_payload = json.dumps(
+                {
+                    "error": (
+                        "The selected model's safety filter blocked this turn. "
+                        "Configure a fallback rule in Model Routing or retry with another model."
+                    )
+                }
+            )
+            yield f"event: error\ndata: {err_payload}\n\n"
         except RelayUnavailableError:
             logger.warning("Turn stream relay offline for campaign '%s'", sanitize_log_value(campaign_id))
             err_payload = json.dumps(
@@ -1356,6 +1625,13 @@ async def submit_campaign_turn_sync(
         return _resolve_facade_attr("get_repo", get_repo)().get_campaign_state_bundle(
             campaign_id, owner_id=current_user.id
         )
+    except StrictRoutingUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ContentFilterBlockedError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="The selected model's safety filter blocked this turn.",
+        ) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -1502,6 +1778,28 @@ async def retry_turn_phase5(
             _eff_actor, eff_clerk, eff_wm_turns, _eff_del, eff_max_flags = (
                 get_effective_user_model_settings(current_user.id)
             )
+            if saved_turn.routing and saved_turn.routing.clerk_swapped:
+                eff_models = resolve_effective_models(current_user.id)
+                routed_rule = find_rule_by_id(
+                    eff_models.model_routing.rules, saved_turn.routing.rule_id
+                )
+                if routed_rule is not None and routed_rule.enabled:
+                    try:
+                        _r_actor, routed_clerk, _swapped, avail_warn = resolve_rule_profiles(
+                            routed_rule,
+                            default_actor=eff_models.actor,
+                            default_clerk=eff_clerk,
+                        )
+                        if avail_warn is None:
+                            eff_clerk = routed_clerk
+                    except StrictRoutingUnavailableError as exc:
+                        raise HTTPException(status_code=503, detail=str(exc)) from exc
+                else:
+                    logger.warning(
+                        "Phase 5 retry for turn '%s': routing rule '%s' deleted or disabled; falling back to Primary Clerk.",
+                        sanitize_log_value(saved_turn.id),
+                        sanitize_log_value(saved_turn.routing.rule_id or ""),
+                    )
             eff_dispatch_mode = get_effective_agent_dispatch_mode(current_user.id)
             effective_prompts = repo.resolve_effective_prompts(
                 user_id=current_user.id,

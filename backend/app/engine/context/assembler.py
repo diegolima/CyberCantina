@@ -314,6 +314,7 @@ def assemble_four_zone_messages(
     newly_spawned_prop_ids: set[str] | None = None,
     narrative_voice: NarrativeVoice | None = None,
     pov_character: CharacterRecord | None = None,
+    routing_prompt_addendum: str = "",
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -496,6 +497,7 @@ def assemble_four_zone_messages(
         newly_revealed_prop_ids=newly_revealed_prop_ids,
         newly_spawned_prop_ids=newly_spawned_prop_ids,
         narrative_voice=narrative_voice,
+        routing_prompt_addendum=routing_prompt_addendum,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

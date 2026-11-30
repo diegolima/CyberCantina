@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   ActiveSlashCommand,
+  CampaignTurnSendOptions,
   CharacterChoiceOption,
   CharacterChoiceSet,
   CharacterRecord,
@@ -34,6 +35,7 @@ import {
   type ContextHealthTab,
 } from "./chat/ContextHealthModal";
 import { getActiveTurnForTelemetry } from "./chat/contextHealthHelpers";
+import { isNonPrimaryRoutingDecision } from "./chat/routingHelpers";
 import {
   isChoiceSlashCommand,
   parseChoiceSlashCommand,
@@ -128,8 +130,49 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onRequestCloseChapter,
   contextHealthRequest = null,
   memoryConfig,
+  routingConfig = null,
+  onUpdateCampaignRoutingMode,
 }) => {
   const isBusy = isStreaming || isPhase4Running;
+  const [nextTurnRouteOverride, setNextTurnRouteOverride] = useState<string | null>(null);
+  const [releaseStickyRoutePending, setReleaseStickyRoutePending] = useState(false);
+
+  const activeLeafTurn = useMemo(
+    () =>
+      bundle.active_branch_turns.find(
+        (t) => t.id === bundle.campaign.active_leaf_turn_id
+      ) ??
+      bundle.active_branch_turns[bundle.active_branch_turns.length - 1] ??
+      null,
+    [bundle.active_branch_turns, bundle.campaign.active_leaf_turn_id]
+  );
+
+  const activeStickyRouting =
+    !releaseStickyRoutePending &&
+    activeLeafTurn?.routing &&
+    isNonPrimaryRoutingDecision(activeLeafTurn.routing) &&
+    activeLeafTurn.routing.sticky_cooldown_remaining > 0
+      ? activeLeafTurn.routing
+      : null;
+
+  useEffect(() => {
+    setNextTurnRouteOverride(null);
+    setReleaseStickyRoutePending(false);
+  }, [bundle.campaign.id, bundle.campaign.active_leaf_turn_id]);
+
+  const sendTurnWithRouting = (opts: CampaignTurnSendOptions) => {
+    const routeOverrideRuleId =
+      opts.routeOverrideRuleId ?? nextTurnRouteOverride ?? undefined;
+    const releaseStickyRoute =
+      opts.releaseStickyRoute ?? (releaseStickyRoutePending || undefined);
+    setNextTurnRouteOverride(null);
+    setReleaseStickyRoutePending(false);
+    return onSendTurn({
+      ...opts,
+      ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
+      ...(releaseStickyRoute ? { releaseStickyRoute: true } : {}),
+    });
+  };
   const [inputText, setInputText] = useState("");
   const [activeSlash, setActiveSlash] = useState<ActiveSlashCommand | null>(null);
   const [slashPickerDismissed, setSlashPickerDismissed] = useState(false);
@@ -1179,7 +1222,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
     if (mode === "describe") {
       magicWand.reset();
-      onSendTurn({
+      sendTurnWithRouting({
         userMessage: "[Describe the current scene]",
         diceMode: "disabled",
         narrativeMode: "describe",
@@ -1189,7 +1232,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         ? `wait for ${durationMinutes} minutes`
         : directive || "wait for a few moments";
       magicWand.reset();
-      onSendTurn({
+      sendTurnWithRouting({
         userMessage: `[Advance the story: ${durMsg}]`,
         diceMode: "disabled",
         narrativeMode: "advance",
@@ -1198,7 +1241,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       });
     } else if (mode === "complication") {
       magicWand.reset();
-      onSendTurn({
+      sendTurnWithRouting({
         userMessage: directive
           ? `[Introduce a complication: ${directive}]`
           : "[Introduce an unexpected complication or external event]",
@@ -1231,7 +1274,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setDiceMode("auto");
     setDiceOverride("");
     magicWand.reset();
-    onSendTurn({
+    sendTurnWithRouting({
       userMessage: cleanFocus ? `/search ${cleanFocus}` : "/search",
       diceMode,
       manualDiceOverride: diceMode === "forced" ? parsedDice : null,
@@ -1257,7 +1300,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         ? parseInt(diceOverride.trim(), 10)
         : null;
 
-    onSendTurn({
+    sendTurnWithRouting({
       userMessage: formatQuickExitMessage(nb, coLocatedPartyNpcs.length > 0),
       diceMode:
         diceMode === "forced"
@@ -1273,7 +1316,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     const trimmed = customDirectiveText.trim();
     if (!trimmed || isBusy) return;
     magicWand.reset();
-    onSendTurn({
+    sendTurnWithRouting({
       userMessage: trimmed,
       diceMode: "disabled",
       narrativeMode: "custom",
@@ -1493,7 +1536,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           const targetParentId = editingTurn
             ? editingTurn.parent_turn_id
             : undefined;
-          onSendTurn({
+          sendTurnWithRouting({
             userMessage: arg,
             parentTurnId: targetParentId,
             diceMode: "disabled",
@@ -1572,7 +1615,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     };
 
     const sendPromise = narratorOpts.isNarrator
-      ? onSendTurn({
+      ? sendTurnWithRouting({
           userMessage: raw,
           parentTurnId: targetParentId,
           diceMode: "disabled",
@@ -1580,7 +1623,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           narratorDirective: narratorOpts.narratorDirective || raw,
           durationMinutes: narratorOpts.durationMinutes,
         })
-      : onSendTurn({
+      : sendTurnWithRouting({
           userMessage: raw,
           parentTurnId: targetParentId,
           diceMode,
@@ -1647,6 +1690,47 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       manualDiceOverride: savedMode === "forced" ? savedManual : null,
       characterChoices: turn.pre_turn?.character_choices,
       partyAction: turn.pre_turn?.party_action ?? null,
+      ...(turn.pre_turn?.is_search_action
+        ? {
+            searchAction: true,
+            searchFocus: turn.pre_turn.search_focus ?? null,
+          }
+        : {}),
+    });
+  };
+
+  const handleRetryWithRoute = (turn: TurnNodeRecord, ruleId: string) => {
+    setOpenTurnPopover(null);
+    if (isBusy || isDeletingTurn || !turn.parent_turn_id) return;
+    const narratorOpts = inferNarratorTurnOptions(turn);
+    if (narratorOpts.isNarrator) {
+      onSendTurn({
+        userMessage: turn.user_message,
+        parentTurnId: turn.parent_turn_id,
+        diceMode: "disabled",
+        narrativeMode: narratorOpts.narrativeMode,
+        narratorDirective: narratorOpts.narratorDirective,
+        durationMinutes: narratorOpts.durationMinutes,
+        routeOverrideRuleId: ruleId,
+      });
+      return;
+    }
+
+    const legacyForced = turn.pre_turn?.resolved_roll?.is_manual_override;
+    const savedMode: DiceMode =
+      turn.pre_turn?.dice_mode ?? (legacyForced ? "forced" : "auto");
+    const savedManual =
+      turn.pre_turn?.manual_dice_value ??
+      (legacyForced ? turn.pre_turn?.resolved_roll?.d20_raw ?? null : null);
+
+    onSendTurn({
+      userMessage: turn.user_message,
+      parentTurnId: turn.parent_turn_id,
+      diceMode: savedMode,
+      manualDiceOverride: savedMode === "forced" ? savedManual : null,
+      characterChoices: turn.pre_turn?.character_choices,
+      partyAction: turn.pre_turn?.party_action ?? null,
+      routeOverrideRuleId: ruleId,
       ...(turn.pre_turn?.is_search_action
         ? {
             searchAction: true,
@@ -2038,6 +2122,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
                 onStartEdit={handleStartEdit}
                 onCancelEdit={handleCancelEdit}
                 onSwipeRegenerate={handleSwipeRegenerate}
+                onRetryWithRoute={handleRetryWithRoute}
+                routingConfig={routingConfig}
                 onDeleteLast={handleDeleteLast}
                 onOpenAgentModal={setActiveAgentModal}
                 onUpdateTurnBookmark={onUpdateTurnBookmark}
@@ -2391,6 +2477,16 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         handleSend={handleSend}
         onOpenGmTalk={() => gmTalk.open()}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
+        routingConfig={routingConfig}
+        campaignRoutingMode={bundle.campaign.world_settings?.routing_mode ?? "auto"}
+        pinnedRoutingRuleId={bundle.campaign.world_settings?.pinned_routing_rule_id ?? null}
+        activeStickyRouting={activeStickyRouting}
+        releaseStickyPending={releaseStickyRoutePending}
+        nextTurnRouteOverride={nextTurnRouteOverride}
+        onNextTurnRouteOverrideChange={setNextTurnRouteOverride}
+        onChangeCampaignRoutingMode={onUpdateCampaignRoutingMode}
+        onReleaseStickyRoute={() => setReleaseStickyRoutePending(true)}
+        onUndoReleaseStickyRoute={() => setReleaseStickyRoutePending(false)}
         gmMode={{
           isActive: gmTalk.isModeActive,
           isStreaming: gmTalk.isStreaming,

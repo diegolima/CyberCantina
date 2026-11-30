@@ -10,7 +10,7 @@ import sys
 from typing import Any
 
 from app.config import settings
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.phase3_cognition import parse_cognition_xml, strip_xml_tag_blocks
 from app.engine.mentions import DecomposedUserMessage
@@ -377,6 +377,8 @@ async def stream_phase4_prose(
             with telemetry_phase_scope("phase4_prose", prose_label):
                 async for delta in effective_client.stream_chat(messages, profile=actor_prof, disable_reasoning=True):
                     yield delta
+        except ContentFilterBlockedError:
+            raise
         except Exception as exc:
             if not settings.allow_offline_fallback:
                 raise

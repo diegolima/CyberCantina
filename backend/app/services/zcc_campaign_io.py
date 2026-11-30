@@ -20,6 +20,7 @@ from app.db.vector_math import (
     embed_texts_with_fingerprint_sync,
 )
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.routing import TurnRoutingDecision
 from app.schemas.world import (
     extract_edge_consistency_fields,
     extract_edge_distance_meters,
@@ -136,10 +137,25 @@ def extract_campaign_export_bundle(
             exported_turn_ids = {str(t["id"]) for t in exported_turns}
 
         exported_turns = _topological_sort_turns(exported_turns)
-        if strip_bookmark_comments:
-            for t in exported_turns:
+        for t in exported_turns:
+            if strip_bookmark_comments:
                 # Preserve is_bookmarked pin; strip only player-added user_note
                 t["user_note"] = None
+            raw_routing = t.get("routing_json")
+            if raw_routing:
+                try:
+                    parsed_rt = TurnRoutingDecision.model_validate_json(str(raw_routing))
+                    # Strip any rule_id / private warning references on export; keep display metadata
+                    sanitized_rt = parsed_rt.model_copy(
+                        update={
+                            "rule_id": None,
+                            "warning": None,
+                            "sticky_cooldown_remaining": 0,
+                        }
+                    )
+                    t["routing_json"] = sanitized_rt.model_dump_json()
+                except Exception:
+                    t["routing_json"] = None
 
         # Campaign characters (filter branch-only late joiners in active mode)
         cc_rows = [
@@ -1260,15 +1276,25 @@ def ingest_campaigns_atomic(
                 cognitions_json = _remap_cognitions_json(t.get("cognitions_json"), id_remap)
                 pre_turn_json = _remap_pre_turn_json(t.get("pre_turn_json"), id_remap)
                 post_turn_json = _remap_post_turn_json(t.get("post_turn_json"), id_remap)
+                imported_routing_json: str | None = None
+                raw_imp_routing = t.get("routing_json")
+                if raw_imp_routing:
+                    try:
+                        parsed_imp_rt = TurnRoutingDecision.model_validate_json(str(raw_imp_routing))
+                        imported_routing_json = parsed_imp_rt.model_copy(
+                            update={"sticky_cooldown_remaining": 0}
+                        ).model_dump_json()
+                    except Exception:
+                        imported_routing_json = None
                 conn.execute(
                     """
                     INSERT INTO turn_nodes (
                         id, campaign_id, parent_turn_id, depth_index, user_message, actor_id,
                         raw_prose, cognition_json, cognitions_json, whispers_json,
                         pre_turn_json, post_turn_json, recalled_items_json, telemetry_json,
-                        is_bookmarked, user_note, created_at
+                        routing_json, is_bookmarked, user_note, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_tid,
@@ -1285,6 +1311,7 @@ def ingest_campaigns_atomic(
                         post_turn_json,
                         recalled_json,
                         t.get("telemetry_json"),
+                        imported_routing_json,
                         1 if t.get("is_bookmarked") else 0,
                         t.get("user_note"),
                         str(t.get("created_at") or now),

@@ -355,6 +355,7 @@ const AppShell: React.FC = () => {
     handleCreateNpcParty,
     handleDisbandParty,
     handleUpdateCampaignWorldSettings,
+    handleUpdateCampaignRoutingMode,
     handleToggleItemEquip,
     handleUpdateCampaignMemories,
     handleSaveCampaignWorldLore,
@@ -1191,6 +1192,8 @@ const AppShell: React.FC = () => {
           }}
           contextHealthRequest={contextHealthRequest}
           memoryConfig={appSettings?.memory_config}
+          routingConfig={profileModels?.effective_model_routing ?? null}
+          onUpdateCampaignRoutingMode={handleUpdateCampaignRoutingMode}
         />
       ) : (
         <HomeScreen
@@ -1367,6 +1370,7 @@ const AppShell: React.FC = () => {
           pendingChapterStream={pendingChapterStream}
           onClearPendingChapterStream={() => setPendingChapterStream(null)}
           onCampaignBundleChange={setBundle}
+          routingConfig={profileModels?.effective_model_routing ?? null}
           onOpenNewChapterModal={() => {
             setChapterCreateTargetTurnId("");
           }}
@@ -1401,6 +1405,7 @@ const AppShell: React.FC = () => {
           chapters={bundle.chapters ?? []}
           initialEndTurnId={chapterCreateTargetTurnId || null}
           isBusy={isStreaming || isPhase4Running}
+          routingConfig={profileModels?.effective_model_routing ?? null}
           onClose={() => setChapterCreateTargetTurnId(null)}
           onCreatedManual={(updatedBundle) => {
             setBundle(updatedBundle);
@@ -1413,6 +1418,8 @@ const AppShell: React.FC = () => {
             lengthPreset,
             steeringNote,
             keepExistingTitle,
+            routingMode,
+            routingRuleId,
           }) => {
             setBundle(updatedBundle);
             setChapterCreateTargetTurnId(null);
@@ -1424,6 +1431,8 @@ const AppShell: React.FC = () => {
               steeringNote,
               keepExistingTitle,
               overwriteUserEdits: true,
+              routingMode,
+              routingRuleId,
             });
             setStoryModalTab("chapters");
           }}

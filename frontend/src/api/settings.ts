@@ -2,6 +2,8 @@ import type {
   AppSettings,
   OllamaStatusResponse,
   ProfileModelSettingsResponse,
+  RoutingTestRequest,
+  RoutingTestResponse,
   SettingsUpdateResponse,
   PromptEnrichRequest,
   PromptEnrichResponse,
@@ -60,4 +62,10 @@ export const settingsApi = {
     const q = baseUrl ? `?base_url=${encodeURIComponent(baseUrl)}` : "";
     return fetchJson<OllamaStatusResponse>(`${API_BASE}/ollama/status${q}`);
   },
+
+  testModelRouting: (req: RoutingTestRequest) =>
+    fetchJson<RoutingTestResponse>(`${API_BASE}/routing/test`, {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
 };

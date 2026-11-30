@@ -7,6 +7,7 @@ import type {
   ChapterGeneratePayload,
   ChapterMergeDirection,
   ChapterUpdatePayload,
+  TurnRoutingDecision,
 } from "../types";
 import {
   API_BASE,
@@ -17,6 +18,7 @@ import {
 } from "./client";
 
 export interface ChapterStreamCallbacks {
+  onRouting?: (decision: TurnRoutingDecision) => void;
   onPhase?: (phase: {
     phase?: string;
     chunk_index?: number;
@@ -111,6 +113,9 @@ export const chaptersApi = {
         const parsed = JSON.parse(dataJson);
 
         switch (eventName) {
+          case "routing":
+            callbacks.onRouting?.(parsed as TurnRoutingDecision);
+            break;
           case "phase":
             callbacks.onPhase?.(parsed);
             break;

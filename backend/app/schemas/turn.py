@@ -54,6 +54,11 @@ from app.schemas.physical import (
 )
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.persona import PersonaRecord
+from app.schemas.routing import (
+    CampaignRoutingMode,
+    RuleClassificationScore,
+    TurnRoutingDecision,
+)
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.world import (
     DEFAULT_EDGE_SPEED_MODIFIER,
@@ -364,6 +369,25 @@ class PreTurnLLMOutput(BaseModel):
     )
 
 
+class PreTurnWithRoutingLLMOutput(PreTurnLLMOutput):
+    """Phase 1 structured output subclass used ONLY when situational routing piggybacks on Phase 1."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=[
+                k
+                for k in (*_PRE_TURN_LLM_REQUIRED_KEYS, "routing_scores")
+                if k in schema.get("properties", {})
+            ]
+        )
+    )
+
+    routing_scores: list[RuleClassificationScore] = Field(
+        default_factory=list,
+        description="Confidence scores (0.0-1.0) for each active situational routing rule.",
+    )
+
+
 class PreTurnAnalysis(PreTurnLLMOutput):
     """Hydrated Phase 1 pre-turn analysis with deterministic per-character RNG results."""
 
@@ -386,6 +410,7 @@ class PreTurnAnalysis(PreTurnLLMOutput):
     search_focus: str | None = None
     roll_was_pinned: bool = False
     party_action: PartyActionSpec | None = None
+    routing_scores: list[RuleClassificationScore] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -487,6 +512,8 @@ class CampaignWorldSettings(BaseModel):
     unlock_lore: bool = False
     auto_spawn_props_on_search_crit: bool = False
     narrative_voice: NarrativeVoice = "first_person"
+    routing_mode: CampaignRoutingMode = "auto"
+    pinned_routing_rule_id: str | None = None
 
 
 class FirstVisitDescriptionCard(BaseModel):
@@ -1500,6 +1527,7 @@ class TurnNodeRecord(BaseModel):
     )
     recalled_items: list[RecalledMemoryItem] = Field(default_factory=list)
     telemetry: TurnTelemetry | None = None
+    routing: TurnRoutingDecision | None = None
     is_bookmarked: bool = False
     user_note: str | None = None
     created_at: str
@@ -1657,6 +1685,15 @@ class TurnSubmitRequest(BaseModel):
         default=None,
         max_length=240,
         description="Optional focus target supplied to /search (e.g., 'behind the counter').",
+    )
+    route_override_rule_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional explicit route override ('primary' or an enabled routing rule ID).",
+    )
+    release_sticky_route: bool = Field(
+        default=False,
+        description="When True, clears any inherited sticky routing cooldown before evaluating this turn.",
     )
 
     @field_validator("narrative_mode", mode="before")

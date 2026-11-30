@@ -136,6 +136,18 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.model_router"
+depends_on = [
+    "app.config",
+    "app.engine.llm_client",
+    "app.engine.telemetry",
+    "app.prompts",
+    "app.providers",
+    "app.schemas",
+    "app.security",
+]
+
+[[modules]]
 path = "app.engine.phase1_pre"
 depends_on = [
     "app.config",
@@ -143,6 +155,7 @@ depends_on = [
     "app.engine.choices",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.model_router",
     "app.engine.parties",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
@@ -415,6 +428,7 @@ depends_on = [
     "app.engine.gm_tools",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.model_router",
     "app.engine.parties",
     "app.engine.phase1_pre",
     "app.engine.phase2_context",

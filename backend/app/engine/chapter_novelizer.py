@@ -407,6 +407,7 @@ async def stream_chapter_novelization(
     pov_mode: ChapterPovMode = "third_person",
     length_preset: ChapterLengthPreset = "standard",
     steering_note: str = "",
+    routing_prompt_addendum: str = "",
     existing_title: str = "",
     keep_existing_title: bool = False,
     llm: LLMClient | None = None,
@@ -421,12 +422,15 @@ async def stream_chapter_novelization(
     raw_novel_template = (
         resolved_prompts.get(PROMPT_KEY_CHAPTER_NOVELIZER) or DEFAULT_CHAPTER_NOVELIZER_SYSTEM
     )
+    combined_steering = "\n".join(
+        p for p in (steering_note.strip(), routing_prompt_addendum.strip()) if p
+    )
     system_prompt = render_template(
         raw_novel_template,
         world_name=world_name or "this world",
         pov_directive=_pov_directive(pov_mode, bundle),
         length_directive=_length_directive(length_preset),
-        steering_directive=_steering_directive(steering_note),
+        steering_directive=_steering_directive(combined_steering),
     )
 
     will_chunk = total_transcript_tokens > input_budget and len(blocks) > 1

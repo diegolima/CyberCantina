@@ -7,6 +7,7 @@ import logging
 
 from app.schemas.character import ItemFlag
 from app.schemas.gm import GmCodexProposal
+from app.schemas.routing import CampaignRoutingMode
 from app.schemas.turn import CampaignStateBundle, NarrativeVoice
 from app.schemas.world import (
     DEFAULT_INTERIOR_DISTANCE_METERS,
@@ -194,6 +195,8 @@ class CampaignWorldSettingsPatchRequest(BaseModel):
     describe_on_first_visit: bool | None = None
     unlock_lore: bool | None = None
     auto_spawn_props_on_search_crit: bool | None = None
+    routing_mode: CampaignRoutingMode | None = None
+    pinned_routing_rule_id: str | None = Field(default=None, max_length=64)
 
 
 class CampaignPropRevealRequest(BaseModel):

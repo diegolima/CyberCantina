@@ -450,6 +450,17 @@ def update_campaign_world_settings(
     try:
         repo = _resolve_facade_attr("get_repo", get_repo)()
         existing = repo.get_campaign(campaign_id, owner_id=current_user.id).world_settings
+        next_routing_mode = (
+            req.routing_mode
+            if req.routing_mode is not None
+            else existing.routing_mode
+        )
+        if next_routing_mode in ("auto", "off"):
+            next_pinned_rule_id = None
+        elif req.pinned_routing_rule_id is not None:
+            next_pinned_rule_id = req.pinned_routing_rule_id.strip() or None
+        else:
+            next_pinned_rule_id = existing.pinned_routing_rule_id
         next_settings = CampaignWorldSettings(
             describe_on_first_visit=(
                 req.describe_on_first_visit
@@ -467,6 +478,8 @@ def update_campaign_world_settings(
                 else existing.auto_spawn_props_on_search_crit
             ),
             narrative_voice=existing.narrative_voice,
+            routing_mode=next_routing_mode,
+            pinned_routing_rule_id=next_pinned_rule_id,
         )
         return repo.update_campaign_world_settings(
             campaign_id,

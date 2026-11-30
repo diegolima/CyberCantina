@@ -6,6 +6,7 @@ import type {
   ModelProfile,
   ProviderCredentialStoreMode,
 } from "./providers";
+import type { ModelRoutingConfig } from "./routing";
 import type { AgentDispatchMode } from "./turn";
 
 export type UserRole = "user" | "admin";
@@ -157,6 +158,7 @@ export interface UserModelSettingsPayload {
   chapter_max_tokens?: number | null;
   chapter_context_size?: number | null;
   chapter_temperature?: number | null;
+  model_routing?: ModelRoutingConfig | null;
 }
 
 export interface ProfileModelSettingsResponse {
@@ -188,6 +190,7 @@ export interface ProfileModelSettingsResponse {
   effective_chapter_max_tokens?: number;
   effective_chapter_context_size?: number | null;
   effective_chapter_temperature?: number;
+  effective_model_routing?: ModelRoutingConfig;
   user_actor_profile?: ModelProfile | null;
   user_clerk_profile?: ModelProfile | null;
   user_working_memory_turns?: number | null;
@@ -208,6 +211,7 @@ export interface ProfileModelSettingsResponse {
   user_chapter_max_tokens?: number | null;
   user_chapter_context_size?: number | null;
   user_chapter_temperature?: number | null;
+  user_model_routing?: ModelRoutingConfig | null;
   active_prompt_preset_id?: string | null;
   default_actor_profile: ModelProfile;
   default_clerk_profile: ModelProfile;
@@ -229,5 +233,6 @@ export interface ProfileModelSettingsResponse {
   default_chapter_max_tokens?: number;
   default_chapter_context_size?: number | null;
   default_chapter_temperature?: number;
+  default_model_routing?: ModelRoutingConfig;
   default_embedding_profile?: AppSettings["embedding_profile"];
 }

@@ -6,6 +6,7 @@ import {
   Compass,
   Dices,
   Eye,
+  GitBranch,
   RefreshCw,
   Sparkles,
 } from "lucide-react";
@@ -25,6 +26,10 @@ import {
   renderUserMessageBubble,
   type LiveStreamState,
 } from "./chatHelpers";
+import {
+  formatRoutingSourceLabel,
+  isNonPrimaryRoutingDecision,
+} from "./routingHelpers";
 
 export interface LiveStreamingTurnCardProps {
   liveStream: LiveStreamState;
@@ -80,6 +85,30 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
             )}
             <div className="meta-strip">
               <span className="badge badge-dice">{liveStream.phaseStatus}</span>
+              {liveStream.routingDecision &&
+                (isNonPrimaryRoutingDecision(liveStream.routingDecision) ||
+                  liveStream.routingDecision.warning) && (
+                  <span
+                    className={`badge routing-live-badge${
+                      liveStream.routingDecision.warning
+                        ? " routing-live-badge--warn"
+                        : ""
+                    }`}
+                    title={`${formatRoutingSourceLabel(
+                      liveStream.routingDecision.source
+                    )} · ${liveStream.routingDecision.actor_model}${
+                      liveStream.routingDecision.warning
+                        ? ` (${liveStream.routingDecision.warning})`
+                        : ""
+                    }`}
+                  >
+                    <GitBranch size={11} />
+                    <span>
+                      {liveStream.routingDecision.rule_name ||
+                        liveStream.routingDecision.actor_model}
+                    </span>
+                  </span>
+                )}
               {isSoloStream && (
                 <span className="badge badge-narrator">
                   <Compass size={12} color="var(--accent-cyan)" />

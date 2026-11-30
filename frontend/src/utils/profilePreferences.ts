@@ -1,6 +1,7 @@
 import type {
   AgentDispatchMode,
   DisclosureDetectionMode,
+  ModelRoutingConfig,
   ProfileModelSettingsResponse,
   UserModelSettingsPayload,
 } from "../types";
@@ -52,7 +53,38 @@ export interface ProfileModelDraft {
   chapterMaxTokens: number;
   chapterContextSize: number | null;
   chapterTemperature: number;
+  modelRouting: ModelRoutingConfig;
   activePromptPresetId: string | null;
+}
+
+export const EMPTY_MODEL_ROUTING_CONFIG: ModelRoutingConfig = {
+  enabled: false,
+  classifier_profile: null,
+  fallback_rule_id: null,
+  rules: [],
+};
+
+function cloneModelRouting(cfg?: ModelRoutingConfig | null): ModelRoutingConfig {
+  if (!cfg) {
+    return {
+      enabled: false,
+      classifier_profile: null,
+      fallback_rule_id: null,
+      rules: [],
+    };
+  }
+  return {
+    enabled: Boolean(cfg.enabled),
+    classifier_profile: cfg.classifier_profile ? { ...cfg.classifier_profile } : null,
+    fallback_rule_id: cfg.fallback_rule_id ?? null,
+    rules: (cfg.rules ?? []).map((r) => ({
+      ...r,
+      fast_trigger_keywords: [...(r.fast_trigger_keywords ?? [])],
+      fast_trigger_narrative_modes: [...(r.fast_trigger_narrative_modes ?? [])],
+      actor_profile: { ...r.actor_profile },
+      clerk_profile: r.clerk_profile ? { ...r.clerk_profile } : null,
+    })),
+  };
 }
 
 export interface BehaviorCardMeta {
@@ -250,6 +282,11 @@ export function extractDraftFromProfileSettings(
     chapterTemperature: useDefaults
       ? (data.default_chapter_temperature ?? 0.7)
       : (data.user_chapter_temperature ?? data.default_chapter_temperature ?? 0.7),
+    modelRouting: cloneModelRouting(
+      useDefaults
+        ? data.default_model_routing
+        : (data.user_model_routing ?? data.default_model_routing)
+    ),
     activePromptPresetId: data.active_prompt_preset_id ?? null,
   };
 }
@@ -299,6 +336,7 @@ export function buildUserModelSettingsPayload(
     chapter_max_tokens: draft.chapterMaxTokens,
     chapter_context_size: draft.chapterContextSize,
     chapter_temperature: draft.chapterTemperature,
+    model_routing: draft.modelRouting,
   };
 }
 
@@ -350,6 +388,7 @@ export function serializeProfileModelPayload(
     chapter_max_tokens: payload.chapter_max_tokens ?? null,
     chapter_context_size: payload.chapter_context_size ?? null,
     chapter_temperature: payload.chapter_temperature ?? null,
+    model_routing: cloneModelRouting(payload.model_routing),
   });
 }
 

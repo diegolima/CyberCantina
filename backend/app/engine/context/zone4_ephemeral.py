@@ -233,6 +233,7 @@ def build_zone4_ephemeral_tail_frame(
     newly_revealed_prop_ids: set[str] | None = None,
     newly_spawned_prop_ids: set[str] | None = None,
     narrative_voice: str | None = None,
+    routing_prompt_addendum: str = "",
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     discovered_set = newly_discovered_edge_ids or set()
@@ -769,6 +770,12 @@ def build_zone4_ephemeral_tail_frame(
             "  </search_action_directive>"
         )
 
+    routing_directive_block = (
+        f"\n  <routing_style_directive>\n    {routing_prompt_addendum.strip()}\n  </routing_style_directive>"
+        if routing_prompt_addendum and routing_prompt_addendum.strip()
+        else ""
+    )
+
     return (
         "<scene_context>\n"
         f"  <world_clock>{describe_world_timestamp(world_snapshot.world_timestamp)}</world_clock>\n"
@@ -791,7 +798,8 @@ def build_zone4_ephemeral_tail_frame(
         f"{player_gear_section}"
         f"{player_phys_section}"
         f"{narrator_continuity_section}"
-        f"{directed_cues_section}\n"
+        f"{directed_cues_section}"
+        f"{routing_directive_block}\n"
         "</scene_context>\n\n"
         f"{user_tail}"
     )

@@ -19,6 +19,7 @@ import type {
   CampaignMajorEventUpdatePayload,
   CampaignStateBundle,
   MechanicsTopicId,
+  ModelRoutingConfig,
 } from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
@@ -87,6 +88,7 @@ export interface StoryModalProps {
   onClearPendingChapterStream?: () => void;
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onOpenNewChapterModal?: () => void;
+  routingConfig?: ModelRoutingConfig | null;
 }
 
 export const StoryModal: React.FC<StoryModalProps> = ({
@@ -109,6 +111,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   onClearPendingChapterStream,
   onCampaignBundleChange,
   onOpenNewChapterModal,
+  routingConfig = null,
 }) => {
   const [activeTab, setActiveTab] = useState<StoryModalTab>(initialTab);
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(
@@ -386,6 +389,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               onOpenEpisodicMemory={onOpenEpisodicMemory}
               pendingStreamRequest={pendingChapterStream}
               onClearPendingStreamRequest={onClearPendingChapterStream}
+              routingConfig={routingConfig}
             />
           ) : activeTab === "major_events" ? (
             <div

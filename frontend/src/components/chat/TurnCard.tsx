@@ -24,6 +24,7 @@ import type {
   CampaignStateBundle,
   CharacterRecord,
   DiceRollResult,
+  ModelRoutingConfig,
   Phase4TurnProgress,
   TurnBookmarkUpdatePayload,
   TurnNodeRecord,
@@ -74,6 +75,8 @@ export interface TurnCardProps {
   onStartEdit: (turn: TurnNodeRecord) => void;
   onCancelEdit: () => void;
   onSwipeRegenerate: (turn: TurnNodeRecord) => void;
+  onRetryWithRoute?: (turn: TurnNodeRecord, ruleId: string) => void;
+  routingConfig?: ModelRoutingConfig | null;
   onDeleteLast: () => void;
   onOpenAgentModal: (target: ActiveAgentModalTarget) => void;
   onUpdateTurnBookmark?: (
@@ -97,6 +100,73 @@ export interface TurnCardProps {
   isChapterBoundaryLocked?: boolean;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
 }
+
+const TurnRetryWithRouteMenu: React.FC<{
+  turn: TurnNodeRecord;
+  routingConfig: ModelRoutingConfig;
+  disabled: boolean;
+  onRetryWithRoute: (turn: TurnNodeRecord, ruleId: string) => void;
+}> = ({ turn, routingConfig, disabled, onRetryWithRoute }) => {
+  const [open, setOpen] = useState(false);
+  const enabledRules = routingConfig.rules.filter((r) => r.enabled);
+  if (enabledRules.length === 0) return null;
+
+  return (
+    <div className="turn-retry-route-anchor">
+      <button
+        type="button"
+        className={`btn turn-action-btn${open ? " active" : ""}`}
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        title="Retry this turn using a specific routing rule or primary model"
+      >
+        <GitBranch size={12} />
+        <span>Retry with…</span>
+        <ChevronDown size={11} />
+      </button>
+      {open && (
+        <div
+          className="turn-retry-route-menu"
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="turn-retry-route-item"
+            onClick={() => {
+              setOpen(false);
+              onRetryWithRoute(turn, "primary");
+            }}
+          >
+            <strong>Primary Model</strong>
+            <span>Bypass routing rules for this swipe</span>
+          </button>
+          {enabledRules.map((rule) => (
+            <button
+              key={rule.id}
+              type="button"
+              role="menuitem"
+              className="turn-retry-route-item"
+              onClick={() => {
+                setOpen(false);
+                onRetryWithRoute(turn, rule.id);
+              }}
+            >
+              <strong>{rule.name}</strong>
+              <span>{rule.actor_profile.model}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const TurnCard: React.FC<TurnCardProps> = ({
   turn,
@@ -126,6 +196,8 @@ export const TurnCard: React.FC<TurnCardProps> = ({
   onStartEdit,
   onCancelEdit,
   onSwipeRegenerate,
+  onRetryWithRoute,
+  routingConfig = null,
   onDeleteLast,
   onOpenAgentModal,
   onUpdateTurnBookmark,
@@ -1279,6 +1351,7 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                     </span>
                     <TurnProseModelPill
                       turn={turn}
+                      routing={turn.routing}
                       isOpen={effectiveModelPopoverOpen}
                       onToggle={handleToggleModelPopover}
                       onClose={handleCloseModelPopover}
@@ -1368,6 +1441,18 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                         <span>Swipe</span>
                       </button>
                     )}
+
+                    {!isRoot &&
+                      onRetryWithRoute &&
+                      routingConfig?.enabled &&
+                      routingConfig.rules.some((r) => r.enabled) && (
+                        <TurnRetryWithRouteMenu
+                          turn={turn}
+                          routingConfig={routingConfig}
+                          disabled={isBusy || isDeletingTurn}
+                          onRetryWithRoute={onRetryWithRoute}
+                        />
+                      )}
 
                     {isLastTurn && onDeleteLastTurn && (
                       <>

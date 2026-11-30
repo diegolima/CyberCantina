@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Cpu,
   Flag,
+  GitBranch,
   ScrollText,
   Settings,
   Sparkles,
@@ -40,6 +41,10 @@ import {
   resolveWitnessNames,
 } from "./contextHealthHelpers";
 import { formatDurationMs } from "./proseTelemetryHelpers";
+import {
+  formatRoutingSourceLabel,
+  isNonPrimaryRoutingDecision,
+} from "./routingHelpers";
 
 export type ContextHealthTab =
   | "telemetry"
@@ -434,6 +439,47 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                       </strong>
                     </div>
                   </div>
+
+                  {inspectedTurn?.routing &&
+                    (isNonPrimaryRoutingDecision(inspectedTurn.routing) ||
+                      inspectedTurn.routing.fallback_triggered ||
+                      Boolean(inspectedTurn.routing.warning)) && (
+                      <div className="context-health-routing-card">
+                        <div className="context-health-routing-head">
+                          <GitBranch size={13} color="var(--accent-violet)" />
+                          <strong>
+                            Situational Route:{" "}
+                            {inspectedTurn.routing.rule_name ||
+                              inspectedTurn.routing.rule_id ||
+                              "Primary"}
+                          </strong>
+                          <span className="context-health-routing-chip">
+                            {formatRoutingSourceLabel(inspectedTurn.routing.source)}
+                            {inspectedTurn.routing.confidence != null
+                              ? ` · ${Math.round(inspectedTurn.routing.confidence * 100)}%`
+                              : ""}
+                          </span>
+                          <span className="context-health-routing-chip">
+                            {inspectedTurn.routing.clerk_swapped ||
+                            inspectedTurn.routing.scope === "actor_and_clerk"
+                              ? "Actor + Clerk"
+                              : "Actor only"}
+                          </span>
+                        </div>
+                        <div className="context-health-routing-sub">
+                          Actor model:{" "}
+                          <code>{inspectedTurn.routing.actor_model}</code>
+                          {inspectedTurn.routing.reason
+                            ? ` — ${inspectedTurn.routing.reason}`
+                            : ""}
+                        </div>
+                        {inspectedTurn.routing.warning && (
+                          <div className="context-health-routing-warn">
+                            {inspectedTurn.routing.warning}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                   {recommendation && (
                     <div

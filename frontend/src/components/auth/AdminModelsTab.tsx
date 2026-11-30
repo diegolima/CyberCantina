@@ -2,6 +2,7 @@ import React from "react";
 import { Check } from "lucide-react";
 import { AppSettings } from "../../types";
 import { ModelDeck } from "../models/ModelDeck";
+import { ModelRoutingPanel } from "./ModelRoutingPanel";
 import {
   DEFAULT_ACTOR_CONTEXT_SIZE,
   DEFAULT_CLERK_CONTEXT_SIZE,
@@ -526,6 +527,27 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                       Exclusive limits for novelizing closed campaign chapters. Leave Context Window blank to inherit the Actor profile&apos;s window (recommended for local Ollama so VRAM is not reloaded). Oversized chapters automatically split into multi-chunk drafts.
                     </div>
                   </div>
+
+                  <ModelRoutingPanel
+                    scope="admin"
+                    config={
+                      appSettingsForm.model_routing ?? {
+                        enabled: false,
+                        classifier_profile: null,
+                        fallback_rule_id: null,
+                        rules: [],
+                      }
+                    }
+                    onChange={(next) =>
+                      setAppSettingsForm({
+                        ...appSettingsForm,
+                        model_routing: next,
+                      })
+                    }
+                    defaultActorProfile={appSettingsForm.actor_profile}
+                    defaultClerkProfile={appSettingsForm.clerk_profile}
+                    clerkMirrorsActor={!!appSettingsForm.clerk_mirrors_actor}
+                  />
 
                   <div
                     style={{
