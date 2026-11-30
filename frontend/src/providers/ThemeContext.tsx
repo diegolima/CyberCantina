@@ -57,11 +57,13 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ currentUser, child
   const [loading, setLoading] = useState(false);
 
   const activeTheme = useMemo(() => {
-    const found = themes.find((t) => t.id === activeThemeId);
+    const safeThemes =
+      Array.isArray(themes) && themes.length > 0 ? themes : [BUILTIN_SCIFI_FALLBACK];
+    const found = safeThemes.find((t) => t.id === activeThemeId);
     if (found) return found;
     const cached = loadCachedTheme(userId);
     if (cached && cached.id === activeThemeId) return cached;
-    return themes[0] || BUILTIN_SCIFI_FALLBACK;
+    return safeThemes[0] || BUILTIN_SCIFI_FALLBACK;
   }, [themes, activeThemeId, userId]);
 
   const effectiveTheme = previewingTheme || activeTheme;
@@ -83,10 +85,18 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ currentUser, child
     setLoading(true);
     try {
       const res = await api.getThemes();
-      setThemes(res.themes);
-      setActiveThemeId(res.active_theme_id);
+      const nextThemes = Array.isArray(res?.themes) ? res.themes : [];
+      if (nextThemes.length === 0) {
+        return;
+      }
+      const nextActiveId =
+        typeof res?.active_theme_id === "string" && res.active_theme_id.trim().length > 0
+          ? res.active_theme_id
+          : DEFAULT_THEME_ID;
+      setThemes(nextThemes);
+      setActiveThemeId(nextActiveId);
       const nextActive =
-        res.themes.find((t) => t.id === res.active_theme_id) || BUILTIN_SCIFI_FALLBACK;
+        nextThemes.find((t) => t.id === nextActiveId) || BUILTIN_SCIFI_FALLBACK;
       saveCachedTheme(userId, nextActive);
     } catch {
       // keep current/cached theme on transient fetch error
@@ -105,7 +115,10 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ currentUser, child
     }
     const cached = loadCachedTheme(userId);
     if (cached) {
-      setThemes((prev) => (prev.some((t) => t.id === cached.id) ? prev : [cached, ...prev]));
+      setThemes((prev) => {
+        const safePrev = Array.isArray(prev) ? prev : [];
+        return safePrev.some((t) => t.id === cached.id) ? safePrev : [cached, ...safePrev];
+      });
       setActiveThemeId(cached.id);
     } else if (currentUser?.active_theme_id) {
       setActiveThemeId(currentUser.active_theme_id);
@@ -116,10 +129,18 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ currentUser, child
   const activateTheme = useCallback(
     async (themeId: string) => {
       const res = await api.activateTheme(themeId);
-      setThemes(res.themes);
-      setActiveThemeId(res.active_theme_id);
+      const nextThemes = Array.isArray(res?.themes) ? res.themes : [];
+      if (nextThemes.length === 0) {
+        return;
+      }
+      const nextActiveId =
+        typeof res?.active_theme_id === "string" && res.active_theme_id.trim().length > 0
+          ? res.active_theme_id
+          : themeId;
+      setThemes(nextThemes);
+      setActiveThemeId(nextActiveId);
       const nextActive =
-        res.themes.find((t) => t.id === res.active_theme_id) || BUILTIN_SCIFI_FALLBACK;
+        nextThemes.find((t) => t.id === nextActiveId) || BUILTIN_SCIFI_FALLBACK;
       saveCachedTheme(userId, nextActive);
     },
     [userId]
@@ -127,6 +148,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ currentUser, child
 
   const setThemesAndActive = useCallback(
     (nextThemes: ThemeRecord[], nextActiveId?: string) => {
+      if (!Array.isArray(nextThemes) || nextThemes.length === 0) {
+        return;
+      }
       setThemes(nextThemes);
       const targetId = nextActiveId ?? activeThemeId;
       if (nextActiveId) {

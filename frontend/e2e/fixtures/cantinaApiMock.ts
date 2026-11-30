@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
+import { BUILTIN_SCIFI_FALLBACK } from "../../src/utils/themeRuntime";
 import type {
   AppSettings,
   AuthStatusResponse,
@@ -67,6 +68,7 @@ function buildInitialState(options: CantinaApiMockOptions = {}) {
     created_at: "2026-11-01T00:00:00Z",
     updated_at: "2026-11-01T00:00:00Z",
     last_login_at: "2026-11-19T12:00:00Z",
+    active_theme_id: "builtin_scifi",
   };
 
   const modelProfile = {
@@ -823,7 +825,21 @@ export async function installCantinaApiMock(
       });
     }
 
-    // 3. Settings, Profile Models, Providers & Prompts
+    // 3. Settings, Profile Models, Themes, Providers & Prompts
+    if (pathname === "/api/themes" && method === "GET") {
+      return fulfillJson(route, {
+        active_theme_id: state.user.active_theme_id ?? "builtin_scifi",
+        themes: [BUILTIN_SCIFI_FALLBACK],
+      });
+    }
+    if (pathname === "/api/themes/active" && method === "PUT") {
+      state.user.active_theme_id =
+        typeof body?.theme_id === "string" && body.theme_id ? body.theme_id : "builtin_scifi";
+      return fulfillJson(route, {
+        active_theme_id: state.user.active_theme_id,
+        themes: [BUILTIN_SCIFI_FALLBACK],
+      });
+    }
     if (pathname === "/api/settings" && method === "GET") {
       return fulfillJson(route, state.settings);
     }
