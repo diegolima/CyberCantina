@@ -13,7 +13,7 @@ from app.engine.affective_engine import (
     render_zone4_affective_block,
 )
 from collections.abc import Sequence
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import (
     DecomposedUserMessage,
@@ -801,6 +801,8 @@ async def run_character_post_turn_agent(
                 profile=clerk_prof,
                 temperature=0.25,
             )
+    except ContentFilterBlockedError:
+        raise
     except Exception as exc:
         if not settings.allow_offline_fallback:
             raise

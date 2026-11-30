@@ -35,6 +35,7 @@ from app.engine.model_router import (
     find_rule_by_id,
     get_llm_scorable_rules,
     match_fast_trigger,
+    profiles_match,
     resolve_fallback_rule,
     resolve_rule_profiles,
     resolve_sticky_carryover,
@@ -627,7 +628,21 @@ async def _execute_turn_stream_events_unlocked(
     route_exec: ResolvedRouteExecution | None = None
     phase1_routing_rules = []
 
-    if req.route_override_rule_id:
+    if not routing_config.enabled:
+        kill_warning: str | None = None
+        if req.route_override_rule_id and req.route_override_rule_id != "primary":
+            kill_warning = "Situational Model Routing is disabled; using Primary model."
+        elif campaign.world_settings.routing_mode == "pinned":
+            kill_warning = (
+                "Situational Model Routing is disabled; pinned campaign rule was ignored."
+            )
+        route_exec = build_primary_execution(
+            base_actor,
+            base_clerk,
+            source="turn_override" if req.route_override_rule_id else "primary",
+            warning=kill_warning,
+        )
+    elif req.route_override_rule_id:
         if req.route_override_rule_id == "primary":
             route_exec = build_primary_execution(
                 base_actor,
@@ -645,7 +660,7 @@ async def _execute_turn_stream_events_unlocked(
                     source="turn_override",
                     confidence=1.0,
                     reason=f"Manual per-turn override to '{ov_rule.name}'.",
-                    sticky_cooldown_remaining=ov_rule.cooldown_turns,
+                    sticky_cooldown_remaining=0,
                 )
             else:
                 route_exec = build_primary_execution(
@@ -677,7 +692,7 @@ async def _execute_turn_stream_events_unlocked(
                 source="primary",
                 warning="Pinned campaign routing rule was not found or disabled; using Primary model.",
             )
-    elif not routing_config.enabled or not any(r.enabled for r in routing_config.rules):
+    elif not any(r.enabled for r in routing_config.rules):
         route_exec = build_primary_execution(base_actor, base_clerk, source="primary")
     else:
         fast_match = match_fast_trigger(
@@ -774,6 +789,31 @@ async def _execute_turn_stream_events_unlocked(
         gm_unlocked=bool(campaign.world_settings.unlock_lore),
         user_message=effective_user_message,
     )
+    async def _run_phase1_with_fallback(p1_kwargs: dict[str, Any]) -> PreTurnAnalysis:
+        nonlocal route_exec
+        try:
+            return await _resolve_facade_attr(
+                "run_phase1_pre_analysis", run_phase1_pre_analysis
+            )(**p1_kwargs)
+        except ContentFilterBlockedError:
+            fb_exec = resolve_fallback_rule(
+                routing_config,
+                default_actor=base_actor,
+                default_clerk=base_clerk,
+                fallback_reason="phase1_content_filter",
+                force_clerk_swap=True,
+            )
+            if fb_exec is None or profiles_match(
+                fb_exec.clerk_profile, phase1_clerk_profile
+            ):
+                raise
+            route_exec = fb_exec
+            p1_kwargs["profile"] = fb_exec.clerk_profile
+            p1_kwargs["routing_rules"] = []
+            return await _resolve_facade_attr(
+                "run_phase1_pre_analysis", run_phase1_pre_analysis
+            )(**p1_kwargs)
+
     if is_narrator:
         if req.narrative_mode == "complication":
             subtext = "Introduce an unexpected external complication or inciting incident"
@@ -845,21 +885,7 @@ async def _execute_turn_stream_events_unlocked(
             scene_flags=active_scene_flags,
             routing_rules=phase1_routing_rules,
         )
-        try:
-            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
-        except ContentFilterBlockedError:
-            fb_exec = resolve_fallback_rule(
-                routing_config,
-                default_actor=base_actor,
-                default_clerk=base_clerk,
-                fallback_reason="phase1_content_filter",
-            )
-            if fb_exec is None:
-                raise
-            route_exec = fb_exec
-            p1_kwargs["profile"] = fb_exec.clerk_profile
-            p1_kwargs["routing_rules"] = []
-            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
+        pre_turn = await _run_phase1_with_fallback(p1_kwargs)
         character = primary_character
         actor_id = "__solo__"
         prev_char_state = resolve_character_previous_state(
@@ -899,21 +925,7 @@ async def _execute_turn_stream_events_unlocked(
             scene_flags=active_scene_flags,
             routing_rules=phase1_routing_rules,
         )
-        try:
-            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
-        except ContentFilterBlockedError:
-            fb_exec = resolve_fallback_rule(
-                routing_config,
-                default_actor=base_actor,
-                default_clerk=base_clerk,
-                fallback_reason="phase1_content_filter",
-            )
-            if fb_exec is None:
-                raise
-            route_exec = fb_exec
-            p1_kwargs["profile"] = fb_exec.clerk_profile
-            p1_kwargs["routing_rules"] = []
-            pre_turn = await _resolve_facade_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)(**p1_kwargs)
+        pre_turn = await _run_phase1_with_fallback(p1_kwargs)
         # Resolve active speaker selected by Phase 1 from characters present in the room
         character = (
             participants_by_id.get(pre_turn.active_speaker_id or "")
@@ -1099,46 +1111,84 @@ async def _execute_turn_stream_events_unlocked(
     }
 
     # PHASE 3: Per-Character Multi-Cognition Swarm
-    p3_queue: asyncio.Queue[_PhaseQueueItem] = asyncio.Queue()
-
-    async def _phase3_progress_cb(ev: Phase3ProgressEvent) -> None:
-        await p3_queue.put(_StreamPacketItem(event=ev.event, data=ev.model_dump()))
-
-    async def _run_phase3_worker() -> None:
-        try:
-            cogs = await _resolve_facade_attr("run_phase3_multi_cognition", run_phase3_multi_cognition)(
-                context=context_bundle,
-                profile=eff_clerk,
-                dispatch_mode=eff_dispatch_mode,
-                cognition_system_template=effective_prompts.get("character_cognition_system"),
-                on_progress=_phase3_progress_cb,
-            )
-            await p3_queue.put(_StreamPacketItem(event="_p3_internal_done", data={"cognitions": cogs}))
-        except asyncio.CancelledError:
-            raise
-        except BaseException as exc:
-            await p3_queue.put(_StreamErrorItem(exception=exc))
-        finally:
-            await p3_queue.put(_StreamDoneSentinel())
-
-    p3_task = asyncio.create_task(_run_phase3_worker())
     established_cognitions: dict[str, CognitionBlock] = {}
-    try:
-        while True:
-            item = await p3_queue.get()
-            if isinstance(item, _StreamDoneSentinel):
-                break
-            if isinstance(item, _StreamErrorItem):
-                raise item.exception
-            if item.event == "_p3_internal_done":
-                established_cognitions = item.data["cognitions"]
-            else:
-                yield {"event": item.event, "data": item.data}
-    finally:
-        if not p3_task.done():
-            p3_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await p3_task
+    for p3_attempt in range(2):
+        p3_queue: asyncio.Queue[_PhaseQueueItem] = asyncio.Queue()
+
+        async def _phase3_progress_cb(
+            ev: Phase3ProgressEvent, q: asyncio.Queue[_PhaseQueueItem] = p3_queue
+        ) -> None:
+            await q.put(_StreamPacketItem(event=ev.event, data=ev.model_dump()))
+
+        async def _run_phase3_worker(
+            q: asyncio.Queue[_PhaseQueueItem] = p3_queue,
+            clerk_prof=eff_clerk,
+        ) -> None:
+            try:
+                cogs = await _resolve_facade_attr(
+                    "run_phase3_multi_cognition", run_phase3_multi_cognition
+                )(
+                    context=context_bundle,
+                    profile=clerk_prof,
+                    dispatch_mode=eff_dispatch_mode,
+                    cognition_system_template=effective_prompts.get(
+                        "character_cognition_system"
+                    ),
+                    on_progress=_phase3_progress_cb,
+                )
+                await q.put(
+                    _StreamPacketItem(event="_p3_internal_done", data={"cognitions": cogs})
+                )
+            except asyncio.CancelledError:
+                raise
+            except BaseException as exc:
+                await q.put(_StreamErrorItem(exception=exc))
+            finally:
+                await q.put(_StreamDoneSentinel())
+
+        p3_task = asyncio.create_task(_run_phase3_worker())
+        try:
+            while True:
+                item = await p3_queue.get()
+                if isinstance(item, _StreamDoneSentinel):
+                    break
+                if isinstance(item, _StreamErrorItem):
+                    raise item.exception
+                if item.event == "_p3_internal_done":
+                    established_cognitions = item.data["cognitions"]
+                else:
+                    yield {"event": item.event, "data": item.data}
+            break
+        except ContentFilterBlockedError:
+            if p3_attempt == 0 and not route_exec.decision.fallback_triggered:
+                fb_exec = resolve_fallback_rule(
+                    routing_config,
+                    default_actor=base_actor,
+                    default_clerk=base_clerk,
+                    fallback_reason="phase3_content_filter",
+                    force_clerk_swap=True,
+                )
+                if fb_exec is not None and not profiles_match(
+                    fb_exec.clerk_profile, eff_clerk
+                ):
+                    route_exec = fb_exec
+                    eff_actor = fb_exec.actor_profile
+                    eff_clerk = fb_exec.clerk_profile
+                    routing_prompt_addendum = fb_exec.prompt_addendum
+                    actor_ctx_ceiling, actor_reserved_out = resolve_actor_context_ceiling(
+                        eff_actor, provider_store=provider_store
+                    )
+                    yield {
+                        "event": "routing_decision",
+                        "data": route_exec.decision.model_dump(),
+                    }
+                    continue
+            raise
+        finally:
+            if not p3_task.done():
+                p3_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await p3_task
 
     # PHASE 4: Narrative Prose Generation & Streaming
     def _assemble_p4_messages(
@@ -1256,7 +1306,9 @@ async def _execute_turn_stream_events_unlocked(
                     default_clerk=base_clerk,
                     fallback_reason="actor_content_filter",
                 )
-                if fb_exec is not None:
+                if fb_exec is not None and not profiles_match(
+                    fb_exec.actor_profile, eff_actor
+                ):
                     route_exec = fb_exec
                     eff_actor = fb_exec.actor_profile
                     eff_clerk = fb_exec.clerk_profile
@@ -1426,7 +1478,7 @@ async def _execute_turn_stream_events_unlocked(
 
     async def _run_phase5_worker() -> None:
         try:
-            updated_turn, _chunks = await _resolve_facade_attr("run_phase5_post_turn_clerk", run_phase5_post_turn_clerk)(
+            p5_kwargs: dict[str, Any] = dict(
                 repo=repo,
                 campaign_id=campaign.id,
                 world_id=world.id,
@@ -1449,6 +1501,25 @@ async def _execute_turn_stream_events_unlocked(
                 newly_discovered_edge_ids=newly_discovered_edge_ids,
                 on_progress=_phase5_progress_cb,
             )
+            phase5_runner = _resolve_facade_attr(
+                "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
+            )
+            try:
+                updated_turn, _chunks = await phase5_runner(**p5_kwargs)
+            except ContentFilterBlockedError:
+                if route_exec.decision.fallback_triggered:
+                    raise
+                fb_exec = resolve_fallback_rule(
+                    routing_config,
+                    default_actor=base_actor,
+                    default_clerk=base_clerk,
+                    fallback_reason="phase5_content_filter",
+                    force_clerk_swap=True,
+                )
+                if fb_exec is None or profiles_match(fb_exec.clerk_profile, eff_clerk):
+                    raise
+                p5_kwargs["profile"] = fb_exec.clerk_profile
+                updated_turn, _chunks = await phase5_runner(**p5_kwargs)
             if telemetry_collector is not None:
                 final_telemetry = telemetry_collector.build_snapshot(phase5_pending=False)
                 repo.update_turn_telemetry(saved_turn.id, final_telemetry)
@@ -1789,10 +1860,14 @@ async def retry_turn_phase5(
             _eff_actor, eff_clerk, eff_wm_turns, _eff_del, eff_max_flags = (
                 get_effective_user_model_settings(current_user.id)
             )
+            eff_models = resolve_effective_models(current_user.id)
             if saved_turn.routing and saved_turn.routing.clerk_swapped:
-                eff_models = resolve_effective_models(current_user.id)
-                routed_rule = find_rule_by_id(
-                    eff_models.model_routing.rules, saved_turn.routing.rule_id
+                routed_rule = (
+                    find_rule_by_id(
+                        eff_models.model_routing.rules, saved_turn.routing.rule_id
+                    )
+                    if eff_models.model_routing.enabled
+                    else None
                 )
                 if routed_rule is not None and routed_rule.enabled:
                     try:
@@ -1807,7 +1882,7 @@ async def retry_turn_phase5(
                         raise HTTPException(status_code=503, detail=str(exc)) from exc
                 else:
                     logger.warning(
-                        "Phase 5 retry for turn '%s': routing rule '%s' deleted or disabled; falling back to Primary Clerk.",
+                        "Phase 5 retry for turn '%s': routing disabled or rule '%s' missing; falling back to Primary Clerk.",
                         sanitize_log_value(saved_turn.id),
                         sanitize_log_value(saved_turn.routing.rule_id or ""),
                     )
@@ -1817,35 +1892,50 @@ async def retry_turn_phase5(
                 campaign_id=campaign.id,
             )
 
+            p5_retry_kwargs: dict[str, Any] = dict(
+                repo=repo,
+                campaign_id=campaign.id,
+                world_id=world.id,
+                character=character,
+                completed_turn=saved_turn,
+                active_location=active_location,
+                neighbors=neighbors,
+                present_characters=present_characters,
+                all_participants=participants,
+                profile=eff_clerk,
+                dispatch_mode=eff_dispatch_mode,
+                working_memory_turns=eff_wm_turns,
+                max_scene_flags=eff_max_flags,
+                post_turn_prompt_template=effective_prompts.get("clerk_post_turn_system"),
+                character_post_turn_prompt_template=effective_prompts.get(
+                    "character_post_turn_system"
+                ),
+                arbitration_prompt_template=effective_prompts.get("clerk_arbitration_system"),
+                summary_prompt_template=effective_prompts.get(
+                    "clerk_episodic_summary_system"
+                ),
+                persona_snapshot=persona_snapshot,
+                current_player_state=current_player_state,
+                newly_discovered_edge_ids=newly_discovered_edge_ids,
+            )
+            phase5_runner = _resolve_facade_attr(
+                "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
+            )
             try:
-                await _resolve_facade_attr(
-                    "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
-                )(
-                    repo=repo,
-                    campaign_id=campaign.id,
-                    world_id=world.id,
-                    character=character,
-                    completed_turn=saved_turn,
-                    active_location=active_location,
-                    neighbors=neighbors,
-                    present_characters=present_characters,
-                    all_participants=participants,
-                    profile=eff_clerk,
-                    dispatch_mode=eff_dispatch_mode,
-                    working_memory_turns=eff_wm_turns,
-                    max_scene_flags=eff_max_flags,
-                    post_turn_prompt_template=effective_prompts.get("clerk_post_turn_system"),
-                    character_post_turn_prompt_template=effective_prompts.get(
-                        "character_post_turn_system"
-                    ),
-                    arbitration_prompt_template=effective_prompts.get("clerk_arbitration_system"),
-                    summary_prompt_template=effective_prompts.get(
-                        "clerk_episodic_summary_system"
-                    ),
-                    persona_snapshot=persona_snapshot,
-                    current_player_state=current_player_state,
-                    newly_discovered_edge_ids=newly_discovered_edge_ids,
-                )
+                try:
+                    await phase5_runner(**p5_retry_kwargs)
+                except ContentFilterBlockedError:
+                    fb_exec = resolve_fallback_rule(
+                        eff_models.model_routing,
+                        default_actor=eff_models.actor,
+                        default_clerk=eff_clerk,
+                        fallback_reason="phase5_content_filter",
+                        force_clerk_swap=True,
+                    )
+                    if fb_exec is None or profiles_match(fb_exec.clerk_profile, eff_clerk):
+                        raise
+                    p5_retry_kwargs["profile"] = fb_exec.clerk_profile
+                    await phase5_runner(**p5_retry_kwargs)
             except Exception as exc:
                 logger.warning(
                     "Phase 5 retry failed for campaign '%s' turn '%s'",

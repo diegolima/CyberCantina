@@ -13,7 +13,7 @@ from app.engine.affective_engine import (
     ensure_snapshot_care_state,
     render_zone4_affective_block,
 )
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import (
     CharacterWhisper,
@@ -623,6 +623,8 @@ async def run_character_cognition_agent(
 
         cog.skipped = False
         return cog
+    except ContentFilterBlockedError:
+        raise
     except Exception as exc:
         logger.warning(
             "Structured cognition agent failed for %s (%s). Falling back to heuristic: %s",
@@ -775,6 +777,8 @@ async def run_phase3_multi_cognition(
                         character_name_map=context.character_name_map,
                     )
                 used_fallback = False
+            except ContentFilterBlockedError:
+                raise
             except Exception as err:
                 logger.warning("Parallel Phase 3 error for %s: %s", char.name, err)
                 char_prev = context.all_character_states.get(
@@ -879,6 +883,8 @@ async def run_phase3_multi_cognition(
                     character_name_map=context.character_name_map,
                 )
                 used_fallback = False
+            except ContentFilterBlockedError:
+                raise
             except Exception as err:
                 logger.warning("Sequential Phase 3 error for %s: %s", char.name, err)
                 char_prev = context.all_character_states.get(

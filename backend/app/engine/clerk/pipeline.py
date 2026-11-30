@@ -36,7 +36,7 @@ from app.engine.character_agent import (
     resolve_roll_for_character,
     run_character_post_turn_agent,
 )
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import (
     DecomposedUserMessage,
@@ -724,6 +724,8 @@ async def run_phase5_post_turn_clerk(
                     WorldPostTurnDelta,
                     profile=clerk_prof,
                 )
+        except ContentFilterBlockedError:
+            raise
         except Exception as exc:
             if not settings.allow_offline_fallback:
                 if on_progress:

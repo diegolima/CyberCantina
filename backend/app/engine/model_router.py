@@ -197,6 +197,17 @@ def resolve_sticky_carryover(
     return rule, max(0, parent_routing.sticky_cooldown_remaining - 1)
 
 
+def profiles_match(a: ModelProfile, b: ModelProfile) -> bool:
+    """Return True when two ModelProfiles target the same provider and model."""
+    return (
+        a.provider_id or None,
+        (a.model or "").strip().lower(),
+    ) == (
+        b.provider_id or None,
+        (b.model or "").strip().lower(),
+    )
+
+
 def _derive_clerk_from_actor(
     actor_profile: ModelProfile, default_clerk: ModelProfile
 ) -> ModelProfile:
@@ -218,12 +229,13 @@ def resolve_rule_profiles(
     *,
     default_actor: ModelProfile,
     default_clerk: ModelProfile,
+    force_clerk_swap: bool = False,
 ) -> tuple[ModelProfile, ModelProfile, bool, str | None]:
     """Validate and resolve target Actor & Clerk profiles for a matched rule.
 
     Returns ``(actor_profile, clerk_profile, clerk_swapped, warning)``.
     Raises ``StrictRoutingUnavailableError`` when ``rule.strict_no_primary_fallback`` is True
-    and either the Actor or (when ``scope == 'actor_and_clerk'``) Clerk provider cannot run.
+    and either the Actor or (when ``scope == 'actor_and_clerk'`` or ``force_clerk_swap``) Clerk provider cannot run.
     """
     if rule.actor_profile.provider_id and rule.actor_profile.resolved is None:
         if rule.strict_no_primary_fallback:
@@ -247,7 +259,7 @@ def resolve_rule_profiles(
         }
     )
 
-    if rule.scope == "actor_and_clerk":
+    if rule.scope == "actor_and_clerk" or force_clerk_swap:
         if rule.clerk_profile is not None:
             if rule.clerk_profile.provider_id and rule.clerk_profile.resolved is None:
                 if rule.strict_no_primary_fallback:
@@ -320,11 +332,13 @@ def build_rule_execution(
     fallback_triggered: bool = False,
     fallback_reason: str | None = None,
     warning: str | None = None,
+    force_clerk_swap: bool = False,
 ) -> ResolvedRouteExecution:
     actor_prof, clerk_prof, clerk_swapped, avail_warning = resolve_rule_profiles(
         rule,
         default_actor=default_actor,
         default_clerk=default_clerk,
+        force_clerk_swap=force_clerk_swap,
     )
     if avail_warning is not None:
         return build_primary_execution(
@@ -336,7 +350,9 @@ def build_rule_execution(
         )
     resolved_ep = actor_prof.resolved
     combined_warning = warning or avail_warning
-    eff_scope: RoutingScope = rule.scope
+    eff_scope: RoutingScope = (
+        "actor_and_clerk" if (rule.scope == "actor_and_clerk" or force_clerk_swap) else rule.scope
+    )
     return ResolvedRouteExecution(
         decision=TurnRoutingDecision(
             source=source,
@@ -367,9 +383,10 @@ def resolve_fallback_rule(
     default_actor: ModelProfile,
     default_clerk: ModelProfile,
     fallback_reason: str,
+    force_clerk_swap: bool = False,
 ) -> ResolvedRouteExecution | None:
-    """Resolve the configured reactive hard-block fallback rule if enabled."""
-    if not config.fallback_rule_id:
+    """Resolve the configured reactive hard-block fallback rule if global routing is enabled."""
+    if not config.enabled or not config.fallback_rule_id:
         return None
     fb_rule = find_rule_by_id(config.rules, config.fallback_rule_id)
     if fb_rule is None or not fb_rule.enabled:
@@ -384,6 +401,7 @@ def resolve_fallback_rule(
         sticky_cooldown_remaining=fb_rule.cooldown_turns,
         fallback_triggered=True,
         fallback_reason=fallback_reason,
+        force_clerk_swap=force_clerk_swap,
     )
 
 
@@ -557,6 +575,20 @@ def resolve_chapter_routing_sync(
             ),
             False,
         )
+    if not routing_config.enabled:
+        return (
+            build_primary_execution(
+                default_actor,
+                default_clerk,
+                source="turn_override" if routing_mode == "rule" else "primary",
+                warning=(
+                    "Situational Model Routing is disabled; using Primary model."
+                    if routing_mode == "rule"
+                    else None
+                ),
+            ),
+            False,
+        )
     if routing_mode == "rule":
         rule = find_rule_by_id(routing_config.rules, routing_rule_id)
         if rule is not None and rule.enabled:
@@ -581,7 +613,7 @@ def resolve_chapter_routing_sync(
             False,
         )
 
-    if not routing_config.enabled or not any(r.enabled for r in routing_config.rules):
+    if not any(r.enabled for r in routing_config.rules):
         return build_primary_execution(default_actor, default_clerk, source="primary"), False
 
     matched_rule_ids = {

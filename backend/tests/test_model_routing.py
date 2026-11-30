@@ -20,6 +20,7 @@ from app.engine.model_router import (
     finalize_classification_or_sticky,
     match_fast_trigger,
     resolve_chapter_routing_sync,
+    resolve_fallback_rule,
     resolve_rule_profiles,
 )
 from app.engine.phase1_pre import run_phase1_pre_analysis
@@ -943,6 +944,265 @@ async def test_reactive_fallback_single_retry_and_strict_503_sse(
             default_actor=settings.actor_profile,
             default_clerk=settings.clerk_profile,
         )
+
+
+@pytest.mark.asyncio
+async def test_audit_fixes_kill_switch_one_shot_and_p1_p3_p5_fallback(
+    api_env, api_user_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, _ = api_env
+    admin_h, admin_id, _ = api_user_factory("adm_aud", role="admin")
+    prov_id = _create_sys_provider(client, admin_h)
+
+    world = seed_world(repo, owner_id=admin_id)
+    char = seed_character(repo, owner_id=admin_id, world_id=world.id)
+    camp = seed_campaign(repo, owner_id=admin_id, world_id=world.id, character_id=char.id)
+
+    fb_actor_only = _make_rule(
+        "rule_fb_actor_only",
+        "Actor-Only Uncensored",
+        actor_model="uncensored-24b",
+        actor_provider_id=prov_id,
+        scope="actor_only",
+        cooldown_turns=3,
+    )
+    override_rule = _make_rule(
+        "rule_oneshot",
+        "One-Shot Rule",
+        actor_model="oneshot-24b",
+        actor_provider_id=prov_id,
+        scope="actor_only",
+        cooldown_turns=3,
+    )
+
+    monkeypatch.setattr(
+        settings,
+        "actor_profile",
+        _make_profile(provider_id=prov_id, model="primary-14b"),
+    )
+    monkeypatch.setattr(
+        settings,
+        "clerk_profile",
+        _make_profile(provider_id=prov_id, model="primary-clerk-4b"),
+    )
+    monkeypatch.setattr(settings, "allow_offline_fallback", True)
+
+    # 1. Master disable switch blocks resolve_fallback_rule & resolve_chapter_routing_sync(mode="rule")
+    disabled_cfg = ModelRoutingConfig(
+        enabled=False,
+        fallback_rule_id="rule_fb_actor_only",
+        rules=[fb_actor_only, override_rule],
+    )
+    assert (
+        resolve_fallback_rule(
+            disabled_cfg,
+            default_actor=settings.actor_profile,
+            default_clerk=settings.clerk_profile,
+            fallback_reason="actor_content_filter",
+        )
+        is None
+    )
+    chap_disabled, chap_deferred = resolve_chapter_routing_sync(
+        turns=[],
+        routing_config=disabled_cfg,
+        default_actor=settings.actor_profile,
+        default_clerk=settings.clerk_profile,
+        routing_mode="rule",
+        routing_rule_id="rule_oneshot",
+    )
+    assert not chap_deferred
+    assert chap_disabled.actor_profile.model == "primary-14b"
+    assert chap_disabled.decision.warning is not None
+
+    # Mock pipeline helpers for SSE checks
+    async def ok_p1(**kwargs):
+        return PreTurnAnalysis(active_speaker_id=char.id)
+
+    async def ok_p3(**kwargs):
+        return {char.id: CognitionBlock()}
+
+    async def ok_p4(**kwargs):
+        yield {"event": "prose_delta", "data": {"delta": "Prose ok."}}
+        yield {
+            "event": "actor_finished",
+            "data": {"cognition": CognitionBlock().model_dump(), "raw_prose": "Prose ok."},
+        }
+
+    async def ok_p5(**kwargs):
+        return kwargs["completed_turn"], []
+
+    monkeypatch.setattr(campaigns_facade, "run_phase1_pre_analysis", ok_p1)
+    monkeypatch.setattr(turn_streaming, "run_phase1_pre_analysis", ok_p1)
+    monkeypatch.setattr(campaigns_facade, "run_phase3_multi_cognition", ok_p3)
+    monkeypatch.setattr(turn_streaming, "run_phase3_multi_cognition", ok_p3)
+    monkeypatch.setattr(campaigns_facade, "stream_phase4_prose", ok_p4)
+    monkeypatch.setattr(turn_streaming, "stream_phase4_prose", ok_p4)
+    monkeypatch.setattr(campaigns_facade, "run_phase5_post_turn_clerk", ok_p5)
+    monkeypatch.setattr(turn_streaming, "run_phase5_post_turn_clerk", ok_p5)
+
+    # Pin campaign to rule_oneshot, but keep master routing disabled -> uses Primary with warning
+    client.patch(
+        f"/api/campaigns/{camp.id}/world-settings",
+        headers=admin_h,
+        json={"routing_mode": "pinned", "pinned_routing_rule_id": "rule_oneshot"},
+    )
+    monkeypatch.setattr(settings, "model_routing", disabled_cfg)
+
+    r_kill_pin = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Pinned when globally disabled"},
+    )
+    evs_kp = _parse_sse_events(r_kill_pin.text)
+    rd_kp = next(d for e, d in evs_kp if e == "routing_decision")
+    assert rd_kp["actor_model"] == "primary-14b"
+    assert rd_kp["rule_id"] is None
+    assert "disabled" in (rd_kp.get("warning") or "").lower()
+    t_kp_id = next(d for e, d in evs_kp if e == "turn_saved")["id"]
+
+    r_kill_ov = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={
+            "user_message": "One-shot when globally disabled",
+            "parent_turn_id": t_kp_id,
+            "route_override_rule_id": "rule_oneshot",
+        },
+    )
+    evs_ko = _parse_sse_events(r_kill_ov.text)
+    rd_ko = next(d for e, d in evs_ko if e == "routing_decision")
+    assert rd_ko["actor_model"] == "primary-14b"
+    assert rd_ko["rule_id"] is None
+    t_ko_id = next(d for e, d in evs_ko if e == "turn_saved")["id"]
+
+    # Reset campaign to auto and re-enable routing
+    client.patch(
+        f"/api/campaigns/{camp.id}/world-settings",
+        headers=admin_h,
+        json={"routing_mode": "auto"},
+    )
+    enabled_cfg = ModelRoutingConfig(
+        enabled=True,
+        fallback_rule_id="rule_fb_actor_only",
+        rules=[fb_actor_only, override_rule],
+    )
+    monkeypatch.setattr(settings, "model_routing", enabled_cfg)
+
+    # 2. One-Shot Next-Turn Override must set sticky_cooldown_remaining=0 so follow-up returns to Primary
+    r_once = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={
+            "user_message": "Force one-shot turn",
+            "parent_turn_id": t_ko_id,
+            "route_override_rule_id": "rule_oneshot",
+        },
+    )
+    evs_once = _parse_sse_events(r_once.text)
+    rd_once = next(d for e, d in evs_once if e == "routing_decision")
+    assert rd_once["source"] == "turn_override"
+    assert rd_once["rule_id"] == "rule_oneshot"
+    assert rd_once["sticky_cooldown_remaining"] == 0
+    t_once_id = next(d for e, d in evs_once if e == "turn_saved")["id"]
+
+    r_after_once = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Neutral follow-up", "parent_turn_id": t_once_id},
+    )
+    evs_after = _parse_sse_events(r_after_once.text)
+    rd_after = next(d for e, d in evs_after if e == "routing_decision")
+    assert rd_after["source"] == "primary"
+    assert rd_after["rule_id"] is None
+    t_after_id = next(d for e, d in evs_after if e == "turn_saved")["id"]
+
+    # 3. Phase 1 fallback with actor_only fallback rule forces Clerk swap to fallback Actor model (not primary clerk)
+    p1_models: list[str] = []
+
+    async def p1_blocks_primary_clerk(**kwargs):
+        model_name = kwargs["profile"].model
+        p1_models.append(model_name)
+        if model_name == "primary-clerk-4b":
+            raise ContentFilterBlockedError("safety_filter", model=model_name)
+        return PreTurnAnalysis(active_speaker_id=char.id)
+
+    monkeypatch.setattr(campaigns_facade, "run_phase1_pre_analysis", p1_blocks_primary_clerk)
+    monkeypatch.setattr(turn_streaming, "run_phase1_pre_analysis", p1_blocks_primary_clerk)
+
+    r_p1_fb = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Trigger p1 safety block", "parent_turn_id": t_after_id},
+    )
+    evs_p1 = _parse_sse_events(r_p1_fb.text)
+    rd_p1 = next(d for e, d in evs_p1 if e == "routing_decision")
+    assert p1_models == ["primary-clerk-4b", "uncensored-24b"]
+    assert rd_p1["fallback_triggered"] is True
+    assert rd_p1["fallback_reason"] == "phase1_content_filter"
+    assert rd_p1["clerk_swapped"] is True
+    t_p1_id = next(d for e, d in evs_p1 if e == "turn_saved")["id"]
+
+    # Restore P1 and test Phase 3 + Phase 5 fallback with actor_only fallback rule (and release sticky route)
+    monkeypatch.setattr(campaigns_facade, "run_phase1_pre_analysis", ok_p1)
+    monkeypatch.setattr(turn_streaming, "run_phase1_pre_analysis", ok_p1)
+
+    p3_models: list[str] = []
+    p5_models: list[str] = []
+
+    async def p3_blocks_primary(**kwargs):
+        model_name = kwargs["profile"].model
+        p3_models.append(model_name)
+        if model_name == "primary-clerk-4b":
+            raise ContentFilterBlockedError("safety_filter", model=model_name)
+        return {char.id: CognitionBlock()}
+
+    async def p5_blocks_primary(**kwargs):
+        model_name = kwargs["profile"].model
+        p5_models.append(model_name)
+        if model_name == "primary-clerk-4b":
+            raise ContentFilterBlockedError("safety_filter", model=model_name)
+        return kwargs["completed_turn"], []
+
+    monkeypatch.setattr(campaigns_facade, "run_phase3_multi_cognition", p3_blocks_primary)
+    monkeypatch.setattr(turn_streaming, "run_phase3_multi_cognition", p3_blocks_primary)
+    monkeypatch.setattr(campaigns_facade, "run_phase5_post_turn_clerk", p5_blocks_primary)
+    monkeypatch.setattr(turn_streaming, "run_phase5_post_turn_clerk", p5_blocks_primary)
+
+    r_p3_fb = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={
+            "user_message": "Trigger p3 block",
+            "parent_turn_id": t_p1_id,
+            "release_sticky_route": True,
+        },
+    )
+    evs_p3 = _parse_sse_events(r_p3_fb.text)
+    rd_p3_list = [d for e, d in evs_p3 if e == "routing_decision"]
+    assert p3_models == ["primary-clerk-4b", "uncensored-24b"]
+    assert rd_p3_list[-1]["fallback_triggered"] is True
+    assert rd_p3_list[-1]["fallback_reason"] == "phase3_content_filter"
+    assert rd_p3_list[-1]["clerk_swapped"] is True
+    assert p5_models[-1] == "uncensored-24b"
+    t_p3_id = next(d for e, d in evs_p3 if e == "turn_saved")["id"]
+
+    # Phase 5 standalone fallback when Phase 3 succeeded on Primary Clerk
+    p5_models.clear()
+    monkeypatch.setattr(campaigns_facade, "run_phase3_multi_cognition", ok_p3)
+    monkeypatch.setattr(turn_streaming, "run_phase3_multi_cognition", ok_p3)
+
+    r_p5_fb = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={
+            "user_message": "Trigger p5 block",
+            "parent_turn_id": t_p3_id,
+            "release_sticky_route": True,
+        },
+    )
+    evs_p5 = _parse_sse_events(r_p5_fb.text)
+    assert p5_models == ["primary-clerk-4b", "uncensored-24b"]
+    assert any(e == "phase5_complete" for e, _d in evs_p5)
 
 
 # ------------------------------------------------------------------

@@ -572,6 +572,18 @@ describe("Situational model routing helpers & SSR UI", () => {
     expect(disabledHtml).not.toContain("composer-sticky-route-bar");
     expect(disabledHtml).not.toContain("Situational Route");
 
+    // Global kill switch hides route controls even if campaign previously saved pinned state
+    const disabledPinnedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ChatComposer
+        {...baseProps}
+        routingConfig={{ enabled: false, rules: [makeRule()] }}
+        campaignRoutingMode="pinned"
+        pinnedRoutingRuleId="rule_mature"
+      />
+    );
+    expect(disabledPinnedHtml).not.toContain("Situational Route");
+    expect(disabledPinnedHtml).not.toContain("Pin: Mature / Intimate");
+
     const stickyHtml = ReactDOMServer.renderToStaticMarkup(
       <ChatComposer
         {...baseProps}

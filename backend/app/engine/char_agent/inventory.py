@@ -9,7 +9,7 @@ from app.config import (
     ModelProfile,
     settings,
 )
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.prompts import PROMPT_KEY_CLERK_ARBITRATION
 from app.prompts.renderer import (
@@ -648,6 +648,8 @@ async def arbitrate_inventory_disputes_detailed(
                         break
             if d_norm:
                 rulings_by_norm[d_norm] = (resolved_winner, dec.rationale.strip())
+    except ContentFilterBlockedError:
+        raise
     except Exception as exc:
         if not settings.allow_offline_fallback:
             raise

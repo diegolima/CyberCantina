@@ -8,7 +8,7 @@ from app.config import (
     ModelProfile,
     settings,
 )
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import (
     build_full_whisper_roster,
@@ -307,6 +307,8 @@ async def summarize_turn_chunk_structured(
                 summary_text=structured.summary_text,
                 keywords=structured.keywords or fallback_fields.keywords,
             )
+    except ContentFilterBlockedError:
+        raise
     except Exception:
         pass
 
@@ -490,6 +492,8 @@ async def summarize_turn_for_bookmark(
         cleaned = _sanitize_bookmark_summary(raw)
         if cleaned:
             return cleaned
+    except ContentFilterBlockedError:
+        raise
     except Exception:
         if not settings.allow_offline_fallback:
             raise

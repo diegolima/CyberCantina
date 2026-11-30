@@ -303,10 +303,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     [routingConfig]
   );
   const showRouteControls =
-    !gmMode?.isActive &&
-    (Boolean(routingConfig?.enabled) ||
-      campaignRoutingMode !== "auto" ||
-      Boolean(pinnedRoutingRuleId));
+    !gmMode?.isActive && Boolean(routingConfig?.enabled);
   const isGmActive = Boolean(gmMode?.isActive);
   const activeSlashSpec =
     !isGmActive && activeSlash ? getSlashCommandSpec(activeSlash.command) : null;

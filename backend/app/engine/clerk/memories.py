@@ -10,7 +10,7 @@ from app.config import (
     settings,
 )
 from app.db.repository import CantinaRepository
-from app.engine.llm_client import llm_client
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import filter_user_message_for_character
 from app.prompts import (
@@ -467,6 +467,8 @@ async def compact_character_memories(
         if not spec.keywords:
             spec.keywords = merged_keywords
         return spec
+    except ContentFilterBlockedError:
+        raise
     except Exception:
         if not settings.allow_offline_fallback:
             raise
