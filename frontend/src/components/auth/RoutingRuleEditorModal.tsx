@@ -34,6 +34,7 @@ const NARRATIVE_MODE_OPTIONS: readonly {
 
 export interface RoutingRuleEditorModalProps {
   rule: ModelRoutingRule;
+  isNew?: boolean;
   scope: "admin" | "user";
   defaultActorProfile: ModelProfile;
   defaultClerkProfile: ModelProfile;
@@ -44,6 +45,7 @@ export interface RoutingRuleEditorModalProps {
 
 export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
   rule,
+  isNew = false,
   scope,
   defaultActorProfile,
   defaultClerkProfile,
@@ -163,12 +165,14 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
     onSave(finalRule);
   };
 
+  const modalTitle = isNew ? "Add Routing Rule" : "Edit Routing Rule";
+
   const modalNode = (
     <div
       className="modal-backdrop routing-rule-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={`Edit routing rule ${draft.name}`}
+      aria-label={`${isNew ? "Add" : "Edit"} routing rule ${draft.name}`}
       onClick={onClose}
     >
       <div
@@ -176,7 +180,7 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3 className="modal-title">Edit Routing Rule</h3>
+          <h3 className="modal-title">{modalTitle}</h3>
           <button
             type="button"
             className="btn btn-icon"

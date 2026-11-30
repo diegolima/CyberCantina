@@ -149,7 +149,7 @@ class ModelRoutingRule(BaseModel):
         description="Optional Clerk profile when scope='actor_and_clerk' (None mirrors actor_profile with Clerk sampling).",
     )
     cooldown_turns: int = Field(
-        default=2,
+        default=3,
         ge=0,
         le=12,
         description="Number of consecutive non-matching turns to remain on this route before reverting to Primary.",

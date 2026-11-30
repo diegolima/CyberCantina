@@ -19,6 +19,8 @@ import { InfoTooltip } from "../shared/InfoTooltip";
 import { TurnProseModelPill } from "../chat/TurnProseModelPill";
 import { ChatComposer } from "../chat/ChatComposer";
 import {
+  applyRoutingRuleSave,
+  createBlankRoutingRule,
   formatRoutingSourceLabel,
   formatStickyRouteStatusText,
   instantiateRuleFromTemplate,
@@ -329,6 +331,78 @@ describe("Situational model routing helpers & SSR UI", () => {
       </ProvidersProvider>
     );
     expect(lockedHtml).toContain('disabled=""');
+
+    // Disabled panel collapses body, displays saved-rule pill + header Reset Routing when onReset provided
+    const disabledConfig: ModelRoutingConfig = {
+      enabled: false,
+      classifier_profile: null,
+      fallback_rule_id: null,
+      rules: [makeRule()],
+    };
+    const disabledHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ModelRoutingPanel
+          scope="user"
+          config={disabledConfig}
+          onChange={() => {}}
+          defaultActorProfile={DEFAULT_ACTOR}
+          defaultClerkProfile={DEFAULT_CLERK}
+          clerkMirrorsActor={false}
+          isLocked={false}
+          onReset={() => {}}
+        />
+      </ProvidersProvider>
+    );
+    expect(disabledHtml).toContain("Situational Model Routing");
+    expect(disabledHtml).toContain("1 rule saved");
+    expect(disabledHtml).toContain("Reset Routing");
+    expect(disabledHtml).toContain("Reset routing settings to system defaults");
+    expect(disabledHtml).not.toContain("Classifier Execution");
+    expect(disabledHtml).not.toContain("Test Rules Sandbox");
+  });
+
+  it("uses 3-turn cooldown defaults (except High-Stakes Climax = 1) and supports draft-only rule creation", () => {
+    const blank = createBlankRoutingRule(DEFAULT_ACTOR);
+    expect(blank.cooldown_turns).toBe(3);
+    const tplCooldowns = Object.fromEntries(
+      STARTER_ROUTING_TEMPLATES.map((t) => [t.template_key, t.cooldown_turns])
+    );
+    expect(tplCooldowns).toEqual({
+      mature_intimate: 3,
+      gritty_violence_horror: 3,
+      dark_themes_moral_dilemmas: 3,
+      high_stakes_climax: 1,
+    });
+
+    const existing = makeRule({ id: "r1", name: "Existing" });
+    const created = applyRoutingRuleSave([existing], "create", blank);
+    expect(created).toHaveLength(2);
+    expect(created[1].id).toBe(blank.id);
+
+    const edited = applyRoutingRuleSave(
+      created,
+      "edit",
+      { ...existing, name: "Renamed" }
+    );
+    expect(edited).toHaveLength(2);
+    expect(edited[0].name).toBe("Renamed");
+
+    const addModalHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <RoutingRuleEditorModal
+          rule={blank}
+          isNew={true}
+          scope="user"
+          defaultActorProfile={DEFAULT_ACTOR}
+          defaultClerkProfile={DEFAULT_CLERK}
+          clerkMirrorsActor={false}
+          onSave={() => {}}
+          onClose={() => {}}
+        />
+      </ProvidersProvider>
+    );
+    expect(addModalHtml).toContain("Add Routing Rule");
+    expect(addModalHtml).toContain("Save Rule");
   });
 
   it("renders RoutingRuleEditorModal framed with sliders, tooltips, external warning, and collapsed Advanced", () => {

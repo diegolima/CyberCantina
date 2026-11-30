@@ -6,6 +6,7 @@ import {
   FlaskConical,
   GitBranch,
   Plus,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -20,6 +21,7 @@ import type {
 } from "../../types";
 import { MAX_ROUTING_RULES, STARTER_ROUTING_TEMPLATES } from "../../types";
 import {
+  applyRoutingRuleSave,
   createBlankRoutingRule,
   formatRoutingSourceLabel,
   instantiateRuleFromTemplate,
@@ -37,6 +39,7 @@ export interface ModelRoutingPanelProps {
   defaultClerkProfile: ModelProfile;
   clerkMirrorsActor: boolean;
   isLocked?: boolean;
+  onReset?: () => void;
 }
 
 export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
@@ -47,8 +50,12 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
   defaultClerkProfile,
   clerkMirrorsActor,
   isLocked = false,
+  onReset,
 }) => {
-  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editorState, setEditorState] = useState<{
+    mode: "create" | "edit";
+    rule: ModelRoutingRule;
+  } | null>(null);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
 
   const [testOpen, setTestOpen] = useState(false);
@@ -61,13 +68,13 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
   const [testError, setTestError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<RoutingTestResponse | null>(null);
 
-  const editingRule =
-    config.rules.find((r) => r.id === editingRuleId) ?? null;
-
   const canAddMore = config.rules.length < MAX_ROUTING_RULES && !isLocked;
 
   const handleToggleEnabled = (enabled: boolean) => {
     if (isLocked) return;
+    if (!enabled) {
+      setTemplateMenuOpen(false);
+    }
     onChange({ ...config, enabled });
   };
 
@@ -88,11 +95,7 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
   const handleAddBlankRule = () => {
     if (!canAddMore) return;
     const rule = createBlankRoutingRule(defaultActorProfile);
-    onChange({
-      ...config,
-      rules: [...config.rules, rule],
-    });
-    setEditingRuleId(rule.id);
+    setEditorState({ mode: "create", rule });
     setTemplateMenuOpen(false);
   };
 
@@ -103,20 +106,17 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
     );
     if (!tpl) return;
     const rule = instantiateRuleFromTemplate(tpl, defaultActorProfile);
-    onChange({
-      ...config,
-      rules: [...config.rules, rule],
-    });
-    setEditingRuleId(rule.id);
+    setEditorState({ mode: "create", rule });
     setTemplateMenuOpen(false);
   };
 
   const handleSaveRule = (updated: ModelRoutingRule) => {
+    const mode = editorState?.mode ?? "edit";
     onChange({
       ...config,
-      rules: config.rules.map((r) => (r.id === updated.id ? updated : r)),
+      rules: applyRoutingRuleSave(config.rules, mode, updated, MAX_ROUTING_RULES),
     });
-    setEditingRuleId(null);
+    setEditorState(null);
   };
 
   const handleDeleteRule = (ruleId: string) => {
@@ -180,19 +180,41 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
             placement="bottom"
             text="Automatically route matching turns and chapters to specialized models without manual switching or Zone 1 jailbreak prompt bloat."
           />
+          {!config.enabled && config.rules.length > 0 && (
+            <span className="routing-badge routing-badge--muted">
+              {config.rules.length}{" "}
+              {config.rules.length === 1 ? "rule" : "rules"} saved
+            </span>
+          )}
         </div>
-        <label className="routing-inline-toggle">
-          <input
-            type="checkbox"
-            checked={config.enabled}
-            disabled={isLocked}
-            onChange={(e) => handleToggleEnabled(e.target.checked)}
-          />
-          <span>{config.enabled ? "Enabled" : "Disabled"}</span>
-        </label>
+        <div className="routing-panel-header-actions">
+          {onReset && !isLocked && (
+            <button
+              type="button"
+              className="btn-secondary routing-reset-btn"
+              title="Reset routing settings to system defaults"
+              aria-label="Reset routing settings to system defaults"
+              onClick={onReset}
+            >
+              <RotateCcw size={13} />
+              <span>Reset Routing</span>
+            </button>
+          )}
+          <label className="routing-inline-toggle">
+            <input
+              type="checkbox"
+              checked={config.enabled}
+              disabled={isLocked}
+              onChange={(e) => handleToggleEnabled(e.target.checked)}
+            />
+            <span>{config.enabled ? "Enabled" : "Disabled"}</span>
+          </label>
+        </div>
       </div>
 
-      {/* Classifier & Safety Fallback Row */}
+      {config.enabled && (
+        <>
+          {/* Classifier & Safety Fallback Row */}
       <div className="routing-global-controls">
         <div className="routing-control-box">
           <div className="routing-control-label">Classifier Execution</div>
@@ -412,7 +434,7 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
                       className="btn btn-icon"
                       title="Edit rule"
                       aria-label={`Edit ${rule.name}`}
-                      onClick={() => setEditingRuleId(rule.id)}
+                      onClick={() => setEditorState({ mode: "edit", rule })}
                     >
                       <Edit3 size={13} />
                     </button>
@@ -571,16 +593,19 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
 
-      {editingRule && (
+      {editorState && (
         <RoutingRuleEditorModal
-          rule={editingRule}
+          rule={editorState.rule}
+          isNew={editorState.mode === "create"}
           scope={scope}
           defaultActorProfile={defaultActorProfile}
           defaultClerkProfile={defaultClerkProfile}
           clerkMirrorsActor={clerkMirrorsActor}
           onSave={handleSaveRule}
-          onClose={() => setEditingRuleId(null)}
+          onClose={() => setEditorState(null)}
         />
       )}
     </div>

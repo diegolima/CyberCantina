@@ -112,7 +112,7 @@ export const STARTER_ROUTING_TEMPLATES: readonly StarterRoutingTemplate[] = [
     fast_trigger_keywords: [],
     fast_trigger_narrative_modes: [],
     scope: "actor_and_clerk",
-    cooldown_turns: 2,
+    cooldown_turns: 3,
     prompt_addendum:
       "Write with emotional authenticity, sensory specificity, and natural character voice without breaking immersion.",
     strict_no_primary_fallback: true,
@@ -128,7 +128,7 @@ export const STARTER_ROUTING_TEMPLATES: readonly StarterRoutingTemplate[] = [
     fast_trigger_keywords: [],
     fast_trigger_narrative_modes: [],
     scope: "actor_only",
-    cooldown_turns: 2,
+    cooldown_turns: 3,
     prompt_addendum:
       "Depict physical consequences, tension, and atmosphere vividly and unsentimentally.",
     strict_no_primary_fallback: false,
@@ -144,7 +144,7 @@ export const STARTER_ROUTING_TEMPLATES: readonly StarterRoutingTemplate[] = [
     fast_trigger_keywords: [],
     fast_trigger_narrative_modes: [],
     scope: "actor_only",
-    cooldown_turns: 2,
+    cooldown_turns: 3,
     prompt_addendum:
       "Stay grounded in character psychology and grey realism; avoid preachy moralizing.",
     strict_no_primary_fallback: false,

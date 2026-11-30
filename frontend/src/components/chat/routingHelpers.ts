@@ -58,7 +58,7 @@ export function createBlankRoutingRule(
     },
     scope: "actor_only",
     clerk_profile: null,
-    cooldown_turns: 2,
+    cooldown_turns: 3,
     prompt_addendum: "",
     strict_no_primary_fallback: false,
   };
@@ -82,6 +82,21 @@ export function reorderRoutingRules(
   const [moved] = next.splice(index, 1);
   next.splice(targetIdx, 0, moved);
   return next;
+}
+
+export function applyRoutingRuleSave(
+  rules: ModelRoutingRule[],
+  mode: "create" | "edit",
+  updated: ModelRoutingRule,
+  maxRules = 16
+): ModelRoutingRule[] {
+  if (mode === "create") {
+    if (rules.length >= maxRules) {
+      return rules;
+    }
+    return [...rules, updated];
+  }
+  return rules.map((r) => (r.id === updated.id ? updated : r));
 }
 
 export function formatRoutingSourceLabel(source: RoutingMatchSource): string {

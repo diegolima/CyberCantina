@@ -972,14 +972,22 @@
 
 .routing-panel-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.routing-panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .routing-panel-title {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
 }
 
@@ -1386,15 +1394,10 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-.routing-reset-row {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 4px;
-}
-
 .routing-reset-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 0.78rem;
+  gap: 5px;
+  font-size: 0.76rem;
+  padding: 4px 10px;
 }

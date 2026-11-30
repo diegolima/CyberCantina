@@ -34,6 +34,7 @@ from app.schemas.chapter import ChapterMetadataLLMOutput
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.persona import PersonaCreatePayload
 from app.schemas.routing import (
+    STARTER_ROUTING_TEMPLATES,
     RoutingClassificationLLMOutput,
     RuleClassificationScore,
     TurnRoutingDecision,
@@ -142,6 +143,19 @@ def _create_sys_provider(client: TestClient, headers: dict[str, str], name: str 
 # ------------------------------------------------------------------
 # 1. Core Routing: fast-triggers, ReDoS safety, piggyback vs standalone
 # ------------------------------------------------------------------
+
+
+def test_default_sticky_cooldown_turns() -> None:
+    default_rule = ModelRoutingRule(id="rule_def", name="Default")
+    assert default_rule.cooldown_turns == 3
+
+    cooldowns_by_key = {tpl.template_key: tpl.cooldown_turns for tpl in STARTER_ROUTING_TEMPLATES}
+    assert cooldowns_by_key == {
+        "mature_intimate": 3,
+        "gritty_violence_horror": 3,
+        "dark_themes_moral_dilemmas": 3,
+        "high_stakes_climax": 1,
+    }
 
 
 def test_fast_triggers_literal_word_boundary_and_redos_safe() -> None:

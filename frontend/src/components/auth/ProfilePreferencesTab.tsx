@@ -772,53 +772,43 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
                 onInvalidChange={setModelsDeckInvalid}
               />
 
-              <ModelRoutingPanel
-                scope="user"
-                config={draft.modelRouting}
-                onChange={(next) =>
-                  updateDraft({ modelRouting: next }, { immediate: true })
-                }
-                defaultActorProfile={modelSettings.effective_actor_profile}
-                defaultClerkProfile={modelSettings.effective_clerk_profile}
-                clerkMirrorsActor={draft.clerkMirrorsActor}
-                isLocked={!modelSettings.allow_user_model_overrides}
-              />
+              {(() => {
+                const defaultRouting: ModelRoutingConfig =
+                  modelSettings.default_model_routing ?? {
+                    enabled: false,
+                    classifier_profile: null,
+                    fallback_rule_id: null,
+                    rules: [],
+                  };
+                const hasCustomRouting =
+                  modelSettings.allow_user_model_overrides &&
+                  (modelSettings.user_model_routing != null ||
+                    JSON.stringify(draft.modelRouting) !==
+                      JSON.stringify(defaultRouting));
 
-              {modelSettings.allow_user_model_overrides &&
-                (modelSettings.user_model_routing != null ||
-                  JSON.stringify(draft.modelRouting) !==
-                    JSON.stringify(
-                      modelSettings.default_model_routing ??
-                        ({
-                          enabled: false,
-                          classifier_profile: null,
-                          fallback_rule_id: null,
-                          rules: [],
-                        } satisfies ModelRoutingConfig)
-                    )) && (
-                  <div className="routing-reset-row">
-                    <button
-                      type="button"
-                      className="btn-secondary routing-reset-btn"
-                      onClick={() => {
-                        const defRouting: ModelRoutingConfig =
-                          modelSettings.default_model_routing ?? {
-                            enabled: false,
-                            classifier_profile: null,
-                            fallback_rule_id: null,
-                            rules: [],
-                          };
-                        updateDraft(
-                          { modelRouting: defRouting },
-                          { immediate: true }
-                        );
-                      }}
-                    >
-                      <RotateCcw size={13} />
-                      Reset Routing to System Defaults
-                    </button>
-                  </div>
-                )}
+                return (
+                  <ModelRoutingPanel
+                    scope="user"
+                    config={draft.modelRouting}
+                    onChange={(next) =>
+                      updateDraft({ modelRouting: next }, { immediate: true })
+                    }
+                    defaultActorProfile={modelSettings.effective_actor_profile}
+                    defaultClerkProfile={modelSettings.effective_clerk_profile}
+                    clerkMirrorsActor={draft.clerkMirrorsActor}
+                    isLocked={!modelSettings.allow_user_model_overrides}
+                    onReset={
+                      hasCustomRouting
+                        ? () =>
+                            updateDraft(
+                              { modelRouting: defaultRouting },
+                              { immediate: true }
+                            )
+                        : undefined
+                    }
+                  />
+                );
+              })()}
             </div>
           )}
         </div>
