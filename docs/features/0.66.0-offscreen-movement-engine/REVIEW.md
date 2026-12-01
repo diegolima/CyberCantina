@@ -2,13 +2,13 @@
 feature: offscreen-movement-engine
 epic: offscreen-movement-and-routines
 github_issue: 2
-target_version: TBD
+target_version: 0.66.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-01
 ---
 
-# Pre-Implementation Review — Deterministic Off-Screen Movement Engine (`TBD`)
+# Pre-Implementation Review — Deterministic Off-Screen Movement Engine (`v0.66.0`)
 
 **Epic:** [Off-Screen Movement & Routines](../../epics/offscreen-movement-and-routines.md)  
 **GitHub Issue:** [#2](https://github.com/diegolima/CyberCantina/issues/2)

@@ -2,16 +2,16 @@
 feature: offscreen-movement-engine
 epic: offscreen-movement-and-routines
 github_issue: 2
-target_version: TBD
+target_version: 0.66.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-01
 ---
 
 # Feature Requirements Document (FRD)
 ## Deterministic Off-Screen Movement Engine
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`v0.66.0`)  
 **Epic:** [Off-Screen Movement & Routines](../../epics/offscreen-movement-and-routines.md)  
 **GitHub Issue:** [#2](https://github.com/diegolima/CyberCantina/issues/2)  
 **Supersedes:** [`TBD-npp-offscreen-movement`](../TBD-npp-offscreen-movement/FRD.md)  
