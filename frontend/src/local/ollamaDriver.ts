@@ -223,22 +223,30 @@ export async function probeBrowserOllama(
     }
     const isNetworkCors = err instanceof TypeError;
     let corsConfirmed = false;
-    if (isNetworkCors) {
+    if (isNetworkCors && !signal?.aborted) {
       // Best-effort secondary no-cors check: an opaque resolution confirms Ollama is running and CORS blocked access.
       const noCorsCtrl = new AbortController();
       const noCorsTimer = setTimeout(() => noCorsCtrl.abort(), 1500);
+      const onParentAbort = () => noCorsCtrl.abort();
+      signal?.addEventListener("abort", onParentAbort, { once: true });
+      const noCorsSignal =
+        signal && typeof (AbortSignal as any).any === "function"
+          ? (AbortSignal as any).any([signal, noCorsCtrl.signal])
+          : noCorsCtrl.signal;
       try {
         await fetch(`${root}/api/tags`, {
           method: "GET",
           mode: "no-cors",
           credentials: "omit",
-          signal: noCorsCtrl.signal,
-        });
+          targetAddressSpace: "loopback",
+          signal: noCorsSignal,
+        } as RequestInit);
         corsConfirmed = true;
       } catch {
         corsConfirmed = false;
       } finally {
         clearTimeout(noCorsTimer);
+        signal?.removeEventListener("abort", onParentAbort);
       }
     }
     const originText = typeof window !== "undefined" ? window.location.origin : "*";

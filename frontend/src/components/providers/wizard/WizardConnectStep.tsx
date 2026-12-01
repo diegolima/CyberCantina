@@ -60,6 +60,7 @@ export interface WizardCloudConnectProps {
   url: string;
   token: string;
   storeInBrowser: boolean;
+  hasSavedBrowserVaultKey?: boolean;
   matchingExisting: LLMProvider | null;
   reuseExisting: boolean;
   testing: boolean;
@@ -93,8 +94,13 @@ export const WizardConnectStep: React.FC<WizardConnectStepProps> = (props) => {
     const effectiveType: ProviderType =
       props.daemonId === "ollama" && isBrowserRelay ? "browser_ollama" : daemon.providerType;
     const relayUnsupportedForDaemon = isBrowserRelay && !daemon.supportsBrowserRelay;
+    const localInputBlocked = isAdmin && relayUnsupportedForDaemon;
     const secureContextOk = effectiveType !== "browser_ollama" || isSecureContextForRelay();
     const browserOrigin = typeof window !== "undefined" ? window.location.origin : "*";
+    const localPlaceholder =
+      props.scope === "user" && !daemon.supportsBrowserRelay
+        ? "https://your-endpoint.example/v1"
+        : daemon.defaultUrl;
 
     return (
       <div className="wizard-step-body">
@@ -221,14 +227,15 @@ export const WizardConnectStep: React.FC<WizardConnectStepProps> = (props) => {
               id="wizard-local-url"
               className="form-input"
               value={props.url}
-              placeholder={daemon.defaultUrl}
+              disabled={localInputBlocked}
+              placeholder={localPlaceholder}
               onChange={(e) => props.onChangeUrl(e.target.value)}
             />
           </div>
           <button
             type="button"
             className="btn btn-amber"
-            disabled={props.testing || !props.url.trim()}
+            disabled={localInputBlocked || props.testing || !props.url.trim()}
             onClick={props.onTestConnection}
           >
             {props.testing ? <Loader2 size={14} className="spin" /> : <Plug size={14} />}
@@ -304,7 +311,7 @@ export const WizardConnectStep: React.FC<WizardConnectStepProps> = (props) => {
     props.matchingExisting &&
       props.reuseExisting &&
       (effectiveStoreInBrowser
-        ? props.matchingExisting.credential_storage === "browser"
+        ? Boolean(props.hasSavedBrowserVaultKey)
         : props.matchingExisting.has_bearer_token)
   );
   const missingRequiredKey = keyRequired && !props.token.trim() && !canReuseSavedKey;
@@ -320,10 +327,12 @@ export const WizardConnectStep: React.FC<WizardConnectStepProps> = (props) => {
     }
     try {
       const parsed = new URL(props.url.trim());
+      const host = parsed.hostname.toLowerCase();
       return (
         parsed.protocol === "http:" &&
-        parsed.hostname !== "localhost" &&
-        parsed.hostname !== "127.0.0.1"
+        host !== "localhost" &&
+        host !== "127.0.0.1" &&
+        host !== "[::1]"
       );
     } catch {
       return false;
@@ -506,6 +515,9 @@ export const WizardConnectStep: React.FC<WizardConnectStepProps> = (props) => {
               <span>
                 Connected to {preset.label}: {props.probeResult.chatModels.length} chat model(s)
                 loaded.
+                {preset.providerType === "nanogpt" && (
+                  <span> (Reachability &amp; catalog verified; API key is checked on first turn.)</span>
+                )}
               </span>
             </div>
           ) : (

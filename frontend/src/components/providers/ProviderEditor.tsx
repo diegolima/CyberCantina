@@ -358,24 +358,28 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
       const effectiveUrl = url.trim() || defaultUrlFor(providerType);
       const userId = relay?.currentUserId;
       if (props.mode === "create") {
-        const created = await store.create({
-          name: name.trim() || null,
-          type: providerType,
-          scope,
-          color,
-          is_enabled: true,
-          credential_storage: effectiveStoreInBrowser ? "browser" : "server",
-          settings: {
-            base_url: effectiveUrl,
-            bearer_token:
-              isBrowserLocal || effectiveStoreInBrowser ? null : token || null,
+        const created = await store.create(
+          {
+            name: name.trim() || null,
+            type: providerType,
+            scope,
+            color,
+            is_enabled: true,
+            credential_storage: effectiveStoreInBrowser ? "browser" : "server",
+            settings: {
+              base_url: effectiveUrl,
+              bearer_token:
+                isBrowserLocal || effectiveStoreInBrowser ? null : token || null,
+            },
           },
-        });
+          { skipAutoProbe: effectiveStoreInBrowser }
+        );
         if (effectiveStoreInBrowser) {
           relay?.ensureConnected();
           if (token.trim()) {
             setProviderCredential(userId, created.id, token.trim());
           }
+          void store.probe(created.id, { force: true });
           void relay?.refreshProviders();
         }
       } else {

@@ -306,6 +306,37 @@ export function normalizeUrlForMatch(raw: string | null | undefined): string {
   return (raw ?? "").trim().replace(/\/+$/, "").toLowerCase();
 }
 
+function extractHostForMatch(raw: string | null | undefined): string | null {
+  const norm = normalizeUrlForMatch(raw);
+  if (!norm) return null;
+  try {
+    return new URL(norm).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function pickUniqueProviderName(
+  baseName: string,
+  providers: readonly LLMProvider[],
+  scope: WizardScope
+): string {
+  const base = baseName.trim() || "Provider";
+  const taken = new Set(
+    providers
+      .filter((p) => p.scope === scope)
+      .map((p) => p.name.trim().toLowerCase())
+  );
+  if (!taken.has(base.toLowerCase())) {
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base} ${suffix}`.toLowerCase())) {
+    suffix += 1;
+  }
+  return `${base} ${suffix}`;
+}
+
 export function detectMatchingExistingProvider(
   providers: readonly LLMProvider[],
   scope: WizardScope,
@@ -313,13 +344,21 @@ export function detectMatchingExistingProvider(
   normalizedUrl?: string | null
 ): LLMProvider | null {
   const inScope = providers.filter((p) => p.scope === scope && p.is_enabled);
-  if (
-    targetType === "webgpu" ||
-    targetType === "openrouter" ||
-    targetType === "nanogpt" ||
-    targetType === "aihorde"
-  ) {
+  if (targetType === "webgpu" || targetType === "aihorde") {
     return inScope.find((p) => p.type === targetType) ?? null;
+  }
+  if (targetType === "openrouter" || targetType === "nanogpt") {
+    const targetHost = extractHostForMatch(normalizedUrl);
+    if (!targetHost) {
+      return inScope.find((p) => p.type === targetType) ?? null;
+    }
+    return (
+      inScope.find((p) => {
+        if (p.type !== targetType) return false;
+        const pHost = extractHostForMatch(p.base_url);
+        return !pHost || pHost === targetHost;
+      }) ?? null
+    );
   }
   const targetNorm = normalizeUrlForMatch(normalizedUrl);
   if (targetType === "browser_ollama") {
@@ -376,8 +415,10 @@ export function findHealthyOllamaProviders(
       st?.result?.chat_models?.length ??
       p.cached_models.filter((m) => !m.is_embedding).length;
     if (probeOk && chatCount > 0) return true;
-    // Allow cached healthy probe when status hasn't been invalidated with an error
-    if (!st && !p.last_error_code && p.last_probed_at && chatCount > 0) return true;
+    // Allow cached healthy probe when status is absent or still probing without an explicit unreachable error
+    if ((!st || (st.state !== "unreachable" && !st.result)) && !p.last_error_code && p.last_probed_at && chatCount > 0) {
+      return true;
+    }
     return false;
   });
 }

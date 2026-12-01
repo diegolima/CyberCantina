@@ -48,7 +48,7 @@ export interface ProvidersStore {
   refresh: () => Promise<void>;
   probe: (id: string, opts?: { force?: boolean }) => Promise<void>;
   probeAll: (opts?: { force?: boolean }) => Promise<void>;
-  create: (payload: ProviderCreatePayload) => Promise<LLMProvider>;
+  create: (payload: ProviderCreatePayload, opts?: { skipAutoProbe?: boolean }) => Promise<LLMProvider>;
   update: (id: string, payload: ProviderUpdatePayload) => Promise<LLMProvider>;
   remove: (id: string) => Promise<void>;
 }
@@ -255,10 +255,12 @@ export const ProvidersProvider: React.FC<{
   }, []);
 
   const create = useCallback(
-    async (payload: ProviderCreatePayload) => {
+    async (payload: ProviderCreatePayload, opts?: { skipAutoProbe?: boolean }) => {
       const created = await api.createProvider(payload);
       commitProviders([...providersRef.current, created]);
-      void probe(created.id, { force: true });
+      if (!opts?.skipAutoProbe) {
+        void probe(created.id, { force: true });
+      }
       void relay?.refreshProviders();
       return created;
     },

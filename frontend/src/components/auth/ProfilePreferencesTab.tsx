@@ -269,6 +269,9 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       ) {
         setActivePrefTabRef.current("models");
       }
+      if (!data.allow_user_providers || singleUserModeRef.current) {
+        onWizardOpenChange?.(false);
+      }
     } catch (err: any) {
       setErrorMsgRef.current(err?.message || "Failed to load preferences.");
     } finally {

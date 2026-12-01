@@ -1,5 +1,32 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react";
+
+export async function copyCommandText(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand below when clipboard API is unavailable or blocked
+  }
+  if (typeof document === "undefined" || !document.body) return false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.pointerEvents = "none";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+    document.body.removeChild(ta);
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
 
 export type ClientOs = "windows" | "macos" | "linux";
 
@@ -62,11 +89,19 @@ interface OsStep {
   cmd?: string;
 }
 
+export function sanitizeEnvValue(raw: string): string {
+  return raw.replace(/["\r\n$`\\]/g, "").trim();
+}
+
 function buildOsSteps(os: ClientOs, envVars: ReadonlyArray<OllamaEnvVarSpec>): OsStep[] {
-  const manualPrefix = envVars.map((v) => `${v.name}="${v.value}"`).join(" ");
+  const safeVars = envVars.map((v) => ({
+    name: v.name.replace(/[^A-Za-z0-9_]/g, ""),
+    value: sanitizeEnvValue(v.value),
+  }));
+  const manualPrefix = safeVars.map((v) => `${v.name}="${v.value}"`).join(" ");
   if (os === "windows") {
     return [
-      ...envVars.map((v) => ({
+      ...safeVars.map((v) => ({
         title: `Step 1 — Save ${v.name} (PowerShell or Command Prompt):`,
         cmd: `setx ${v.name} "${v.value}"`,
       })),
@@ -75,13 +110,13 @@ function buildOsSteps(os: ClientOs, envVars: ReadonlyArray<OllamaEnvVarSpec>): O
       },
       {
         title: "Or, if running Ollama manually in PowerShell without the tray app:",
-        cmd: `${envVars.map((v) => `$env:${v.name}="${v.value}"`).join("; ")}; ollama serve`,
+        cmd: `${safeVars.map((v) => `$env:${v.name}="${v.value}"`).join("; ")}; ollama serve`,
       },
     ];
   }
   if (os === "macos") {
     return [
-      ...envVars.map((v) => ({
+      ...safeVars.map((v) => ({
         title: `Step 1 — Run in Terminal (${v.name}):`,
         cmd: `launchctl setenv ${v.name} "${v.value}"`,
       })),
@@ -91,7 +126,7 @@ function buildOsSteps(os: ClientOs, envVars: ReadonlyArray<OllamaEnvVarSpec>): O
     ];
   }
   // Linux
-  const systemdLines = envVars.map((v) => `Environment="${v.name}=${v.value}"`).join(" and ");
+  const systemdLines = safeVars.map((v) => `Environment="${v.name}=${v.value}"`).join(" and ");
   return [
     {
       title: `If using systemd (ollama.service), add ${systemdLines} under [Service] via:`,
@@ -129,6 +164,21 @@ export const OllamaEnvGuide: React.FC<OllamaEnvGuideProps> = ({
   const [selectedOs, setSelectedOs] = useState<ClientOs>(() => detectClientOs());
   const [expanded, setExpanded] = useState<boolean>(!defaultCollapsed);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!defaultCollapsed) {
+      setExpanded(true);
+    }
+  }, [defaultCollapsed]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (defaultCollapsed && !expanded) {
     return (
@@ -195,10 +245,18 @@ export const OllamaEnvGuide: React.FC<OllamaEnvGuideProps> = ({
                   <button
                     type="button"
                     className="btn btn-sm ollama-env-copy-btn"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(step.cmd!);
+                    onClick={async () => {
+                      const ok = await copyCommandText(step.cmd!);
+                      if (!ok) return;
                       setCopiedId(stepKey);
-                      window.setTimeout(() => setCopiedId((cur) => (cur === stepKey ? null : cur)), 1500);
+                      if (typeof window !== "undefined") {
+                        if (copyTimerRef.current !== null) {
+                          window.clearTimeout(copyTimerRef.current);
+                        }
+                        copyTimerRef.current = window.setTimeout(() => {
+                          setCopiedId((cur) => (cur === stepKey ? null : cur));
+                        }, 1500);
+                      }
                     }}
                     title="Copy command"
                     aria-label={`Copy ${selectedOs} command`}

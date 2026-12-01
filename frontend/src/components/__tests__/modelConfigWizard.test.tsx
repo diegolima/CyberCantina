@@ -12,7 +12,7 @@ import {
 } from "../../providers/LocalRelayContext";
 import { AdminModelsTab } from "../auth/AdminModelsTab";
 import { HomeScreen } from "../HomeScreen";
-import { OllamaEnvGuide, detectClientOs } from "../providers/OllamaEnvGuide";
+import { OllamaEnvGuide, detectClientOs, sanitizeEnvValue } from "../providers/OllamaEnvGuide";
 import {
   ProvidersContext,
   type ProvidersStore,
@@ -34,6 +34,7 @@ import {
   detectMatchingExistingProvider,
   findHealthyOllamaProviders,
   getWizardSteps,
+  pickUniqueProviderName,
 } from "../providers/wizard/wizardPresets";
 
 const BASE_SETTINGS: AppSettings = {
@@ -795,5 +796,147 @@ describe("Model Configuration Wizard helpers & components", () => {
     expect(doneWebGpuHtml).toContain("You&#x27;re all set!");
     expect(doneWebGpuHtml).toContain("Pre-download model now");
     expect(doneWebGpuHtml).toContain("Fine-tune in Models");
+  });
+});
+
+describe("wizard adversarial audit regressions", () => {
+  it("generates unique provider names scoped per workspace (including disabled providers)", () => {
+    const providers = [
+      makeProvider({ id: "p1", name: "OpenRouter", scope: "system", is_enabled: true }),
+      makeProvider({ id: "p2", name: "openrouter 2", scope: "system", is_enabled: false }),
+      makeProvider({ id: "p3", name: "AI Horde", scope: "user", is_enabled: true }),
+    ];
+    expect(pickUniqueProviderName("OpenRouter", providers, "system")).toBe("OpenRouter 3");
+    expect(pickUniqueProviderName("OpenRouter", providers, "user")).toBe("OpenRouter");
+    expect(pickUniqueProviderName("AI Horde", providers, "user")).toBe("AI Horde 2");
+    expect(pickUniqueProviderName("   ", providers, "system")).toBe("Provider");
+  });
+
+  it("does not match openrouter or nanogpt providers across different base URL hosts", () => {
+    const proxyOpenRouter = makeProvider({
+      id: "p_or_proxy",
+      type: "openrouter",
+      scope: "user",
+      base_url: "https://proxy.example.com/api/v1",
+    });
+    expect(
+      detectMatchingExistingProvider(
+        [proxyOpenRouter],
+        "user",
+        "openrouter",
+        "https://openrouter.ai/api/v1"
+      )
+    ).toBeNull();
+    expect(
+      detectMatchingExistingProvider(
+        [proxyOpenRouter],
+        "user",
+        "openrouter",
+        "https://proxy.example.com/api/v1"
+      )?.id
+    ).toBe("p_or_proxy");
+  });
+
+  it("retains healthy cached Ollama providers while probing, but excludes unreachable ones", () => {
+    const cachedHealthy = makeProvider({
+      id: "prov_cached_ok",
+      type: "ollama",
+      scope: "system",
+      last_probed_at: "2026-12-01T10:00:00Z",
+      last_error_code: null,
+      cached_models: [
+        { name: "qwen3:8b", size_mb: 5000, parameter_size: "8B", quantization_level: "Q4", family: "qwen", is_embedding: false },
+      ],
+    });
+    expect(
+      findHealthyOllamaProviders(
+        [cachedHealthy],
+        { prov_cached_ok: { state: "probing", forVersion: 1 } },
+        "system"
+      )
+    ).toHaveLength(1);
+    expect(
+      findHealthyOllamaProviders(
+        [cachedHealthy],
+        { prov_cached_ok: { state: "unreachable", forVersion: 1 } },
+        "system"
+      )
+    ).toHaveLength(0);
+  });
+
+  it("disables local Test Connection in Admin Browser Relay for non-Ollama daemons and shows NanoGPT key caveat", () => {
+    const blockedRelayHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="system"
+        daemonId="lmstudio"
+        placement="browser"
+        url="http://localhost:1234/v1"
+        matchingExisting={null}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(blockedRelayHtml).toContain("Browser Relay currently supports Ollama only");
+    expect(blockedRelayHtml).toMatch(/<input[^>]*id="wizard-local-url"[^>]*disabled=""/);
+    expect(blockedRelayHtml).toMatch(/disabled=""[^>]*>.*Test Connection/);
+
+    const nanoGptHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="cloud"
+        scope="user"
+        credentialStoreMode="browser_only"
+        presetId="nanogpt"
+        url="https://nano-gpt.com/api/v1"
+        token=""
+        storeInBrowser={true}
+        hasSavedBrowserVaultKey={false}
+        matchingExisting={makeProvider({
+          id: "prov_ng",
+          type: "nanogpt",
+          scope: "user",
+          credential_storage: "browser",
+          has_bearer_token: false,
+        })}
+        reuseExisting={true}
+        testing={false}
+        probeResult={{
+          reachable: true,
+          protocol: "openai_compat",
+          chatModels: ["deepseek-chat"],
+          modelsInfo: [],
+          errorCode: null,
+          error: null,
+        }}
+        onSelectPreset={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeToken={vi.fn()}
+        onChangeStoreInBrowser={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(nanoGptHtml).toContain("Reachability &amp; catalog verified; API key is checked on first turn.");
+    expect(nanoGptHtml).not.toContain("saved (leave blank to keep)");
+  });
+
+  it("sanitizes shell-breaking characters from OllamaEnvGuide env values", () => {
+    expect(sanitizeEnvValue('http://localhost:5173" && rm -rf / ; `id`')).toBe(
+      "http://localhost:5173 && rm -rf / ; id"
+    );
+    const guideHtml = renderToStaticMarkup(
+      <OllamaEnvGuide
+        title="CORS Setup"
+        envVars={[{ name: "OLLAMA_ORIGINS", value: 'https://app.example"$(whoami)' }]}
+      />
+    );
+    expect(guideHtml).not.toContain("$(whoami)");
+    expect(guideHtml).toContain("https://app.example(whoami)");
   });
 });

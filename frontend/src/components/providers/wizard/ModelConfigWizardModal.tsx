@@ -4,6 +4,7 @@ import { api } from "../../../api";
 import { useModalDialog } from "../../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../../hooks/useOverlayBackHandler";
 import {
+  deleteProviderCredential,
   getProviderCredential,
   setProviderCredential,
 } from "../../../local/credentialVault";
@@ -58,6 +59,8 @@ import {
   getLocalDaemonPreset,
   getWizardSteps,
   isLocalContextProvider,
+  normalizeUrlForMatch,
+  pickUniqueProviderName,
   type WizardApplyPlan,
 } from "./wizardPresets";
 import { WizardReviewStep } from "./WizardReviewStep";
@@ -99,17 +102,21 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const relay = useOptionalLocalRelay();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
+  const [applying, setApplying] = useState(false);
 
   useModalDialog({
     isOpen: true,
     onClose,
+    disableEscape: applying,
     dialogRef,
   });
   useOverlayBackHandler({
     id: "model-config-wizard",
     isOpen: true,
     priority: 20,
-    onClose,
+    onClose: () => {
+      if (!applying) onClose();
+    },
   });
 
   // Step & hosting state
@@ -180,15 +187,31 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
   const [applyBudgets, setApplyBudgets] = useState(!initialBudgetsCustomized);
   const [pauseRouting, setPauseRouting] = useState(false);
-  const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+  const userTouchedApplyBudgetsRef = useRef(false);
+  const userTouchedStoreInBrowserRef = useRef(false);
+
+  useEffect(() => {
+    if (!userTouchedApplyBudgetsRef.current) {
+      setApplyBudgets(!initialBudgetsCustomized);
+    }
+  }, [initialBudgetsCustomized]);
+
+  useEffect(() => {
+    if (!userTouchedStoreInBrowserRef.current) {
+      setCloudStoreInBrowser(
+        scope === "user" &&
+          (credentialStoreMode === "browser_only" || credentialStoreMode === "prefer_browser")
+      );
+    }
+  }, [scope, credentialStoreMode]);
 
   // Post-apply WebGPU preload state
   const [preloadingWebGpu, setPreloadingWebGpu] = useState(false);
   const [preloadError, setPreloadError] = useState<string | null>(null);
 
-  // Retry-safe created provider cache across failed partial applies
-  const createdProviderIdsRef = useRef<{ local?: string; cloud?: string; webgpu?: string }>({});
+  // Retry-safe created provider cache across failed partial applies, keyed by provider fingerprint
+  const createdProviderIdsRef = useRef<Record<string, string>>({});
 
   const steps = useMemo(
     () =>
@@ -291,7 +314,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const handleSelectDaemon = (id: LocalDaemonId) => {
     const preset = getLocalDaemonPreset(id);
     setDaemonId(id);
-    setLocalUrl(preset.defaultUrl);
+    setLocalUrl(scope === "user" && !preset.supportsBrowserRelay ? "" : preset.defaultUrl);
     setLocalProbe(null);
     setLocalSnapshot(null);
   };
@@ -344,7 +367,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
       if (scope === "system") {
         const candidates = buildDockerProbeCandidates(trimmedUrl);
-        let lastProbe: ProbeBannerState | null = null;
+        let firstProbe: ProbeBannerState | null = null;
         for (const cand of candidates) {
           const res = await api.probeProviderDraft({
             provider_id: reuseLocal ? matchingExistingLocal?.id ?? null : null,
@@ -361,7 +384,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             error: res.error,
             dockerAutoSwitchedUrl: res.reachable && cand !== candidates[0] ? cand : null,
           };
-          lastProbe = banner;
+          if (!firstProbe) {
+            firstProbe = banner;
+          }
           if (res.reachable) {
             if (cand !== trimmedUrl) {
               setLocalUrl(cand);
@@ -383,8 +408,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             return;
           }
         }
-        if (lastProbe) {
-          setLocalProbe(lastProbe);
+        if (firstProbe) {
+          setLocalProbe(firstProbe);
         }
         return;
       }
@@ -573,10 +598,14 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     setClerkModel(pickedActor);
   };
 
+  const effectiveWebGpuSnapshot = zeroInstall ? webgpuSnapshot : null;
+  const effectiveLocalSnapshot = localSelected && !localSkipped ? localSnapshot : null;
+  const effectiveCloudSnapshot = cloudSelected ? cloudSnapshot : null;
+
   const handleRecheckLocalModels = async (providerId?: string | null) => {
     setRecheckingLocal(true);
     try {
-      if (providerId && !localSnapshot) {
+      if (providerId && !effectiveLocalSnapshot) {
         await store.probe(providerId, { force: true });
       } else {
         await handleTestLocal();
@@ -588,29 +617,50 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
   useEffect(() => {
     if (step !== "models") return;
-    if (!cloudSnapshot && !zeroInstall && localSnapshot && !actorModel && localSnapshot.chatModels.length > 0) {
-      const sugs = resolveCuratedSuggestions({
-        providerType: localSnapshot.providerType,
-        presetId: localSnapshot.presetId,
-        chatModels: localSnapshot.chatModels,
-        modelsInfo: localSnapshot.modelsInfo,
-        role: "actor",
-      });
-      const picked = sugs[0]?.modelId ?? localSnapshot.chatModels[0];
-      setActorModel(picked);
-      if (assistantMode === "mirror") {
-        setClerkModel(picked);
+    if (
+      !effectiveCloudSnapshot &&
+      !zeroInstall &&
+      effectiveLocalSnapshot &&
+      effectiveLocalSnapshot.chatModels.length > 0
+    ) {
+      if (!actorModel) {
+        const sugs = resolveCuratedSuggestions({
+          providerType: effectiveLocalSnapshot.providerType,
+          presetId: effectiveLocalSnapshot.presetId,
+          chatModels: effectiveLocalSnapshot.chatModels,
+          modelsInfo: effectiveLocalSnapshot.modelsInfo,
+          role: "actor",
+        });
+        const picked = sugs[0]?.modelId ?? effectiveLocalSnapshot.chatModels[0];
+        setActorModel(picked);
+        if (assistantMode === "mirror") {
+          setClerkModel(picked);
+        }
+      }
+      if (assistantMode === "same_provider" && !clerkModel) {
+        const clerkSugs = resolveCuratedSuggestions({
+          providerType: effectiveLocalSnapshot.providerType,
+          presetId: effectiveLocalSnapshot.presetId,
+          chatModels: effectiveLocalSnapshot.chatModels,
+          modelsInfo: effectiveLocalSnapshot.modelsInfo,
+          role: "clerk",
+        });
+        setClerkModel(clerkSugs[0]?.modelId ?? effectiveLocalSnapshot.chatModels[0]);
       }
     }
     if (assistantMode === "hybrid_local" && !clerkModel) {
-      const targetModels = localSnapshot ? localSnapshot.chatModels : healthyOllamaModels;
-      const targetInfo = localSnapshot ? localSnapshot.modelsInfo : healthyOllamaModelsInfo;
+      const targetModels = effectiveLocalSnapshot
+        ? effectiveLocalSnapshot.chatModels
+        : healthyOllamaModels;
+      const targetInfo = effectiveLocalSnapshot
+        ? effectiveLocalSnapshot.modelsInfo
+        : healthyOllamaModelsInfo;
       const targetType: ProviderType =
-        localSnapshot?.providerType ?? selectedHealthyOllama?.type ?? "ollama";
+        effectiveLocalSnapshot?.providerType ?? selectedHealthyOllama?.type ?? "ollama";
       if (targetModels.length > 0) {
         const sugs = resolveCuratedSuggestions({
           providerType: targetType,
-          presetId: localSnapshot?.presetId ?? "ollama",
+          presetId: effectiveLocalSnapshot?.presetId ?? "ollama",
           chatModels: targetModels,
           modelsInfo: targetInfo,
           role: "clerk",
@@ -620,9 +670,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     }
   }, [
     step,
-    cloudSnapshot,
+    effectiveCloudSnapshot,
     zeroInstall,
-    localSnapshot,
+    effectiveLocalSnapshot,
     actorModel,
     assistantMode,
     clerkModel,
@@ -657,6 +707,10 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     if (step === "hosting" && zeroInstall && webgpuCapabilities?.supported) {
       const check = await checkWebGpuAdapter();
       setWebgpuCapabilities(check.capabilities);
+      if (!check.supported) {
+        setApplyError(check.reason || "WebGPU is unavailable on this browser.");
+        return;
+      }
       const infos = getWebGpuModelInfos();
       const chatModels = infos.map((m) => m.name);
       const existingWg = detectMatchingExistingProvider(store.providers, scope, "webgpu");
@@ -687,9 +741,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     const nextStep = steps[idx + 1].id;
     if (nextStep === "models") {
       initializeModelsForSelection({
-        activeWebGpuSnap: zeroInstall ? webgpuSnapshot : null,
-        activeLocalSnap: localSelected && !localSkipped ? localSnapshot : null,
-        activeCloudSnap: cloudSelected ? cloudSnapshot : null,
+        activeWebGpuSnap: effectiveWebGpuSnapshot,
+        activeLocalSnap: effectiveLocalSnapshot,
+        activeCloudSnap: effectiveCloudSnapshot,
       });
     }
     setStep(nextStep);
@@ -705,6 +759,25 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     }
   };
 
+  const handleSelectHealthyOllama = (nextId: string) => {
+    setSelectedHealthyOllamaId(nextId);
+    const prov = healthyOllamaProviders.find((p) => p.id === nextId);
+    if (!prov) return;
+    const liveInfo = store.status[prov.id]?.result?.models;
+    const modelsInfo = liveInfo && liveInfo.length > 0 ? liveInfo : prov.cached_models;
+    const chatModels = modelsInfo.filter((m) => !m.is_embedding).map((m) => m.name);
+    if (!clerkModel || !chatModels.includes(clerkModel)) {
+      const sugs = resolveCuratedSuggestions({
+        providerType: prov.type,
+        presetId: "ollama",
+        chatModels,
+        modelsInfo,
+        role: "clerk",
+      });
+      setClerkModel(sugs[0]?.modelId ?? chatModels[0] ?? "");
+    }
+  };
+
   const handleSelectAssistantMode = (nextMode: AssistantMode) => {
     setAssistantMode(nextMode);
     if (nextMode === "mirror") {
@@ -712,13 +785,17 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       return;
     }
     if (nextMode === "hybrid_local") {
-      const targetModels = localSnapshot ? localSnapshot.chatModels : healthyOllamaModels;
-      const targetInfo = localSnapshot ? localSnapshot.modelsInfo : healthyOllamaModelsInfo;
+      const targetModels = effectiveLocalSnapshot
+        ? effectiveLocalSnapshot.chatModels
+        : healthyOllamaModels;
+      const targetInfo = effectiveLocalSnapshot
+        ? effectiveLocalSnapshot.modelsInfo
+        : healthyOllamaModelsInfo;
       const targetType: ProviderType =
-        localSnapshot?.providerType ?? selectedHealthyOllama?.type ?? "ollama";
+        effectiveLocalSnapshot?.providerType ?? selectedHealthyOllama?.type ?? "ollama";
       const sugs = resolveCuratedSuggestions({
         providerType: targetType,
-        presetId: localSnapshot?.presetId ?? "ollama",
+        presetId: effectiveLocalSnapshot?.presetId ?? "ollama",
         chatModels: targetModels,
         modelsInfo: targetInfo,
         role: "clerk",
@@ -726,7 +803,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       setClerkModel(sugs[0]?.modelId ?? targetModels[0] ?? "");
       return;
     }
-    const actorSource = cloudSnapshot ?? localSnapshot;
+    const actorSource = effectiveCloudSnapshot ?? effectiveLocalSnapshot;
     if (actorSource) {
       const sugs = resolveCuratedSuggestions({
         providerType: actorSource.providerType,
@@ -744,52 +821,107 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     snap: WizardConnectionSnapshot,
     options?: { token?: string; storeInBrowser?: boolean }
   ): Promise<string> => {
+    const useBrowserVault =
+      Boolean(options?.storeInBrowser) &&
+      snap.providerType !== "webgpu" &&
+      snap.providerType !== "browser_ollama";
+    const isBrowserExecuted =
+      snap.providerType === "webgpu" ||
+      snap.providerType === "browser_ollama" ||
+      useBrowserVault;
+
     if (snap.reusedExisting && snap.providerId) {
-      if (kind === "cloud" && options?.token?.trim()) {
-        const existing = store.byId(snap.providerId);
-        if (existing) {
-          if (options.storeInBrowser) {
-            setProviderCredential(relay?.currentUserId, existing.id, options.token.trim());
-            void relay?.refreshProviders();
-          } else {
+      const existing = store.byId(snap.providerId);
+      if (existing) {
+        const baseUrlChanged =
+          snap.providerType !== "webgpu" &&
+          Boolean(snap.baseUrl.trim()) &&
+          normalizeUrlForMatch(snap.baseUrl) !== normalizeUrlForMatch(existing.base_url);
+        const desiredStorage = useBrowserVault ? "browser" : "server";
+        const storageChanged =
+          existing.scope === "user" && existing.credential_storage !== desiredStorage;
+        const trimmedToken = options?.token?.trim() || "";
+
+        if (useBrowserVault) {
+          if (storageChanged || baseUrlChanged) {
             await store.update(existing.id, {
               expected_version: existing.version,
-              bearer_token: options.token.trim(),
-              credential_storage: "server",
+              base_url: baseUrlChanged ? snap.baseUrl : undefined,
+              credential_storage: storageChanged ? "browser" : undefined,
+              clear_bearer_token:
+                storageChanged && existing.has_bearer_token ? true : undefined,
             });
           }
+          if (trimmedToken) {
+            relay?.ensureConnected();
+            setProviderCredential(relay?.currentUserId, existing.id, trimmedToken);
+            void relay?.refreshProviders();
+          }
+          await api.reportClientProbe(existing.id, {
+            reachable: true,
+            protocol: snap.protocol,
+            models: snap.modelsInfo,
+            error_code: null,
+            error: null,
+          });
+          await store.probe(existing.id, { force: true });
+        } else {
+          if (storageChanged || baseUrlChanged || (kind === "cloud" && trimmedToken)) {
+            await store.update(existing.id, {
+              expected_version: existing.version,
+              base_url: baseUrlChanged ? snap.baseUrl : undefined,
+              bearer_token: kind === "cloud" && trimmedToken ? trimmedToken : undefined,
+              credential_storage: storageChanged ? "server" : undefined,
+            });
+          }
+          if (storageChanged && existing.credential_storage === "browser") {
+            deleteProviderCredential(relay?.currentUserId, existing.id);
+            void relay?.refreshProviders();
+          }
+          if (snap.providerType === "browser_ollama" || snap.providerType === "webgpu") {
+            await api.reportClientProbe(existing.id, {
+              reachable: true,
+              protocol: snap.protocol,
+              models: snap.modelsInfo,
+              error_code: null,
+              error: null,
+            });
+          }
+          await store.probe(existing.id, { force: true });
         }
       }
       return snap.providerId;
     }
 
-    const cachedCreatedId = createdProviderIdsRef.current[kind];
+    const fingerprint = `${kind}|${snap.providerType}|${normalizeUrlForMatch(snap.baseUrl)}|${useBrowserVault ? "browser" : "server"}`;
+    const cachedCreatedId = createdProviderIdsRef.current[fingerprint];
     if (cachedCreatedId && store.byId(cachedCreatedId)) {
       return cachedCreatedId;
     }
 
-    const useBrowserVault =
-      Boolean(options?.storeInBrowser) &&
-      snap.providerType !== "webgpu" &&
-      snap.providerType !== "browser_ollama";
-    const created = await store.create({
-      name: snap.providerName || null,
-      type: snap.providerType,
-      scope,
-      color: pickSuggestedProviderColor(store.providers),
-      is_enabled: true,
-      credential_storage: useBrowserVault ? "browser" : "server",
-      settings: {
-        base_url: snap.baseUrl,
-        bearer_token:
-          snap.providerType === "webgpu" ||
-          snap.providerType === "browser_ollama" ||
-          useBrowserVault
-            ? null
-            : options?.token?.trim() || null,
+    const rawBaseName = snap.providerType === "aihorde" ? "AI Horde" : snap.providerName;
+    const uniqueName = pickUniqueProviderName(rawBaseName, store.providers, scope);
+    const created = await store.create(
+      {
+        name: uniqueName,
+        type: snap.providerType,
+        scope,
+        color: pickSuggestedProviderColor(store.providers),
+        is_enabled: true,
+        credential_storage: useBrowserVault ? "browser" : "server",
+        settings: {
+          base_url: snap.baseUrl,
+          bearer_token:
+            snap.providerType === "webgpu" ||
+            snap.providerType === "browser_ollama" ||
+            useBrowserVault
+              ? null
+              : options?.token?.trim() || null,
+        },
       },
-    });
-    createdProviderIdsRef.current[kind] = created.id;
+      { skipAutoProbe: true }
+    );
+    createdProviderIdsRef.current[fingerprint] = created.id;
 
     if (useBrowserVault && options?.token?.trim()) {
       relay?.ensureConnected();
@@ -797,11 +929,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       void relay?.refreshProviders();
     }
 
-    if (
-      snap.providerType === "webgpu" ||
-      snap.providerType === "browser_ollama" ||
-      useBrowserVault
-    ) {
+    if (isBrowserExecuted) {
       await api.reportClientProbe(created.id, {
         reachable: true,
         protocol: snap.protocol,
@@ -809,21 +937,18 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         error_code: null,
         error: null,
       });
-    } else {
-      await store.probe(created.id, { force: true });
     }
+    await store.probe(created.id, { force: true });
 
     return created.id;
   };
 
   // Compute summary metadata for Step 4
-  const activeActorSource = zeroInstall
-    ? webgpuSnapshot
-    : cloudSnapshot ?? localSnapshot;
+  const activeActorSource = effectiveWebGpuSnapshot ?? effectiveCloudSnapshot ?? effectiveLocalSnapshot;
   const activeClerkSource: WizardConnectionSnapshot | null = (() => {
     if (assistantMode === "mirror") return activeActorSource;
     if (assistantMode === "hybrid_local") {
-      if (localSnapshot) return localSnapshot;
+      if (effectiveLocalSnapshot) return effectiveLocalSnapshot;
       if (selectedHealthyOllama) {
         return {
           providerId: selectedHealthyOllama.id,
@@ -854,7 +979,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
   const budgetProfile: BudgetProfile = zeroInstall
     ? "webgpu"
-    : cloudSnapshot && !localSnapshot && assistantMode !== "hybrid_local"
+    : effectiveCloudSnapshot && !effectiveLocalSnapshot && assistantMode !== "hybrid_local"
       ? "cloud"
       : "local";
 
@@ -872,8 +997,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       let actorProviderId: string;
       if (zeroInstall) {
         actorProviderId = await ensurePersistedProvider("webgpu", activeActorSource);
-      } else if (cloudSnapshot && activeActorSource === cloudSnapshot) {
-        actorProviderId = await ensurePersistedProvider("cloud", cloudSnapshot, {
+      } else if (effectiveCloudSnapshot && activeActorSource === effectiveCloudSnapshot) {
+        actorProviderId = await ensurePersistedProvider("cloud", effectiveCloudSnapshot, {
           token: cloudToken,
           storeInBrowser: effectiveCloudStoreInBrowser,
         });
@@ -883,8 +1008,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
       let clerkProviderId = actorProviderId;
       if (assistantMode !== "mirror") {
-        if (activeClerkSource === localSnapshot && localSnapshot) {
-          clerkProviderId = await ensurePersistedProvider("local", localSnapshot);
+        if (activeClerkSource === effectiveLocalSnapshot && effectiveLocalSnapshot) {
+          clerkProviderId = await ensurePersistedProvider("local", effectiveLocalSnapshot);
         } else if (activeClerkSource.providerId) {
           clerkProviderId = activeClerkSource.providerId;
         }
@@ -1050,6 +1175,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setCloudSelected(true);
                 setCloudPresetId("aihorde");
                 setCloudUrl("https://oai.stablehorde.net/v1");
+                setCloudToken("");
                 setCloudProbe(null);
                 setCloudSnapshot(null);
                 setStep("connect_cloud");
@@ -1060,6 +1186,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setCloudSelected(true);
                 setCloudPresetId("openrouter");
                 setCloudUrl("https://openrouter.ai/api/v1");
+                setCloudToken("");
                 setCloudProbe(null);
                 setCloudSnapshot(null);
                 setStep("connect_cloud");
@@ -1103,6 +1230,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               url={cloudUrl}
               token={cloudToken}
               storeInBrowser={cloudStoreInBrowser}
+              hasSavedBrowserVaultKey={Boolean(
+                matchingExistingCloud &&
+                  matchingExistingCloud.credential_storage === "browser" &&
+                  getProviderCredential(relay?.currentUserId, matchingExistingCloud.id)
+              )}
               matchingExisting={matchingExistingCloud}
               reuseExisting={reuseCloud}
               testing={testingCloud}
@@ -1111,6 +1243,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 const preset = getCloudProviderPreset(id);
                 setCloudPresetId(id);
                 setCloudUrl(preset.defaultUrl);
+                setCloudToken("");
                 setCloudProbe(null);
                 setCloudSnapshot(null);
               }}
@@ -1125,6 +1258,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setCloudSnapshot(null);
               }}
               onChangeStoreInBrowser={(val) => {
+                userTouchedStoreInBrowserRef.current = true;
                 setCloudStoreInBrowser(val);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
@@ -1144,8 +1278,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               singleUserMode={singleUserMode}
               zeroInstall={zeroInstall}
               webgpuCapabilities={webgpuCapabilities}
-              localSnapshot={localSelected && !localSkipped ? localSnapshot : null}
-              cloudSnapshot={cloudSelected ? cloudSnapshot : null}
+              localSnapshot={effectiveLocalSnapshot}
+              cloudSnapshot={effectiveCloudSnapshot}
               healthyOllamaProviders={healthyOllamaProviders}
               selectedHealthyOllamaId={selectedHealthyOllama?.id ?? null}
               healthyOllamaModels={healthyOllamaModels}
@@ -1161,14 +1295,17 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               }}
               onChangeClerkModel={setClerkModel}
               onChangeAssistantMode={handleSelectAssistantMode}
-              onSelectHealthyOllamaId={setSelectedHealthyOllamaId}
+              onSelectHealthyOllamaId={handleSelectHealthyOllama}
               onChangeClerkRunOnCpu={setClerkRunOnCpu}
               onRecheckLocalModels={(id) => void handleRecheckLocalModels(id)}
               onAddLocalAssistant={() => {
                 setLocalSelected(true);
                 setLocalSkipped(false);
                 setDaemonId("ollama");
+                setLocalPlacement(scope === "system" ? "server" : "browser");
                 setLocalUrl("http://localhost:11434");
+                setLocalProbe(null);
+                setLocalSnapshot(null);
                 setStep("connect_local");
               }}
             />
@@ -1187,7 +1324,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               clerkRunOnCpu={clerkRunOnCpu}
               dispatchMode={recommendedDispatch}
               hybridDispatchForcedSequential={
-                Boolean(cloudSnapshot) &&
+                Boolean(effectiveCloudSnapshot) &&
                 assistantMode === "hybrid_local" &&
                 recommendedDispatch === "sequential"
               }
@@ -1196,7 +1333,10 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               applyBudgets={applyBudgets}
               routingEnabled={routingEnabled}
               pauseRouting={pauseRouting}
-              onChangeApplyBudgets={setApplyBudgets}
+              onChangeApplyBudgets={(val) => {
+                userTouchedApplyBudgetsRef.current = true;
+                setApplyBudgets(val);
+              }}
               onChangePauseRouting={setPauseRouting}
               isWebGpu={actorType === "webgpu"}
               webgpuAlreadyLoaded={relay?.webgpuLoadedModel === actorModel}
@@ -1230,6 +1370,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                   className="wizard-text-link"
                   onClick={() => {
                     setLocalSkipped(true);
+                    setLocalProbe(null);
                     setLocalSnapshot(null);
                     setStep("connect_cloud");
                   }}

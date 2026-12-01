@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { WebGpuCapabilities } from "../../../local/types";
 import type { LLMProvider, ProviderModelInfo, ProviderType } from "../../../types";
-import { OllamaEnvGuide } from "../OllamaEnvGuide";
+import { OllamaEnvGuide, copyCommandText } from "../OllamaEnvGuide";
 import { resolveCuratedSuggestions } from "./curatedModelSuggestions";
 import { OLLAMA_PULL_RECOMMENDATIONS } from "./wizardPresets";
 import type {
@@ -51,6 +51,15 @@ const OllamaPullPanel: React.FC<{
 }> = ({ rechecking, onRecheck, collapsible = false }) => {
   const [open, setOpen] = useState(!collapsible);
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (collapsible && !open) {
     return (
@@ -110,13 +119,19 @@ const OllamaPullPanel: React.FC<{
                     <button
                       type="button"
                       className="btn btn-sm ollama-env-copy-btn"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(cmd);
+                      onClick={async () => {
+                        const ok = await copyCommandText(cmd);
+                        if (!ok) return;
                         setCopiedTag(rec.tag);
-                        window.setTimeout(
-                          () => setCopiedTag((cur) => (cur === rec.tag ? null : cur)),
-                          1500
-                        );
+                        if (typeof window !== "undefined") {
+                          if (copyTimerRef.current !== null) {
+                            window.clearTimeout(copyTimerRef.current);
+                          }
+                          copyTimerRef.current = window.setTimeout(
+                            () => setCopiedTag((cur) => (cur === rec.tag ? null : cur)),
+                            1500
+                          );
+                        }
                       }}
                       title={`Copy ${cmd}`}
                       aria-label={`Copy ${cmd}`}
@@ -340,6 +355,14 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
                 onChange={(e) => onChangeActorModel(e.target.value)}
               >
                 {!actorModel && <option value="">Select a model…</option>}
+                {actorModel && !filteredActorModels.includes(actorModel) && (
+                  <option value={actorModel}>{actorModel} (current)</option>
+                )}
+                {filteredActorModels.length === 0 && actorSearch.trim() !== "" && (
+                  <option value="" disabled>
+                    No matching models
+                  </option>
+                )}
                 {filteredActorModels.map((m) => (
                   <option key={m} value={m}>
                     {m}
@@ -538,6 +561,14 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
                         onChange={(e) => onChangeClerkModel(e.target.value)}
                       >
                         {!clerkModel && <option value="">Select an assistant model…</option>}
+                        {clerkModel && !filteredClerkModels.includes(clerkModel) && (
+                          <option value={clerkModel}>{clerkModel} (current)</option>
+                        )}
+                        {filteredClerkModels.length === 0 && clerkSearch.trim() !== "" && (
+                          <option value="" disabled>
+                            No matching models
+                          </option>
+                        )}
                         {filteredClerkModels.map((m) => (
                           <option key={m} value={m}>
                             {m}

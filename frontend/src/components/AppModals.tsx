@@ -445,6 +445,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
               ? (tab) => {
                   setAppearanceDirty(false);
                   setShowProfileModal(false);
+                  setAdminInitialOpenWizard?.(false);
                   setAdminInitialTab(tab);
                   setShowAdminModal(true);
                 }
