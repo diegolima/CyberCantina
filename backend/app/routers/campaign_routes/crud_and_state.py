@@ -73,9 +73,11 @@ async def create_campaign(
     if not primary_char_id:
         raise HTTPException(status_code=400, detail="At least one character must be selected for the campaign.")
 
-    all_char_ids = list(req.character_ids or [])
+    all_char_ids = list(dict.fromkeys(req.character_ids or []))
     if primary_char_id not in all_char_ids:
         all_char_ids.insert(0, primary_char_id)
+    if req.character_id and req.character_id not in all_char_ids:
+        all_char_ids.append(req.character_id)
 
     try:
         world = repo.get_world(req.world_id, owner_id=current_user.id)
@@ -107,14 +109,15 @@ async def create_campaign(
             )
         loaded_chars[cid] = char_rec
 
-    loc_map = dict(req.character_locations or {})
+    raw_loc_map = dict(req.character_locations or {})
     valid_loc_ids = {loc.id for loc in world.locations}
-    for cid, lid in loc_map.items():
+    for cid, lid in raw_loc_map.items():
         if lid not in valid_loc_ids:
             raise HTTPException(
                 status_code=422,
                 detail=f"Unknown starting location '{lid}' for character '{cid}'.",
             )
+    loc_map = {cid: lid for cid, lid in raw_loc_map.items() if cid in all_char_ids}
 
     start_party_ids = [
         cid for cid in dict.fromkeys(req.start_in_party_character_ids or []) if cid in all_char_ids

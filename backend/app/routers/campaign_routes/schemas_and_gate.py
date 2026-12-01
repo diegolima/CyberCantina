@@ -51,7 +51,10 @@ class CampaignCreateRequest(BaseModel):
     character_ids: list[str] = Field(default_factory=list)
     character_locations: dict[str, str] | None = None
     start_in_party_character_ids: list[str] = Field(default_factory=list)
-    starting_npc_parties: list[StartingNpcPartySpec] = Field(default_factory=list)
+    starting_npc_parties: list[StartingNpcPartySpec] = Field(
+        default_factory=list,
+        max_length=50,
+    )
     opening_prose: str | None = None
     start_focus: Literal["world", "character"] = "character"
     focus_character_id: str | None = None

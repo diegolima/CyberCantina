@@ -11,10 +11,12 @@ import {
   getCharacterStartingLocations,
   getCoLocatedCharacters,
   getPlayerStartingLocation,
+  reconcileNpcBuilderOnAssignToPlayerParty,
   reconcileOpeningFocus,
   reconcileStateOnCharDeselect,
   reconcileStateOnWorldChange,
   resolveCharacterEffectiveLocations,
+  sanitizeDraftNpcParties,
   toStartingNpcPartyPayload,
 } from "../newCampaignHelpers";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
@@ -408,6 +410,55 @@ describe("NewCampaignModal starting locations & party helpers", () => {
         location_id: "loc_docks",
         leader_id: "c3",
         name: "Docks Crew",
+        shared_goal: "Patrol",
+      },
+    ]);
+  });
+
+  it("reconciles open NPC builder overlap with Your Party and sanitizes submit-time draft NPC parties", () => {
+    expect(
+      reconcileNpcBuilderOnAssignToPlayerParty({
+        charId: "c1",
+        npcBuilderMemberIds: ["c1", "c2", "c3"],
+        npcBuilderLeaderId: "c1",
+      })
+    ).toEqual({
+      npcBuilderMemberIds: ["c2", "c3"],
+      npcBuilderLeaderId: "c2",
+    });
+
+    const sanitized = sanitizeDraftNpcParties({
+      draftNpcParties: [
+        {
+          id: "p_overlap",
+          member_ids: ["c1", "c2"],
+          location_id: "loc_docks",
+          leader_id: "c1",
+          name: "Overlap Drops",
+          shared_goal: "",
+        },
+        {
+          id: "p_valid",
+          member_ids: ["c2", "c3", "c_missing"],
+          location_id: "loc_deleted",
+          leader_id: "c_missing",
+          name: "Harbor Pair",
+          shared_goal: "Patrol",
+        },
+      ],
+      validCharIds: new Set(["c1", "c2", "c3"]),
+      excludedCharIds: new Set(["c1"]),
+      allowedLocIds: new Set(["loc_hub", "loc_docks"]),
+      fallbackLocId: "loc_hub",
+    });
+
+    expect(sanitized).toEqual([
+      {
+        id: "p_valid",
+        member_ids: ["c2", "c3"],
+        location_id: "loc_hub",
+        leader_id: "c2",
+        name: "Harbor Pair",
         shared_goal: "Patrol",
       },
     ]);

@@ -1231,6 +1231,27 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
     maxWords: 32,
   });
 
+  const isSecretOnlyCharStart = useMemo(() => {
+    if (
+      mode !== "editor" ||
+      !selectedLocation ||
+      !selectedLocation.is_character_starting_location ||
+      selectedLocation.is_starting_location
+    ) {
+      return false;
+    }
+    return computeSecretOnlyCharacterStartIds(allLocations, allEdges).has(
+      selectedLocation.id
+    );
+  }, [
+    mode,
+    selectedLocation?.id,
+    selectedLocation?.is_character_starting_location,
+    selectedLocation?.is_starting_location,
+    allLocations,
+    allEdges,
+  ]);
+
   if (
     (selectedEdgeBundle && selectedEdgeBundle.length > 0) ||
     selectedEdgePair
@@ -2390,12 +2411,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         )}
       </div>
 
-      {mode === "editor" &&
-        Boolean(selectedLocation.is_character_starting_location) &&
-        !selectedLocation.is_starting_location &&
-        computeSecretOnlyCharacterStartIds(allLocations, allEdges).has(
-          selectedLocation.id
-        ) && (
+      {isSecretOnlyCharStart && (
           <div
             role="status"
             style={{

@@ -20,10 +20,11 @@ from app.engine.clerk_placement import (
     build_fallback_placement_prose,
     generate_clerk_starting_placement,
 )
+from app.engine.parties import render_zone4_party_and_movement_blocks
 from app.main import _execute_turn_stream_events
 from app.schemas.import_export import ImportCommitRequest
-from app.schemas.party import StartingNpcPartySpec
-from app.schemas.turn import TurnSubmitRequest
+from app.schemas.party import PartyRecord, StartingNpcPartySpec
+from app.schemas.turn import PreTurnAnalysis, TurnSubmitRequest
 from app.schemas.world import (
     LocationEdgeDraft,
     LocationNode,
@@ -53,12 +54,14 @@ def _world_update_payload(world_dict: dict) -> dict:
     }
 
 
+@pytest.mark.parametrize("with_existing_spawn_col", [False, True])
 def test_legacy_world_media_fk_rebuild_preserves_is_character_starting_location(
     tmp_path: Path,
+    with_existing_spawn_col: bool,
 ) -> None:
-    """Rebuilding legacy location_nodes alongside world_media preserves is_character_starting_location=1 and defaults 0."""
-    db_path = tmp_path / "legacy_rebuild.db"
-    media_dir = tmp_path / "media"
+    """Rebuilding legacy location_nodes alongside world_media FK swaps preserves is_character_starting_location and defaults 0."""
+    db_path = tmp_path / f"legacy_rebuild_{int(with_existing_spawn_col)}.db"
+    media_dir = tmp_path / f"media_{int(with_existing_spawn_col)}"
     media_dir.mkdir(parents=True, exist_ok=True)
 
     # Bootstrap current schema first, then rewind location_nodes + world_media to trigger rebuild migration.
@@ -69,11 +72,17 @@ def test_legacy_world_media_fk_rebuild_preserves_is_character_starting_location(
     wid = "world_mig"
     now = "2026-01-01T00:00:00Z"
 
+    extra_col_ddl = (
+        "is_character_starting_location INTEGER NOT NULL DEFAULT 0,"
+        if with_existing_spawn_col
+        else ""
+    )
+
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute("PRAGMA foreign_keys = OFF;")
         conn.executescript(
-            """
+            f"""
             DROP TABLE IF EXISTS world_media_links;
             DROP TABLE IF EXISTS location_nodes;
             DROP TABLE IF EXISTS location_containers;
@@ -110,7 +119,7 @@ def test_legacy_world_media_fk_rebuild_preserves_is_character_starting_location(
                 ui_x REAL NULL,
                 ui_y REAL NULL,
                 icon TEXT NULL,
-                image_media_id TEXT NULL,
+                image_media_id TEXT NULL REFERENCES world_media(id) ON DELETE SET NULL,
                 created_at TEXT NOT NULL
             );
             CREATE TABLE location_nodes (
@@ -125,13 +134,13 @@ def test_legacy_world_media_fk_rebuild_preserves_is_character_starting_location(
                 description TEXT NOT NULL DEFAULT '',
                 environmental_tags_json TEXT NOT NULL DEFAULT '[]',
                 is_starting_location INTEGER NOT NULL DEFAULT 0,
-                is_character_starting_location INTEGER NOT NULL DEFAULT 0,
+                {extra_col_ddl}
                 is_hub INTEGER NOT NULL DEFAULT 0,
                 starting_message TEXT NOT NULL DEFAULT '',
                 ui_x REAL NULL,
                 ui_y REAL NULL,
                 icon TEXT NULL,
-                image_media_id TEXT NULL
+                image_media_id TEXT NULL REFERENCES world_media(id) ON DELETE SET NULL
             );
             """
         )
@@ -153,18 +162,28 @@ def test_legacy_world_media_fk_rebuild_preserves_is_character_starting_location(
                 now,
             ),
         )
-        conn.execute(
-            "INSERT INTO location_nodes (id, world_id, name, is_starting_location, is_character_starting_location) VALUES (?, ?, 'Start Hub', 1, 0)",
-            ("loc_start", wid),
-        )
-        conn.execute(
-            "INSERT INTO location_nodes (id, world_id, name, is_starting_location, is_character_starting_location) VALUES (?, ?, 'Dock Gate', 0, 1)",
-            ("loc_spawn", wid),
-        )
-        conn.execute(
-            "INSERT INTO location_nodes (id, world_id, name, is_starting_location, is_character_starting_location) VALUES (?, ?, 'Cellar', 0, 0)",
-            ("loc_cellar", wid),
-        )
+        if with_existing_spawn_col:
+            conn.execute(
+                "INSERT INTO location_nodes (id, world_id, name, is_starting_location, is_character_starting_location) VALUES (?, ?, 'Start Hub', 1, 0)",
+                ("loc_start", wid),
+            )
+            conn.execute(
+                "INSERT INTO location_nodes (id, world_id, name, is_starting_location, is_character_starting_location) VALUES (?, ?, 'Dock Gate', 0, 1)",
+                ("loc_spawn", wid),
+            )
+            conn.execute(
+                "INSERT INTO location_nodes (id, world_id, name, is_starting_location, is_character_starting_location) VALUES (?, ?, 'Cellar', 0, 0)",
+                ("loc_cellar", wid),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO location_nodes (id, world_id, name, is_starting_location) VALUES (?, ?, 'Start Hub', 1)",
+                ("loc_start", wid),
+            )
+            conn.execute(
+                "INSERT INTO location_nodes (id, world_id, name, is_starting_location) VALUES (?, ?, 'Dock Gate', 0)",
+                ("loc_spawn", wid),
+            )
         conn.commit()
     finally:
         conn.close()
@@ -172,13 +191,25 @@ def test_legacy_world_media_fk_rebuild_preserves_is_character_starting_location(
     migrated_repo = CantinaRepository(str(db_path), media_dir=str(media_dir))
     migrated_repo.init_db()
 
+    check_conn = sqlite3.connect(str(db_path))
+    try:
+        ddl_row = check_conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='location_nodes'"
+        ).fetchone()
+        final_ddl = ddl_row[0] if ddl_row else ""
+        assert "media_assets" in final_ddl
+        assert "world_media" not in final_ddl
+    finally:
+        check_conn.close()
+
     migrated_world = migrated_repo.get_world(wid)
     assert migrated_world is not None
     by_id = {loc.id: loc for loc in migrated_world.locations}
     assert by_id["loc_start"].is_starting_location is True
     assert by_id["loc_start"].is_character_starting_location is False
-    assert by_id["loc_spawn"].is_character_starting_location is True
-    assert by_id["loc_cellar"].is_character_starting_location is False
+    assert by_id["loc_spawn"].is_character_starting_location is with_existing_spawn_col
+    if with_existing_spawn_col:
+        assert by_id["loc_cellar"].is_character_starting_location is False
 
 
 def test_zcc_roundtrip_preserves_is_character_starting_location_without_unsupported_fields(
@@ -963,3 +994,193 @@ async def test_clerk_placement_and_world_wizard_spawn_normalization(
     assert norm_by_key["start"].is_starting_location is True
     assert norm_by_key["start"].is_character_starting_location is False
     assert norm_by_key["gate"].is_character_starting_location is True
+
+
+@pytest.mark.asyncio
+async def test_audit_hardening_dedup_prompt_sanitization_and_repo_guards(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit hardening: duplicate character_ids deduped, oversized/injected party metadata sanitized, and direct repo guards enforced."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("audit_hardening_user", role="admin")
+    world = seed_world(
+        repo,
+        owner_id=user_id,
+        name="Hardening Citadel",
+        locations=[
+            LocationNodeDraft(
+                key="hub",
+                name="Arrival Hall",
+                summary="Main hall.",
+                description="High vaulted hall.",
+                environmental_tags=["hall"],
+                is_starting_location=True,
+                starting_message="*Lanterns flicker across Arrival Hall.*",
+            ),
+            LocationNodeDraft(
+                key="pier",
+                name="Lower Pier",
+                summary="Cold dock.",
+                description="Wet wooden planks.",
+                environmental_tags=["pier"],
+                is_character_starting_location=True,
+            ),
+        ],
+        edges=[
+            LocationEdgeDraft(
+                from_key="hub",
+                to_key="pier",
+                direction_label="Down to Pier",
+                reverse_direction_label="Up to Hall",
+                compass_direction="S",
+                distance_meters=60,
+            )
+        ],
+    )
+    hub_id = next(loc.id for loc in world.locations if loc.is_starting_location)
+    pier_id = next(loc.id for loc in world.locations if loc.is_character_starting_location)
+    c1 = seed_character(repo, owner_id=user_id, world_id=world.id, name="Kira")
+    c2 = seed_character(repo, owner_id=user_id, world_id=world.id, name="Nyx")
+
+    # 1. Duplicate character_ids on POST /api/campaigns deduplicated before Clerk staging & DB insert
+    captured_participants: list[str] = []
+
+    async def fake_clerk_placement(**kwargs):
+        captured_participants.extend(c.id for c in kwargs["participant_characters"])
+        return ""
+
+    monkeypatch.setattr(
+        "app.routers.campaigns.generate_clerk_starting_placement",
+        fake_clerk_placement,
+    )
+    dup_res = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "Dedup Check",
+            "world_id": world.id,
+            "character_id": c1.id,
+            "character_ids": [c1.id, c2.id, c1.id, c2.id],
+            "start_focus": "world",
+        },
+    )
+    assert dup_res.status_code == 200
+    assert captured_participants == [c1.id, c2.id]
+    assert sorted(dup_res.json()["character_records"].keys()) == sorted([c1.id, c2.id])
+
+    # 2. Schema bounds reject >120 char party name and >300 char shared_goal with 422
+    too_long_name = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "Too Long Party Name",
+            "world_id": world.id,
+            "character_id": c1.id,
+            "character_ids": [c1.id, c2.id],
+            "starting_npc_parties": [
+                {
+                    "member_ids": [c1.id, c2.id],
+                    "location_id": hub_id,
+                    "name": "X" * 121,
+                }
+            ],
+        },
+    )
+    assert too_long_name.status_code == 422
+
+    too_long_goal = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "Too Long Goal",
+            "world_id": world.id,
+            "character_id": c1.id,
+            "character_ids": [c1.id, c2.id],
+            "starting_npc_parties": [
+                {
+                    "member_ids": [c1.id, c2.id],
+                    "location_id": hub_id,
+                    "shared_goal": "G" * 301,
+                }
+            ],
+        },
+    )
+    assert too_long_goal.status_code == 422
+
+    # 3. StartingNpcPartySpec collapses newlines; clerk_placement & XML renderer escape quotes/angle brackets
+    collapsed = StartingNpcPartySpec(
+        member_ids=[c1.id, c2.id],
+        name='Watch\n"Squad"\t<Beta>',
+        shared_goal="Hold\r\nthe\ngate",
+    )
+    assert collapsed.name == 'Watch "Squad" <Beta>'
+    assert collapsed.shared_goal == "Hold the gate"
+
+    fb_prose = build_fallback_placement_prose(
+        [c1, c2],
+        starting_npc_parties=[collapsed],
+    )
+    assert "<Beta>" not in fb_prose
+    assert "\nWatch" not in fb_prose
+
+    party_rec = PartyRecord(
+        id="party_xml",
+        name='Watch "Squad" <script>\ninject',
+        member_ids=[c1.id, c2.id],
+        leader_id=c1.id,
+        location_id=hub_id,
+        shared_goal='Hold "North"\n<tag>',
+    )
+    zone4_block = render_zone4_party_and_movement_blocks(
+        active_parties=[party_rec],
+        active_location_id=hub_id,
+        active_location_name="Arrival Hall",
+        present_characters=[c1, c2],
+        pre_turn=PreTurnAnalysis(),
+    )
+    assert "&quot;" in zone4_block
+    assert "&lt;script&gt;" in zone4_block
+    assert "&lt;tag&gt;" in zone4_block
+    assert "\ninject" not in zone4_block
+
+    # 4. Direct repo.create_campaign guards + world-focus fallback prose never leaks off-screen greeting
+    with pytest.raises(ValueError, match="Unknown starting location"):
+        repo.create_campaign(
+            name="Direct Bad Loc",
+            world_id=world.id,
+            character_id=c1.id,
+            character_ids=[c1.id],
+            character_locations={c1.id: "loc_nonexistent"},
+            owner_id=user_id,
+            start_focus="world",
+        )
+
+    with pytest.raises(ValueError, match="same location"):
+        repo.create_campaign(
+            name="Direct Bad Greeting",
+            world_id=world.id,
+            character_id=c1.id,
+            character_ids=[c1.id],
+            character_locations={c1.id: pier_id},
+            owner_id=user_id,
+            start_focus="character",
+        )
+
+    direct_world_camp = repo.create_campaign(
+        name="Direct World Fallback",
+        world_id=world.id,
+        character_id=c1.id,
+        character_ids=[c1.id],
+        character_locations={c1.id: pier_id},
+        owner_id=user_id,
+        actor_id="__narrator__",
+        start_focus="world",
+        opening_prose=None,
+    )
+    direct_bundle = repo.get_campaign_state_bundle(direct_world_camp.id, owner_id=user_id)
+    assert "Arrival Hall" in direct_bundle.active_branch_turns[0].raw_prose
+    assert direct_bundle.present_character_ids == []
+    assert direct_bundle.character_states[c1.id].current_location_id == pier_id
+

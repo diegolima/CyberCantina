@@ -31,10 +31,12 @@ import {
   getCharacterStartingLocations,
   getCoLocatedCharacters,
   getPlayerStartingLocation,
+  reconcileNpcBuilderOnAssignToPlayerParty,
   reconcileOpeningFocus,
   reconcileStateOnCharDeselect,
   reconcileStateOnWorldChange,
   resolveCharacterEffectiveLocations,
+  sanitizeDraftNpcParties,
   toStartingNpcPartyPayload,
 } from "./newCampaignHelpers";
 
@@ -346,14 +348,17 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   };
 
   const handleSaveNpcParty = () => {
-    if (npcBuilderMemberIds.length < 2) return;
+    const eligibleMembers = npcBuilderMemberIds.filter(
+      (id) => !assignedToAnyPartyIds.has(id)
+    );
+    if (eligibleMembers.length < 2) return;
     const effectiveLocId = npcBuilderLocationId || startLocId;
-    const leaderId = npcBuilderMemberIds.includes(npcBuilderLeaderId)
+    const leaderId = eligibleMembers.includes(npcBuilderLeaderId)
       ? npcBuilderLeaderId
-      : npcBuilderMemberIds[0];
+      : eligibleMembers[0];
     const nextParty: DraftStartingNpcParty = {
       id: `draft_npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      member_ids: [...npcBuilderMemberIds],
+      member_ids: [...eligibleMembers],
       location_id: effectiveLocId,
       leader_id: leaderId,
       name: npcBuilderName.trim(),
@@ -391,13 +396,21 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
 
     const finalName =
       campaignName.trim() || `${activePrefix} ${selectedWorld?.name ?? "World"}`;
+    const effectiveStartInPartyIds = startInPartyIds.filter((cid) =>
+      effectiveCharIds.includes(cid)
+    );
+    const sanitizedNpcParties = sanitizeDraftNpcParties({
+      draftNpcParties,
+      validCharIds: new Set(effectiveCharIds),
+      excludedCharIds: new Set(effectiveStartInPartyIds),
+      allowedLocIds: new Set(availableSpawnLocations.map((l) => l.id)),
+      fallbackLocId: startLocId,
+    });
     const effectiveLocationsPayload = resolveCharacterEffectiveLocations({
       selectedCharIds: effectiveCharIds,
       startLocId,
-      startInPartyIds: startInPartyIds.filter((cid) =>
-        effectiveCharIds.includes(cid)
-      ),
-      draftNpcParties,
+      startInPartyIds: effectiveStartInPartyIds,
+      draftNpcParties: sanitizedNpcParties,
       charLocationMap,
     });
     const coLocatedIds = new Set(
@@ -426,10 +439,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         focus_character_id: effectiveFocusCharId,
         persona_id: selectedPersona ? selectedPersona.id : undefined,
         character_locations: effectiveLocationsPayload,
-        start_in_party_character_ids: startInPartyIds.filter((cid) =>
-          effectiveCharIds.includes(cid)
-        ),
-        starting_npc_parties: toStartingNpcPartyPayload(draftNpcParties),
+        start_in_party_character_ids: effectiveStartInPartyIds,
+        starting_npc_parties: toStartingNpcPartyPayload(sanitizedNpcParties),
         narrative_voice: effectiveNarrativeVoice,
       });
       onClose();
@@ -899,19 +910,42 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                 checked={inPlayerParty}
                                 onChange={(e) => {
                                   const checked = e.target.checked;
-                                  setStartInPartyIds((prev) =>
-                                    checked
-                                      ? prev.includes(c.id)
-                                        ? prev
-                                        : [...prev, c.id]
-                                      : prev.filter((id) => id !== c.id)
-                                  );
+                                  const nextStartInParty = checked
+                                    ? startInPartyIds.includes(c.id)
+                                      ? startInPartyIds
+                                      : [...startInPartyIds, c.id]
+                                    : startInPartyIds.filter((id) => id !== c.id);
+                                  setStartInPartyIds(nextStartInParty);
                                   if (checked) {
                                     setCharLocationMap((prev) => {
                                       const copy = { ...prev };
                                       delete copy[c.id];
                                       return copy;
                                     });
+                                    const nextAssigned = new Set<string>(nextStartInParty);
+                                    for (const p of draftNpcParties) {
+                                      for (const mid of p.member_ids) nextAssigned.add(mid);
+                                    }
+                                    const remainingCandidateCount =
+                                      selectedCharacters.filter(
+                                        (sc) => !nextAssigned.has(sc.id)
+                                      ).length;
+                                    if (showNpcBuilder && remainingCandidateCount < 2) {
+                                      resetNpcBuilder(npcBuilderLocationId || startLocId);
+                                    } else {
+                                      const reconciledBuilder =
+                                        reconcileNpcBuilderOnAssignToPlayerParty({
+                                          charId: c.id,
+                                          npcBuilderMemberIds,
+                                          npcBuilderLeaderId,
+                                        });
+                                      setNpcBuilderMemberIds(
+                                        reconciledBuilder.npcBuilderMemberIds
+                                      );
+                                      setNpcBuilderLeaderId(
+                                        reconciledBuilder.npcBuilderLeaderId
+                                      );
+                                    }
                                   }
                                 }}
                               />
@@ -1037,6 +1071,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         <input
                           type="text"
                           className="field-input"
+                          maxLength={120}
                           placeholder="e.g. Harbor Watch Patrol"
                           value={npcBuilderName}
                           onChange={(e) => setNpcBuilderName(e.target.value)}
@@ -1049,6 +1084,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         <input
                           type="text"
                           className="field-input"
+                          maxLength={300}
                           placeholder="e.g. Secure the relay"
                           value={npcBuilderGoal}
                           onChange={(e) => setNpcBuilderGoal(e.target.value)}

@@ -103,8 +103,8 @@ class StartingNpcPartySpec(BaseModel):
     member_ids: list[str] = Field(min_length=2)
     location_id: str | None = None
     leader_id: str | None = None
-    name: str | None = None
-    shared_goal: str | None = None
+    name: str | None = Field(default=None, max_length=120)
+    shared_goal: str | None = Field(default=None, max_length=300)
 
     @model_validator(mode="after")
     def _validate_and_normalize(self) -> StartingNpcPartySpec:
@@ -127,9 +127,9 @@ class StartingNpcPartySpec(BaseModel):
             leader = self.leader_id.strip()
             self.leader_id = leader or None
         if self.name is not None:
-            nm = self.name.strip()
+            nm = " ".join(self.name.split())
             self.name = nm or None
         if self.shared_goal is not None:
-            goal = self.shared_goal.strip()
+            goal = " ".join(self.shared_goal.split())
             self.shared_goal = goal or None
         return self

@@ -149,7 +149,17 @@ class CampaignsMixin:
             world.locations[0],
         )
         player_loc_id = start_loc.id
-        loc_map = dict(character_locations or {})
+        valid_loc_ids = {loc.id for loc in world.locations}
+        loc_map = {
+            cid: lid
+            for cid, lid in (character_locations or {}).items()
+            if cid in all_char_ids
+        }
+        for cid, lid in loc_map.items():
+            if lid not in valid_loc_ids:
+                raise ValueError(
+                    f"Unknown starting location '{lid}' for character '{cid}'."
+                )
         valid_start_party_ids = [
             cid
             for cid in dict.fromkeys(start_in_party_character_ids or [])
@@ -168,6 +178,10 @@ class CampaignsMixin:
                 continue
             assigned_npc_members.update(valid_members)
             party_loc_id = spec.location_id or player_loc_id
+            if party_loc_id not in valid_loc_ids:
+                raise ValueError(
+                    f"Unknown starting location '{party_loc_id}' for starting NPC party."
+                )
             party_leader_id = spec.leader_id if spec.leader_id in valid_members else valid_members[0]
             normalized_spec = spec.model_copy(
                 update={
@@ -185,6 +199,10 @@ class CampaignsMixin:
         effective_start_focus = start_focus or (
             "world" if effective_actor_id == "__narrator__" else "character"
         )
+        if effective_start_focus == "character" and primary_char_loc_id != player_loc_id:
+            raise ValueError(
+                "Character Greeting requires the focused character to start in the same location as the player."
+            )
         effective_narrative_voice = narrative_voice or resolve_default_narrative_voice(
             len(all_char_ids), effective_start_focus
         )
@@ -236,6 +254,12 @@ class CampaignsMixin:
         primary_loc = self.get_location(player_loc_id)
         if opening_prose and opening_prose.strip():
             root_prose = opening_prose.strip()
+        elif effective_start_focus == "world":
+            world_starting_msg = (primary_loc.starting_message or "").strip()
+            root_prose = (
+                world_starting_msg
+                or f"*{primary_loc.name} serves as the starting threshold. {primary_loc.description}*"
+            )
         elif character.initial_message and character.initial_message.strip():
             root_prose = (
                 character.initial_message.strip()

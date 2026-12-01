@@ -18,6 +18,15 @@ from app.schemas.world import LocationNode, WorldRecord
 logger = logging.getLogger("cybercantina.engine.clerk_placement")
 
 
+def _sanitize_prompt_label(value: str | None, max_len: int) -> str:
+    """Collapse control whitespace and strip prompt-delimiting characters from user strings."""
+    if not value:
+        return ""
+    cleaned = " ".join(str(value).split())
+    cleaned = cleaned.replace('"', "'").replace("<", "").replace(">", "")
+    return cleaned[:max_len].strip()
+
+
 def _index_npc_parties_by_member(
     characters: Sequence[CharacterRecord],
     starting_npc_parties: Sequence[StartingNpcPartySpec | PartyRecord] | None,
@@ -31,8 +40,8 @@ def _index_npc_parties_by_member(
         if len(mids) < 2:
             continue
         leader_id = getattr(party, "leader_id", None) or mids[0]
-        party_name = (getattr(party, "name", None) or "").strip() or f"Companion Group {idx}"
-        shared_goal = (getattr(party, "shared_goal", None) or "").strip() or None
+        party_name = _sanitize_prompt_label(getattr(party, "name", None), 120) or f"Companion Group {idx}"
+        shared_goal = _sanitize_prompt_label(getattr(party, "shared_goal", None), 300) or None
         for mid in mids:
             by_member[mid] = (party_name, mid == leader_id, shared_goal)
         groups.append((party_name, [char_names[m] for m in mids], shared_goal))

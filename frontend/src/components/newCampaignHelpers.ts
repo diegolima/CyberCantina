@@ -103,6 +103,60 @@ export function reconcileStateOnCharDeselect(params: {
   };
 }
 
+export function reconcileNpcBuilderOnAssignToPlayerParty(params: {
+  charId: string;
+  npcBuilderMemberIds: readonly string[];
+  npcBuilderLeaderId: string;
+}): {
+  npcBuilderMemberIds: string[];
+  npcBuilderLeaderId: string;
+} {
+  const nextMembers = params.npcBuilderMemberIds.filter(
+    (id) => id !== params.charId
+  );
+  const nextLeader = nextMembers.includes(params.npcBuilderLeaderId)
+    ? params.npcBuilderLeaderId
+    : nextMembers[0] ?? "";
+  return {
+    npcBuilderMemberIds: nextMembers,
+    npcBuilderLeaderId: nextLeader,
+  };
+}
+
+export function sanitizeDraftNpcParties(params: {
+  draftNpcParties: readonly DraftStartingNpcParty[];
+  validCharIds: ReadonlySet<string>;
+  excludedCharIds: ReadonlySet<string>;
+  allowedLocIds?: ReadonlySet<string>;
+  fallbackLocId: string;
+}): DraftStartingNpcParty[] {
+  const claimed = new Set<string>(params.excludedCharIds);
+  const sanitized: DraftStartingNpcParty[] = [];
+  for (const party of params.draftNpcParties) {
+    const cleanMembers: string[] = [];
+    for (const mid of party.member_ids) {
+      if (params.validCharIds.has(mid) && !claimed.has(mid) && !cleanMembers.includes(mid)) {
+        cleanMembers.push(mid);
+      }
+    }
+    if (cleanMembers.length < 2) continue;
+    for (const mid of cleanMembers) claimed.add(mid);
+    const cleanLeader = cleanMembers.includes(party.leader_id)
+      ? party.leader_id
+      : cleanMembers[0];
+    const locValid =
+      Boolean(party.location_id) &&
+      (!params.allowedLocIds || params.allowedLocIds.has(party.location_id));
+    sanitized.push({
+      ...party,
+      member_ids: cleanMembers,
+      leader_id: cleanLeader,
+      location_id: locValid ? party.location_id : params.fallbackLocId,
+    });
+  }
+  return sanitized;
+}
+
 export function resolveCharacterEffectiveLocations(params: {
   selectedCharIds: readonly string[];
   startLocId: string;

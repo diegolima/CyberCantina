@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import html
 import random
 import re
 import uuid
@@ -1354,14 +1355,20 @@ def render_zone4_party_and_movement_blocks(
         p_lines: list[str] = []
         for p in co_located_parties:
             kind_tag = "player_party" if USER_PARTY_MEMBER_ID in p.member_ids else "npc_party"
-            members_str = ", ".join(
-                player_label if m == USER_PARTY_MEMBER_ID else names.get(m, m)
-                for m in p.member_ids
+            members_str = html.escape(
+                ", ".join(
+                    player_label if m == USER_PARTY_MEMBER_ID else names.get(m, m)
+                    for m in p.member_ids
+                ),
+                quote=False,
             )
-            leader_str = player_label if p.leader_id == USER_PARTY_MEMBER_ID else names.get(p.leader_id, p.leader_id)
-            goal_str = f' goal="{p.shared_goal}"' if p.shared_goal else ""
+            leader_raw = player_label if p.leader_id == USER_PARTY_MEMBER_ID else names.get(p.leader_id, p.leader_id)
+            leader_attr = html.escape(" ".join(str(leader_raw).split()), quote=True)
+            name_attr = html.escape(" ".join(str(p.name or kind_tag).split()), quote=True)
+            goal_clean = " ".join(str(p.shared_goal).split()) if p.shared_goal else ""
+            goal_str = f' goal="{html.escape(goal_clean, quote=True)}"' if goal_clean else ""
             p_lines.append(
-                f'    <party name="{p.name or kind_tag}" type="{kind_tag}" leader="{leader_str}"{goal_str}>'
+                f'    <party name="{name_attr}" type="{kind_tag}" leader="{leader_attr}"{goal_str}>'
                 f"{members_str}</party>"
             )
         blocks.append("  <active_parties>\n" + "\n".join(p_lines) + "\n  </active_parties>")
