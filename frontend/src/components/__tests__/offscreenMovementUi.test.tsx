@@ -13,6 +13,7 @@ import type {
   WorldStateSnapshot,
 } from "../../types";
 import { LiveInspector } from "../LiveInspector";
+import { AgentChangesModal } from "../inspector/AgentChangesModal";
 import { MovementPlanEditor } from "../party/MovementPlanEditor";
 import { PartyManagementModal } from "../party/PartyManagementModal";
 import { TurnCard } from "../chat/TurnCard";
@@ -533,5 +534,177 @@ describe("Off-Screen Movement Engine UI & Helpers", () => {
     expect(gmCanvasHtml).toContain('data-layer="gm-movement-overlays"');
     expect(gmCanvasHtml).toContain("map-movement-route-line");
     expect(gmCanvasHtml).toContain("map-transit-pin");
+  });
+
+  it("enforces Player-Mode secret redaction in formatTransitStatusLabel, MovementPlanEditor blocked links, and AgentChangesModal", () => {
+    const locNames = { [HUB.id]: HUB.name, [ALLEY.id]: ALLEY.name, [VAULT.id]: VAULT.name };
+    const secretMovePlan: MovementPlan = {
+      mode: "manual",
+      target_location_ids: [VAULT.id],
+      loop: false,
+      dwell_minutes: 0,
+      unit_speed_modifier: 1,
+      known_secret_links: [],
+      bypass_blocked_links: [],
+      status: "moving",
+      status_reason: null,
+      target_index: 0,
+      waypoints: [HUB.id, VAULT.id],
+      leg_elapsed_minutes: 0,
+      dwell_remaining_minutes: 0,
+      in_transit: false,
+    };
+    const allowedPlayerLocs = new Set([HUB.id, ALLEY.id]);
+    expect(formatTransitStatusLabel(secretMovePlan, locNames, allowedPlayerLocs)).toBe("Moving");
+    expect(formatTransitStatusLabel(secretMovePlan, locNames)).toBe("Heading to Secret Vault");
+
+    // Unrevealed is_secret && is_blocked edge between Hub <-> Alley must stay hidden in Player Mode
+    const secretBlockedEdges: LocationEdge[] = [
+      ...EDGES,
+      {
+        id: "edge_secret_blocked",
+        world_id: "w1",
+        from_location_id: HUB.id,
+        to_location_id: ALLEY.id,
+        direction_label: "Collapsed Hatch",
+        compass_direction: "S",
+        distance_meters: 100,
+        speed_modifier: 1,
+        obstacles: [],
+        is_blocked: true,
+        is_secret: true,
+      },
+    ];
+    const editorPlayerHtml = renderToStaticMarkup(
+      <MovementPlanEditor
+        unitKind="solo"
+        unitId={SOLIS.id}
+        unitLabel="Solis"
+        currentLocationId={HUB.id}
+        locations={[HUB, ALLEY, VAULT]}
+        edges={secretBlockedEdges}
+        revealedEdgeIds={[]}
+        unlockLore={false}
+        onSave={() => {}}
+      />
+    );
+    expect(editorPlayerHtml).not.toContain("Bypass blocked passages");
+
+    // AgentChangesModal deduplicates arrival note from partyDelta.notes and masks secret moved notes in Player Mode
+    const snap: WorldStateSnapshot = {
+      turn_id: "t_adv",
+      world_timestamp: "2026-01-01 08:10",
+      active_location_id: HUB.id,
+      scene_flags: [],
+      revealed_lore_ids: [],
+      revealed_edge_ids: [],
+      visited_location_ids: [HUB.id],
+      campaign_elapsed_minutes: 10,
+      parties: [],
+    };
+    const advTurn: TurnNodeRecord = {
+      id: "t_adv",
+      campaign_id: "c1",
+      parent_turn_id: "t0",
+      depth_index: 1,
+      user_message: "Wait.",
+      actor_id: KIRA.id,
+      raw_prose: "Footsteps.",
+      cognition: { feeling: "Calm", valence: 0, arousal: 0, want: "Watch", plan: "Wait", recall: "" },
+      pre_turn: {
+        user_sentiment: "neutral",
+        subtext_interpretation: "",
+        mentioned_entities: [],
+        memory_search_queries: [],
+        spatial_intent: "stay",
+        active_speaker_id: KIRA.id,
+        speaker_order: [KIRA.id],
+        mechanics_check: {
+          requires_roll: false,
+          action_description: "",
+          skill_or_approach: "",
+          difficulty_class: 10,
+          relevant_modifier: 0,
+        },
+      },
+      world_snapshot: snap,
+      character_state: makeSnap(KIRA.id, HUB.id),
+      character_states: { [KIRA.id]: makeSnap(KIRA.id, HUB.id) },
+      post_turn: {
+        elapsed_minutes: 10,
+        transition_type: "stay",
+        scene_flags_updated: [],
+        scene_flags_removed: [],
+        character_deltas: {},
+        arbitration_notes: [],
+        party_event_delta: {
+          invite_outcomes: [],
+          formed_party_ids: [],
+          updated_party_ids: [],
+          disbanded_party_ids: [],
+          departed_member_ids: [],
+          stayed_behind_ids: [],
+          followed_player_ids: [],
+          notes: ["Solis arrived at Station Hub."],
+          movement_events: [
+            {
+              unit_kind: "solo",
+              unit_id: SOLIS.id,
+              unit_name: "Solis",
+              character_id: SOLIS.id,
+              kind: "arrived_at_player_location",
+              from_location_id: ALLEY.id,
+              to_location_id: HUB.id,
+              note: "Solis arrived at Station Hub.",
+            },
+            {
+              unit_kind: "solo",
+              unit_id: "char_hidden",
+              unit_name: "Vega",
+              character_id: "char_hidden",
+              kind: "moved",
+              from_location_id: ALLEY.id,
+              to_location_id: VAULT.id,
+              note: "Vega moved to Secret Vault.",
+            },
+          ],
+        },
+      },
+      recalled_items: [],
+      created_at: "2026-01-01T00:01:00Z",
+    };
+    const advBundle: CampaignStateBundle = {
+      campaign: {
+        id: "c1",
+        name: "Camp",
+        world_id: "w1",
+        character_id: KIRA.id,
+        participant_character_ids: [KIRA.id, SOLIS.id],
+        world_settings: { describe_on_first_visit: false, unlock_lore: false },
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      active_branch_turns: [advTurn],
+      all_turn_nodes: [advTurn],
+      current_world_snapshot: snap,
+      current_character_state: makeSnap(KIRA.id, HUB.id),
+      character_states: { [KIRA.id]: makeSnap(KIRA.id, HUB.id) },
+      character_records: { [KIRA.id]: KIRA, [SOLIS.id]: SOLIS },
+      present_character_ids: [KIRA.id],
+      active_location: HUB,
+      neighbor_locations: [],
+      visible_locations: [HUB, ALLEY, VAULT],
+      visible_edges: EDGES,
+      episodic_chunks: [],
+    };
+    const modalHtml = renderToStaticMarkup(
+      <AgentChangesModal
+        target={{ turnId: advTurn.id, agentKey: "clerk" }}
+        bundle={advBundle}
+        onClose={() => {}}
+      />
+    );
+    expect(modalHtml.match(/Solis arrived at Station Hub\./g)?.length ?? 0).toBe(1);
+    expect(modalHtml).not.toContain("Secret Vault");
+    expect(modalHtml).toContain("Vega is moving off-screen.");
   });
 });

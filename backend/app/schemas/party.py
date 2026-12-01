@@ -45,6 +45,8 @@ class MovementLinkOverride(BaseModel):
         self.to_location_id = str(self.to_location_id or "").strip()
         if not self.from_location_id or not self.to_location_id:
             raise ValueError("MovementLinkOverride endpoints must be non-empty location IDs.")
+        if self.from_location_id == self.to_location_id:
+            raise ValueError("MovementLinkOverride endpoints must reference two distinct locations.")
         return self
 
 
@@ -52,12 +54,12 @@ class MovementPlan(BaseModel):
     """Deterministic multi-turn navigation route and live transit state for an NPC party or solo NPC."""
 
     mode: MovementPlanMode = "manual"
-    target_location_ids: list[str] = Field(min_length=1)
+    target_location_ids: list[str] = Field(default_factory=list, max_length=64)
     loop: bool = False
     dwell_minutes: int = Field(default=0, ge=0, le=10080)
     unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
-    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list)
-    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list)
+    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
 
     status: MovementPlanStatus = "moving"
     status_reason: str | None = None
@@ -76,11 +78,9 @@ class MovementPlan(BaseModel):
                 continue
             if not collapsed or collapsed[-1] != loc_id:
                 collapsed.append(loc_id)
-        if not collapsed:
-            raise ValueError("MovementPlan must include at least one non-empty target location ID.")
-        self.target_location_ids = collapsed
+        self.target_location_ids = collapsed[:64]
         self.waypoints = [str(w).strip() for w in self.waypoints if str(w or "").strip()]
-        if self.target_index >= len(collapsed):
+        if not self.target_location_ids or self.target_index >= len(self.target_location_ids):
             self.target_index = 0
         if self.status_reason is not None:
             sr = self.status_reason.strip()

@@ -26,6 +26,8 @@ import type {
   AppSettings,
   CampaignWorldSettings,
   CharacterObjectiveOverridePayload,
+  CharacterRecord,
+  CharacterStateSnapshot,
   CodexReturnTarget,
   ItemEquipActionPayload,
   LocationContainer,
@@ -37,6 +39,7 @@ import type {
   LoreNode,
   MechanicsTopicId,
   MemoryShard,
+  PartyRecord,
   PersonaRecord,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
@@ -120,6 +123,9 @@ interface WorldInspectorModalProps {
   revealedLoreIds?: readonly string[];
   revealedEdgeIds?: readonly string[];
   revealedPropIds?: readonly string[];
+  parties?: PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  characterRecords?: Record<string, CharacterRecord>;
   isMutatingLocked?: boolean;
   onBackToSeed?: () => void;
   onCommitDraft?: (payload: {
@@ -185,6 +191,9 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
   revealedLoreIds = [],
   revealedEdgeIds = [],
   revealedPropIds = [],
+  parties = [],
+  characterStates = {},
+  characterRecords = {},
   isMutatingLocked = false,
   onBackToSeed,
   onCommitDraft,
@@ -1294,6 +1303,9 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
                 revealedLoreIds={revealedLoreIds}
                 revealedEdgeIds={revealedEdgeIds}
                 revealedPropIds={revealedPropIds}
+                parties={parties}
+                characterStates={characterStates}
+                characterRecords={characterRecords}
                 worldArtifactLore={loreNodes.filter(
                   (ln) => ln.category === "artifact"
                 )}

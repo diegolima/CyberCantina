@@ -2853,6 +2853,10 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
                   const resolveOverlayPt = (locId: string) => {
                     if (fullMapCoords[locId]) return fullMapCoords[locId];
                     if (ghostCoords[locId]) return ghostCoords[locId];
+                    const mappedVisId = projectedTopology.locationVisibleNodeId?.[locId];
+                    if (mappedVisId && fullMapCoords[mappedVisId]) {
+                      return fullMapCoords[mappedVisId];
+                    }
                     for (const pe of projectedTopology.projectedEdges) {
                       if (
                         pe.rawEdge.from_location_id === locId ||
@@ -2869,6 +2873,24 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
                     }
                     return undefined;
                   };
+                  const pinCountsByBucket = new Map<string, number>();
+                  const pinIndicesByUnit = new Map<string, { idx: number; total: number }>();
+                  for (const ov of overlays) {
+                    if (!ov.inTransitEdge) continue;
+                    const key = `${ov.inTransitEdge.fromId}->${ov.inTransitEdge.toId}`;
+                    pinCountsByBucket.set(key, (pinCountsByBucket.get(key) ?? 0) + 1);
+                  }
+                  const seenInBucket = new Map<string, number>();
+                  for (const ov of overlays) {
+                    if (!ov.inTransitEdge) continue;
+                    const key = `${ov.inTransitEdge.fromId}->${ov.inTransitEdge.toId}`;
+                    const idx = seenInBucket.get(key) ?? 0;
+                    seenInBucket.set(key, idx + 1);
+                    pinIndicesByUnit.set(
+                      `${ov.unitKind}-${ov.unitId}`,
+                      { idx, total: pinCountsByBucket.get(key) ?? 1 }
+                    );
+                  }
                   return (
                     <g data-layer="gm-movement-overlays" style={{ pointerEvents: "none" }}>
                       {overlays.map((ov) => (
@@ -2876,7 +2898,17 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
                           {ov.waypointPairs.map(({ fromId, toId }, idx) => {
                             const p1 = resolveOverlayPt(fromId);
                             const p2 = resolveOverlayPt(toId);
-                            if (!p1 || !p2) return null;
+                            if (
+                              !p1 ||
+                              !p2 ||
+                              !Number.isFinite(p1.x) ||
+                              !Number.isFinite(p1.y) ||
+                              !Number.isFinite(p2.x) ||
+                              !Number.isFinite(p2.y) ||
+                              Math.hypot(p2.x - p1.x, p2.y - p1.y) < 1e-3
+                            ) {
+                              return null;
+                            }
                             return (
                               <line
                                 key={`${ov.unitId}-seg-${idx}`}
@@ -2895,10 +2927,30 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
                           {ov.inTransitEdge && (() => {
                             const p1 = resolveOverlayPt(ov.inTransitEdge.fromId);
                             const p2 = resolveOverlayPt(ov.inTransitEdge.toId);
-                            if (!p1 || !p2) return null;
-                            const r = ov.inTransitEdge.ratio;
-                            const px = p1.x + (p2.x - p1.x) * r;
-                            const py = p1.y + (p2.y - p1.y) * r;
+                            if (
+                              !p1 ||
+                              !p2 ||
+                              !Number.isFinite(p1.x) ||
+                              !Number.isFinite(p1.y) ||
+                              !Number.isFinite(p2.x) ||
+                              !Number.isFinite(p2.y)
+                            ) {
+                              return null;
+                            }
+                            const r = Number.isFinite(ov.inTransitEdge.ratio)
+                              ? Math.max(0, Math.min(1, ov.inTransitEdge.ratio))
+                              : 0.5;
+                            const basePx = p1.x + (p2.x - p1.x) * r;
+                            const basePy = p1.y + (p2.y - p1.y) * r;
+                            const dx = p2.x - p1.x;
+                            const dy = p2.y - p1.y;
+                            const len = Math.hypot(dx, dy);
+                            const stack = pinIndicesByUnit.get(`${ov.unitKind}-${ov.unitId}`);
+                            const offsetRank = stack ? stack.idx - (stack.total - 1) / 2 : 0;
+                            const nx = len > 1e-3 ? -dy / len : 0;
+                            const ny = len > 1e-3 ? dx / len : 1;
+                            const px = basePx + nx * offsetRank * 18;
+                            const py = basePy + ny * offsetRank * 18;
                             const pinColor = ov.unitKind === "party" ? "#22d3ee" : "#f59e0b";
                             return (
                               <g className="map-transit-pin" data-transit-unit={ov.unitId}>

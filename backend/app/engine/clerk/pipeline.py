@@ -1577,6 +1577,20 @@ async def run_phase5_post_turn_clerk(
             prior_char_movement_plans[cid] = prev_st.movement_plan
     phase5_char_plans: dict[str, MovementPlan | None] = {}
 
+    pre_on_scene_party_ids = {
+        p.id
+        for p in (completed_turn.world_snapshot.parties or ())
+        if USER_PARTY_MEMBER_ID not in p.member_ids
+        and p.location_id == active_location.id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    }
+    pre_on_scene_char_ids = {
+        cid
+        for cid, st in (completed_turn.character_states or {}).items()
+        if st.current_location_id == active_location.id
+        and not (st.movement_plan is not None and st.movement_plan.in_transit)
+    }
+
     resolved_parties, resolved_end_locs, party_event_delta = resolve_phase5_spatial_and_parties(
         prior_parties=list(completed_turn.world_snapshot.parties or []),
         start_location_id=active_location.id,
@@ -1950,6 +1964,8 @@ async def run_phase5_post_turn_clerk(
             start_player_location_id=active_location.id,
             new_player_location_id=new_location_id,
             elapsed_minutes=turn_elapsed,
+            skip_party_ids=pre_on_scene_party_ids,
+            skip_character_ids=pre_on_scene_char_ids,
         )
         updated_world_snapshot.parties = final_parties
 

@@ -41,6 +41,7 @@ from app.engine.model_router import (
     resolve_sticky_carryover,
 )
 from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
     format_recent_arrivals_cue,
     get_in_transit_character_ids,
     mask_movement_events_for_player,
@@ -354,18 +355,41 @@ async def _execute_turn_stream_events_unlocked(
 
     parent_ped = parent_turn.post_turn.party_event_delta if parent_turn.post_turn else None
     raw_arrival_events = list(parent_ped.movement_events) if parent_ped else []
-    eff_arrival_events = (
-        raw_arrival_events
-        if campaign.world_settings.unlock_lore
-        else mask_movement_events_for_player(
-            raw_arrival_events,
-            edges=world.edges,
-            revealed_edge_ids=revealed_edge_id_set,
-            revealed_edge_pairs=revealed_edge_pairs,
-        )
+    start_loc_id = next(
+        (loc.id for loc in world.locations if loc.is_starting_location),
+        world.locations[0].id if world.locations else active_location.id,
     )
+    reachable_loc_ids = compute_non_secret_reachable_location_ids(
+        world.locations,
+        world.edges,
+        start_location_id=start_loc_id,
+        revealed_edge_ids=revealed_edge_id_set,
+        revealed_edge_pairs=revealed_edge_pairs,
+        visited_location_ids=parent_turn.world_snapshot.visited_location_ids or (),
+        current_location_id=active_location.id,
+    )
+    eff_arrival_events = mask_movement_events_for_player(
+        raw_arrival_events,
+        edges=world.edges,
+        revealed_edge_ids=revealed_edge_id_set,
+        revealed_edge_pairs=revealed_edge_pairs,
+        non_secret_reachable_ids=reachable_loc_ids,
+    )
+    present_char_id_set = {c.id for c in present_characters}
+    present_npc_party_ids = {
+        p.id
+        for p in active_parties
+        if p.location_id == active_location.id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    }
+    present_arrival_events = [
+        ev
+        for ev in eff_arrival_events
+        if (ev.unit_kind == "solo" and ev.character_id in present_char_id_set)
+        or (ev.unit_kind == "party" and ev.party_id in present_npc_party_ids)
+    ]
     recent_arrivals_cue = format_recent_arrivals_cue(
-        eff_arrival_events,
+        present_arrival_events,
         location_names={loc.id: loc.name for loc in world.locations},
         active_location_id=active_location.id,
     )
@@ -1440,6 +1464,7 @@ async def _execute_turn_stream_events_unlocked(
         unlocked_persona_keys=list(base_primary_state.unlocked_persona_keys),
         persona_knowledge_provenance=dict(base_primary_state.persona_knowledge_provenance),
         care_state=provisional_primary_care,
+        movement_plan=base_primary_state.movement_plan,
         physical_stance=base_primary_state.physical_stance,
         physical_context=base_primary_state.physical_context,
     )
@@ -1511,7 +1536,12 @@ async def _execute_turn_stream_events_unlocked(
         routing=route_exec.decision,
     )
 
-    yield {"event": "turn_saved", "data": saved_turn.model_dump()}
+    masked_saved_turn = repo.mask_turn_node_for_player(
+        campaign,
+        saved_turn,
+        branch_turns=[*branch_turns, saved_turn],
+    )
+    yield {"event": "turn_saved", "data": masked_saved_turn.model_dump()}
 
     # PHASE 5: Post-Turn Global Clerk + Per-Character State Agents & Arbitration
     p5_queue: asyncio.Queue[_PhaseQueueItem] = asyncio.Queue()
@@ -1864,21 +1894,24 @@ async def retry_turn_phase5(
             if saved_turn.actor_id == "__solo__":
                 present_characters: list[CharacterRecord] = []
             else:
+                retry_in_transit_ids = get_in_transit_character_ids(
+                    saved_turn.world_snapshot.parties,
+                    saved_turn.character_states,
+                )
                 present_characters = [
                     c
                     for c in participants
-                    if (
-                        (
-                            saved_turn.character_states.get(c.id)
-                            or (parent_turn.character_states.get(c.id) if parent_turn else None)
-                        )
-                        is not None
-                        and (
-                            saved_turn.character_states.get(c.id)
-                            or parent_turn.character_states.get(c.id)
-                        ).current_location_id
-                        == active_location.id
+                    if c.id not in retry_in_transit_ids
+                    and (
+                        saved_turn.character_states.get(c.id)
+                        or (parent_turn.character_states.get(c.id) if parent_turn else None)
                     )
+                    is not None
+                    and (
+                        saved_turn.character_states.get(c.id)
+                        or parent_turn.character_states.get(c.id)
+                    ).current_location_id
+                    == active_location.id
                 ]
 
             if saved_turn.actor_id in ("__narrator__", "__solo__", "__arrival__"):

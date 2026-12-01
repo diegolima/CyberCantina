@@ -86,18 +86,18 @@ class CharacterLocationOverrideRequest(BaseModel):
 
 class MovementPlanUpdateRequest(BaseModel):
     clear: bool = False
-    target_location_ids: list[str] = Field(default_factory=list)
+    target_location_ids: list[str] = Field(default_factory=list, max_length=64)
     loop: bool = False
     dwell_minutes: int = Field(default=0, ge=0, le=10080)
     unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
-    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list)
-    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list)
+    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
 
 
 class PartyCreateRequest(BaseModel):
-    member_ids: list[str] = Field(default_factory=list)
-    name: str | None = None
-    shared_goal: str | None = None
+    member_ids: list[str] = Field(default_factory=list, max_length=50)
+    name: str | None = Field(default=None, max_length=120)
+    shared_goal: str | None = Field(default=None, max_length=300)
     movement_plan: MovementPlanUpdateRequest | None = None
     inherit_leader_movement_plan: bool = False
 

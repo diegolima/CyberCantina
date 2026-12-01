@@ -23,6 +23,7 @@ from app.engine.game_mechanics import (
     search_mechanics_articles,
     wrap_game_mechanics_section,
 )
+from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.engine.parties import get_player_party
 from app.prompts import DEFAULT_GM_TALK_SYSTEM, PROMPT_KEY_GM_TALK_SYSTEM, render_template
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
@@ -202,6 +203,7 @@ class _BranchVisibility:
     cont_by_id: dict[str, LocationContainer]
     loc_by_id: dict[str, LocationNode]
     turn_by_id: dict[str, TurnNodeRecord]
+    non_secret_reachable_ids: set[str] = field(default_factory=set)
 
 
 def _container_ancestors(
@@ -244,6 +246,19 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
     loc_by_id = {loc.id: loc for loc in bundle.visible_locations}
     loc_by_id[bundle.active_location.id] = bundle.active_location
     turn_by_id = {t.id: t for t in bundle.active_branch_turns}
+    start_loc_id = next(
+        (loc.id for loc in bundle.visible_locations if loc.is_starting_location),
+        bundle.visible_locations[0].id if bundle.visible_locations else bundle.active_location.id,
+    )
+    non_secret_reachable_ids = compute_non_secret_reachable_location_ids(
+        bundle.visible_locations,
+        bundle.visible_edges,
+        start_location_id=start_loc_id,
+        revealed_edge_ids=revealed_edge_ids,
+        revealed_edge_pairs=revealed_edge_pairs,
+        visited_location_ids=visited_location_ids,
+        current_location_id=bundle.active_location.id,
+    )
     return _BranchVisibility(
         bundle=bundle,
         valid_turn_ids=valid_turn_ids,
@@ -257,6 +272,7 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         cont_by_id=cont_by_id,
         loc_by_id=loc_by_id,
         turn_by_id=turn_by_id,
+        non_secret_reachable_ids=non_secret_reachable_ids,
     )
 
 
@@ -697,6 +713,14 @@ def _format_turn_prose_snippet(turn: TurnNodeRecord, *, include_cognition: bool,
     return "\n".join(lines)
 
 
+def _safe_gm_loc_label(loc_id: str | None, vis: _BranchVisibility, *, fallback: str = "Unknown") -> str:
+    if not loc_id:
+        return fallback
+    if not vis.unlock_lore and loc_id not in vis.non_secret_reachable_ids:
+        return "Off-screen"
+    return vis.loc_by_id[loc_id].name if loc_id in vis.loc_by_id else loc_id
+
+
 def _format_character_detail(
     char: CharacterRecord,
     state: CharacterStateSnapshot | None,
@@ -707,7 +731,7 @@ def _format_character_detail(
     equipped = [it.name for it in (state.equipped if state else char.equipped)]
     inventory = [it.name for it in (state.inventory if state else char.inventory)]
     loc_id = state.current_location_id if state else None
-    loc_name = vis.loc_by_id[loc_id].name if loc_id and loc_id in vis.loc_by_id else (loc_id or "Unknown")
+    loc_name = _safe_gm_loc_label(loc_id, vis)
 
     lines = [f"- {char.name} (id={char.id}): {char.tagline or char.core_persona[:140]}"]
     lines.append(f"  Location: {loc_name}")
@@ -722,9 +746,12 @@ def _format_character_detail(
         if state.movement_plan is not None:
             mp = state.movement_plan
             if mp.in_transit:
+                nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
                 nxt = (
-                    vis.loc_by_id[mp.waypoints[1]].name
-                    if len(mp.waypoints) >= 2 and mp.waypoints[1] in vis.loc_by_id
+                    vis.loc_by_id[nxt_id].name
+                    if nxt_id
+                    and nxt_id in vis.loc_by_id
+                    and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
                     else None
                 )
                 lines.append(f"  Transit Status: In transit -> {nxt}" if nxt else "  Transit Status: In transit")
@@ -1293,9 +1320,15 @@ async def build_gm_context_and_messages(
         npc_member_ids.update(np_party.member_ids)
         if np_party.movement_plan is not None:
             mp = np_party.movement_plan
-            loc_label = vis.loc_by_id[np_party.location_id].name if np_party.location_id in vis.loc_by_id else np_party.location_id
-            if mp.in_transit and len(mp.waypoints) >= 2 and mp.waypoints[1] in vis.loc_by_id:
-                status_str = f"In transit -> {vis.loc_by_id[mp.waypoints[1]].name}"
+            loc_label = _safe_gm_loc_label(np_party.location_id, vis, fallback=np_party.location_id)
+            nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
+            nxt_visible = bool(
+                nxt_id
+                and nxt_id in vis.loc_by_id
+                and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
+            )
+            if mp.in_transit and nxt_visible and nxt_id:
+                status_str = f"In transit -> {vis.loc_by_id[nxt_id].name}"
             elif mp.in_transit:
                 status_str = "In transit"
             elif vis.unlock_lore:
@@ -1314,9 +1347,15 @@ async def build_gm_context_and_messages(
         char = bundle.character_records.get(cid)
         c_label = char.name if char else cid
         mp = st.movement_plan
-        loc_label = vis.loc_by_id[st.current_location_id].name if st.current_location_id in vis.loc_by_id else st.current_location_id
-        if mp.in_transit and len(mp.waypoints) >= 2 and mp.waypoints[1] in vis.loc_by_id:
-            status_str = f"In transit -> {vis.loc_by_id[mp.waypoints[1]].name}"
+        loc_label = _safe_gm_loc_label(st.current_location_id, vis, fallback=st.current_location_id)
+        nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
+        nxt_visible = bool(
+            nxt_id
+            and nxt_id in vis.loc_by_id
+            and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
+        )
+        if mp.in_transit and nxt_visible and nxt_id:
+            status_str = f"In transit -> {vis.loc_by_id[nxt_id].name}"
         elif mp.in_transit:
             status_str = "In transit"
         elif vis.unlock_lore:

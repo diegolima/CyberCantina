@@ -1564,6 +1564,12 @@ const AppShell: React.FC = () => {
           revealedLoreIds={bundle.current_world_snapshot.revealed_lore_ids ?? []}
           revealedEdgeIds={bundle.current_world_snapshot.revealed_edge_ids ?? []}
           revealedPropIds={bundle.current_world_snapshot.revealed_prop_ids ?? []}
+          parties={getActiveParties(bundle)}
+          characterStates={bundle.character_states ?? {}}
+          characterRecords={{
+            ...Object.fromEntries(campaignParticipants.map((p) => [p.id, p])),
+            ...(bundle.character_records ?? {}),
+          }}
           campaignWorldSettings={bundle.campaign.world_settings}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}

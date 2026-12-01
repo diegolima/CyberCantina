@@ -543,6 +543,7 @@ export interface ProjectedDepthTopology {
   ghostExternalNodes: ProjectedGhostExternalNode[];
   ghostEdges: ProjectedGhostEdge[];
   anchorNodeId: string;
+  locationVisibleNodeId?: Record<string, string>;
 }
 
 /** Build root-to-leaf ancestor chain [L4, ..., target] for any container ID. */
@@ -894,6 +895,11 @@ export function projectTopologyForDepth(
     visibleSupernodes[0]?.container.id ??
     "";
 
+  const locationVisibleNodeId: Record<string, string> = {};
+  for (const [lid, vis] of visibleByLocId.entries()) {
+    locationVisibleNodeId[lid] = vis.id;
+  }
+
   return {
     currentContainer,
     breadcrumbs,
@@ -905,6 +911,7 @@ export function projectTopologyForDepth(
     ghostExternalNodes: Array.from(ghostMap.values()),
     ghostEdges,
     anchorNodeId,
+    locationVisibleNodeId,
   };
 }
 

@@ -33,6 +33,7 @@ import {
   getPlayerParty,
 } from "../../utils/partyHelpers";
 import {
+  computeNonSecretReachableLocationIds,
   formatTransitStatusLabel,
   isCharacterInTransit,
 } from "../../utils/movementHelpers";
@@ -136,12 +137,27 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     [playerParty]
   );
 
+  const playerReachableIds = useMemo(() => {
+    if (unlockLore) return undefined;
+    const startId =
+      locations.find((l) => l.is_starting_location)?.id ?? locations[0]?.id ?? activeLocationId;
+    return computeNonSecretReachableLocationIds(locations, edges, {
+      startLocationId: startId,
+      revealedEdgeIds,
+      visitedLocationIds,
+      currentLocationId: activeLocationId,
+    });
+  }, [unlockLore, locations, edges, revealedEdgeIds, visitedLocationIds, activeLocationId]);
+
   const invitableCoLocatedNpcs = useMemo(() => {
     const memberSet = new Set(playerPartyNpcIds);
     return Object.values(characterRecords).filter(
-      (c) => presentSet.has(c.id) && !memberSet.has(c.id)
+      (c) =>
+        presentSet.has(c.id) &&
+        !memberSet.has(c.id) &&
+        !isCharacterInTransit(c.id, parties, characterStates)
     );
-  }, [characterRecords, presentSet, playerPartyNpcIds]);
+  }, [characterRecords, presentSet, playerPartyNpcIds, parties, characterStates]);
 
   const freeNpcsByLocation = useMemo(() => {
     const grouped: Record<string, CharacterRecord[]> = {};
@@ -171,7 +187,15 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setExpandedRouteKey(null);
+      setShowCreateNpcForm(false);
+      setNpcBuilderName("");
+      setNpcBuilderGoal("");
+      setNpcBuilderInheritRoute(false);
+      setNpcBuilderMembers([]);
+      return;
+    }
     setConfirmDisbandId(null);
     setLocalError(null);
     setSelectedInviteIds([]);
@@ -182,12 +206,19 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
       if (!currentValid) {
         setNpcBuilderLocId(eligibleNpcLocations[0][0]);
         setNpcBuilderMembers([]);
+        setNpcBuilderInheritRoute(false);
+      } else {
+        const candidateIds = new Set(
+          (freeNpcsByLocation[npcBuilderLocId] ?? []).map((ch) => ch.id)
+        );
+        setNpcBuilderMembers((prev) => prev.filter((id) => candidateIds.has(id)));
       }
     } else {
       setNpcBuilderLocId("");
       setNpcBuilderMembers([]);
+      setNpcBuilderInheritRoute(false);
     }
-  }, [isOpen, eligibleNpcLocations, npcBuilderLocId]);
+  }, [isOpen, eligibleNpcLocations, freeNpcsByLocation, npcBuilderLocId]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useModalDialog({
@@ -660,7 +691,18 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
               type="button"
               className="btn btn-secondary"
               disabled={isLocked}
-              onClick={() => setShowCreateNpcForm((prev) => !prev)}
+              onClick={() => {
+                setShowCreateNpcForm((prev) => {
+                  const next = !prev;
+                  if (!next) {
+                    setNpcBuilderName("");
+                    setNpcBuilderGoal("");
+                    setNpcBuilderInheritRoute(false);
+                    setNpcBuilderMembers([]);
+                  }
+                  return next;
+                });
+              }}
               style={{ fontSize: "0.74rem", padding: "4px 9px" }}
             >
               <Plus size={12} />
@@ -695,6 +737,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                       onChange={(e) => {
                         setNpcBuilderLocId(e.target.value);
                         setNpcBuilderMembers([]);
+                        setNpcBuilderInheritRoute(false);
                       }}
                       style={{ width: "auto", flex: 1, fontSize: "0.78rem", padding: "5px 8px" }}
                     >
@@ -796,7 +839,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                       {party.movement_plan && (
                         <div className="movement-status-badge" style={{ marginTop: 4 }}>
                           <Route size={11} />
-                          <span>{formatTransitStatusLabel(party.movement_plan, locNameById)}</span>
+                          <span>{formatTransitStatusLabel(party.movement_plan, locNameById, playerReachableIds)}</span>
                         </div>
                       )}
                     </div>
@@ -843,11 +886,18 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                       isLocked={isLocked}
                       onCancel={() => setExpandedRouteKey(null)}
                       onSave={async (payload) => {
+                        const expectedKey = `party:${party.id}`;
+                        setBusyAction(true);
+                        setLocalError(null);
                         try {
                           await onPatchPartyMovementPlan(party.id, payload);
-                          setExpandedRouteKey(null);
+                          setExpandedRouteKey((curr) =>
+                            curr === expectedKey ? null : curr
+                          );
                         } catch (err) {
                           setLocalError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setBusyAction(false);
                         }
                       }}
                     />
@@ -986,7 +1036,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                             {soloPlan && (
                               <span className="movement-status-badge" style={{ marginLeft: 8 }}>
                                 <Route size={10} />
-                                <span>{formatTransitStatusLabel(soloPlan, locNameById)}</span>
+                                <span>{formatTransitStatusLabel(soloPlan, locNameById, playerReachableIds)}</span>
                               </span>
                             )}
                           </span>
@@ -1051,11 +1101,18 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                             isLocked={isLocked}
                             onCancel={() => setExpandedRouteKey(null)}
                             onSave={async (payload) => {
+                              const expectedKey = `solo:${ch.id}`;
+                              setBusyAction(true);
+                              setLocalError(null);
                               try {
                                 await onPatchCharacterMovementPlan(ch.id, payload);
-                                setExpandedRouteKey(null);
+                                setExpandedRouteKey((curr) =>
+                                  curr === expectedKey ? null : curr
+                                );
                               } catch (err) {
                                 setLocalError(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setBusyAction(false);
                               }
                             }}
                           />

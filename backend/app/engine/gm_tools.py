@@ -511,7 +511,22 @@ async def execute_gm_tool(
                         else None
                     ),
                     "movement_plan": (
-                        state.movement_plan.model_dump()
+                        (
+                            state.movement_plan.model_dump()
+                            if vis.unlock_lore
+                            else {
+                                "status": state.movement_plan.status,
+                                "in_transit": state.movement_plan.in_transit,
+                                "waypoints": [
+                                    w
+                                    for w in state.movement_plan.waypoints
+                                    if w in vis.non_secret_reachable_ids
+                                ]
+                                if vis.non_secret_reachable_ids
+                                else list(state.movement_plan.waypoints),
+                                "known_secret_links": [],
+                            }
+                        )
                         if state is not None and state.movement_plan is not None
                         else None
                     ),

@@ -17,6 +17,32 @@ function canonicalPairKey(a: string, b: string): string {
   return a <= b ? `${a}|${b}` : `${b}|${a}`;
 }
 
+export function buildRevealedEdgeSetAndPairs(
+  edges: LocationEdge[],
+  revealedEdgeIds?: string[]
+): { revealedIds: Set<string>; revealedPairs: Set<string> } {
+  const revealedIds = new Set(revealedEdgeIds ?? []);
+  const revealedPairs = new Set<string>();
+  for (const e of edges) {
+    if (revealedIds.has(e.id)) {
+      revealedPairs.add(canonicalPairKey(e.from_location_id, e.to_location_id));
+    }
+  }
+  return { revealedIds, revealedPairs };
+}
+
+export function isMovementEdgeRevealed(
+  edge: LocationEdge,
+  revealedIds: Set<string>,
+  revealedPairs: Set<string>
+): boolean {
+  return (
+    !edge.is_secret ||
+    revealedIds.has(edge.id) ||
+    revealedPairs.has(canonicalPairKey(edge.from_location_id, edge.to_location_id))
+  );
+}
+
 /**
  * Compute locations reachable from the world's starting location along non-secret or
  * revealed edges, unioned with visited locations and the unit's current location.
@@ -32,24 +58,17 @@ export function computeNonSecretReachableLocationIds(
   }
 ): Set<string> {
   const validIds = new Set(locations.map((l) => l.id));
-  const revealedIds = new Set(opts.revealedEdgeIds ?? []);
-  const revealedPairs = new Set<string>();
-  for (const e of edges) {
-    if (revealedIds.has(e.id)) {
-      revealedPairs.add(canonicalPairKey(e.from_location_id, e.to_location_id));
-    }
-  }
+  const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
+    edges,
+    opts.revealedEdgeIds
+  );
 
   const adj = new Map<string, string[]>();
   for (const edge of edges) {
     const u = edge.from_location_id;
     const v = edge.to_location_id;
     if (!validIds.has(u) || !validIds.has(v)) continue;
-    const isRevealed =
-      !edge.is_secret ||
-      revealedIds.has(edge.id) ||
-      revealedPairs.has(canonicalPairKey(u, v));
-    if (!isRevealed) continue;
+    if (!isMovementEdgeRevealed(edge, revealedIds, revealedPairs)) continue;
     const list = adj.get(u);
     if (list) list.push(v);
     else adj.set(u, [v]);
@@ -119,12 +138,13 @@ export function getCharacterEffectiveMovementPlan(
 
 export function formatTransitStatusLabel(
   plan: MovementPlan | null | undefined,
-  locNameById: Record<string, string>
+  locNameById: Record<string, string>,
+  allowedLocationIds?: Set<string>
 ): string {
   if (!plan) return "";
   if (plan.in_transit) {
     const nextWp = plan.waypoints.length >= 2 ? plan.waypoints[1] : null;
-    if (nextWp) {
+    if (nextWp && (!allowedLocationIds || allowedLocationIds.has(nextWp))) {
       return `In transit → ${locNameById[nextWp] || nextWp}`;
     }
     return "In transit";
@@ -133,7 +153,10 @@ export function formatTransitStatusLabel(
     case "moving": {
       const targetId =
         plan.target_location_ids[plan.target_index] ?? plan.target_location_ids[0];
-      return targetId ? `Heading to ${locNameById[targetId] || targetId}` : "Moving";
+      if (targetId && (!allowedLocationIds || allowedLocationIds.has(targetId))) {
+        return `Heading to ${locNameById[targetId] || targetId}`;
+      }
+      return "Moving";
     }
     case "dwelling":
       return `Waiting (${Math.max(1, Math.ceil(plan.dwell_remaining_minutes))}m)`;
@@ -144,10 +167,28 @@ export function formatTransitStatusLabel(
     case "arrived":
       return "Arrived";
     case "blocked":
+      if (
+        allowedLocationIds &&
+        plan.target_location_ids.some((tid) => !allowedLocationIds.has(tid))
+      ) {
+        return "Blocked";
+      }
       return plan.status_reason ? `Blocked: ${plan.status_reason}` : "Blocked";
     default:
       return plan.status;
   }
+}
+
+function overrideMatchesDirectedEdge(
+  fromId: string,
+  toId: string,
+  overrides: MovementPlan["known_secret_links"]
+): boolean {
+  return overrides.some(
+    (ov) =>
+      (ov.from_location_id === fromId && ov.to_location_id === toId) ||
+      (ov.bidirectional && ov.from_location_id === toId && ov.to_location_id === fromId)
+  );
 }
 
 export function computeLegProgressRatio(
@@ -157,9 +198,16 @@ export function computeLegProgressRatio(
   if (!plan.in_transit || plan.waypoints.length < 2) return 0;
   const u = plan.waypoints[0];
   const v = plan.waypoints[1];
-  const matching = edges.filter(
-    (e) => e.from_location_id === u && e.to_location_id === v
-  );
+  const matching = edges.filter((e) => {
+    if (e.from_location_id !== u || e.to_location_id !== v) return false;
+    if (e.is_blocked && !overrideMatchesDirectedEdge(u, v, plan.bypass_blocked_links)) {
+      return false;
+    }
+    if (e.is_secret && !overrideMatchesDirectedEdge(u, v, plan.known_secret_links)) {
+      return false;
+    }
+    return true;
+  });
   if (matching.length === 0) return 0.5;
   // Deterministic fastest eligible speed estimate matching backend
   let bestDur = Infinity;
@@ -173,7 +221,10 @@ export function computeLegProgressRatio(
     if (dur < bestDur) bestDur = dur;
   }
   if (!Number.isFinite(bestDur) || bestDur <= 0) return 0.5;
-  return Math.max(0, Math.min(1, plan.leg_elapsed_minutes / bestDur));
+  const legElapsed = Number.isFinite(plan.leg_elapsed_minutes)
+    ? plan.leg_elapsed_minutes
+    : 0;
+  return Math.max(0, Math.min(1, legElapsed / bestDur));
 }
 
 export interface UnitMovementOverlayData {

@@ -9,6 +9,7 @@ import uuid
 import numpy as np
 from app.db.vector_store import combine_entry_text, embed_text
 from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
     get_in_transit_character_ids,
     mask_movement_events_for_player,
     mask_movement_plan_for_player,
@@ -1744,15 +1745,16 @@ class TurnsBranchesMixin:
         revealed_pairs: set[tuple[str, str]],
         *,
         gm_lore_unlocked: bool,
+        non_secret_reachable_ids: set[str] | None = None,
     ) -> None:
         if gm_lore_unlocked:
             return
         seen_turns: set[int] = set()
+        t_rev_ids = set(revealed_ids)
         for t in turns:
             if id(t) in seen_turns:
                 continue
             seen_turns.add(id(t))
-            t_rev_ids = set(revealed_ids) | set(t.world_snapshot.revealed_edge_ids or [])
             if t.world_snapshot.parties:
                 t.world_snapshot = t.world_snapshot.model_copy(
                     update={
@@ -1764,6 +1766,7 @@ class TurnsBranchesMixin:
                                         edges=edges,
                                         revealed_edge_ids=t_rev_ids,
                                         revealed_edge_pairs=revealed_pairs,
+                                        non_secret_reachable_ids=non_secret_reachable_ids,
                                     )
                                 }
                             )
@@ -1781,6 +1784,7 @@ class TurnsBranchesMixin:
                             edges=edges,
                             revealed_edge_ids=t_rev_ids,
                             revealed_edge_pairs=revealed_pairs,
+                            non_secret_reachable_ids=non_secret_reachable_ids,
                         )
                     }
                 )
@@ -1797,6 +1801,7 @@ class TurnsBranchesMixin:
                                     edges=edges,
                                     revealed_edge_ids=t_rev_ids,
                                     revealed_edge_pairs=revealed_pairs,
+                                    non_secret_reachable_ids=non_secret_reachable_ids,
                                 )
                             }
                         )
@@ -1810,6 +1815,7 @@ class TurnsBranchesMixin:
                     edges=edges,
                     revealed_edge_ids=t_rev_ids,
                     revealed_edge_pairs=revealed_pairs,
+                    non_secret_reachable_ids=non_secret_reachable_ids,
                 )
                 t.post_turn = t.post_turn.model_copy(
                     update={
@@ -1838,13 +1844,56 @@ class TurnsBranchesMixin:
             campaign.world_id,
             leaf_turn.world_snapshot.revealed_edge_ids,
         )
+        start_loc_id = next(
+            (loc.id for loc in world.locations if loc.is_starting_location),
+            world.locations[0].id if world.locations else leaf_turn.world_snapshot.active_location_id,
+        )
+        non_secret_reachable_ids = compute_non_secret_reachable_location_ids(
+            world.locations,
+            world.edges,
+            start_location_id=start_loc_id,
+            revealed_edge_ids=revealed_ids,
+            revealed_edge_pairs=revealed_pairs,
+            visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
+            current_location_id=leaf_turn.world_snapshot.active_location_id,
+        )
         self._filter_turns_secret_movement_state(
             turns_to_mask,
             world.edges,
             revealed_ids,
             revealed_pairs,
             gm_lore_unlocked=False,
+            non_secret_reachable_ids=non_secret_reachable_ids,
         )
+
+    def mask_turn_node_for_player(
+        self,
+        campaign: CampaignRecord,
+        turn: TurnNodeRecord,
+        *,
+        branch_turns: list[TurnNodeRecord] | None = None,
+    ) -> TurnNodeRecord:
+        """Return a Player-Mode masked copy of a single TurnNodeRecord without mutating the input."""
+        if campaign.world_settings.unlock_lore:
+            return turn
+        eff_branch = branch_turns or (
+            self.get_branch_turn_chain(campaign.active_leaf_turn_id)
+            if campaign.active_leaf_turn_id
+            else [turn]
+        )
+        leaf_snap = eff_branch[-1].world_snapshot if eff_branch else turn.world_snapshot
+        masked_copy = turn.model_copy(deep=True)
+        self._filter_turns_hidden_spawned_props(
+            [masked_copy],
+            leaf_snap,
+            gm_lore_unlocked=False,
+        )
+        self._mask_secret_movement_for_branch(
+            campaign,
+            eff_branch,
+            [masked_copy],
+        )
+        return masked_copy
 
     def get_campaign_state_bundle(
         self,
@@ -2039,7 +2088,7 @@ class TurnsBranchesMixin:
         owner_id: str | None = None,
     ) -> TurnNodeRecord:
         """Toggle turn bookmark state and/or update personal note without modifying post_turn_json."""
-        self.get_campaign(campaign_id, owner_id=owner_id)
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
         turn = self.get_turn_node(turn_id)
         if turn.campaign_id != campaign_id:
             raise KeyError(
@@ -2077,7 +2126,7 @@ class TurnsBranchesMixin:
             finally:
                 conn.close()
 
-        return self.get_turn_node(turn_id)
+        return self.mask_turn_node_for_player(campaign, self.get_turn_node(turn_id))
 
     @staticmethod
     def _row_to_turn_node(r: sqlite3.Row) -> TurnNodeRecord:

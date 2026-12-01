@@ -126,9 +126,11 @@ def resolve_character_travel_intent_enum(
 
 
 def _pause_plan_in_player_party(plan: MovementPlan | None) -> MovementPlan | None:
-    """Pause a solo MovementPlan cleanly while its owner travels in Your Party."""
+    """Pause an active solo MovementPlan cleanly while its owner travels in Your Party."""
     if plan is None:
         return None
+    if plan.status == "arrived" and not plan.loop:
+        return plan
     return plan.model_copy(
         update={
             "status": "paused_in_player_party",
@@ -183,10 +185,14 @@ def reconcile_parties_strict_colocation(
             loc_id = member_locations[mid]
             clusters_by_loc.setdefault(loc_id, []).append(mid)
 
-        # Process player cluster first (if any) so it retains the original party ID
+        # Process player cluster first, then original-location cluster, then leader cluster
         ordered_clusters = sorted(
             clusters_by_loc.items(),
-            key=lambda kv: (0 if USER_PARTY_MEMBER_ID in kv[1] else 1),
+            key=lambda kv: (
+                0 if USER_PARTY_MEMBER_ID in kv[1] else 1,
+                0 if kv[0] == party.location_id else 1,
+                0 if party.leader_id in kv[1] else 1,
+            ),
         )
         kept_plan_in_cluster = False
         solo_candidates: list[tuple[str, str]] = []
@@ -475,8 +481,9 @@ def create_npc_only_party(
     name_map: Mapping[str, str] | None = None,
     rng: random.Random | None = None,
     movement_plan: MovementPlan | None = None,
+    preferred_leader_ids: Sequence[str] | set[str] = (),
 ) -> tuple[list[PartyRecord], PartyRecord]:
-    """Create a co-located NPC-only party with random leader election, enforcing disjointness."""
+    """Create a co-located NPC-only party with leader election, enforcing disjointness."""
     clean_ids = list(dict.fromkeys(str(m).strip() for m in member_ids if str(m).strip()))
     if USER_PARTY_MEMBER_ID in clean_ids:
         raise ValueError("Cannot create an NPC-only party containing 'user'.")
@@ -498,7 +505,9 @@ def create_npc_only_party(
         raise ValueError("All members of an NPC party must share the same current location.")
     loc_id = next(iter(locs))
 
-    leader_id = elect_party_leader(clean_ids, rng=rng)
+    preferred_set = set(preferred_leader_ids)
+    leader_pool = [cid for cid in clean_ids if cid in preferred_set] or clean_ids
+    leader_id = elect_party_leader(leader_pool, rng=rng)
     pid = f"party_{uuid.uuid4().hex[:8]}"
     eff_name = (name or "").strip() or default_party_name(clean_ids, name_map)
     created = PartyRecord(
@@ -778,11 +787,34 @@ def resolve_phase5_spatial_and_parties(
         split_plan_transfers_out=split_transfers,
     )
 
+    prior_by_id = {p.id: p for p in prior_parties}
+    eff_valid = valid_location_ids if valid_location_ids is not None else set(end_locs.values())
+    eff_edges = edges or ()
+    if eff_edges:
+        rerouted_parties: list[PartyRecord] = []
+        for rp in reconciled:
+            prev_rp = prior_by_id.get(rp.id)
+            if (
+                USER_PARTY_MEMBER_ID not in rp.member_ids
+                and rp.movement_plan is not None
+                and prev_rp is not None
+                and rp.location_id != prev_rp.location_id
+            ):
+                next_plan = reroute_movement_plan_after_relocation(
+                    rp.movement_plan,
+                    rp.location_id,
+                    eff_edges,
+                    valid_location_ids=eff_valid,
+                    player_location_id=new_player_location_id,
+                )
+                rerouted_parties.append(rp.model_copy(update={"movement_plan": next_plan}))
+            else:
+                rerouted_parties.append(rp)
+        reconciled = rerouted_parties
+
     if updated_char_plans_out is not None and (
         prior_char_movement_plans is not None or split_transfers
     ):
-        eff_valid = valid_location_ids if valid_location_ids is not None else set(end_locs.values())
-        eff_edges = edges or ()
         reconciled_by_member: dict[str, PartyRecord] = {}
         for rp in reconciled:
             for mid in rp.member_ids:
@@ -819,11 +851,23 @@ def resolve_phase5_spatial_and_parties(
                         player_location_id=new_player_location_id,
                         force_resume=True,
                     )
+                elif (
+                    prior_plan is not None
+                    and eff_edges
+                    and cid in end_locs
+                    and end_locs[cid] != start_location_id
+                ):
+                    updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                        prior_plan,
+                        end_locs[cid],
+                        eff_edges,
+                        valid_location_ids=eff_valid,
+                        player_location_id=new_player_location_id,
+                    )
 
     # Track any additional splits/formations caused by movement
     working_ids = {p.id for p in working_parties}
     reconciled_by_id = {p.id: p for p in reconciled}
-    prior_by_id = {p.id: p for p in prior_parties}
     has_split_or_travel_event = (
         event_delta is not None
         or player_moved
@@ -924,23 +968,44 @@ def resolve_location_override_movement(
 
     reconciled: list[PartyRecord] = []
     reconciled_member_ids: set[str] = set()
+    npc_party_member_ids: set[str] = set()
     for rp in reconciled_raw:
         if USER_PARTY_MEMBER_ID in rp.member_ids:
             reconciled.append(rp)
             reconciled_member_ids.update(rp.member_ids)
             continue
+        npc_party_member_ids.update(rp.member_ids)
         p_plan = rp.movement_plan
         if p_plan is not None and not p_plan.in_transit:
             if rp.location_id == target_loc_id and p_plan.status in ("moving", "dwelling"):
                 p_plan = p_plan.model_copy(update={"status": "paused_on_scene"})
             elif old_loc_id != target_loc_id and rp.location_id != target_loc_id and p_plan.status == "paused_on_scene":
-                p_plan = p_plan.model_copy(
-                    update={"status": "dwelling" if p_plan.dwell_remaining_minutes > 1e-9 else "moving"}
+                cur_goal = (
+                    p_plan.target_location_ids[p_plan.target_index]
+                    if 0 <= p_plan.target_index < len(p_plan.target_location_ids)
+                    else None
                 )
+                if eff_edges and p_plan.dwell_remaining_minutes <= 1e-9 and (
+                    len(p_plan.waypoints) < 2 or rp.location_id == cur_goal
+                ):
+                    p_plan = reroute_movement_plan_after_relocation(
+                        p_plan,
+                        rp.location_id,
+                        eff_edges,
+                        valid_location_ids=eff_valid,
+                        player_location_id=target_loc_id,
+                    )
+                else:
+                    p_plan = p_plan.model_copy(
+                        update={"status": "dwelling" if p_plan.dwell_remaining_minutes > 1e-9 else "moving"}
+                    )
         reconciled.append(rp.model_copy(update={"movement_plan": p_plan}))
         reconciled_member_ids.update(rp.member_ids)
 
     if updated_char_plans_out is not None:
+        for npc_cid in npc_party_member_ids:
+            if (prior_char_movement_plans or {}).get(npc_cid) is not None:
+                updated_char_plans_out[npc_cid] = None
         all_solo_cids = set(prior_char_movement_plans or {}) | set(split_transfers) | set(end_locs)
         for cid in all_solo_cids:
             if cid in reconciled_member_ids:
@@ -972,11 +1037,27 @@ def resolve_location_override_movement(
                 if c_loc == target_loc_id and prior_plan.status in ("moving", "dwelling"):
                     updated_char_plans_out[cid] = prior_plan.model_copy(update={"status": "paused_on_scene"})
                 elif old_loc_id != target_loc_id and c_loc != target_loc_id and prior_plan.status == "paused_on_scene":
-                    updated_char_plans_out[cid] = prior_plan.model_copy(
-                        update={
-                            "status": "dwelling" if prior_plan.dwell_remaining_minutes > 1e-9 else "moving"
-                        }
+                    cur_goal = (
+                        prior_plan.target_location_ids[prior_plan.target_index]
+                        if 0 <= prior_plan.target_index < len(prior_plan.target_location_ids)
+                        else None
                     )
+                    if eff_edges and prior_plan.dwell_remaining_minutes <= 1e-9 and (
+                        len(prior_plan.waypoints) < 2 or c_loc == cur_goal
+                    ):
+                        updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                            prior_plan,
+                            c_loc,
+                            eff_edges,
+                            valid_location_ids=eff_valid,
+                            player_location_id=target_loc_id,
+                        )
+                    else:
+                        updated_char_plans_out[cid] = prior_plan.model_copy(
+                            update={
+                                "status": "dwelling" if prior_plan.dwell_remaining_minutes > 1e-9 else "moving"
+                            }
+                        )
 
     return reconciled, end_locs, moving_npcs
 
@@ -1588,8 +1669,13 @@ def render_zone4_party_and_movement_blocks(
     player_label = (persona_name or "Player").strip() or "Player"
     cogs = established_cognitions or {}
 
-    # 1. Active parties in current room (strictly in Zone 4, never Zone 1)
-    co_located_parties = [p for p in active_parties if p.location_id == active_location_id]
+    # 1. Active parties in current room (strictly in Zone 4, never Zone 1, excluding in-transit)
+    co_located_parties = [
+        p
+        for p in active_parties
+        if p.location_id == active_location_id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    ]
     if co_located_parties:
         p_lines: list[str] = []
         for p in co_located_parties:

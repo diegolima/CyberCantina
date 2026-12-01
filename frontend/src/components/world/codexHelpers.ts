@@ -12,6 +12,7 @@ import {
 } from "../../types";
 import { getActiveParties, getCharacterParty } from "../../utils/partyHelpers";
 import {
+  computeNonSecretReachableLocationIds,
   formatTransitStatusLabel,
   getCharacterEffectiveMovementPlan,
   isCharacterInTransit,
@@ -950,14 +951,34 @@ export function buildCampaignCharacterEntries(
 
   const locNameRecord = Object.fromEntries(locNames);
   const allStates = bundle.character_states ?? {};
+  const effectiveStates =
+    allStates[primaryCharacter.id] || !bundle.current_character_state
+      ? allStates
+      : { ...allStates, [primaryCharacter.id]: bundle.current_character_state };
+  const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
+  const playerReachableIds = unlockLore
+    ? undefined
+    : computeNonSecretReachableLocationIds(
+        bundle.visible_locations ?? [],
+        bundle.visible_edges ?? [],
+        {
+          startLocationId:
+            (bundle.visible_locations ?? []).find((l) => l.is_starting_location)?.id ??
+            bundle.visible_locations?.[0]?.id ??
+            activeLocId,
+          revealedEdgeIds: bundle.current_world_snapshot.revealed_edge_ids ?? [],
+          visitedLocationIds: bundle.current_world_snapshot.visited_location_ids ?? [],
+          currentLocationId: activeLocId,
+        }
+      );
 
   return orderedIds.flatMap((id) => {
     const record = bundle.character_records?.[id] ?? byId.get(id);
     const state =
-      allStates[id] ??
+      effectiveStates[id] ??
       (id === primaryCharacter.id ? bundle.current_character_state : undefined);
     if (!record || !state) return [];
-    const inTransit = isCharacterInTransit(record.id, activeParties, allStates);
+    const inTransit = isCharacterInTransit(record.id, activeParties, effectiveStates);
     const isPresent = hasExplicitPresentIds
       ? presentIds.has(id) && !inTransit
       : state.current_location_id === activeLocId && !inTransit;
@@ -965,10 +986,10 @@ export function buildCampaignCharacterEntries(
     const movementPlan = getCharacterEffectiveMovementPlan(
       record.id,
       activeParties,
-      allStates
+      effectiveStates
     );
     const transitStatusLabel = movementPlan
-      ? formatTransitStatusLabel(movementPlan, locNameRecord)
+      ? formatTransitStatusLabel(movementPlan, locNameRecord, playerReachableIds)
       : null;
     const partyRole = cParty
       ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)

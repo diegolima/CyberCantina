@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Route, X } from "lucide-react";
 import type {
   LocationEdge,
@@ -7,7 +7,11 @@ import type {
   MovementPlan,
   MovementPlanUpdatePayload,
 } from "../../types";
-import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
+import {
+  buildRevealedEdgeSetAndPairs,
+  computeNonSecretReachableLocationIds,
+  isMovementEdgeRevealed,
+} from "../../utils/movementHelpers";
 
 export interface MovementPlanEditorProps {
   unitKind: "party" | "solo";
@@ -25,8 +29,35 @@ export interface MovementPlanEditorProps {
   onCancel?: () => void;
 }
 
-function linkOverrideKey(ov: MovementLinkOverride): string {
-  return `${ov.from_location_id}->${ov.to_location_id}`;
+function hydrateOverrideKeys(overrides: MovementLinkOverride[] | undefined): Set<string> {
+  const keys = new Set<string>();
+  for (const ov of overrides ?? []) {
+    keys.add(`${ov.from_location_id}->${ov.to_location_id}`);
+    if (ov.bidirectional) {
+      keys.add(`${ov.to_location_id}->${ov.from_location_id}`);
+    }
+  }
+  return keys;
+}
+
+function collapseConsecutiveTargets(list: string[]): string[] {
+  const collapsed: string[] = [];
+  for (const id of list) {
+    if (!id) continue;
+    if (collapsed.length === 0 || collapsed[collapsed.length - 1] !== id) {
+      collapsed.push(id);
+    }
+  }
+  return collapsed;
+}
+
+function pickNextStopCandidate(targets: string[], allowed: LocationNode[]): string {
+  const lastTarget = targets[targets.length - 1];
+  return (
+    allowed.find((l) => l.id !== lastTarget)?.id ??
+    allowed[0]?.id ??
+    ""
+  );
 }
 
 export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
@@ -68,49 +99,73 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   );
 
   const initialTargets = useMemo(() => {
-    const existing = (existingPlan?.target_location_ids ?? []).filter((id) =>
-      reachableIds.has(id)
+    const existing = collapseConsecutiveTargets(
+      (existingPlan?.target_location_ids ?? []).filter((id) => reachableIds.has(id))
     );
     if (existing.length > 0) return existing;
     const fallback =
       allowedDestinations.find((l) => l.id !== currentLocationId)?.id ??
       allowedDestinations[0]?.id ??
-      currentLocationId;
+      (reachableIds.has(currentLocationId) ? currentLocationId : "");
     return fallback ? [fallback] : [];
   }, [existingPlan, reachableIds, allowedDestinations, currentLocationId]);
 
   const [targetIds, setTargetIds] = useState<string[]>(initialTargets);
-  const [nextAddStopId, setNextAddStopId] = useState<string>(
-    () =>
-      allowedDestinations.find((l) => l.id !== currentLocationId)?.id ??
-      allowedDestinations[0]?.id ??
-      ""
+  const [nextAddStopId, setNextAddStopId] = useState<string>(() =>
+    pickNextStopCandidate(initialTargets, allowedDestinations)
   );
-  const [loop, setLoop] = useState<boolean>(existingPlan?.loop ?? false);
-  const [dwellMinutes, setDwellMinutes] = useState<number>(
-    existingPlan?.dwell_minutes ?? 0
+  const [loop, setLoop] = useState<boolean>(
+    Boolean(existingPlan?.loop && new Set(initialTargets).size >= 2)
   );
-  const [unitSpeedModifier, setUnitSpeedModifier] = useState<number>(
-    existingPlan?.unit_speed_modifier ?? 1.0
+  const [dwellInput, setDwellInput] = useState<string>(
+    String(existingPlan?.dwell_minutes ?? 0)
   );
-  const [bypassKeys, setBypassKeys] = useState<Set<string>>(
-    () => new Set((existingPlan?.bypass_blocked_links ?? []).map(linkOverrideKey))
+  const [speedInput, setSpeedInput] = useState<string>(
+    String(existingPlan?.unit_speed_modifier ?? 1.0)
   );
-  const [secretKeys, setSecretKeys] = useState<Set<string>>(
-    () => new Set((existingPlan?.known_secret_links ?? []).map(linkOverrideKey))
+  const [bypassKeys, setBypassKeys] = useState<Set<string>>(() =>
+    hydrateOverrideKeys(existingPlan?.bypass_blocked_links)
+  );
+  const [secretKeys, setSecretKeys] = useState<Set<string>>(() =>
+    hydrateOverrideKeys(existingPlan?.known_secret_links)
   );
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTargetIds(initialTargets);
+    setNextAddStopId(pickNextStopCandidate(initialTargets, allowedDestinations));
+    setLoop(Boolean(existingPlan?.loop && new Set(initialTargets).size >= 2));
+    setDwellInput(String(existingPlan?.dwell_minutes ?? 0));
+    setSpeedInput(String(existingPlan?.unit_speed_modifier ?? 1.0));
+    setBypassKeys(hydrateOverrideKeys(existingPlan?.bypass_blocked_links));
+    setSecretKeys(hydrateOverrideKeys(existingPlan?.known_secret_links));
+    setSaveError(null);
+  }, [unitId, existingPlan, currentLocationId, unlockLore, initialTargets, allowedDestinations]);
 
   const uniqueTargetCount = new Set(targetIds).size;
+  useEffect(() => {
+    if (uniqueTargetCount < 2 && loop) {
+      setLoop(false);
+    }
+  }, [uniqueTargetCount, loop]);
+
+  const { revealedIds: revEdgeIdSet, revealedPairs: revEdgePairs } = useMemo(
+    () => buildRevealedEdgeSetAndPairs(edges, revealedEdgeIds),
+    [edges, revealedEdgeIds]
+  );
+
   const blockedEdges = useMemo(
     () =>
       edges.filter(
         (e) =>
           e.is_blocked &&
           (unlockLore ||
-            (reachableIds.has(e.from_location_id) && reachableIds.has(e.to_location_id)))
+            (isMovementEdgeRevealed(e, revEdgeIdSet, revEdgePairs) &&
+              reachableIds.has(e.from_location_id) &&
+              reachableIds.has(e.to_location_id)))
       ),
-    [edges, unlockLore, reachableIds]
+    [edges, unlockLore, revEdgeIdSet, revEdgePairs, reachableIds]
   );
   const secretEdges = useMemo(
     () => (unlockLore ? edges.filter((e) => e.is_secret) : []),
@@ -134,9 +189,17 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     return out;
   };
 
+  const applyTargetsUpdate = (updater: (prev: string[]) => string[]) => {
+    setTargetIds((prev) => {
+      const next = collapseConsecutiveTargets(updater(prev));
+      if (new Set(next).size < 2) setLoop(false);
+      return next;
+    });
+  };
+
   const handleAddStop = () => {
     if (!nextAddStopId) return;
-    setTargetIds((prev) => {
+    applyTargetsUpdate((prev) => {
       if (prev.length > 0 && prev[prev.length - 1] === nextAddStopId) return prev;
       return [...prev, nextAddStopId];
     });
@@ -144,7 +207,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
 
   const handleMoveStop = (idx: number, dir: -1 | 1) => {
     const swapIdx = idx + dir;
-    setTargetIds((prev) => {
+    applyTargetsUpdate((prev) => {
       if (swapIdx < 0 || swapIdx >= prev.length) return prev;
       const copy = [...prev];
       const tmp = copy[idx];
@@ -154,19 +217,41 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     });
   };
 
+  const parseDwellValue = (raw: string): number => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return 0;
+    return Math.max(0, Math.min(10080, Math.round(parsed)));
+  };
+
+  const parseSpeedValue = (raw: string): number => {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 1.0;
+    return Math.max(0.25, Math.min(10, parsed));
+  };
+
   const handleSubmit = async () => {
-    if (targetIds.length === 0) return;
+    const cleanedTargets = collapseConsecutiveTargets(
+      targetIds.filter((id) => reachableIds.has(id))
+    );
+    if (cleanedTargets.length === 0) return;
+    const effDwell = parseDwellValue(dwellInput);
+    const effSpeed = parseSpeedValue(speedInput);
+    setDwellInput(String(effDwell));
+    setSpeedInput(String(effSpeed));
     setSaving(true);
+    setSaveError(null);
     try {
       await onSave({
         clear: false,
-        target_location_ids: targetIds,
-        loop: loop && uniqueTargetCount >= 2,
-        dwell_minutes: Math.max(0, Math.min(10080, Math.round(dwellMinutes) || 0)),
-        unit_speed_modifier: Math.max(0.25, Math.min(10, Number(unitSpeedModifier) || 1.0)),
+        target_location_ids: cleanedTargets,
+        loop: loop && new Set(cleanedTargets).size >= 2,
+        dwell_minutes: effDwell,
+        unit_speed_modifier: effSpeed,
         bypass_blocked_links: buildOverrides(blockedEdges, bypassKeys),
         known_secret_links: unlockLore ? buildOverrides(secretEdges, secretKeys) : [],
       });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -174,14 +259,20 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
 
   const handleClear = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await onSave({ clear: true });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
   };
 
   const disabledAll = isLocked || saving;
+  const canAddStop =
+    Boolean(nextAddStopId) &&
+    targetIds[targetIds.length - 1] !== nextAddStopId;
   const headingLabel =
     unitKind === "solo"
       ? `${unitLabel} — Autonomous Solo Route`
@@ -211,6 +302,12 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
         )}
       </div>
 
+      {saveError && (
+        <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.73rem" }}>
+          {saveError}
+        </div>
+      )}
+
       <div className="movement-stops-list">
         {targetIds.map((stopId, idx) => (
           <div key={`${stopId}-${idx}`} className="movement-stop-row">
@@ -222,7 +319,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
               disabled={disabledAll}
               onChange={(e) => {
                 const val = e.target.value;
-                setTargetIds((prev) => prev.map((x, i) => (i === idx ? val : x)));
+                applyTargetsUpdate((prev) => prev.map((x, i) => (i === idx ? val : x)));
               }}
               style={{ flex: 1, fontSize: "0.75rem", padding: "4px 6px" }}
             >
@@ -258,7 +355,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
                 className="btn btn-secondary"
                 disabled={disabledAll}
                 onClick={() =>
-                  setTargetIds((prev) => prev.filter((_, i) => i !== idx))
+                  applyTargetsUpdate((prev) => prev.filter((_, i) => i !== idx))
                 }
                 aria-label="Remove stop"
                 style={{ padding: "3px 5px" }}
@@ -288,7 +385,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
         <button
           type="button"
           className="btn btn-secondary"
-          disabled={disabledAll || !nextAddStopId}
+          disabled={disabledAll || !canAddStop}
           onClick={handleAddStop}
           style={{ fontSize: "0.73rem", padding: "4px 8px" }}
         >
@@ -318,9 +415,10 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
             max={10080}
             step={1}
             className="field-input"
-            value={dwellMinutes}
+            value={dwellInput}
             disabled={disabledAll}
-            onChange={(e) => setDwellMinutes(Number(e.target.value) || 0)}
+            onChange={(e) => setDwellInput(e.target.value)}
+            onBlur={() => setDwellInput(String(parseDwellValue(dwellInput)))}
             style={{ width: 68, fontSize: "0.74rem", padding: "3px 6px" }}
           />
         </label>
@@ -333,9 +431,10 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
             max={10}
             step={0.25}
             className="field-input"
-            value={unitSpeedModifier}
+            value={speedInput}
             disabled={disabledAll}
-            onChange={(e) => setUnitSpeedModifier(Number(e.target.value) || 1)}
+            onChange={(e) => setSpeedInput(e.target.value)}
+            onBlur={() => setSpeedInput(String(parseSpeedValue(speedInput)))}
             style={{ width: 64, fontSize: "0.74rem", padding: "3px 6px" }}
           />
         </label>

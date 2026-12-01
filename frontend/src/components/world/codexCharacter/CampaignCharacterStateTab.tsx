@@ -166,7 +166,10 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
               <MapPin size={11} style={{ marginRight: 4 }} />
               {isPresent
                 ? "Present in Active Scene"
-                : `Elsewhere: ${elsewhereLocationName || "Unknown"}`}
+                : state.movement_plan?.in_transit ||
+                    (transitStatusLabel && transitStatusLabel.startsWith("In transit"))
+                  ? "In Transit"
+                  : `Elsewhere: ${elsewhereLocationName || "Unknown"}`}
             </span>
             <span
               className="badge"

@@ -235,6 +235,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         id: row.record.id,
         label: row.isPresent
           ? row.record.name
+          : row.transitStatusLabel && row.transitStatusLabel.startsWith("In transit")
+          ? `${row.record.name} (${row.transitStatusLabel})`
           : `${row.record.name} (${row.elsewhereLocationName || "Elsewhere"})`,
       })),
     ];

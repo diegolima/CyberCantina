@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from app.config import settings
 from app.engine.mentions import (
     DecomposedUserMessage,
@@ -9,7 +10,11 @@ from app.engine.mentions import (
     decompose_user_message,
     filter_user_message_for_character,
 )
-from app.engine.movement import format_recent_arrivals_cue
+from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
+    format_recent_arrivals_cue,
+    mask_movement_events_for_player,
+)
 from app.engine.telemetry import active_turn_telemetry
 from app.schemas.character import (
     CharacterRecord,
@@ -33,6 +38,7 @@ from app.schemas.world import (
     LocationProp,
     NeighborLocationView,
     WorldRecord,
+    resolve_revealed_edge_pairs,
 )
 from typing import Any
 
@@ -64,6 +70,62 @@ from app.engine.context.zone4_ephemeral import (
     build_zone4_ephemeral_tail_frame,
     resolve_character_previous_state,
 )
+
+def _safe_recent_arrivals_cue(
+    *,
+    world: WorldRecord,
+    leaf_turn: TurnNodeRecord,
+    active_location: LocationNode,
+    present_characters: Sequence[CharacterRecord],
+) -> str:
+    raw_events = (
+        leaf_turn.post_turn.party_event_delta.movement_events
+        if leaf_turn.post_turn and leaf_turn.post_turn.party_event_delta
+        else ()
+    )
+    if not raw_events:
+        return ""
+    rev_ids = set(leaf_turn.world_snapshot.revealed_edge_ids or ())
+    rev_pairs = resolve_revealed_edge_pairs(world.edges, rev_ids)
+    start_loc_id = next(
+        (loc.id for loc in world.locations if loc.is_starting_location),
+        world.locations[0].id if world.locations else active_location.id,
+    )
+    reachable = compute_non_secret_reachable_location_ids(
+        world.locations,
+        world.edges,
+        start_location_id=start_loc_id,
+        revealed_edge_ids=rev_ids,
+        revealed_edge_pairs=rev_pairs,
+        visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
+        current_location_id=active_location.id,
+    )
+    masked = mask_movement_events_for_player(
+        raw_events,
+        edges=world.edges,
+        revealed_edge_ids=rev_ids,
+        revealed_edge_pairs=rev_pairs,
+        non_secret_reachable_ids=reachable,
+    )
+    present_ids = {c.id for c in present_characters}
+    co_located_parties = {
+        p.id
+        for p in (leaf_turn.world_snapshot.parties or ())
+        if p.location_id == active_location.id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    }
+    filtered = [
+        ev
+        for ev in masked
+        if (ev.unit_kind == "solo" and ev.character_id in present_ids)
+        or (ev.unit_kind == "party" and ev.party_id in co_located_parties)
+    ]
+    return format_recent_arrivals_cue(
+        filtered,
+        location_names={loc.id: loc.name for loc in world.locations},
+        active_location_id=active_location.id,
+    )
+
 
 async def resolve_phase2_turn_context(
     *,
@@ -250,14 +312,11 @@ async def resolve_phase2_turn_context(
     eff_arrivals_cue = (
         recent_arrivals_cue
         if recent_arrivals_cue is not None
-        else format_recent_arrivals_cue(
-            (
-                leaf_turn.post_turn.party_event_delta.movement_events
-                if leaf_turn.post_turn and leaf_turn.post_turn.party_event_delta
-                else ()
-            ),
-            location_names={loc.id: loc.name for loc in world.locations},
-            active_location_id=active_location.id,
+        else _safe_recent_arrivals_cue(
+            world=world,
+            leaf_turn=leaf_turn,
+            active_location=active_location,
+            present_characters=present_characters,
         )
     )
 
@@ -485,14 +544,11 @@ def assemble_four_zone_messages(
     eff_arrivals_cue = (
         recent_arrivals_cue
         if recent_arrivals_cue is not None
-        else format_recent_arrivals_cue(
-            (
-                leaf_turn.post_turn.party_event_delta.movement_events
-                if leaf_turn.post_turn and leaf_turn.post_turn.party_event_delta
-                else ()
-            ),
-            location_names={loc.id: loc.name for loc in world.locations},
-            active_location_id=active_location.id,
+        else _safe_recent_arrivals_cue(
+            world=world,
+            leaf_turn=leaf_turn,
+            active_location=active_location,
+            present_characters=present_characters,
         )
     )
     zone4_content = build_zone4_ephemeral_tail_frame(

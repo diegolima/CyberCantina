@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import heapq
+import math
 from typing import Literal
 
 from app.schemas.character import CharacterStateSnapshot
@@ -93,9 +94,15 @@ def compute_leg_duration_minutes(
     unit_speed_modifier: float = 1.0,
 ) -> float:
     """Compute physical traversal duration (minutes) along a single directed edge."""
-    dist = max(1.0, float(edge.distance_meters))
+    dist_raw = float(edge.distance_meters)
+    if not math.isfinite(dist_raw):
+        dist_raw = float(WALKING_METERS_PER_MINUTE)
+    dist = max(1.0, dist_raw)
     edge_speed = normalize_edge_speed_modifier(edge.speed_modifier)
-    unit_speed = max(0.25, min(10.0, float(unit_speed_modifier)))
+    speed_raw = float(unit_speed_modifier)
+    if not math.isfinite(speed_raw):
+        raise ValueError("unit_speed_modifier must be finite.")
+    unit_speed = max(0.25, min(10.0, speed_raw))
     return max(
         MIN_EFFECTIVE_LEG_MINUTES,
         dist / (WALKING_METERS_PER_MINUTE * edge_speed * unit_speed),
@@ -122,7 +129,7 @@ def _select_best_traversable_edge(
     unit_speed_modifier: float = 1.0,
 ) -> LocationEdge | None:
     best: LocationEdge | None = None
-    best_key: tuple[float, str] | None = None
+    best_key: tuple[float, float, str] | None = None
     for edge in edges:
         if edge.from_location_id != u or edge.to_location_id != v:
             continue
@@ -132,7 +139,11 @@ def _select_best_traversable_edge(
             bypass_blocked_links=bypass_blocked_links,
         ):
             continue
-        key = (compute_edge_routing_weight(edge, unit_speed_modifier), edge.id)
+        key = (
+            compute_edge_routing_weight(edge, unit_speed_modifier),
+            compute_leg_duration_minutes(edge, unit_speed_modifier),
+            edge.id,
+        )
         if best_key is None or key < best_key:
             best_key = key
             best = edge
@@ -302,9 +313,47 @@ def _build_routed_plan_fields(
         )
 
     if current_location_id == goal and len(target_location_ids) >= 2:
-        next_idx = (eff_idx + 1) % len(target_location_ids) if loop else min(eff_idx + 1, len(target_location_ids) - 1)
-        eff_idx = next_idx
-        goal = target_location_ids[eff_idx]
+        advanced = False
+        for _ in range(len(target_location_ids)):
+            if not loop and eff_idx >= len(target_location_ids) - 1:
+                return MovementPlan(
+                    mode=mode,
+                    target_location_ids=target_location_ids,
+                    loop=False,
+                    dwell_minutes=dwell_minutes,
+                    unit_speed_modifier=unit_speed_modifier,
+                    known_secret_links=known_secret_links,
+                    bypass_blocked_links=bypass_blocked_links,
+                    status="arrived",
+                    status_reason=None,
+                    target_index=eff_idx,
+                    waypoints=[current_location_id],
+                    leg_elapsed_minutes=0.0,
+                    dwell_remaining_minutes=0.0,
+                    in_transit=False,
+                )
+            eff_idx = (eff_idx + 1) % len(target_location_ids) if loop else min(eff_idx + 1, len(target_location_ids) - 1)
+            goal = target_location_ids[eff_idx]
+            if goal != current_location_id:
+                advanced = True
+                break
+        if not advanced:
+            return MovementPlan(
+                mode=mode,
+                target_location_ids=target_location_ids,
+                loop=False,
+                dwell_minutes=dwell_minutes,
+                unit_speed_modifier=unit_speed_modifier,
+                known_secret_links=known_secret_links,
+                bypass_blocked_links=bypass_blocked_links,
+                status="arrived",
+                status_reason=None,
+                target_index=eff_idx,
+                waypoints=[current_location_id],
+                leg_elapsed_minutes=0.0,
+                dwell_remaining_minutes=0.0,
+                in_transit=False,
+            )
         if valid_location_ids is not None and goal not in valid_location_ids:
             return MovementPlan(
                 mode=mode,
@@ -369,6 +418,21 @@ def _build_routed_plan_fields(
     )
 
 
+def _dedupe_link_overrides(
+    overrides: Sequence[MovementLinkOverride],
+) -> list[MovementLinkOverride]:
+    seen: set[tuple[str, str, bool]] = set()
+    out: list[MovementLinkOverride] = []
+    for ov in overrides:
+        if ov.from_location_id == ov.to_location_id:
+            continue
+        key = (ov.from_location_id, ov.to_location_id, bool(ov.bidirectional))
+        if key not in seen:
+            seen.add(key)
+            out.append(ov)
+    return out
+
+
 def build_movement_plan(
     *,
     current_location_id: str,
@@ -389,10 +453,13 @@ def build_movement_plan(
         raise ValueError("target_location_ids must include at least one location ID.")
     unique_count = len(dict.fromkeys(targets))
     eff_loop = bool(loop and unique_count >= 2)
-    eff_speed = max(0.25, min(10.0, float(unit_speed_modifier)))
+    speed_raw = float(unit_speed_modifier)
+    if not math.isfinite(speed_raw):
+        raise ValueError("unit_speed_modifier must be finite.")
+    eff_speed = max(0.25, min(10.0, speed_raw))
     eff_dwell = max(0, min(10080, int(dwell_minutes)))
-    k_links = list(known_secret_links)
-    b_links = list(bypass_blocked_links)
+    k_links = _dedupe_link_overrides(known_secret_links)
+    b_links = _dedupe_link_overrides(bypass_blocked_links)
 
     start_idx = 0
     if len(targets) >= 2 and targets[0] == current_location_id:
@@ -626,6 +693,7 @@ def advance_movement_plan(
             prev_idx = (target_index - 1) % len(targets)
             if loc == targets[prev_idx] and remaining >= cycle_duration:
                 remaining %= cycle_duration
+                waypoints = [loc]
                 did_cycle_fast_forward = True
                 if remaining <= 1e-9:
                     break
@@ -694,16 +762,16 @@ def advance_movement_plan(
             )
 
         if active_edge is None or (not in_transit and waypoints[-1] != goal):
-            if in_transit:
+            was_in_transit = in_transit
+            if was_in_transit:
                 # Mid-transit link was deleted/blocked -> roll back cleanly to waypoints[0]
                 in_transit = False
                 leg_elapsed = 0.0
-                _emit_ev(
-                    "rerouted",
-                    from_loc=loc,
-                    to_loc=goal,
-                    note=f"{unit_name} rerouted around a disrupted path.",
-                )
+                if new_player_location_id and loc == new_player_location_id:
+                    status = "paused_on_scene"
+                    dwell_remaining = 0.0
+                    waypoints = [loc]
+                    break
             path_res = compute_shortest_path(
                 loc,
                 goal,
@@ -725,6 +793,13 @@ def advance_movement_plan(
                     note=f"{unit_name} blocked: no passable route.",
                 )
                 break
+            if was_in_transit:
+                _emit_ev(
+                    "rerouted",
+                    from_loc=loc,
+                    to_loc=goal,
+                    note=f"{unit_name} rerouted around a disrupted path.",
+                )
             waypoints = path_res[0]
             if len(waypoints) < 2:
                 continue
@@ -877,6 +952,8 @@ def advance_all_offscreen_movements(
     start_player_location_id: str | None,
     new_player_location_id: str | None,
     elapsed_minutes: float,
+    skip_party_ids: Sequence[str] | set[str] = (),
+    skip_character_ids: Sequence[str] | set[str] = (),
 ) -> tuple[
     list[PartyRecord],
     dict[str, MovementPlan | None],
@@ -886,6 +963,8 @@ def advance_all_offscreen_movements(
     """Advance all off-screen NPC parties and solo NPCs in a unified pass."""
     valid_location_ids = {loc.id for loc in locations}
     location_names = {loc.id: loc.name for loc in locations}
+    skip_p_set = set(skip_party_ids)
+    skip_c_set = set(skip_character_ids)
 
     npc_party_member_ids: set[str] = set()
     player_party_member_ids: set[str] = set()
@@ -901,7 +980,7 @@ def advance_all_offscreen_movements(
     all_events: list[MovementEvent] = []
 
     for p in parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids or p.movement_plan is None:
+        if USER_PARTY_MEMBER_ID in p.member_ids or p.movement_plan is None or p.id in skip_p_set:
             updated_parties.append(p)
             continue
         party_label = p.name or "NPC Group"
@@ -954,7 +1033,7 @@ def advance_all_offscreen_movements(
             updated_char_plans[mid] = None
 
     for cid, snap in character_states.items():
-        if cid in npc_party_member_ids or cid in player_party_member_ids:
+        if cid in npc_party_member_ids or cid in player_party_member_ids or cid in skip_c_set:
             continue
         if snap.movement_plan is None:
             continue
@@ -1016,28 +1095,55 @@ def mask_movement_plan_for_player(
     edges: Sequence[LocationEdge],
     revealed_edge_ids: Sequence[str] | set[str],
     revealed_edge_pairs: Sequence[tuple[str, str]] | set[tuple[str, str]] = (),
+    non_secret_reachable_ids: set[str] | None = None,
 ) -> MovementPlan | None:
-    """Strip GM-only secret link hints and undiscovered secret waypoints for Player Mode."""
+    """Strip GM-only secret link hints, targets, and unreachable secret waypoints for Player Mode."""
     if plan is None:
         return None
     r_ids = set(revealed_edge_ids)
     r_pairs = set(revealed_edge_pairs)
     truncated: list[str] = []
-    if plan.waypoints:
+    if plan.waypoints and (
+        non_secret_reachable_ids is None or plan.waypoints[0] in non_secret_reachable_ids
+    ):
         truncated.append(plan.waypoints[0])
         for i in range(len(plan.waypoints) - 1):
             u = plan.waypoints[i]
             v = plan.waypoints[i + 1]
             if _is_leg_undiscovered_secret(u, v, edges, r_ids, r_pairs):
                 break
+            if non_secret_reachable_ids is not None and v not in non_secret_reachable_ids:
+                break
             truncated.append(v)
 
-    return plan.model_copy(
-        update={
-            "known_secret_links": [],
-            "waypoints": truncated,
-        }
-    )
+    update_fields: dict[str, object] = {
+        "known_secret_links": [],
+        "waypoints": truncated,
+    }
+    if non_secret_reachable_ids is not None:
+        filtered_targets = [
+            tid for tid in plan.target_location_ids if tid in non_secret_reachable_ids
+        ]
+        filtered_bypass = [
+            ov
+            for ov in plan.bypass_blocked_links
+            if ov.from_location_id in non_secret_reachable_ids
+            and ov.to_location_id in non_secret_reachable_ids
+        ]
+        masked_reason = plan.status_reason
+        if masked_reason and (
+            any(tid not in non_secret_reachable_ids for tid in plan.target_location_ids)
+            or "Target location '" in masked_reason
+        ):
+            masked_reason = "Route currently blocked."
+        update_fields["target_location_ids"] = filtered_targets
+        update_fields["target_index"] = (
+            min(plan.target_index, len(filtered_targets) - 1) if filtered_targets else 0
+        )
+        update_fields["bypass_blocked_links"] = filtered_bypass
+        update_fields["status_reason"] = masked_reason
+
+    return plan.model_copy(update=update_fields)
 
 
 def mask_movement_events_for_player(
@@ -1046,6 +1152,7 @@ def mask_movement_events_for_player(
     edges: Sequence[LocationEdge],
     revealed_edge_ids: Sequence[str] | set[str],
     revealed_edge_pairs: Sequence[tuple[str, str]] | set[tuple[str, str]] = (),
+    non_secret_reachable_ids: set[str] | None = None,
 ) -> list[MovementEvent]:
     """Mask undiscovered secret destination/origin details in movement telemetry for Player Mode."""
     r_ids = set(revealed_edge_ids)
@@ -1059,7 +1166,32 @@ def mask_movement_events_for_player(
             r_ids,
             r_pairs,
         )
-        if not secret_leg:
+        secret_next = bool(
+            ev.next_waypoint_id
+            and _is_leg_undiscovered_secret(
+                ev.from_location_id,
+                ev.next_waypoint_id,
+                edges,
+                r_ids,
+                r_pairs,
+            )
+        )
+        from_hidden = bool(
+            non_secret_reachable_ids is not None
+            and ev.from_location_id
+            and ev.from_location_id not in non_secret_reachable_ids
+        )
+        to_hidden = bool(
+            non_secret_reachable_ids is not None
+            and ev.to_location_id
+            and ev.to_location_id not in non_secret_reachable_ids
+        )
+        next_hidden = bool(
+            non_secret_reachable_ids is not None
+            and ev.next_waypoint_id
+            and ev.next_waypoint_id not in non_secret_reachable_ids
+        )
+        if not (secret_leg or secret_next or from_hidden or to_hidden or next_hidden):
             masked.append(ev)
             continue
         if ev.kind == "arrived_at_player_location":
@@ -1072,10 +1204,12 @@ def mask_movement_events_for_player(
                 )
             )
         else:
+            safe_anchor = "" if from_hidden else ev.from_location_id
             masked.append(
                 ev.model_copy(
                     update={
-                        "to_location_id": ev.from_location_id,
+                        "from_location_id": safe_anchor,
+                        "to_location_id": safe_anchor,
                         "next_waypoint_id": None,
                         "note": f"{ev.unit_name} is in transit."
                         if ev.kind == "in_transit"

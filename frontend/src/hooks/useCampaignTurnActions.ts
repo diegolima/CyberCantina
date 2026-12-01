@@ -675,7 +675,12 @@ export function useCampaignTurnActions({
     partyId: string,
     payload: import("../types").MovementPlanUpdatePayload
   ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
+    if (!bundle) {
+      throw new Error("Campaign state is unavailable.");
+    }
+    if (isStreaming || isPhase4Running) {
+      throw new Error("Wait for the active turn to finish before updating movement routes.");
+    }
     try {
       const updated = await api.patchPartyMovementPlan(
         bundle.campaign.id,
@@ -697,7 +702,12 @@ export function useCampaignTurnActions({
     characterId: string,
     payload: import("../types").MovementPlanUpdatePayload
   ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
+    if (!bundle) {
+      throw new Error("Campaign state is unavailable.");
+    }
+    if (isStreaming || isPhase4Running) {
+      throw new Error("Wait for the active turn to finish before updating movement routes.");
+    }
     try {
       const updated = await api.patchCharacterMovementPlan(
         bundle.campaign.id,

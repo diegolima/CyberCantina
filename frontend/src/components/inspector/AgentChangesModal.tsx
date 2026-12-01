@@ -34,6 +34,7 @@ import {
   formatPhysicalStateResetLabel,
   getPhysicalStanceMeta,
 } from "../../types";
+import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
 import { formatDistanceCompact } from "../../utils/spatialDistance";
 
 function renderPhysicalTransitionContent(
@@ -644,20 +645,72 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
                         .join(", ")}
                     </div>
                   )}
-                  {partyDelta.notes.map((n, idx) => (
-                    <div key={idx} style={{ color: "var(--text-secondary)" }}>
-                      • {n}
-                    </div>
-                  ))}
-                  {(partyDelta.movement_events ?? []).length > 0 && (
-                    <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 3 }}>
-                      {(partyDelta.movement_events ?? []).map((ev, idx) => (
-                        <div key={`${ev.unit_id}-${idx}`} style={{ color: "var(--accent-cyan)", fontSize: "0.74rem" }}>
-                          • {ev.note || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  {(() => {
+                    const movementEvents = partyDelta.movement_events ?? [];
+                    const movementEventNotes = new Set(
+                      movementEvents.map((ev) => (ev.note || "").trim()).filter(Boolean)
+                    );
+                    const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
+                    const playerReachableIds = unlockLore
+                      ? null
+                      : computeNonSecretReachableLocationIds(
+                          bundle.visible_locations ?? [],
+                          bundle.visible_edges ?? [],
+                          {
+                            startLocationId:
+                              (bundle.visible_locations ?? []).find((l) => l.is_starting_location)?.id ??
+                              bundle.visible_locations?.[0]?.id ??
+                              bundle.active_location?.id,
+                            revealedEdgeIds:
+                              turn?.world_snapshot?.revealed_edge_ids ??
+                              bundle.current_world_snapshot?.revealed_edge_ids ??
+                              [],
+                            visitedLocationIds:
+                              turn?.world_snapshot?.visited_location_ids ??
+                              bundle.current_world_snapshot?.visited_location_ids ??
+                              [],
+                            currentLocationId:
+                              turn?.world_snapshot?.active_location_id ??
+                              bundle.active_location?.id,
+                          }
+                        );
+                    const filteredNotes = partyDelta.notes.filter(
+                      (n) => !movementEventNotes.has((n || "").trim())
+                    );
+                    return (
+                      <>
+                        {filteredNotes.map((n, idx) => (
+                          <div key={idx} style={{ color: "var(--text-secondary)" }}>
+                            • {n}
+                          </div>
+                        ))}
+                        {movementEvents.length > 0 && (
+                          <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 3 }}>
+                            {movementEvents.map((ev, idx) => {
+                              const destHidden = Boolean(
+                                playerReachableIds &&
+                                  ev.kind !== "arrived_at_player_location" &&
+                                  ((ev.to_location_id &&
+                                    !playerReachableIds.has(ev.to_location_id)) ||
+                                    (ev.next_waypoint_id &&
+                                      !playerReachableIds.has(ev.next_waypoint_id)))
+                              );
+                              const displayNote = destHidden
+                                ? ev.kind === "in_transit"
+                                  ? `${ev.unit_name} is in transit.`
+                                  : `${ev.unit_name} is moving off-screen.`
+                                : ev.note || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`;
+                              return (
+                                <div key={`${ev.unit_id}-${idx}`} style={{ color: "var(--accent-cyan)", fontSize: "0.74rem" }}>
+                                  • {displayNote}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             )}

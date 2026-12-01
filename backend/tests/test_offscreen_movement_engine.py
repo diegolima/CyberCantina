@@ -25,16 +25,23 @@ from app.engine.movement import (
     build_movement_plan,
     compute_non_secret_reachable_location_ids,
     compute_shortest_path,
+    mask_movement_events_for_player,
+    mask_movement_plan_for_player,
 )
-from app.engine.parties import resolve_phase5_spatial_and_parties
+from app.engine.parties import (
+    render_zone4_party_and_movement_blocks,
+    resolve_phase5_spatial_and_parties,
+)
 from app.prompts import FACTORY_DEFAULT_PROMPTS
 from app.schemas.character import CognitionBlock
 from app.schemas.llm_tools import LlmToolCall
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID,
+    MovementEvent,
     MovementLinkOverride,
     MovementPlan,
     PartyActionSpec,
+    PartyRecord,
 )
 from app.schemas.turn import (
     CharacterAgentDelta,
@@ -971,3 +978,238 @@ async def test_api_spoiler_gating_cow_edges_masking_and_zcc_round_trip(
     assert imp_ev.unit_kind == "solo"
     assert imp_ev.unit_id == imp_solis.id
     assert imp_ev.character_id == imp_solis.id
+
+
+# ---------------------------------------------------------------------------
+# 6. Adversarial Audit Hardening Regressions
+# ---------------------------------------------------------------------------
+
+
+def test_adversarial_masking_cycle_wrap_zone4_and_oracle_guards(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    client, empty_repo, _ = api_env
+    headers, owner_id, _ = api_user_factory("adv_owner", role="admin")
+
+    world = seed_world(
+        empty_repo,
+        owner_id=owner_id,
+        locations=[
+            LocationNodeDraft(key="hub", name="Hub", summary="Hub", description="Hub.", is_starting_location=True),
+            LocationNodeDraft(key="street", name="Street", summary="Street", description="Street."),
+            LocationNodeDraft(key="sec1", name="SecretWing1", summary="Wing 1", description="W1."),
+            LocationNodeDraft(key="sec2", name="SecretWing2", summary="Wing 2", description="W2."),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="hub", to_key="street", direction_label="E", compass_direction="E", distance_meters=140),
+            LocationEdgeDraft(from_key="street", to_key="sec1", direction_label="S1", compass_direction="E", distance_meters=140, is_secret=True),
+            LocationEdgeDraft(from_key="sec1", to_key="sec2", direction_label="S2", compass_direction="E", distance_meters=140, is_secret=False),
+        ],
+    )
+    hub, street, sec1, sec2 = world.locations
+    kira = seed_character(empty_repo, owner_id=owner_id, world_id=world.id, name="Kira")
+    solis = seed_character(empty_repo, owner_id=owner_id, world_id=world.id, name="Solis")
+    vega = seed_character(empty_repo, owner_id=owner_id, world_id=world.id, name="Vega")
+
+    # 1. [A, B, A] cyclic wrap does not stall on duplicate stop index
+    plan_aba = build_movement_plan(
+        current_location_id=hub.id,
+        target_location_ids=[hub.id, street.id, hub.id],
+        edges=world.edges,
+        valid_location_ids={l.id for l in world.locations},
+        loop=True,
+    )
+    assert plan_aba.waypoints == [hub.id, street.id]
+
+    # 2. Multi-hop moved event & intra-secret-wing plans are fully masked in Player Mode
+    reachable = compute_non_secret_reachable_location_ids(
+        world.locations,
+        world.edges,
+        start_location_id=hub.id,
+        revealed_edge_ids=(),
+    )
+    raw_wing_plan = MovementPlan(
+        target_location_ids=[street.id, sec2.id],
+        waypoints=[sec1.id, sec2.id],
+        known_secret_links=[MovementLinkOverride(from_location_id=street.id, to_location_id=sec1.id)],
+        bypass_blocked_links=[MovementLinkOverride(from_location_id=sec1.id, to_location_id=sec2.id)],
+        status="blocked",
+        status_reason=f"Target location '{sec2.id}' no longer exists.",
+    )
+    masked_wing = mask_movement_plan_for_player(
+        raw_wing_plan,
+        edges=world.edges,
+        revealed_edge_ids=(),
+        non_secret_reachable_ids=reachable,
+    )
+    assert masked_wing is not None
+    assert masked_wing.target_location_ids == [street.id]
+    assert masked_wing.waypoints == []
+    assert masked_wing.known_secret_links == []
+    assert masked_wing.bypass_blocked_links == []
+    assert masked_wing.status_reason == "Route currently blocked."
+
+    multi_hop_ev = MovementEvent(
+        unit_kind="solo",
+        unit_id=solis.id,
+        unit_name="Solis",
+        character_id=solis.id,
+        kind="moved",
+        from_location_id=hub.id,
+        to_location_id=sec2.id,
+        note="Solis moved to SecretWing2.",
+    )
+    masked_evs = mask_movement_events_for_player(
+        [multi_hop_ev],
+        edges=world.edges,
+        revealed_edge_ids=(),
+        non_secret_reachable_ids=reachable,
+    )
+    assert masked_evs[0].to_location_id == hub.id
+    assert "SecretWing2" not in masked_evs[0].note
+
+    # 3. Zone 4 <active_parties> excludes in_transit NPC parties at active location
+    transit_party = PartyRecord(
+        id="p_transit",
+        name="Outriders",
+        member_ids=[solis.id, vega.id],
+        leader_id=solis.id,
+        location_id=hub.id,
+        movement_plan=MovementPlan(
+            target_location_ids=[street.id],
+            waypoints=[hub.id, street.id],
+            in_transit=True,
+            leg_elapsed_minutes=1.0,
+        ),
+    )
+    zone4_block = render_zone4_party_and_movement_blocks(
+        active_location_id=hub.id,
+        active_location_name=hub.name,
+        active_parties=[transit_party],
+        pre_turn=PreTurnAnalysis(active_speaker_id=kira.id, speaker_order=[kira.id]),
+        present_characters=[kira],
+        character_name_map={kira.id: "Kira", solis.id: "Solis", vega.id: "Vega"},
+    )
+    assert "Outriders" not in zone4_block
+
+    # 4. Oracle guards, bookmark masking, override_character_location unpause & create_npc_party checks
+    camp = empty_repo.create_campaign(
+        name="Audit Guard Camp",
+        world_id=world.id,
+        character_id=kira.id,
+        character_ids=[kira.id, solis.id, vega.id],
+        character_locations={kira.id: hub.id, solis.id: street.id, vega.id: street.id},
+        owner_id=owner_id,
+    )
+
+    # known_secret_links with nonexistent location ID returns 403 (not 422 oracle) in Player Mode
+    res_no_oracle = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{solis.id}/movement-plan",
+        headers=headers,
+        json={
+            "target_location_ids": [hub.id],
+            "known_secret_links": [{"from_location_id": "fake_a", "to_location_id": "fake_b", "bidirectional": True}],
+        },
+    )
+    assert res_no_oracle.status_code == 403
+
+    # bypass_blocked_links referencing secret-gated room returns 403 in Player Mode
+    res_bypass_secret = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{solis.id}/movement-plan",
+        headers=headers,
+        json={
+            "target_location_ids": [hub.id],
+            "bypass_blocked_links": [{"from_location_id": street.id, "to_location_id": sec1.id, "bidirectional": True}],
+        },
+    )
+    assert res_bypass_secret.status_code == 403
+
+    # Bookmark endpoint masks secret movement state in Player Mode
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": True})
+    client.patch(
+        f"/api/campaigns/{camp.id}/characters/{solis.id}/movement-plan",
+        headers=headers,
+        json={
+            "target_location_ids": [sec1.id],
+            "known_secret_links": [{"from_location_id": street.id, "to_location_id": sec1.id, "bidirectional": True}],
+        },
+    )
+    leaf = empty_repo.get_campaign_state_bundle(camp.id, owner_id=owner_id).active_branch_turns[-1]
+    t_bm_id = "turn_bm_mask"
+    empty_repo.save_turn_node(
+        turn_id=t_bm_id,
+        campaign_id=camp.id,
+        parent_turn_id=leaf.id,
+        depth_index=1,
+        user_message="Hold.",
+        actor_id=kira.id,
+        raw_prose="Waiting.",
+        cognition=CognitionBlock(feeling="Calm", want="Wait", plan="Wait"),
+        pre_turn=PreTurnAnalysis(active_speaker_id=kira.id, speaker_order=[kira.id]),
+        world_snapshot=WorldStateSnapshot(
+            turn_id=t_bm_id,
+            world_timestamp=leaf.world_snapshot.world_timestamp,
+            active_location_id=hub.id,
+            scene_flags=[],
+            campaign_elapsed_minutes=leaf.world_snapshot.campaign_elapsed_minutes,
+            visited_location_ids=leaf.world_snapshot.visited_location_ids,
+            parties=[],
+        ),
+        character_state=leaf.character_states[kira.id].model_copy(update={"turn_id": t_bm_id}),
+        extra_character_states=[leaf.character_states[solis.id].model_copy(update={"turn_id": t_bm_id})],
+        recalled_items=[],
+    )
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": False})
+    res_bm = client.patch(
+        f"/api/campaigns/{camp.id}/turns/{t_bm_id}/bookmark",
+        headers=headers,
+        json={"is_bookmarked": True},
+    )
+    assert res_bm.status_code == 200
+    bm_solis_plan = res_bm.json()["character_states"][solis.id]["movement_plan"]
+    assert bm_solis_plan["known_secret_links"] == []
+    assert bm_solis_plan["target_location_ids"] == []
+
+    # 5. Player Mode cannot inherit a leader's secret route via POST /parties
+    res_inherit_403 = client.post(
+        f"/api/campaigns/{camp.id}/parties",
+        headers=headers,
+        json={"member_ids": [solis.id, vega.id], "inherit_leader_movement_plan": True},
+    )
+    assert res_inherit_403.status_code == 403
+
+    # Clear secret route, set public route on Vega, and confirm create_npc_party elects plan holder
+    client.patch(f"/api/campaigns/{camp.id}/characters/{solis.id}/movement-plan", headers=headers, json={"clear": True})
+    client.patch(
+        f"/api/campaigns/{camp.id}/characters/{vega.id}/movement-plan",
+        headers=headers,
+        json={"target_location_ids": [hub.id]},
+    )
+    res_inherit_ok = client.post(
+        f"/api/campaigns/{camp.id}/parties",
+        headers=headers,
+        json={"member_ids": [solis.id, vega.id], "inherit_leader_movement_plan": True},
+    )
+    assert res_inherit_ok.status_code == 200
+    party_created = next(p for p in res_inherit_ok.json()["current_world_snapshot"]["parties"] if USER_PARTY_MEMBER_ID not in p["member_ids"])
+    assert party_created["leader_id"] == vega.id
+    assert party_created["movement_plan"] is not None
+    assert party_created["movement_plan"]["target_location_ids"] == [hub.id]
+
+    # 6. override_character_location unpauses paused_in_player_party companion cleanly
+    empty_repo.override_character_location(camp.id, solis.id, hub.id, owner_id=owner_id)
+    empty_repo.update_character_movement_plan(camp.id, solis.id, target_location_ids=[street.id], owner_id=owner_id)
+    with empty_repo._connect() as conn:
+        solis_paused = empty_repo.get_campaign_state_bundle(camp.id, owner_id=owner_id).character_states[solis.id].movement_plan.model_copy(
+            update={"status": "paused_in_player_party"}
+        )
+        cur_leaf = empty_repo.get_campaign(camp.id, owner_id=owner_id).active_leaf_turn_id
+        conn.execute(
+            "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
+            (solis_paused.model_dump_json(), cur_leaf, solis.id),
+        )
+        conn.commit()
+    res_unpause = empty_repo.override_character_location(camp.id, solis.id, street.id, owner_id=owner_id)
+    assert res_unpause.character_states[solis.id].movement_plan is not None
+    assert res_unpause.character_states[solis.id].movement_plan.status in ("moving", "arrived")

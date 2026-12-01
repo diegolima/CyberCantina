@@ -10,6 +10,7 @@ from typing import Any
 from app.engine.movement import (
     build_movement_plan,
     compute_non_secret_reachable_location_ids,
+    get_in_transit_character_ids,
     reroute_movement_plan_after_relocation,
 )
 from app.engine.parties import (
@@ -493,6 +494,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     world.edges,
                     valid_location_ids=valid_location_ids,
                     player_location_id=leaf_turn.world_snapshot.active_location_id,
+                    force_resume=(prev_st.movement_plan.status == "paused_in_player_party"),
                 )
                 has_updated_char_plan = True
         conn = self._connect()
@@ -725,6 +727,31 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
 
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
+    def _resolve_player_reachable_ids(
+        self,
+        *,
+        world: WorldRecord,
+        leaf_turn: Any,
+        unit_location_id: str,
+    ) -> set[str]:
+        start_loc_id = next(
+            (loc.id for loc in world.locations if loc.is_starting_location),
+            world.locations[0].id if world.locations else leaf_turn.world_snapshot.active_location_id,
+        )
+        revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
+            world.id,
+            leaf_turn.world_snapshot.revealed_edge_ids,
+        )
+        return compute_non_secret_reachable_location_ids(
+            world.locations,
+            world.edges,
+            start_location_id=start_loc_id,
+            revealed_edge_ids=revealed_ids,
+            revealed_edge_pairs=revealed_pairs,
+            visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
+            current_location_id=unit_location_id,
+        )
+
     def _validate_and_build_movement_plan(
         self,
         *,
@@ -747,12 +774,18 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                 collapsed.append(cid)
         if not collapsed:
             raise ValueError("Movement plan must include at least one target location ID.")
+
+        k_links = list(known_secret_links or [])
+        b_links = list(bypass_blocked_links or [])
+        if not unlock_lore and k_links:
+            raise ForbiddenMovementPlanError(
+                "known_secret_links overrides require GM Mode (Unlock Lore)."
+            )
+
         for tid in collapsed:
             if tid not in valid_ids:
                 raise ValueError(f"Unknown location '{tid}' for world '{world.id}'.")
 
-        k_links = list(known_secret_links or [])
-        b_links = list(bypass_blocked_links or [])
         for ov in [*k_links, *b_links]:
             if ov.from_location_id not in valid_ids or ov.to_location_id not in valid_ids:
                 raise ValueError("Movement link override references unknown location ID.")
@@ -762,31 +795,20 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             raise ValueError("Cyclic patrol loops require at least 2 distinct target locations.")
 
         if not unlock_lore:
-            if k_links:
-                raise ForbiddenMovementPlanError(
-                    "known_secret_links overrides require GM Mode (Unlock Lore)."
-                )
-            start_loc_id = next(
-                (loc.id for loc in world.locations if loc.is_starting_location),
-                world.locations[0].id if world.locations else leaf_turn.world_snapshot.active_location_id,
-            )
-            revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
-                world.id,
-                leaf_turn.world_snapshot.revealed_edge_ids,
-            )
-            reachable = compute_non_secret_reachable_location_ids(
-                world.locations,
-                world.edges,
-                start_location_id=start_loc_id,
-                revealed_edge_ids=revealed_ids,
-                revealed_edge_pairs=revealed_pairs,
-                visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
-                current_location_id=unit_location_id,
+            reachable = self._resolve_player_reachable_ids(
+                world=world,
+                leaf_turn=leaf_turn,
+                unit_location_id=unit_location_id,
             )
             for tid in collapsed:
                 if tid not in reachable:
                     raise ForbiddenMovementPlanError(
                         f"Target location '{tid}' is gated behind an undiscovered secret passage."
+                    )
+            for ov in b_links:
+                if ov.from_location_id not in reachable or ov.to_location_id not in reachable:
+                    raise ForbiddenMovementPlanError(
+                        "bypass_blocked_links overrides cannot reference secret-gated locations in Player Mode."
                     )
 
         return build_movement_plan(
@@ -826,14 +848,36 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             dict.fromkeys([campaign.character_id, *(campaign.participant_character_ids or []), *all_char_locations.keys()])
         )
         name_map = self._load_character_names(participant_ids)
+        clean_member_ids = list(dict.fromkeys(str(m).strip() for m in member_ids if str(m).strip()))
+        in_transit_ids = get_in_transit_character_ids(
+            leaf_turn.world_snapshot.parties,
+            leaf_turn.character_states,
+        )
+        for mid in clean_member_ids:
+            if mid in in_transit_ids:
+                label = name_map.get(mid, mid)
+                raise ValueError(
+                    f"{label} is currently in transit and cannot form a party until arriving."
+                )
+
+        preferred_leaders = (
+            [
+                cid
+                for cid in clean_member_ids
+                if (st := leaf_turn.character_states.get(cid)) is not None and st.movement_plan is not None
+            ]
+            if inherit_leader_movement_plan
+            else []
+        )
         updated_parties, created = create_npc_only_party(
             leaf_turn.world_snapshot.parties,
-            member_ids=member_ids,
+            member_ids=clean_member_ids,
             member_locations=all_char_locations,
             name=name,
             shared_goal=shared_goal,
             turn_id=leaf_turn.id,
             name_map=name_map,
+            preferred_leader_ids=preferred_leaders,
         )
 
         branch_turns = self.get_branch_turn_chain(leaf_turn.id)
@@ -841,12 +885,13 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         world = self.get_world(
             campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
         )
+        unlock_lore = bool(campaign.world_settings.unlock_lore)
         party_plan: MovementPlan | None = None
         if movement_plan_spec is not None and not movement_plan_spec.get("clear", False):
             party_plan = self._validate_and_build_movement_plan(
                 world=world,
                 leaf_turn=leaf_turn,
-                unlock_lore=bool(campaign.world_settings.unlock_lore),
+                unlock_lore=unlock_lore,
                 unit_location_id=created.location_id,
                 target_location_ids=list(movement_plan_spec.get("target_location_ids") or []),
                 loop=bool(movement_plan_spec.get("loop", False)),
@@ -864,8 +909,26 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         elif inherit_leader_movement_plan:
             leader_st = leaf_turn.character_states.get(created.leader_id)
             if leader_st is not None and leader_st.movement_plan is not None:
+                raw_leader_plan = leader_st.movement_plan
+                if not unlock_lore:
+                    if raw_leader_plan.known_secret_links:
+                        raise ForbiddenMovementPlanError(
+                            "Cannot inherit a route with secret links in Player Mode."
+                        )
+                    reachable = self._resolve_player_reachable_ids(
+                        world=world,
+                        leaf_turn=leaf_turn,
+                        unit_location_id=created.location_id,
+                    )
+                    if any(tid not in reachable for tid in raw_leader_plan.target_location_ids) or any(
+                        ov.from_location_id not in reachable or ov.to_location_id not in reachable
+                        for ov in raw_leader_plan.bypass_blocked_links
+                    ):
+                        raise ForbiddenMovementPlanError(
+                            "Cannot inherit a route targeting secret-gated locations in Player Mode."
+                        )
                 party_plan = reroute_movement_plan_after_relocation(
-                    leader_st.movement_plan,
+                    raw_leader_plan,
                     created.location_id,
                     world.edges,
                     valid_location_ids={loc.id for loc in world.locations},
