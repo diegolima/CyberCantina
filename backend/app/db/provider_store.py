@@ -181,9 +181,9 @@ class ProviderStore:
             if oai_adapter is not None:
                 base_label = oai_adapter.display_name
             elif type == "browser_ollama":
-                base_label = "Local Ollama (Browser)"
+                base_label = "Ollama (Browser Relay)"
             elif type == "webgpu":
-                base_label = "Browser WebGPU"
+                base_label = "WebGPU"
             else:
                 base_label = type.capitalize()
             display = self.unique_default_name(base_label, scope=scope, owner_id=owner_id)

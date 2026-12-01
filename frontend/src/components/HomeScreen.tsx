@@ -607,8 +607,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div className="home-webgpu-notice-body">
                 <div className="home-webgpu-notice-title">
                   {isWebGpuUnsupported
-                    ? "Browser WebGPU is unavailable on this browser or GPU"
-                    : "In-Browser WebGPU is pre-configured out of the box"}
+                    ? "WebGPU is unavailable on this browser or GPU"
+                    : "WebGPU is pre-configured out of the box"}
                 </div>
                 <div className="home-webgpu-notice-text">
                   {isWebGpuUnsupported ? (
@@ -616,7 +616,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {webgpuCaps?.reason ||
                         relay?.webgpuError ||
                         "This browser cannot run WebGPU models."}{" "}
-                      Add a <strong>Local Ollama (Browser)</strong> or{" "}
+                      Add an <strong>Ollama (Browser Relay)</strong> or{" "}
                       <strong>OpenRouter</strong> provider to start generating turns.
                     </>
                   ) : (

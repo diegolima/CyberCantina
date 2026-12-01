@@ -31,6 +31,16 @@ import {
 } from "../../types";
 import { PROVIDER_COLORS, ProviderColorPill, describeProbeError } from "./ProviderBadges";
 import { useProviders } from "./ProvidersContext";
+import { InfoTooltip } from "../shared/InfoTooltip";
+import {
+  DEFAULT_NAME_BY_TYPE,
+  PRESET_NAMES,
+  PRESET_URLS,
+  describeProviderReference,
+  getDefaultUrlForType,
+  getProviderTypeGroups,
+  pickSuggestedProviderColor,
+} from "./providerFormHelpers";
 
 type EditorProps =
   | {
@@ -54,45 +64,6 @@ const PRESET_CLOUD_HOSTS = new Set([
   "api.nano-gpt.com",
 ]);
 
-const DEFAULT_URL_BY_TYPE: Record<ProviderType, string> = {
-  ollama: "",
-  openai_compat: "",
-  openrouter: "https://openrouter.ai/api/v1",
-  aihorde: "https://oai.stablehorde.net/v1",
-  nanogpt: "https://nano-gpt.com/api/v1",
-  browser_ollama: "http://localhost:11434",
-  webgpu: "webgpu://browser",
-};
-
-const DEFAULT_NAME_BY_TYPE: Record<ProviderType, string> = {
-  ollama: "",
-  openai_compat: "OpenAI API",
-  openrouter: "OpenRouter",
-  aihorde: "AI Horde",
-  nanogpt: "NanoGPT",
-  browser_ollama: "Local Ollama (Browser)",
-  webgpu: "Browser WebGPU",
-};
-
-const PRESET_NAMES = new Set([
-  "Ollama",
-  "OpenAI API",
-  "OpenRouter",
-  "AI Horde",
-  "NanoGPT",
-  "Local Ollama (Browser)",
-  "Browser WebGPU",
-]);
-
-const PRESET_URLS = new Set([
-  "https://openrouter.ai/api/v1",
-  "https://oai.stablehorde.net/v1",
-  "https://nano-gpt.com/api/v1",
-  "https://api.nano-gpt.com/api/v1",
-  "http://localhost:11434",
-  "webgpu://browser",
-]);
-
 function isPresetCloudOrSentinelUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed || trimmed === "webgpu://browser") return true;
@@ -110,12 +81,6 @@ function hostOf(raw: string): string | null {
   } catch {
     return null;
   }
-}
-
-function describeReference(ref: ProviderReference): string {
-  if (ref.kind === "user_override") return `${ref.user_count} user override(s) (will reset to defaults)`;
-  if (ref.kind === "embedding") return "the embedding engine";
-  return `the ${ref.role ?? "model"} role`;
 }
 
 /** Create / edit form for one provider. Saves and deletes commit immediately. */
@@ -137,14 +102,18 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
           ? existing.credential_storage === "browser"
           : credentialStoreMode === "prefer_browser");
 
-  const [providerType, setProviderType] = useState<ProviderType>(existing?.type ?? "ollama");
+  const initialType: ProviderType = existing?.type ?? "ollama";
+  const [providerType, setProviderType] = useState<ProviderType>(initialType);
   const [name, setName] = useState(existing?.name ?? "");
-  const [url, setUrl] = useState(existing?.base_url ?? "");
+  const [url, setUrl] = useState(
+    existing?.base_url ?? getDefaultUrlForType(initialType, scope)
+  );
   const [token, setToken] = useState("");
   const [clearToken, setClearToken] = useState(false);
   const [storeInBrowser, setStoreInBrowser] = useState(initialStoreInBrowser);
-  const [color, setColor] = useState<ProviderColor>(existing?.color ?? "neutral");
-  const [enabled, setEnabled] = useState(existing?.is_enabled ?? true);
+  const [color, setColor] = useState<ProviderColor>(
+    existing?.color ?? pickSuggestedProviderColor(store.providers)
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -161,7 +130,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
   const isWebGpu = providerType === "webgpu";
   const isBrowserOllama = providerType === "browser_ollama";
   const isBrowserLocal = isWebGpu || isBrowserOllama;
-  const showBrowserTypes = true;
+  const typeGroups = getProviderTypeGroups(scope);
   const showBrowserCredentialOption = !isBrowserLocal && scope === "user";
   const browserCheckDisabled =
     deleteOnly ||
@@ -251,7 +220,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
     hostChanged && effectiveHasSavedToken && !token && !clearToken;
   const canSave = !urlMissing && !tokenMissing && !saving && !tokenRequired && (props.mode === "create" || name.trim() !== "");
 
-  const defaultUrlFor = (ptype: ProviderType): string => DEFAULT_URL_BY_TYPE[ptype] ?? "";
+  const defaultUrlFor = (ptype: ProviderType): string => getDefaultUrlForType(ptype, scope);
 
   const selectProviderType = (nextType: ProviderType) => {
     setProviderType(nextType);
@@ -261,9 +230,9 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
       setName(DEFAULT_NAME_BY_TYPE[nextType]);
     }
     if (nextType === "webgpu") {
-      setUrl(DEFAULT_URL_BY_TYPE.webgpu);
+      setUrl(getDefaultUrlForType("webgpu", scope));
     } else if (!url || PRESET_URLS.has(url) || isPresetCloudOrSentinelUrl(url)) {
-      setUrl(DEFAULT_URL_BY_TYPE[nextType]);
+      setUrl(getDefaultUrlForType(nextType, scope));
     }
   };
 
@@ -390,7 +359,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
           type: providerType,
           scope,
           color,
-          is_enabled: enabled,
+          is_enabled: true,
           credential_storage: effectiveStoreInBrowser ? "browser" : "server",
           settings: {
             base_url: effectiveUrl,
@@ -413,7 +382,6 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             expected_version: p.version,
             name: name.trim() !== p.name ? name.trim() : undefined,
             color: color !== p.color ? color : undefined,
-            is_enabled: enabled !== p.is_enabled ? enabled : undefined,
             base_url:
               !isWebGpu && url.trim() !== (p.base_url ?? "")
                 ? effectiveUrl || undefined
@@ -435,7 +403,6 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             expected_version: p.version,
             name: name.trim() !== p.name ? name.trim() : undefined,
             color: color !== p.color ? color : undefined,
-            is_enabled: enabled !== p.is_enabled ? enabled : undefined,
             base_url:
               !isWebGpu && url.trim() !== (p.base_url ?? "")
                 ? effectiveUrl || undefined
@@ -452,7 +419,6 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             expected_version: p.version,
             name: name.trim() !== p.name ? name.trim() : undefined,
             color: color !== p.color ? color : undefined,
-            is_enabled: enabled !== p.is_enabled ? enabled : undefined,
             base_url:
               !isWebGpu && url.trim() !== (p.base_url ?? "")
                 ? effectiveUrl || undefined
@@ -512,74 +478,26 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
 
       <div className="form-group">
         <label className="form-label">Provider Type</label>
-        <div className="provider-type-grid">
-          <button
-            type="button"
-            disabled={deleteOnly || props.mode === "edit"}
-            className={`btn ${providerType === "ollama" ? "btn--primary" : "btn--subtle"}`}
-            style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-            onClick={() => selectProviderType("ollama")}
-          >
-            Ollama (Host Server)
-          </button>
-          {showBrowserTypes && (
-            <>
-              <button
-                type="button"
-                disabled={deleteOnly || props.mode === "edit"}
-                className={`btn ${providerType === "browser_ollama" ? "btn--primary" : "btn--subtle"}`}
-                style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-                onClick={() => selectProviderType("browser_ollama")}
-              >
-                {scope === "system" ? "Local Ollama (User's Browser)" : "Local Ollama (Browser)"}
-              </button>
-              <button
-                type="button"
-                disabled={deleteOnly || props.mode === "edit"}
-                className={`btn ${providerType === "webgpu" ? "btn--primary" : "btn--subtle"}`}
-                style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-                onClick={() => selectProviderType("webgpu")}
-              >
-                In-Browser WebGPU
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            disabled={deleteOnly || props.mode === "edit"}
-            className={`btn ${providerType === "openai_compat" ? "btn--primary" : "btn--subtle"}`}
-            style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-            onClick={() => selectProviderType("openai_compat")}
-          >
-            OpenAI-Compatible API
-          </button>
-          <button
-            type="button"
-            disabled={deleteOnly || props.mode === "edit"}
-            className={`btn ${providerType === "openrouter" ? "btn--primary" : "btn--subtle"}`}
-            style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-            onClick={() => selectProviderType("openrouter")}
-          >
-            OpenRouter (Cloud API)
-          </button>
-          <button
-            type="button"
-            disabled={deleteOnly || props.mode === "edit"}
-            className={`btn ${providerType === "nanogpt" ? "btn--primary" : "btn--subtle"}`}
-            style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-            onClick={() => selectProviderType("nanogpt")}
-          >
-            NanoGPT (Cloud API)
-          </button>
-          <button
-            type="button"
-            disabled={deleteOnly || props.mode === "edit"}
-            className={`btn ${providerType === "aihorde" ? "btn--primary" : "btn--subtle"}`}
-            style={{ padding: "7px 10px", fontSize: "0.8rem" }}
-            onClick={() => selectProviderType("aihorde")}
-          >
-            AI Horde (Crowdsourced)
-          </button>
+        <div className="provider-type-groups">
+          {typeGroups.map((group) => (
+            <div key={group.id} className="provider-type-group">
+              <div className="provider-type-group-label">{group.label}</div>
+              <div className="provider-type-grid">
+                {group.items.map((item) => (
+                  <button
+                    key={item.type}
+                    type="button"
+                    disabled={deleteOnly || props.mode === "edit"}
+                    className={`btn ${providerType === item.type ? "btn--primary" : "btn--subtle"}`}
+                    style={{ padding: "7px 10px", fontSize: "0.8rem" }}
+                    onClick={() => selectProviderType(item.type)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -593,7 +511,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             placeholder={
               props.mode === "create"
                 ? providerType === "openai_compat"
-                  ? "Defaults to “OpenAI API”"
+                  ? "Defaults to “OpenAI-Compatible”"
                   : providerType === "openrouter"
                   ? "Defaults to “OpenRouter”"
                   : providerType === "nanogpt"
@@ -601,9 +519,9 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
                   : providerType === "aihorde"
                   ? "Defaults to “AI Horde”"
                   : providerType === "browser_ollama"
-                  ? "Defaults to “Local Ollama (Browser)”"
+                  ? "Defaults to “Ollama (Browser Relay)”"
                   : providerType === "webgpu"
-                  ? "Defaults to “Browser WebGPU”"
+                  ? "Defaults to “WebGPU”"
                   : "Defaults to “Ollama”"
                 : undefined
             }
@@ -613,23 +531,34 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
         </div>
         {!isWebGpu && (
           <div className="form-group">
-            <label className="form-label">
-              {isBrowserOllama
-                ? "Local Ollama URL"
-                : providerType === "openai_compat"
-                  ? "API Base URL"
-                  : "Server URL"}{" "}
-              {providerType === "openai_compat" ? (
-                <span className="form-hint">(e.g. OpenAI, Groq, Together, vLLM, LM Studio, llama.cpp)</span>
-              ) : providerType === "openrouter" ? (
-                <span className="form-hint">(default: openrouter.ai/api/v1)</span>
-              ) : providerType === "nanogpt" ? (
-                <span className="form-hint">(default: nano-gpt.com/api/v1)</span>
-              ) : providerType === "aihorde" ? (
-                <span className="form-hint">(default: oai.stablehorde.net/v1)</span>
-              ) : isBrowserOllama ? (
+            <label className="form-label provider-label-row">
+              <span>
+                {isBrowserOllama
+                  ? "Local Ollama URL"
+                  : providerType === "openai_compat"
+                    ? "API Base URL"
+                    : "Server URL"}
+              </span>
+              {isBrowserOllama ? (
                 <span className="form-hint">(loopback only: localhost or 127.0.0.1)</span>
-              ) : null}
+              ) : (
+                <InfoTooltip
+                  align="right"
+                  text={
+                    providerType === "openai_compat"
+                      ? "Compatible with OpenAI, Groq, Together, vLLM, LM Studio, llama.cpp, and similar endpoints."
+                      : providerType === "openrouter"
+                        ? "Default endpoint: https://openrouter.ai/api/v1"
+                        : providerType === "nanogpt"
+                          ? "Default endpoint: https://nano-gpt.com/api/v1"
+                          : providerType === "aihorde"
+                            ? "Default endpoint: https://oai.stablehorde.net/v1"
+                            : scope === "system"
+                              ? "Default local server URL: http://localhost:11434 (use http://host.docker.internal:11434 if running CyberCantina inside Docker)."
+                              : "Remote Ollama endpoint URL (must be publicly reachable; private or loopback addresses are blocked for personal providers)."
+                  }
+                />
+              )}
             </label>
             <input
               className="form-input"
@@ -789,33 +718,43 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             onChange={(e) => setToken(e.target.value)}
           />
           {showBrowserCredentialOption && (
-            <label
-              className="provider-inline-check"
-              style={{
-                marginTop: 6,
-                opacity: browserCheckDisabled ? 0.72 : 1,
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={effectiveStoreInBrowser}
-                disabled={browserCheckDisabled}
-                onChange={(e) => {
-                  setStoreInBrowser(e.target.checked);
-                  setTestResult(null);
+            <div className="provider-inline-check-row">
+              <label
+                className="provider-inline-check"
+                style={{
+                  marginTop: 0,
+                  opacity: browserCheckDisabled ? 0.72 : 1,
                 }}
-              />
-              <span>
-                Store in Browser only{" "}
-                <span className="form-hint">
-                  {credentialStoreMode === "server_only"
-                    ? "(disabled by administrator: server storage only)"
-                    : credentialStoreMode === "browser_only"
-                      ? "(enforced by administrator)"
-                      : "(key stays in this browser; requests run directly from your browser)"}
+              >
+                <input
+                  type="checkbox"
+                  checked={effectiveStoreInBrowser}
+                  disabled={browserCheckDisabled}
+                  onChange={(e) => {
+                    setStoreInBrowser(e.target.checked);
+                    setTestResult(null);
+                  }}
+                />
+                <span>
+                  Store in Browser only
+                  {(credentialStoreMode === "server_only" ||
+                    credentialStoreMode === "browser_only") && (
+                    <>
+                      {" "}
+                      <span className="form-hint">
+                        {credentialStoreMode === "server_only"
+                          ? "(disabled by administrator: server storage only)"
+                          : "(enforced by administrator)"}
+                      </span>
+                    </>
+                  )}
                 </span>
-              </span>
-            </label>
+              </label>
+              <InfoTooltip
+                align="left"
+                text="When checked, your API key stays in this browser and requests run directly from your browser instead of the server."
+              />
+            </div>
           )}
           {props.mode === "edit" &&
             existing?.credential_storage !== "browser" &&
@@ -874,16 +813,6 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
           ))}
         </div>
       </div>
-
-      <label className="provider-inline-check">
-        <input
-          type="checkbox"
-          checked={enabled}
-          disabled={deleteOnly}
-          onChange={(e) => setEnabled(e.target.checked)}
-        />
-        Enabled (selectable for models)
-      </label>
 
       {testResult && (
         <div
@@ -969,7 +898,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
       {blockers.length > 0 && (
         <ul className="provider-blockers">
           {blockers.map((b, i) => (
-            <li key={i}>Used by {describeReference(b)}</li>
+            <li key={i}>Used by {describeProviderReference(b)}</li>
           ))}
         </ul>
       )}

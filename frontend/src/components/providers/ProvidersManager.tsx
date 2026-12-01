@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { LLMProvider, ProviderCredentialStoreMode } from "../../types";
+import { InfoTooltip } from "../shared/InfoTooltip";
 import { ProviderChip } from "./ProviderBadges";
 import { ProviderCard } from "./ProviderCard";
 import { ProviderEditor } from "./ProviderEditor";
@@ -34,6 +35,7 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   const system = store.providers.filter((p) => p.scope === "system");
   const personal = store.providers.filter((p) => p.scope === "user");
   const canAddPersonal = !isAdminArea && allowUserProviders;
+  const showFooterProbe = isAdminArea ? system.length > 0 : personal.length > 0;
 
   const renderCard = (p: LLMProvider, canEdit: boolean) => (
     <ProviderCard
@@ -50,43 +52,56 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
 
   return (
     <div className="providers-manager">
-      <div className="providers-toolbar">
+      {!isAdminArea && (
         <div className="providers-intro">
-          {isAdminArea
-            ? "A provider supplies LLM inference (Ollama on the host server, Local Ollama in each user's browser, In-Browser WebGPU, OpenRouter, or AI Horde). Pick system defaults in the Models tab."
-            : "System providers are managed by the administrator and listed here with their last known status."}
+          System providers are managed by the administrator and listed here with their last known status.
         </div>
-        {(isAdminArea || personal.length > 0) && (
-          <button type="button" className="btn btn-sm" onClick={() => void store.probeAll({ force: true })}>
-            <RefreshCw size={13} /> {isAdminArea ? "Check all" : "Check mine"}
-          </button>
-        )}
-      </div>
+      )}
 
       {store.loadError && <div className="auth-alert auth-alert-error">{store.loadError}</div>}
-      {store.loading && store.providers.length === 0 && <div className="ui-empty-state ui-empty-state--left">Loading providers…</div>}
+      {store.loading && store.providers.length === 0 && (
+        <div className="ui-empty-state ui-empty-state--left">Loading providers…</div>
+      )}
 
       <section>
         <div className="providers-section-title">
-          System providers
+          <span className="providers-section-heading">
+            <span>System providers</span>
+            {isAdminArea && (
+              <InfoTooltip
+                placement="bottom"
+                align="left"
+                text="Providers supply LLM inference endpoints or browser runtimes. Configure connections here, then assign models to roles in the Models tab."
+              />
+            )}
+          </span>
           {isAdminArea && (
-            <button type="button" className="btn btn-sm" onClick={() => setAdding(true)} disabled={adding}>
+            <button
+              type="button"
+              className="btn btn-sm btn-amber"
+              onClick={() => setAdding(true)}
+              disabled={adding}
+            >
               <Plus size={13} /> Add provider
             </button>
           )}
         </div>
-          {adding && isAdminArea && (
-            <div className="provider-card expanded">
-              <ProviderEditor
-                mode="create"
-                scope="system"
-                credentialStoreMode={credentialStoreMode}
-                onDone={() => setAdding(false)}
-              />
-            </div>
-          )}
+        {adding && isAdminArea && (
+          <div className="provider-card expanded">
+            <ProviderEditor
+              mode="create"
+              scope="system"
+              credentialStoreMode={credentialStoreMode}
+              onDone={() => setAdding(false)}
+            />
+          </div>
+        )}
         {system.length === 0 && !store.loading && (
-          <div className="ui-empty-state ui-empty-state--left">No system providers are configured yet.</div>
+          <div className="ui-empty-state ui-empty-state--left">
+            {isAdminArea
+              ? "No system providers are configured yet. Add one here, then assign it to roles in the Models tab."
+              : "No system providers are configured yet."}
+          </div>
         )}
         {isAdminArea
           ? system.map((p) => renderCard(p, true))
@@ -103,9 +118,14 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
       {!isAdminArea && (
         <section>
           <div className="providers-section-title">
-            Your personal providers
+            <span>Your personal providers</span>
             {canAddPersonal && (
-              <button type="button" className="btn btn-sm" onClick={() => setAdding(true)} disabled={adding}>
+              <button
+                type="button"
+                className="btn btn-sm btn-amber"
+                onClick={() => setAdding(true)}
+                disabled={adding}
+              >
                 <Plus size={13} /> Add provider
               </button>
             )}
@@ -127,12 +147,20 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
           )}
           {allowUserProviders && personal.length === 0 && !adding && (
             <div className="ui-empty-state ui-empty-state--left">
-              You have no personal providers. Add OpenRouter, AI Horde, your own Local Ollama (via
-              browser), or In-Browser WebGPU (zero install).
+              You have no personal providers. Add OpenRouter, AI Horde, your own Ollama (Browser Relay), or
+              WebGPU (zero install).
             </div>
           )}
           {personal.map((p) => renderCard(p, true))}
         </section>
+      )}
+
+      {showFooterProbe && (
+        <div className="providers-footer-actions">
+          <button type="button" className="btn btn-sm" onClick={() => void store.probeAll({ force: true })}>
+            <RefreshCw size={13} /> {isAdminArea ? "Check all" : "Check mine"}
+          </button>
+        </div>
       )}
     </div>
   );

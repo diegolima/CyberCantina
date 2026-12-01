@@ -89,7 +89,7 @@ def test_browser_providers_crud_scope_and_client_probe(env) -> None:
     )
     assert lo.status_code == 201
     lo_id = lo.json()["id"]
-    assert lo.json()["name"] == "Local Ollama (Browser)"
+    assert lo.json()["name"] == "Ollama (Browser Relay)"
     assert lo.json()["base_url"] == "http://localhost:11434"
 
     # Non-loopback rejected for browser_ollama
@@ -108,7 +108,7 @@ def test_browser_providers_crud_scope_and_client_probe(env) -> None:
     )
     assert wg.status_code == 201
     wg_body = wg.json()
-    assert wg_body["name"] == "Browser WebGPU"
+    assert wg_body["name"] == "WebGPU"
     assert wg_body["base_url"] == "webgpu://browser"
     assert any(m["name"] == DEFAULT_WEBGPU_MODEL for m in wg_body["cached_models"])
 

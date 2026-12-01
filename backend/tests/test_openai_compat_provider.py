@@ -346,7 +346,7 @@ def test_openai_compat_provider_crud_and_purge(env, monkeypatch: pytest.MonkeyPa
     assert r_sys.status_code == 201, r_sys.text
     body_sys = r_sys.json()
     assert body_sys["type"] == "openai_compat"
-    assert body_sys["name"] == "OpenAI API"
+    assert body_sys["name"] == "OpenAI-Compatible"
     assert body_sys["base_url"] == "http://localhost:1234/v1"
     assert body_sys["has_bearer_token"] is False
 

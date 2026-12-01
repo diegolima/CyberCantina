@@ -426,6 +426,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
               reindexing={reindexing}
               handleReindex={handleReindex}
               handleSaveSettings={handleSaveSettings}
+              onOpenProvidersTab={() => handleSelectTab("providers")}
             />
           )}
 

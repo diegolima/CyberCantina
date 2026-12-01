@@ -1148,3 +1148,95 @@
   border-radius: 999px;
   border: 1px solid var(--border-glass-strong);
 }
+
+/* =========================================================================
+   Admin Models Tab — Policies, Empty Notice & Collapsible Advanced Card
+   ========================================================================= */
+
+.admin-empty-providers-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-policy-check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-advanced-card {
+  padding: 0;
+  gap: 0;
+}
+
+.admin-advanced-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  border-radius: 8px;
+}
+
+.admin-advanced-toggle:hover {
+  background: var(--surface-glass-1);
+}
+
+.admin-advanced-toggle:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
+}
+
+.admin-advanced-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-advanced-summary {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.admin-advanced-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.admin-advanced-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.admin-advanced-subsection + .admin-advanced-subsection {
+  margin-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.admin-subsection-title {
+  font-weight: 600;
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}

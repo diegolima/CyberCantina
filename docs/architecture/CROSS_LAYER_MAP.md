@@ -945,6 +945,7 @@ erDiagram
 | `frontend/src/components/providers/ProviderEditor.tsx` |
 | `frontend/src/components/providers/ProvidersContext.tsx` |
 | `frontend/src/components/providers/ProvidersManager.tsx` |
+| `frontend/src/components/providers/providerFormHelpers.ts` |
 
 #### `components/shared`
 

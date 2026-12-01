@@ -207,7 +207,7 @@ describe("Browser credential store UI", () => {
         />
       </ProvidersProvider>
     );
-    expect(nanoGptEditorHtml).toContain("NanoGPT (Cloud API)");
+    expect(nanoGptEditorHtml).toContain(">NanoGPT<");
     expect(nanoGptEditorHtml).toContain("NanoGPT API Key");
 
     const openAiCompatEditorHtml = renderToStaticMarkup(
@@ -226,7 +226,7 @@ describe("Browser credential store UI", () => {
         />
       </ProvidersProvider>
     );
-    expect(openAiCompatEditorHtml).toContain("OpenAI-Compatible API");
+    expect(openAiCompatEditorHtml).toContain(">OpenAI-Compatible<");
     expect(openAiCompatEditorHtml).toContain("API Key / Bearer token");
     expect(openAiCompatEditorHtml).toContain("https://api.openai.com/v1");
   });

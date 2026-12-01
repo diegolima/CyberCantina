@@ -107,6 +107,7 @@ flowchart TD
     b_9 --> b_20
     b_9 --> b_21
     b_11 --> b_1
+    b_11 --> b_12
     b_11 --> b_17
     b_11 --> b_19
     b_11 --> b_20
@@ -162,7 +163,7 @@ flowchart TD
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |
 | `components/party` | 1 | `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 3 | *(leaf)* |
-| `components/providers` | 5 | `api`, `local`, `providers`, `types` |
+| `components/providers` | 6 | `api`, `components/shared`, `local`, `providers`, `types` |
 | `components/shared` | 14 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 8 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |

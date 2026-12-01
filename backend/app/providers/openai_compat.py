@@ -67,7 +67,7 @@ class OpenAICompatProvider:
     """Base adapter for any OpenAI-compatible HTTP API (/models, /chat/completions, /embeddings)."""
 
     provider_type: str = "openai_compat"
-    display_name: str = "OpenAI API"
+    display_name: str = "OpenAI-Compatible"
     default_base_url: str | None = None
     requires_server_api_key: bool = False
     persist_probed_models: bool = True

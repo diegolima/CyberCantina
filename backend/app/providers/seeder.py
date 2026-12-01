@@ -247,7 +247,7 @@ def auto_provision_webgpu_for_user(
         return None
 
     record = store.create(
-        name="Browser WebGPU",
+        name="WebGPU",
         type="webgpu",
         scope="user",
         owner_id=user_id,
@@ -294,7 +294,7 @@ async def ensure_first_boot_webgpu_default(
     settings_path: Path | None = None,
     probe_ollama: Callable[[], Awaitable[bool]] | None = None,
 ) -> bool:
-    """On a brand-new install with no reachable server Ollama, pre-configure system Browser WebGPU.
+    """On a brand-new install with no reachable server Ollama, pre-configure system WebGPU.
 
     Leaves existing installs (``seed_report.skipped``) and explicitly configured endpoints
     (``ACTOR_BASE_URL`` / ``CLERK_BASE_URL``) untouched.
@@ -315,7 +315,7 @@ async def ensure_first_boot_webgpu_default(
         return False
 
     wg = store.create(
-        name="Browser WebGPU",
+        name="WebGPU",
         type="webgpu",
         scope="system",
         owner_id=None,
@@ -354,7 +354,7 @@ async def ensure_first_boot_webgpu_default(
     if settings_path is not None:
         persist_settings(app_settings)
     store.set_meta(meta_key, "1")
-    logger.info("Pre-configured Browser WebGPU as default system provider (no server Ollama detected on first boot).")
+    logger.info("Pre-configured WebGPU as default system provider (no server Ollama detected on first boot).")
     return True
 
 

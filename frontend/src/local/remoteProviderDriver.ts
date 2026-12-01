@@ -235,7 +235,7 @@ interface ProbeContext {
  */
 class OpenAiCompatAdapter {
   readonly type: OpenAiCompatDriverType = "openai_compat";
-  readonly label: string = "OpenAI API";
+  readonly label: string = "OpenAI-Compatible";
   readonly defaultBaseUrl: string | null = null;
   readonly requireHttps: boolean = false;
   readonly requiresBrowserChatToken: boolean = false;
