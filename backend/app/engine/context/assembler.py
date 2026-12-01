@@ -9,6 +9,7 @@ from app.engine.mentions import (
     decompose_user_message,
     filter_user_message_for_character,
 )
+from app.engine.movement import format_recent_arrivals_cue
 from app.engine.telemetry import active_turn_telemetry
 from app.schemas.character import (
     CharacterRecord,
@@ -89,6 +90,7 @@ async def resolve_phase2_turn_context(
     recall_budget_cognition_tokens: int | None = None,
     recall_budget_prose_tokens: int | None = None,
     narrative_voice: NarrativeVoice = "first_person",
+    recent_arrivals_cue: str | None = None,
 ) -> TurnContextBundle:
     """Phase 2: Scoped RAG & Context Resolution.
     Computes query embeddings once and partitions memory items between shared scene items
@@ -245,6 +247,20 @@ async def resolve_phase2_turn_context(
         all_character_states=all_character_states,
     )
 
+    eff_arrivals_cue = (
+        recent_arrivals_cue
+        if recent_arrivals_cue is not None
+        else format_recent_arrivals_cue(
+            (
+                leaf_turn.post_turn.party_event_delta.movement_events
+                if leaf_turn.post_turn and leaf_turn.post_turn.party_event_delta
+                else ()
+            ),
+            location_names={loc.id: loc.name for loc in world.locations},
+            active_location_id=active_location.id,
+        )
+    )
+
     return TurnContextBundle(
         world=world,
         branch_turns=branch_turns,
@@ -271,6 +287,7 @@ async def resolve_phase2_turn_context(
         recall_budget_cognition_tokens=recall_budget_cognition_tokens,
         active_parties=list(leaf_turn.world_snapshot.parties or []),
         narrative_voice=narrative_voice,
+        recent_arrivals_cue=eff_arrivals_cue,
     )
 
 
@@ -315,6 +332,7 @@ def assemble_four_zone_messages(
     narrative_voice: NarrativeVoice | None = None,
     pov_character: CharacterRecord | None = None,
     routing_prompt_addendum: str = "",
+    recent_arrivals_cue: str | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -464,6 +482,19 @@ def assemble_four_zone_messages(
         if recalled_items
         else []
     )
+    eff_arrivals_cue = (
+        recent_arrivals_cue
+        if recent_arrivals_cue is not None
+        else format_recent_arrivals_cue(
+            (
+                leaf_turn.post_turn.party_event_delta.movement_events
+                if leaf_turn.post_turn and leaf_turn.post_turn.party_event_delta
+                else ()
+            ),
+            location_names={loc.id: loc.name for loc in world.locations},
+            active_location_id=active_location.id,
+        )
+    )
     zone4_content = build_zone4_ephemeral_tail_frame(
         user_message=user_message,
         character=zone_pov_char,
@@ -498,6 +529,7 @@ def assemble_four_zone_messages(
         newly_spawned_prop_ids=newly_spawned_prop_ids,
         narrative_voice=narrative_voice,
         routing_prompt_addendum=routing_prompt_addendum,
+        recent_arrivals_cue=eff_arrivals_cue,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

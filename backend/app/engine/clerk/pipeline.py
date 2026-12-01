@@ -43,10 +43,12 @@ from app.engine.mentions import (
     MentionTargetScope,
     decompose_user_message,
 )
+from app.engine.movement import advance_all_offscreen_movements
 from app.engine.parties import (
     find_member_party,
     resolve_phase5_spatial_and_parties,
 )
+from app.schemas.party import MovementPlan, PartyEventDelta
 from app.engine.phase2_context import resolve_character_previous_state
 from app.engine.spatial_geometry import (
     CandidateKnownLocation,
@@ -1329,6 +1331,7 @@ async def run_phase5_post_turn_clerk(
     first_visit_cards = []
     first_visit_media = []
     merged_visited_containers = list(prev_visited_containers)
+    world_rec = None
     try:
         camp_rec = repo.get_campaign(campaign_id)
         world_rec = repo.get_world(
@@ -1557,6 +1560,23 @@ async def run_phase5_post_turn_clerk(
     ):
         cogs_for_resolution[completed_turn.actor_id] = completed_turn.cognition
 
+    if world_rec is None:
+        try:
+            world_rec = repo.get_world(
+                world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign_id
+            )
+        except Exception:
+            world_rec = None
+
+    prior_char_movement_plans: dict[str, MovementPlan | None] = {
+        cid: st.movement_plan
+        for cid, st in (completed_turn.character_states or {}).items()
+    }
+    for cid, prev_st in prev_states_by_char.items():
+        if prior_char_movement_plans.get(cid) is None and prev_st.movement_plan is not None:
+            prior_char_movement_plans[cid] = prev_st.movement_plan
+    phase5_char_plans: dict[str, MovementPlan | None] = {}
+
     resolved_parties, resolved_end_locs, party_event_delta = resolve_phase5_spatial_and_parties(
         prior_parties=list(completed_turn.world_snapshot.parties or []),
         start_location_id=active_location.id,
@@ -1569,6 +1589,10 @@ async def run_phase5_post_turn_clerk(
         party_action=completed_turn.pre_turn.party_action,
         turn_id=completed_turn.id,
         name_map=char_name_map,
+        prior_char_movement_plans=prior_char_movement_plans,
+        updated_char_plans_out=phase5_char_plans,
+        edges=world_rec.edges if world_rec is not None else (),
+        valid_location_ids={loc.id for loc in world_rec.locations} if world_rec is not None else set(),
     )
     updated_world_snapshot.parties = resolved_parties
 
@@ -1619,6 +1643,7 @@ async def run_phase5_post_turn_clerk(
                 active_want=prev_st.active_want,
                 active_plan=prev_st.active_plan,
                 arc_objective=prev_st.arc_objective,
+                movement_plan=prev_st.movement_plan,
                 relationship_notes=dict(prev_st.relationship_notes),
                 equipped=list(prev_st.equipped),
                 inventory=list(prev_st.inventory),
@@ -1753,6 +1778,7 @@ async def run_phase5_post_turn_clerk(
                 active_want=new_want,
                 active_plan=new_plan,
                 arc_objective=next_arc_objective,
+                movement_plan=prev_st.movement_plan,
                 relationship_notes=merged_rel,
                 equipped=new_equipped,
                 inventory=new_inventory,
@@ -1890,6 +1916,128 @@ async def run_phase5_post_turn_clerk(
                 updated_states_by_char[rem_char.id] = materialize_snapshot_with_care(
                     rem_snap, rem_post_care
                 )
+
+    # 4.2. Deterministic Off-Screen Multi-Turn Movement Engine
+    tick_char_plans: dict[str, MovementPlan | None] = {}
+    moved_char_locs: dict[str, str] = {}
+    movement_events = []
+    if world_rec is not None:
+        offscreen_input_states: dict[str, CharacterStateSnapshot] = {
+            cid: st for cid, st in (completed_turn.character_states or {}).items()
+        }
+        for cid, st in updated_states_by_char.items():
+            offscreen_input_states[cid] = st
+        for cid, st in list(offscreen_input_states.items()):
+            upd: dict[str, object] = {}
+            if cid in resolved_end_locs and resolved_end_locs[cid] != st.current_location_id:
+                upd["current_location_id"] = resolved_end_locs[cid]
+            if cid in phase5_char_plans:
+                upd["movement_plan"] = phase5_char_plans[cid]
+            if upd:
+                offscreen_input_states[cid] = st.model_copy(update=upd)
+
+        (
+            final_parties,
+            tick_char_plans,
+            moved_char_locs,
+            movement_events,
+        ) = advance_all_offscreen_movements(
+            parties=updated_world_snapshot.parties,
+            character_states=offscreen_input_states,
+            character_names=char_name_map,
+            edges=world_rec.edges,
+            locations=world_rec.locations,
+            start_player_location_id=active_location.id,
+            new_player_location_id=new_location_id,
+            elapsed_minutes=turn_elapsed,
+        )
+        updated_world_snapshot.parties = final_parties
+
+    touched_char_ids = (
+        set(phase5_char_plans.keys())
+        | set(tick_char_plans.keys())
+        | set(moved_char_locs.keys())
+    )
+    if touched_char_ids:
+        participants_lookup = {kp.id: kp for kp in known_participants}
+        for kp in scene_characters:
+            participants_lookup.setdefault(kp.id, kp)
+        for cid in touched_char_ids:
+            existing = updated_states_by_char.get(cid)
+            if existing is not None:
+                upd: dict[str, object] = {}
+                if cid in moved_char_locs:
+                    upd["current_location_id"] = moved_char_locs[cid]
+                if cid in tick_char_plans:
+                    upd["movement_plan"] = tick_char_plans[cid]
+                elif cid in phase5_char_plans:
+                    upd["movement_plan"] = phase5_char_plans[cid]
+                if upd:
+                    updated_states_by_char[cid] = existing.model_copy(update=upd)
+                continue
+
+            base_prev = (completed_turn.character_states or {}).get(cid) or prev_states_by_char.get(cid)
+            if base_prev is None:
+                continue
+            next_loc = moved_char_locs.get(
+                cid, resolved_end_locs.get(cid, base_prev.current_location_id)
+            )
+            if cid in tick_char_plans:
+                next_plan = tick_char_plans[cid]
+            elif cid in phase5_char_plans:
+                next_plan = phase5_char_plans[cid]
+            else:
+                next_plan = base_prev.movement_plan
+
+            char_obj = participants_lookup.get(cid)
+            if char_obj is not None:
+                c_prior_care = ensure_snapshot_care_state(
+                    base_prev,
+                    char_obj.baseline_psyche,
+                    elapsed_minutes=prior_elapsed,
+                )
+                c_proj_care = project_care_to_minute(
+                    c_prior_care,
+                    target_elapsed_minutes=new_campaign_elapsed,
+                    psyche=char_obj.baseline_psyche,
+                )
+                loc_changed = next_loc != base_prev.current_location_id
+                next_st, next_ctx, _ = resolve_post_turn_physical_state(
+                    base_prev.physical_stance,
+                    base_prev.physical_context,
+                    base_prev.physical_stance,
+                    base_prev.physical_context,
+                    location_changed=loc_changed,
+                    time_elapsed_minutes=turn_elapsed,
+                )
+                rebuilt = base_prev.model_copy(
+                    update={
+                        "turn_id": completed_turn.id,
+                        "current_location_id": next_loc,
+                        "movement_plan": next_plan,
+                        "physical_stance": next_st,
+                        "physical_context": next_ctx,
+                    }
+                )
+                updated_states_by_char[cid] = materialize_snapshot_with_care(
+                    rebuilt, c_proj_care
+                )
+            else:
+                updated_states_by_char[cid] = base_prev.model_copy(
+                    update={
+                        "turn_id": completed_turn.id,
+                        "current_location_id": next_loc,
+                        "movement_plan": next_plan,
+                    }
+                )
+
+    if movement_events:
+        if party_event_delta is None:
+            party_event_delta = PartyEventDelta()
+        party_event_delta.movement_events.extend(movement_events)
+        for mv_ev in movement_events:
+            if mv_ev.kind == "arrived_at_player_location" and mv_ev.note:
+                party_event_delta.notes.append(mv_ev.note)
 
     # 4.5. Prose-Verified Gossip Protocol & Player Direct Revelations
     verified_gossip: list[PersonaGossipEvent] = []

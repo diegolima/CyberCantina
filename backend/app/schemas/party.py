@@ -13,6 +13,95 @@ PartyInviteDecision = Literal["accept", "refuse"]
 PartyActionKind = Literal["invite", "leave", "kick", "disband"]
 PartyActionSource = Literal["slash_command", "party_modal"]
 LocationOverrideMoveMode = Literal["party", "alone", "subset"]
+MovementPlanMode = Literal["manual", "routine"]
+MovementPlanStatus = Literal[
+    "moving",
+    "dwelling",
+    "arrived",
+    "paused_on_scene",
+    "paused_in_player_party",
+    "blocked",
+]
+MovementEventKind = Literal[
+    "moved",
+    "in_transit",
+    "arrived_destination",
+    "arrived_at_player_location",
+    "rerouted",
+    "blocked",
+]
+
+
+class MovementLinkOverride(BaseModel):
+    """Per-unit override allowing traversal over a specific secret or blocked link."""
+
+    from_location_id: str
+    to_location_id: str
+    bidirectional: bool = True
+
+    @model_validator(mode="after")
+    def _normalize_ids(self) -> MovementLinkOverride:
+        self.from_location_id = str(self.from_location_id or "").strip()
+        self.to_location_id = str(self.to_location_id or "").strip()
+        if not self.from_location_id or not self.to_location_id:
+            raise ValueError("MovementLinkOverride endpoints must be non-empty location IDs.")
+        return self
+
+
+class MovementPlan(BaseModel):
+    """Deterministic multi-turn navigation route and live transit state for an NPC party or solo NPC."""
+
+    mode: MovementPlanMode = "manual"
+    target_location_ids: list[str] = Field(min_length=1)
+    loop: bool = False
+    dwell_minutes: int = Field(default=0, ge=0, le=10080)
+    unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
+    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list)
+
+    status: MovementPlanStatus = "moving"
+    status_reason: str | None = None
+    target_index: int = Field(default=0, ge=0)
+    waypoints: list[str] = Field(default_factory=list)
+    leg_elapsed_minutes: float = Field(default=0.0, ge=0.0)
+    dwell_remaining_minutes: float = Field(default=0.0, ge=0.0)
+    in_transit: bool = False
+
+    @model_validator(mode="after")
+    def _normalize_targets_and_state(self) -> MovementPlan:
+        collapsed: list[str] = []
+        for raw_loc in self.target_location_ids:
+            loc_id = str(raw_loc or "").strip()
+            if not loc_id:
+                continue
+            if not collapsed or collapsed[-1] != loc_id:
+                collapsed.append(loc_id)
+        if not collapsed:
+            raise ValueError("MovementPlan must include at least one non-empty target location ID.")
+        self.target_location_ids = collapsed
+        self.waypoints = [str(w).strip() for w in self.waypoints if str(w or "").strip()]
+        if self.target_index >= len(collapsed):
+            self.target_index = 0
+        if self.status_reason is not None:
+            sr = self.status_reason.strip()
+            self.status_reason = sr or None
+        return self
+
+
+class MovementEvent(BaseModel):
+    """Structured telemetry event emitted when an off-screen NPC party or solo NPC moves, stalls, or arrives."""
+
+    unit_kind: Literal["party", "solo"]
+    unit_id: str
+    unit_name: str
+    party_id: str | None = None
+    character_id: str | None = None
+    kind: MovementEventKind
+    from_location_id: str
+    to_location_id: str
+    next_waypoint_id: str | None = None
+    progress_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    note: str = ""
 
 
 class PartyRecord(BaseModel):
@@ -25,6 +114,7 @@ class PartyRecord(BaseModel):
     location_id: str
     shared_goal: str | None = None
     formed_at_turn_id: str | None = None
+    movement_plan: MovementPlan | None = None
 
     @model_validator(mode="after")
     def _validate_and_normalize(self) -> PartyRecord:
@@ -95,6 +185,7 @@ class PartyEventDelta(BaseModel):
     stayed_behind_ids: list[str] = Field(default_factory=list)
     followed_player_ids: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    movement_events: list[MovementEvent] = Field(default_factory=list)
 
 
 class StartingNpcPartySpec(BaseModel):

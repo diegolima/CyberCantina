@@ -30,6 +30,7 @@ import type {
   TurnNodeRecord,
 } from "../../types";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
+import { getPlayerArrivalEventsFromTurn } from "../../utils/movementHelpers";
 import { formatPartyActionBadgeLabel } from "../../utils/partyCommand";
 import {
   isNarratorTurnNode,
@@ -391,7 +392,8 @@ export const TurnCard: React.FC<TurnCardProps> = ({
               (ped.formed_party_ids?.length ?? 0) > 0 ||
               (ped.disbanded_party_ids?.length ?? 0) > 0 ||
               (ped.stayed_behind_ids?.length ?? 0) > 0 ||
-              (ped.followed_player_ids?.length ?? 0) > 0)
+              (ped.followed_player_ids?.length ?? 0) > 0 ||
+              (ped.movement_events?.length ?? 0) > 0)
           ) {
             mutations += 1;
           }
@@ -1362,6 +1364,16 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                         ★ {turn.post_turn.notable_event_summary}
                       </span>
                     )}
+                    {!isRoot &&
+                      getPlayerArrivalEventsFromTurn(turn.post_turn).map((ev, idx) => (
+                        <span
+                          key={`${ev.unit_id}-${idx}`}
+                          className="turn-arrival-pill"
+                          title={ev.note || `${ev.unit_name} arrived here`}
+                        >
+                          {ev.note || `${ev.unit_name} arrived at scene`}
+                        </span>
+                      ))}
 
                     {/* Phase 4 Clerk & Character Agent Badges ("Pills") */}
                     {!isRoot && (

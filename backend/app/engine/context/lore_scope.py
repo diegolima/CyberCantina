@@ -10,6 +10,7 @@ from app.config import (
     ModelProfile,
     settings,
 )
+from app.engine.movement import get_in_transit_character_ids
 from app.schemas.character import (
     CharacterRecord,
     CharacterStateSnapshot,
@@ -292,6 +293,12 @@ def was_character_present_on_turn(turn: TurnNodeRecord, character_id: str) -> bo
     """Return True if character_id was present in the turn's active_location (or was the speaker)."""
     if turn.actor_id == character_id:
         return True
+    in_transit_ids = get_in_transit_character_ids(
+        turn.world_snapshot.parties,
+        turn.character_states,
+    )
+    if character_id in in_transit_ids:
+        return False
     if turn.character_states and character_id in turn.character_states:
         return (
             turn.character_states[character_id].current_location_id

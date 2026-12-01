@@ -6,6 +6,7 @@ import {
   LogOut,
   MapPin,
   Plus,
+  Route,
   Trash2,
   UserMinus,
   UserPlus,
@@ -17,8 +18,10 @@ import {
   type CharacterRecord,
   type CharacterStateSnapshot,
   type CreateNpcPartyPayload,
+  type LocationEdge,
   type LocationNode,
   type MechanicsTopicId,
+  type MovementPlanUpdatePayload,
   type PartyActionSpec,
   type PartyRecord,
 } from "../../types";
@@ -29,6 +32,11 @@ import {
   getNpcOnlyParties,
   getPlayerParty,
 } from "../../utils/partyHelpers";
+import {
+  formatTransitStatusLabel,
+  isCharacterInTransit,
+} from "../../utils/movementHelpers";
+import { MovementPlanEditor } from "./MovementPlanEditor";
 
 export interface PartyManagementModalProps {
   isOpen: boolean;
@@ -36,6 +44,10 @@ export interface PartyManagementModalProps {
   parties: PartyRecord[];
   activeLocationId: string;
   locations: LocationNode[];
+  edges?: LocationEdge[];
+  revealedEdgeIds?: string[];
+  visitedLocationIds?: string[];
+  unlockLore?: boolean;
   presentCharacterIds: string[];
   characterRecords: Record<string, CharacterRecord>;
   characterStates: Record<string, CharacterStateSnapshot>;
@@ -48,6 +60,14 @@ export interface PartyManagementModalProps {
   ) => void | Promise<void>;
   onCreateNpcParty: (payload: CreateNpcPartyPayload) => void | Promise<void>;
   onDisbandNpcParty: (partyId: string) => void | Promise<void>;
+  onPatchPartyMovementPlan?: (
+    partyId: string,
+    payload: MovementPlanUpdatePayload
+  ) => void | Promise<void>;
+  onPatchCharacterMovementPlan?: (
+    characterId: string,
+    payload: MovementPlanUpdatePayload
+  ) => void | Promise<void>;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
 }
 
@@ -57,6 +77,10 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   parties,
   activeLocationId,
   locations,
+  edges = [],
+  revealedEdgeIds = [],
+  visitedLocationIds = [],
+  unlockLore = false,
   presentCharacterIds,
   characterRecords,
   characterStates,
@@ -66,6 +90,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   onOverrideCharacterLocation,
   onCreateNpcParty,
   onDisbandNpcParty,
+  onPatchPartyMovementPlan,
+  onPatchCharacterMovementPlan,
   onOpenMechanicsHelp,
 }) => {
   const [actionMessage, setActionMessage] = useState("");
@@ -81,6 +107,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   const [npcBuilderMembers, setNpcBuilderMembers] = useState<string[]>([]);
   const [npcBuilderName, setNpcBuilderName] = useState("");
   const [npcBuilderGoal, setNpcBuilderGoal] = useState("");
+  const [npcBuilderInheritRoute, setNpcBuilderInheritRoute] = useState(false);
+  const [expandedRouteKey, setExpandedRouteKey] = useState<string | null>(null);
   const [showSoloSection, setShowSoloSection] = useState(false);
 
   const playerLabel = (personaName || "").trim() || "You";
@@ -119,6 +147,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     const grouped: Record<string, CharacterRecord[]> = {};
     for (const ch of Object.values(characterRecords)) {
       if (getCharacterParty(parties, ch.id)) continue;
+      if (isCharacterInTransit(ch.id, parties, characterStates)) continue;
       const locId =
         characterStates[ch.id]?.current_location_id || activeLocationId;
       if (!grouped[locId]) grouped[locId] = [];
@@ -228,9 +257,11 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
         member_ids: npcBuilderMembers,
         name: npcBuilderName.trim() || null,
         shared_goal: npcBuilderGoal.trim() || null,
+        inherit_leader_movement_plan: npcBuilderInheritRoute,
       });
       setNpcBuilderName("");
       setNpcBuilderGoal("");
+      setNpcBuilderInheritRoute(false);
       setNpcBuilderMembers([]);
       setShowCreateNpcForm(false);
     } catch (err) {
@@ -719,6 +750,16 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                     />
                   </div>
 
+                  <label className="movement-checkbox-label" style={{ fontSize: "0.75rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={npcBuilderInheritRoute}
+                      disabled={isLocked}
+                      onChange={(e) => setNpcBuilderInheritRoute(e.target.checked)}
+                    />
+                    <span>Inherit elected leader's active solo route (if any)</span>
+                  </label>
+
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
                     <button
                       type="submit"
@@ -752,6 +793,12 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                           Goal: {party.shared_goal}
                         </div>
                       )}
+                      {party.movement_plan && (
+                        <div className="movement-status-badge" style={{ marginTop: 4 }}>
+                          <Route size={11} />
+                          <span>{formatTransitStatusLabel(party.movement_plan, locNameById)}</span>
+                        </div>
+                      )}
                     </div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       <span className="party-pill party-pill--subtle">
@@ -762,8 +809,49 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                         <Crown size={11} />
                         Leader: {getCharName(party.leader_id)}
                       </span>
+                      {onPatchPartyMovementPlan && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          disabled={isLocked}
+                          onClick={() =>
+                            setExpandedRouteKey((prev) =>
+                              prev === `party:${party.id}` ? null : `party:${party.id}`
+                            )
+                          }
+                          style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                        >
+                          <Route size={11} />
+                          <span>{party.movement_plan ? "Edit Route" : "Set Route"}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {expandedRouteKey === `party:${party.id}` && onPatchPartyMovementPlan && (
+                    <MovementPlanEditor
+                      unitKind="party"
+                      unitId={party.id}
+                      unitLabel={party.name || "NPC Party"}
+                      currentLocationId={party.location_id}
+                      existingPlan={party.movement_plan}
+                      locations={locations}
+                      edges={edges}
+                      revealedEdgeIds={revealedEdgeIds}
+                      visitedLocationIds={visitedLocationIds}
+                      unlockLore={unlockLore}
+                      isLocked={isLocked}
+                      onCancel={() => setExpandedRouteKey(null)}
+                      onSave={async (payload) => {
+                        try {
+                          await onPatchPartyMovementPlan(party.id, payload);
+                          setExpandedRouteKey(null);
+                        } catch (err) {
+                          setLocalError(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                    />
+                  )}
 
                   <div className="party-member-list">
                     {party.member_ids.map((mid) => {
@@ -885,43 +973,93 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                   {soloCharacters.map((ch) => {
                     const curLoc = getCharCurrentLoc(ch.id);
                     const targetLoc = getMoveTarget(ch.id);
+                    const soloPlan = characterStates[ch.id]?.movement_plan ?? null;
+                    const routeOpen = expandedRouteKey === `solo:${ch.id}`;
                     return (
-                      <div key={ch.id} className="party-member-row">
-                        <span className="party-member-name">
-                          {ch.name}{" "}
-                          <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                            ({locNameById[curLoc] || curLoc})
+                      <div key={ch.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div className="party-member-row">
+                          <span className="party-member-name">
+                            {ch.name}{" "}
+                            <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                              ({locNameById[curLoc] || curLoc})
+                            </span>
+                            {soloPlan && (
+                              <span className="movement-status-badge" style={{ marginLeft: 8 }}>
+                                <Route size={10} />
+                                <span>{formatTransitStatusLabel(soloPlan, locNameById)}</span>
+                              </span>
+                            )}
                           </span>
-                        </span>
-                        <div className="party-member-actions">
-                          <select
-                            aria-label={`Relocate ${ch.name}`}
-                            className="field-select party-relocate-select"
-                            value={targetLoc}
-                            disabled={isLocked}
-                            onChange={(e) =>
-                              setMoveTargets((prev) => ({
-                                ...prev,
-                                [ch.id]: e.target.value,
-                              }))
-                            }
-                          >
-                            {locations.map((loc) => (
-                              <option key={loc.id} value={loc.id}>
-                                {loc.name}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            disabled={isLocked || targetLoc === curLoc}
-                            onClick={() => void handleRelocateChar(ch.id)}
-                            style={{ fontSize: "0.72rem", padding: "3px 8px" }}
-                          >
-                            Move
-                          </button>
+                          <div className="party-member-actions">
+                            {onPatchCharacterMovementPlan && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={isLocked}
+                                onClick={() =>
+                                  setExpandedRouteKey((prev) =>
+                                    prev === `solo:${ch.id}` ? null : `solo:${ch.id}`
+                                  )
+                                }
+                                style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                              >
+                                <Route size={11} />
+                                <span>{soloPlan ? "Edit Route" : "Set Route"}</span>
+                              </button>
+                            )}
+                            <select
+                              aria-label={`Relocate ${ch.name}`}
+                              className="field-select party-relocate-select"
+                              value={targetLoc}
+                              disabled={isLocked}
+                              onChange={(e) =>
+                                setMoveTargets((prev) => ({
+                                  ...prev,
+                                  [ch.id]: e.target.value,
+                                }))
+                              }
+                            >
+                              {locations.map((loc) => (
+                                <option key={loc.id} value={loc.id}>
+                                  {loc.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={isLocked || targetLoc === curLoc}
+                              onClick={() => void handleRelocateChar(ch.id)}
+                              style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                            >
+                              Move
+                            </button>
+                          </div>
                         </div>
+                        {routeOpen && onPatchCharacterMovementPlan && (
+                          <MovementPlanEditor
+                            unitKind="solo"
+                            unitId={ch.id}
+                            unitLabel={ch.name}
+                            currentLocationId={curLoc}
+                            existingPlan={soloPlan}
+                            locations={locations}
+                            edges={edges}
+                            revealedEdgeIds={revealedEdgeIds}
+                            visitedLocationIds={visitedLocationIds}
+                            unlockLore={unlockLore}
+                            isLocked={isLocked}
+                            onCancel={() => setExpandedRouteKey(null)}
+                            onSave={async (payload) => {
+                              try {
+                                await onPatchCharacterMovementPlan(ch.id, payload);
+                                setExpandedRouteKey(null);
+                              } catch (err) {
+                                setLocalError(err instanceof Error ? err.message : String(err));
+                              }
+                            }}
+                          />
+                        )}
                       </div>
                     );
                   })}

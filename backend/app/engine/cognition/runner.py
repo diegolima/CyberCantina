@@ -123,6 +123,7 @@ async def run_character_cognition_agent(
     branch_turns: Sequence[TurnNodeRecord] | None = None,
     world_timestamp: str | None = None,
     character_name_map: Mapping[str, str] | None = None,
+    recent_arrivals_cue: str = "",
 ) -> CognitionBlock:
     """Execute a single character subconscious cognition agent turn."""
     template = system_prompt_template or get_default_prompt(
@@ -479,6 +480,11 @@ async def run_character_cognition_agent(
         persona_name=known_persona.name if known_persona is not None else None,
     )
     party_ctx_block = f"{party_cognition_section}\n\n" if party_cognition_section else ""
+    arrivals_ctx_block = (
+        f"{recent_arrivals_cue.strip()}\n\n"
+        if recent_arrivals_cue and recent_arrivals_cue.strip()
+        else ""
+    )
 
     eff_public = public_message if public_message is not None else user_message
     directed_sections: list[str] = []
@@ -495,6 +501,7 @@ async def run_character_cognition_agent(
 
     user_prompt += (
         f"{party_ctx_block}"
+        f"{arrivals_ctx_block}"
         f"Shared Scene Action (Observed by everyone in the room):\n"
         f"\"{eff_public}\""
         f"{directed_block}"
@@ -775,6 +782,7 @@ async def run_phase3_multi_cognition(
                         branch_turns=context.branch_turns,
                         world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
                         character_name_map=context.character_name_map,
+                        recent_arrivals_cue=context.recent_arrivals_cue,
                     )
                 used_fallback = False
             except ContentFilterBlockedError:
@@ -881,6 +889,7 @@ async def run_phase3_multi_cognition(
                     branch_turns=context.branch_turns,
                     world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
                     character_name_map=context.character_name_map,
+                    recent_arrivals_cue=context.recent_arrivals_cue,
                 )
                 used_fallback = False
             except ContentFilterBlockedError:

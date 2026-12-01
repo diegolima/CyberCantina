@@ -608,6 +608,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
       isPrimary,
       partyRole = null,
       partyName = null,
+      transitStatusLabel = null,
     } = characterEntry;
 
     const { equippedList, inventoryList } = splitLegacyWornItems(
@@ -1133,6 +1134,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               elsewhereLocationName={elsewhereLocationName}
               partyRole={partyRole}
               partyName={partyName}
+              transitStatusLabel={transitStatusLabel}
               locations={locations}
               isMutatingLocked={isMutatingLocked}
               onRelocateCharacter={onRelocateCharacter}

@@ -476,6 +476,7 @@ CREATE TABLE IF NOT EXISTS character_states (
     physical_stance TEXT NOT NULL DEFAULT 'unspecified',
     physical_context TEXT NOT NULL DEFAULT '',
     arc_objective_json TEXT NULL,
+    movement_plan_json TEXT NULL,
     PRIMARY KEY (turn_id, character_id)
 );
 

@@ -6,7 +6,11 @@ import asyncio
 from typing import Any
 
 from app.auth import get_current_user
-from app.db.repository import UNSET, ChapterBoundaryConflictError
+from app.db.repository import (
+    UNSET,
+    ChapterBoundaryConflictError,
+    ForbiddenMovementPlanError,
+)
 from app.dependencies import (
     get_effective_user_model_settings,
     get_repo,
@@ -46,6 +50,7 @@ from app.routers.campaign_routes.schemas_and_gate import (
     CharacterLocationOverrideRequest,
     ItemEquipToggleRequest,
     LocationOverrideRequest,
+    MovementPlanUpdateRequest,
     PartyCreateRequest,
     TurnBookmarkSummaryResponse,
     TurnBookmarkUpdateRequest,
@@ -471,12 +476,101 @@ async def create_campaign_npc_party(
                 req.member_ids,
                 name=req.name,
                 shared_goal=req.shared_goal,
+                movement_plan_spec=(
+                    req.movement_plan.model_dump() if req.movement_plan is not None else None
+                ),
+                inherit_leader_movement_plan=req.inherit_leader_movement_plan,
                 owner_id=current_user.id,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Campaign not found.") from exc
+        except ForbiddenMovementPlanError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Secret route targets or link overrides require GM Mode.",
+            ) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Invalid NPC party creation request.") from exc
+
+
+@router.patch(
+    "/api/campaigns/{campaign_id}/parties/{party_id}/movement-plan",
+    response_model=CampaignStateBundle,
+)
+async def update_campaign_party_movement_plan(
+    campaign_id: str,
+    party_id: str,
+    req: MovementPlanUpdateRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Assign, replace, or clear an off-screen NPC party's movement plan."""
+    async with campaign_turn_gate.lock_for(campaign_id):
+        try:
+            return await asyncio.to_thread(
+                _resolve_facade_attr("get_repo", get_repo)().update_party_movement_plan,
+                campaign_id,
+                party_id,
+                clear=req.clear,
+                target_location_ids=req.target_location_ids,
+                loop=req.loop,
+                dwell_minutes=req.dwell_minutes,
+                unit_speed_modifier=req.unit_speed_modifier,
+                known_secret_links=req.known_secret_links,
+                bypass_blocked_links=req.bypass_blocked_links,
+                owner_id=current_user.id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Campaign or party not found.") from exc
+        except ForbiddenMovementPlanError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Secret route targets or link overrides require GM Mode.",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid party movement plan request.",
+            ) from exc
+
+
+@router.patch(
+    "/api/campaigns/{campaign_id}/characters/{character_id}/movement-plan",
+    response_model=CampaignStateBundle,
+)
+async def update_campaign_character_movement_plan(
+    campaign_id: str,
+    character_id: str,
+    req: MovementPlanUpdateRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Assign, replace, or clear a solo NPC's off-screen movement plan."""
+    async with campaign_turn_gate.lock_for(campaign_id):
+        try:
+            return await asyncio.to_thread(
+                _resolve_facade_attr("get_repo", get_repo)().update_character_movement_plan,
+                campaign_id,
+                character_id,
+                clear=req.clear,
+                target_location_ids=req.target_location_ids,
+                loop=req.loop,
+                dwell_minutes=req.dwell_minutes,
+                unit_speed_modifier=req.unit_speed_modifier,
+                known_secret_links=req.known_secret_links,
+                bypass_blocked_links=req.bypass_blocked_links,
+                owner_id=current_user.id,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Campaign or character not found.") from exc
+        except ForbiddenMovementPlanError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Secret route targets or link overrides require GM Mode.",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid character movement plan request.",
+            ) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/parties/{party_id}", response_model=CampaignStateBundle)

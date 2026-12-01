@@ -671,6 +671,50 @@ export function useCampaignTurnActions({
     }
   };
 
+  const handlePatchPartyMovementPlan = async (
+    partyId: string,
+    payload: import("../types").MovementPlanUpdatePayload
+  ) => {
+    if (!bundle || isStreaming || isPhase4Running) return;
+    try {
+      const updated = await api.patchPartyMovementPlan(
+        bundle.campaign.id,
+        partyId,
+        payload
+      );
+      setBundle(updated);
+    } catch (err) {
+      setStreamError({
+        kind: "action",
+        message: err instanceof Error ? err.message : String(err),
+        retryable: false,
+      });
+      throw err;
+    }
+  };
+
+  const handlePatchCharacterMovementPlan = async (
+    characterId: string,
+    payload: import("../types").MovementPlanUpdatePayload
+  ) => {
+    if (!bundle || isStreaming || isPhase4Running) return;
+    try {
+      const updated = await api.patchCharacterMovementPlan(
+        bundle.campaign.id,
+        characterId,
+        payload
+      );
+      setBundle(updated);
+    } catch (err) {
+      setStreamError({
+        kind: "action",
+        message: err instanceof Error ? err.message : String(err),
+        retryable: false,
+      });
+      throw err;
+    }
+  };
+
   const handleUpdateCampaignWorldSettings = async (
     worldSettings: CampaignWorldSettings
   ) => {
@@ -976,6 +1020,8 @@ export function useCampaignTurnActions({
     handleOverridePlayerPhysicalState,
     handleCreateNpcParty,
     handleDisbandParty,
+    handlePatchPartyMovementPlan,
+    handlePatchCharacterMovementPlan,
     handleUpdateCampaignWorldSettings,
     handleUpdateCampaignRoutingMode,
     handleToggleItemEquip,

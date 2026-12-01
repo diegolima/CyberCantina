@@ -719,6 +719,25 @@ def _format_character_detail(
             lines.append(f"  Physical State: {phys_str}")
         if state.arc_objective is not None:
             lines.append(f"  Arc Objective: {state.arc_objective.format_prompt_text()}")
+        if state.movement_plan is not None:
+            mp = state.movement_plan
+            if mp.in_transit:
+                nxt = (
+                    vis.loc_by_id[mp.waypoints[1]].name
+                    if len(mp.waypoints) >= 2 and mp.waypoints[1] in vis.loc_by_id
+                    else None
+                )
+                lines.append(f"  Transit Status: In transit -> {nxt}" if nxt else "  Transit Status: In transit")
+            elif vis.unlock_lore:
+                stop_names = [
+                    vis.loc_by_id[tid].name if tid in vis.loc_by_id else tid
+                    for tid in mp.target_location_ids
+                ]
+                lines.append(
+                    f"  [GM Mode] Movement Plan ({mp.status}{', loop' if mp.loop else ''}): {' -> '.join(stop_names)}"
+                )
+            elif mp.status != "moving":
+                lines.append(f"  Movement Status: {mp.status.replace('_', ' ')}")
     if equipped:
         lines.append(f"  Equipped: {', '.join(equipped)}")
     if inventory:
@@ -1265,6 +1284,51 @@ async def build_gm_context_and_messages(
                 party_lines.append(
                     _format_character_detail(char, bundle.character_states.get(cid), vis=vis, detailed=False)
                 )
+
+    offscreen_lines: list[str] = []
+    npc_member_ids: set[str] = set()
+    for np_party in snap.parties or []:
+        if "user" in np_party.member_ids:
+            continue
+        npc_member_ids.update(np_party.member_ids)
+        if np_party.movement_plan is not None:
+            mp = np_party.movement_plan
+            loc_label = vis.loc_by_id[np_party.location_id].name if np_party.location_id in vis.loc_by_id else np_party.location_id
+            if mp.in_transit and len(mp.waypoints) >= 2 and mp.waypoints[1] in vis.loc_by_id:
+                status_str = f"In transit -> {vis.loc_by_id[mp.waypoints[1]].name}"
+            elif mp.in_transit:
+                status_str = "In transit"
+            elif vis.unlock_lore:
+                targets_str = " -> ".join(
+                    vis.loc_by_id[t].name if t in vis.loc_by_id else t for t in mp.target_location_ids
+                )
+                status_str = f"{mp.status} ({targets_str})"
+            else:
+                status_str = mp.status.replace("_", " ")
+            offscreen_lines.append(
+                f"- Group '{np_party.name or np_party.id}' (at {loc_label}): {status_str}"
+            )
+    for cid, st in (bundle.character_states or {}).items():
+        if cid in party_char_ids or cid in npc_member_ids or st.movement_plan is None:
+            continue
+        char = bundle.character_records.get(cid)
+        c_label = char.name if char else cid
+        mp = st.movement_plan
+        loc_label = vis.loc_by_id[st.current_location_id].name if st.current_location_id in vis.loc_by_id else st.current_location_id
+        if mp.in_transit and len(mp.waypoints) >= 2 and mp.waypoints[1] in vis.loc_by_id:
+            status_str = f"In transit -> {vis.loc_by_id[mp.waypoints[1]].name}"
+        elif mp.in_transit:
+            status_str = "In transit"
+        elif vis.unlock_lore:
+            targets_str = " -> ".join(
+                vis.loc_by_id[t].name if t in vis.loc_by_id else t for t in mp.target_location_ids
+            )
+            status_str = f"{mp.status} ({targets_str})"
+        else:
+            status_str = mp.status.replace("_", " ")
+        offscreen_lines.append(f"- {c_label} (solo at {loc_label}): {status_str}")
+    if offscreen_lines:
+        party_lines.append("Off-Screen Travel & Routes:\n" + "\n".join(offscreen_lines))
     party_block = "\n".join(party_lines)
 
     # 4. Last N Verbatim Turns on Active Branch

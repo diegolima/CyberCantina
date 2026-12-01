@@ -20,11 +20,15 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CharacterRecord,
+  CharacterStateSnapshot,
   CompassDirection,
   LocationContainer,
   LocationEdge,
   LocationNode,
+  PartyRecord,
 } from "../../types";
+import { buildUnitMovementOverlays } from "../../utils/movementHelpers";
 import { resolveMapIconComponent } from "./mapIcons";
 import type { MapContextMenuState } from "./MapDialogs";
 import type { PaletteItemKind } from "./MapPaletteBar";
@@ -170,6 +174,9 @@ export interface SpatialTopologyCanvasProps {
   onResetAutoLayout?: () => void;
   consistencyReport?: ConsistencyReport | null;
   unlockLore?: boolean;
+  parties?: PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  characterRecords?: Record<string, CharacterRecord>;
   reconcilePreview?: {
     containerId: string | null;
     adjustments: ReconciliationAdjustment[];
@@ -243,6 +250,9 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
   onResetAutoLayout,
   consistencyReport = null,
   unlockLore = false,
+  parties = [],
+  characterStates = {},
+  characterRecords = {},
   reconcilePreview = null,
   onApplyReconcilePreview,
   onCancelReconcilePreview,
@@ -2828,6 +2838,96 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
                   })}
                 </g>
               )}
+
+              {/* GM-Mode-Only Off-Screen Movement Route Overlays & Mid-Edge Transit Pins */}
+              {mode === "campaign" &&
+                unlockLore &&
+                (parties.length > 0 || Object.keys(characterStates).length > 0) && (() => {
+                  const overlays = buildUnitMovementOverlays(
+                    parties,
+                    characterStates,
+                    characterRecords,
+                    workingEdges
+                  );
+                  if (overlays.length === 0) return null;
+                  const resolveOverlayPt = (locId: string) => {
+                    if (fullMapCoords[locId]) return fullMapCoords[locId];
+                    if (ghostCoords[locId]) return ghostCoords[locId];
+                    for (const pe of projectedTopology.projectedEdges) {
+                      if (
+                        pe.rawEdge.from_location_id === locId ||
+                        pe.groupedEdges?.some((ge) => ge.from_location_id === locId)
+                      ) {
+                        if (fullMapCoords[pe.sourceNodeId]) return fullMapCoords[pe.sourceNodeId];
+                      }
+                      if (
+                        pe.rawEdge.to_location_id === locId ||
+                        pe.groupedEdges?.some((ge) => ge.to_location_id === locId)
+                      ) {
+                        if (fullMapCoords[pe.targetNodeId]) return fullMapCoords[pe.targetNodeId];
+                      }
+                    }
+                    return undefined;
+                  };
+                  return (
+                    <g data-layer="gm-movement-overlays" style={{ pointerEvents: "none" }}>
+                      {overlays.map((ov) => (
+                        <g key={`${ov.unitKind}-${ov.unitId}`}>
+                          {ov.waypointPairs.map(({ fromId, toId }, idx) => {
+                            const p1 = resolveOverlayPt(fromId);
+                            const p2 = resolveOverlayPt(toId);
+                            if (!p1 || !p2) return null;
+                            return (
+                              <line
+                                key={`${ov.unitId}-seg-${idx}`}
+                                x1={p1.x}
+                                y1={p1.y}
+                                x2={p2.x}
+                                y2={p2.y}
+                                className="map-movement-route-line"
+                                stroke={ov.unitKind === "party" ? "#22d3ee" : "#f59e0b"}
+                                strokeWidth={2.2}
+                                strokeDasharray="5 4"
+                                opacity={0.78}
+                              />
+                            );
+                          })}
+                          {ov.inTransitEdge && (() => {
+                            const p1 = resolveOverlayPt(ov.inTransitEdge.fromId);
+                            const p2 = resolveOverlayPt(ov.inTransitEdge.toId);
+                            if (!p1 || !p2) return null;
+                            const r = ov.inTransitEdge.ratio;
+                            const px = p1.x + (p2.x - p1.x) * r;
+                            const py = p1.y + (p2.y - p1.y) * r;
+                            const pinColor = ov.unitKind === "party" ? "#22d3ee" : "#f59e0b";
+                            return (
+                              <g className="map-transit-pin" data-transit-unit={ov.unitId}>
+                                <circle
+                                  cx={px}
+                                  cy={py}
+                                  r={7.5}
+                                  fill="#0b0e14"
+                                  stroke={pinColor}
+                                  strokeWidth={2}
+                                />
+                                <text
+                                  x={px}
+                                  y={py - 11}
+                                  textAnchor="middle"
+                                  fontSize={9.5}
+                                  fontWeight={600}
+                                  fill={pinColor}
+                                >
+                                  {ov.unitLabel}
+                                </text>
+                              </g>
+                            );
+                          })()}
+                        </g>
+                      ))}
+                    </g>
+                  );
+                })()}
             </g>
           </svg>
 

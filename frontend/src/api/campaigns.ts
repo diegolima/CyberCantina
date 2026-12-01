@@ -130,6 +130,32 @@ export const campaignsApi = {
       body: JSON.stringify(payload),
     }),
 
+  patchPartyMovementPlan: (
+    campaignId: string,
+    partyId: string,
+    payload: import("../types").MovementPlanUpdatePayload
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${campaignId}/parties/${partyId}/movement-plan`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  patchCharacterMovementPlan: (
+    campaignId: string,
+    characterId: string,
+    payload: import("../types").MovementPlanUpdatePayload
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${campaignId}/characters/${characterId}/movement-plan`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
+
   disbandParty: (campaignId: string, partyId: string) =>
     fetchJson<CampaignStateBundle>(
       `${API_BASE}/campaigns/${campaignId}/parties/${partyId}`,

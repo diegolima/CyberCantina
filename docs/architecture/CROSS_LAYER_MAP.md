@@ -42,6 +42,7 @@
 | `POST` | `/api/campaigns/{campaign_id}/characters` | `app.routers.campaign_routes.crud_and_state.add_campaign_character` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_character_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/memories` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_memories` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/characters/{character_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/objective-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_character_objective` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/physical-state-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_character_physical_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/checkout` | `app.routers.campaign_routes.crud_and_state.checkout_campaign_branch` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -69,6 +70,7 @@
 | `PUT` | `/api/campaigns/{campaign_id}/map` | `app.routers.campaign_routes.spatial_routes.update_campaign_map` | `CampaignStateBundle` | `frontend/src/api/worlds.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/parties` | `app.routers.campaign_routes.crud_and_state.create_campaign_npc_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}/parties/{party_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/parties/{party_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_party_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/persona-state` | `app.routers.campaign_routes.crud_and_state.get_campaign_player_turn_state` | `Union` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/player-physical-state-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_player_physical_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
@@ -518,6 +520,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/model_router.py` | Situational model routing engine: fast-triggers, standalone classifier, priority & sticky state. |
 
+#### `app.engine.movement`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/movement.py` | Deterministic off-screen shortest-path routing, multi-turn movement stepping, and spoiler masking. |
+
 #### `app.engine.parties`
 
 | File | Summary |
@@ -927,6 +935,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/party/MovementPlanEditor.tsx` |
 | `frontend/src/components/party/PartyManagementModal.tsx` |
 
 #### `components/prompts`
@@ -1099,6 +1108,7 @@ erDiagram
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
 | `frontend/src/utils/mentions.ts` |
+| `frontend/src/utils/movementHelpers.ts` |
 | `frontend/src/utils/narratorCognition.ts` |
 | `frontend/src/utils/navigationHistory.ts` |
 | `frontend/src/utils/noteSearch.ts` |

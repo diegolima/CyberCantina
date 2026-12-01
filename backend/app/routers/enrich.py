@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.auth import get_current_user
 from app.dependencies import get_effective_user_model_settings, get_repo
 from app.engine.llm_client import llm_client
+from app.engine.movement import get_in_transit_character_ids
 from app.schemas.auth import UserProfile
 from app.schemas.enrich import PromptEnrichRequest, PromptEnrichResponse
 from app.security.log_sanitize import sanitize_log_value
@@ -141,14 +142,22 @@ async def enrich_text(
             target_loc_id = active_loc.id
 
         # Resolve co-present NPCs actually at target_loc_id rather than hardcoding campaign.character_id
+        in_transit_ids = get_in_transit_character_ids(
+            leaf_turn.world_snapshot.parties,
+            leaf_turn.character_states,
+        )
         if leaf_turn.character_states:
             present_char_ids = [
                 cid
                 for cid, st in leaf_turn.character_states.items()
-                if st.current_location_id == target_loc_id
+                if st.current_location_id == target_loc_id and cid not in in_transit_ids
             ]
         else:
-            present_char_ids = [campaign.character_id] if campaign.character_id else []
+            present_char_ids = (
+                [campaign.character_id]
+                if campaign.character_id and campaign.character_id not in in_transit_ids
+                else []
+            )
 
         present_npcs: list[tuple[str, str]] = []
         for cid in present_char_ids:

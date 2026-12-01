@@ -83,6 +83,7 @@ class TurnContextBundle:
     recall_budget_cognition_tokens: int | None = None
     active_parties: list[PartyRecord] = field(default_factory=list)
     narrative_voice: NarrativeVoice = "first_person"
+    recent_arrivals_cue: str = ""
 
 
 def _chunk_synopsis_fallback(chunk: EpisodicChunkRecord) -> str:

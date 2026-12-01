@@ -7,16 +7,25 @@ import json
 import sqlite3
 import uuid
 from typing import Any
+from app.engine.movement import (
+    build_movement_plan,
+    compute_non_secret_reachable_location_ids,
+    reroute_movement_plan_after_relocation,
+)
 from app.engine.parties import (
     apply_party_disband,
     create_npc_only_party,
+    find_member_party,
     resolve_character_location_override,
     resolve_location_override_movement,
 )
+from app.db.repos.base import ForbiddenMovementPlanError, _dump_movement_plan_json
 from app.schemas.character import CharacterObjective, CognitionBlock
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID,
     LocationOverrideMoveMode,
+    MovementLinkOverride,
+    MovementPlan,
 )
 from app.schemas.physical import (
     PhysicalStance,
@@ -44,6 +53,7 @@ from app.schemas.world import (
     LocationEdge,
     LocationNode,
     LoreNode,
+    WorldRecord,
     canonical_edge_pair_key,
     is_edge_revealed,
     normalize_compass_direction,
@@ -209,7 +219,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
 
         branch_turns = self.get_branch_turn_chain(leaf_turn.id)
         valid_turn_ids = {t.id for t in branch_turns}
-        world = self.get_world(campaign.world_id, valid_turn_ids=valid_turn_ids)
+        world = self.get_world(
+            campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
+        )
         world_target = next((loc for loc in world.locations if loc.id == location_id), target_loc)
 
         new_flags: list[str] = [f"At {world_target.name}"]
@@ -228,6 +240,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         arrival_turn_id = (
             f"turn_{uuid.uuid4().hex[:10]}" if (arrival_cards or arrival_media) else leaf_turn.id
         )
+        updated_char_plans: dict[str, MovementPlan | None] = {}
         reconciled_parties, updated_char_locs, moving_npcs = resolve_location_override_movement(
             prior_parties=leaf_turn.world_snapshot.parties,
             old_loc_id=old_loc_id,
@@ -237,11 +250,18 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             accompanying_character_ids=accompanying_character_ids,
             turn_id=arrival_turn_id,
             name_map=name_map,
+            edges=world.edges,
+            valid_location_ids={loc.id for loc in world.locations},
+            prior_char_movement_plans={
+                cid: st.movement_plan for cid, st in all_prev_states.items()
+            },
+            updated_char_plans_out=updated_char_plans,
         )
 
         if arrival_cards or arrival_media:
             def _moved_state(st):
                 new_loc = updated_char_locs.get(st.character_id, st.current_location_id)
+                next_plan = updated_char_plans.get(st.character_id, st.movement_plan)
                 next_stance, next_ctx, _ = resolve_post_turn_physical_state(
                     st.physical_stance,
                     st.physical_context,
@@ -254,6 +274,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     update={
                         "turn_id": arrival_turn_id,
                         "current_location_id": new_loc,
+                        "movement_plan": next_plan,
                         "physical_stance": next_stance,
                         "physical_context": next_ctx,
                     }
@@ -372,6 +393,15 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                         """,
                         (world_target.id, leaf_turn.id, cid),
                     )
+            for cid, next_plan in updated_char_plans.items():
+                conn.execute(
+                    """
+                    UPDATE character_states
+                    SET movement_plan_json = ?
+                    WHERE turn_id = ? AND character_id = ?
+                    """,
+                    (_dump_movement_plan_json(next_plan), leaf_turn.id, cid),
+                )
             if world_target.id != old_loc_id:
                 pts_row = conn.execute(
                     "SELECT physical_stance, physical_context FROM persona_turn_states WHERE turn_id = ?",
@@ -428,6 +458,13 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             cid: st.current_location_id for cid, st in leaf_turn.character_states.items()
         }
         name_map = self._load_character_names(list(participant_set))
+        branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+        valid_turn_ids = {t.id for t in branch_turns}
+        world = self.get_world(
+            campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
+        )
+        valid_location_ids = {loc.id for loc in world.locations}
+        split_transfers: dict[str, MovementPlan] = {}
         reconciled_parties = resolve_character_location_override(
             prior_parties=leaf_turn.world_snapshot.parties,
             character_id=character_id,
@@ -436,9 +473,28 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             all_char_locations=all_char_locations,
             turn_id=leaf_turn.id,
             name_map=name_map,
+            edges=world.edges,
+            valid_location_ids=valid_location_ids,
+            split_plan_transfers_out=split_transfers,
         )
 
         prev_st = leaf_turn.character_states.get(character_id)
+        updated_char_plan: MovementPlan | None = None
+        has_updated_char_plan = False
+        reconciled_party_for_char = find_member_party(reconciled_parties, character_id)
+        if prev_st is not None and prev_st.movement_plan is not None:
+            if reconciled_party_for_char is not None and USER_PARTY_MEMBER_ID not in reconciled_party_for_char.member_ids:
+                updated_char_plan = None
+                has_updated_char_plan = True
+            else:
+                updated_char_plan = reroute_movement_plan_after_relocation(
+                    prev_st.movement_plan,
+                    target_loc.id,
+                    world.edges,
+                    valid_location_ids=valid_location_ids,
+                    player_location_id=leaf_turn.world_snapshot.active_location_id,
+                )
+                has_updated_char_plan = True
         conn = self._connect()
         try:
             if prev_st is not None:
@@ -450,14 +506,32 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     location_changed=(target_loc.id != prev_st.current_location_id),
                     time_elapsed_minutes=0,
                 )
-                conn.execute(
-                    """
-                    UPDATE character_states
-                    SET current_location_id = ?, physical_stance = ?, physical_context = ?
-                    WHERE turn_id = ? AND character_id = ?
-                    """,
-                    (target_loc.id, next_stance, next_ctx, leaf_turn.id, character_id),
-                )
+                if has_updated_char_plan:
+                    conn.execute(
+                        """
+                        UPDATE character_states
+                        SET current_location_id = ?, physical_stance = ?, physical_context = ?,
+                            movement_plan_json = ?
+                        WHERE turn_id = ? AND character_id = ?
+                        """,
+                        (
+                            target_loc.id,
+                            next_stance,
+                            next_ctx,
+                            _dump_movement_plan_json(updated_char_plan),
+                            leaf_turn.id,
+                            character_id,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE character_states
+                        SET current_location_id = ?, physical_stance = ?, physical_context = ?
+                        WHERE turn_id = ? AND character_id = ?
+                        """,
+                        (target_loc.id, next_stance, next_ctx, leaf_turn.id, character_id),
+                    )
             else:
                 conn.execute(
                     """
@@ -466,6 +540,15 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     WHERE turn_id = ? AND character_id = ?
                     """,
                     (target_loc.id, leaf_turn.id, character_id),
+                )
+            for rem_cid, rem_plan in split_transfers.items():
+                conn.execute(
+                    """
+                    UPDATE character_states
+                    SET movement_plan_json = ?
+                    WHERE turn_id = ? AND character_id = ?
+                    """,
+                    (_dump_movement_plan_json(rem_plan), leaf_turn.id, rem_cid),
                 )
             conn.execute(
                 """
@@ -642,6 +725,83 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
 
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
+    def _validate_and_build_movement_plan(
+        self,
+        *,
+        world: WorldRecord,
+        leaf_turn: Any,
+        unlock_lore: bool,
+        unit_location_id: str,
+        target_location_ids: list[str],
+        loop: bool = False,
+        dwell_minutes: int = 0,
+        unit_speed_modifier: float = 1.0,
+        known_secret_links: list[MovementLinkOverride] | None = None,
+        bypass_blocked_links: list[MovementLinkOverride] | None = None,
+    ) -> MovementPlan:
+        valid_ids = {loc.id for loc in world.locations}
+        collapsed: list[str] = []
+        for raw in target_location_ids:
+            cid = str(raw or "").strip()
+            if cid and (not collapsed or collapsed[-1] != cid):
+                collapsed.append(cid)
+        if not collapsed:
+            raise ValueError("Movement plan must include at least one target location ID.")
+        for tid in collapsed:
+            if tid not in valid_ids:
+                raise ValueError(f"Unknown location '{tid}' for world '{world.id}'.")
+
+        k_links = list(known_secret_links or [])
+        b_links = list(bypass_blocked_links or [])
+        for ov in [*k_links, *b_links]:
+            if ov.from_location_id not in valid_ids or ov.to_location_id not in valid_ids:
+                raise ValueError("Movement link override references unknown location ID.")
+
+        unique_targets = list(dict.fromkeys(collapsed))
+        if loop and len(unique_targets) < 2:
+            raise ValueError("Cyclic patrol loops require at least 2 distinct target locations.")
+
+        if not unlock_lore:
+            if k_links:
+                raise ForbiddenMovementPlanError(
+                    "known_secret_links overrides require GM Mode (Unlock Lore)."
+                )
+            start_loc_id = next(
+                (loc.id for loc in world.locations if loc.is_starting_location),
+                world.locations[0].id if world.locations else leaf_turn.world_snapshot.active_location_id,
+            )
+            revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
+                world.id,
+                leaf_turn.world_snapshot.revealed_edge_ids,
+            )
+            reachable = compute_non_secret_reachable_location_ids(
+                world.locations,
+                world.edges,
+                start_location_id=start_loc_id,
+                revealed_edge_ids=revealed_ids,
+                revealed_edge_pairs=revealed_pairs,
+                visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
+                current_location_id=unit_location_id,
+            )
+            for tid in collapsed:
+                if tid not in reachable:
+                    raise ForbiddenMovementPlanError(
+                        f"Target location '{tid}' is gated behind an undiscovered secret passage."
+                    )
+
+        return build_movement_plan(
+            current_location_id=unit_location_id,
+            target_location_ids=collapsed,
+            edges=world.edges,
+            valid_location_ids=valid_ids,
+            loop=loop,
+            dwell_minutes=dwell_minutes,
+            unit_speed_modifier=unit_speed_modifier,
+            known_secret_links=k_links,
+            bypass_blocked_links=b_links,
+            player_location_id=leaf_turn.world_snapshot.active_location_id,
+        )
+
     def create_npc_party(
         self,
         campaign_id: str,
@@ -649,9 +809,11 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         *,
         name: str | None = None,
         shared_goal: str | None = None,
+        movement_plan_spec: dict[str, Any] | None = None,
+        inherit_leader_movement_plan: bool = False,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
-        """Create an NPC-only party in-place on the active leaf turn with a randomly elected leader."""
+        """Create an NPC-only party in-place on the active leaf turn with optional movement plan."""
         campaign = self.get_campaign(campaign_id, owner_id=owner_id)
         if not campaign.active_leaf_turn_id:
             raise ValueError(f"Campaign '{campaign_id}' has no active turn")
@@ -664,7 +826,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             dict.fromkeys([campaign.character_id, *(campaign.participant_character_ids or []), *all_char_locations.keys()])
         )
         name_map = self._load_character_names(participant_ids)
-        updated_parties, _created = create_npc_only_party(
+        updated_parties, created = create_npc_only_party(
             leaf_turn.world_snapshot.parties,
             member_ids=member_ids,
             member_locations=all_char_locations,
@@ -673,6 +835,49 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             turn_id=leaf_turn.id,
             name_map=name_map,
         )
+
+        branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+        valid_turn_ids = {t.id for t in branch_turns}
+        world = self.get_world(
+            campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
+        )
+        party_plan: MovementPlan | None = None
+        if movement_plan_spec is not None and not movement_plan_spec.get("clear", False):
+            party_plan = self._validate_and_build_movement_plan(
+                world=world,
+                leaf_turn=leaf_turn,
+                unlock_lore=bool(campaign.world_settings.unlock_lore),
+                unit_location_id=created.location_id,
+                target_location_ids=list(movement_plan_spec.get("target_location_ids") or []),
+                loop=bool(movement_plan_spec.get("loop", False)),
+                dwell_minutes=int(movement_plan_spec.get("dwell_minutes", 0)),
+                unit_speed_modifier=float(movement_plan_spec.get("unit_speed_modifier", 1.0)),
+                known_secret_links=[
+                    MovementLinkOverride.model_validate(x)
+                    for x in (movement_plan_spec.get("known_secret_links") or [])
+                ],
+                bypass_blocked_links=[
+                    MovementLinkOverride.model_validate(x)
+                    for x in (movement_plan_spec.get("bypass_blocked_links") or [])
+                ],
+            )
+        elif inherit_leader_movement_plan:
+            leader_st = leaf_turn.character_states.get(created.leader_id)
+            if leader_st is not None and leader_st.movement_plan is not None:
+                party_plan = reroute_movement_plan_after_relocation(
+                    leader_st.movement_plan,
+                    created.location_id,
+                    world.edges,
+                    valid_location_ids={loc.id for loc in world.locations},
+                    player_location_id=leaf_turn.world_snapshot.active_location_id,
+                    force_resume=True,
+                )
+
+        if party_plan is not None:
+            updated_parties = [
+                p.model_copy(update={"movement_plan": party_plan}) if p.id == created.id else p
+                for p in updated_parties
+            ]
 
         conn = self._connect()
         try:
@@ -683,6 +888,152 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                 WHERE turn_id = ?
                 """,
                 (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
+            )
+            for mid in created.member_ids:
+                conn.execute(
+                    """
+                    UPDATE character_states
+                    SET movement_plan_json = NULL
+                    WHERE turn_id = ? AND character_id = ?
+                    """,
+                    (leaf_turn.id, mid),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def update_party_movement_plan(
+        self,
+        campaign_id: str,
+        party_id: str,
+        *,
+        clear: bool = False,
+        target_location_ids: list[str] | None = None,
+        loop: bool = False,
+        dwell_minutes: int = 0,
+        unit_speed_modifier: float = 1.0,
+        known_secret_links: list[MovementLinkOverride] | None = None,
+        bypass_blocked_links: list[MovementLinkOverride] | None = None,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Set, replace, or clear an off-screen NPC party's MovementPlan on the active leaf turn."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise ValueError(f"Campaign '{campaign_id}' has no active turn")
+
+        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
+        target = next(
+            (p for p in leaf_turn.world_snapshot.parties if p.id == party_id),
+            None,
+        )
+        if target is None:
+            raise KeyError(f"Party '{party_id}' not found on current turn")
+        if USER_PARTY_MEMBER_ID in target.member_ids:
+            raise ValueError("Cannot assign an autonomous off-screen movement plan to the player's party.")
+
+        if clear:
+            next_plan: MovementPlan | None = None
+        else:
+            branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+            valid_turn_ids = {t.id for t in branch_turns}
+            world = self.get_world(
+                campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
+            )
+            next_plan = self._validate_and_build_movement_plan(
+                world=world,
+                leaf_turn=leaf_turn,
+                unlock_lore=bool(campaign.world_settings.unlock_lore),
+                unit_location_id=target.location_id,
+                target_location_ids=list(target_location_ids or []),
+                loop=loop,
+                dwell_minutes=dwell_minutes,
+                unit_speed_modifier=unit_speed_modifier,
+                known_secret_links=known_secret_links,
+                bypass_blocked_links=bypass_blocked_links,
+            )
+
+        updated_parties = [
+            p.model_copy(update={"movement_plan": next_plan}) if p.id == party_id else p
+            for p in leaf_turn.world_snapshot.parties
+        ]
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                UPDATE world_state_snapshots
+                SET parties_json = ?
+                WHERE turn_id = ?
+                """,
+                (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def update_character_movement_plan(
+        self,
+        campaign_id: str,
+        character_id: str,
+        *,
+        clear: bool = False,
+        target_location_ids: list[str] | None = None,
+        loop: bool = False,
+        dwell_minutes: int = 0,
+        unit_speed_modifier: float = 1.0,
+        known_secret_links: list[MovementLinkOverride] | None = None,
+        bypass_blocked_links: list[MovementLinkOverride] | None = None,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Set, replace, or clear a solo NPC's MovementPlan on the active leaf turn."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise ValueError(f"Campaign '{campaign_id}' has no active turn")
+
+        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
+        st = leaf_turn.character_states.get(character_id)
+        if st is None:
+            raise KeyError(f"Character '{character_id}' not found on current turn")
+
+        member_party = find_member_party(leaf_turn.world_snapshot.parties, character_id)
+        if member_party is not None:
+            raise ValueError(
+                f"Character '{character_id}' currently belongs to a party; set the route on that party or relocate them solo first."
+            )
+
+        if clear:
+            next_plan: MovementPlan | None = None
+        else:
+            branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+            valid_turn_ids = {t.id for t in branch_turns}
+            world = self.get_world(
+                campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
+            )
+            next_plan = self._validate_and_build_movement_plan(
+                world=world,
+                leaf_turn=leaf_turn,
+                unlock_lore=bool(campaign.world_settings.unlock_lore),
+                unit_location_id=st.current_location_id,
+                target_location_ids=list(target_location_ids or []),
+                loop=loop,
+                dwell_minutes=dwell_minutes,
+                unit_speed_modifier=unit_speed_modifier,
+                known_secret_links=known_secret_links,
+                bypass_blocked_links=bypass_blocked_links,
+            )
+
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                UPDATE character_states
+                SET movement_plan_json = ?
+                WHERE turn_id = ? AND character_id = ?
+                """,
+                (_dump_movement_plan_json(next_plan), leaf_turn.id, character_id),
             )
             conn.commit()
         finally:

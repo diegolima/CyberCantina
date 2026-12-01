@@ -19,7 +19,11 @@ from app.schemas.world import (
     EdgeDistanceMode,
     WorldLoreNodeDraft,
 )
-from app.schemas.party import LocationOverrideMoveMode, StartingNpcPartySpec
+from app.schemas.party import (
+    LocationOverrideMoveMode,
+    MovementLinkOverride,
+    StartingNpcPartySpec,
+)
 from fastapi import APIRouter
 from pydantic import (
     BaseModel,
@@ -80,10 +84,22 @@ class CharacterLocationOverrideRequest(BaseModel):
     location_id: str
 
 
+class MovementPlanUpdateRequest(BaseModel):
+    clear: bool = False
+    target_location_ids: list[str] = Field(default_factory=list)
+    loop: bool = False
+    dwell_minutes: int = Field(default=0, ge=0, le=10080)
+    unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
+    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list)
+
+
 class PartyCreateRequest(BaseModel):
     member_ids: list[str] = Field(default_factory=list)
     name: str | None = None
     shared_goal: str | None = None
+    movement_plan: MovementPlanUpdateRequest | None = None
+    inherit_leader_movement_plan: bool = False
 
 
 class ItemEquipToggleRequest(BaseModel):

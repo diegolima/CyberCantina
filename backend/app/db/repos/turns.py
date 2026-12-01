@@ -8,6 +8,11 @@ from typing import Any
 import uuid
 import numpy as np
 from app.db.vector_store import combine_entry_text, embed_text
+from app.engine.movement import (
+    get_in_transit_character_ids,
+    mask_movement_events_for_player,
+    mask_movement_plan_for_player,
+)
 from app.db.repos.chapters import ChapterBoundaryConflictError
 from app.schemas.character import (
     CharacterRecord,
@@ -34,11 +39,13 @@ from app.schemas.turn import (
     TurnNodeRecord,
     WorldStateSnapshot,
 )
-from app.schemas.world import LocationNode, LocationProp, is_edge_revealed
+from app.schemas.world import LocationEdge, LocationNode, LocationProp, is_edge_revealed
 from app.db.repos.base import (
     UNSET,
     _dump_arc_objective_json,
     _parse_arc_objective_json,
+    _dump_movement_plan_json,
+    _parse_movement_plan_json,
     _parse_care_state_json,
     _dump_care_state_json,
     _dump_provenance_json,
@@ -471,6 +478,11 @@ class TurnsBranchesMixin:
                                 if "arc_objective_json" in pcs_keys
                                 else None
                             ),
+                            movement_plan=_parse_movement_plan_json(
+                                pcs["movement_plan_json"]
+                                if "movement_plan_json" in pcs_keys
+                                else None
+                            ),
                         )
 
             for st in states_by_char.values():
@@ -481,9 +493,10 @@ class TurnsBranchesMixin:
                         valence, arousal, active_want, active_plan, relationship_notes_json,
                         equipped_json, inventory_json, unlocked_persona_keys_json,
                         persona_knowledge_provenance_json, affective_state_json,
-                        physical_stance, physical_context, arc_objective_json
+                        physical_stance, physical_context, arc_objective_json,
+                        movement_plan_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn_id,
@@ -503,6 +516,7 @@ class TurnsBranchesMixin:
                         normalize_physical_stance(st.physical_stance),
                         sanitize_physical_context(st.physical_context),
                         _dump_arc_objective_json(st.arc_objective),
+                        _dump_movement_plan_json(st.movement_plan),
                     ),
                 )
                 conn.execute(
@@ -780,9 +794,9 @@ class TurnsBranchesMixin:
                         relationship_notes_json, equipped_json, inventory_json,
                         unlocked_persona_keys_json, persona_knowledge_provenance_json,
                         affective_state_json, physical_stance, physical_context,
-                        arc_objective_json
+                        arc_objective_json, movement_plan_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(turn_id, character_id) DO UPDATE SET
                         current_location_id = excluded.current_location_id,
                         mood_label = excluded.mood_label,
@@ -798,7 +812,8 @@ class TurnsBranchesMixin:
                         affective_state_json = excluded.affective_state_json,
                         physical_stance = excluded.physical_stance,
                         physical_context = excluded.physical_context,
-                        arc_objective_json = excluded.arc_objective_json
+                        arc_objective_json = excluded.arc_objective_json,
+                        movement_plan_json = excluded.movement_plan_json
                     """,
                     (
                         turn_id,
@@ -818,6 +833,7 @@ class TurnsBranchesMixin:
                         normalize_physical_stance(st.physical_stance),
                         sanitize_physical_context(st.physical_context),
                         _dump_arc_objective_json(st.arc_objective),
+                        _dump_movement_plan_json(st.movement_plan),
                     ),
                 )
             conn.commit()
@@ -1088,6 +1104,9 @@ class TurnsBranchesMixin:
                 arc_objective=_parse_arc_objective_json(
                     r["arc_objective_json"] if "arc_objective_json" in r_keys else None
                 ),
+                movement_plan=_parse_movement_plan_json(
+                    r["movement_plan_json"] if "movement_plan_json" in r_keys else None
+                ),
             )
         for t in turns:
             t.character_states = states_by_turn.get(
@@ -1132,7 +1151,8 @@ class TurnsBranchesMixin:
                     cs.affective_state_json,
                     cs.physical_stance,
                     cs.physical_context,
-                    cs.arc_objective_json
+                    cs.arc_objective_json,
+                    cs.movement_plan_json
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
@@ -1214,7 +1234,8 @@ class TurnsBranchesMixin:
                     cs.affective_state_json,
                     cs.physical_stance,
                     cs.physical_context,
-                    cs.arc_objective_json
+                    cs.arc_objective_json,
+                    cs.movement_plan_json
                 FROM branch_path bp
                 JOIN turn_nodes t ON t.id = bp.id
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
@@ -1268,7 +1289,8 @@ class TurnsBranchesMixin:
                     cs.affective_state_json,
                     cs.physical_stance,
                     cs.physical_context,
-                    cs.arc_objective_json
+                    cs.arc_objective_json,
+                    cs.movement_plan_json
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
@@ -1591,10 +1613,14 @@ class TurnsBranchesMixin:
             if chunk.leaf_turn_id in valid_turn_ids
         ]
 
+        in_transit_ids = get_in_transit_character_ids(
+            leaf_turn.world_snapshot.parties,
+            leaf_turn.character_states,
+        )
         present_ids = [
             cid
             for cid, st in leaf_turn.character_states.items()
-            if st.current_location_id == active_loc.id
+            if st.current_location_id == active_loc.id and cid not in in_transit_ids
         ]
 
         char_ids: list[str] = []
@@ -1710,6 +1736,116 @@ class TurnsBranchesMixin:
                 }
             )
 
+    @staticmethod
+    def _filter_turns_secret_movement_state(
+        turns: list[TurnNodeRecord],
+        edges: list[LocationEdge],
+        revealed_ids: set[str],
+        revealed_pairs: set[tuple[str, str]],
+        *,
+        gm_lore_unlocked: bool,
+    ) -> None:
+        if gm_lore_unlocked:
+            return
+        seen_turns: set[int] = set()
+        for t in turns:
+            if id(t) in seen_turns:
+                continue
+            seen_turns.add(id(t))
+            t_rev_ids = set(revealed_ids) | set(t.world_snapshot.revealed_edge_ids or [])
+            if t.world_snapshot.parties:
+                t.world_snapshot = t.world_snapshot.model_copy(
+                    update={
+                        "parties": [
+                            p.model_copy(
+                                update={
+                                    "movement_plan": mask_movement_plan_for_player(
+                                        p.movement_plan,
+                                        edges=edges,
+                                        revealed_edge_ids=t_rev_ids,
+                                        revealed_edge_pairs=revealed_pairs,
+                                    )
+                                }
+                            )
+                            if p.movement_plan is not None
+                            else p
+                            for p in t.world_snapshot.parties
+                        ]
+                    }
+                )
+            if t.character_state.movement_plan is not None:
+                t.character_state = t.character_state.model_copy(
+                    update={
+                        "movement_plan": mask_movement_plan_for_player(
+                            t.character_state.movement_plan,
+                            edges=edges,
+                            revealed_edge_ids=t_rev_ids,
+                            revealed_edge_pairs=revealed_pairs,
+                        )
+                    }
+                )
+            if t.character_states:
+                masked_states: dict[str, CharacterStateSnapshot] = {}
+                changed_cs = False
+                for cid, st in t.character_states.items():
+                    if st.movement_plan is not None:
+                        changed_cs = True
+                        masked_states[cid] = st.model_copy(
+                            update={
+                                "movement_plan": mask_movement_plan_for_player(
+                                    st.movement_plan,
+                                    edges=edges,
+                                    revealed_edge_ids=t_rev_ids,
+                                    revealed_edge_pairs=revealed_pairs,
+                                )
+                            }
+                        )
+                    else:
+                        masked_states[cid] = st
+                if changed_cs:
+                    t.character_states = masked_states
+            if t.post_turn and t.post_turn.party_event_delta and t.post_turn.party_event_delta.movement_events:
+                masked_evs = mask_movement_events_for_player(
+                    t.post_turn.party_event_delta.movement_events,
+                    edges=edges,
+                    revealed_edge_ids=t_rev_ids,
+                    revealed_edge_pairs=revealed_pairs,
+                )
+                t.post_turn = t.post_turn.model_copy(
+                    update={
+                        "party_event_delta": t.post_turn.party_event_delta.model_copy(
+                            update={"movement_events": masked_evs}
+                        )
+                    }
+                )
+
+    def _mask_secret_movement_for_branch(
+        self,
+        campaign: CampaignRecord,
+        branch_turns: list[TurnNodeRecord],
+        turns_to_mask: list[TurnNodeRecord],
+    ) -> None:
+        if campaign.world_settings.unlock_lore or not branch_turns:
+            return
+        leaf_turn = branch_turns[-1]
+        valid_turn_ids = {t.id for t in branch_turns}
+        world = self.get_world(
+            campaign.world_id,
+            valid_turn_ids=valid_turn_ids,
+            campaign_id=campaign.id,
+        )
+        revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
+            campaign.world_id,
+            leaf_turn.world_snapshot.revealed_edge_ids,
+        )
+        self._filter_turns_secret_movement_state(
+            turns_to_mask,
+            world.edges,
+            revealed_ids,
+            revealed_pairs,
+            gm_lore_unlocked=False,
+        )
+
     def get_campaign_state_bundle(
         self,
         campaign_id: str,
@@ -1728,6 +1864,11 @@ class TurnsBranchesMixin:
             [*branch_turns, *all_turns],
             leaf_turn.world_snapshot,
             gm_lore_unlocked=bool(campaign.world_settings.unlock_lore),
+        )
+        self._mask_secret_movement_for_branch(
+            campaign,
+            branch_turns,
+            [*branch_turns, *all_turns],
         )
         fields = self._build_active_branch_state_fields(campaign, branch_turns)
         return CampaignStateBundle(
@@ -1753,6 +1894,11 @@ class TurnsBranchesMixin:
             [leaf_turn],
             leaf_turn.world_snapshot,
             gm_lore_unlocked=bool(campaign.world_settings.unlock_lore),
+        )
+        self._mask_secret_movement_for_branch(
+            campaign,
+            branch_turns,
+            [leaf_turn],
         )
         fields = self._build_active_branch_state_fields(campaign, branch_turns)
         return CampaignTurnDelta(
@@ -1852,7 +1998,8 @@ class TurnsBranchesMixin:
                         affective_state_json = ?,
                         physical_stance = ?,
                         physical_context = ?,
-                        arc_objective_json = ?
+                        arc_objective_json = ?,
+                        movement_plan_json = ?
                     WHERE turn_id = ? AND character_id = ?
                     """,
                     (
@@ -1865,6 +2012,7 @@ class TurnsBranchesMixin:
                         normalize_physical_stance(st.physical_stance),
                         sanitize_physical_context(st.physical_context),
                         _dump_arc_objective_json(st.arc_objective),
+                        _dump_movement_plan_json(st.movement_plan),
                         turn_id,
                         st.character_id,
                     ),
@@ -2114,6 +2262,9 @@ class TurnsBranchesMixin:
                 ),
                 arc_objective=_parse_arc_objective_json(
                     r["arc_objective_json"] if "arc_objective_json" in r.keys() else None
+                ),
+                movement_plan=_parse_movement_plan_json(
+                    r["movement_plan_json"] if "movement_plan_json" in r.keys() else None
                 ),
             ),
             recalled_items=[

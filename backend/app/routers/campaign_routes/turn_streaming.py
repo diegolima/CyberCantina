@@ -40,6 +40,11 @@ from app.engine.model_router import (
     resolve_rule_profiles,
     resolve_sticky_carryover,
 )
+from app.engine.movement import (
+    format_recent_arrivals_cue,
+    get_in_transit_character_ids,
+    mask_movement_events_for_player,
+)
 from app.engine.parties import (
     is_party_slash_command,
     parse_party_slash_command,
@@ -258,6 +263,7 @@ async def _execute_turn_stream_events_unlocked(
             all_char_locations = {
                 cid: st.current_location_id for cid, st in parent_turn.character_states.items()
             }
+            updated_override_plans = {}
             active_parties, updated_char_locs, _moving = resolve_location_override_movement(
                 prior_parties=active_parties,
                 old_loc_id=parent_active_loc_id,
@@ -266,14 +272,26 @@ async def _execute_turn_stream_events_unlocked(
                 move_mode="party",
                 turn_id=parent_turn.id,
                 name_map={c.id: c.name for c in participants},
+                edges=world.edges,
+                valid_location_ids={loc.id for loc in world.locations},
+                prior_char_movement_plans={
+                    cid: st.movement_plan for cid, st in parent_turn.character_states.items()
+                },
+                updated_char_plans_out=updated_override_plans,
             )
             parent_turn.world_snapshot.active_location_id = active_location.id
             parent_turn.world_snapshot.parties = active_parties
             for cid, st in parent_turn.character_states.items():
                 if cid in updated_char_locs:
                     st.current_location_id = updated_char_locs[cid]
+                if cid in updated_override_plans:
+                    st.movement_plan = updated_override_plans[cid]
             if parent_turn.character_state.character_id in updated_char_locs:
                 parent_turn.character_state.current_location_id = updated_char_locs[
+                    parent_turn.character_state.character_id
+                ]
+            if parent_turn.character_state.character_id in updated_override_plans:
+                parent_turn.character_state.movement_plan = updated_override_plans[
                     parent_turn.character_state.character_id
                 ]
         else:
@@ -322,12 +340,35 @@ async def _execute_turn_stream_events_unlocked(
     episodic_chunks = repo.get_branch_episodic_chunks(campaign.id, valid_turn_ids)
 
     # Filter characters physically present in active_location (room-level spatial isolation)
+    in_transit_ids = get_in_transit_character_ids(
+        active_parties,
+        parent_turn.character_states,
+    )
     present_characters = [
         c
         for c in participants
-        if parent_turn.character_states.get(c.id, parent_turn.character_state).current_location_id
+        if c.id not in in_transit_ids
+        and parent_turn.character_states.get(c.id, parent_turn.character_state).current_location_id
         == active_location.id
     ]
+
+    parent_ped = parent_turn.post_turn.party_event_delta if parent_turn.post_turn else None
+    raw_arrival_events = list(parent_ped.movement_events) if parent_ped else []
+    eff_arrival_events = (
+        raw_arrival_events
+        if campaign.world_settings.unlock_lore
+        else mask_movement_events_for_player(
+            raw_arrival_events,
+            edges=world.edges,
+            revealed_edge_ids=revealed_edge_id_set,
+            revealed_edge_pairs=revealed_edge_pairs,
+        )
+    )
+    recent_arrivals_cue = format_recent_arrivals_cue(
+        eff_arrival_events,
+        location_names={loc.id: loc.name for loc in world.locations},
+        active_location_id=active_location.id,
+    )
 
     # Collect secret-safe active-scene and world-pool entity candidates (prioritized once effective_user_message is resolved)
     active_scene_entities: list[str] = [c.name for c in present_characters]
@@ -1085,6 +1126,7 @@ async def _execute_turn_stream_events_unlocked(
         recall_budget_cognition_tokens=eff_models.recall_budget_cognition_tokens,
         recall_budget_prose_tokens=eff_recall_prose_budget,
         narrative_voice=effective_narrative_voice,
+        recent_arrivals_cue=recent_arrivals_cue,
     )
 
     recall_owner_id = (
@@ -1236,6 +1278,7 @@ async def _execute_turn_stream_events_unlocked(
                 else None
             ),
             routing_prompt_addendum=addendum,
+            recent_arrivals_cue=context_bundle.recent_arrivals_cue,
         )
 
     messages = _assemble_p4_messages(actor_ctx_ceiling, actor_reserved_out, routing_prompt_addendum)

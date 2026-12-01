@@ -20,6 +20,8 @@ interface CharacterRowProps {
   /** Party role badge for this character on the active turn. */
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
+  /** Transit / off-screen route status label when present. */
+  transitStatusLabel?: string | null;
   /** Whether to prefix line 2 with the `Present` indicator when co-present. */
   showPresenceLabel?: boolean;
   /** Open this character directly in the Codex on the Current tab. */
@@ -35,6 +37,7 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
   moodChanged,
   partyRole = null,
   partyName = null,
+  transitStatusLabel = null,
   showPresenceLabel = true,
   onOpenInCodex,
 }) => {
@@ -135,7 +138,13 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
                 <>
                   <span className="char-row-elsewhere">
                     <MapPin size={10} />
-                    Elsewhere{elsewhereLocationName ? ` · ${elsewhereLocationName}` : ""}
+                    {transitStatusLabel &&
+                    (state.movement_plan?.in_transit ||
+                      transitStatusLabel.startsWith("In transit"))
+                      ? transitStatusLabel
+                      : `Elsewhere${elsewhereLocationName ? ` · ${elsewhereLocationName}` : ""}${
+                          transitStatusLabel ? ` · ${transitStatusLabel}` : ""
+                        }`}
                   </span>
                   <span aria-hidden="true">·</span>
                 </>

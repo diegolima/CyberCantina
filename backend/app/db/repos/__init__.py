@@ -30,6 +30,7 @@ from app.db.repos.media_assets import MediaAssetsMixin
 from app.db.repos.notes import NotesMixin
 from app.db.repos.themes import ThemesMixin
 from app.db.repos.base import (
+    ForbiddenMovementPlanError,
     STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS,
     UNSET,
     WEBAUTHN_CHALLENGE_TTL_SECONDS,

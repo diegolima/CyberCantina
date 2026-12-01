@@ -24,6 +24,7 @@ from app.schemas.character import (
     dump_items_json,
     normalize_item_key,
 )
+from app.schemas.party import MovementPlan
 from app.security.log_sanitize import sanitize_log_value
 from app.security.media_path import (
     PathTraversalError,
@@ -84,6 +85,30 @@ def _dump_arc_objective_json(objective: CharacterObjective | None) -> str | None
     if objective is None:
         return None
     return objective.model_dump_json()
+
+
+def _parse_movement_plan_json(raw_json: str | None) -> MovementPlan | None:
+    """Deserialize movement_plan_json column, returning None for NULL/empty/invalid rows."""
+    if not raw_json:
+        return None
+    stripped = raw_json.strip()
+    if not stripped or stripped in ("{}", "null", "None"):
+        return None
+    try:
+        return MovementPlan.model_validate_json(stripped)
+    except Exception:
+        return None
+
+
+def _dump_movement_plan_json(plan: MovementPlan | None) -> str | None:
+    """Serialize optional MovementPlan for SQLite persistence (NULL when absent)."""
+    if plan is None:
+        return None
+    return plan.model_dump_json()
+
+
+class ForbiddenMovementPlanError(PermissionError):
+    """Raised when a Player Mode request attempts secret routing or hidden link overrides."""
 
 def _dump_provenance_json(prov: dict[str, Any] | None) -> str:
     """Serialize persona knowledge provenance dict for SQLite persistence."""

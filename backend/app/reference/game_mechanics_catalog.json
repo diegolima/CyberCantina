@@ -901,7 +901,9 @@
       "how_it_changes": [
         "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader and optional goal (Character Greeting openings require at least one character starting with you).",
         "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
-        "If a party splits across rooms, any 2+ cluster staying together remains an NPC-only party while isolated singletons leave cleanly.",
+        "If a party splits across rooms, any 2+ cluster staying together remains an NPC-only party while isolated singletons leave cleanly (and 2-member NPC parties splitting down to 1 transfer any active off-screen route to that remaining solo character).",
+        "Off-screen NPC parties and solo NPCs can be assigned deterministic multi-stop or cyclic patrol routes in the Party Management modal; transit advances per timed turn along shortest weighted links, hides in-transit characters from room presence, and automatically pauses with an arrival cue if a traveler walks into your room.",
+        "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret transit waypoints in Player Mode.",
         "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically."
       ],
       "effect_on_play": [

@@ -35,6 +35,7 @@ export interface CampaignCharacterStateTabProps {
   elsewhereLocationName?: string;
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
+  transitStatusLabel?: string | null;
   locations?: LocationNode[];
   isMutatingLocked?: boolean;
   onRelocateCharacter?: (
@@ -62,6 +63,7 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   elsewhereLocationName,
   partyRole = null,
   partyName = null,
+  transitStatusLabel = null,
   locations = [],
   isMutatingLocked = false,
   onRelocateCharacter,
@@ -192,6 +194,12 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
                 <Users size={11} />
                 {partyName || "NPC Party"}
                 {partyRole === "npc_leader" ? " · Leader" : ""}
+              </span>
+            )}
+            {transitStatusLabel && (
+              <span className="movement-status-badge" title="Off-screen travel state">
+                <MapPin size={10} />
+                <span>{transitStatusLabel}</span>
               </span>
             )}
           </div>

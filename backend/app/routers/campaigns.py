@@ -76,6 +76,7 @@ from app.schemas.world import (
 )  # noqa: F401
 
 from app.routers.campaign_routes.schemas_and_gate import (  # noqa: F401
+    MovementPlanUpdateRequest,
     logger,
     router,
     CampaignCreateRequest,

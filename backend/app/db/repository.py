@@ -11,6 +11,7 @@ from app.db.repos import (
     ChaptersMixin,
     CharactersMixin,
     ChloromancerMixin,
+    ForbiddenMovementPlanError,
     GmChatMixin,
     MediaAssetsMixin,
     NotesMixin,
@@ -59,6 +60,7 @@ class CantinaRepository(
 __all__ = [
     "CantinaRepository",
     "ChapterBoundaryConflictError",
+    "ForbiddenMovementPlanError",
     "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
     "UNSET",
     "WEBAUTHN_CHALLENGE_TTL_SECONDS",

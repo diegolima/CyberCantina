@@ -191,6 +191,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
           state: entry.state,
           isPresent: Boolean(entry.isPresent),
           elsewhereLocationName: entry.elsewhereLocationName,
+          transitStatusLabel: entry.transitStatusLabel ?? null,
           moodChanged: moodShifted(prevState, entry.state),
         },
       ];
@@ -400,6 +401,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         moodChanged={row.moodChanged}
         partyRole={partyRole}
         partyName={cParty?.name ?? null}
+        transitStatusLabel={row.transitStatusLabel}
         showPresenceLabel={showPresenceLabel}
         onOpenInCodex={onOpenCharacterInCodex}
       />
@@ -501,6 +503,9 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 onTransferProp={onTransferCampaignProp}
                 isMutatingLocked={isMutatingLocked}
                 visitedContainerIds={bundle.current_world_snapshot.visited_container_ids ?? []}
+                parties={activeParties}
+                characterStates={bundle.character_states ?? {}}
+                characterRecords={bundle.character_records ?? {}}
                 onOpenMechanicsHelp={
                   onOpenMechanicsHelp
                     ? (topicId) => {

@@ -563,6 +563,50 @@ def _remap_id(val: Any, id_remap: dict[str, str]) -> Any:
     return id_remap.get(val, val)
 
 
+def _remap_movement_plan_dict(
+    plan: dict[str, Any], id_remap: dict[str, str]
+) -> dict[str, Any]:
+    mp_copy = dict(plan)
+    if isinstance(mp_copy.get("target_location_ids"), list):
+        mp_copy["target_location_ids"] = [
+            _remap_id(str(loc_id), id_remap) for loc_id in mp_copy["target_location_ids"]
+        ]
+    if isinstance(mp_copy.get("waypoints"), list):
+        mp_copy["waypoints"] = [
+            _remap_id(str(wp_id), id_remap) for wp_id in mp_copy["waypoints"]
+        ]
+    for ov_key in ("known_secret_links", "bypass_blocked_links"):
+        if isinstance(mp_copy.get(ov_key), list):
+            new_ov_list: list[Any] = []
+            for ov in mp_copy[ov_key]:
+                if isinstance(ov, dict):
+                    ov_c = dict(ov)
+                    if ov_c.get("from_location_id"):
+                        ov_c["from_location_id"] = _remap_id(str(ov_c["from_location_id"]), id_remap)
+                    if ov_c.get("to_location_id"):
+                        ov_c["to_location_id"] = _remap_id(str(ov_c["to_location_id"]), id_remap)
+                    new_ov_list.append(ov_c)
+                else:
+                    new_ov_list.append(ov)
+            mp_copy[ov_key] = new_ov_list
+    return mp_copy
+
+
+def _remap_movement_plan_json(raw_json: Any, id_remap: dict[str, str]) -> str | None:
+    if not raw_json or not isinstance(raw_json, str):
+        return None
+    stripped = raw_json.strip()
+    if not stripped or stripped in ("null", "None", "{}"):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except Exception:
+        return raw_json
+    if not isinstance(parsed, dict):
+        return raw_json
+    return json.dumps(_remap_movement_plan_dict(parsed, id_remap))
+
+
 def _remap_party_dict(party: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any]:
     p_copy = dict(party)
     if isinstance(p_copy.get("member_ids"), list):
@@ -573,6 +617,8 @@ def _remap_party_dict(party: dict[str, Any], id_remap: dict[str, str]) -> dict[s
         p_copy["location_id"] = _remap_id(p_copy["location_id"], id_remap)
     if isinstance(p_copy.get("formed_at_turn_id"), str) and p_copy["formed_at_turn_id"]:
         p_copy["formed_at_turn_id"] = _remap_id(p_copy["formed_at_turn_id"], id_remap)
+    if isinstance(p_copy.get("movement_plan"), dict):
+        p_copy["movement_plan"] = _remap_movement_plan_dict(p_copy["movement_plan"], id_remap)
     return p_copy
 
 
@@ -748,6 +794,22 @@ def _remap_party_event_delta_dict(
             _remap_party_dict(p, id_remap) if isinstance(p, dict) else p
             for p in ped_copy["parties"]
         ]
+    if isinstance(ped_copy.get("movement_events"), list):
+        remapped_evs: list[Any] = []
+        for ev in ped_copy["movement_events"]:
+            if not isinstance(ev, dict):
+                remapped_evs.append(ev)
+                continue
+            ev_copy = dict(ev)
+            if ev_copy.get("unit_kind") == "solo" and isinstance(ev_copy.get("unit_id"), str) and ev_copy["unit_id"]:
+                ev_copy["unit_id"] = _remap_id(ev_copy["unit_id"], id_remap)
+            if isinstance(ev_copy.get("character_id"), str) and ev_copy["character_id"]:
+                ev_copy["character_id"] = _remap_id(ev_copy["character_id"], id_remap)
+            for loc_key in ("from_location_id", "to_location_id", "next_waypoint_id"):
+                if isinstance(ev_copy.get(loc_key), str) and ev_copy[loc_key]:
+                    ev_copy[loc_key] = _remap_id(ev_copy[loc_key], id_remap)
+            remapped_evs.append(ev_copy)
+        ped_copy["movement_events"] = remapped_evs
     return ped_copy
 
 
@@ -1737,9 +1799,9 @@ def ingest_campaigns_atomic(
                         relationship_notes_json, equipped_json, inventory_json,
                         unlocked_persona_keys_json, persona_knowledge_provenance_json,
                         affective_state_json, physical_stance, physical_context,
-                        arc_objective_json
+                        arc_objective_json, movement_plan_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         mapped_tid,
@@ -1759,6 +1821,7 @@ def ingest_campaigns_atomic(
                         normalize_physical_stance(cs.get("physical_stance")),
                         sanitize_physical_context(cs.get("physical_context")),
                         cs.get("arc_objective_json"),
+                        _remap_movement_plan_json(cs.get("movement_plan_json"), id_remap),
                     ),
                 )
 

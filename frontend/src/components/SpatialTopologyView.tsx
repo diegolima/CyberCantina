@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronUp, LogIn, X } from "lucide-react";
 import {
+  type CharacterRecord,
+  type CharacterStateSnapshot,
   CompassDirection,
   LocationContainer,
   LocationEdge,
@@ -10,6 +12,7 @@ import {
   LocationProp,
   LoreNode,
   MechanicsTopicId,
+  type PartyRecord,
   WorldMediaItem,
 } from "../types";
 import { getViewportTier } from "../utils/campaignLayout";
@@ -210,6 +213,9 @@ export interface SpatialTopologyViewProps {
   } | null;
   worldMedia?: WorldMediaItem[];
   visitedContainerIds?: string[];
+  parties?: PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  characterRecords?: Record<string, CharacterRecord>;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
 }
 
@@ -252,6 +258,9 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = ({
   externalFocusRequest = null,
   worldMedia = [],
   visitedContainerIds = [],
+  parties = [],
+  characterStates = {},
+  characterRecords = {},
   onOpenMechanicsHelp,
 }) => {
   // Staged draft state for async editing in campaign (or standalone editor without onChangeGraph)
@@ -2247,6 +2256,9 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = ({
             onResetAutoLayout={handleResetAutoLayoutPreview}
             consistencyReport={consistencyReport}
             unlockLore={unlockLore}
+            parties={parties}
+            characterStates={characterStates}
+            characterRecords={characterRecords}
             reconcilePreview={reconcilePreview}
             onApplyReconcilePreview={handleApplyReconcilePreview}
             onCancelReconcilePreview={handleCancelReconcilePreview}
@@ -2529,6 +2541,9 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = ({
               }}
               worldMedia={worldMedia}
               visitedContainerIds={visitedContainerIds}
+              parties={parties}
+              characterStates={characterStates}
+              characterRecords={characterRecords}
               canDeleteLocation={canDeleteLocation}
               canDeleteContainer={canDeleteContainer}
               canConvertLocation={canConvertLocation}

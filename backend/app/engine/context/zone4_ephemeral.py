@@ -234,6 +234,7 @@ def build_zone4_ephemeral_tail_frame(
     newly_spawned_prop_ids: set[str] | None = None,
     narrative_voice: str | None = None,
     routing_prompt_addendum: str = "",
+    recent_arrivals_cue: str = "",
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     discovered_set = newly_discovered_edge_ids or set()
@@ -776,6 +777,12 @@ def build_zone4_ephemeral_tail_frame(
         else ""
     )
 
+    arrivals_block = (
+        f"\n  {recent_arrivals_cue.strip()}"
+        if recent_arrivals_cue and recent_arrivals_cue.strip()
+        else ""
+    )
+
     return (
         "<scene_context>\n"
         f"  <world_clock>{describe_world_timestamp(world_snapshot.world_timestamp)}</world_clock>\n"
@@ -783,7 +790,7 @@ def build_zone4_ephemeral_tail_frame(
         f"  <active_location name=\"{active_location.name}\">{spatial_hierarchy_block}{parent_container_block}\n"
         f"    {active_location.description}\n"
         f"    Props & Atmosphere: {env_tags}{local_lore_block}{location_props_block}\n"
-        f"  </active_location>{transition_cue_block}{co_present_section}{party_and_movement_section}\n"
+        f"  </active_location>{transition_cue_block}{co_present_section}{party_and_movement_section}{arrivals_block}\n"
         f"  <connected_locations>\n{exits_text}\n  </connected_locations>\n"
         f"  <recalled_memories_and_lore>\n{memories_text}\n  </recalled_memories_and_lore>\n"
         f"  <auxiliary_prompt_analysis>\n"

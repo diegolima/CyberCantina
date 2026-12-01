@@ -367,6 +367,8 @@ const AppShell: React.FC = () => {
     handleOverridePlayerPhysicalState,
     handleCreateNpcParty,
     handleDisbandParty,
+    handlePatchPartyMovementPlan,
+    handlePatchCharacterMovementPlan,
     handleUpdateCampaignWorldSettings,
     handleUpdateCampaignRoutingMode,
     handleToggleItemEquip,
@@ -1616,6 +1618,10 @@ const AppShell: React.FC = () => {
             parties={activeParties}
             activeLocationId={bundle.active_location.id}
             locations={bundle.visible_locations}
+            edges={bundle.visible_edges}
+            revealedEdgeIds={bundle.current_world_snapshot.revealed_edge_ids ?? []}
+            visitedLocationIds={bundle.current_world_snapshot.visited_location_ids ?? []}
+            unlockLore={bundle.campaign.world_settings?.unlock_lore ?? false}
             presentCharacterIds={bundle.present_character_ids ?? []}
             characterRecords={charRecordMap}
             characterStates={bundle.character_states ?? {}}
@@ -1631,6 +1637,8 @@ const AppShell: React.FC = () => {
             onOverrideCharacterLocation={handleOverrideCharacterLocation}
             onCreateNpcParty={handleCreateNpcParty}
             onDisbandNpcParty={handleDisbandParty}
+            onPatchPartyMovementPlan={handlePatchPartyMovementPlan}
+            onPatchCharacterMovementPlan={handlePatchCharacterMovementPlan}
             onOpenMechanicsHelp={handleOpenMechanicsGuide}
           />
         );

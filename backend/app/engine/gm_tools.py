@@ -510,6 +510,11 @@ async def execute_gm_tool(
                         if state is not None and state.arc_objective is not None
                         else None
                     ),
+                    "movement_plan": (
+                        state.movement_plan.model_dump()
+                        if state is not None and state.movement_plan is not None
+                        else None
+                    ),
                     "summary": _format_character_detail(char, state, vis=vis, detailed=True),
                 },
                 sources,

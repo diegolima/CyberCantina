@@ -25,6 +25,8 @@ import {
   X,
 } from "lucide-react";
 import {
+  type CharacterRecord,
+  type CharacterStateSnapshot,
   LocationContainer,
   LocationEdge,
   LocationLoreNodeDraft,
@@ -34,8 +36,13 @@ import {
   LoreNode,
   MagicContextRef,
   MechanicsTopicId,
+  type PartyRecord,
   WorldMediaItem,
 } from "../../types";
+import {
+  buildUnitMovementOverlays,
+  formatTransitStatusLabel,
+} from "../../utils/movementHelpers";
 import { LocationOverrideButton } from "../inspector/LocationOverrideButton";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { useMagicWand } from "../../hooks/useMagicWand";
@@ -179,6 +186,9 @@ export interface MapDetailsDrawerProps {
   usedIconKeys?: string[];
   worldMedia?: WorldMediaItem[];
   visitedContainerIds?: string[];
+  parties?: PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  characterRecords?: Record<string, CharacterRecord>;
   onOpenIconBrowser?: (req: {
     targetKind: "location" | "container";
     targetId: string;
@@ -1042,6 +1052,9 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   usedIconKeys = [],
   worldMedia = [],
   visitedContainerIds = [],
+  parties = [],
+  characterStates = {},
+  characterRecords = {},
   onOpenIconBrowser,
   canDeleteLocation,
   canDeleteContainer,
@@ -2698,6 +2711,39 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         targetDescription={selectedLocation.description}
         targetTags={selectedLocation.environmental_tags ?? []}
       />
+
+      {mode === "campaign" &&
+        unlockLore &&
+        (parties.length > 0 || Object.keys(characterStates).length > 0) && (() => {
+          const locNameMap: Record<string, string> = {};
+          for (const l of allLocations) locNameMap[l.id] = l.name;
+          const overlays = buildUnitMovementOverlays(
+            parties,
+            characterStates,
+            characterRecords,
+            allEdges
+          ).filter(
+            (ov) =>
+              ov.plan.target_location_ids.includes(selectedLocation.id) ||
+              ov.plan.waypoints.includes(selectedLocation.id) ||
+              ov.inTransitEdge?.fromId === selectedLocation.id ||
+              ov.inTransitEdge?.toId === selectedLocation.id
+          );
+          if (overlays.length === 0) return null;
+          return (
+            <div className="map-gm-routes-box">
+              <div style={{ fontSize: "0.72rem", fontWeight: 600, color: "var(--accent-amber)", marginBottom: 4 }}>
+                [GM] Active Off-Screen Routes Here
+              </div>
+              {overlays.map((ov) => (
+                <div key={`${ov.unitKind}-${ov.unitId}`} style={{ fontSize: "0.72rem", color: "var(--text-secondary)" }}>
+                  • <strong>{ov.unitLabel}</strong> ({ov.unitKind}):{" "}
+                  {formatTransitStatusLabel(ov.plan, locNameMap)}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
       {/* Touch-Accessible Location Actions (parity with right-click / Delete key) */}
       {!isMutatingLocked &&

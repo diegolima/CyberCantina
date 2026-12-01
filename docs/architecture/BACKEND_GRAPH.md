@@ -8,34 +8,35 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | :--- | :--- |
 | `app.auth` | `app.config`, `app.db`, `app.providers`, `app.schemas` |
 | `app.config` | `app.providers` |
-| `app.db` | `app.config`, `app.engine.affective_engine`, `app.engine.parties`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
+| `app.db` | `app.config`, `app.engine.affective_engine`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.dependencies` | `app.auth`, `app.config`, `app.db`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine` | *(leaf / none)* |
 | `app.engine.affective` | `app.schemas` |
 | `app.engine.affective_engine` | `app.engine.affective`, `app.schemas` |
 | `app.engine.chapter_novelizer` | `app.config`, `app.engine.llm_client`, `app.prompts`, `app.schemas`, `app.security` |
-| `app.engine.char_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
-| `app.engine.character_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.char_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.prompts`, `app.schemas` |
+| `app.engine.char_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
+| `app.engine.character_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.char_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas` |
 | `app.engine.choices` | `app.engine.phase1_pre`, `app.schemas` |
-| `app.engine.clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
+| `app.engine.clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
 | `app.engine.clerk_placement` | `app.config`, `app.engine.llm_client`, `app.prompts`, `app.schemas` |
-| `app.engine.cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
-| `app.engine.context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.mentions`, `app.engine.parties`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.providers`, `app.schemas` |
+| `app.engine.cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
+| `app.engine.context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.providers`, `app.schemas` |
 | `app.engine.game_mechanics` | *(leaf / none)* |
 | `app.engine.gm_codex` | `app.config`, `app.db`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
-| `app.engine.gm_talk` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.parties`, `app.prompts`, `app.schemas`, `app.security` |
-| `app.engine.gm_tools` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.providers`, `app.schemas`, `app.security` |
+| `app.engine.gm_talk` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas`, `app.security` |
+| `app.engine.gm_tools` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.engine.movement`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.llm_client` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.mentions` | `app.schemas` |
 | `app.engine.model_router` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
-| `app.engine.parties` | `app.schemas` |
-| `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.parties`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
+| `app.engine.movement` | `app.schemas` |
+| `app.engine.parties` | `app.engine.movement`, `app.schemas` |
+| `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.phase2_context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.context`, `app.engine.mentions`, `app.engine.parties`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
 | `app.engine.phase3_actor` | `app.engine.llm_client`, `app.engine.phase3_cognition`, `app.engine.phase4_prose`, `app.schemas` |
-| `app.engine.phase3_cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.cognition`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.phase2_context`, `app.prompts`, `app.schemas` |
+| `app.engine.phase3_cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.cognition`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.prompts`, `app.schemas` |
 | `app.engine.phase4_clerk` | `app.engine.phase5_clerk` |
-| `app.engine.phase4_prose` | `app.config`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.phase3_cognition`, `app.engine.telemetry`, `app.schemas` |
-| `app.engine.phase5_clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.clerk`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
+| `app.engine.phase4_prose` | `app.config`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase3_cognition`, `app.engine.telemetry`, `app.schemas` |
+| `app.engine.phase5_clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.clerk`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
 | `app.engine.prop_spawn` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.schemas` |
 | `app.engine.spatial_geometry` | `app.schemas` |
 | `app.engine.telemetry` | `app.schemas` |
@@ -44,7 +45,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.main` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.llm_client`, `app.housekeeping`, `app.providers`, `app.routers`, `app.security` |
 | `app.prompts` | *(leaf / none)* |
 | `app.providers` | `app.config`, `app.db`, `app.schemas`, `app.security` |
-| `app.routers` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.affective_engine`, `app.engine.chapter_novelizer`, `app.engine.choices`, `app.engine.clerk_placement`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.gm_tools`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.parties`, `app.engine.phase1_pre`, `app.engine.phase2_context`, `app.engine.phase3_actor`, `app.engine.phase3_cognition`, `app.engine.phase4_clerk`, `app.engine.phase4_prose`, `app.engine.phase5_clerk`, `app.engine.prop_spawn`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.housekeeping`, `app.prompts`, `app.providers`, `app.schemas`, `app.security`, `app.services`, `app.wizards` |
+| `app.routers` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.affective_engine`, `app.engine.chapter_novelizer`, `app.engine.choices`, `app.engine.clerk_placement`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.gm_tools`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase1_pre`, `app.engine.phase2_context`, `app.engine.phase3_actor`, `app.engine.phase3_cognition`, `app.engine.phase4_clerk`, `app.engine.phase4_prose`, `app.engine.phase5_clerk`, `app.engine.prop_spawn`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.housekeeping`, `app.prompts`, `app.providers`, `app.schemas`, `app.security`, `app.services`, `app.wizards` |
 | `app.schemas` | `app.config` |
 | `app.security` | *(leaf / none)* |
 | `app.services` | `app.config`, `app.db`, `app.dependencies`, `app.schemas`, `app.security`, `app.wizards` |
@@ -61,6 +62,7 @@ graph TD
     app.config --> app.providers
     app.db --> app.config
     app.db --> app.engine.affective_engine
+    app.db --> app.engine.movement
     app.db --> app.engine.parties
     app.db --> app.prompts
     app.db --> app.providers
@@ -85,6 +87,7 @@ graph TD
     app.engine.char_agent --> app.engine.affective_engine
     app.engine.char_agent --> app.engine.llm_client
     app.engine.char_agent --> app.engine.mentions
+    app.engine.char_agent --> app.engine.movement
     app.engine.char_agent --> app.engine.parties
     app.engine.char_agent --> app.engine.telemetry
     app.engine.char_agent --> app.prompts
@@ -94,6 +97,7 @@ graph TD
     app.engine.character_agent --> app.engine.char_agent
     app.engine.character_agent --> app.engine.llm_client
     app.engine.character_agent --> app.engine.mentions
+    app.engine.character_agent --> app.engine.movement
     app.engine.character_agent --> app.engine.parties
     app.engine.character_agent --> app.prompts
     app.engine.character_agent --> app.schemas
@@ -105,6 +109,7 @@ graph TD
     app.engine.clerk --> app.engine.character_agent
     app.engine.clerk --> app.engine.llm_client
     app.engine.clerk --> app.engine.mentions
+    app.engine.clerk --> app.engine.movement
     app.engine.clerk --> app.engine.parties
     app.engine.clerk --> app.engine.phase2_context
     app.engine.clerk --> app.engine.spatial_geometry
@@ -121,6 +126,7 @@ graph TD
     app.engine.cognition --> app.engine.choices
     app.engine.cognition --> app.engine.llm_client
     app.engine.cognition --> app.engine.mentions
+    app.engine.cognition --> app.engine.movement
     app.engine.cognition --> app.engine.parties
     app.engine.cognition --> app.engine.phase2_context
     app.engine.cognition --> app.engine.spatial_geometry
@@ -132,6 +138,7 @@ graph TD
     app.engine.context --> app.engine.affective_engine
     app.engine.context --> app.engine.choices
     app.engine.context --> app.engine.mentions
+    app.engine.context --> app.engine.movement
     app.engine.context --> app.engine.parties
     app.engine.context --> app.engine.telemetry
     app.engine.context --> app.engine.world_clock
@@ -150,6 +157,7 @@ graph TD
     app.engine.gm_talk --> app.config
     app.engine.gm_talk --> app.db
     app.engine.gm_talk --> app.engine.game_mechanics
+    app.engine.gm_talk --> app.engine.movement
     app.engine.gm_talk --> app.engine.parties
     app.engine.gm_talk --> app.prompts
     app.engine.gm_talk --> app.schemas
@@ -160,6 +168,7 @@ graph TD
     app.engine.gm_tools --> app.engine.gm_codex
     app.engine.gm_tools --> app.engine.gm_talk
     app.engine.gm_tools --> app.engine.llm_client
+    app.engine.gm_tools --> app.engine.movement
     app.engine.gm_tools --> app.providers
     app.engine.gm_tools --> app.schemas
     app.engine.gm_tools --> app.security
@@ -176,6 +185,8 @@ graph TD
     app.engine.model_router --> app.providers
     app.engine.model_router --> app.schemas
     app.engine.model_router --> app.security
+    app.engine.movement --> app.schemas
+    app.engine.parties --> app.engine.movement
     app.engine.parties --> app.schemas
     app.engine.phase1_pre --> app.config
     app.engine.phase1_pre --> app.engine.affective_engine
@@ -183,6 +194,7 @@ graph TD
     app.engine.phase1_pre --> app.engine.llm_client
     app.engine.phase1_pre --> app.engine.mentions
     app.engine.phase1_pre --> app.engine.model_router
+    app.engine.phase1_pre --> app.engine.movement
     app.engine.phase1_pre --> app.engine.parties
     app.engine.phase1_pre --> app.engine.spatial_geometry
     app.engine.phase1_pre --> app.engine.telemetry
@@ -206,6 +218,7 @@ graph TD
     app.engine.phase3_cognition --> app.engine.cognition
     app.engine.phase3_cognition --> app.engine.llm_client
     app.engine.phase3_cognition --> app.engine.mentions
+    app.engine.phase3_cognition --> app.engine.movement
     app.engine.phase3_cognition --> app.engine.parties
     app.engine.phase3_cognition --> app.engine.phase2_context
     app.engine.phase3_cognition --> app.prompts
@@ -214,6 +227,7 @@ graph TD
     app.engine.phase4_prose --> app.config
     app.engine.phase4_prose --> app.engine.llm_client
     app.engine.phase4_prose --> app.engine.mentions
+    app.engine.phase4_prose --> app.engine.movement
     app.engine.phase4_prose --> app.engine.parties
     app.engine.phase4_prose --> app.engine.phase3_cognition
     app.engine.phase4_prose --> app.engine.telemetry
@@ -225,6 +239,7 @@ graph TD
     app.engine.phase5_clerk --> app.engine.clerk
     app.engine.phase5_clerk --> app.engine.llm_client
     app.engine.phase5_clerk --> app.engine.mentions
+    app.engine.phase5_clerk --> app.engine.movement
     app.engine.phase5_clerk --> app.engine.parties
     app.engine.phase5_clerk --> app.engine.phase2_context
     app.engine.phase5_clerk --> app.engine.world_clock
@@ -269,6 +284,7 @@ graph TD
     app.routers --> app.engine.llm_client
     app.routers --> app.engine.mentions
     app.routers --> app.engine.model_router
+    app.routers --> app.engine.movement
     app.routers --> app.engine.parties
     app.routers --> app.engine.phase1_pre
     app.routers --> app.engine.phase2_context

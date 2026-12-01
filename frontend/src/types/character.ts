@@ -11,7 +11,7 @@ import type {
   WorldviewProfile,
 } from "./affective";
 import type { ChoiceComplianceOutcome } from "./mechanics";
-import type { PartyInviteDecision, TravelIntent } from "./party";
+import type { MovementPlan, PartyInviteDecision, TravelIntent } from "./party";
 import type { PersonaKnowledgeProvenance } from "./persona";
 import type { PhysicalStance } from "./physical";
 import type { WorldWizardDraft } from "./world";
@@ -310,6 +310,7 @@ export interface CharacterStateSnapshot {
   active_want: string;
   active_plan: string;
   arc_objective?: CharacterObjective | null;
+  movement_plan?: MovementPlan | null;
   relationship_notes: Record<string, string>;
   equipped?: ItemInstance[];
   inventory: ItemInstance[];

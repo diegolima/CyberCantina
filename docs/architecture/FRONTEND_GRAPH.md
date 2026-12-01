@@ -164,7 +164,7 @@ flowchart TD
 | `components/inspector` | 7 | `components/map`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 20 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |
-| `components/party` | 1 | `components/shared`, `hooks`, `types`, `utils` |
+| `components/party` | 2 | `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 3 | *(leaf)* |
 | `components/providers` | 15 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/shared` | 14 | `hooks`, `providers`, `types`, `utils` |
@@ -176,5 +176,5 @@ flowchart TD
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 23 | *(leaf)* |
-| `utils` | 24 | `local`, `types` |
+| `utils` | 25 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

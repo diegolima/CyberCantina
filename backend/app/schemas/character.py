@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.seed import SeedUpdateInfo
+from app.schemas.party import MovementPlan
 from app.schemas.unsupported import (
     MAX_UNSUPPORTED_BYTES as MAX_UNSUPPORTED_BYTES,
     MAX_UNSUPPORTED_DEPTH as MAX_UNSUPPORTED_DEPTH,
@@ -1560,6 +1561,10 @@ class CharacterStateSnapshot(BaseModel):
     arc_objective: CharacterObjective | None = Field(
         default=None,
         description="Active multi-scene arc objective persisted per turn snapshot.",
+    )
+    movement_plan: MovementPlan | None = Field(
+        default=None,
+        description="Solo NPC off-screen navigation plan & transit state (null when inactive or party-bound).",
     )
     relationship_notes: dict[str, str] = Field(default_factory=dict)
     equipped: list[ItemInstance] = Field(default_factory=list)

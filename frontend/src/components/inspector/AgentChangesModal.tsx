@@ -179,7 +179,8 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
           partyDelta.updated_party_ids.length > 0 ||
           partyDelta.disbanded_party_ids.length > 0 ||
           partyDelta.stayed_behind_ids.length > 0 ||
-          partyDelta.followed_player_ids.length > 0)
+          partyDelta.followed_player_ids.length > 0 ||
+          (partyDelta.movement_events?.length ?? 0) > 0)
     );
 
     const prevPlayerStance: PhysicalStance =
@@ -648,6 +649,15 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
                       • {n}
                     </div>
                   ))}
+                  {(partyDelta.movement_events ?? []).length > 0 && (
+                    <div style={{ marginTop: 4, display: "flex", flexDirection: "column", gap: 3 }}>
+                      {(partyDelta.movement_events ?? []).map((ev, idx) => (
+                        <div key={`${ev.unit_id}-${idx}`} style={{ color: "var(--accent-cyan)", fontSize: "0.74rem" }}>
+                          • {ev.note || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

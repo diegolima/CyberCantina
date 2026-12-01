@@ -44,6 +44,7 @@ path = "app.db"
 depends_on = [
     "app.config",
     "app.engine.affective_engine",
+    "app.engine.movement",
     "app.engine.parties",
     "app.prompts",
     "app.providers",
@@ -95,8 +96,15 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.movement"
+depends_on = [
+    "app.schemas",
+]
+
+[[modules]]
 path = "app.engine.parties"
 depends_on = [
+    "app.engine.movement",
     "app.schemas",
 ]
 
@@ -156,6 +164,7 @@ depends_on = [
     "app.engine.llm_client",
     "app.engine.mentions",
     "app.engine.model_router",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
@@ -171,6 +180,7 @@ depends_on = [
     "app.engine.affective_engine",
     "app.engine.choices",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.telemetry",
     "app.engine.world_clock",
@@ -201,6 +211,7 @@ depends_on = [
     "app.engine.choices",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase2_context",
     "app.engine.spatial_geometry",
@@ -217,6 +228,7 @@ depends_on = [
     "app.engine.cognition",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase2_context",
     "app.prompts",
@@ -229,6 +241,7 @@ depends_on = [
     "app.config",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase3_cognition",
     "app.engine.telemetry",
@@ -251,6 +264,7 @@ depends_on = [
     "app.engine.affective_engine",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.telemetry",
     "app.prompts",
@@ -265,6 +279,7 @@ depends_on = [
     "app.engine.char_agent",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.prompts",
     "app.schemas",
@@ -279,6 +294,7 @@ depends_on = [
     "app.engine.character_agent",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase2_context",
     "app.engine.spatial_geometry",
@@ -298,6 +314,7 @@ depends_on = [
     "app.engine.clerk",
     "app.engine.llm_client",
     "app.engine.mentions",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase2_context",
     "app.engine.world_clock",
@@ -349,6 +366,7 @@ depends_on = [
     "app.config",
     "app.db",
     "app.engine.game_mechanics",
+    "app.engine.movement",
     "app.engine.parties",
     "app.prompts",
     "app.schemas",
@@ -377,6 +395,7 @@ depends_on = [
     "app.engine.gm_codex",
     "app.engine.gm_talk",
     "app.engine.llm_client",
+    "app.engine.movement",
     "app.providers",
     "app.schemas",
     "app.security",
@@ -429,6 +448,7 @@ depends_on = [
     "app.engine.llm_client",
     "app.engine.mentions",
     "app.engine.model_router",
+    "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase1_pre",
     "app.engine.phase2_context",

@@ -11,6 +11,12 @@ import {
   type WorldLoreCategory,
 } from "../../types";
 import { getActiveParties, getCharacterParty } from "../../utils/partyHelpers";
+import {
+  formatTransitStatusLabel,
+  getCharacterEffectiveMovementPlan,
+  isCharacterInTransit,
+} from "../../utils/movementHelpers";
+import type { MovementPlan } from "../../types";
 import { containerHasVisitedDescendants } from "../map/mapValidation";
 import { CONTAINER_DEPTH_LABELS } from "../map/topologyProjection";
 
@@ -143,6 +149,8 @@ export interface CodexCampaignCharacterEntry {
   isPrimary?: boolean;
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
+  movementPlan?: MovementPlan | null;
+  transitStatusLabel?: string | null;
 }
 
 export interface CodexSearchHit {
@@ -940,16 +948,28 @@ export function buildCampaignCharacterEntries(
   const activeLocId = bundle.active_location.id;
   const activeParties = getActiveParties(bundle);
 
+  const locNameRecord = Object.fromEntries(locNames);
+  const allStates = bundle.character_states ?? {};
+
   return orderedIds.flatMap((id) => {
     const record = bundle.character_records?.[id] ?? byId.get(id);
     const state =
-      bundle.character_states?.[id] ??
+      allStates[id] ??
       (id === primaryCharacter.id ? bundle.current_character_state : undefined);
     if (!record || !state) return [];
+    const inTransit = isCharacterInTransit(record.id, activeParties, allStates);
     const isPresent = hasExplicitPresentIds
-      ? presentIds.has(id)
-      : state.current_location_id === activeLocId;
+      ? presentIds.has(id) && !inTransit
+      : state.current_location_id === activeLocId && !inTransit;
     const cParty = getCharacterParty(activeParties, record.id);
+    const movementPlan = getCharacterEffectiveMovementPlan(
+      record.id,
+      activeParties,
+      allStates
+    );
+    const transitStatusLabel = movementPlan
+      ? formatTransitStatusLabel(movementPlan, locNameRecord)
+      : null;
     const partyRole = cParty
       ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)
         ? "player_party"
@@ -966,6 +986,8 @@ export function buildCampaignCharacterEntries(
         isPrimary: record.id === primaryCharacter.id,
         partyRole,
         partyName: cParty?.name ?? null,
+        movementPlan,
+        transitStatusLabel,
       },
     ];
   });
