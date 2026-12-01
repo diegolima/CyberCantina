@@ -16,6 +16,7 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  UserCheck,
   X,
 } from "lucide-react";
 import type {
@@ -2222,6 +2223,30 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
                             width={7}
                             height={7}
                             stroke="#7dd3fc"
+                          />
+                        </g>
+                      )}
+
+                      {/* Character Starting Location Badge (World Editor & GM Mode only) */}
+                      {Boolean(loc.is_character_starting_location) &&
+                        !loc.is_starting_location &&
+                        (mode === "editor" || unlockLore) && (
+                        <g data-badge="character-spawn">
+                          <title>Character Starting Location</title>
+                          <circle
+                            cx={pt.x + 17}
+                            cy={pt.y + 14}
+                            r={6.5}
+                            fill="#064e3b"
+                            stroke="#10b981"
+                            strokeWidth={1.2}
+                          />
+                          <UserCheck
+                            x={pt.x + 13.5}
+                            y={pt.y + 10.5}
+                            width={7}
+                            height={7}
+                            stroke="#6ee7b7"
                           />
                         </g>
                       )}

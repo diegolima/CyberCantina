@@ -1,0 +1,179 @@
+import type {
+  CharacterRecord,
+  LocationNode,
+  StartingNpcPartySpec,
+  WorldRecord,
+} from "../types";
+
+export interface DraftStartingNpcParty {
+  id: string;
+  member_ids: string[];
+  location_id: string;
+  leader_id: string;
+  name: string;
+  shared_goal: string;
+}
+
+export function getPlayerStartingLocation(
+  world?: WorldRecord | null
+): LocationNode | undefined {
+  if (!world || world.locations.length === 0) return undefined;
+  return (
+    world.locations.find((l) => l.is_starting_location) ?? world.locations[0]
+  );
+}
+
+export function getCharacterStartingLocations(
+  world?: WorldRecord | null
+): LocationNode[] {
+  if (!world) return [];
+  return world.locations.filter(
+    (l) => Boolean(l.is_character_starting_location) && !l.is_starting_location
+  );
+}
+
+export function reconcileStateOnWorldChange(params: {
+  world?: WorldRecord | null;
+  charLocationMap: Record<string, string>;
+  draftNpcParties: readonly DraftStartingNpcParty[];
+}): {
+  charLocationMap: Record<string, string>;
+  draftNpcParties: DraftStartingNpcParty[];
+} {
+  const startLocId = getPlayerStartingLocation(params.world)?.id ?? "";
+  const allowedIds = new Set<string>(
+    [
+      startLocId,
+      ...getCharacterStartingLocations(params.world).map((l) => l.id),
+    ].filter(Boolean)
+  );
+
+  const nextLocMap: Record<string, string> = {};
+  for (const [cid, lid] of Object.entries(params.charLocationMap)) {
+    if (lid && allowedIds.has(lid) && lid !== startLocId) {
+      nextLocMap[cid] = lid;
+    }
+  }
+
+  const nextParties = params.draftNpcParties.map((party) => ({
+    ...party,
+    location_id:
+      party.location_id && allowedIds.has(party.location_id)
+        ? party.location_id
+        : startLocId,
+  }));
+
+  return { charLocationMap: nextLocMap, draftNpcParties: nextParties };
+}
+
+export function reconcileStateOnCharDeselect(params: {
+  charId: string;
+  startInPartyIds: readonly string[];
+  charLocationMap: Record<string, string>;
+  draftNpcParties: readonly DraftStartingNpcParty[];
+}): {
+  startInPartyIds: string[];
+  charLocationMap: Record<string, string>;
+  draftNpcParties: DraftStartingNpcParty[];
+} {
+  const nextStartInParty = params.startInPartyIds.filter(
+    (id) => id !== params.charId
+  );
+  const nextLocMap = { ...params.charLocationMap };
+  delete nextLocMap[params.charId];
+
+  const nextParties: DraftStartingNpcParty[] = [];
+  for (const party of params.draftNpcParties) {
+    const remaining = party.member_ids.filter((id) => id !== params.charId);
+    if (remaining.length < 2) continue;
+    const nextLeader = remaining.includes(party.leader_id)
+      ? party.leader_id
+      : remaining[0];
+    nextParties.push({
+      ...party,
+      member_ids: remaining,
+      leader_id: nextLeader,
+    });
+  }
+
+  return {
+    startInPartyIds: nextStartInParty,
+    charLocationMap: nextLocMap,
+    draftNpcParties: nextParties,
+  };
+}
+
+export function resolveCharacterEffectiveLocations(params: {
+  selectedCharIds: readonly string[];
+  startLocId: string;
+  startInPartyIds: readonly string[];
+  draftNpcParties: readonly DraftStartingNpcParty[];
+  charLocationMap: Record<string, string>;
+}): Record<string, string> {
+  const playerPartySet = new Set(params.startInPartyIds);
+  const npcPartyLocByMember = new Map<string, string>();
+  for (const party of params.draftNpcParties) {
+    const loc = party.location_id || params.startLocId;
+    for (const mid of party.member_ids) {
+      npcPartyLocByMember.set(mid, loc);
+    }
+  }
+
+  const resolved: Record<string, string> = {};
+  for (const cid of params.selectedCharIds) {
+    if (playerPartySet.has(cid)) {
+      resolved[cid] = params.startLocId;
+    } else if (npcPartyLocByMember.has(cid)) {
+      resolved[cid] = npcPartyLocByMember.get(cid)!;
+    } else {
+      resolved[cid] = params.charLocationMap[cid] || params.startLocId;
+    }
+  }
+  return resolved;
+}
+
+export function getCoLocatedCharacters(
+  selectedCharacters: readonly CharacterRecord[],
+  effectiveLocations: Record<string, string>,
+  startLocId: string
+): CharacterRecord[] {
+  return selectedCharacters.filter(
+    (c) => (effectiveLocations[c.id] || startLocId) === startLocId
+  );
+}
+
+export function reconcileOpeningFocus(params: {
+  currentFocus: "world" | "character";
+  currentFocusCharId: string;
+  coLocatedCharacters: readonly CharacterRecord[];
+}): {
+  startFocus: "world" | "character";
+  focusCharId: string;
+} {
+  if (params.coLocatedCharacters.length === 0) {
+    return { startFocus: "world", focusCharId: "" };
+  }
+  const hasCurrent = params.coLocatedCharacters.some(
+    (c) => c.id === params.currentFocusCharId
+  );
+  return {
+    startFocus: params.currentFocus,
+    focusCharId: hasCurrent
+      ? params.currentFocusCharId
+      : params.coLocatedCharacters[0].id,
+  };
+}
+
+export function toStartingNpcPartyPayload(
+  draftNpcParties: readonly DraftStartingNpcParty[]
+): StartingNpcPartySpec[] {
+  return draftNpcParties
+    .filter((p) => p.member_ids.length >= 2)
+    .map((p) => ({
+      member_ids: [...p.member_ids],
+      location_id: p.location_id || null,
+      leader_id: p.leader_id || p.member_ids[0],
+      name: p.name.trim() || null,
+      shared_goal: p.shared_goal.trim() || null,
+    }));
+}

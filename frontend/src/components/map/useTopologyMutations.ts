@@ -490,8 +490,17 @@ export function useTopologyMutations({
   const patchLocation = useCallback(
     (locId: string, patch: Partial<LocationNode>, pushUndo = false) => {
       const oldLoc = locationMap.get(locId);
+      const normalizedPatch: Partial<LocationNode> = { ...patch };
+      if (normalizedPatch.is_starting_location) {
+        normalizedPatch.is_character_starting_location = false;
+      } else if (
+        normalizedPatch.is_character_starting_location &&
+        (normalizedPatch.is_starting_location ?? oldLoc?.is_starting_location)
+      ) {
+        normalizedPatch.is_character_starting_location = false;
+      }
       const nextLocs = workingLocations.map((l) =>
-        l.id === locId ? { ...l, ...patch } : l
+        l.id === locId ? { ...l, ...normalizedPatch } : l
       );
       const nextEdges =
         oldLoc && patch.name !== undefined && patch.name.trim() !== ""
@@ -621,6 +630,7 @@ export function useTopologyMutations({
             "The main threshold connecting this area to neighboring paths.",
           environmental_tags: ["entrance"],
           is_starting_location: false,
+          is_character_starting_location: false,
           is_hub: false,
           is_visited: false,
           props: [],
@@ -703,6 +713,7 @@ export function useTopologyMutations({
           : "A newly charted area ready for sensory details.",
         environmental_tags: isHub ? ["corridor"] : [],
         is_starting_location: false,
+        is_character_starting_location: false,
         is_hub: isHub,
         is_visited: false,
         props: [],
@@ -1091,6 +1102,7 @@ export function useTopologyMutations({
           "A multi-way transit junction linking adjoining locations and wings.",
         environmental_tags: ["corridor", "junction"],
         is_starting_location: false,
+        is_character_starting_location: false,
         is_hub: true,
         is_visited: false,
         props: [],
@@ -1363,6 +1375,7 @@ export function useTopologyMutations({
           description: `The gateway leading into ${opts.name}.`,
           environmental_tags: ["entrance"],
           is_starting_location: false,
+          is_character_starting_location: false,
           is_hub: false,
           is_visited: false,
           props: [],
@@ -1410,6 +1423,7 @@ export function useTopologyMutations({
           : "A newly connected location awaiting description.",
         environmental_tags: isHub ? ["corridor"] : [],
         is_starting_location: false,
+        is_character_starting_location: false,
         is_hub: isHub,
         is_visited: false,
         props: [],
@@ -1882,6 +1896,8 @@ export function useTopologyMutations({
       const nextLocs = workingLocations.map((l) => ({
         ...l,
         is_starting_location: l.id === locId,
+        is_character_starting_location:
+          l.id === locId ? false : Boolean(l.is_character_starting_location),
       }));
       commitNextGraph({
         containers: workingContainers,

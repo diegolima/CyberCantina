@@ -49,6 +49,14 @@ export interface CreateNpcPartyPayload {
   shared_goal?: string | null;
 }
 
+export interface StartingNpcPartySpec {
+  member_ids: string[];
+  location_id?: string | null;
+  leader_id?: string | null;
+  name?: string | null;
+  shared_goal?: string | null;
+}
+
 export interface LocationOverrideOptions {
   move_mode?: LocationOverrideMoveMode;
   accompanying_character_ids?: string[];

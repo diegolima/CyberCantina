@@ -154,7 +154,7 @@ flowchart TD
 | :--- | ---: | :--- |
 | `App` | 1 | `api`, `components (root)`, `components/chat`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `providers`, `types`, `utils` |
 | `api` | 17 | `types` |
-| `components (root)` | 26 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
+| `components (root)` | 27 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/auth` | 18 | `api`, `components (root)`, `components/chat`, `components/models`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/chat` | 25 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |

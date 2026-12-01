@@ -68,6 +68,9 @@ export function mapDraftToNodesAndEdges(
       description: loc.description,
       environmental_tags: [...(loc.environmental_tags ?? [])],
       is_starting_location: isStart,
+      is_character_starting_location: isStart
+        ? false
+        : Boolean(loc.is_character_starting_location),
       is_hub: Boolean(loc.is_hub),
       starting_message: loc.starting_message ?? "",
       ui_x: loc.ui_x ?? null,
@@ -289,6 +292,11 @@ export function worldStateToDraft(state: {
       is_starting_location: hasStart
         ? Boolean(loc.is_starting_location)
         : idx === 0,
+      is_character_starting_location: (
+        hasStart ? Boolean(loc.is_starting_location) : idx === 0
+      )
+        ? false
+        : Boolean(loc.is_character_starting_location),
       is_hub: Boolean(loc.is_hub),
       starting_message: loc.starting_message ?? "",
       ui_x: loc.ui_x ?? null,

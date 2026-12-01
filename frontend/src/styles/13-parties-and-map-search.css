@@ -278,17 +278,6 @@
   border-color: var(--accent-rose);
 }
 
-.new-campaign-party-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 5px;
-  font-size: 0.72rem;
-  color: var(--cyan-fg);
-  cursor: pointer;
-  user-select: none;
-}
-
 /* Spatial Topology Header Search Combobox */
 
 .map-search-dropdown {

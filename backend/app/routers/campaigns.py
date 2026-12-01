@@ -45,6 +45,7 @@ from app.prompts.defaults import (  # noqa: F401
 )
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError  # noqa: F401
 from app.schemas.auth import UserProfile  # noqa: F401
+from app.schemas.party import StartingNpcPartySpec  # noqa: F401
 from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot  # noqa: F401
 from app.schemas.character import (
     CharacterRecord,

@@ -167,6 +167,67 @@ export function computeUnreachableLocationIds(
   };
 }
 
+/**
+ * Return IDs of Character Starting Locations that are unreachable from the player's
+ * starting location without traversing at least one secret edge.
+ */
+export function computeSecretOnlyCharacterStartIds(
+  locations: readonly LocationNode[],
+  edges: readonly LocationEdge[]
+): Set<string> {
+  const result = new Set<string>();
+  const charStarts = locations.filter(
+    (l) => l.is_character_starting_location && !l.is_starting_location
+  );
+  if (charStarts.length === 0) return result;
+
+  const starters = locations.filter((l) => l.is_starting_location);
+  if (starters.length !== 1) {
+    for (const loc of charStarts) result.add(loc.id);
+    return result;
+  }
+
+  const startId = starters[0].id;
+  const locIds = new Set(locations.map((l) => l.id));
+  const fwd = new Map<string, string[]>();
+  const rev = new Map<string, string[]>();
+  for (const id of locIds) {
+    fwd.set(id, []);
+    rev.set(id, []);
+  }
+  for (const e of edges) {
+    if (e.is_secret) continue;
+    if (locIds.has(e.from_location_id) && locIds.has(e.to_location_id)) {
+      fwd.get(e.from_location_id)!.push(e.to_location_id);
+      rev.get(e.to_location_id)!.push(e.from_location_id);
+    }
+  }
+
+  const bfs = (adj: Map<string, string[]>): Set<string> => {
+    const visited = new Set<string>([startId]);
+    const queue = [startId];
+    for (let i = 0; i < queue.length; i++) {
+      const curr = queue[i];
+      for (const nxt of adj.get(curr) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    return visited;
+  };
+
+  const fwdPublic = bfs(fwd);
+  const revPublic = bfs(rev);
+  for (const loc of charStarts) {
+    if (!fwdPublic.has(loc.id) || !revPublic.has(loc.id)) {
+      result.add(loc.id);
+    }
+  }
+  return result;
+}
+
 /** Return inner-to-outer ancestor container IDs starting from startContainerId. */
 export function getContainerAncestorChain(
   startContainerId: string | null | undefined,

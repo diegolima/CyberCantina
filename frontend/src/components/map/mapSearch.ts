@@ -13,6 +13,7 @@ export interface MapSearchMatch {
   name: string;
   isHub: boolean;
   isStarting: boolean;
+  isCharacterStart?: boolean;
   containerDepth?: 1 | 2 | 3 | 4;
   depthLabel?: string;
   breadcrumb: string;
@@ -102,6 +103,9 @@ export function filterAndRankMapSearchResults({
       name: displayName,
       isHub: Boolean(loc.is_hub),
       isStarting: Boolean(loc.is_starting_location),
+      isCharacterStart: Boolean(
+        loc.is_character_starting_location && !loc.is_starting_location
+      ),
       breadcrumb: buildContainerBreadcrumb(parentId, containerList),
       matchTier: tier,
     });

@@ -7,6 +7,16 @@ import {
   resolveInitialPersonaId,
   resolveInitialWorldId,
 } from "../NewCampaignModal";
+import {
+  getCharacterStartingLocations,
+  getCoLocatedCharacters,
+  getPlayerStartingLocation,
+  reconcileOpeningFocus,
+  reconcileStateOnCharDeselect,
+  reconcileStateOnWorldChange,
+  resolveCharacterEffectiveLocations,
+  toStartingNpcPartyPayload,
+} from "../newCampaignHelpers";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
 import { CharacterRecord, PersonaRecord, WorldRecord } from "../../types";
 
@@ -185,5 +195,221 @@ describe("NewCampaignModal stale/pending_deletion selection safety", () => {
       />
     );
     expect(firstPersonHtml).toContain("1st-Person In-Character");
+  });
+
+  it("renders the 4-step wizard header badges cleanly", () => {
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <NewCampaignModal
+        worlds={[makeWorld()]}
+        characters={[makeCharacter()]}
+        personas={[makePersona()]}
+        onClose={() => {}}
+        onCreate={async () => {}}
+      />
+    );
+    expect(html).toContain("1. Setup");
+    expect(html).toContain("2. Characters (1)");
+    expect(html).toContain("3. Locations &amp; Parties");
+    expect(html).toContain("4. Opening Scene");
+  });
+});
+
+describe("NewCampaignModal starting locations & party helpers", () => {
+  const worldWithCharStarts = makeWorld({
+    id: "w_multi",
+    locations: [
+      {
+        id: "loc_hub",
+        world_id: "w_multi",
+        name: "Hub",
+        summary: "Main hub",
+        description: "Hub desc",
+        environmental_tags: [],
+        is_starting_location: true,
+        is_character_starting_location: false,
+      },
+      {
+        id: "loc_docks",
+        world_id: "w_multi",
+        name: "Docks",
+        summary: "Harbor docks",
+        description: "Wet docks",
+        environmental_tags: [],
+        is_starting_location: false,
+        is_character_starting_location: true,
+      },
+      {
+        id: "loc_vault",
+        world_id: "w_multi",
+        name: "Secret Vault",
+        summary: "Hidden vault",
+        description: "Secret room",
+        environmental_tags: [],
+        is_starting_location: false,
+        is_character_starting_location: false,
+      },
+    ],
+  });
+
+  const c1 = makeCharacter({ id: "c1", name: "Yulia" });
+  const c2 = makeCharacter({ id: "c2", name: "Nyx" });
+  const c3 = makeCharacter({ id: "c3", name: "Viktor" });
+
+  it("strictly filters selectable Character Starting Locations (excluding player start & unflagged rooms)", () => {
+    expect(getPlayerStartingLocation(worldWithCharStarts)?.id).toBe("loc_hub");
+    expect(
+      getCharacterStartingLocations(worldWithCharStarts).map((l) => l.id)
+    ).toEqual(["loc_docks"]);
+  });
+
+  it("reconciles world changes by resetting stale location overrides and party locations", () => {
+    const newWorld = makeWorld({
+      id: "w_other",
+      locations: [
+        {
+          id: "loc_other_start",
+          world_id: "w_other",
+          name: "Other Start",
+          summary: "Start",
+          description: "Desc",
+          environmental_tags: [],
+          is_starting_location: true,
+          is_character_starting_location: false,
+        },
+      ],
+    });
+    const res = reconcileStateOnWorldChange({
+      world: newWorld,
+      charLocationMap: { c1: "loc_docks" },
+      draftNpcParties: [
+        {
+          id: "p1",
+          member_ids: ["c2", "c3"],
+          location_id: "loc_docks",
+          leader_id: "c2",
+          name: "Patrol",
+          shared_goal: "Guard",
+        },
+      ],
+    });
+    expect(res.charLocationMap).toEqual({});
+    expect(res.draftNpcParties[0].location_id).toBe("loc_other_start");
+  });
+
+  it("prunes deselected characters, dissolves <2-member NPC parties, and reassigns leader", () => {
+    const twoMemberDissolved = reconcileStateOnCharDeselect({
+      charId: "c1",
+      startInPartyIds: ["c1", "c2"],
+      charLocationMap: { c1: "loc_docks", c3: "loc_docks" },
+      draftNpcParties: [
+        {
+          id: "p2",
+          member_ids: ["c1", "c3"],
+          location_id: "loc_docks",
+          leader_id: "c1",
+          name: "Duo",
+          shared_goal: "",
+        },
+      ],
+    });
+    expect(twoMemberDissolved.startInPartyIds).toEqual(["c2"]);
+    expect(twoMemberDissolved.charLocationMap).toEqual({ c3: "loc_docks" });
+    expect(twoMemberDissolved.draftNpcParties).toEqual([]);
+
+    const threeMemberReassigned = reconcileStateOnCharDeselect({
+      charId: "c1",
+      startInPartyIds: [],
+      charLocationMap: {},
+      draftNpcParties: [
+        {
+          id: "p3",
+          member_ids: ["c1", "c2", "c3"],
+          location_id: "loc_docks",
+          leader_id: "c1",
+          name: "Squad",
+          shared_goal: "Sweep",
+        },
+      ],
+    });
+    expect(threeMemberReassigned.draftNpcParties).toHaveLength(1);
+    expect(threeMemberReassigned.draftNpcParties[0].member_ids).toEqual(["c2", "c3"]);
+    expect(threeMemberReassigned.draftNpcParties[0].leader_id).toBe("c2");
+  });
+
+  it("computes effective locations, gates Character Greeting, and re-anchors focusCharId", () => {
+    const effAllOffscreen = resolveCharacterEffectiveLocations({
+      selectedCharIds: ["c1", "c2", "c3"],
+      startLocId: "loc_hub",
+      startInPartyIds: [],
+      draftNpcParties: [
+        {
+          id: "p1",
+          member_ids: ["c2", "c3"],
+          location_id: "loc_docks",
+          leader_id: "c2",
+          name: "Docks Crew",
+          shared_goal: "Unload",
+        },
+      ],
+      charLocationMap: { c1: "loc_docks" },
+    });
+    expect(effAllOffscreen).toEqual({
+      c1: "loc_docks",
+      c2: "loc_docks",
+      c3: "loc_docks",
+    });
+    const coNone = getCoLocatedCharacters([c1, c2, c3], effAllOffscreen, "loc_hub");
+    expect(coNone).toEqual([]);
+    expect(
+      reconcileOpeningFocus({
+        currentFocus: "character",
+        currentFocusCharId: "c1",
+        coLocatedCharacters: coNone,
+      })
+    ).toEqual({ startFocus: "world", focusCharId: "" });
+
+    // c1 moved off-screen while c2 remains at loc_hub (via Your Party)
+    const effMixed = resolveCharacterEffectiveLocations({
+      selectedCharIds: ["c1", "c2", "c3"],
+      startLocId: "loc_hub",
+      startInPartyIds: ["c2"],
+      draftNpcParties: [],
+      charLocationMap: { c1: "loc_docks", c3: "loc_docks" },
+    });
+    expect(effMixed).toEqual({
+      c1: "loc_docks",
+      c2: "loc_hub",
+      c3: "loc_docks",
+    });
+    const coMixed = getCoLocatedCharacters([c1, c2, c3], effMixed, "loc_hub");
+    expect(coMixed.map((c) => c.id)).toEqual(["c2"]);
+    expect(
+      reconcileOpeningFocus({
+        currentFocus: "character",
+        currentFocusCharId: "c1",
+        coLocatedCharacters: coMixed,
+      })
+    ).toEqual({ startFocus: "character", focusCharId: "c2" });
+
+    expect(
+      toStartingNpcPartyPayload([
+        {
+          id: "p1",
+          member_ids: ["c2", "c3"],
+          location_id: "loc_docks",
+          leader_id: "c3",
+          name: "  Docks Crew ",
+          shared_goal: "  Patrol ",
+        },
+      ])
+    ).toEqual([
+      {
+        member_ids: ["c2", "c3"],
+        location_id: "loc_docks",
+        leader_id: "c3",
+        name: "Docks Crew",
+        shared_goal: "Patrol",
+      },
+    ]);
   });
 });

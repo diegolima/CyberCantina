@@ -65,13 +65,16 @@ def _normalize_topology(draft: Any) -> Any:
         draft.locations[0].is_starting_location = True
 
     for loc in draft.locations:
-        if loc.is_starting_location and not (getattr(loc, "starting_message", None) or "").strip():
-            desc = getattr(loc, "description", "").strip()
-            loc.starting_message = (
-                f"*{loc.name} serves as the threshold into this realm. {desc}*"
-                if desc
-                else f"*{loc.name} stands ready as the entry point into this world.*"
-            )
+        if loc.is_starting_location:
+            if hasattr(loc, "is_character_starting_location"):
+                loc.is_character_starting_location = False
+            if not (getattr(loc, "starting_message", None) or "").strip():
+                desc = getattr(loc, "description", "").strip()
+                loc.starting_message = (
+                    f"*{loc.name} serves as the threshold into this realm. {desc}*"
+                    if desc
+                    else f"*{loc.name} stands ready as the entry point into this world.*"
+                )
 
     occupied_from: dict[str, set[str]] = {}
     for edge in draft.edges:
@@ -172,6 +175,7 @@ def _fallback_world_expansion(seed: WorldWizardSeed) -> WorldWizardDraft:
                     "towering structures, patrolled intermittently and slick with weather."
                 ),
                 environmental_tags=["streetlights", "patrol route", "transit access"],
+                is_character_starting_location=True,
             ),
             LocationNodeDraft(
                 key="overlook_gallery",

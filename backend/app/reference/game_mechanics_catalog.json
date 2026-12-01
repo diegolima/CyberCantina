@@ -895,10 +895,11 @@
         {
           "label": "NPC-Only Party",
           "range_or_tag": "NPC Party · Leader",
-          "meaning": "Groups of 2+ co-located NPCs traveling together under an elected leader (created via Party modal or when you leave 2+ companions behind)."
+          "meaning": "Groups of 2+ co-located NPCs traveling together under an elected leader (formed in New Campaign Step 3, via Party modal, or when you leave 2+ companions behind)."
         }
       ],
       "how_it_changes": [
+        "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader and optional goal (Character Greeting openings require at least one character starting with you).",
         "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
         "If a party splits across rooms, any 2+ cluster staying together remains an NPC-only party while isolated singletons leave cleanly.",
         "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically."

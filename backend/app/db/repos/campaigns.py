@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
+
 from app.engine.affective_engine import seed_initial_care_state
+from app.engine.parties import default_party_name
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock, dump_items_json
-from app.schemas.party import USER_PARTY_MEMBER_ID, PartyRecord
+from app.schemas.party import USER_PARTY_MEMBER_ID, PartyRecord, StartingNpcPartySpec
 from app.schemas.persona import PersonaRecord, get_default_persona
 from app.schemas.turn import (
     CampaignRecord,
@@ -86,6 +89,7 @@ class CampaignsMixin:
         start_focus: str | None = None,
         skip_turn_0_cognition: bool = True,
         start_in_party_character_ids: list[str] | None = None,
+        starting_npc_parties: Sequence[StartingNpcPartySpec] | None = None,
         narrative_voice: NarrativeVoice | None = None,
     ) -> CampaignRecord:
         """Create a new campaign and initialize Turn 0 (opening scene snapshot)."""
@@ -144,15 +148,39 @@ class CampaignsMixin:
             (loc for loc in world.locations if loc.is_starting_location),
             world.locations[0],
         )
+        player_loc_id = start_loc.id
         loc_map = dict(character_locations or {})
-        primary_loc_id = loc_map.get(character.id, start_loc.id)
         valid_start_party_ids = [
             cid
             for cid in dict.fromkeys(start_in_party_character_ids or [])
             if cid in all_char_ids and cid != USER_PARTY_MEMBER_ID
         ]
         for party_cid in valid_start_party_ids:
-            loc_map[party_cid] = primary_loc_id
+            loc_map[party_cid] = player_loc_id
+
+        normalized_npc_parties: list[StartingNpcPartySpec] = []
+        assigned_npc_members: set[str] = set(valid_start_party_ids)
+        for spec in starting_npc_parties or []:
+            valid_members = [
+                mid for mid in spec.member_ids if mid in all_char_ids and mid not in assigned_npc_members
+            ]
+            if len(valid_members) < 2:
+                continue
+            assigned_npc_members.update(valid_members)
+            party_loc_id = spec.location_id or player_loc_id
+            party_leader_id = spec.leader_id if spec.leader_id in valid_members else valid_members[0]
+            normalized_spec = spec.model_copy(
+                update={
+                    "member_ids": valid_members,
+                    "location_id": party_loc_id,
+                    "leader_id": party_leader_id,
+                }
+            )
+            normalized_npc_parties.append(normalized_spec)
+            for mid in valid_members:
+                loc_map[mid] = party_loc_id
+
+        primary_char_loc_id = loc_map.get(character.id, player_loc_id)
         effective_actor_id = actor_id or character.id
         effective_start_focus = start_focus or (
             "world" if effective_actor_id == "__narrator__" else "character"
@@ -205,7 +233,7 @@ class CampaignsMixin:
             conn.close()
 
         # Seed root turn (Turn 0) so every branch has a root state snapshot
-        primary_loc = self.get_location(primary_loc_id)
+        primary_loc = self.get_location(player_loc_id)
         if opening_prose and opening_prose.strip():
             root_prose = opening_prose.strip()
         elif character.initial_message and character.initial_message.strip():
@@ -239,12 +267,10 @@ class CampaignsMixin:
                 skip_location_card=skip_turn_0_location_card,
                 suppress_cards=(effective_start_focus == "world"),
                 emit_media=True,
-                extra_visited_location_ids=[
-                    loc_map.get(ec.id, start_loc.id) for ec in extra_characters
-                ],
             )
         )
 
+        char_name_map = {character.id: character.name, **{c.id: c.name for c in extra_characters}}
         root_turn_id = f"turn_{uuid.uuid4().hex[:10]}"
         root_parties: list[PartyRecord] = (
             [
@@ -253,17 +279,29 @@ class CampaignsMixin:
                     name="Your Party",
                     member_ids=[USER_PARTY_MEMBER_ID, *valid_start_party_ids],
                     leader_id=USER_PARTY_MEMBER_ID,
-                    location_id=primary_loc_id,
+                    location_id=player_loc_id,
                     formed_at_turn_id=root_turn_id,
                 )
             ]
             if valid_start_party_ids
             else []
         )
+        for npc_spec in normalized_npc_parties:
+            root_parties.append(
+                PartyRecord(
+                    id=f"party_{uuid.uuid4().hex[:8]}",
+                    name=npc_spec.name or default_party_name(npc_spec.member_ids, char_name_map),
+                    member_ids=list(npc_spec.member_ids),
+                    leader_id=npc_spec.leader_id or npc_spec.member_ids[0],
+                    location_id=npc_spec.location_id or player_loc_id,
+                    shared_goal=npc_spec.shared_goal,
+                    formed_at_turn_id=root_turn_id,
+                )
+            )
         root_snapshot = WorldStateSnapshot(
             turn_id=root_turn_id,
             world_timestamp=world.global_rules.starting_timestamp,
-            active_location_id=primary_loc_id,
+            active_location_id=player_loc_id,
             scene_flags=["Scene Opening"],
             campaign_elapsed_minutes=0,
             visited_location_ids=root_visited_ids,
@@ -277,7 +315,7 @@ class CampaignsMixin:
         root_char_state = CharacterStateSnapshot(
             turn_id=root_turn_id,
             character_id=character.id,
-            current_location_id=primary_loc_id,
+            current_location_id=primary_char_loc_id,
             mood_label=character.baseline_psyche.mood_label,
             valence=character.baseline_psyche.valence,
             arousal=character.baseline_psyche.arousal,
@@ -293,7 +331,7 @@ class CampaignsMixin:
             CharacterStateSnapshot(
                 turn_id=root_turn_id,
                 character_id=extra_char.id,
-                current_location_id=loc_map.get(extra_char.id, start_loc.id),
+                current_location_id=loc_map.get(extra_char.id, player_loc_id),
                 mood_label=extra_char.baseline_psyche.mood_label,
                 valence=extra_char.baseline_psyche.valence,
                 arousal=extra_char.baseline_psyche.arousal,
@@ -315,17 +353,21 @@ class CampaignsMixin:
             root_cognition = CognitionBlock(skipped=True)
             root_cognitions = {}
         else:
-            root_cognition = CognitionBlock(
-                recall=f"Standing in {primary_loc.name}, keeping watch.",
-                feeling=character.baseline_psyche.mood_label,
-                valence=character.baseline_psyche.valence,
-                arousal=character.baseline_psyche.arousal,
-                want=character.baseline_psyche.default_want,
-                plan=character.baseline_psyche.default_plan,
-            )
-            root_cognitions = {character.id: root_cognition}
+            root_cognitions = {}
+            if primary_char_loc_id == player_loc_id:
+                root_cognition = CognitionBlock(
+                    recall=f"Standing in {primary_loc.name}, keeping watch.",
+                    feeling=character.baseline_psyche.mood_label,
+                    valence=character.baseline_psyche.valence,
+                    arousal=character.baseline_psyche.arousal,
+                    want=character.baseline_psyche.default_want,
+                    plan=character.baseline_psyche.default_plan,
+                )
+                root_cognitions[character.id] = root_cognition
+            else:
+                root_cognition = CognitionBlock(skipped=True)
             for extra_char in extra_characters:
-                if loc_map.get(extra_char.id, start_loc.id) == primary_loc_id:
+                if loc_map.get(extra_char.id, player_loc_id) == player_loc_id:
                     root_cognitions[extra_char.id] = CognitionBlock(
                         recall=f"Standing in {primary_loc.name}, observing.",
                         feeling=extra_char.baseline_psyche.mood_label,
@@ -335,11 +377,12 @@ class CampaignsMixin:
                         plan=extra_char.baseline_psyche.default_plan,
                     )
 
-        cognition_names = {character.id: character.name, **{c.id: c.name for c in extra_characters}}
+        cognition_names = char_name_map
         effective_actor_id = actor_id or character.id
-        speaker_list = [
-            cid for cid in ([character.id] + [s.character_id for s in extra_states if s.current_location_id == primary_loc_id])
-        ]
+        speaker_list = (
+            ([character.id] if primary_char_loc_id == player_loc_id else [])
+            + [s.character_id for s in extra_states if s.current_location_id == player_loc_id]
+        )
 
         self.save_turn_node(
             turn_id=root_turn_id,
@@ -353,7 +396,11 @@ class CampaignsMixin:
             cognitions=root_cognitions,
             cognition_character_names=cognition_names,
             pre_turn=PreTurnAnalysis(
-                active_speaker_id=character.id if effective_actor_id != "__narrator__" else (speaker_list[0] if speaker_list else character.id),
+                active_speaker_id=(
+                    character.id
+                    if effective_actor_id != "__narrator__"
+                    else (speaker_list[0] if speaker_list else None)
+                ),
                 speaker_order=speaker_list,
             ),
             world_snapshot=root_snapshot,

@@ -13,7 +13,7 @@ SHOWCASE_MEDIA_VERSION = 2
 SHOWCASE_SEED_VERSION = SHOWCASE_MEDIA_VERSION
 
 # Independent per-asset content versions (incremented when world.json / character.json content upgrades).
-SHOWCASE_WORLD_SEED_VERSION = 3
+SHOWCASE_WORLD_SEED_VERSION = 4
 SHOWCASE_CHARACTER_SEED_VERSION = 4
 
 SHOWCASE_WORLD_SEED_KEY = "showcase:the_green_lie"
@@ -39,9 +39,9 @@ SEED_CATALOG: dict[str, SeedAssetSpec] = {
         display_name="The Green Lie",
         latest_version=SHOWCASE_WORLD_SEED_VERSION,
         changelog=(
-            "v3: Upgraded spatial topology (37 locations, 88 edges, 11 vertical arcology "
-            "transitions with obstacle metadata, 3 cross-container anchors, 2 tracked "
-            "location props, and Aegis Security Patrols threat lore)."
+            "v4: Added Character Starting Locations across Neo-Veridia's public hubs "
+            "(The Sluice, The Chop-Cathedral, The Mid-Web, The Scrap-Hoist, Terminus Plaza, "
+            "Grand Central Mag-Lev, and The Oculus Concourse) on top of v3 spatial topology."
         ),
     ),
     SHOWCASE_CHARACTER_SEED_KEY: SeedAssetSpec(

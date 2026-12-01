@@ -1256,6 +1256,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
                             "The primary gathering hub and central gateway connecting adjoining sectors.",
                           environmental_tags: ["hub", "central", "open"],
                           is_starting_location: true,
+                          is_character_starting_location: false,
                           is_hub: false,
                         },
                       ]);

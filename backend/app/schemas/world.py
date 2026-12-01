@@ -813,11 +813,21 @@ class WizardLocationNodeLLMOutput(BaseModel):
         description="Ambient features, interactive props, lighting, or hazards.",
     )
     is_starting_location: bool = Field(default=False)
+    is_character_starting_location: bool = Field(
+        default=False,
+        description="Whether characters may start at this location (mutually exclusive with is_starting_location).",
+    )
     is_hub: bool = Field(default=False)
     starting_message: str = Field(
         default="",
         description="Atmospheric Turn 0 opening scene prose if this room serves as campaign entry.",
     )
+
+    @model_validator(mode="after")
+    def _enforce_starting_exclusivity(self) -> "WizardLocationNodeLLMOutput":
+        if self.is_starting_location:
+            self.is_character_starting_location = False
+        return self
 
     def to_location_draft(self) -> "LocationNodeDraft":
         return LocationNodeDraft(
@@ -827,6 +837,9 @@ class WizardLocationNodeLLMOutput(BaseModel):
             description=self.description,
             environmental_tags=list(self.environmental_tags),
             is_starting_location=self.is_starting_location,
+            is_character_starting_location=(
+                False if self.is_starting_location else self.is_character_starting_location
+            ),
             is_hub=self.is_hub,
             starting_message=self.starting_message,
             lore_nodes=[],
@@ -849,6 +862,7 @@ class LocationNodeDraft(BaseModel):
         description="Ambient features, interactive props, lighting, or hazards.",
     )
     is_starting_location: bool = Field(default=False)
+    is_character_starting_location: bool = Field(default=False)
     is_hub: bool = Field(default=False)
     starting_message: str = Field(
         default="",
@@ -862,6 +876,12 @@ class LocationNodeDraft(BaseModel):
         default_factory=list,
         description="User-authored portable location props preserved across wizard review -> commit.",
     )
+
+    @model_validator(mode="after")
+    def _enforce_starting_exclusivity(self) -> "LocationNodeDraft":
+        if self.is_starting_location:
+            self.is_character_starting_location = False
+        return self
 
 
 class LocationEdgeDraft(BaseModel):
@@ -1363,6 +1383,7 @@ class LocationNode(BaseModel):
     description: str
     environmental_tags: list[str] = Field(default_factory=list)
     is_starting_location: bool = False
+    is_character_starting_location: bool = False
     is_hub: bool = False
     starting_message: str = Field(
         default="",
@@ -1405,6 +1426,12 @@ class LocationNode(BaseModel):
                         bound.append(entry)
                 data = {**data, "lore_nodes": bound}
         return data
+
+    @model_validator(mode="after")
+    def _enforce_starting_exclusivity(self) -> "LocationNode":
+        if self.is_starting_location:
+            self.is_character_starting_location = False
+        return self
 
 
 class LocationEdge(BaseModel):
@@ -1757,6 +1784,7 @@ CANONICAL_LOCATION_KEYS: frozenset[str] = frozenset(
         "description",
         "environmental_tags",
         "is_starting_location",
+        "is_character_starting_location",
         "is_hub",
         "starting_message",
         "ui_x",

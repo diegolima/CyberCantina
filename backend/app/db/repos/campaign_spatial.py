@@ -1577,6 +1577,15 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             description=r["description"],
             environmental_tags=json.loads(r["environmental_tags_json"] or "[]"),
             is_starting_location=bool(r["is_starting_location"]),
+            is_character_starting_location=(
+                False
+                if bool(r["is_starting_location"])
+                else (
+                    bool(r["is_character_starting_location"])
+                    if "is_character_starting_location" in keys
+                    else False
+                )
+            ),
             is_hub=bool(r["is_hub"]) if "is_hub" in keys else False,
             is_entry_exit=bool(r["is_entry_exit"]) if "is_entry_exit" in keys else False,
             starting_message=r["starting_message"] if "starting_message" in keys and r["starting_message"] else "",

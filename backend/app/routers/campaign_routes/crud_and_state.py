@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from app.auth import get_current_user
 from app.db.repository import UNSET, ChapterBoundaryConflictError
@@ -107,11 +108,61 @@ async def create_campaign(
         loaded_chars[cid] = char_rec
 
     loc_map = dict(req.character_locations or {})
+    valid_loc_ids = {loc.id for loc in world.locations}
+    for cid, lid in loc_map.items():
+        if lid not in valid_loc_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown starting location '{lid}' for character '{cid}'.",
+            )
+
     start_party_ids = [
         cid for cid in dict.fromkeys(req.start_in_party_character_ids or []) if cid in all_char_ids
     ]
+    assigned_party_members: set[str] = set(start_party_ids)
+    normalized_npc_parties = []
+    for spec in req.starting_npc_parties or []:
+        for mid in spec.member_ids:
+            if mid not in all_char_ids:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Starting NPC party references non-participant character '{mid}'.",
+                )
+            if mid in assigned_party_members:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Character '{mid}' cannot belong to multiple starting parties.",
+                )
+        assigned_party_members.update(spec.member_ids)
+        party_loc_id = spec.location_id or start_loc.id
+        if party_loc_id not in valid_loc_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown starting location '{party_loc_id}' for starting NPC party.",
+            )
+        party_leader_id = spec.leader_id or spec.member_ids[0]
+        if party_leader_id not in spec.member_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Starting NPC party leader '{party_leader_id}' must be a member of that party.",
+            )
+        normalized_spec = spec.model_copy(
+            update={"location_id": party_loc_id, "leader_id": party_leader_id}
+        )
+        normalized_npc_parties.append(normalized_spec)
+        for mid in normalized_spec.member_ids:
+            loc_map[mid] = party_loc_id
+
     for pid in start_party_ids:
-        loc_map[pid] = loc_map.get(primary_char_id, start_loc.id)
+        loc_map[pid] = start_loc.id
+
+    if req.start_focus == "character":
+        focused_loc_id = loc_map.get(primary_char_id, start_loc.id)
+        if focused_loc_id != start_loc.id:
+            raise HTTPException(
+                status_code=422,
+                detail="Character Greeting requires the focused character to start in the same location as the player.",
+            )
 
     opening_prose = req.opening_prose
     actor_id: str | None = None
@@ -132,15 +183,23 @@ async def create_campaign(
             eff_actor, eff_clerk, _, _ = get_effective_user_model_settings(current_user.id)
             effective_prompts = repo.resolve_effective_prompts(user_id=current_user.id)
             prompt_tpl = effective_prompts.get(PROMPT_KEY_CLERK_WORLD_START_PLACEMENT)
-            staging_text = await _resolve_facade_attr("generate_clerk_starting_placement", generate_clerk_starting_placement)(
-                world=world,
-                location=start_loc,
-                participant_characters=present_npcs,
-                profile=eff_clerk,
-                prompt_template=prompt_tpl,
-                party_character_ids=start_party_ids,
-                timeout_seconds=10.0,
-            )
+            co_located_npc_parties = [
+                p for p in normalized_npc_parties if p.location_id == start_loc.id
+            ]
+            staging_kwargs: dict[str, Any] = {
+                "world": world,
+                "location": start_loc,
+                "participant_characters": present_npcs,
+                "profile": eff_clerk,
+                "prompt_template": prompt_tpl,
+                "party_character_ids": start_party_ids,
+                "timeout_seconds": 10.0,
+            }
+            if co_located_npc_parties:
+                staging_kwargs["starting_npc_parties"] = co_located_npc_parties
+            staging_text = await _resolve_facade_attr(
+                "generate_clerk_starting_placement", generate_clerk_starting_placement
+            )(**staging_kwargs)
             opening_prose = f"{world_starting_msg}{staging_text}".strip()
         else:
             opening_prose = world_starting_msg
@@ -161,6 +220,7 @@ async def create_campaign(
             start_focus=req.start_focus,
             skip_turn_0_cognition=True,
             start_in_party_character_ids=start_party_ids,
+            starting_npc_parties=normalized_npc_parties,
             narrative_voice=req.narrative_voice,
         )
         return repo.get_campaign_state_bundle(camp.id, owner_id=current_user.id)

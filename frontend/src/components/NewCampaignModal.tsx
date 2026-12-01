@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "../hooks/useModalDialog";
 import {
   AlertCircle,
@@ -10,8 +10,10 @@ import {
   Globe,
   Loader2,
   Lock,
+  MapPin,
   Plus,
   Sparkles,
+  Trash2,
   User,
   UserCheck,
   Users,
@@ -24,8 +26,19 @@ import {
   PersonaRecord,
   WorldRecord,
 } from "../types";
+import {
+  type DraftStartingNpcParty,
+  getCharacterStartingLocations,
+  getCoLocatedCharacters,
+  getPlayerStartingLocation,
+  reconcileOpeningFocus,
+  reconcileStateOnCharDeselect,
+  reconcileStateOnWorldChange,
+  resolveCharacterEffectiveLocations,
+  toStartingNpcPartyPayload,
+} from "./newCampaignHelpers";
 
-export type CampaignWizardStep = 1 | 2 | 3;
+export type CampaignWizardStep = 1 | 2 | 3 | 4;
 
 export const CAMPAIGN_PREFIXES: readonly string[] = [
   "Chronicles of",
@@ -138,12 +151,31 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>(() =>
     resolveInitialCharacterIds(selectableCharacters, initialCharacterId)
   );
-  const [startInPartyIds, setStartInPartyIds] = useState<string[]>([]);
 
-  // --- Step 3 State: Focus & Preview ---
-  const startingLoc =
-    selectedWorld?.locations.find((l) => l.is_starting_location) ??
-    selectedWorld?.locations[0];
+  // --- Step 3 State: Starting Locations & Parties ---
+  const [startInPartyIds, setStartInPartyIds] = useState<string[]>([]);
+  const [draftNpcParties, setDraftNpcParties] = useState<DraftStartingNpcParty[]>([]);
+  const [charLocationMap, setCharLocationMap] = useState<Record<string, string>>({});
+
+  // Inline NPC Party Builder state
+  const [showNpcBuilder, setShowNpcBuilder] = useState(false);
+  const [npcBuilderMemberIds, setNpcBuilderMemberIds] = useState<string[]>([]);
+  const [npcBuilderLocationId, setNpcBuilderLocationId] = useState<string>("");
+  const [npcBuilderLeaderId, setNpcBuilderLeaderId] = useState<string>("");
+  const [npcBuilderName, setNpcBuilderName] = useState<string>("");
+  const [npcBuilderGoal, setNpcBuilderGoal] = useState<string>("");
+
+  // --- Step 4 State: Focus & Preview ---
+  const startingLoc = getPlayerStartingLocation(selectedWorld);
+  const startLocId = startingLoc?.id ?? "";
+  const charStartingLocs = useMemo(
+    () => getCharacterStartingLocations(selectedWorld),
+    [selectedWorld]
+  );
+  const availableSpawnLocations = useMemo(
+    () => (startingLoc ? [startingLoc, ...charStartingLocs] : charStartingLocs),
+    [startingLoc, charStartingLocs]
+  );
   const hasWorldStartMsg = Boolean(startingLoc?.starting_message?.trim());
 
   const [startFocus, setStartFocus] = useState<"world" | "character">(() =>
@@ -156,6 +188,52 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [narrativeVoiceOverride, setNarrativeVoiceOverride] =
     useState<NarrativeVoice | null>(null);
   const [showProsePreview, setShowProsePreview] = useState(false);
+
+  const selectedCharacters = useMemo(
+    () => selectableCharacters.filter((c) => selectedCharIds.includes(c.id)),
+    [selectableCharacters, selectedCharIds]
+  );
+  const charById = useMemo(() => {
+    const m = new Map<string, CharacterRecord>();
+    for (const c of selectableCharacters) m.set(c.id, c);
+    return m;
+  }, [selectableCharacters]);
+  const locById = useMemo(() => {
+    const m = new Map<string, (typeof availableSpawnLocations)[number]>();
+    for (const l of availableSpawnLocations) m.set(l.id, l);
+    return m;
+  }, [availableSpawnLocations]);
+
+  const effectiveLocations = useMemo(
+    () =>
+      resolveCharacterEffectiveLocations({
+        selectedCharIds,
+        startLocId,
+        startInPartyIds,
+        draftNpcParties,
+        charLocationMap,
+      }),
+    [selectedCharIds, startLocId, startInPartyIds, draftNpcParties, charLocationMap]
+  );
+
+  const coLocatedCharacters = useMemo(
+    () => getCoLocatedCharacters(selectedCharacters, effectiveLocations, startLocId),
+    [selectedCharacters, effectiveLocations, startLocId]
+  );
+
+  useEffect(() => {
+    const next = reconcileOpeningFocus({
+      currentFocus: startFocus,
+      currentFocusCharId: focusCharId,
+      coLocatedCharacters,
+    });
+    if (next.startFocus !== startFocus) {
+      setStartFocus(next.startFocus);
+    }
+    if (next.focusCharId !== focusCharId) {
+      setFocusCharId(next.focusCharId);
+    }
+  }, [coLocatedCharacters, startFocus, focusCharId]);
 
   const recommendedNarrativeVoice = resolveDefaultNarrativeVoice(
     selectedCharIds.length,
@@ -178,6 +256,15 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     dialogRef,
   });
 
+  const resetNpcBuilder = (defaultLocId: string) => {
+    setShowNpcBuilder(false);
+    setNpcBuilderMemberIds([]);
+    setNpcBuilderLocationId(defaultLocId);
+    setNpcBuilderLeaderId("");
+    setNpcBuilderName("");
+    setNpcBuilderGoal("");
+  };
+
   const handleWorldChange = (worldId: string) => {
     setSelectedWorldId(worldId);
     const w = selectableWorlds.find((item) => item.id === worldId);
@@ -187,38 +274,105 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         setActivePrefix(nextPrefix);
         setCampaignName(`${nextPrefix} ${w.name}`);
       }
-      const nextStartLoc =
-        w.locations.find((l) => l.is_starting_location) ?? w.locations[0];
-      const nextHasStart = Boolean(nextStartLoc?.starting_message?.trim());
-      if (!nextHasStart && startFocus === "world") {
-        setStartFocus("character");
-      }
+      const nextStartLoc = getPlayerStartingLocation(w);
+      const nextStartId = nextStartLoc?.id ?? "";
+      const reconciled = reconcileStateOnWorldChange({
+        world: w,
+        charLocationMap,
+        draftNpcParties,
+      });
+      setCharLocationMap(reconciled.charLocationMap);
+      setDraftNpcParties(reconciled.draftNpcParties);
+      resetNpcBuilder(nextStartId);
     }
   };
 
   const handleToggleChar = (charId: string) => {
-    setSelectedCharIds((prev) => {
-      const exists = prev.includes(charId);
-      const next = exists ? prev.filter((id) => id !== charId) : [...prev, charId];
-      if (exists) {
-        setStartInPartyIds((partyPrev) =>
-          partyPrev.filter((id) => id !== charId)
-        );
-      }
-      if (next.length > 0 && !next.includes(focusCharId)) {
-        setFocusCharId(next[0]);
+    const exists = selectedCharIds.includes(charId);
+    const nextSelected = exists
+      ? selectedCharIds.filter((id) => id !== charId)
+      : [...selectedCharIds, charId];
+    setSelectedCharIds(nextSelected);
+    if (exists) {
+      const reconciled = reconcileStateOnCharDeselect({
+        charId,
+        startInPartyIds,
+        charLocationMap,
+        draftNpcParties,
+      });
+      setStartInPartyIds(reconciled.startInPartyIds);
+      setCharLocationMap(reconciled.charLocationMap);
+      setDraftNpcParties(reconciled.draftNpcParties);
+      setNpcBuilderMemberIds((prev) => {
+        const nextBuilder = prev.filter((id) => id !== charId);
+        if (npcBuilderLeaderId === charId) {
+          setNpcBuilderLeaderId(nextBuilder[0] ?? "");
+        }
+        return nextBuilder;
+      });
+    }
+  };
+
+  const assignedToAnyPartyIds = useMemo(() => {
+    const set = new Set<string>(startInPartyIds);
+    for (const p of draftNpcParties) {
+      for (const mid of p.member_ids) set.add(mid);
+    }
+    return set;
+  }, [startInPartyIds, draftNpcParties]);
+
+  const soloCharacters = useMemo(
+    () => selectedCharacters.filter((c) => !assignedToAnyPartyIds.has(c.id)),
+    [selectedCharacters, assignedToAnyPartyIds]
+  );
+
+  const npcPartyCandidateChars = soloCharacters;
+
+  const focusedCharacter =
+    coLocatedCharacters.find((c) => c.id === focusCharId) ||
+    coLocatedCharacters[0] ||
+    null;
+
+  const toggleBuilderMember = (cid: string) => {
+    setNpcBuilderMemberIds((prev) => {
+      const next = prev.includes(cid)
+        ? prev.filter((id) => id !== cid)
+        : [...prev, cid];
+      if (!next.includes(npcBuilderLeaderId)) {
+        setNpcBuilderLeaderId(next[0] ?? "");
       }
       return next;
     });
   };
 
-  const selectedCharacters = selectableCharacters.filter((c) =>
-    selectedCharIds.includes(c.id)
-  );
-  const focusedCharacter =
-    selectableCharacters.find((c) => c.id === focusCharId) ||
-    selectedCharacters[0] ||
-    selectableCharacters[0];
+  const handleSaveNpcParty = () => {
+    if (npcBuilderMemberIds.length < 2) return;
+    const effectiveLocId = npcBuilderLocationId || startLocId;
+    const leaderId = npcBuilderMemberIds.includes(npcBuilderLeaderId)
+      ? npcBuilderLeaderId
+      : npcBuilderMemberIds[0];
+    const nextParty: DraftStartingNpcParty = {
+      id: `draft_npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      member_ids: [...npcBuilderMemberIds],
+      location_id: effectiveLocId,
+      leader_id: leaderId,
+      name: npcBuilderName.trim(),
+      shared_goal: npcBuilderGoal.trim(),
+    };
+    setDraftNpcParties((prev) => [...prev, nextParty]);
+    setCharLocationMap((prev) => {
+      const copy = { ...prev };
+      for (const mid of nextParty.member_ids) {
+        delete copy[mid];
+      }
+      return copy;
+    });
+    resetNpcBuilder(startLocId);
+  };
+
+  const handleRemoveNpcParty = (partyId: string) => {
+    setDraftNpcParties((prev) => prev.filter((p) => p.id !== partyId));
+  };
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -237,10 +391,28 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
 
     const finalName =
       campaignName.trim() || `${activePrefix} ${selectedWorld?.name ?? "World"}`;
+    const effectiveLocationsPayload = resolveCharacterEffectiveLocations({
+      selectedCharIds: effectiveCharIds,
+      startLocId,
+      startInPartyIds: startInPartyIds.filter((cid) =>
+        effectiveCharIds.includes(cid)
+      ),
+      draftNpcParties,
+      charLocationMap,
+    });
+    const coLocatedIds = new Set(
+      effectiveCharIds.filter(
+        (cid) => (effectiveLocationsPayload[cid] || startLocId) === startLocId
+      )
+    );
+    const effectiveFocus: "world" | "character" =
+      startFocus === "character" && coLocatedIds.size > 0 ? "character" : "world";
     const effectiveFocusCharId =
-      startFocus === "character" && effectiveCharIds.includes(focusCharId)
+      effectiveFocus === "character" && coLocatedIds.has(focusCharId)
         ? focusCharId
-        : effectiveCharIds[0];
+        : effectiveFocus === "character"
+          ? effectiveCharIds.find((cid) => coLocatedIds.has(cid)) ?? effectiveCharIds[0]
+          : effectiveCharIds[0];
 
     setIsSubmitting(true);
     setErrorMsg(null);
@@ -250,12 +422,14 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         world_id: effectiveWorldId,
         character_id: effectiveFocusCharId,
         character_ids: effectiveCharIds,
-        start_focus: startFocus,
+        start_focus: effectiveFocus,
         focus_character_id: effectiveFocusCharId,
         persona_id: selectedPersona ? selectedPersona.id : undefined,
+        character_locations: effectiveLocationsPayload,
         start_in_party_character_ids: startInPartyIds.filter((cid) =>
           effectiveCharIds.includes(cid)
         ),
+        starting_npc_parties: toStartingNpcPartyPayload(draftNpcParties),
         narrative_voice: effectiveNarrativeVoice,
       });
       onClose();
@@ -264,6 +438,13 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       setIsSubmitting(false);
     }
   };
+
+  const coLocatedParties = draftNpcParties.filter(
+    (p) => (p.location_id || startLocId) === startLocId
+  );
+  const offScreenCharacters = selectedCharacters.filter(
+    (c) => (effectiveLocations[c.id] || startLocId) !== startLocId
+  );
 
   return (
     <div
@@ -280,7 +461,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         tabIndex={-1}
         className="modal-panel"
         style={{
-          width: "min(620px, 95vw)",
+          width: "min(660px, 95vw)",
           maxHeight: "92vh",
           display: "flex",
           flexDirection: "column",
@@ -332,7 +513,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 }}
               >
                 {startFocus === "world"
-                  ? "Staging participant characters into the starting location. This may take a few moments."
+                  ? "Staging participant characters into their starting locations. This may take a few moments."
                   : "Initializing world timeline snapshots and baseline states."}
               </span>
             </div>
@@ -346,8 +527,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
             <span id={titleId} style={{ fontWeight: 600 }}>Launch Campaign</span>
           </div>
 
-          {/* Step Badges */}
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {/* 4-Step Badges */}
+          <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
             <button
               type="button"
               className={`badge ${step === 1 ? "badge--active" : ""}`}
@@ -356,8 +537,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 cursor: isSubmitting ? "default" : "pointer",
                 background: step === 1 ? "var(--accent-emerald)" : "rgba(255, 255, 255, 0.05)",
                 color: step === 1 ? "#000" : "var(--text-secondary)",
-                fontSize: "0.72rem",
-                padding: "2px 8px",
+                fontSize: "0.7rem",
+                padding: "2px 7px",
               }}
             >
               1. Setup
@@ -370,8 +551,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 cursor: isSubmitting ? "default" : "pointer",
                 background: step === 2 ? "var(--accent-emerald)" : "rgba(255, 255, 255, 0.05)",
                 color: step === 2 ? "#000" : "var(--text-secondary)",
-                fontSize: "0.72rem",
-                padding: "2px 8px",
+                fontSize: "0.7rem",
+                padding: "2px 7px",
               }}
             >
               2. Characters ({selectedCharIds.length})
@@ -388,11 +569,29 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 background: step === 3 ? "var(--accent-emerald)" : "rgba(255, 255, 255, 0.05)",
                 color: step === 3 ? "#000" : "var(--text-secondary)",
                 opacity: selectedCharIds.length === 0 ? 0.5 : 1,
-                fontSize: "0.72rem",
-                padding: "2px 8px",
+                fontSize: "0.7rem",
+                padding: "2px 7px",
               }}
             >
-              3. Opening Scene
+              3. Locations &amp; Parties
+            </button>
+            <button
+              type="button"
+              className={`badge ${step === 4 ? "badge--active" : ""}`}
+              onClick={() => {
+                if (!isSubmitting && selectedCharIds.length > 0) setStep(4);
+              }}
+              disabled={selectedCharIds.length === 0}
+              style={{
+                cursor: selectedCharIds.length > 0 && !isSubmitting ? "pointer" : "not-allowed",
+                background: step === 4 ? "var(--accent-emerald)" : "rgba(255, 255, 255, 0.05)",
+                color: step === 4 ? "#000" : "var(--text-secondary)",
+                opacity: selectedCharIds.length === 0 ? 0.5 : 1,
+                fontSize: "0.7rem",
+                padding: "2px 7px",
+              }}
+            >
+              4. Opening Scene
             </button>
           </div>
 
@@ -468,30 +667,6 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     </option>
                   ))}
                 </select>
-
-                {/* Non-intrusive warning if World has no starting message */}
-                {!hasWorldStartMsg && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      background: "rgba(245, 158, 11, 0.08)",
-                      border: "1px solid rgba(245, 158, 11, 0.25)",
-                      borderRadius: 6,
-                      padding: "8px 10px",
-                      fontSize: "0.76rem",
-                      color: "var(--accent-amber)",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <AlertCircle size={14} />
-                    <span>
-                      This world's starting location has no opening atmosphere message.
-                      World-focused start will not be available.
-                    </span>
-                  </div>
-                )}
               </div>
 
               <div>
@@ -675,28 +850,6 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         >
                           {char.tagline || char.core_persona?.slice(0, 50) || "No description"}
                         </div>
-                        {isSelected && (
-                          <label
-                            className="new-campaign-party-toggle"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={startInPartyIds.includes(char.id)}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setStartInPartyIds((prev) =>
-                                  checked
-                                    ? prev.includes(char.id)
-                                      ? prev
-                                      : [...prev, char.id]
-                                    : prev.filter((id) => id !== char.id)
-                                );
-                              }}
-                            />
-                            <span>Start in Party</span>
-                          </label>
-                        )}
                       </div>
                     </div>
                   );
@@ -711,8 +864,337 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: OPENING SCENE FOCUS */}
+          {/* STEP 3: STARTING LOCATIONS & PARTIES */}
           {step === 3 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              {/* Section A: Your Party */}
+              <section className="party-modal-section" aria-label="Your Party">
+                <div className="party-modal-section-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="party-pill party-pill--player">Your Party</span>
+                    <span style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                      Starts with you at {startingLoc?.name ?? "Starting Location"}
+                    </span>
+                  </div>
+                </div>
+                <div className="party-card">
+                  {selectedCharacters.filter(
+                    (c) => !draftNpcParties.some((p) => p.member_ids.includes(c.id))
+                  ).length === 0 ? (
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      All selected characters are assigned to NPC parties.
+                    </div>
+                  ) : (
+                    <div className="party-checkbox-row">
+                      {selectedCharacters
+                        .filter(
+                          (c) => !draftNpcParties.some((p) => p.member_ids.includes(c.id))
+                        )
+                        .map((c) => {
+                          const inPlayerParty = startInPartyIds.includes(c.id);
+                          return (
+                            <label key={c.id} className="party-checkbox-chip">
+                              <input
+                                type="checkbox"
+                                checked={inPlayerParty}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setStartInPartyIds((prev) =>
+                                    checked
+                                      ? prev.includes(c.id)
+                                        ? prev
+                                        : [...prev, c.id]
+                                      : prev.filter((id) => id !== c.id)
+                                  );
+                                  if (checked) {
+                                    setCharLocationMap((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[c.id];
+                                      return copy;
+                                    });
+                                  }
+                                }}
+                              />
+                              <span>{c.name}</span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Section B: NPC Parties */}
+              <section className="party-modal-section" aria-label="Starting NPC Parties">
+                <div className="party-modal-section-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="party-pill party-pill--npc">NPC Parties</span>
+                    <span style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                      Group 2+ companions together with a leader &amp; goal
+                    </span>
+                  </div>
+                  {!showNpcBuilder && npcPartyCandidateChars.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setShowNpcBuilder(true);
+                        setNpcBuilderMemberIds([]);
+                        setNpcBuilderLocationId(startLocId);
+                        setNpcBuilderLeaderId("");
+                        setNpcBuilderName("");
+                        setNpcBuilderGoal("");
+                      }}
+                    >
+                      <Plus size={12} /> Create NPC Party
+                    </button>
+                  )}
+                </div>
+
+                {showNpcBuilder && (
+                  <div className="party-card">
+                    <div className="party-card-top">
+                      <strong style={{ fontSize: "0.8rem" }}>New Starting NPC Party</strong>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => resetNpcBuilder(startLocId)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: "0.73rem", color: "var(--text-secondary)", marginBottom: 5 }}>
+                        Select 2 or more unassigned characters:
+                      </div>
+                      <div className="party-checkbox-row">
+                        {npcPartyCandidateChars.map((ch) => (
+                          <label key={ch.id} className="party-checkbox-chip">
+                            <input
+                              type="checkbox"
+                              checked={npcBuilderMemberIds.includes(ch.id)}
+                              onChange={() => toggleBuilderMember(ch.id)}
+                            />
+                            <span>{ch.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <div>
+                        <label style={{ fontSize: "0.72rem", fontWeight: 600, display: "block", marginBottom: 3 }}>
+                          Starting Location
+                        </label>
+                        {charStartingLocs.length > 0 ? (
+                          <select
+                            className="field-select"
+                            value={npcBuilderLocationId || startLocId}
+                            onChange={(e) => setNpcBuilderLocationId(e.target.value)}
+                          >
+                            {availableSpawnLocations.map((loc) => (
+                              <option key={loc.id} value={loc.id}>
+                                {loc.name}
+                                {loc.id === startLocId ? " (Player Start)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="field-input" style={{ opacity: 0.8, fontSize: "0.74rem" }}>
+                            {startingLoc?.name ?? "Starting Location"}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label style={{ fontSize: "0.72rem", fontWeight: 600, display: "block", marginBottom: 3 }}>
+                          Party Leader
+                        </label>
+                        <select
+                          className="field-select"
+                          value={npcBuilderLeaderId}
+                          disabled={npcBuilderMemberIds.length === 0}
+                          onChange={(e) => setNpcBuilderLeaderId(e.target.value)}
+                        >
+                          {npcBuilderMemberIds.length === 0 ? (
+                            <option value="">Select members first</option>
+                          ) : (
+                            npcBuilderMemberIds.map((mid) => (
+                              <option key={mid} value={mid}>
+                                {charById.get(mid)?.name ?? mid}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <div>
+                        <label style={{ fontSize: "0.72rem", fontWeight: 600, display: "block", marginBottom: 3 }}>
+                          Party Name (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          className="field-input"
+                          placeholder="e.g. Harbor Watch Patrol"
+                          value={npcBuilderName}
+                          onChange={(e) => setNpcBuilderName(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: "0.72rem", fontWeight: 600, display: "block", marginBottom: 3 }}>
+                          Shared Objective (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          className="field-input"
+                          placeholder="e.g. Secure the relay"
+                          value={npcBuilderGoal}
+                          onChange={(e) => setNpcBuilderGoal(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={npcBuilderMemberIds.length < 2}
+                        onClick={handleSaveNpcParty}
+                      >
+                        Add NPC Party
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {draftNpcParties.length === 0 && !showNpcBuilder ? (
+                  <div className="party-card">
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      {npcPartyCandidateChars.length < 2
+                        ? "Need at least 2 unassigned characters to form a starting NPC party."
+                        : "No starting NPC parties configured."}
+                    </div>
+                  </div>
+                ) : (
+                  draftNpcParties.map((party) => {
+                    const pLoc = locById.get(party.location_id || startLocId) ?? startingLoc;
+                    const leaderName =
+                      charById.get(party.leader_id)?.name ??
+                      charById.get(party.member_ids[0])?.name ??
+                      "Leader";
+                    return (
+                      <div key={party.id} className="party-card">
+                        <div className="party-card-top">
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: "0.82rem" }}>
+                              {party.name ||
+                                party.member_ids
+                                  .map((mid) => charById.get(mid)?.name ?? mid)
+                                  .join(" & ")}
+                            </strong>
+                            <span className="party-pill party-pill--subtle">
+                              <MapPin size={10} /> {pLoc?.name ?? "Starting Location"}
+                            </span>
+                            <span className="party-pill party-pill--npc">
+                              Leader: {leaderName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm party-btn-danger-outline"
+                            onClick={() => handleRemoveNpcParty(party.id)}
+                            title="Remove starting NPC party"
+                          >
+                            <Trash2 size={12} /> Remove
+                          </button>
+                        </div>
+                        <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                          Members:{" "}
+                          {party.member_ids
+                            .map((mid) => charById.get(mid)?.name ?? mid)
+                            .join(", ")}
+                        </div>
+                        {party.shared_goal && (
+                          <div style={{ fontSize: "0.73rem", color: "var(--accent-emerald)" }}>
+                            Objective: {party.shared_goal}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </section>
+
+              {/* Section C: Solo Characters */}
+              <section className="party-modal-section" aria-label="Solo Characters">
+                <div className="party-modal-section-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="party-pill">Solo Characters</span>
+                    <span style={{ fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                      {charStartingLocs.length > 0
+                        ? "Choose where each solo character starts"
+                        : `All solo characters start at ${startingLoc?.name ?? "Starting Location"}`}
+                    </span>
+                  </div>
+                </div>
+                <div className="party-card">
+                  {soloCharacters.length === 0 ? (
+                    <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      All selected characters are assigned to starting parties above.
+                    </div>
+                  ) : (
+                    <div className="party-member-list">
+                      {soloCharacters.map((ch) => {
+                        const assignedLocId = charLocationMap[ch.id] || startLocId;
+                        return (
+                          <div key={ch.id} className="party-member-row">
+                            <span className="party-member-name">{ch.name}</span>
+                            <div className="party-member-actions">
+                              {charStartingLocs.length > 0 ? (
+                                <select
+                                  aria-label={`Starting location for ${ch.name}`}
+                                  className="field-select party-relocate-select"
+                                  value={assignedLocId}
+                                  onChange={(e) => {
+                                    const nextLid = e.target.value;
+                                    setCharLocationMap((prev) => {
+                                      const copy = { ...prev };
+                                      if (!nextLid || nextLid === startLocId) {
+                                        delete copy[ch.id];
+                                      } else {
+                                        copy[ch.id] = nextLid;
+                                      }
+                                      return copy;
+                                    });
+                                  }}
+                                >
+                                  {availableSpawnLocations.map((loc) => (
+                                    <option key={loc.id} value={loc.id}>
+                                      {loc.name}
+                                      {loc.id === startLocId ? " (Player Start)" : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="party-pill party-pill--subtle">
+                                  {startingLoc?.name ?? "Starting Location"}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* STEP 4: OPENING SCENE FOCUS */}
+          {step === 4 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div>
                 <label style={{ fontSize: "0.82rem", fontWeight: 600, display: "block", marginBottom: 6 }}>
@@ -720,11 +1202,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 </label>
 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                  {/* World Atmosphere Option */}
+                  {/* World Atmosphere Option (Always Available) */}
                   <div
-                    onClick={() => {
-                      if (hasWorldStartMsg) setStartFocus("world");
-                    }}
+                    onClick={() => setStartFocus("world")}
                     style={{
                       border:
                         startFocus === "world"
@@ -736,8 +1216,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                           : "rgba(255, 255, 255, 0.02)",
                       borderRadius: 8,
                       padding: "12px",
-                      cursor: hasWorldStartMsg ? "pointer" : "not-allowed",
-                      opacity: hasWorldStartMsg ? 1 : 0.5,
+                      cursor: "pointer",
                       display: "flex",
                       flexDirection: "column",
                       gap: 6,
@@ -761,23 +1240,27 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         type="radio"
                         name="startFocus"
                         checked={startFocus === "world"}
-                        disabled={!hasWorldStartMsg}
                         onChange={() => setStartFocus("world")}
                       />
                     </div>
                     <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                      Opens with {startingLoc?.name ?? "the starting hub"}'s atmosphere. The Clerk stages all participant characters in the room.
+                      Opens with {startingLoc?.name ?? "the starting hub"}&apos;s atmosphere.
+                      {coLocatedCharacters.length > 0
+                        ? " The Clerk stages co-located characters in the room."
+                        : " Characters starting elsewhere begin off-screen."}
                     </div>
                     {!hasWorldStartMsg && (
-                      <span style={{ fontSize: "0.68rem", color: "var(--accent-amber)", marginTop: 2 }}>
-                        Unavailable: No starting message in this world
+                      <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: 2 }}>
+                        Uses starting location description
                       </span>
                     )}
                   </div>
 
-                  {/* Character Focus Option */}
+                  {/* Character Greeting Option (Gated to >= 1 Co-Located Character) */}
                   <div
-                    onClick={() => setStartFocus("character")}
+                    onClick={() => {
+                      if (coLocatedCharacters.length > 0) setStartFocus("character");
+                    }}
                     style={{
                       border:
                         startFocus === "character"
@@ -789,7 +1272,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                           : "rgba(255, 255, 255, 0.02)",
                       borderRadius: 8,
                       padding: "12px",
-                      cursor: "pointer",
+                      cursor: coLocatedCharacters.length > 0 ? "pointer" : "not-allowed",
+                      opacity: coLocatedCharacters.length > 0 ? 1 : 0.5,
                       display: "flex",
                       flexDirection: "column",
                       gap: 6,
@@ -813,28 +1297,36 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         type="radio"
                         name="startFocus"
                         checked={startFocus === "character"}
-                        onChange={() => setStartFocus("character")}
+                        disabled={coLocatedCharacters.length === 0}
+                        onChange={() => {
+                          if (coLocatedCharacters.length > 0) setStartFocus("character");
+                        }}
                       />
                     </div>
                     <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                      Opens with a selected character's greeting monologue and in-character interaction.
+                      Opens with a co-located character&apos;s greeting monologue and in-character interaction.
                     </div>
+                    {coLocatedCharacters.length === 0 && (
+                      <span style={{ fontSize: "0.68rem", color: "var(--accent-amber)", marginTop: 2 }}>
+                        Unavailable: No characters start at {startingLoc?.name ?? "the starting hub"}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* Character selection if Character Focus is picked */}
-              {startFocus === "character" && (
+              {startFocus === "character" && coLocatedCharacters.length > 0 && (
                 <div>
                   <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: 4 }}>
                     Focused Character for Opening
                   </label>
                   <select
                     className="field-select"
-                    value={focusCharId}
+                    value={focusedCharacter?.id ?? ""}
                     onChange={(e) => setFocusCharId(e.target.value)}
                   >
-                    {selectedCharacters.map((c) => (
+                    {coLocatedCharacters.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
@@ -1039,22 +1531,72 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         <div style={{ fontStyle: "italic", whiteSpace: "pre-wrap" }}>
                           {startingLoc?.starting_message || startingLoc?.description}
                         </div>
-                        <div
-                          style={{
-                            marginTop: 10,
-                            paddingTop: 8,
-                            borderTop: "1px dashed rgba(255, 255, 255, 0.1)",
-                            color: "var(--accent-emerald)",
-                            fontSize: "0.72rem",
-                          }}
-                        >
-                          + Non-user characters ({selectedCharacters.map((c) => c.name).join(", ")}) will be placed in {startingLoc?.name} by the Clerk upon launch.
-                        </div>
+                        {coLocatedCharacters.length > 0 ? (
+                          <div
+                            style={{
+                              marginTop: 10,
+                              paddingTop: 8,
+                              borderTop: "1px dashed rgba(255, 255, 255, 0.1)",
+                              color: "var(--accent-emerald)",
+                              fontSize: "0.72rem",
+                            }}
+                          >
+                            + Staged in {startingLoc?.name}:{" "}
+                            {coLocatedCharacters.map((c) => c.name).join(", ")}
+                            {coLocatedParties.length > 0 &&
+                              ` (${coLocatedParties
+                                .map(
+                                  (p) =>
+                                    p.name ||
+                                    p.member_ids
+                                      .map((mid) => charById.get(mid)?.name ?? mid)
+                                      .join(" & ")
+                                )
+                                .join("; ")})`}
+                            .
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              marginTop: 10,
+                              paddingTop: 8,
+                              borderTop: "1px dashed rgba(255, 255, 255, 0.1)",
+                              color: "var(--text-muted)",
+                              fontSize: "0.72rem",
+                            }}
+                          >
+                            You begin alone at {startingLoc?.name ?? "the starting hub"}.
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div style={{ fontStyle: "italic", whiteSpace: "pre-wrap" }}>
                         {focusedCharacter?.initial_message?.trim() ||
                           `*${focusedCharacter?.name} stands inside ${startingLoc?.name ?? "the room"}.*\n\n"You're late," ${focusedCharacter?.name} says quietly.`}
+                      </div>
+                    )}
+
+                    {offScreenCharacters.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          paddingTop: 6,
+                          borderTop: "1px dashed rgba(255, 255, 255, 0.08)",
+                          color: "var(--text-secondary)",
+                          fontSize: "0.71rem",
+                        }}
+                      >
+                        Starting elsewhere:{" "}
+                        {offScreenCharacters
+                          .map(
+                            (c) =>
+                              `${c.name} (${
+                                locById.get(effectiveLocations[c.id])?.name ??
+                                "Off-screen"
+                              })`
+                          )
+                          .join(", ")}
+                        .
                       </div>
                     )}
                   </div>
@@ -1094,7 +1636,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           )}
 
           <div style={{ display: "flex", gap: 8 }}>
-            {step < 3 ? (
+            {step < 4 ? (
               <button
                 type="button"
                 className="btn btn-primary"

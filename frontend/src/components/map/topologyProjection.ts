@@ -1203,6 +1203,8 @@ export function areGraphSnapshotsEqual(a: GraphSnapshot, b: GraphSnapshot): bool
       (x.container_id ?? null) !== (y.container_id ?? null) ||
       Boolean(x.is_entry_exit) !== Boolean(y.is_entry_exit) ||
       Boolean(x.is_starting_location) !== Boolean(y.is_starting_location) ||
+      Boolean(x.is_character_starting_location) !==
+        Boolean(y.is_character_starting_location) ||
       Boolean(x.is_hub) !== Boolean(y.is_hub) ||
       x.name !== y.name ||
       x.summary !== y.summary ||

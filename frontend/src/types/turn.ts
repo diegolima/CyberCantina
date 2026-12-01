@@ -24,6 +24,7 @@ import type {
   PartyActionSpec,
   PartyEventDelta,
   PartyRecord,
+  StartingNpcPartySpec,
 } from "./party";
 import type { PersonaRecord, PersonaTurnStateSnapshot } from "./persona";
 import type { PhysicalStance, PhysicalStateResetReason } from "./physical";
@@ -646,6 +647,7 @@ export interface CreateCampaignPayload {
   focus_character_id?: string | null;
   character_locations?: Record<string, string>;
   start_in_party_character_ids?: string[];
+  starting_npc_parties?: StartingNpcPartySpec[];
   narrative_voice?: NarrativeVoice;
 }
 

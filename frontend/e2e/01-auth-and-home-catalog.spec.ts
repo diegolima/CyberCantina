@@ -107,12 +107,14 @@ test.describe("01 - Auth Gate, Admin Banners, Home Catalog & Browser Credential 
     const campModal = page.locator(".modal-panel").first();
     await expect(campModal).toBeVisible();
 
-    // Step 1 -> Step 2 (Characters) -> Step 3 (Focus & Preview)
+    // Step 1 (Setup) -> Step 2 (Characters) -> Step 3 (Locations & Parties) -> Step 4 (Opening Scene)
     await campModal.getByRole("button", { name: /Next/i }).click();
     await expect(campModal.getByText("Kira Vance")).toBeVisible();
     await campModal.getByRole("button", { name: /Next/i }).click();
+    await expect(campModal.getByText("Solo Characters", { exact: true })).toBeVisible();
+    await campModal.getByRole("button", { name: /Next/i }).click();
 
-    // Step 3: toggle Character Greeting focus and expand Opening Scene Preview
+    // Step 4: toggle Character Greeting focus and expand Opening Scene Preview
     await campModal.getByText("Character Greeting").click();
     await campModal.getByText("Opening Scene Preview (Turn 0)").click();
     await expect(

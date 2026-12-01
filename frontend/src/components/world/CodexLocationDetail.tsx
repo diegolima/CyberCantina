@@ -112,6 +112,11 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
               {location.is_starting_location && (
                 <span className="badge codex-badge--emerald">Start</span>
               )}
+              {(!isCampaignMode || unlockLore) &&
+                location.is_character_starting_location &&
+                !location.is_starting_location && (
+                  <span className="badge codex-badge--location">Character Spawn</span>
+                )}
               {location.is_hub && (
                 <span className="badge codex-badge--violet">Hub</span>
               )}

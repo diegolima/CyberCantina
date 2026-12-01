@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Anchor,
   ArrowUpRight,
   ChevronDown,
@@ -20,6 +21,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import {
@@ -55,7 +57,10 @@ import {
   type MapIconCategory,
   type MapIconOption,
 } from "./mapIcons";
-import { containerHasVisitedDescendants } from "./mapValidation";
+import {
+  computeSecretOnlyCharacterStartIds,
+  containerHasVisitedDescendants,
+} from "./mapValidation";
 import { MapLinkInspectorSection } from "./MapLinkInspectorSection";
 import { MapLoreSection } from "./MapLoreSection";
 import { MapPropsSection, type PropTransferTarget } from "./MapPropsSection";
@@ -1990,6 +1995,21 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
             </span>
           )}
 
+          {(mode === "editor" || unlockLore) &&
+            Boolean(selectedLocation.is_character_starting_location) &&
+            !selectedLocation.is_starting_location && (
+              <span
+                className="badge"
+                style={{
+                  fontSize: "0.62rem",
+                  color: "#34d399",
+                  borderColor: "rgba(16, 185, 129, 0.45)",
+                }}
+              >
+                <UserCheck size={10} style={{ marginRight: 3 }} /> Character Spawn
+              </span>
+            )}
+
           {isPortal && (
             <span
               className="badge"
@@ -2329,7 +2349,75 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
             Entry/Exit Portal
           </label>
         )}
+
+        {mode === "editor" && (
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              fontSize: "0.72rem",
+              cursor:
+                isMutatingLocked || selectedLocation.is_starting_location
+                  ? "not-allowed"
+                  : "pointer",
+              color: selectedLocation.is_character_starting_location
+                ? "#34d399"
+                : "var(--text-secondary)",
+              opacity: selectedLocation.is_starting_location ? 0.55 : 1,
+            }}
+            title={
+              selectedLocation.is_starting_location
+                ? "The player's Starting Location is already available as the default spawn."
+                : "Allow placing characters here during New Campaign setup."
+            }
+          >
+            <input
+              type="checkbox"
+              disabled={isMutatingLocked || selectedLocation.is_starting_location}
+              checked={
+                Boolean(selectedLocation.is_character_starting_location) &&
+                !selectedLocation.is_starting_location
+              }
+              onChange={(e) =>
+                onPatchLocation(selectedLocation.id, {
+                  is_character_starting_location: e.target.checked,
+                })
+              }
+            />
+            Character Starting Location
+          </label>
+        )}
       </div>
+
+      {mode === "editor" &&
+        Boolean(selectedLocation.is_character_starting_location) &&
+        !selectedLocation.is_starting_location &&
+        computeSecretOnlyCharacterStartIds(allLocations, allEdges).has(
+          selectedLocation.id
+        ) && (
+          <div
+            role="status"
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 7,
+              padding: "7px 9px",
+              borderRadius: 6,
+              fontSize: "0.71rem",
+              lineHeight: 1.4,
+              background: "rgba(245, 158, 11, 0.1)",
+              border: "1px solid rgba(245, 158, 11, 0.35)",
+              color: "var(--accent-amber)",
+            }}
+          >
+            <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              This Character Starting Location is unreachable or only reachable via
+              secret passages from the player&apos;s Starting Hub.
+            </span>
+          </div>
+        )}
 
       {/* Summary + Compact Magic Wand */}
       <div className="field-group" style={{ gap: 4 }}>

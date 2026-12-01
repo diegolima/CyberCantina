@@ -176,6 +176,10 @@ class CampaignMapUpdateMixin:
                     raise ValueError(
                         "Cannot designate a new starting location mid-campaign."
                     )
+                if getattr(loc, "is_character_starting_location", False):
+                    raise ValueError(
+                        "Cannot designate a new character starting location mid-campaign."
+                    )
                 loc_id_remap[loc.id] = f"loc_{uuid.uuid4().hex[:10]}"
 
         deleted_loc_ids: list[str] = []
@@ -206,6 +210,12 @@ class CampaignMapUpdateMixin:
                 if bool(loc.is_starting_location) != bool(orig_loc.is_starting_location):
                     raise ValueError(
                         f"Cannot change starting-location designation of '{orig_loc.name}' mid-campaign."
+                    )
+                if bool(getattr(loc, "is_character_starting_location", False)) != bool(
+                    getattr(orig_loc, "is_character_starting_location", False)
+                ):
+                    raise ValueError(
+                        f"Cannot change character-starting-location designation of '{orig_loc.name}' mid-campaign."
                     )
                 if loc.id in visited_ids:
                     # 1. Visited ancestor-containment monotonicity
@@ -437,9 +447,9 @@ class CampaignMapUpdateMixin:
                         INSERT INTO location_nodes (
                             id, world_id, created_at_turn_id, superseded_at_turn_id, container_id,
                             is_entry_exit, name, summary, description, environmental_tags_json,
-                            is_starting_location, is_hub, starting_message, ui_x, ui_y, icon, anchor_location_id
+                            is_starting_location, is_character_starting_location, is_hub, starting_message, ui_x, ui_y, icon, anchor_location_id
                         )
-                        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             nloc.id,

@@ -1408,6 +1408,10 @@ class SchemaInitMixin:
                 conn.execute(
                     "ALTER TABLE location_nodes ADD COLUMN anchor_location_id TEXT NULL"
                 )
+            if "is_character_starting_location" not in loc_cols:
+                conn.execute(
+                    "ALTER TABLE location_nodes ADD COLUMN is_character_starting_location INTEGER NOT NULL DEFAULT 0"
+                )
 
             edge_cols = {
                 r["name"]
@@ -1915,6 +1919,7 @@ class SchemaInitMixin:
                             description TEXT NOT NULL,
                             environmental_tags_json TEXT NOT NULL DEFAULT '[]',
                             is_starting_location INTEGER NOT NULL DEFAULT 0,
+                            is_character_starting_location INTEGER NOT NULL DEFAULT 0,
                             is_hub INTEGER NOT NULL DEFAULT 0,
                             starting_message TEXT NOT NULL DEFAULT '',
                             ui_x REAL NULL,
@@ -1924,7 +1929,7 @@ class SchemaInitMixin:
                             anchor_location_id TEXT NULL
                         )
                         """,
-                        "id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, is_entry_exit, name, summary, description, environmental_tags_json, is_starting_location, is_hub, starting_message, ui_x, ui_y, icon, image_media_id, anchor_location_id",
+                        "id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, is_entry_exit, name, summary, description, environmental_tags_json, is_starting_location, is_character_starting_location, is_hub, starting_message, ui_x, ui_y, icon, image_media_id, anchor_location_id",
                     ),
                 ):
                     ddl_row = conn.execute(
@@ -1966,6 +1971,16 @@ class SchemaInitMixin:
                 raise
             finally:
                 conn.execute("PRAGMA foreign_keys = ON;")
+
+        post_loc_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(location_nodes)").fetchall()
+        }
+        if "is_character_starting_location" not in post_loc_cols:
+            conn.execute(
+                "ALTER TABLE location_nodes ADD COLUMN is_character_starting_location INTEGER NOT NULL DEFAULT 0"
+            )
+            conn.commit()
 
         # Migrate legacy private character & persona URLs into media_assets once
         char_url_re = re.compile(

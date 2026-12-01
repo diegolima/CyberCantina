@@ -95,3 +95,41 @@ class PartyEventDelta(BaseModel):
     stayed_behind_ids: list[str] = Field(default_factory=list)
     followed_player_ids: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+
+
+class StartingNpcPartySpec(BaseModel):
+    """Campaign-creation specification for a pre-formed NPC-only party at Turn 0."""
+
+    member_ids: list[str] = Field(min_length=2)
+    location_id: str | None = None
+    leader_id: str | None = None
+    name: str | None = None
+    shared_goal: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_and_normalize(self) -> StartingNpcPartySpec:
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for raw_id in self.member_ids:
+            cid = str(raw_id or "").strip()
+            if cid == USER_PARTY_MEMBER_ID:
+                raise ValueError("Starting NPC parties cannot include the player ('user').")
+            if cid and cid not in seen:
+                seen.add(cid)
+                deduped.append(cid)
+        if len(deduped) < 2:
+            raise ValueError("A starting NPC party must contain at least 2 unique characters.")
+        self.member_ids = deduped
+        if self.location_id is not None:
+            loc = self.location_id.strip()
+            self.location_id = loc or None
+        if self.leader_id is not None:
+            leader = self.leader_id.strip()
+            self.leader_id = leader or None
+        if self.name is not None:
+            nm = self.name.strip()
+            self.name = nm or None
+        if self.shared_goal is not None:
+            goal = self.shared_goal.strip()
+            self.shared_goal = goal or None
+        return self

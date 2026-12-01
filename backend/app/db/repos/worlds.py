@@ -122,6 +122,7 @@ def _world_payload_differs(
                     loc.description or "",
                     list(loc.environmental_tags or []),
                     bool(loc.is_starting_location),
+                    bool(getattr(loc, "is_character_starting_location", False)) and not bool(loc.is_starting_location),
                     bool(loc.is_hub),
                     loc.starting_message or "",
                     loc.ui_x,
@@ -490,6 +491,11 @@ class WorldsMixin:
                 loc_id = key_to_loc_id[loc.key]
                 key_to_loc_name[loc.key] = loc.name
                 is_start = 1 if (loc.is_starting_location or (not has_start and idx == 0)) else 0
+                is_char_start = (
+                    0
+                    if is_start
+                    else (1 if getattr(loc, "is_character_starting_location", False) else 0)
+                )
                 is_hub = 1 if getattr(loc, "is_hub", False) else 0
                 raw_cont_id = getattr(loc, "container_id", None)
                 mapped_loc_cont = cont_id_map.get(raw_cont_id) if raw_cont_id else None
@@ -507,10 +513,10 @@ class WorldsMixin:
                     """
                     INSERT INTO location_nodes (
                         id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, name, summary,
-                        description, environmental_tags_json, is_starting_location, is_hub,
+                        description, environmental_tags_json, is_starting_location, is_character_starting_location, is_hub,
                         is_entry_exit, starting_message, ui_x, ui_y, icon
                     )
-                    VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         loc_id,
@@ -521,6 +527,7 @@ class WorldsMixin:
                         loc.description,
                         json.dumps(loc.environmental_tags),
                         is_start,
+                        is_char_start,
                         is_hub,
                         is_portal,
                         starting_msg,
@@ -1303,11 +1310,16 @@ class WorldsMixin:
                     ),
                 )
 
-            remapped_locs_for_anchors: list[tuple[LocationNode, str | None, int, int, int, str]] = []
+            remapped_locs_for_anchors: list[tuple[LocationNode, str | None, int, int, int, int, str]] = []
             sanitized_loc_models: list[LocationNode] = []
             for idx, loc in enumerate(base_locations):
                 new_loc_id = loc_id_map[loc.id]
                 is_start = 1 if (loc.is_starting_location or (not has_start and idx == 0)) else 0
+                is_char_start = (
+                    0
+                    if is_start
+                    else (1 if getattr(loc, "is_character_starting_location", False) else 0)
+                )
                 is_hub = 1 if getattr(loc, "is_hub", False) else 0
                 is_portal = 1 if getattr(loc, "is_entry_exit", False) else 0
                 starting_msg = getattr(loc, "starting_message", "") or ""
@@ -1327,6 +1339,7 @@ class WorldsMixin:
                         "world_id": target_world_id,
                         "container_id": mapped_loc_cont,
                         "anchor_location_id": mapped_anchor,
+                        "is_character_starting_location": bool(is_char_start),
                     }
                 )
                 sanitized_loc_models.append(sanitized_loc)
@@ -1335,6 +1348,7 @@ class WorldsMixin:
                         sanitized_loc,
                         loc_media_id,
                         is_start,
+                        is_char_start,
                         is_hub,
                         is_portal,
                         starting_msg,
@@ -1343,15 +1357,15 @@ class WorldsMixin:
 
             sanitize_location_anchors(remapped_conts_for_anchors, sanitized_loc_models)
 
-            for sanitized_loc, loc_media_id, is_start, is_hub, is_portal, starting_msg in remapped_locs_for_anchors:
+            for sanitized_loc, loc_media_id, is_start, is_char_start, is_hub, is_portal, starting_msg in remapped_locs_for_anchors:
                 conn.execute(
                     """
                     INSERT INTO location_nodes (
                         id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, name, summary,
-                        description, environmental_tags_json, is_starting_location, is_hub,
+                        description, environmental_tags_json, is_starting_location, is_character_starting_location, is_hub,
                         is_entry_exit, starting_message, ui_x, ui_y, icon, image_media_id, anchor_location_id
                     )
-                    VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         sanitized_loc.id,
@@ -1362,6 +1376,7 @@ class WorldsMixin:
                         sanitized_loc.description,
                         json.dumps(sanitized_loc.environmental_tags),
                         is_start,
+                        is_char_start,
                         is_hub,
                         is_portal,
                         starting_msg,

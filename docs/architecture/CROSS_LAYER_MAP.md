@@ -797,6 +797,7 @@ erDiagram
 | `frontend/src/components/SpatialTopologyView.tsx` |
 | `frontend/src/components/TagChipsInput.tsx` |
 | `frontend/src/components/WizardModals.tsx` |
+| `frontend/src/components/newCampaignHelpers.ts` |
 
 #### `components/auth`
 
