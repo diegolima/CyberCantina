@@ -1673,6 +1673,7 @@ const AppShell: React.FC = () => {
         showAdminModal={showAdminModal}
         setShowAdminModal={setShowAdminModal}
         adminInitialTab={adminInitialTab}
+        setAdminInitialTab={setAdminInitialTab}
         inactiveUserPurgeDays={inactiveUserPurgeDays}
         appSettings={appSettings}
         setAppSettings={setAppSettings}

@@ -1240,3 +1240,26 @@
   font-size: 0.84rem;
   color: var(--text-primary);
 }
+
+.admin-policies-card--disabled {
+  opacity: 0.65;
+}
+
+.admin-policies-single-user-note {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.profile-single-user-admin-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.profile-single-user-admin-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

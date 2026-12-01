@@ -47,7 +47,6 @@ export interface AppSettings {
   clerk_mirrors_actor?: boolean;
   /** Optimistic-concurrency counter; echo back what you loaded. */
   settings_revision?: number;
-  delegate_cognition_to_clerk: boolean;
   agent_dispatch_mode?: AgentDispatchMode;
   allow_self_registration?: boolean;
   inactive_user_purge_days?: number | null;

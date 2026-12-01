@@ -853,7 +853,6 @@ class SchemaInitMixin:
                     clerk_profile_json TEXT NULL,
                     working_memory_turns INTEGER NULL,
                     active_prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL,
-                    delegate_cognition_to_clerk INTEGER NULL,
                     max_scene_flags INTEGER NULL,
                     agent_dispatch_mode TEXT NULL,
                     updated_at TEXT NOT NULL
@@ -867,10 +866,6 @@ class SchemaInitMixin:
             if "active_prompt_preset_id" not in ums_cols:
                 conn.execute(
                     "ALTER TABLE user_model_settings ADD COLUMN active_prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL"
-                )
-            if "delegate_cognition_to_clerk" not in ums_cols:
-                conn.execute(
-                    "ALTER TABLE user_model_settings ADD COLUMN delegate_cognition_to_clerk INTEGER NULL"
                 )
             if "max_scene_flags" not in ums_cols:
                 conn.execute(

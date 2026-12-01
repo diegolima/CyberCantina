@@ -287,6 +287,36 @@ class ProviderStore:
         assert updated is not None
         return updated
 
+    def promote_to_system(self, provider_id: str) -> ProviderRecord | None:
+        """Promote a server-stored personal provider in-place to system scope.
+
+        Preserves the provider ``id`` so existing model and routing references stay valid.
+        Never promotes browser-stored credentials (whose secret lives only in the browser).
+        """
+        current = self.get(provider_id)
+        if current is None or current.scope == "system" or current.credential_storage == "browser":
+            return None
+        new_name = current.name
+        new_key = current.name_key
+        if self.name_taken(new_key, scope="system", owner_id=None, exclude_id=provider_id):
+            new_name = self.unique_default_name(current.name, scope="system", owner_id=None)
+            new_key = provider_name_key(new_name)
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                UPDATE providers
+                SET scope = 'system', owner_id = NULL, network_restricted = 0,
+                    name = ?, name_key = ?, version = version + 1, updated_at = ?
+                WHERE id = ?
+                """,
+                (new_name, new_key, _now(), provider_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get(provider_id)
+
     def delete(self, provider_id: str) -> bool:
         conn = self._connect()
         try:

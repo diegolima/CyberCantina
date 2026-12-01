@@ -637,7 +637,7 @@ def test_enrich_uses_actor_model_draft_context_structured_tags_and_sanitization(
     clerk_profile = ModelProfile(provider="ollama", model="qwen3:4b-clerk")
     monkeypatch.setattr(
         "app.routers.enrich.get_effective_user_model_settings",
-        lambda _uid: (actor_profile, clerk_profile, 8, False, {}),
+        lambda _uid: (actor_profile, clerk_profile, 8, 10),
     )
 
     seen_profiles: list[ModelProfile | None] = []

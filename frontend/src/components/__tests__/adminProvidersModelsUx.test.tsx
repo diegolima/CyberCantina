@@ -48,7 +48,6 @@ const BASE_SETTINGS: AppSettings = {
   allow_user_model_overrides: true,
   allow_user_providers: true,
   provider_credential_store: "prefer_server",
-  delegate_cognition_to_clerk: false,
   allow_self_registration: true,
   agent_dispatch_mode: "sequential",
   chapter_max_tokens: 4096,
@@ -362,5 +361,26 @@ describe("Admin Providers & Models UX polish", () => {
     );
     expect(html).toContain("No providers exist yet.");
     expect(html).toContain("Open Providers");
+  });
+
+  it("disables User policies card in AdminModelsTab when singleUserMode is true", () => {
+    const html = renderToStaticMarkup(
+      <ProvidersContext.Provider value={makeStore([makeProvider()])}>
+        <AdminModelsTab
+          appSettingsForm={BASE_SETTINGS}
+          setAppSettingsForm={vi.fn()}
+          savingSettings={false}
+          modelsDeckInvalid={0}
+          setModelsDeckInvalid={vi.fn()}
+          staleEmbeddings={0}
+          reindexing={false}
+          handleReindex={vi.fn()}
+          handleSaveSettings={vi.fn()}
+          singleUserMode={true}
+        />
+      </ProvidersContext.Provider>
+    );
+    expect(html).toContain("admin-policies-card--disabled");
+    expect(html).toContain("User policies only apply in multi-user mode.");
   });
 });

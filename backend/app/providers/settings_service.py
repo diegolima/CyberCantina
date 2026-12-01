@@ -106,7 +106,6 @@ def apply_settings(
             )
             settings.provider_credential_store = updated.provider_credential_store
             settings.clerk_mirrors_actor = updated.clerk_mirrors_actor
-            settings.delegate_cognition_to_clerk = updated.delegate_cognition_to_clerk
             settings.agent_dispatch_mode = updated.agent_dispatch_mode
             settings.allow_self_registration = updated.allow_self_registration
             settings.inactive_user_purge_days = updated.inactive_user_purge_days

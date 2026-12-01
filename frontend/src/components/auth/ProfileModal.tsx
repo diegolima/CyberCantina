@@ -35,6 +35,7 @@ export interface ProfileModalProps {
   initialModelSettings?: ProfileModelSettingsResponse | null;
   onClose: () => void;
   onOpenImportModal?: () => void;
+  onOpenAdminTab?: (tab: "providers" | "models") => void;
   onAppearanceDirtyChange?: (dirty: boolean) => void;
   onUserUpdated: (updated: UserProfile, singleUserMode?: boolean) => void;
   onAccountReset: () => Promise<void>;
@@ -52,6 +53,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   initialModelSettings = null,
   onClose,
   onOpenImportModal,
+  onOpenAdminTab,
   onAppearanceDirtyChange,
   onUserUpdated,
   onAccountReset,
@@ -66,10 +68,15 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
       initialTab,
       initialSubTab,
       allowUserProviders: initialModelSettings?.allow_user_providers,
+      singleUserMode,
     })
   );
   const [preferencesLocked, setPreferencesLocked] = useState(() =>
-    initialModelSettings ? !initialModelSettings.allow_user_model_overrides : false
+    singleUserMode
+      ? false
+      : initialModelSettings
+        ? !initialModelSettings.allow_user_model_overrides
+        : false
   );
 
   const [feedback, setFeedback] = useState<{
@@ -147,7 +154,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
           >
             <Sliders size={14} />
             Preferences
-            {preferencesLocked && (
+            {!singleUserMode && preferencesLocked && (
               <span className="modal-tab-badge">Locked</span>
             )}
           </button>
@@ -197,6 +204,8 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
               activePrefTab={activePrefTab}
               setActivePrefTab={handleSelectPrefTab}
               hasExplicitSubTab={hasExplicitPrefSubTab(initialTab, initialSubTab)}
+              singleUserMode={singleUserMode}
+              onOpenAdminTab={onOpenAdminTab}
               setStatusMsg={setStatusMsg}
               setErrorMsg={setErrorMsg}
               onLockStateChange={setPreferencesLocked}

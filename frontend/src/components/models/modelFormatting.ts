@@ -60,13 +60,13 @@ export function roleDisplayMeta(role: "actor" | "clerk" | "vectors" | "embedding
     case "actor":
       return {
         title: "Primary",
-        subtitle: "Phase 3 Prose & Cognition",
+        subtitle: "Main Prose",
         accent: "var(--accent-amber)",
       };
     case "clerk":
       return {
         title: "Auxiliary",
-        subtitle: "Phase 1 & 4 Pre-turn Clerk",
+        subtitle: "Cognition & Clerk",
         accent: "var(--accent-cyan)",
       };
     case "vectors":

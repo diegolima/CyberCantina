@@ -39,7 +39,6 @@ const SAMPLE_SETTINGS: ProfileModelSettingsResponse = {
     timeout_seconds: 60,
   },
   effective_working_memory_turns: 12,
-  effective_delegate_cognition_to_clerk: false,
   effective_max_scene_flags: 10,
   effective_agent_dispatch_mode: "sequential",
   effective_persona_disclosure_mode: "llm_intent",
@@ -70,7 +69,6 @@ const SAMPLE_SETTINGS: ProfileModelSettingsResponse = {
     timeout_seconds: 60,
   },
   default_working_memory_turns: 12,
-  default_delegate_cognition_to_clerk: false,
   default_max_scene_flags: 10,
   default_agent_dispatch_mode: "sequential",
   default_persona_disclosure_mode: "llm_intent",
@@ -138,7 +136,7 @@ describe("profilePreferences helpers", () => {
     );
 
     const payloadC = buildUserModelSettingsPayload(
-      { ...draft, delegateCognitionToClerk: true },
+      { ...draft, agentDispatchMode: "parallel" },
       SAMPLE_SETTINGS
     );
     expect(serializeProfileModelPayload(payloadC)).not.toBe(
@@ -203,5 +201,23 @@ describe("profilePreferences helpers", () => {
         clerkMirrorsActor: true,
       })
     ).toBe(true);
+    expect(
+      resolveProfilePrefSubTab({
+        allowUserProviders: true,
+        singleUserMode: true,
+      })
+    ).toBe("prompts");
+    expect(
+      resolveProfilePrefSubTab({
+        initialSubTab: "models",
+        singleUserMode: true,
+      })
+    ).toBe("prompts");
+    expect(
+      resolveProfilePrefSubTab({
+        initialSubTab: "behavior",
+        singleUserMode: true,
+      })
+    ).toBe("behavior");
   });
 });

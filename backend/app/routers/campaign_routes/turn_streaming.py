@@ -391,7 +391,7 @@ async def _execute_turn_stream_events_unlocked(
     elif len(branch_turns) >= 2:
         origin_location_id = branch_turns[-2].world_snapshot.active_location_id
 
-    eff_actor, eff_clerk, eff_wm_turns, eff_delegate_cognition, eff_max_flags = get_effective_user_model_settings(owner_id)
+    eff_actor, eff_clerk, eff_wm_turns, eff_max_flags = get_effective_user_model_settings(owner_id)
     eff_models = resolve_effective_models(owner_id)
     base_actor = eff_actor
     base_clerk = eff_clerk
@@ -1857,7 +1857,7 @@ async def retry_turn_phase5(
                     physical_context="",
                 )
 
-            _eff_actor, eff_clerk, eff_wm_turns, _eff_del, eff_max_flags = (
+            _eff_actor, eff_clerk, eff_wm_turns, eff_max_flags = (
                 get_effective_user_model_settings(current_user.id)
             )
             eff_models = resolve_effective_models(current_user.id)

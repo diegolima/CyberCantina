@@ -129,7 +129,7 @@ async def create_campaign(
         present_npcs = [loaded_chars[cid] for cid in present_char_ids if cid in loaded_chars]
 
         if present_npcs:
-            eff_actor, eff_clerk, _, _, _ = get_effective_user_model_settings(current_user.id)
+            eff_actor, eff_clerk, _, _ = get_effective_user_model_settings(current_user.id)
             effective_prompts = repo.resolve_effective_prompts(user_id=current_user.id)
             prompt_tpl = effective_prompts.get(PROMPT_KEY_CLERK_WORLD_START_PLACEMENT)
             staging_text = await _resolve_facade_attr("generate_clerk_starting_placement", generate_clerk_starting_placement)(
@@ -710,7 +710,7 @@ async def summarize_campaign_turn_for_bookmark(
         except KeyError:
             previous_location_name = None
 
-    _, eff_clerk, _, _, _ = _resolve_facade_attr(
+    _, eff_clerk, _, _ = _resolve_facade_attr(
         "get_effective_user_model_settings", get_effective_user_model_settings
     )(current_user.id)
     effective_prompts = repo.resolve_effective_prompts(

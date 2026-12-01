@@ -54,7 +54,6 @@ const BASE_SETTINGS: AppSettings = {
   },
   allow_offline_fallback: true,
   allow_user_model_overrides: false,
-  delegate_cognition_to_clerk: false,
   allow_self_registration: true,
   inactive_user_purge_days: 14,
   user_media_quota_mb: 5,

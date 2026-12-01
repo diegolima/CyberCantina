@@ -96,6 +96,11 @@ export interface AppModalsProps {
     | "prompts"
     | "server"
     | "communication";
+  setAdminInitialTab?: React.Dispatch<
+    React.SetStateAction<
+      "users" | "providers" | "models" | "prompts" | "server" | "communication"
+    >
+  >;
   inactiveUserPurgeDays?: number | null;
   appSettings?: AppSettings | null;
   setAppSettings: React.Dispatch<React.SetStateAction<AppSettings | null>>;
@@ -194,6 +199,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
   showAdminModal,
   setShowAdminModal,
   adminInitialTab,
+  setAdminInitialTab,
   inactiveUserPurgeDays = null,
   appSettings = null,
   setAppSettings,
@@ -423,6 +429,16 @@ export const AppModals: React.FC<AppModalsProps> = ({
             setShowProfileModal(false);
             setShowThemeImportModal(true);
           }}
+          onOpenAdminTab={
+            setAdminInitialTab
+              ? (tab) => {
+                  setAppearanceDirty(false);
+                  setShowProfileModal(false);
+                  setAdminInitialTab(tab);
+                  setShowAdminModal(true);
+                }
+              : undefined
+          }
           onUserUpdated={async (updated) => {
             setCurrentUser(updated);
             await refreshAuthStatus();

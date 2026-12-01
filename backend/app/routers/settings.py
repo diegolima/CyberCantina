@@ -333,20 +333,20 @@ def get_profile_models(
     current_user: UserProfile = Depends(get_current_user),
 ) -> ProfileModelSettingsResponse:
     repo = get_repo()
+    single_user = repo.is_single_user_passwordless_mode()
     user_override = repo.get_user_model_settings(current_user.id)
     eff = resolve_effective_models(current_user.id)
     eff_dispatch = get_effective_agent_dispatch_mode(current_user.id)
     eff_pdm = get_effective_persona_disclosure_mode(current_user.id)
     has_override = user_override is not None and (
-        user_override.actor_profile is not None
-        or user_override.clerk_profile is not None
+        (not single_user and user_override.actor_profile is not None)
+        or (not single_user and user_override.clerk_profile is not None)
         or user_override.working_memory_turns is not None
         or user_override.active_prompt_preset_id is not None
-        or user_override.delegate_cognition_to_clerk is not None
         or user_override.max_scene_flags is not None
         or user_override.agent_dispatch_mode is not None
         or user_override.persona_disclosure_mode is not None
-        or user_override.clerk_mirrors_actor is not None
+        or (not single_user and user_override.clerk_mirrors_actor is not None)
         or user_override.min_working_memory_turns is not None
         or user_override.lod_summary_chunks is not None
         or user_override.lod_importance_bonus is not None
@@ -360,7 +360,7 @@ def get_profile_models(
         or user_override.chapter_max_tokens is not None
         or user_override.chapter_context_size is not None
         or user_override.chapter_temperature is not None
-        or user_override.model_routing is not None
+        or (not single_user and user_override.model_routing is not None)
     )
     actor_ctx_fallback = settings.actor_profile.context_size or DEFAULT_ACTOR_CONTEXT_SIZE
     clerk_ctx_fallback = settings.clerk_profile.context_size or DEFAULT_CLERK_CONTEXT_SIZE
@@ -373,7 +373,6 @@ def get_profile_models(
         effective_actor_profile=_public_profile(eff.actor, current_user, fallback_ctx=actor_ctx_fallback),
         effective_clerk_profile=_public_profile(eff.clerk, current_user, fallback_ctx=clerk_ctx_fallback),
         effective_working_memory_turns=eff.working_memory_turns,
-        effective_delegate_cognition_to_clerk=eff.delegate_cognition_to_clerk,
         effective_max_scene_flags=eff.max_scene_flags,
         effective_agent_dispatch_mode=eff_dispatch,
         effective_persona_disclosure_mode=eff_pdm,
@@ -392,14 +391,23 @@ def get_profile_models(
         effective_chapter_context_size=eff.chapter_context_size,
         effective_chapter_temperature=eff.chapter_temperature,
         effective_model_routing=_public_routing_config(eff.model_routing, current_user),
-        user_actor_profile=_public_profile(user_override.actor_profile, current_user, fallback_ctx=actor_ctx_fallback) if user_override and user_override.actor_profile else None,
-        user_clerk_profile=_public_profile(user_override.clerk_profile, current_user, fallback_ctx=clerk_ctx_fallback) if user_override and user_override.clerk_profile else None,
+        user_actor_profile=(
+            _public_profile(user_override.actor_profile, current_user, fallback_ctx=actor_ctx_fallback)
+            if not single_user and user_override and user_override.actor_profile
+            else None
+        ),
+        user_clerk_profile=(
+            _public_profile(user_override.clerk_profile, current_user, fallback_ctx=clerk_ctx_fallback)
+            if not single_user and user_override and user_override.clerk_profile
+            else None
+        ),
         user_working_memory_turns=user_override.working_memory_turns if user_override else None,
-        user_delegate_cognition_to_clerk=user_override.delegate_cognition_to_clerk if user_override else None,
         user_max_scene_flags=user_override.max_scene_flags if user_override else None,
         user_agent_dispatch_mode=user_override.agent_dispatch_mode if user_override else None,
         user_persona_disclosure_mode=user_override.persona_disclosure_mode if user_override else None,
-        user_clerk_mirrors_actor=user_override.clerk_mirrors_actor if user_override else None,
+        user_clerk_mirrors_actor=(
+            user_override.clerk_mirrors_actor if not single_user and user_override else None
+        ),
         user_min_working_memory_turns=user_override.min_working_memory_turns if user_override else None,
         user_lod_summary_chunks=user_override.lod_summary_chunks if user_override else None,
         user_lod_importance_bonus=user_override.lod_importance_bonus if user_override else None,
@@ -415,14 +423,13 @@ def get_profile_models(
         user_chapter_temperature=user_override.chapter_temperature if user_override else None,
         user_model_routing=(
             _public_routing_config(user_override.model_routing, current_user)
-            if user_override and user_override.model_routing is not None
+            if not single_user and user_override and user_override.model_routing is not None
             else None
         ),
         active_prompt_preset_id=user_override.active_prompt_preset_id if user_override else None,
         default_actor_profile=_public_profile(settings.actor_profile, current_user, fallback_ctx=actor_ctx_fallback),
         default_clerk_profile=_public_profile(settings.clerk_profile, current_user, fallback_ctx=clerk_ctx_fallback),
         default_working_memory_turns=settings.memory_config.working_memory_turns,
-        default_delegate_cognition_to_clerk=settings.delegate_cognition_to_clerk,
         default_max_scene_flags=settings.memory_config.max_scene_flags,
         default_agent_dispatch_mode=settings.agent_dispatch_mode,
         default_persona_disclosure_mode="llm_intent",
@@ -476,6 +483,12 @@ def update_profile_models(
                 status_code=404,
                 detail=f"Preset '{payload.active_prompt_preset_id}' not found or access denied.",
             )
+    if repo.is_single_user_passwordless_mode():
+        # In single-user mode, global AppSettings is the sole authority for model roles and routing.
+        payload.actor_profile = None
+        payload.clerk_profile = None
+        payload.clerk_mirrors_actor = None
+        payload.model_routing = None
     if payload.actor_profile is not None:
         payload.actor_profile = _sanitize_user_profile(
             payload.actor_profile, "actor", current_user, settings.actor_profile

@@ -575,8 +575,8 @@ async def test_sequential_vs_parallel_agent_dispatch_and_settings_endpoints(
     assert prof_body["effective_agent_dispatch_mode"] == "parallel"
     assert get_effective_agent_dispatch_mode(user_id) == "parallel"
     assert get_effective_agent_dispatch_mode(admin_id) == "sequential"
-    # Existing 5-tuple helper contract remains unbroken
-    assert len(get_effective_user_model_settings(user_id)) == 5
+    # Existing 4-tuple helper contract remains unbroken
+    assert len(get_effective_user_model_settings(user_id)) == 4
 
     # Resetting user overrides restores global default
     del_res = client.delete("/api/profile/models", headers=user_headers)

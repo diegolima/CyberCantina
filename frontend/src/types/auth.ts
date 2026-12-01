@@ -141,7 +141,6 @@ export interface UserModelSettingsPayload {
   clerk_profile?: ModelProfile | null;
   working_memory_turns?: number | null;
   active_prompt_preset_id?: string | null;
-  delegate_cognition_to_clerk?: boolean | null;
   max_scene_flags?: number | null;
   agent_dispatch_mode?: AgentDispatchMode | null;
   persona_disclosure_mode?: DisclosureDetectionMode | null;
@@ -174,7 +173,6 @@ export interface ProfileModelSettingsResponse {
   effective_actor_profile: ModelProfile;
   effective_clerk_profile: ModelProfile;
   effective_working_memory_turns: number;
-  effective_delegate_cognition_to_clerk: boolean;
   effective_max_scene_flags?: number;
   effective_agent_dispatch_mode?: AgentDispatchMode;
   effective_persona_disclosure_mode?: DisclosureDetectionMode;
@@ -195,7 +193,6 @@ export interface ProfileModelSettingsResponse {
   user_actor_profile?: ModelProfile | null;
   user_clerk_profile?: ModelProfile | null;
   user_working_memory_turns?: number | null;
-  user_delegate_cognition_to_clerk?: boolean | null;
   user_max_scene_flags?: number | null;
   user_agent_dispatch_mode?: AgentDispatchMode | null;
   user_persona_disclosure_mode?: DisclosureDetectionMode | null;
@@ -217,7 +214,6 @@ export interface ProfileModelSettingsResponse {
   default_actor_profile: ModelProfile;
   default_clerk_profile: ModelProfile;
   default_working_memory_turns: number;
-  default_delegate_cognition_to_clerk: boolean;
   default_max_scene_flags?: number;
   default_agent_dispatch_mode?: AgentDispatchMode;
   default_persona_disclosure_mode?: DisclosureDetectionMode;

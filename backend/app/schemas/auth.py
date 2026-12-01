@@ -320,7 +320,6 @@ class UserModelSettingsPayload(BaseModel):
     clerk_profile: ModelProfile | None = None
     working_memory_turns: int | None = Field(default=None, ge=4, le=64)
     active_prompt_preset_id: str | None = None
-    delegate_cognition_to_clerk: bool | None = None
     max_scene_flags: int | None = Field(default=None, ge=1, le=50)
     agent_dispatch_mode: AgentDispatchMode | None = None
     persona_disclosure_mode: Literal["llm_intent", "token_matching", "hybrid"] | None = None
@@ -369,7 +368,6 @@ class ProfileModelSettingsResponse(BaseModel):
     effective_actor_profile: ModelProfile
     effective_clerk_profile: ModelProfile
     effective_working_memory_turns: int
-    effective_delegate_cognition_to_clerk: bool = False
     effective_max_scene_flags: int = 10
     effective_agent_dispatch_mode: AgentDispatchMode = "sequential"
     effective_persona_disclosure_mode: str = "llm_intent"
@@ -390,7 +388,6 @@ class ProfileModelSettingsResponse(BaseModel):
     user_actor_profile: ModelProfile | None = None
     user_clerk_profile: ModelProfile | None = None
     user_working_memory_turns: int | None = None
-    user_delegate_cognition_to_clerk: bool | None = None
     user_max_scene_flags: int | None = None
     user_agent_dispatch_mode: AgentDispatchMode | None = None
     user_persona_disclosure_mode: str | None = None
@@ -412,7 +409,6 @@ class ProfileModelSettingsResponse(BaseModel):
     default_actor_profile: ModelProfile
     default_clerk_profile: ModelProfile
     default_working_memory_turns: int
-    default_delegate_cognition_to_clerk: bool = False
     default_max_scene_flags: int = 10
     default_agent_dispatch_mode: AgentDispatchMode = "sequential"
     default_persona_disclosure_mode: str = "llm_intent"

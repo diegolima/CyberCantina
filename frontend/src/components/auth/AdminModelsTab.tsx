@@ -20,6 +20,7 @@ export interface AdminModelsTabProps {
   reindexing: boolean;
   handleReindex: () => Promise<void>;
   handleSaveSettings: (e: React.FormEvent) => Promise<void>;
+  singleUserMode?: boolean;
   onOpenProvidersTab?: () => void;
 }
 
@@ -50,6 +51,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
   reindexing,
   handleReindex,
   handleSaveSettings,
+  singleUserMode = false,
   onOpenProvidersTab,
 }) => {
   const providerStore = useProviders();
@@ -324,20 +326,27 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
 
           {/* Provider & model override policies */}
           <div
-            className="model-role-card"
+            className={`model-role-card${singleUserMode ? " admin-policies-card--disabled" : ""}`}
             style={{
-              background: appSettingsForm.allow_user_providers
-                ? "var(--emerald-bg-subtle)"
-                : "var(--bg-card)",
+              background:
+                !singleUserMode && appSettingsForm.allow_user_providers
+                  ? "var(--emerald-bg-subtle)"
+                  : "var(--bg-card)",
             }}
           >
             <div className="model-role-title">User policies</div>
+            {singleUserMode && (
+              <div className="form-hint admin-policies-single-user-note">
+                User policies only apply in multi-user mode. Set an admin password in Profile → Account to enable multi-user accounts.
+              </div>
+            )}
 
             <div className="admin-policy-check-row">
               <label className="provider-inline-check" style={{ fontSize: "0.84rem", marginTop: 0 }}>
                 <input
                   type="checkbox"
                   checked={!!appSettingsForm.allow_user_providers}
+                  disabled={singleUserMode}
                   onChange={(e) =>
                     setAppSettingsForm({
                       ...appSettingsForm,
@@ -364,7 +373,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                     !!appSettingsForm.allow_user_providers ||
                     appSettingsForm.allow_user_model_overrides
                   }
-                  disabled={!!appSettingsForm.allow_user_providers}
+                  disabled={singleUserMode || !!appSettingsForm.allow_user_providers}
                   onChange={(e) =>
                     setAppSettingsForm({
                       ...appSettingsForm,
@@ -391,7 +400,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                 display: "flex",
                 flexDirection: "column",
                 gap: 6,
-                opacity: appSettingsForm.allow_user_providers ? 1 : 0.6,
+                opacity: !singleUserMode && appSettingsForm.allow_user_providers ? 1 : 0.6,
               }}
             >
               <div className="admin-label-row">
@@ -413,7 +422,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
               <select
                 id="provider-credential-store-select"
                 className="field-select"
-                disabled={!appSettingsForm.allow_user_providers}
+                disabled={singleUserMode || !appSettingsForm.allow_user_providers}
                 value={appSettingsForm.provider_credential_store ?? "prefer_server"}
                 onChange={(e) =>
                   setAppSettingsForm({

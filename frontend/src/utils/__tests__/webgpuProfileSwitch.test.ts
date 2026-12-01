@@ -45,7 +45,6 @@ const BASE_APP_SETTINGS: AppSettings = {
   allow_offline_fallback: false,
   allow_user_model_overrides: false,
   allow_user_providers: false,
-  delegate_cognition_to_clerk: true,
   allow_self_registration: true,
 };
 
@@ -61,11 +60,9 @@ function makeProfileSettings(
     effective_actor_profile: ACTOR_WEBGPU,
     effective_clerk_profile: SEPARATE_CLERK,
     effective_working_memory_turns: 8,
-    effective_delegate_cognition_to_clerk: true,
     default_actor_profile: ACTOR_WEBGPU,
     default_clerk_profile: SEPARATE_CLERK,
     default_working_memory_turns: 8,
-    default_delegate_cognition_to_clerk: true,
     ...overrides,
   };
 }

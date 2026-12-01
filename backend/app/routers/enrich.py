@@ -97,7 +97,7 @@ async def enrich_text(
     raw_text = req.current_text.strip()
     is_empty = len(raw_text) == 0
 
-    eff_actor, _eff_clerk, _eff_wm, _eff_delegate, _eff_flags = get_effective_user_model_settings(
+    eff_actor, _eff_clerk, _eff_wm, _eff_flags = get_effective_user_model_settings(
         current_user.id
     )
 

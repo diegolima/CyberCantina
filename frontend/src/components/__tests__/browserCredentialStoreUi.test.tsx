@@ -36,7 +36,6 @@ const BASE_SETTINGS: AppSettings = {
   allow_user_model_overrides: true,
   allow_user_providers: true,
   provider_credential_store: "prefer_browser",
-  delegate_cognition_to_clerk: false,
   allow_self_registration: true,
 };
 

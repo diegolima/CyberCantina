@@ -76,7 +76,6 @@ class EffectiveModels:
     actor: ModelProfile
     clerk: ModelProfile
     working_memory_turns: int
-    delegate_cognition_to_clerk: bool
     max_scene_flags: int
     clerk_mirrors_actor: bool
     warnings: list[EffectiveWarning] = field(default_factory=list)
@@ -273,7 +272,6 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
     default_actor = settings.actor_profile
     default_clerk = settings.clerk_profile
     wm_turns = settings.memory_config.working_memory_turns
-    delegate = settings.delegate_cognition_to_clerk
     max_flags = settings.memory_config.max_scene_flags
     mirror = settings.clerk_mirrors_actor
     min_wm_turns = settings.memory_config.min_working_memory_turns
@@ -290,30 +288,35 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
     chap_ctx = settings.chapter_context_size
     chap_temp = settings.chapter_temperature
 
-    user_settings = (
-        get_repo().get_user_model_settings(user_id)
-        if ((settings.allow_user_model_overrides or settings.allow_user_providers) and user_id)
-        else None
-    )
+    if user_id:
+        repo = get_repo()
+        single_user = repo.is_single_user_passwordless_mode()
+        user_settings = (
+            repo.get_user_model_settings(user_id)
+            if (single_user or settings.allow_user_model_overrides or settings.allow_user_providers)
+            else None
+        )
+    else:
+        single_user = False
+        user_settings = None
     actor_src, clerk_src = default_actor, default_clerk
     routing_src = settings.model_routing
     actor_from_user = clerk_from_user = routing_from_user = False
     has_recall_prose_override = False
     if user_settings:
-        if user_settings.actor_profile is not None:
-            actor_src, actor_from_user = user_settings.actor_profile, True
-        if user_settings.clerk_profile is not None:
-            clerk_src, clerk_from_user = user_settings.clerk_profile, True
-        if user_settings.model_routing is not None:
-            routing_src, routing_from_user = user_settings.model_routing, True
+        if not single_user:
+            if user_settings.actor_profile is not None:
+                actor_src, actor_from_user = user_settings.actor_profile, True
+            if user_settings.clerk_profile is not None:
+                clerk_src, clerk_from_user = user_settings.clerk_profile, True
+            if user_settings.model_routing is not None:
+                routing_src, routing_from_user = user_settings.model_routing, True
+            if user_settings.clerk_mirrors_actor is not None:
+                mirror = user_settings.clerk_mirrors_actor
         if user_settings.working_memory_turns is not None:
             wm_turns = user_settings.working_memory_turns
-        if user_settings.delegate_cognition_to_clerk is not None:
-            delegate = user_settings.delegate_cognition_to_clerk
         if user_settings.max_scene_flags is not None:
             max_flags = user_settings.max_scene_flags
-        if user_settings.clerk_mirrors_actor is not None:
-            mirror = user_settings.clerk_mirrors_actor
         if user_settings.min_working_memory_turns is not None:
             min_wm_turns = user_settings.min_working_memory_turns
         if user_settings.lod_summary_chunks is not None:
@@ -388,7 +391,6 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         actor,
         clerk,
         wm_turns,
-        delegate,
         max_flags,
         mirror,
         warnings,
@@ -448,22 +450,25 @@ def resolve_chapter_profile(
 
 def get_effective_user_model_settings(
     user_id: str | None,
-) -> tuple[ModelProfile, ModelProfile, int, bool, int]:
-    """Resolve effective (actor_profile, clerk_profile, working_memory_turns, delegate_cognition_to_clerk, max_scene_flags) for a user.
+) -> tuple[ModelProfile, ModelProfile, int, int]:
+    """Resolve effective (actor_profile, clerk_profile, working_memory_turns, max_scene_flags) for a user.
 
     Thin adapter over :func:`resolve_effective_models` kept for existing call sites. Profiles
     returned here carry their resolved provider endpoint (when provider-backed).
     """
     eff = resolve_effective_models(user_id)
-    return eff.actor, eff.clerk, eff.working_memory_turns, eff.delegate_cognition_to_clerk, eff.max_scene_flags
+    return eff.actor, eff.clerk, eff.working_memory_turns, eff.max_scene_flags
 
 
 def get_effective_agent_dispatch_mode(user_id: str | None) -> AgentDispatchMode:
     """Resolve effective agent_dispatch_mode ('sequential' or 'parallel') for a user."""
     default_mode = settings.agent_dispatch_mode
-    if not settings.allow_user_model_overrides or not user_id:
+    if not user_id:
         return default_mode
-    user_settings = get_repo().get_user_model_settings(user_id)
+    repo = get_repo()
+    if not settings.allow_user_model_overrides and not repo.is_single_user_passwordless_mode():
+        return default_mode
+    user_settings = repo.get_user_model_settings(user_id)
     if user_settings and user_settings.agent_dispatch_mode in ("sequential", "parallel"):
         return user_settings.agent_dispatch_mode
     return default_mode
@@ -472,9 +477,12 @@ def get_effective_agent_dispatch_mode(user_id: str | None) -> AgentDispatchMode:
 def get_effective_persona_disclosure_mode(user_id: str | None) -> str:
     """Resolve effective persona_disclosure_mode ('llm_intent' or 'token_matching') for a user."""
     default_mode = "llm_intent"
-    if not settings.allow_user_model_overrides or not user_id:
+    if not user_id:
         return default_mode
-    user_settings = get_repo().get_user_model_settings(user_id)
+    repo = get_repo()
+    if not settings.allow_user_model_overrides and not repo.is_single_user_passwordless_mode():
+        return default_mode
+    user_settings = repo.get_user_model_settings(user_id)
     if user_settings and user_settings.persona_disclosure_mode in ("llm_intent", "token_matching", "hybrid"):
         return user_settings.persona_disclosure_mode
     return default_mode

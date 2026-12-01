@@ -396,10 +396,6 @@ class AppSettings(BaseModel):
         ge=0,
         description="Monotonic counter bumped on every admin save, for optimistic concurrency.",
     )
-    delegate_cognition_to_clerk: bool = Field(
-        default=False,
-        description="When True, the analytical Clerk model generates character cognition (<cognition> block) before the Actor writes narrative prose.",
-    )
     gm_model_role: Literal["primary", "clerk"] = Field(
         default="primary",
         description="Which configured model profile ('primary' Actor or 'clerk') powers Neuromancer in GM Talk.",

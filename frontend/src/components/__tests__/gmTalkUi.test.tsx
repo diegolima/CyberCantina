@@ -56,7 +56,6 @@ const BASE_BEHAVIOR: ProfileBehaviorValues = {
   maxSceneFlags: 10,
   agentDispatchMode: "sequential",
   personaDisclosureMode: "llm_intent",
-  delegateCognitionToClerk: false,
   gmModelRole: "primary",
   gmTemperature: 0.5,
   gmMaxTokens: 1024,

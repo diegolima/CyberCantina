@@ -23,6 +23,7 @@ import {
   computePurgeToggleState,
 } from "../../utils/importExportLogic";
 import { useTheme } from "../../providers/ThemeContext";
+import { InfoTooltip } from "../shared/InfoTooltip";
 
 export interface AdminServerConfigTabProps {
   appSettingsForm: AppSettings | null;
@@ -183,43 +184,34 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
               Registration &amp; Access Policy
             </span>
           </div>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 10,
-              cursor: "pointer",
-              fontSize: "0.82rem",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={allowSelfReg}
-              onChange={(e) =>
-                setAppSettingsForm((prev) =>
-                  prev
-                    ? { ...prev, allow_self_registration: e.target.checked }
-                    : prev
-                )
-              }
-              style={{ marginTop: 2 }}
+          <div className="admin-policy-check-row">
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                cursor: "pointer",
+                fontSize: "0.82rem",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={allowSelfReg}
+                onChange={(e) =>
+                  setAppSettingsForm((prev) =>
+                    prev
+                      ? { ...prev, allow_self_registration: e.target.checked }
+                      : prev
+                  )
+                }
+              />
+              <span style={{ fontWeight: 600 }}>Allow self-registration</span>
+            </label>
+            <InfoTooltip
+              align="left"
+              text="When disabled, public signup is hidden on the sign-in screen and POST /api/auth/register rejects new signups. Administrators can still create users manually from the Users tab."
             />
-            <div>
-              <div style={{ fontWeight: 600 }}>Allow self-registration</div>
-              <div
-                style={{
-                  fontSize: "0.74rem",
-                  color: "var(--text-secondary)",
-                  marginTop: 2,
-                }}
-              >
-                When disabled, public signup is hidden on the sign-in screen and{" "}
-                <code>POST /api/auth/register</code> rejects new signups.
-                Administrators can still create users manually from the Users
-                tab.
-              </div>
-            </div>
-          </label>
+          </div>
         </div>
 
         {/* Global User Media Quota Card */}
@@ -233,52 +225,43 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
             </span>
           </div>
 
-          <label
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 10,
-              cursor: "pointer",
-              fontSize: "0.82rem",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={quotaEnabled}
-              onChange={(e) =>
-                setAppSettingsForm((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        user_media_quota_mb: e.target.checked
-                          ? prev.user_media_quota_mb && prev.user_media_quota_mb > 0
-                            ? prev.user_media_quota_mb
-                            : 5
-                          : null,
-                      }
-                    : prev
-                )
-              }
-              style={{ marginTop: 2 }}
-            />
-            <div>
-              <div style={{ fontWeight: 600 }}>
+          <div className="admin-policy-check-row">
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                cursor: "pointer",
+                fontSize: "0.82rem",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={quotaEnabled}
+                onChange={(e) =>
+                  setAppSettingsForm((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          user_media_quota_mb: e.target.checked
+                            ? prev.user_media_quota_mb && prev.user_media_quota_mb > 0
+                              ? prev.user_media_quota_mb
+                              : 5
+                            : null,
+                        }
+                      : prev
+                  )
+                }
+              />
+              <span style={{ fontWeight: 600 }}>
                 Enforce per-user media storage limit
-              </div>
-              <div
-                style={{
-                  fontSize: "0.74rem",
-                  color: "var(--text-secondary)",
-                  marginTop: 2,
-                }}
-              >
-                Disabled by default. Limits persisted WebP portraits, gallery
-                images, and imported archive artwork for standard user accounts
-                (administrators are exempt). Over-quota SillyTavern cards fall
-                back to text-only distillation with a warning.
-              </div>
-            </div>
-          </label>
+              </span>
+            </label>
+            <InfoTooltip
+              align="left"
+              text="Disabled by default. Limits persisted WebP portraits, gallery images, and imported archive artwork for standard user accounts (administrators are exempt). Over-quota SillyTavern cards fall back to text-only distillation with a warning."
+            />
+          </div>
 
           {quotaEnabled && (
             <div
@@ -318,67 +301,67 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
               borderTop: "1px dashed var(--border-subtle)",
             }}
           >
-            <label
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 10,
-                cursor: "pointer",
-                fontSize: "0.82rem",
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={appSettingsForm.allow_image_uploads ?? true}
-                onChange={(e) =>
-                  setAppSettingsForm((prev) =>
-                    prev
-                      ? { ...prev, allow_image_uploads: e.target.checked }
-                      : prev
-                  )
-                }
-                style={{ marginTop: 2 }}
-              />
-              <div>
-                <div style={{ fontWeight: 600 }}>
+            <div className="admin-policy-check-row">
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  cursor: "pointer",
+                  fontSize: "0.82rem",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={appSettingsForm.allow_image_uploads ?? true}
+                  onChange={(e) =>
+                    setAppSettingsForm((prev) =>
+                      prev
+                        ? { ...prev, allow_image_uploads: e.target.checked }
+                        : prev
+                    )
+                  }
+                />
+                <span style={{ fontWeight: 600 }}>
                   Allow image uploads for non-admin users
-                </div>
-                <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)", marginTop: 2 }}>
-                  When disabled, standard accounts cannot upload portraits/album images or import image binaries from .zcc packages (administrators remain exempt).
-                </div>
-              </div>
-            </label>
-
-            <label
-              style={{
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 10,
-                cursor: "pointer",
-                fontSize: "0.82rem",
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={appSettingsForm.allow_video_uploads ?? true}
-                onChange={(e) =>
-                  setAppSettingsForm((prev) =>
-                    prev
-                      ? { ...prev, allow_video_uploads: e.target.checked }
-                      : prev
-                  )
-                }
-                style={{ marginTop: 2 }}
+                </span>
+              </label>
+              <InfoTooltip
+                align="left"
+                text="When disabled, standard accounts cannot upload portraits or album images or import image binaries from .zcc packages (administrators remain exempt)."
               />
-              <div>
-                <div style={{ fontWeight: 600 }}>
+            </div>
+
+            <div className="admin-policy-check-row">
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  cursor: "pointer",
+                  fontSize: "0.82rem",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={appSettingsForm.allow_video_uploads ?? true}
+                  onChange={(e) =>
+                    setAppSettingsForm((prev) =>
+                      prev
+                        ? { ...prev, allow_video_uploads: e.target.checked }
+                        : prev
+                    )
+                  }
+                />
+                <span style={{ fontWeight: 600 }}>
                   Allow video uploads for non-admin users
-                </div>
-                <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)", marginTop: 2 }}>
-                  When disabled, standard accounts cannot upload MP4/WebM videos or import videos from .zcc packages (administrators remain exempt).
-                </div>
-              </div>
-            </label>
+                </span>
+              </label>
+              <InfoTooltip
+                align="left"
+                text="When disabled, standard accounts cannot upload MP4/WebM videos or import videos from .zcc packages (administrators remain exempt)."
+              />
+            </div>
 
             <div className="form-group" style={{ maxWidth: 260, marginLeft: 24 }}>
               <label className="form-label" htmlFor="max-video-upload-mb">
@@ -447,53 +430,44 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
             )}
           </div>
 
-          <label
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 10,
-              cursor: "pointer",
-              fontSize: "0.82rem",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={purgeEnabled}
-              onChange={(e) =>
-                setAppSettingsForm((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        inactive_user_purge_days: e.target.checked
-                          ? prev.inactive_user_purge_days &&
-                            prev.inactive_user_purge_days > 0
-                            ? prev.inactive_user_purge_days
-                            : 14
-                          : null,
-                      }
-                    : prev
-                )
-              }
-              style={{ marginTop: 2 }}
-            />
-            <div>
-              <div style={{ fontWeight: 600 }}>
+          <div className="admin-policy-check-row">
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                cursor: "pointer",
+                fontSize: "0.82rem",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={purgeEnabled}
+                onChange={(e) =>
+                  setAppSettingsForm((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          inactive_user_purge_days: e.target.checked
+                            ? prev.inactive_user_purge_days &&
+                              prev.inactive_user_purge_days > 0
+                              ? prev.inactive_user_purge_days
+                              : 14
+                            : null,
+                        }
+                      : prev
+                  )
+                }
+              />
+              <span style={{ fontWeight: 600 }}>
                 Automatically purge inactive user accounts
-              </div>
-              <div
-                style={{
-                  fontSize: "0.74rem",
-                  color: "var(--text-secondary)",
-                  marginTop: 2,
-                }}
-              >
-                Permanently deletes standard (<code>role = &quot;user&quot;</code>)
-                accounts and their characters, worlds, campaigns, and media once
-                their last activity exceeds the timeout. Administrator accounts
-                are always exempt.
-              </div>
-            </div>
-          </label>
+              </span>
+            </label>
+            <InfoTooltip
+              align="left"
+              text="Permanently deletes standard (user) accounts and their characters, worlds, campaigns, and media once their last activity exceeds the timeout. Administrator accounts are always exempt."
+            />
+          </div>
 
           <div
             className="grid-2"
@@ -587,6 +561,10 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
             <span style={{ fontWeight: 600, fontSize: "0.86rem" }}>
               Purge Non-Built-In Media
             </span>
+            <InfoTooltip
+              align="left"
+              text="Permanently deletes all uploaded and imported user media in the chosen category while preserving built-in starter assets."
+            />
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button
@@ -726,14 +704,13 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
           </label>
         </div>
 
-        <div style={{ fontSize: "0.74rem", color: "var(--text-secondary)", lineHeight: 1.45 }}>
-          Permanently deletes all uploaded/imported user media in the chosen category while preserving built-in starter assets.{" "}
-          {mediaPurgeSelection.purgeImages && (
-            <strong style={{ color: "#fda4af" }}>
+        {mediaPurgeSelection.purgeImages && (
+          <div style={{ fontSize: "0.74rem", color: "#fda4af", lineHeight: 1.45 }}>
+            <strong>
               Selecting Images automatically includes Videos because user videos cannot exist without their linked parent image.
             </strong>
-          )}
-        </div>
+          </div>
+        )}
 
         {mediaPurgePreview && (
           <div

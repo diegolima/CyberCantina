@@ -21,20 +21,25 @@ import {
   getRoleForPromptKey,
 } from "./prompts/promptRoleDefinitions";
 import { PromptRoleDeck, RoleStats } from "./prompts/PromptRoleDeck";
+import { InfoTooltip } from "./shared/InfoTooltip";
 
 interface PromptPresetsManagerProps {
   activePresetId?: string | null;
   onActivePresetChanged?: (presetId: string | null) => Promise<void>;
+  initialData?: PromptDefaultsResponse;
 }
 
 export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
   activePresetId,
   onActivePresetChanged,
+  initialData,
 }) => {
-  const [data, setData] = useState<PromptDefaultsResponse | null>(null);
+  const [data, setData] = useState<PromptDefaultsResponse | null>(initialData ?? null);
   const [loading, setLoading] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
-  const [selectedId, setSelectedId] = useState<string>("builtin-default");
+  const [selectedId, setSelectedId] = useState<string>(
+    initialData?.active_preset_id || initialData?.presets[0]?.id || "builtin-default"
+  );
   const [currentActivePresetId, setCurrentActivePresetId] = useState<string | null>(
     activePresetId ?? null
   );
@@ -293,9 +298,14 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Sparkles size={18} style={{ color: "var(--accent-amber)" }} />
             <span style={{ fontWeight: 600, fontSize: "0.95rem" }}>Prompt Presets Store</span>
+            <InfoTooltip
+              placement="bottom"
+              align="left"
+              text="Built-in presets are read-only templates. Clone any preset to customize system prompts for storytelling, cognition, clerk tasks, or creation wizards."
+            />
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -420,7 +430,7 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
                 background: "var(--bg-card)",
                 border: "1px solid var(--border-subtle)",
                 borderRadius: 8,
-                overflow: "hidden",
+                overflow: "visible",
                 transition: "border-color 0.2s ease",
               }}
             >
@@ -434,14 +444,21 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
                   alignItems: "center",
                   justifyContent: "space-between",
                   background: isExpanded ? "rgba(255, 255, 255, 0.02)" : "transparent",
+                  borderRadius: isExpanded ? "8px 8px 0 0" : 8,
                   userSelect: "none",
                 }}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <FileText size={16} style={{ color: "var(--text-secondary)" }} />
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: "0.88rem", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ fontWeight: 600, fontSize: "0.88rem", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                       <span>{meta.title}</span>
+                      {meta.description && (
+                        <InfoTooltip
+                          align="left"
+                          text={meta.description}
+                        />
+                      )}
 
                       {/* Dirty State / Unsaved Edits Badge */}
                       {isDirty && (
@@ -496,10 +513,6 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
                     gap: 10,
                   }}
                 >
-                  <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
-                    {meta.description}
-                  </p>
-
                   {/* Available Placeholders */}
                   {meta.available_variables.length > 0 && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>

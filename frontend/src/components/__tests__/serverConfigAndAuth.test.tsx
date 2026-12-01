@@ -7,7 +7,8 @@ import { AdminServerConfigTab } from "../auth/AdminServerConfigTab";
 import { AdminUsersTab } from "../auth/AdminUsersTab";
 import { ProfileAccountTab } from "../auth/ProfileAccountTab";
 import { CharacterWizardModal } from "../WizardModals";
-import type { AppSettings, UserProfile } from "../../types";
+import { PromptPresetsManager } from "../PromptPresetsManager";
+import type { AppSettings, PromptDefaultsResponse, UserProfile } from "../../types";
 
 const BASE_SETTINGS: AppSettings = {
   db_path: "./cybercantina.db",
@@ -37,7 +38,6 @@ const BASE_SETTINGS: AppSettings = {
   },
   allow_offline_fallback: true,
   allow_user_model_overrides: false,
-  delegate_cognition_to_clerk: false,
   allow_self_registration: true,
   inactive_user_purge_days: 14,
   user_media_quota_mb: 5,
@@ -174,6 +174,8 @@ describe("Server Configuration, Self-Registration Toggle, Quotas & Activity UI",
     expect(html).toContain("Chloromancer Housekeeping");
     expect(html).toContain("Preview Purge Candidates");
     expect(html).toContain("Run Cleanup Now");
+    expect(html).toContain("ui-info-tooltip");
+    expect(html).toContain("POST /api/auth/register rejects new signups");
   });
 
   it("displays activity timestamps, media quota, and purge countdown badges in AdminUsersTab", () => {
@@ -259,5 +261,50 @@ describe("Server Configuration, Self-Registration Toggle, Quotas & Activity UI",
     );
     expect(html).toContain("Media Quota Notice:");
     expect(html).toContain("Card artwork was omitted because staging exceeds quota.");
+  });
+
+  it("renders InfoTooltips on PromptPresetsManager store heading and accordion headers", () => {
+    const mockData: PromptDefaultsResponse = {
+      active_preset_id: "builtin-default",
+      defaults: {
+        actor_zone1_system: "Default actor prompt",
+      },
+      presets: [
+        {
+          id: "builtin-default",
+          owner_id: null,
+          name: "Cantina Default",
+          description: "Standard CyberCantina defaults",
+          is_builtin: true,
+          prompts: {
+            actor_zone1_system: "Default actor prompt",
+          },
+          created_at: "2026-10-01T00:00:00Z",
+          updated_at: "2026-10-01T00:00:00Z",
+        },
+      ],
+      metadata: [
+        {
+          key: "actor_zone1_system",
+          title: "Primary Actor System Prompt",
+          description: "Guides character voice and prose generation in Phase 3.",
+          available_variables: [],
+          required_tags: [],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(PromptPresetsManager, {
+        initialData: mockData,
+        activePresetId: "builtin-default",
+      })
+    );
+    expect(html).toContain("Prompt Presets Store");
+    expect(html).toContain("Built-in presets are read-only templates.");
+    expect(html).toContain("Primary Actor System Prompt");
+    expect(html).toContain("Guides character voice and prose generation in Phase 3.");
+    expect(html).toContain("ui-info-tooltip");
+    expect(html).toContain("Standard CyberCantina defaults");
   });
 });

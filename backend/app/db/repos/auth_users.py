@@ -495,7 +495,7 @@ class AuthUsersMixin:
             row = conn.execute(
                 """
                 SELECT actor_profile_json, clerk_profile_json, working_memory_turns,
-                       active_prompt_preset_id, delegate_cognition_to_clerk, max_scene_flags,
+                       active_prompt_preset_id, max_scene_flags,
                        agent_dispatch_mode, persona_disclosure_mode, clerk_mirrors_actor,
                        min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                        zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
@@ -517,11 +517,6 @@ class AuthUsersMixin:
             clerk = (
                 ModelProfile.model_validate_json(row["clerk_profile_json"])
                 if row["clerk_profile_json"]
-                else None
-            )
-            del_cog = (
-                bool(row["delegate_cognition_to_clerk"])
-                if row["delegate_cognition_to_clerk"] is not None
                 else None
             )
             raw_dispatch = (
@@ -551,7 +546,6 @@ class AuthUsersMixin:
                 clerk_profile=clerk,
                 working_memory_turns=row["working_memory_turns"],
                 active_prompt_preset_id=row["active_prompt_preset_id"],
-                delegate_cognition_to_clerk=del_cog,
                 max_scene_flags=row["max_scene_flags"],
                 agent_dispatch_mode=dispatch_mode,
                 persona_disclosure_mode=pdm,
@@ -597,11 +591,6 @@ class AuthUsersMixin:
                 if payload.clerk_profile
                 else None
             )
-            del_cog_val = (
-                1 if payload.delegate_cognition_to_clerk is True else (
-                    0 if payload.delegate_cognition_to_clerk is False else None
-                )
-            )
             pdm_val = payload.persona_disclosure_mode or "llm_intent"
             mirror_val = (
                 None if payload.clerk_mirrors_actor is None else (1 if payload.clerk_mirrors_actor else 0)
@@ -618,7 +607,7 @@ class AuthUsersMixin:
                 """
                 INSERT INTO user_model_settings (
                     user_id, actor_profile_json, clerk_profile_json, working_memory_turns,
-                    active_prompt_preset_id, delegate_cognition_to_clerk, max_scene_flags,
+                    active_prompt_preset_id, max_scene_flags,
                     agent_dispatch_mode, persona_disclosure_mode, clerk_mirrors_actor,
                     min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                     zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
@@ -626,13 +615,12 @@ class AuthUsersMixin:
                     chapter_max_tokens, chapter_context_size, chapter_temperature,
                     model_routing_json, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     actor_profile_json = excluded.actor_profile_json,
                     clerk_profile_json = excluded.clerk_profile_json,
                     working_memory_turns = excluded.working_memory_turns,
                     active_prompt_preset_id = excluded.active_prompt_preset_id,
-                    delegate_cognition_to_clerk = excluded.delegate_cognition_to_clerk,
                     max_scene_flags = excluded.max_scene_flags,
                     agent_dispatch_mode = excluded.agent_dispatch_mode,
                     persona_disclosure_mode = excluded.persona_disclosure_mode,
@@ -659,7 +647,6 @@ class AuthUsersMixin:
                     clerk_json,
                     payload.working_memory_turns,
                     payload.active_prompt_preset_id,
-                    del_cog_val,
                     payload.max_scene_flags,
                     payload.agent_dispatch_mode,
                     pdm_val,

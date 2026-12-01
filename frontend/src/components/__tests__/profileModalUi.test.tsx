@@ -36,7 +36,6 @@ const BASE_DEFAULTS: ProfileBehaviorValues = {
   maxSceneFlags: 10,
   agentDispatchMode: "sequential",
   personaDisclosureMode: "llm_intent",
-  delegateCognitionToClerk: false,
   gmModelRole: "primary",
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
@@ -72,7 +71,6 @@ const BASE_MODEL_SETTINGS: ProfileModelSettingsResponse = {
     timeout_seconds: 60,
   },
   effective_working_memory_turns: 16,
-  effective_delegate_cognition_to_clerk: true,
   effective_max_scene_flags: 10,
   effective_agent_dispatch_mode: "sequential",
   effective_persona_disclosure_mode: "llm_intent",
@@ -83,7 +81,6 @@ const BASE_MODEL_SETTINGS: ProfileModelSettingsResponse = {
   effective_recall_budget_prose_tokens: 450,
   effective_recall_budget_cognition_tokens: 450,
   user_working_memory_turns: 16,
-  user_delegate_cognition_to_clerk: true,
   active_prompt_preset_id: null,
   default_actor_profile: {
     provider_id: null,
@@ -105,7 +102,6 @@ const BASE_MODEL_SETTINGS: ProfileModelSettingsResponse = {
     timeout_seconds: 60,
   },
   default_working_memory_turns: 12,
-  default_delegate_cognition_to_clerk: false,
   default_max_scene_flags: 10,
   default_agent_dispatch_mode: "sequential",
   default_persona_disclosure_mode: "llm_intent",
@@ -185,7 +181,7 @@ describe("ProfileModal UX Redesign UI", () => {
     expect(legacyIdentityHtml).toContain("Media Storage &amp; Activity");
   });
 
-  it("renders Behavior sub-tab with 4 zone cards, Reset All action, no manual Save button, and Delegate Cognition to Clerk", () => {
+  it("renders Behavior sub-tab with 4 zone cards, Reset All action, no manual Save button, and omits removed Delegate Cognition to Clerk", () => {
     const html = renderToStaticMarkup(
       React.createElement(ProvidersProvider, {
         probeSystem: false,
@@ -206,7 +202,7 @@ describe("ProfileModal UX Redesign UI", () => {
     expect(html).toContain("Story Recaps");
     expect(html).toContain("Long-Term Recall");
     expect(html).toContain("Scene State &amp; Turn Engine");
-    expect(html).toContain("Delegate Cognition to Clerk");
+    expect(html).not.toContain("Delegate Cognition to Clerk");
     expect(html).not.toContain("System Default:");
   });
 
@@ -216,7 +212,7 @@ describe("ProfileModal UX Redesign UI", () => {
         values: {
           ...BASE_DEFAULTS,
           workingMemoryTurns: 20,
-          delegateCognitionToClerk: true,
+          gmToolsEnabled: true,
         },
         defaults: BASE_DEFAULTS,
         isLocked: false,
@@ -233,7 +229,6 @@ describe("ProfileModal UX Redesign UI", () => {
       "Character Cognition Recall Budget (tokens)"
     );
     const flagsIdx = overriddenHtml.indexOf("Max Active Scene Flags");
-    const delegateIdx = overriddenHtml.indexOf("Delegate Cognition to Clerk");
 
     expect(recallIdx).toBeGreaterThan(-1);
     expect(engineIdx).toBeGreaterThan(recallIdx);
@@ -242,7 +237,6 @@ describe("ProfileModal UX Redesign UI", () => {
     expect(cogRecallIdx).toBeGreaterThan(recallIdx);
     expect(cogRecallIdx).toBeLessThan(engineIdx);
     expect(flagsIdx).toBeGreaterThan(engineIdx);
-    expect(delegateIdx).toBeGreaterThan(engineIdx);
 
     expect(overriddenHtml).toContain("Reset to system default (12)");
     expect(overriddenHtml).toContain("Reset to system default (Off)");
@@ -253,7 +247,7 @@ describe("ProfileModal UX Redesign UI", () => {
         values: {
           ...BASE_DEFAULTS,
           workingMemoryTurns: 20,
-          delegateCognitionToClerk: true,
+          gmToolsEnabled: true,
         },
         defaults: BASE_DEFAULTS,
         isLocked: true,
@@ -261,5 +255,54 @@ describe("ProfileModal UX Redesign UI", () => {
       })
     );
     expect(lockedHtml).not.toContain("Reset to system default (");
+  });
+
+  it("hides Providers/Models sub-tabs, suppresses Locked badges, and keeps Behavior unlocked in singleUserMode", () => {
+    const singleUserModalHtml = renderToStaticMarkup(
+      React.createElement(ProfileModal, {
+        user: { ...PLAYER_USER, role: "admin" },
+        singleUserMode: true,
+        initialModelSettings: {
+          ...BASE_MODEL_SETTINGS,
+          allow_user_model_overrides: false,
+          allow_user_providers: false,
+        },
+        onClose: vi.fn(),
+        onUserUpdated: vi.fn(),
+        onAccountReset: vi.fn(async () => {}),
+        onAccountDeleted: vi.fn(async () => {}),
+      })
+    );
+
+    expect(singleUserModalHtml).not.toContain("modal-tab-badge\">Locked<");
+    expect(singleUserModalHtml).not.toContain(">Providers<");
+    expect(singleUserModalHtml).not.toContain(">Models<");
+    expect(singleUserModalHtml).toContain("Prompts &amp; Presets");
+    expect(singleUserModalHtml).toContain("Behavior");
+    expect(singleUserModalHtml).toContain(
+      "Providers and model roles are managed in <strong>Admin Settings</strong> in single-user mode."
+    );
+
+    const singleUserBehaviorHtml = renderToStaticMarkup(
+      React.createElement(ProvidersProvider, {
+        probeSystem: false,
+        children: React.createElement(ProfilePreferencesTab, {
+          activePrefTab: "behavior",
+          setActivePrefTab: vi.fn(),
+          hasExplicitSubTab: true,
+          singleUserMode: true,
+          setStatusMsg: vi.fn(),
+          setErrorMsg: vi.fn(),
+          initialModelSettings: {
+            ...BASE_MODEL_SETTINGS,
+            allow_user_model_overrides: false,
+            allow_user_providers: false,
+          },
+        }),
+      })
+    );
+    expect(singleUserBehaviorHtml).toContain("Reset to system default (12)");
+    expect(singleUserBehaviorHtml).toContain("GM Talk");
+    expect(singleUserBehaviorHtml).not.toContain("disabled=\"\"");
   });
 });

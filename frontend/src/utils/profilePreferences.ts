@@ -46,7 +46,6 @@ export interface ProfileModelDraft {
   maxSceneFlags: number;
   agentDispatchMode: AgentDispatchMode;
   personaDisclosureMode: DisclosureDetectionMode;
-  delegateCognitionToClerk: boolean;
   gmModelRole: "primary" | "clerk";
   gmTemperature: number;
   gmMaxTokens: number;
@@ -160,12 +159,19 @@ export function hasExplicitPrefSubTab(
   );
 }
 
-/** Resolve the Preferences sub-tab, defaulting to Providers when BYOP is enabled or Models otherwise. */
+/** Resolve the Preferences sub-tab, defaulting to Providers when BYOP is enabled or Models otherwise (clamped in singleUserMode). */
 export function resolveProfilePrefSubTab(opts: {
   initialTab?: ProfileInitialTab;
   initialSubTab?: ProfilePrefSubTab;
   allowUserProviders?: boolean;
+  singleUserMode?: boolean;
 }): ProfilePrefSubTab {
+  if (opts.singleUserMode) {
+    if (opts.initialSubTab === "behavior" || opts.initialTab === "behavior") {
+      return "behavior";
+    }
+    return "prompts";
+  }
   if (opts.initialSubTab) {
     return opts.initialSubTab;
   }
@@ -261,10 +267,6 @@ export function extractDraftFromProfileSettings(
       : (data.user_persona_disclosure_mode ??
         data.default_persona_disclosure_mode ??
         "llm_intent"),
-    delegateCognitionToClerk: useDefaults
-      ? data.default_delegate_cognition_to_clerk
-      : (data.user_delegate_cognition_to_clerk ??
-        data.default_delegate_cognition_to_clerk),
     gmModelRole: useDefaults
       ? (data.default_gm_model_role ?? "primary")
       : (data.user_gm_model_role ?? data.default_gm_model_role ?? "primary"),
@@ -322,7 +324,6 @@ export function buildUserModelSettingsPayload(
     },
     working_memory_turns: draft.workingMemoryTurns,
     active_prompt_preset_id: draft.activePromptPresetId,
-    delegate_cognition_to_clerk: draft.delegateCognitionToClerk,
     max_scene_flags: draft.maxSceneFlags,
     agent_dispatch_mode: draft.agentDispatchMode,
     persona_disclosure_mode: draft.personaDisclosureMode,
@@ -373,7 +374,6 @@ export function serializeProfileModelPayload(
         }
       : null,
     working_memory_turns: payload.working_memory_turns ?? null,
-    delegate_cognition_to_clerk: payload.delegate_cognition_to_clerk ?? null,
     max_scene_flags: payload.max_scene_flags ?? null,
     agent_dispatch_mode: payload.agent_dispatch_mode ?? null,
     persona_disclosure_mode: payload.persona_disclosure_mode ?? null,
@@ -400,6 +400,7 @@ export function serializeProfileModelPayload(
 export function canAutoSaveProfileModels(opts: {
   modelLoading: boolean;
   allowUserModelOverrides: boolean;
+  singleUserMode?: boolean;
   modelsDeckInvalid: number;
   behaviorInvalid?: number;
   providerCount: number;
@@ -409,13 +410,13 @@ export function canAutoSaveProfileModels(opts: {
   clerkProviderId: string | null;
   clerkModel: string;
 }): boolean {
-  if (opts.modelLoading || !opts.allowUserModelOverrides) {
+  if (opts.modelLoading || (!opts.allowUserModelOverrides && !opts.singleUserMode)) {
     return false;
   }
   if (opts.modelsDeckInvalid > 0 || (opts.behaviorInvalid ?? 0) > 0) {
     return false;
   }
-  if (opts.providerCount > 0) {
+  if (!opts.singleUserMode && opts.providerCount > 0) {
     if (!opts.actorProviderId || !opts.actorModel) {
       return false;
     }

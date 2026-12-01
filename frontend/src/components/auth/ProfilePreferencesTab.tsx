@@ -42,6 +42,8 @@ export interface ProfilePreferencesTabProps {
   activePrefTab: ProfilePrefSubTab;
   setActivePrefTab: (tab: ProfilePrefSubTab) => void;
   hasExplicitSubTab?: boolean;
+  singleUserMode?: boolean;
+  onOpenAdminTab?: (tab: "providers" | "models") => void;
   setStatusMsg: (msg: string | null) => void;
   setErrorMsg: (msg: string | null) => void;
   onLockStateChange?: (locked: boolean) => void;
@@ -75,7 +77,6 @@ const INITIAL_DRAFT: ProfileModelDraft = {
   maxSceneFlags: 10,
   agentDispatchMode: "sequential",
   personaDisclosureMode: "llm_intent",
-  delegateCognitionToClerk: false,
   gmModelRole: "primary",
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
@@ -103,7 +104,6 @@ const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorValues = {
   maxSceneFlags: 10,
   agentDispatchMode: "sequential",
   personaDisclosureMode: "llm_intent",
-  delegateCognitionToClerk: false,
   gmModelRole: "primary",
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
@@ -130,7 +130,6 @@ function getBehaviorDefaultsFromSettings(
     agentDispatchMode: settings.default_agent_dispatch_mode ?? "sequential",
     personaDisclosureMode:
       settings.default_persona_disclosure_mode ?? "llm_intent",
-    delegateCognitionToClerk: settings.default_delegate_cognition_to_clerk,
     gmModelRole: settings.default_gm_model_role ?? "primary",
     gmTemperature: settings.default_gm_temperature ?? 0.5,
     gmMaxTokens: settings.default_gm_max_tokens ?? 1024,
@@ -145,6 +144,8 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   activePrefTab,
   setActivePrefTab,
   hasExplicitSubTab = false,
+  singleUserMode = false,
+  onOpenAdminTab,
   setStatusMsg,
   setErrorMsg,
   onLockStateChange,
@@ -180,8 +181,9 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   const nextDelayRef = useRef(400);
   const pendingPayloadRef = useRef<UserModelSettingsPayload | null>(null);
   const allowOverridesRef = useRef(
-    Boolean(initialModelSettings?.allow_user_model_overrides)
+    Boolean(singleUserMode || initialModelSettings?.allow_user_model_overrides)
   );
+  const singleUserModeRef = useRef(singleUserMode);
   const userChoseSubTabRef = useRef(false);
   const setActivePrefTabRef = useRef(setActivePrefTab);
   const setErrorMsgRef = useRef(setErrorMsg);
@@ -190,10 +192,13 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   setActivePrefTabRef.current = setActivePrefTab;
   setErrorMsgRef.current = setErrorMsg;
   hasExplicitSubTabRef.current = hasExplicitSubTab;
+  singleUserModeRef.current = singleUserMode;
 
   useEffect(() => {
-    allowOverridesRef.current = Boolean(modelSettings?.allow_user_model_overrides);
-  }, [modelSettings?.allow_user_model_overrides]);
+    allowOverridesRef.current = Boolean(
+      singleUserMode || modelSettings?.allow_user_model_overrides
+    );
+  }, [singleUserMode, modelSettings?.allow_user_model_overrides]);
 
   const clearSaveTimer = () => {
     if (saveTimerRef.current !== null) {
@@ -254,6 +259,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       if (
         !hasExplicitSubTabRef.current &&
         !userChoseSubTabRef.current &&
+        !singleUserModeRef.current &&
         !data.allow_user_providers
       ) {
         setActivePrefTabRef.current("models");
@@ -270,10 +276,18 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   }, [loadProfileModels]);
 
   useEffect(() => {
-    if (modelSettings) {
+    if (singleUserMode && (activePrefTab === "providers" || activePrefTab === "models")) {
+      setActivePrefTabRef.current("prompts");
+    }
+  }, [singleUserMode, activePrefTab]);
+
+  useEffect(() => {
+    if (singleUserMode) {
+      onLockStateChange?.(false);
+    } else if (modelSettings) {
       onLockStateChange?.(!modelSettings.allow_user_model_overrides);
     }
-  }, [modelSettings?.allow_user_model_overrides, onLockStateChange]);
+  }, [singleUserMode, modelSettings?.allow_user_model_overrides, onLockStateChange]);
 
   const updateDraft = useCallback(
     (patch: Partial<ProfileModelDraft>, opts?: { immediate?: boolean }) => {
@@ -286,6 +300,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   const canSaveNow = canAutoSaveProfileModels({
     modelLoading,
     allowUserModelOverrides: Boolean(modelSettings?.allow_user_model_overrides),
+    singleUserMode,
     modelsDeckInvalid,
     behaviorInvalid,
     providerCount: providerStore.providers.length,
@@ -314,7 +329,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     if (!canSaveNow) {
       clearSaveTimer();
       pendingPayloadRef.current = null;
-      if (modelSettings.allow_user_model_overrides) {
+      if (singleUserMode || modelSettings.allow_user_model_overrides) {
         setSaveState("paused");
       }
       return;
@@ -468,7 +483,6 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     maxSceneFlags: draft.maxSceneFlags,
     agentDispatchMode: draft.agentDispatchMode,
     personaDisclosureMode: draft.personaDisclosureMode,
-    delegateCognitionToClerk: draft.delegateCognitionToClerk,
     gmModelRole: draft.gmModelRole,
     gmTemperature: draft.gmTemperature,
     gmMaxTokens: draft.gmMaxTokens,
@@ -479,7 +493,11 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   };
 
   const behaviorDefaults = getBehaviorDefaultsFromSettings(modelSettings);
-  const isLocked = modelSettings ? !modelSettings.allow_user_model_overrides : false;
+  const isLocked = singleUserMode
+    ? false
+    : modelSettings
+      ? !modelSettings.allow_user_model_overrides
+      : false;
 
   const renderSavePill = () => {
     if (saveState === "saving") {
@@ -523,7 +541,10 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
 
   const showResetAll =
     (activePrefTab === "models" || activePrefTab === "behavior") &&
-    Boolean(modelSettings?.allow_user_model_overrides && modelSettings?.has_override);
+    Boolean(
+      (singleUserMode || modelSettings?.allow_user_model_overrides) &&
+        modelSettings?.has_override
+    );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -534,40 +555,44 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
           role="tablist"
           aria-label="Preferences sections"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activePrefTab === "providers"}
-            className={`btn btn-sm ${
-              activePrefTab === "providers" ? "btn-amber" : ""
-            }`}
-            onClick={() => handleSelectSubTab("providers")}
-          >
-            <Server size={13} />
-            Providers
-            {modelSettings && !modelSettings.allow_user_providers && (
-              <span className="modal-tab-badge" style={{ marginLeft: 4 }}>
-                Locked
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activePrefTab === "models"}
-            className={`btn btn-sm ${
-              activePrefTab === "models" ? "btn-amber" : ""
-            }`}
-            onClick={() => handleSelectSubTab("models")}
-          >
-            <Cpu size={13} />
-            Models
-            {modelSettings && !modelSettings.allow_user_model_overrides && (
-              <span className="modal-tab-badge" style={{ marginLeft: 4 }}>
-                Locked
-              </span>
-            )}
-          </button>
+          {!singleUserMode && (
+            <>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activePrefTab === "providers"}
+                className={`btn btn-sm ${
+                  activePrefTab === "providers" ? "btn-amber" : ""
+                }`}
+                onClick={() => handleSelectSubTab("providers")}
+              >
+                <Server size={13} />
+                Providers
+                {modelSettings && !modelSettings.allow_user_providers && (
+                  <span className="modal-tab-badge" style={{ marginLeft: 4 }}>
+                    Locked
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activePrefTab === "models"}
+                className={`btn btn-sm ${
+                  activePrefTab === "models" ? "btn-amber" : ""
+                }`}
+                onClick={() => handleSelectSubTab("models")}
+              >
+                <Cpu size={13} />
+                Models
+                {modelSettings && !modelSettings.allow_user_model_overrides && (
+                  <span className="modal-tab-badge" style={{ marginLeft: 4 }}>
+                    Locked
+                  </span>
+                )}
+              </button>
+            </>
+          )}
           <button
             type="button"
             role="tab"
@@ -591,7 +616,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
           >
             <Activity size={13} />
             Behavior
-            {modelSettings && !modelSettings.allow_user_model_overrides && (
+            {!singleUserMode && modelSettings && !modelSettings.allow_user_model_overrides && (
               <span className="modal-tab-badge" style={{ marginLeft: 4 }}>
                 Locked
               </span>
@@ -616,8 +641,34 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
         </div>
       </div>
 
+      {singleUserMode && (
+        <div className="provider-note profile-single-user-admin-note">
+          <span>
+            Providers and model roles are managed in <strong>Admin Settings</strong> in single-user mode.
+          </span>
+          {onOpenAdminTab && (
+            <span className="profile-single-user-admin-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onOpenAdminTab("providers")}
+              >
+                <Server size={12} /> Providers
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onOpenAdminTab("models")}
+              >
+                <Cpu size={12} /> Models
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Providers Sub-tab */}
-      {activePrefTab === "providers" && (
+      {!singleUserMode && activePrefTab === "providers" && (
         <ProvidersManager
           variant="profile"
           allowUserProviders={!!modelSettings?.allow_user_providers}
@@ -641,7 +692,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       )}
 
       {/* Models Sub-tab */}
-      {!modelLoading && activePrefTab === "models" && (
+      {!singleUserMode && !modelLoading && activePrefTab === "models" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {modelSettings?.warnings?.map((w, i) => {
             const roleLabel =

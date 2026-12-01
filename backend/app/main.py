@@ -17,6 +17,7 @@ from app.config import settings
 from app.providers.local_relay import local_relay_hub, relay_tab_context, relay_user_context
 from app.providers.probe import probe_service, probe_system_providers
 from app.providers.seeder import (
+    consolidate_single_user_overrides,
     ensure_fastembed_default_and_migrate,
     ensure_first_boot_webgpu_default,
     ensure_turn_verbatim_backfill,
@@ -95,6 +96,11 @@ async def _migrate_providers(repo) -> None:  # type: ignore[no-untyped-def]
             store,
             settings,
             seed_report=report,
+            settings_path=config.SETTINGS_FILE_PATH,
+        )
+        consolidate_single_user_overrides(
+            repo,
+            settings,
             settings_path=config.SETTINGS_FILE_PATH,
         )
     except Exception:  # noqa: BLE001 - never block startup; legacy endpoints keep working

@@ -60,8 +60,11 @@ describe("parseModelName", () => {
 describe("roleDisplayMeta", () => {
   it("provides correct meta for actor, clerk, vectors", () => {
     expect(roleDisplayMeta("actor").title).toBe("Primary");
+    expect(roleDisplayMeta("actor").subtitle).toBe("Main Prose");
     expect(roleDisplayMeta("clerk").title).toBe("Auxiliary");
+    expect(roleDisplayMeta("clerk").subtitle).toBe("Cognition & Clerk");
     expect(roleDisplayMeta("vectors").title).toBe("Vectors");
+    expect(roleDisplayMeta("vectors").subtitle).toBe("Semantic Memory & Recall");
     expect(roleDisplayMeta("embedding").title).toBe("Vectors");
   });
 });

@@ -27,7 +27,6 @@ export interface ProfileBehaviorValues {
   maxSceneFlags: number;
   agentDispatchMode: AgentDispatchMode;
   personaDisclosureMode: DisclosureDetectionMode;
-  delegateCognitionToClerk: boolean;
   gmModelRole: "primary" | "clerk";
   gmTemperature: number;
   gmMaxTokens: number;
@@ -109,7 +108,6 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
 }) => {
   const dispatchSelectId = useId();
   const disclosureSelectId = useId();
-  const delegateCheckboxId = useId();
   const gmRoleSelectId = useId();
   const gmTempInputId = useId();
   const gmToolsCheckboxId = useId();
@@ -558,47 +556,6 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
             </select>
             <div className="form-hint" style={{ fontSize: "0.7rem" }}>
               Controls how player persona secrets and revelations are detected each turn.
-            </div>
-          </div>
-
-          <div className="form-group">
-            <div className="behavior-field-label-row">
-              <label
-                className="behavior-toggle-label"
-                htmlFor={delegateCheckboxId}
-              >
-                <input
-                  id={delegateCheckboxId}
-                  type="checkbox"
-                  checked={values.delegateCognitionToClerk}
-                  disabled={isLocked}
-                  onChange={(e) =>
-                    onChangeField("delegateCognitionToClerk", e.target.checked, {
-                      immediate: true,
-                    })
-                  }
-                />
-                <span>Delegate Cognition to Clerk</span>
-              </label>
-              <FieldResetButton
-                fieldLabel="Delegate Cognition to Clerk"
-                defaultDisplay={defaults.delegateCognitionToClerk ? "On" : "Off"}
-                visible={
-                  !isLocked &&
-                  values.delegateCognitionToClerk !==
-                    defaults.delegateCognitionToClerk
-                }
-                onReset={() =>
-                  onChangeField(
-                    "delegateCognitionToClerk",
-                    defaults.delegateCognitionToClerk,
-                    { immediate: true }
-                  )
-                }
-              />
-            </div>
-            <div className="form-hint" style={{ fontSize: "0.7rem" }}>
-              Run Phase 3 character inner-thought cognition on the lighter Clerk model instead of the Actor model.
             </div>
           </div>
         </div>

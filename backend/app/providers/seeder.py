@@ -527,3 +527,95 @@ async def ensure_turn_verbatim_backfill(
             logger.exception("Background turn_verbatim backfill failed.")
 
     return asyncio.create_task(_run_backfill())
+
+
+def consolidate_single_user_overrides(
+    repo: Any,
+    app_settings: AppSettings,
+    *,
+    settings_path: Path | None = None,
+) -> bool:
+    """In single-user passwordless mode, promote server-stored personal providers and model overrides to global settings.
+
+    Preserves provider IDs, never deletes browser-stored providers/keys, and keeps Behavior & Prompt Preset fields.
+    """
+    if not repo.is_single_user_passwordless_mode():
+        return False
+    admin = repo.get_passwordless_admin()
+    if admin is None:
+        return False
+
+    store: ProviderStore = repo.providers
+    changed = False
+    for p in store.list_for_owner(admin.id):
+        if p.credential_storage != "browser":
+            if store.promote_to_system(p.id) is not None:
+                changed = True
+
+    user_settings = repo.get_user_model_settings(admin.id)
+    if user_settings is None:
+        return changed
+
+    has_model_overrides = (
+        user_settings.actor_profile is not None
+        or user_settings.clerk_profile is not None
+        or user_settings.clerk_mirrors_actor is not None
+        or user_settings.model_routing is not None
+    )
+    if not has_model_overrides:
+        return changed
+
+    usable_system_ids = {p.id for p in store.list_system() if p.is_enabled}
+    settings_changed = False
+
+    if user_settings.actor_profile is not None:
+        pid = user_settings.actor_profile.provider_id
+        if pid is None or pid in usable_system_ids:
+            app_settings.actor_profile = user_settings.actor_profile
+            settings_changed = True
+
+    if user_settings.clerk_profile is not None:
+        pid = user_settings.clerk_profile.provider_id
+        if pid is None or pid in usable_system_ids:
+            app_settings.clerk_profile = user_settings.clerk_profile
+            settings_changed = True
+
+    if user_settings.clerk_mirrors_actor is not None:
+        app_settings.clerk_mirrors_actor = user_settings.clerk_mirrors_actor
+        settings_changed = True
+
+    if user_settings.model_routing is not None:
+        routing = user_settings.model_routing
+        classifier_ok = (
+            routing.classifier_profile is None
+            or routing.classifier_profile.provider_id is None
+            or routing.classifier_profile.provider_id in usable_system_ids
+        )
+        rules_ok = all(
+            (r.actor_profile.provider_id is None or r.actor_profile.provider_id in usable_system_ids)
+            and (
+                r.clerk_profile is None
+                or r.clerk_profile.provider_id is None
+                or r.clerk_profile.provider_id in usable_system_ids
+            )
+            for r in routing.rules
+        )
+        if classifier_ok and rules_ok:
+            app_settings.model_routing = routing
+            settings_changed = True
+
+    if settings_changed:
+        app_settings.settings_revision = app_settings.settings_revision + 1
+        if settings_path is not None:
+            persist_settings(app_settings)
+
+    cleared = user_settings.model_copy(
+        update={
+            "actor_profile": None,
+            "clerk_profile": None,
+            "clerk_mirrors_actor": None,
+            "model_routing": None,
+        }
+    )
+    repo.save_user_model_settings(admin.id, cleared)
+    return True
