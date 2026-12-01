@@ -9,6 +9,7 @@ import {
   Lock,
   RotateCcw,
   Server,
+  Sparkles,
 } from "lucide-react";
 import { api } from "../../api";
 import { PromptPresetsManager } from "../PromptPresetsManager";
@@ -48,6 +49,8 @@ export interface ProfilePreferencesTabProps {
   setErrorMsg: (msg: string | null) => void;
   onLockStateChange?: (locked: boolean) => void;
   initialModelSettings?: ProfileModelSettingsResponse | null;
+  wizardOpen?: boolean;
+  onWizardOpenChange?: (open: boolean) => void;
 }
 
 type AutoSaveState = "idle" | "saving" | "saved" | "paused" | "error";
@@ -150,6 +153,8 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   setErrorMsg,
   onLockStateChange,
   initialModelSettings = null,
+  wizardOpen,
+  onWizardOpenChange,
 }) => {
   const providerStore = useProviders();
   const [modelSettings, setModelSettings] =
@@ -446,6 +451,25 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     draft.clerkMirrorsActor !==
       (modelSettings?.default_clerk_mirrors_actor ?? false);
 
+  const applyExternalProfileSettings = useCallback(
+    (res: ProfileModelSettingsResponse) => {
+      clearSaveTimer();
+      clearSavedFadeTimer();
+      pendingPayloadRef.current = null;
+      saveSeqRef.current += 1;
+      const nextDraft = extractDraftFromProfileSettings(res);
+      const nextPayload = buildUserModelSettingsPayload(nextDraft, res);
+      lastPersistedSigRef.current = serializeProfileModelPayload(nextPayload);
+      setModelSettings(res);
+      setDraft(nextDraft);
+      setErrorMsgRef.current(null);
+      setSaveState("saved");
+      scheduleSavedFade();
+      setStatusMsg("Guided model setup saved.");
+    },
+    [scheduleSavedFade, setStatusMsg]
+  );
+
   const handleResetModelOverrides = async () => {
     clearSaveTimer();
     clearSavedFadeTimer();
@@ -671,10 +695,16 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       {!singleUserMode && activePrefTab === "providers" && (
         <ProvidersManager
           variant="profile"
+          singleUserMode={singleUserMode}
           allowUserProviders={!!modelSettings?.allow_user_providers}
           credentialStoreMode={
             modelSettings?.provider_credential_store ?? "prefer_server"
           }
+          wizardOpenExternal={wizardOpen}
+          onWizardOpenChange={onWizardOpenChange}
+          onOpenModelsTab={() => handleSelectSubTab("models")}
+          profileSettings={modelSettings}
+          onProfileSettingsApplied={applyExternalProfileSettings}
         />
       )}
 
@@ -726,6 +756,36 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
 
           {modelSettings && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {modelSettings.allow_user_providers &&
+                providerStore.providers.length === 0 &&
+                !providerStore.loading && (
+                  <div className="provider-note admin-empty-providers-notice">
+                    <span>
+                      No providers exist yet. Use guided setup or add one in Providers to pick
+                      models.
+                    </span>
+                    <div className="providers-header-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-purple"
+                        onClick={() => {
+                          handleSelectSubTab("providers");
+                          onWizardOpenChange?.(true);
+                        }}
+                      >
+                        <Sparkles size={13} /> Help me choose
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-amber"
+                        onClick={() => handleSelectSubTab("providers")}
+                      >
+                        Open Providers
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               {!modelSettings.allow_user_model_overrides ? (
                 <div className="auth-warning-box">
                   <Lock size={16} style={{ flexShrink: 0 }} />

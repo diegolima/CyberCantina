@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Check, Copy, Loader2, Plug, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Plug, Trash2 } from "lucide-react";
 import { ApiError, api } from "../../api";
 import {
   deleteProviderCredential,
   getProviderCredential,
   setProviderCredential,
 } from "../../local/credentialVault";
-import { probeBrowserOllama } from "../../local/ollamaDriver";
+import { isSecureContextForRelay, probeBrowserOllama } from "../../local/ollamaDriver";
 import {
   probeRemoteProvider,
   RemoteProviderDriverType,
@@ -32,6 +32,7 @@ import {
 import { PROVIDER_COLORS, ProviderColorPill, describeProbeError } from "./ProviderBadges";
 import { useProviders } from "./ProvidersContext";
 import { InfoTooltip } from "../shared/InfoTooltip";
+import { OllamaEnvGuide } from "./OllamaEnvGuide";
 import {
   DEFAULT_NAME_BY_TYPE,
   PRESET_NAMES,
@@ -120,10 +121,10 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProviderProbeResponse | null>(null);
   const [needsCorsSetup, setNeedsCorsSetup] = useState(false);
+  const [corsConfirmed, setCorsConfirmed] = useState(false);
   const [webgpuCheck, setWebgpuCheck] = useState<WebGpuCapabilities | null>(
     () => relay?.webgpuCapabilities ?? null
   );
-  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [blockers, setBlockers] = useState<ProviderReference[]>([]);
 
@@ -226,6 +227,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
     setProviderType(nextType);
     setTestResult(null);
     setNeedsCorsSetup(false);
+    setCorsConfirmed(false);
     if (!name || PRESET_NAMES.has(name)) {
       setName(DEFAULT_NAME_BY_TYPE[nextType]);
     }
@@ -240,6 +242,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
     setTesting(true);
     setTestResult(null);
     setNeedsCorsSetup(false);
+    setCorsConfirmed(false);
     setError(null);
     try {
       const effectiveUrl = url.trim() || defaultUrlFor(providerType);
@@ -247,6 +250,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
         relay?.ensureConnected();
         const localRes = await probeBrowserOllama(effectiveUrl);
         setNeedsCorsSetup(Boolean(localRes.needsCorsOrLnaSetup));
+        setCorsConfirmed(Boolean(localRes.corsConfirmed));
         if (existing) {
           const synced = await api.reportClientProbe(existing.id, {
             reachable: localRes.reachable,
@@ -649,6 +653,17 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
             <code>OLLAMA_ORIGINS="{typeof window !== "undefined" ? window.location.origin : "*"}"</code>{" "}
             and clicking <strong>Allow</strong> on the browser&apos;s Local Network Access prompt.
           </div>
+          {!isSecureContextForRelay() && (
+            <div className="provider-warning" role="status" style={{ marginTop: 8 }}>
+              <AlertTriangle size={13} />
+              <span>
+                Browser Relay requires a secure context (<code>https://</code> or{" "}
+                <code>localhost</code>). Because this page is loaded over plain{" "}
+                <code>http://</code> from a remote address, your browser will likely block local
+                Ollama requests.
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -838,54 +853,23 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
       )}
 
       {needsCorsSetup && isBrowserOllama && (
-        <div className="provider-note" style={{ marginTop: 8, fontSize: "0.75rem" }}>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            Ollama CORS / Browser Access Setup
-          </div>
-          <div style={{ marginBottom: 6 }}>
-            If Ollama is running, allow this origin and restart Ollama (also allow the browser&apos;s
-            Local Network Access prompt and disable localhost blocking in ad-blockers):
-          </div>
-          {[
-            {
-              label: "macOS",
-              cmd: `launchctl setenv OLLAMA_ORIGINS "${typeof window !== "undefined" ? window.location.origin : "*"}"`,
-            },
-            {
-              label: "Linux (systemd)",
-              cmd: `OLLAMA_ORIGINS="${typeof window !== "undefined" ? window.location.origin : "*"}" ollama serve`,
-            },
-            {
-              label: "Windows (PowerShell)",
-              cmd: `$env:OLLAMA_ORIGINS="${typeof window !== "undefined" ? window.location.origin : "*"}"; ollama serve`,
-            },
-          ].map((item) => (
-            <div
-              key={item.label}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                marginTop: 4,
-              }}
-            >
-              <span style={{ minWidth: 115, color: "var(--text-muted)" }}>{item.label}:</span>
-              <code style={{ flex: 1, overflowX: "auto", padding: "2px 6px" }}>{item.cmd}</code>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ padding: "2px 6px" }}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(item.cmd);
-                  setCopiedCmd(item.label);
-                  window.setTimeout(() => setCopiedCmd(null), 1500);
-                }}
-                title={`Copy ${item.label} command`}
-              >
-                {copiedCmd === item.label ? <Check size={12} /> : <Copy size={12} />}
-              </button>
-            </div>
-          ))}
+        <div style={{ marginTop: 8 }}>
+          <OllamaEnvGuide
+            title={
+              corsConfirmed
+                ? "Ollama is running, but blocked browser access (CORS)"
+                : "Ollama CORS / Browser Access Setup"
+            }
+            description="Allow this origin and restart Ollama (also click Allow on the browser's Local Network Access prompt and disable localhost blocking in ad-blockers):"
+            envVars={[
+              {
+                name: "OLLAMA_ORIGINS",
+                value: typeof window !== "undefined" ? window.location.origin : "*",
+              },
+            ]}
+            defaultCollapsed={!corsConfirmed}
+            collapseToggleLabel="Already running? Show Ollama CORS setup"
+          />
         </div>
       )}
 

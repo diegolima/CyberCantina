@@ -1,0 +1,552 @@
+import type {
+  AppSettings,
+  LLMProvider,
+  ProfileModelSettingsResponse,
+  ProviderType,
+  UserModelSettingsPayload,
+} from "../../../types";
+import {
+  DEFAULT_ACTOR_CONTEXT_SIZE,
+  DEFAULT_CLERK_CONTEXT_SIZE,
+} from "../../models/modelLimits";
+import { buildUserModelSettingsPayload, extractDraftFromProfileSettings } from "../../../utils/profilePreferences";
+import type { ProviderStatus } from "../ProvidersContext";
+import type {
+  BudgetPresetValues,
+  BudgetProfile,
+  CloudProviderPreset,
+  DispatchModeInput,
+  LocalDaemonId,
+  LocalDaemonPreset,
+  OllamaPullTier,
+  WizardDispatchMode,
+  WizardScope,
+  WizardStepMeta,
+} from "./wizardTypes";
+
+export const LOCAL_DAEMON_PRESETS: readonly LocalDaemonPreset[] = [
+  {
+    id: "ollama",
+    label: "Ollama",
+    providerType: "ollama",
+    defaultPort: 11434,
+    defaultPath: "",
+    defaultUrl: "http://localhost:11434",
+    supportsBrowserRelay: true,
+    description: "Native context sizing, keep-alive, CPU offload & Browser Relay support.",
+  },
+  {
+    id: "lmstudio",
+    label: "LM Studio",
+    providerType: "openai_compat",
+    defaultPort: 1234,
+    defaultPath: "/v1",
+    defaultUrl: "http://localhost:1234/v1",
+    supportsBrowserRelay: false,
+    description: "Local desktop server using OpenAI-compatible endpoints.",
+  },
+  {
+    id: "koboldcpp",
+    label: "KoboldCpp",
+    providerType: "openai_compat",
+    defaultPort: 5001,
+    defaultPath: "/v1",
+    defaultUrl: "http://localhost:5001/v1",
+    supportsBrowserRelay: false,
+    description: "Single-executable GGUF runner with OpenAI-compatible API.",
+  },
+  {
+    id: "llamacpp",
+    label: "llama.cpp server",
+    providerType: "openai_compat",
+    defaultPort: 8080,
+    defaultPath: "/v1",
+    defaultUrl: "http://localhost:8080/v1",
+    supportsBrowserRelay: false,
+    description: "Lightweight llama-server OpenAI-compatible endpoint.",
+  },
+  {
+    id: "vllm",
+    label: "vLLM / TabbyAPI / Custom",
+    providerType: "openai_compat",
+    defaultPort: 8000,
+    defaultPath: "/v1",
+    defaultUrl: "http://localhost:8000/v1",
+    supportsBrowserRelay: false,
+    description: "High-throughput local OpenAI-compatible servers or custom URL.",
+  },
+];
+
+export const CLOUD_PROVIDER_PRESETS: readonly CloudProviderPreset[] = [
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    tier: "native",
+    providerType: "openrouter",
+    defaultUrl: "https://openrouter.ai/api/v1",
+    description: "Unified key for Claude, DeepSeek, Gemini, GPT & free-tier models, with automatic prompt caching.",
+    keyHint: "Create a key at openrouter.ai/settings/keys (starts with sk-or-v1-...)",
+    keyHelpUrl: "https://openrouter.ai/settings/keys",
+    requiresKeyOnServer: true,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: true,
+  },
+  {
+    id: "nanogpt",
+    label: "NanoGPT",
+    tier: "native",
+    providerType: "nanogpt",
+    defaultUrl: "https://nano-gpt.com/api/v1",
+    description: "Pay-per-prompt or subscription access to frontier and community roleplay models.",
+    keyHint: "Obtain your API key from nano-gpt.com/api",
+    keyHelpUrl: "https://nano-gpt.com/api",
+    requiresKeyOnServer: true,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: true,
+  },
+  {
+    id: "aihorde",
+    label: "AI Horde (Free)",
+    tier: "native",
+    providerType: "aihorde",
+    defaultUrl: "https://oai.stablehorde.net/v1",
+    description: "Free volunteer GPU network. Zero account needed on server storage; slower queued turns.",
+    keyHint: "Optional on server storage (uses anonymous 0000000000); register a free key at aihorde.net for browser storage.",
+    keyHelpUrl: "https://aihorde.net/register",
+    requiresKeyOnServer: false,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: false,
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    tier: "direct",
+    providerType: "openai_compat",
+    defaultUrl: "https://api.openai.com/v1",
+    description: "Direct OpenAI API access.",
+    keyHint: "Obtain an API key from platform.openai.com/api-keys",
+    keyHelpUrl: "https://platform.openai.com/api-keys",
+    requiresKeyOnServer: true,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: true,
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    tier: "direct",
+    providerType: "openai_compat",
+    defaultUrl: "https://api.deepseek.com/v1",
+    description: "Direct DeepSeek API with strong creative pacing and low token cost.",
+    keyHint: "Obtain an API key from platform.deepseek.com",
+    keyHelpUrl: "https://platform.deepseek.com/api_keys",
+    requiresKeyOnServer: true,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: true,
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    tier: "direct",
+    providerType: "openai_compat",
+    defaultUrl: "https://api.groq.com/openai/v1",
+    description: "Ultra-fast open-weight inference.",
+    keyHint: "Obtain a free or paid key at console.groq.com/keys",
+    keyHelpUrl: "https://console.groq.com/keys",
+    requiresKeyOnServer: true,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: true,
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini",
+    tier: "direct",
+    providerType: "openai_compat",
+    defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    description: "Google Gemini OpenAI-compatible API.",
+    keyHint: "Obtain an API key from Google AI Studio (aistudio.google.com/apikey)",
+    keyHelpUrl: "https://aistudio.google.com/apikey",
+    requiresKeyOnServer: true,
+    requiresKeyInBrowser: true,
+    supportsParallelDispatch: true,
+  },
+  {
+    id: "custom",
+    label: "Custom OpenAI-Compatible",
+    tier: "direct",
+    providerType: "openai_compat",
+    defaultUrl: "",
+    description: "Together, Fireworks, or any custom HTTPS OpenAI-compatible endpoint.",
+    keyHint: "Enter your endpoint base URL (ending in /v1) and optional API key.",
+    requiresKeyOnServer: false,
+    requiresKeyInBrowser: false,
+    supportsParallelDispatch: true,
+  },
+];
+
+/**
+ * Curated Ollama pull tags informed by EQ-Bench / roleplay & JSON adherence research (2026-12-01).
+ */
+export const OLLAMA_PULL_RECOMMENDATIONS: readonly OllamaPullTier[] = [
+  {
+    id: "vram_8gb",
+    tierLabel: "8 GB VRAM",
+    recommendations: [
+      { tag: "qwen3:8b", roleNote: "Strong all-rounder for fast local prose & structured JSON" },
+      { tag: "llama3.1:8b", roleNote: "Reliable JSON/tool compliance for Assistant or lightweight turns" },
+    ],
+  },
+  {
+    id: "vram_12_16gb",
+    tierLabel: "12–16 GB VRAM",
+    recommendations: [
+      { tag: "mistral-nemo:12b", roleNote: "Rich, natural roleplay prose sweet spot" },
+      { tag: "qwen2.5:14b", roleNote: "Strong memory tracking, complex instructions & JSON reliability" },
+    ],
+  },
+  {
+    id: "vram_24gb_plus",
+    tierLabel: "24 GB+ VRAM",
+    recommendations: [
+      { tag: "mistral-small:24b", roleNote: "Nuanced character voice and deep multi-turn roleplay" },
+      { tag: "qwen3.8:27b", roleNote: "High context capacity and top-tier instruction adherence" },
+    ],
+  },
+];
+
+export const BUDGET_PRESETS: Record<BudgetProfile, BudgetPresetValues> = {
+  cloud: {
+    profile: "cloud",
+    label: "Frontier Cloud (24 working memory turns · 2048 max tokens · 800 prose recall)",
+    workingMemoryTurns: 24,
+    episodicChunkSize: 10,
+    recallBudgetProseTokens: 800,
+    actorMaxTokens: 2048,
+    actorTemperature: 0.8,
+    clerkTemperature: 0.2,
+  },
+  local: {
+    profile: "local",
+    label: "Balanced Local / Community (12 working memory turns · 1024 max tokens · 450 prose recall)",
+    workingMemoryTurns: 12,
+    episodicChunkSize: 6,
+    recallBudgetProseTokens: 450,
+    actorMaxTokens: 1024,
+    actorTemperature: 0.75,
+    clerkTemperature: 0.2,
+  },
+  webgpu: {
+    profile: "webgpu",
+    label: "Browser WebGPU (8 working memory turns · 768 max tokens · 350 prose recall)",
+    workingMemoryTurns: 8,
+    episodicChunkSize: 6,
+    recallBudgetProseTokens: 350,
+    actorMaxTokens: 768,
+    actorTemperature: 0.75,
+    clerkTemperature: 0.2,
+  },
+};
+
+export function getLocalDaemonPreset(id: LocalDaemonId): LocalDaemonPreset {
+  return LOCAL_DAEMON_PRESETS.find((d) => d.id === id) ?? LOCAL_DAEMON_PRESETS[0];
+}
+
+export function getCloudProviderPreset(id: string): CloudProviderPreset {
+  return CLOUD_PROVIDER_PRESETS.find((c) => c.id === id) ?? CLOUD_PROVIDER_PRESETS[0];
+}
+
+export function getWizardSteps(opts: {
+  zeroInstall: boolean;
+  localSelected: boolean;
+  localSkipped: boolean;
+  cloudSelected: boolean;
+}): WizardStepMeta[] {
+  if (opts.zeroInstall) {
+    return [
+      { id: "hosting", label: "1. Hosting" },
+      { id: "models", label: "2. Models" },
+      { id: "review", label: "3. Review" },
+    ];
+  }
+  const steps: WizardStepMeta[] = [{ id: "hosting", label: "1. Hosting" }];
+  let num = 2;
+  if (opts.localSelected && !opts.localSkipped) {
+    steps.push({ id: "connect_local", label: `${num++}. Connect Local` });
+  }
+  if (opts.cloudSelected) {
+    steps.push({ id: "connect_cloud", label: `${num++}. Connect Cloud` });
+  }
+  steps.push({ id: "models", label: `${num++}. Models` });
+  steps.push({ id: "review", label: `${num++}. Review` });
+  return steps;
+}
+
+/**
+ * When an Admin targets localhost/127.0.0.1 for a server-side local daemon, return both the
+ * literal URL and a `host.docker.internal` fallback so Docker installs connect automatically.
+ */
+export function buildDockerProbeCandidates(rawUrl: string): string[] {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) return [];
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+      const port = parsed.port ? `:${parsed.port}` : "";
+      const path = parsed.pathname.replace(/\/+$/, "");
+      const dockerUrl = `${parsed.protocol}//host.docker.internal${port}${path}`;
+      return dockerUrl === trimmed ? [trimmed] : [trimmed, dockerUrl];
+    }
+  } catch {
+    return [trimmed];
+  }
+  return [trimmed];
+}
+
+export function normalizeUrlForMatch(raw: string | null | undefined): string {
+  return (raw ?? "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
+export function detectMatchingExistingProvider(
+  providers: readonly LLMProvider[],
+  scope: WizardScope,
+  targetType: ProviderType,
+  normalizedUrl?: string | null
+): LLMProvider | null {
+  const inScope = providers.filter((p) => p.scope === scope && p.is_enabled);
+  if (
+    targetType === "webgpu" ||
+    targetType === "openrouter" ||
+    targetType === "nanogpt" ||
+    targetType === "aihorde"
+  ) {
+    return inScope.find((p) => p.type === targetType) ?? null;
+  }
+  const targetNorm = normalizeUrlForMatch(normalizedUrl);
+  if (targetType === "browser_ollama") {
+    return (
+      inScope.find(
+        (p) =>
+          p.type === "browser_ollama" &&
+          (!targetNorm || normalizeUrlForMatch(p.base_url) === targetNorm)
+      ) ??
+      inScope.find((p) => p.type === "browser_ollama") ??
+      null
+    );
+  }
+  if (!targetNorm) {
+    return inScope.find((p) => p.type === targetType) ?? null;
+  }
+  const exact = inScope.find(
+    (p) => p.type === targetType && normalizeUrlForMatch(p.base_url) === targetNorm
+  );
+  if (exact) return exact;
+  if (targetType === "ollama") {
+    // Also match host.docker.internal <-> localhost equivalents if already configured in Admin
+    const altDocker = targetNorm.replace("://localhost", "://host.docker.internal");
+    const altLocal = targetNorm.replace("://host.docker.internal", "://localhost");
+    return (
+      inScope.find(
+        (p) =>
+          p.type === "ollama" &&
+          (normalizeUrlForMatch(p.base_url) === altDocker ||
+            normalizeUrlForMatch(p.base_url) === altLocal)
+      ) ?? null
+    );
+  }
+  return null;
+}
+
+/**
+ * Discover enabled, healthy Ollama providers accessible in the active scope with >= 1 chat model
+ * so Cloud-only wizard runs can include them automatically in Step 3 without extra clicks.
+ */
+export function findHealthyOllamaProviders(
+  providers: readonly LLMProvider[],
+  status: Record<string, ProviderStatus>,
+  scope: WizardScope
+): LLMProvider[] {
+  return providers.filter((p) => {
+    if (!p.is_enabled || !p.usable) return false;
+    if (p.type !== "ollama" && p.type !== "browser_ollama") return false;
+    if (scope === "system" && p.scope !== "system") return false;
+    // Personal BYOP users can use their own personal browser_ollama or shared system ollama
+    const st = status[p.id];
+    const probeOk = st?.result?.reachable === true;
+    const chatCount =
+      st?.result?.chat_models?.length ??
+      p.cached_models.filter((m) => !m.is_embedding).length;
+    if (probeOk && chatCount > 0) return true;
+    // Allow cached healthy probe when status hasn't been invalidated with an error
+    if (!st && !p.last_error_code && p.last_probed_at && chatCount > 0) return true;
+    return false;
+  });
+}
+
+export function areMemoryBudgetsCustomized(values: {
+  workingMemoryTurns?: number | null;
+  episodicChunkSize?: number | null;
+  recallBudgetProseTokens?: number | null;
+  actorMaxTokens?: number | null;
+}): boolean {
+  const wm = values.workingMemoryTurns ?? 12;
+  const chunk = values.episodicChunkSize ?? 6;
+  const recall = values.recallBudgetProseTokens ?? 450;
+  const maxTok = values.actorMaxTokens ?? 1024;
+  return wm !== 12 || chunk !== 6 || recall !== 450 || maxTok !== 1024;
+}
+
+/**
+ * Pure Cloud (both Actor and Clerk on non-AI-Horde cloud endpoints) unlocks parallel dispatch;
+ * any local server, WebGPU, AI Horde, or Hybrid Cloud + Local setup stays sequential to prevent
+ * single-GPU queue timeouts.
+ */
+export function computeRecommendedDispatchMode(input: DispatchModeInput): WizardDispatchMode {
+  const isSequentialType = (t: ProviderType, isLocal: boolean) =>
+    isLocal || t === "ollama" || t === "browser_ollama" || t === "webgpu" || t === "aihorde";
+
+  if (isSequentialType(input.actorProviderType, input.actorIsLocal)) {
+    return "sequential";
+  }
+  if (!input.clerkMirrorsActor && isSequentialType(input.clerkProviderType, input.clerkIsLocal)) {
+    return "sequential";
+  }
+  return "parallel";
+}
+
+export function isLocalContextProvider(type: ProviderType): boolean {
+  return type === "ollama" || type === "browser_ollama" || type === "webgpu";
+}
+
+export interface WizardApplyPlan {
+  actorProviderId: string;
+  actorProviderType: ProviderType;
+  actorModel: string;
+  actorContextSize: number | null;
+  clerkProviderId: string;
+  clerkProviderType: ProviderType;
+  clerkModel: string;
+  clerkContextSize: number | null;
+  clerkMirrorsActor: boolean;
+  clerkRunOnCpu: boolean;
+  dispatchMode: WizardDispatchMode;
+  budgetProfile: BudgetProfile;
+  applyBudgets: boolean;
+  pauseRouting: boolean;
+}
+
+export function buildAdminSettingsPatch(
+  current: AppSettings,
+  plan: WizardApplyPlan
+): AppSettings {
+  const preset = BUDGET_PRESETS[plan.budgetProfile];
+  const actorIsOllamaOrWebGpu = isLocalContextProvider(plan.actorProviderType);
+  const clerkIsOllama =
+    plan.clerkProviderType === "ollama" || plan.clerkProviderType === "browser_ollama";
+  const clerkIsOllamaOrWebGpu = isLocalContextProvider(plan.clerkProviderType);
+
+  const nextActorProfile = {
+    ...current.actor_profile,
+    provider_id: plan.actorProviderId,
+    model: plan.actorModel,
+    context_size: actorIsOllamaOrWebGpu
+      ? plan.actorContextSize ?? current.actor_profile.context_size ?? DEFAULT_ACTOR_CONTEXT_SIZE
+      : current.actor_profile.context_size ?? DEFAULT_ACTOR_CONTEXT_SIZE,
+    ...(plan.applyBudgets
+      ? {
+          max_tokens: preset.actorMaxTokens,
+          temperature: preset.actorTemperature,
+        }
+      : {}),
+  };
+
+  const nextClerkProfile = plan.clerkMirrorsActor
+    ? {
+        ...current.clerk_profile,
+        provider_id: plan.actorProviderId,
+        model: plan.actorModel,
+        run_on_cpu: false,
+        context_size: nextActorProfile.context_size,
+        ...(plan.applyBudgets ? { temperature: preset.clerkTemperature } : {}),
+      }
+    : {
+        ...current.clerk_profile,
+        provider_id: plan.clerkProviderId,
+        model: plan.clerkModel,
+        run_on_cpu: clerkIsOllama ? plan.clerkRunOnCpu : false,
+        context_size: clerkIsOllamaOrWebGpu
+          ? plan.clerkContextSize ?? current.clerk_profile.context_size ?? DEFAULT_CLERK_CONTEXT_SIZE
+          : current.clerk_profile.context_size ?? DEFAULT_CLERK_CONTEXT_SIZE,
+        ...(plan.applyBudgets ? { temperature: preset.clerkTemperature } : {}),
+      };
+
+  const nextMemory = plan.applyBudgets
+    ? {
+        ...current.memory_config,
+        working_memory_turns: preset.workingMemoryTurns,
+        episodic_chunk_size: preset.episodicChunkSize,
+        recall_budget_prose_tokens: preset.recallBudgetProseTokens,
+      }
+    : current.memory_config;
+
+  const nextRouting =
+    plan.pauseRouting && current.model_routing
+      ? { ...current.model_routing, enabled: false }
+      : current.model_routing;
+
+  return {
+    ...current,
+    actor_profile: nextActorProfile,
+    clerk_profile: nextClerkProfile,
+    clerk_mirrors_actor: plan.clerkMirrorsActor,
+    agent_dispatch_mode: plan.dispatchMode,
+    memory_config: nextMemory,
+    model_routing: nextRouting,
+  };
+}
+
+export function buildProfilePayloadPatch(
+  current: ProfileModelSettingsResponse,
+  plan: WizardApplyPlan
+): UserModelSettingsPayload {
+  const draft = extractDraftFromProfileSettings(current);
+  const preset = BUDGET_PRESETS[plan.budgetProfile];
+  const actorIsOllamaOrWebGpu = isLocalContextProvider(plan.actorProviderType);
+  const clerkIsOllama =
+    plan.clerkProviderType === "ollama" || plan.clerkProviderType === "browser_ollama";
+  const clerkIsOllamaOrWebGpu = isLocalContextProvider(plan.clerkProviderType);
+
+  draft.actorProviderId = plan.actorProviderId;
+  draft.actorModel = plan.actorModel;
+  if (actorIsOllamaOrWebGpu && plan.actorContextSize != null) {
+    draft.actorContextSize = plan.actorContextSize;
+  }
+
+  draft.clerkMirrorsActor = plan.clerkMirrorsActor;
+  if (plan.clerkMirrorsActor) {
+    draft.clerkProviderId = plan.actorProviderId;
+    draft.clerkModel = plan.actorModel;
+    draft.clerkRunOnCpu = false;
+    draft.clerkContextSize = draft.actorContextSize;
+  } else {
+    draft.clerkProviderId = plan.clerkProviderId;
+    draft.clerkModel = plan.clerkModel;
+    draft.clerkRunOnCpu = clerkIsOllama ? plan.clerkRunOnCpu : false;
+    if (clerkIsOllamaOrWebGpu && plan.clerkContextSize != null) {
+      draft.clerkContextSize = plan.clerkContextSize;
+    }
+  }
+
+  if (plan.applyBudgets) {
+    draft.actorTokens = preset.actorMaxTokens;
+    draft.actorTemp = preset.actorTemperature;
+    draft.clerkTemp = preset.clerkTemperature;
+    draft.workingMemoryTurns = preset.workingMemoryTurns;
+    draft.recallBudgetProseTokens = preset.recallBudgetProseTokens;
+  }
+
+  if (plan.pauseRouting && draft.modelRouting) {
+    draft.modelRouting = { ...draft.modelRouting, enabled: false };
+  }
+
+  return buildUserModelSettingsPayload(draft, current);
+}

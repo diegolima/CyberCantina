@@ -32,6 +32,7 @@ export interface ProfileModalProps {
   appSettings?: AppSettings | null;
   initialTab?: ProfileInitialTab;
   initialSubTab?: ProfilePrefSubTab;
+  initialOpenWizard?: boolean;
   initialModelSettings?: ProfileModelSettingsResponse | null;
   onClose: () => void;
   onOpenImportModal?: () => void;
@@ -50,6 +51,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   appSettings = null,
   initialTab,
   initialSubTab,
+  initialOpenWizard = false,
   initialModelSettings = null,
   onClose,
   onOpenImportModal,
@@ -86,6 +88,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
     onConfirm: () => void;
   } | null>(null);
 
+  const [wizardOpen, setWizardOpen] = useState(Boolean(initialOpenWizard));
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -93,7 +96,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   useModalDialog({
     isOpen: true,
     onClose,
-    disableEscape: Boolean(feedback),
+    disableEscape: Boolean(feedback || wizardOpen),
     dialogRef,
   });
 
@@ -210,6 +213,8 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
               setErrorMsg={setErrorMsg}
               onLockStateChange={setPreferencesLocked}
               initialModelSettings={initialModelSettings}
+              wizardOpen={wizardOpen}
+              onWizardOpenChange={setWizardOpen}
             />
           )}
 

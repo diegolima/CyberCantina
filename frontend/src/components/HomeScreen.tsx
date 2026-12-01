@@ -67,6 +67,7 @@ export interface HomeScreenProps {
   onOpenProfile: () => void;
   onOpenAdmin: () => void;
   onOpenProviders?: () => void;
+  onOpenGuidedSetup?: () => void;
   onOpenNotes: () => void;
   effectiveActorModel?: {
     providerId?: string | null;
@@ -263,6 +264,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenProfile,
   onOpenAdmin,
   onOpenProviders,
+  onOpenGuidedSetup,
   onOpenNotes,
   effectiveActorModel,
   allowUserProviders = false,
@@ -657,6 +659,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <div className="home-webgpu-notice-error">{preloadError}</div>
                 )}
                 <div className="home-webgpu-notice-actions">
+                  {canConfigureProviders && onOpenGuidedSetup && (
+                    <button
+                      type="button"
+                      className="btn btn-purple btn-sm"
+                      onClick={onOpenGuidedSetup}
+                    >
+                      <Sparkles size={13} />
+                      Guided Setup
+                    </button>
+                  )}
                   {canConfigureProviders && onOpenProviders && (
                     <button
                       type="button"

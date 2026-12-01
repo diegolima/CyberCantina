@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronRight } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import { AppSettings } from "../../types";
 import { ModelDeck } from "../models/ModelDeck";
 import { ModelRoutingPanel } from "./ModelRoutingPanel";
@@ -22,6 +22,7 @@ export interface AdminModelsTabProps {
   handleSaveSettings: (e: React.FormEvent) => Promise<void>;
   singleUserMode?: boolean;
   onOpenProvidersTab?: () => void;
+  onOpenWizard?: () => void;
 }
 
 /** Format a compact live summary for the collapsed Advanced Settings header. */
@@ -53,6 +54,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
   handleSaveSettings,
   singleUserMode = false,
   onOpenProvidersTab,
+  onOpenWizard,
 }) => {
   const providerStore = useProviders();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -84,15 +86,26 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
               <span>
                 No providers exist yet. Add a provider first before assigning models to roles.
               </span>
-              {onOpenProvidersTab && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-amber"
-                  onClick={onOpenProvidersTab}
-                >
-                  Open Providers
-                </button>
-              )}
+              <div className="providers-header-actions">
+                {onOpenWizard && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-purple"
+                    onClick={onOpenWizard}
+                  >
+                    <Sparkles size={13} /> Help me choose
+                  </button>
+                )}
+                {onOpenProvidersTab && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-amber"
+                    onClick={onOpenProvidersTab}
+                  >
+                    Open Providers
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

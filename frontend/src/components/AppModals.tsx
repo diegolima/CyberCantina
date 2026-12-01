@@ -86,6 +86,8 @@ export interface AppModalsProps {
   setProfileInitialSubTab: React.Dispatch<
     React.SetStateAction<"behavior" | "prompts" | "models" | "providers" | undefined>
   >;
+  profileInitialOpenWizard?: boolean;
+  setProfileInitialOpenWizard?: React.Dispatch<React.SetStateAction<boolean>>;
   setProfileModels: React.Dispatch<React.SetStateAction<ProfileModelSettingsResponse | null>>;
   showAdminModal: boolean;
   setShowAdminModal: React.Dispatch<React.SetStateAction<boolean>>;
@@ -101,6 +103,8 @@ export interface AppModalsProps {
       "users" | "providers" | "models" | "prompts" | "server" | "communication"
     >
   >;
+  adminInitialOpenWizard?: boolean;
+  setAdminInitialOpenWizard?: React.Dispatch<React.SetStateAction<boolean>>;
   inactiveUserPurgeDays?: number | null;
   appSettings?: AppSettings | null;
   setAppSettings: React.Dispatch<React.SetStateAction<AppSettings | null>>;
@@ -195,11 +199,15 @@ export const AppModals: React.FC<AppModalsProps> = ({
   profileInitialTab,
   profileInitialSubTab,
   setProfileInitialSubTab,
+  profileInitialOpenWizard = false,
+  setProfileInitialOpenWizard,
   setProfileModels,
   showAdminModal,
   setShowAdminModal,
   adminInitialTab,
   setAdminInitialTab,
+  adminInitialOpenWizard = false,
+  setAdminInitialOpenWizard,
   inactiveUserPurgeDays = null,
   appSettings = null,
   setAppSettings,
@@ -263,6 +271,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
       setAppearanceDirty(false);
       setShowProfileModal(false);
       setProfileInitialSubTab(undefined);
+      setProfileInitialOpenWizard?.(false);
       void api.getProfileModels().then(setProfileModels).catch(() => {});
     },
   });
@@ -278,6 +287,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
     isOpen: Boolean(showAdminModal && currentUser && currentUser.role === "admin"),
     onClose: () => {
       setShowAdminModal(false);
+      setAdminInitialOpenWizard?.(false);
       void api.getProfileModels().then(setProfileModels).catch(() => {});
     },
   });
@@ -422,6 +432,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
           appSettings={appSettings}
           initialTab={profileInitialTab}
           initialSubTab={profileInitialSubTab}
+          initialOpenWizard={profileInitialOpenWizard}
           onClose={requestProfileClose}
           onAppearanceDirtyChange={setAppearanceDirty}
           onOpenImportModal={() => {
@@ -478,9 +489,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
           currentUser={currentUser}
           singleUserMode={singleUserMode}
           initialTab={adminInitialTab}
+          initialOpenWizard={adminInitialOpenWizard}
           inactiveUserPurgeDays={inactiveUserPurgeDays}
           onClose={() => {
             setShowAdminModal(false);
+            setAdminInitialOpenWizard?.(false);
             void api.getProfileModels().then(setProfileModels).catch(() => {});
           }}
           onCurrentUserUpdated={async (updated) => {

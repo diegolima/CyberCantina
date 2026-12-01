@@ -941,12 +941,21 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/providers/OllamaEnvGuide.tsx` |
 | `frontend/src/components/providers/ProviderBadges.tsx` |
 | `frontend/src/components/providers/ProviderCard.tsx` |
 | `frontend/src/components/providers/ProviderEditor.tsx` |
 | `frontend/src/components/providers/ProvidersContext.tsx` |
 | `frontend/src/components/providers/ProvidersManager.tsx` |
 | `frontend/src/components/providers/providerFormHelpers.ts` |
+| `frontend/src/components/providers/wizard/ModelConfigWizardModal.tsx` |
+| `frontend/src/components/providers/wizard/WizardConnectStep.tsx` |
+| `frontend/src/components/providers/wizard/WizardHostingStep.tsx` |
+| `frontend/src/components/providers/wizard/WizardModelsStep.tsx` |
+| `frontend/src/components/providers/wizard/WizardReviewStep.tsx` |
+| `frontend/src/components/providers/wizard/curatedModelSuggestions.ts` |
+| `frontend/src/components/providers/wizard/wizardPresets.ts` |
+| `frontend/src/components/providers/wizard/wizardTypes.ts` |
 
 #### `components/shared`
 

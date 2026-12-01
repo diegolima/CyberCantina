@@ -86,6 +86,20 @@ export function normalizeOllamaRoot(rawUrl: string | undefined): string {
   return `${protocol}//${safeHost}${portSuffix}`;
 }
 
+/**
+ * Browser Relay (calling http://localhost / 127.0.0.1 from the browser) requires a Secure Context
+ * (HTTPS or loopback localhost/127.0.0.1). Plain http:// on a remote/LAN host is blocked.
+ */
+export function isSecureContextForRelay(
+  win: { isSecureContext?: boolean } | undefined = typeof window !== "undefined" ? window : undefined
+): boolean {
+  if (!win) return true;
+  if (typeof win.isSecureContext === "boolean") {
+    return win.isSecureContext;
+  }
+  return true;
+}
+
 function loopbackFetchInit(init: RequestInit): RequestInit {
   // targetAddressSpace is part of the Local Network Access spec (Chrome/Firefox).
   return {
@@ -208,15 +222,38 @@ export async function probeBrowserOllama(
       };
     }
     const isNetworkCors = err instanceof TypeError;
+    let corsConfirmed = false;
+    if (isNetworkCors) {
+      // Best-effort secondary no-cors check: an opaque resolution confirms Ollama is running and CORS blocked access.
+      const noCorsCtrl = new AbortController();
+      const noCorsTimer = setTimeout(() => noCorsCtrl.abort(), 1500);
+      try {
+        await fetch(`${root}/api/tags`, {
+          method: "GET",
+          mode: "no-cors",
+          credentials: "omit",
+          signal: noCorsCtrl.signal,
+        });
+        corsConfirmed = true;
+      } catch {
+        corsConfirmed = false;
+      } finally {
+        clearTimeout(noCorsTimer);
+      }
+    }
+    const originText = typeof window !== "undefined" ? window.location.origin : "*";
     return {
       reachable: false,
       protocol: null,
       models: [],
       error_code: "connect_refused",
       error: isNetworkCors
-        ? `Browser blocked or could not reach ${root}. Ensure Ollama is running with OLLAMA_ORIGINS="${window.location.origin}" and Local Network Access is allowed.`
+        ? corsConfirmed
+          ? `Ollama is running at ${root}, but blocked browser access. Allow OLLAMA_ORIGINS="${originText}" and restart Ollama.`
+          : `Could not reach Ollama at ${root}. Make sure Ollama is running and Local Network Access is allowed.`
         : err?.message || `Could not reach ${root}.`,
       needsCorsOrLnaSetup: isNetworkCors,
+      corsConfirmed: isNetworkCors ? corsConfirmed : undefined,
     };
   } finally {
     clearTimeout(timer);

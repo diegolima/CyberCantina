@@ -102,6 +102,8 @@ const AppShell: React.FC = () => {
   const [adminInitialTab, setAdminInitialTab] = useState<
     "users" | "providers" | "models" | "prompts" | "server" | "communication"
   >("users");
+  const [profileInitialOpenWizard, setProfileInitialOpenWizard] = useState(false);
+  const [adminInitialOpenWizard, setAdminInitialOpenWizard] = useState(false);
   const [profileModels, setProfileModels] =
     useState<ProfileModelSettingsResponse | null>(null);
 
@@ -1322,19 +1324,35 @@ const AppShell: React.FC = () => {
           onOpenProfile={() => {
             setProfileInitialTab("preferences");
             setProfileInitialSubTab(undefined);
+            setProfileInitialOpenWizard(false);
             setShowProfileModal(true);
           }}
           onOpenAdmin={() => {
             setAdminInitialTab("users");
+            setAdminInitialOpenWizard(false);
             setShowAdminModal(true);
           }}
           onOpenProviders={() => {
             if (currentUser?.role === "admin") {
               setAdminInitialTab("providers");
+              setAdminInitialOpenWizard(false);
               setShowAdminModal(true);
             } else {
               setProfileInitialTab("preferences");
               setProfileInitialSubTab("providers");
+              setProfileInitialOpenWizard(false);
+              setShowProfileModal(true);
+            }
+          }}
+          onOpenGuidedSetup={() => {
+            if (currentUser?.role === "admin") {
+              setAdminInitialTab("providers");
+              setAdminInitialOpenWizard(true);
+              setShowAdminModal(true);
+            } else {
+              setProfileInitialTab("preferences");
+              setProfileInitialSubTab("providers");
+              setProfileInitialOpenWizard(true);
               setShowProfileModal(true);
             }
           }}
@@ -1669,11 +1687,15 @@ const AppShell: React.FC = () => {
         profileInitialTab={profileInitialTab}
         profileInitialSubTab={profileInitialSubTab}
         setProfileInitialSubTab={setProfileInitialSubTab}
+        profileInitialOpenWizard={profileInitialOpenWizard}
+        setProfileInitialOpenWizard={setProfileInitialOpenWizard}
         setProfileModels={setProfileModels}
         showAdminModal={showAdminModal}
         setShowAdminModal={setShowAdminModal}
         adminInitialTab={adminInitialTab}
         setAdminInitialTab={setAdminInitialTab}
+        adminInitialOpenWizard={adminInitialOpenWizard}
+        setAdminInitialOpenWizard={setAdminInitialOpenWizard}
         inactiveUserPurgeDays={inactiveUserPurgeDays}
         appSettings={appSettings}
         setAppSettings={setAppSettings}

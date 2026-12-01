@@ -175,4 +175,5 @@ export interface BrowserOllamaProbeOutcome {
   error_code: "connect_refused" | "timeout" | "not_found" | "bad_payload" | "unknown" | null;
   error: string | null;
   needsCorsOrLnaSetup?: boolean;
+  corsConfirmed?: boolean;
 }

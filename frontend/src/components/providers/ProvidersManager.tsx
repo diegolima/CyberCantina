@@ -1,11 +1,18 @@
-import React, { useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
-import { LLMProvider, ProviderCredentialStoreMode } from "../../types";
+import React, { useEffect, useRef, useState } from "react";
+import { Plus, RefreshCw, Sparkles } from "lucide-react";
+import type {
+  AppSettings,
+  LLMProvider,
+  ProfileModelSettingsResponse,
+  ProviderCredentialStoreMode,
+  SettingsUpdateResponse,
+} from "../../types";
 import { InfoTooltip } from "../shared/InfoTooltip";
 import { ProviderChip } from "./ProviderBadges";
 import { ProviderCard } from "./ProviderCard";
 import { ProviderEditor } from "./ProviderEditor";
 import { useProviders } from "./ProvidersContext";
+import { ModelConfigWizardModal } from "./wizard/ModelConfigWizardModal";
 
 export interface ProvidersManagerProps {
   /**
@@ -19,6 +26,15 @@ export interface ProvidersManagerProps {
   allowUserProviders: boolean;
   /** Admin policy governing personal provider credential storage. */
   credentialStoreMode?: ProviderCredentialStoreMode;
+  singleUserMode?: boolean;
+  initialOpenWizard?: boolean;
+  wizardOpenExternal?: boolean;
+  onWizardOpenChange?: (open: boolean) => void;
+  onOpenModelsTab?: () => void;
+  appSettingsForm?: AppSettings | null;
+  onAdminSettingsApplied?: (updated: SettingsUpdateResponse) => void;
+  profileSettings?: ProfileModelSettingsResponse | null;
+  onProfileSettingsApplied?: (updated: ProfileModelSettingsResponse) => void;
 }
 
 /** Provider fleet management. */
@@ -26,16 +42,45 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   variant,
   allowUserProviders,
   credentialStoreMode = "prefer_server",
+  singleUserMode = false,
+  initialOpenWizard = false,
+  wizardOpenExternal,
+  onWizardOpenChange,
+  onOpenModelsTab,
+  appSettingsForm = null,
+  onAdminSettingsApplied,
+  profileSettings = null,
+  onProfileSettingsApplied,
 }) => {
   const store = useProviders();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [internalWizardOpen, setInternalWizardOpen] = useState(() => Boolean(initialOpenWizard));
+  const consumedInitialRef = useRef(false);
+
+  const isControlled = wizardOpenExternal !== undefined;
+  const wizardOpen = isControlled ? Boolean(wizardOpenExternal) : internalWizardOpen;
+
+  const setWizardOpen = (open: boolean) => {
+    if (!isControlled) {
+      setInternalWizardOpen(open);
+    }
+    onWizardOpenChange?.(open);
+  };
+
+  useEffect(() => {
+    if (initialOpenWizard && !consumedInitialRef.current) {
+      consumedInitialRef.current = true;
+      setWizardOpen(true);
+    }
+  }, [initialOpenWizard]);
 
   const isAdminArea = variant === "admin";
   const system = store.providers.filter((p) => p.scope === "system");
   const personal = store.providers.filter((p) => p.scope === "user");
   const canAddPersonal = !isAdminArea && allowUserProviders;
   const showFooterProbe = isAdminArea ? system.length > 0 : personal.length > 0;
+  const canLaunchWizard = isAdminArea || canAddPersonal;
 
   const renderCard = (p: LLMProvider, canEdit: boolean) => (
     <ProviderCard
@@ -76,14 +121,23 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
             )}
           </span>
           {isAdminArea && (
-            <button
-              type="button"
-              className="btn btn-sm btn-amber"
-              onClick={() => setAdding(true)}
-              disabled={adding}
-            >
-              <Plus size={13} /> Add provider
-            </button>
+            <div className="providers-header-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-purple"
+                onClick={() => setWizardOpen(true)}
+              >
+                <Sparkles size={13} /> Help me choose
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-amber"
+                onClick={() => setAdding(true)}
+                disabled={adding}
+              >
+                <Plus size={13} /> Add provider
+              </button>
+            </div>
           )}
         </div>
         {adding && isAdminArea && (
@@ -97,10 +151,21 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
           </div>
         )}
         {system.length === 0 && !store.loading && (
-          <div className="ui-empty-state ui-empty-state--left">
-            {isAdminArea
-              ? "No system providers are configured yet. Add one here, then assign it to roles in the Models tab."
-              : "No system providers are configured yet."}
+          <div className="ui-empty-state ui-empty-state--left providers-empty-stack">
+            <span>
+              {isAdminArea
+                ? "No system providers are configured yet. Add one here, then assign it to roles in the Models tab."
+                : "No system providers are configured yet."}
+            </span>
+            {isAdminArea && (
+              <button
+                type="button"
+                className="btn btn-sm btn-purple"
+                onClick={() => setWizardOpen(true)}
+              >
+                <Sparkles size={13} /> Help me choose
+              </button>
+            )}
           </div>
         )}
         {isAdminArea
@@ -120,14 +185,23 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
           <div className="providers-section-title">
             <span>Your personal providers</span>
             {canAddPersonal && (
-              <button
-                type="button"
-                className="btn btn-sm btn-amber"
-                onClick={() => setAdding(true)}
-                disabled={adding}
-              >
-                <Plus size={13} /> Add provider
-              </button>
+              <div className="providers-header-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-purple"
+                  onClick={() => setWizardOpen(true)}
+                >
+                  <Sparkles size={13} /> Help me choose
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-amber"
+                  onClick={() => setAdding(true)}
+                  disabled={adding}
+                >
+                  <Plus size={13} /> Add provider
+                </button>
+              </div>
             )}
           </div>
           {!allowUserProviders && (
@@ -146,9 +220,18 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
             </div>
           )}
           {allowUserProviders && personal.length === 0 && !adding && (
-            <div className="ui-empty-state ui-empty-state--left">
-              You have no personal providers. Add OpenRouter, AI Horde, your own Ollama (Browser Relay), or
-              WebGPU (zero install).
+            <div className="ui-empty-state ui-empty-state--left providers-empty-stack">
+              <span>
+                You have no personal providers. Use guided setup or add OpenRouter, AI Horde, your
+                own Ollama (Browser Relay), or WebGPU.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-purple"
+                onClick={() => setWizardOpen(true)}
+              >
+                <Sparkles size={13} /> Help me choose
+              </button>
             </div>
           )}
           {personal.map((p) => renderCard(p, true))}
@@ -161,6 +244,20 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
             <RefreshCw size={13} /> {isAdminArea ? "Check all" : "Check mine"}
           </button>
         </div>
+      )}
+
+      {wizardOpen && canLaunchWizard && (
+        <ModelConfigWizardModal
+          scope={isAdminArea ? "system" : "user"}
+          singleUserMode={singleUserMode}
+          credentialStoreMode={credentialStoreMode}
+          appSettings={appSettingsForm}
+          profileSettings={profileSettings}
+          onAdminApplied={(updated) => onAdminSettingsApplied?.(updated)}
+          onProfileApplied={(updated) => onProfileSettingsApplied?.(updated)}
+          onFineTuneModels={onOpenModelsTab}
+          onClose={() => setWizardOpen(false)}
+        />
       )}
     </div>
   );

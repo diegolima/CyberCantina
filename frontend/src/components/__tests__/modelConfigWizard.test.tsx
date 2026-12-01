@@ -1,0 +1,799 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  isSecureContextForRelay,
+  probeBrowserOllama,
+} from "../../local/ollamaDriver";
+import type { WebGpuCapabilities } from "../../local/types";
+import type { AppSettings, LLMProvider, ProfileModelSettingsResponse } from "../../types";
+import {
+  LocalRelayContext,
+  type LocalRelayContextValue,
+} from "../../providers/LocalRelayContext";
+import { AdminModelsTab } from "../auth/AdminModelsTab";
+import { HomeScreen } from "../HomeScreen";
+import { OllamaEnvGuide, detectClientOs } from "../providers/OllamaEnvGuide";
+import {
+  ProvidersContext,
+  type ProvidersStore,
+} from "../providers/ProvidersContext";
+import { ProvidersManager } from "../providers/ProvidersManager";
+import { resolveCuratedSuggestions } from "../providers/wizard/curatedModelSuggestions";
+import { WizardConnectStep } from "../providers/wizard/WizardConnectStep";
+import { WizardHostingStep } from "../providers/wizard/WizardHostingStep";
+import { WizardModelsStep } from "../providers/wizard/WizardModelsStep";
+import { WizardReviewStep } from "../providers/wizard/WizardReviewStep";
+import {
+  BUDGET_PRESETS,
+  LOCAL_DAEMON_PRESETS,
+  areMemoryBudgetsCustomized,
+  buildAdminSettingsPatch,
+  buildDockerProbeCandidates,
+  buildProfilePayloadPatch,
+  computeRecommendedDispatchMode,
+  detectMatchingExistingProvider,
+  findHealthyOllamaProviders,
+  getWizardSteps,
+} from "../providers/wizard/wizardPresets";
+
+const BASE_SETTINGS: AppSettings = {
+  db_path: "./cybercantina.db",
+  actor_profile: {
+    provider_id: "prov_wg",
+    model: "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+    temperature: 0.75,
+    max_tokens: 1024,
+    timeout_seconds: 60,
+    context_size: 4096,
+  },
+  clerk_profile: {
+    provider_id: "prov_wg",
+    model: "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+    temperature: 0.2,
+    max_tokens: 768,
+    timeout_seconds: 60,
+    context_size: 4096,
+  },
+  embedding_profile: {
+    mode: "fastembed",
+    model: "BAAI/bge-small-en-v1.5",
+    dimensions: 384,
+  },
+  memory_config: {
+    working_memory_turns: 12,
+    episodic_chunk_size: 6,
+    rag_top_k: 5,
+    recall_budget_prose_tokens: 450,
+  },
+  allow_offline_fallback: false,
+  allow_user_model_overrides: true,
+  allow_user_providers: true,
+  provider_credential_store: "prefer_server",
+  clerk_mirrors_actor: true,
+  agent_dispatch_mode: "sequential",
+  model_routing: {
+    enabled: false,
+    classifier_profile: null,
+    fallback_rule_id: null,
+    rules: [],
+  },
+};
+
+function makeProvider(overrides: Partial<LLMProvider> = {}): LLMProvider {
+  return {
+    id: "prov_1",
+    name: "Ollama",
+    type: "ollama",
+    scope: "system",
+    owner_id: null,
+    color: "cyan",
+    is_enabled: true,
+    base_url: "http://localhost:11434",
+    has_bearer_token: false,
+    credential_storage: "server",
+    usable: true,
+    unusable_reason: null,
+    cached_models: [],
+    last_probed_at: null,
+    last_error_code: null,
+    version: 1,
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeStore(
+  providers: LLMProvider[],
+  status: ProvidersStore["status"] = {}
+): ProvidersStore {
+  return {
+    providers,
+    status,
+    loading: false,
+    loadError: null,
+    byId: (id) => providers.find((p) => p.id === id),
+    refresh: vi.fn(async () => {}),
+    probe: vi.fn(async () => {}),
+    probeAll: vi.fn(async () => {}),
+    create: vi.fn(async () => makeProvider()),
+    update: vi.fn(async () => makeProvider()),
+    remove: vi.fn(async () => {}),
+  };
+}
+
+const WEBGPU_READY_CAPS: WebGpuCapabilities = {
+  supported: true,
+  adapterFound: true,
+  hasShaderF16: true,
+  isFallbackAdapter: false,
+  maxBufferSize: 2 * 1024 * 1024 * 1024,
+  maxStorageBufferBindingSize: 1024 * 1024 * 1024,
+  adapterInfo: { vendor: "nvidia", architecture: "ada", device: "", description: "" },
+  deviceMemoryGb: 16,
+  isMobile: false,
+  storageQuotaBytes: 20 * 1024 * 1024 * 1024,
+  storageUsageBytes: 0,
+  storageAvailableBytes: 20 * 1024 * 1024 * 1024,
+  tier: "high_candidate",
+  recommendedDefaultModel: "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+  recommendedUpgradeModel: "Qwen2.5-7B-Instruct-q4f16_1-MLC",
+  recommendedUpgradeContext: 8192,
+  tierReason: "Strong GPU",
+};
+
+const WEBGPU_UNSUPPORTED_CAPS: WebGpuCapabilities = {
+  ...WEBGPU_READY_CAPS,
+  supported: false,
+  adapterFound: false,
+  tier: "unsupported",
+  recommendedDefaultModel: null,
+  recommendedUpgradeModel: null,
+  recommendedUpgradeContext: null,
+  reason: "No compatible WebGPU adapter found.",
+  tierReason: "No compatible WebGPU adapter found.",
+};
+
+describe("Model Configuration Wizard helpers & components", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("exposes capability-flagged local daemon presets (Ollama relay supported, others false)", () => {
+    const ollama = LOCAL_DAEMON_PRESETS.find((d) => d.id === "ollama");
+    const lmstudio = LOCAL_DAEMON_PRESETS.find((d) => d.id === "lmstudio");
+    const kobold = LOCAL_DAEMON_PRESETS.find((d) => d.id === "koboldcpp");
+    expect(ollama?.supportsBrowserRelay).toBe(true);
+    expect(lmstudio?.supportsBrowserRelay).toBe(false);
+    expect(kobold?.supportsBrowserRelay).toBe(false);
+  });
+
+  it("detects client OS accurately and defaults to windows when undetermined", () => {
+    expect(detectClientOs(undefined)).toBe("windows");
+    expect(detectClientOs({ platform: "" })).toBe("windows");
+    expect(detectClientOs({ userAgentData: { platform: "macOS" } })).toBe("macos");
+    expect(detectClientOs({ platform: "Linux x86_64" })).toBe("linux");
+    expect(detectClientOs({ platform: "Win32" })).toBe("windows");
+  });
+
+  it("checks secure context helper cleanly in SSR and non-secure windows", () => {
+    expect(isSecureContextForRelay(undefined)).toBe(true);
+    expect(isSecureContextForRelay({ isSecureContext: true })).toBe(true);
+    expect(isSecureContextForRelay({ isSecureContext: false })).toBe(false);
+  });
+
+  it("disambiguates CORS block vs unreachable Ollama via secondary no-cors probe", async () => {
+    // 1. CORS fail + no-cors opaque resolve -> corsConfirmed: true
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ type: "opaque" } as Response);
+
+    const corsOutcome = await probeBrowserOllama("http://localhost:11434");
+    expect(corsOutcome.reachable).toBe(false);
+    expect(corsOutcome.needsCorsOrLnaSetup).toBe(true);
+    expect(corsOutcome.corsConfirmed).toBe(true);
+
+    // 2. CORS fail + no-cors reject -> corsConfirmed: false
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Connection refused"));
+
+    const unreachableOutcome = await probeBrowserOllama("http://localhost:11434");
+    expect(unreachableOutcome.reachable).toBe(false);
+    expect(unreachableOutcome.needsCorsOrLnaSetup).toBe(true);
+    expect(unreachableOutcome.corsConfirmed).toBe(false);
+  });
+
+  it("builds dynamic wizard steps including dual Local -> Cloud and local skip", () => {
+    expect(
+      getWizardSteps({
+        zeroInstall: true,
+        localSelected: false,
+        localSkipped: false,
+        cloudSelected: false,
+      }).map((s) => s.id)
+    ).toEqual(["hosting", "models", "review"]);
+
+    expect(
+      getWizardSteps({
+        zeroInstall: false,
+        localSelected: true,
+        localSkipped: false,
+        cloudSelected: true,
+      }).map((s) => s.id)
+    ).toEqual(["hosting", "connect_local", "connect_cloud", "models", "review"]);
+
+    expect(
+      getWizardSteps({
+        zeroInstall: false,
+        localSelected: true,
+        localSkipped: true,
+        cloudSelected: true,
+      }).map((s) => s.id)
+    ).toEqual(["hosting", "connect_cloud", "models", "review"]);
+  });
+
+  it("generates host.docker.internal fallback only for loopback URLs", () => {
+    expect(buildDockerProbeCandidates("http://localhost:11434")).toEqual([
+      "http://localhost:11434",
+      "http://host.docker.internal:11434",
+    ]);
+    expect(buildDockerProbeCandidates("http://127.0.0.1:1234/v1")).toEqual([
+      "http://127.0.0.1:1234/v1",
+      "http://host.docker.internal:1234/v1",
+    ]);
+    expect(buildDockerProbeCandidates("http://192.168.1.50:11434")).toEqual([
+      "http://192.168.1.50:11434",
+    ]);
+  });
+
+  it("detects matching existing providers and healthy Ollama instances automatically", () => {
+    const sysOllama = makeProvider({
+      id: "prov_sys_ollama",
+      scope: "system",
+      type: "ollama",
+      base_url: "http://host.docker.internal:11434",
+    });
+    const userRelay = makeProvider({
+      id: "prov_user_relay",
+      scope: "user",
+      type: "browser_ollama",
+      base_url: "http://localhost:11434",
+    });
+
+    expect(
+      detectMatchingExistingProvider(
+        [sysOllama],
+        "system",
+        "ollama",
+        "http://localhost:11434"
+      )?.id
+    ).toBe("prov_sys_ollama");
+    expect(
+      detectMatchingExistingProvider(
+        [sysOllama],
+        "user",
+        "ollama",
+        "http://localhost:11434"
+      )
+    ).toBeNull();
+
+    const healthy = findHealthyOllamaProviders(
+      [sysOllama, userRelay],
+      {
+        prov_sys_ollama: {
+          state: "connected",
+          forVersion: 1,
+          result: {
+            provider_id: "prov_sys_ollama",
+            reachable: true,
+            protocol: "ollama_native",
+            models: [],
+            chat_models: ["qwen3:8b"],
+            embedding_models: [],
+            error_code: null,
+            error: null,
+            config_version: 1,
+            probed_at: "2026-12-01T00:00:00Z",
+            from_cache: false,
+          },
+        },
+        prov_user_relay: {
+          state: "unreachable",
+          forVersion: 1,
+          result: {
+            provider_id: "prov_user_relay",
+            reachable: false,
+            protocol: null,
+            models: [],
+            chat_models: [],
+            embedding_models: [],
+            error_code: "connect_refused",
+            error: "Offline",
+            config_version: 1,
+            probed_at: "2026-12-01T00:00:00Z",
+            from_cache: false,
+          },
+        },
+      },
+      "system"
+    );
+    expect(healthy.map((p) => p.id)).toEqual(["prov_sys_ollama"]);
+  });
+
+  it("resolves curated suggestions strictly from live probed chat models and sorts AI Horde by workers", () => {
+    const orActor = resolveCuratedSuggestions({
+      providerType: "openrouter",
+      chatModels: [
+        "anthropic/claude-3.7-sonnet",
+        "deepseek/deepseek-chat",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "unrelated/model",
+      ],
+      role: "actor",
+    });
+    expect(orActor.map((s) => s.modelId)).toEqual([
+      "anthropic/claude-3.7-sonnet",
+      "deepseek/deepseek-chat",
+      "meta-llama/llama-3.3-70b-instruct:free",
+    ]);
+
+    // Never returns models absent from live catalog
+    const missingCatalog = resolveCuratedSuggestions({
+      providerType: "openrouter",
+      chatModels: ["custom/only-this-model"],
+      role: "actor",
+    });
+    expect(missingCatalog).toEqual([]);
+
+    const horde = resolveCuratedSuggestions({
+      providerType: "aihorde",
+      chatModels: ["low-worker", "high-worker"],
+      modelsInfo: [
+        { name: "low-worker", size_mb: 0, parameter_size: "", quantization_level: "", family: "", is_embedding: false, workers: 1 },
+        { name: "high-worker", size_mb: 0, parameter_size: "", quantization_level: "", family: "", is_embedding: false, workers: 14 },
+      ],
+      role: "actor",
+    });
+    expect(horde[0].modelId).toBe("high-worker");
+    expect(horde[0].rationale).toContain("14 active volunteer workers");
+  });
+
+  it("computes parallel vs sequential dispatch and builds Admin/Profile patches safely", () => {
+    expect(
+      computeRecommendedDispatchMode({
+        actorProviderType: "openrouter",
+        actorIsLocal: false,
+        clerkProviderType: "openrouter",
+        clerkIsLocal: false,
+        clerkMirrorsActor: false,
+      })
+    ).toBe("parallel");
+
+    // Hybrid Cloud Storyteller + Local Ollama Assistant MUST remain sequential
+    expect(
+      computeRecommendedDispatchMode({
+        actorProviderType: "openrouter",
+        actorIsLocal: false,
+        clerkProviderType: "ollama",
+        clerkIsLocal: true,
+        clerkMirrorsActor: false,
+      })
+    ).toBe("sequential");
+
+    expect(
+      areMemoryBudgetsCustomized({
+        workingMemoryTurns: 12,
+        episodicChunkSize: 6,
+        recallBudgetProseTokens: 450,
+        actorMaxTokens: 1024,
+      })
+    ).toBe(false);
+    expect(
+      areMemoryBudgetsCustomized({
+        workingMemoryTurns: 24,
+        episodicChunkSize: 6,
+        recallBudgetProseTokens: 450,
+        actorMaxTokens: 1024,
+      })
+    ).toBe(true);
+
+    const adminWithRouting = {
+      ...BASE_SETTINGS,
+      model_routing: { enabled: true, classifier_profile: null, fallback_rule_id: null, rules: [] },
+    };
+    const nextAdmin = buildAdminSettingsPatch(adminWithRouting, {
+      actorProviderId: "prov_or",
+      actorProviderType: "openrouter",
+      actorModel: "anthropic/claude-3.7-sonnet",
+      actorContextSize: null,
+      clerkProviderId: "prov_or",
+      clerkProviderType: "openrouter",
+      clerkModel: "google/gemini-2.5-flash",
+      clerkContextSize: null,
+      clerkMirrorsActor: false,
+      clerkRunOnCpu: false,
+      dispatchMode: "parallel",
+      budgetProfile: "cloud",
+      applyBudgets: true,
+      pauseRouting: false,
+    });
+    expect(nextAdmin.agent_dispatch_mode).toBe("parallel");
+    expect(nextAdmin.memory_config.working_memory_turns).toBe(BUDGET_PRESETS.cloud.workingMemoryTurns);
+    expect(nextAdmin.model_routing?.enabled).toBe(true); // unchecked by default
+
+    const profileRes: ProfileModelSettingsResponse = {
+      allow_user_model_overrides: true,
+      allow_user_providers: true,
+      has_override: false,
+      effective_actor_profile: BASE_SETTINGS.actor_profile,
+      effective_clerk_profile: BASE_SETTINGS.clerk_profile,
+      effective_working_memory_turns: 12,
+      default_actor_profile: BASE_SETTINGS.actor_profile,
+      default_clerk_profile: BASE_SETTINGS.clerk_profile,
+      default_working_memory_turns: 12,
+    };
+    const profilePatch = buildProfilePayloadPatch(profileRes, {
+      actorProviderId: "prov_or",
+      actorProviderType: "openrouter",
+      actorModel: "deepseek/deepseek-chat",
+      actorContextSize: null,
+      clerkProviderId: "prov_ollama",
+      clerkProviderType: "browser_ollama",
+      clerkModel: "qwen3:8b",
+      clerkContextSize: 8192,
+      clerkMirrorsActor: false,
+      clerkRunOnCpu: false,
+      dispatchMode: "sequential",
+      budgetProfile: "local",
+      applyBudgets: false,
+      pauseRouting: false,
+    });
+    expect(profilePatch.actor_profile?.model).toBe("deepseek/deepseek-chat");
+    expect(profilePatch.clerk_profile?.model).toBe("qwen3:8b");
+    expect(profilePatch.working_memory_turns).toBe(12);
+  });
+
+  it("renders OS-tabbed OllamaEnvGuide defaulting to Windows for both CORS and OLLAMA_MAX_LOADED_MODELS", () => {
+    const corsHtml = renderToStaticMarkup(
+      <OllamaEnvGuide
+        title="Ollama CORS Setup"
+        envVars={[{ name: "OLLAMA_ORIGINS", value: "https://cantina.example" }]}
+      />
+    );
+    expect(corsHtml).toContain("Windows");
+    expect(corsHtml).toContain("macOS");
+    expect(corsHtml).toContain("Linux");
+    expect(corsHtml).toContain("setx OLLAMA_ORIGINS");
+    expect(corsHtml).toContain("Quit &amp; reopen Ollama from the Windows system tray");
+
+    const maxModelsHtml = renderToStaticMarkup(
+      <OllamaEnvGuide
+        title="Keep both models loaded"
+        envVars={[
+          { name: "OLLAMA_MAX_LOADED_MODELS", value: "2" },
+          { name: "OLLAMA_ORIGINS", value: "https://cantina.example" },
+        ]}
+      />
+    );
+    expect(maxModelsHtml).toContain("OLLAMA_MAX_LOADED_MODELS");
+    expect(maxModelsHtml).toContain("OLLAMA_ORIGINS");
+  });
+
+  it("renders Help me choose and Guided Setup entry points appropriately across Admin, Profile BYOP, and HomeScreen", () => {
+    const emptyStore = makeStore([]);
+
+    const adminProvHtml = renderToStaticMarkup(
+      <ProvidersContext.Provider value={emptyStore}>
+        <ProvidersManager variant="admin" allowUserProviders={true} />
+      </ProvidersContext.Provider>
+    );
+    expect(adminProvHtml).toContain("Help me choose");
+
+    const byopEnabledHtml = renderToStaticMarkup(
+      <ProvidersContext.Provider value={emptyStore}>
+        <ProvidersManager variant="profile" allowUserProviders={true} />
+      </ProvidersContext.Provider>
+    );
+    expect(byopEnabledHtml).toContain("Help me choose");
+
+    const byopDisabledHtml = renderToStaticMarkup(
+      <ProvidersContext.Provider value={emptyStore}>
+        <ProvidersManager variant="profile" allowUserProviders={false} />
+      </ProvidersContext.Provider>
+    );
+    expect(byopDisabledHtml).not.toContain("Help me choose");
+
+    const adminModelsEmptyHtml = renderToStaticMarkup(
+      <ProvidersContext.Provider value={emptyStore}>
+        <AdminModelsTab
+          appSettingsForm={BASE_SETTINGS}
+          setAppSettingsForm={vi.fn()}
+          savingSettings={false}
+          modelsDeckInvalid={0}
+          setModelsDeckInvalid={vi.fn()}
+          staleEmbeddings={0}
+          reindexing={false}
+          handleReindex={vi.fn(async () => {})}
+          handleSaveSettings={vi.fn(async () => {})}
+          onOpenProvidersTab={vi.fn()}
+          onOpenWizard={vi.fn()}
+        />
+      </ProvidersContext.Provider>
+    );
+    expect(adminModelsEmptyHtml).toContain("Help me choose");
+    expect(adminModelsEmptyHtml).toContain("Open Providers");
+
+    const wgProvider = makeProvider({
+      id: "prov_wg",
+      name: "WebGPU",
+      type: "webgpu",
+      base_url: "webgpu://browser",
+    });
+    const relayValue: LocalRelayContextValue = {
+      currentUserId: "u1",
+      wsState: "connected",
+      hasBrowserProviders: true,
+      allProviders: [wgProvider],
+      browserProviders: [wgProvider],
+      activeJobs: 0,
+      webgpuSupported: true,
+      webgpuError: null,
+      webgpuCapabilities: WEBGPU_READY_CAPS,
+      cachedWebGpuModels: new Set(),
+      cachedWebGpuModelsLoaded: true,
+      refreshWebGpuCacheStatus: vi.fn(async () => {}),
+      webgpuLoadedModel: null,
+      webgpuProgress: null,
+      clampNotice: null,
+      dismissClampNotice: vi.fn(),
+      webgpuFailureRecovery: null,
+      dismissFailureRecovery: vi.fn(),
+      webgpuSpeedNudge: null,
+      dismissSpeedNudge: vi.fn(),
+      webgpuAutoDowngradedFrom: null,
+      dismissAutoDowngradeNotice: vi.fn(),
+      canEditWebGpuModel: true,
+      switchWebGpuModel: vi.fn(async () => {}),
+      preloadWebGpu: vi.fn(async () => {}),
+      unloadWebGpu: vi.fn(async () => {}),
+      refreshProviders: vi.fn(async () => {}),
+      ensureConnected: vi.fn(),
+    };
+
+    const homeHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <HomeScreen
+          personas={[]}
+          characters={[]}
+          worlds={[]}
+          campaigns={[]}
+          activePersona={null}
+          currentUser={{
+            id: "u1",
+            username: "admin",
+            display_name: "Admin",
+            role: "admin",
+            has_password: false,
+            passkeys: [],
+            created_at: "",
+            updated_at: "",
+          }}
+          singleUserMode={true}
+          onSelectCampaign={vi.fn()}
+          onInspectCharacter={vi.fn()}
+          onInspectWorld={vi.fn()}
+          onEditPersona={vi.fn()}
+          onNewCampaign={vi.fn()}
+          onNewCharacter={vi.fn()}
+          onNewWorld={vi.fn()}
+          onNewPersona={vi.fn()}
+          onSetActivePersona={vi.fn()}
+          onOpenProfile={vi.fn()}
+          onOpenAdmin={vi.fn()}
+          onOpenProviders={vi.fn()}
+          onOpenGuidedSetup={vi.fn()}
+          onOpenNotes={vi.fn()}
+          effectiveActorModel={{ providerId: "prov_wg", model: "Qwen2.5-3B-Instruct-q4f16_1-MLC" }}
+          onLogout={vi.fn()}
+        />
+      </LocalRelayContext.Provider>
+    );
+    expect(homeHtml).toContain("Guided Setup");
+  });
+
+  it("renders wizard steps for Hosting, Connect, Models (save costs + pull + OLLAMA_MAX_LOADED_MODELS), Review, and Done", () => {
+    const hostingUnsupportedHtml = renderToStaticMarkup(
+      <WizardHostingStep
+        scope="system"
+        zeroInstall={true}
+        localSelected={false}
+        cloudSelected={false}
+        probingWebGpu={false}
+        webgpuCapabilities={WEBGPU_UNSUPPORTED_CAPS}
+        onSelectZeroInstall={vi.fn()}
+        onToggleLocal={vi.fn()}
+        onToggleCloud={vi.fn()}
+        onFallbackAiHorde={vi.fn()}
+        onFallbackCloud={vi.fn()}
+      />
+    );
+    expect(hostingUnsupportedHtml).toContain("I don&#x27;t have anything set up");
+    expect(hostingUnsupportedHtml).not.toContain("Zero install");
+    expect(hostingUnsupportedHtml).toContain("AI Horde (Free)");
+    expect(hostingUnsupportedHtml).toContain("Cloud AI Service");
+
+    const connectByopLmStudioHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="user"
+        daemonId="lmstudio"
+        placement="browser"
+        url="http://localhost:1234/v1"
+        matchingExisting={null}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(connectByopLmStudioHtml).toContain("Browser Relay currently supports Ollama only");
+    expect(connectByopLmStudioHtml).not.toContain("Test CORS");
+
+    const healthyOllama = makeProvider({ id: "prov_h_ollama", name: "Local Ollama", type: "ollama" });
+    const modelsHybridHtml = renderToStaticMarkup(
+      <WizardModelsStep
+        scope="system"
+        singleUserMode={false}
+        zeroInstall={false}
+        webgpuCapabilities={null}
+        localSnapshot={null}
+        cloudSnapshot={{
+          providerId: null,
+          providerName: "OpenRouter",
+          providerType: "openrouter",
+          presetId: "openrouter",
+          baseUrl: "https://openrouter.ai/api/v1",
+          chatModels: ["anthropic/claude-3.7-sonnet", "google/gemini-2.5-flash"],
+          modelsInfo: [],
+          protocol: "openai_compat",
+          reusedExisting: false,
+          isLocal: false,
+        }}
+        healthyOllamaProviders={[healthyOllama]}
+        selectedHealthyOllamaId="prov_h_ollama"
+        healthyOllamaModels={["qwen3:8b"]}
+        healthyOllamaModelsInfo={[]}
+        actorModel="anthropic/claude-3.7-sonnet"
+        clerkModel="qwen3:8b"
+        assistantMode="hybrid_local"
+        clerkRunOnCpu={false}
+        recheckingLocal={false}
+        onChangeActorModel={vi.fn()}
+        onChangeClerkModel={vi.fn()}
+        onChangeAssistantMode={vi.fn()}
+        onSelectHealthyOllamaId={vi.fn()}
+        onChangeClerkRunOnCpu={vi.fn()}
+        onRecheckLocalModels={vi.fn()}
+        onAddLocalAssistant={vi.fn()}
+      />
+    );
+    expect(modelsHybridHtml).toContain("Healthy Ollama detected");
+    expect(modelsHybridHtml).toContain("Local Ollama (save costs)");
+    expect(modelsHybridHtml).not.toContain("$0 background tokens");
+
+    const modelsSplitOllamaHtml = renderToStaticMarkup(
+      <WizardModelsStep
+        scope="system"
+        singleUserMode={true}
+        zeroInstall={false}
+        webgpuCapabilities={null}
+        localSnapshot={{
+          providerId: "prov_ollama",
+          providerName: "Ollama",
+          providerType: "ollama",
+          presetId: "ollama",
+          baseUrl: "http://localhost:11434",
+          chatModels: ["mistral-nemo:12b", "qwen3:8b"],
+          modelsInfo: [],
+          protocol: "ollama_native",
+          reusedExisting: true,
+          isLocal: true,
+        }}
+        cloudSnapshot={null}
+        healthyOllamaProviders={[]}
+        selectedHealthyOllamaId={null}
+        healthyOllamaModels={[]}
+        healthyOllamaModelsInfo={[]}
+        actorModel="mistral-nemo:12b"
+        clerkModel="qwen3:8b"
+        assistantMode="same_provider"
+        clerkRunOnCpu={false}
+        recheckingLocal={false}
+        onChangeActorModel={vi.fn()}
+        onChangeClerkModel={vi.fn()}
+        onChangeAssistantMode={vi.fn()}
+        onSelectHealthyOllamaId={vi.fn()}
+        onChangeClerkRunOnCpu={vi.fn()}
+        onRecheckLocalModels={vi.fn()}
+        onAddLocalAssistant={vi.fn()}
+      />
+    );
+    expect(modelsSplitOllamaHtml).toContain("OLLAMA_MAX_LOADED_MODELS");
+
+    const reviewRoutingHtml = renderToStaticMarkup(
+      <WizardReviewStep
+        mode="review"
+        scope="system"
+        actorProviderLabel="OpenRouter"
+        actorModel="anthropic/claude-3.7-sonnet"
+        actorContextCapLabel={null}
+        clerkMirrorsActor={false}
+        clerkProviderLabel="Local Ollama"
+        clerkModel="qwen3:8b"
+        clerkRunOnCpu={false}
+        dispatchMode="sequential"
+        hybridDispatchForcedSequential={true}
+        budgetPreset={BUDGET_PRESETS.local}
+        budgetsCustomized={true}
+        applyBudgets={false}
+        routingEnabled={true}
+        pauseRouting={false}
+        onChangeApplyBudgets={vi.fn()}
+        onChangePauseRouting={vi.fn()}
+        isWebGpu={false}
+        webgpuAlreadyLoaded={false}
+        webgpuProgress={null}
+        preloadingWebGpu={false}
+        preloadError={null}
+        onPreloadWebGpu={vi.fn()}
+        onDone={vi.fn()}
+        onFineTuneInModels={vi.fn()}
+      />
+    );
+    expect(reviewRoutingHtml).toContain("Situational Model Routing is currently enabled");
+    expect(reviewRoutingHtml).toContain("unchecked by default because your current budgets were customized");
+
+    const doneWebGpuHtml = renderToStaticMarkup(
+      <WizardReviewStep
+        mode="done"
+        scope="system"
+        actorProviderLabel="WebGPU"
+        actorModel="Qwen2.5-3B-Instruct-q4f16_1-MLC"
+        actorContextCapLabel="4k ctx cap"
+        clerkMirrorsActor={true}
+        clerkProviderLabel="WebGPU"
+        clerkModel="Qwen2.5-3B-Instruct-q4f16_1-MLC"
+        clerkRunOnCpu={false}
+        dispatchMode="sequential"
+        hybridDispatchForcedSequential={false}
+        budgetPreset={BUDGET_PRESETS.webgpu}
+        budgetsCustomized={false}
+        applyBudgets={true}
+        routingEnabled={false}
+        pauseRouting={false}
+        onChangeApplyBudgets={vi.fn()}
+        onChangePauseRouting={vi.fn()}
+        isWebGpu={true}
+        webgpuAlreadyLoaded={false}
+        webgpuProgress={null}
+        preloadingWebGpu={false}
+        preloadError={null}
+        onPreloadWebGpu={vi.fn()}
+        onDone={vi.fn()}
+        onFineTuneInModels={vi.fn()}
+      />
+    );
+    expect(doneWebGpuHtml).toContain("You&#x27;re all set!");
+    expect(doneWebGpuHtml).toContain("Pre-download model now");
+    expect(doneWebGpuHtml).toContain("Fine-tune in Models");
+  });
+});

@@ -36,6 +36,7 @@ export interface AdminModalProps {
   currentUser: UserProfile;
   singleUserMode: boolean;
   initialTab?: AdminModalTab;
+  initialOpenWizard?: boolean;
   inactiveUserPurgeDays?: number | null;
   onClose: () => void;
   onCurrentUserUpdated: (updated: UserProfile) => void;
@@ -48,6 +49,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
   currentUser,
   singleUserMode,
   initialTab,
+  initialOpenWizard = false,
   inactiveUserPurgeDays = null,
   onClose,
   onCurrentUserUpdated,
@@ -60,6 +62,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
       ? "users"
       : (initialTab ?? "users")
   );
+  const [wizardOpen, setWizardOpen] = useState(Boolean(initialOpenWizard));
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(
@@ -193,7 +196,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
   useModalDialog({
     isOpen: true,
     onClose,
-    disableEscape: Boolean(feedback || pendingPurgeConfirm),
+    disableEscape: Boolean(feedback || pendingPurgeConfirm || wizardOpen),
     dialogRef,
   });
 
@@ -407,10 +410,21 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
           {activeTab === "providers" && (
             <ProvidersManager
               variant="admin"
+              singleUserMode={singleUserMode}
               allowUserProviders={!!appSettingsForm?.allow_user_providers}
               credentialStoreMode={
                 appSettingsForm?.provider_credential_store ?? "prefer_server"
               }
+              wizardOpenExternal={wizardOpen}
+              onWizardOpenChange={setWizardOpen}
+              onOpenModelsTab={() => handleSelectTab("models")}
+              appSettingsForm={appSettingsForm}
+              onAdminSettingsApplied={(updated) => {
+                setAppSettingsForm(updated);
+                setStaleEmbeddings(updated.stale_embedding_entries);
+                onSettingsUpdated?.(updated);
+                setStatusMsg("Guided model setup saved.");
+              }}
             />
           )}
 
@@ -428,6 +442,10 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
               handleSaveSettings={handleSaveSettings}
               singleUserMode={singleUserMode}
               onOpenProvidersTab={() => handleSelectTab("providers")}
+              onOpenWizard={() => {
+                handleSelectTab("providers");
+                setWizardOpen(true);
+              }}
             />
           )}
 
