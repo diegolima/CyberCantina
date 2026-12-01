@@ -6,6 +6,7 @@ This directory contains versioned feature requirements, architectural designs, r
 - Every non-trivial feature or architectural change must have a dedicated package directory: `docs/features/TBD-<feature-slug>/` while in progress, renamed to `docs/features/<semver>-<feature-slug>/` at merge time.
 - Create the isolated feature worktree (`scripts/worktree.sh create <slug>`) **before** authoring the feature package so `main` stays clean during parallel ideation.
 - Author `FRD.md`, `REVIEW.md`, and `PLAN.md` (plus optional `ARCHITECTURE.md`) and **stop for explicit user approval** before writing production code (unless the user explicitly waives the package).
+- Multi-feature initiatives live in `docs/epics/<epic-slug>.md`. Child feature packages link back via `epic: <epic-slug>` in frontmatter; read the linked epic doc before designing or implementing, and update the epic's roadmap table only at merge time so parallel worktrees do not collide.
 - Living end-user guides and setup tutorials belong in the [cybercantina-wiki](https://github.com/diegolima/cybercantina/wiki). Record planned `../cybercantina-wiki` page/section updates inside `PLAN.md` during implementation and apply/commit them at merge time so parallel features do not collide on `master`.
 
 ## Directory Structure per Feature
@@ -22,6 +23,7 @@ Each document should include frontmatter or a standardized header:
 ```markdown
 ---
 feature: <feature-slug>
+# epic: <epic-slug>   # optional; if set, read docs/epics/<epic-slug>.md first
 target_version: TBD   # stamped to <semver> upon merge
 document_type: frd | architecture | review | plan
 status: draft | under_review | approved | in_progress | completed | superseded

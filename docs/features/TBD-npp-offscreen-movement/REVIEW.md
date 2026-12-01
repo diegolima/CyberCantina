@@ -2,11 +2,14 @@
 feature: npp-offscreen-movement
 target_version: TBD
 document_type: review
-status: draft
-last_updated: 2026-11-24
+status: superseded
+last_updated: 2026-12-01
 ---
 
 # Pre-Implementation Review — NPP Off-Screen Movement & Navigation Engine (`TBD`)
+
+> [!NOTE]
+> **Superseded:** This standalone draft has been superseded by the [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md). Its trap analyses and mitigations are carried forward into **Feature #2 (Deterministic Off-Screen Movement Engine)**.
 
 ## Key Architectural Traps & Mitigations
 

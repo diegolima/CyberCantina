@@ -2,11 +2,15 @@
 feature: npp-offscreen-movement
 target_version: TBD
 document_type: frd
-status: draft
-last_updated: 2026-11-24
+status: superseded
+last_updated: 2026-12-01
 ---
 
 # Feature Requirements Document (FRD)
+
+> [!NOTE]
+> **Superseded:** This standalone draft has been superseded by the [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md). Its core deterministic Dijkstra navigation and node-anchored `in_transit` invariants are absorbed into **Feature #2 (Deterministic Off-Screen Movement Engine)** and extended with solo NPC unification and **Feature #3 (Clock-Driven Routines)**.
+
 ## Non-Player Party (NPP) Off-Screen Movement & Navigation Engine
 
 **Status:** Draft (`TBD`)  
