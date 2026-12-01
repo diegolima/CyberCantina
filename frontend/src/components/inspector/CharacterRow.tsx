@@ -1,10 +1,11 @@
 import React from "react";
-import { BookOpen, MapPin, User, Users } from "lucide-react";
+import { BookOpen, Clock, MapPin, User, Users } from "lucide-react";
 import {
   CharacterRecord,
   CharacterStateSnapshot,
   getPhysicalStanceMeta,
 } from "../../types";
+import type { SchedulePillInfo } from "../../utils/movementHelpers";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
 import { ChangeDot, MiniMoodBars } from "./InspectorPrimitives";
 
@@ -22,6 +23,8 @@ interface CharacterRowProps {
   partyName?: string | null;
   /** Transit / off-screen route status label when present. */
   transitStatusLabel?: string | null;
+  /** Compact Mode 2 upcoming/overdue schedule pill when co-present and active. */
+  schedulePill?: SchedulePillInfo | null;
   /** Whether to prefix line 2 with the `Present` indicator when co-present. */
   showPresenceLabel?: boolean;
   /** Open this character directly in the Codex on the Current tab. */
@@ -38,6 +41,7 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
   partyRole = null,
   partyName = null,
   transitStatusLabel = null,
+  schedulePill = null,
   showPresenceLabel = true,
   onOpenInCodex,
 }) => {
@@ -119,6 +123,15 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
                   title={stanceTitle}
                 >
                   {stanceMeta.label}
+                </span>
+              )}
+              {isPresent && schedulePill && (
+                <span
+                  className={`schedule-pill schedule-pill--${schedulePill.tone}`}
+                  title={schedulePill.title || schedulePill.label}
+                >
+                  <Clock size={9} />
+                  <span>{schedulePill.label}</span>
                 </span>
               )}
               {moodChanged && <ChangeDot title="Mood shifted this turn" />}

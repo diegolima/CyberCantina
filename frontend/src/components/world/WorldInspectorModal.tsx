@@ -126,6 +126,7 @@ interface WorldInspectorModalProps {
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
   characterRecords?: Record<string, CharacterRecord>;
+  worldTimestamp?: string | null;
   isMutatingLocked?: boolean;
   onBackToSeed?: () => void;
   onCommitDraft?: (payload: {
@@ -194,6 +195,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
   parties = [],
   characterStates = {},
   characterRecords = {},
+  worldTimestamp = null,
   isMutatingLocked = false,
   onBackToSeed,
   onCommitDraft,
@@ -1306,6 +1308,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
                 parties={parties}
                 characterStates={characterStates}
                 characterRecords={characterRecords}
+                worldTimestamp={worldTimestamp}
                 worldArtifactLore={loreNodes.filter(
                   (ln) => ln.category === "artifact"
                 )}

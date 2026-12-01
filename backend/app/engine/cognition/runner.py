@@ -14,6 +14,7 @@ from app.engine.affective_engine import (
     render_zone4_affective_block,
 )
 from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import (
     CharacterWhisper,
@@ -65,6 +66,7 @@ from app.schemas.world import (
     LocationNode,
     NeighborLocationView,
     WorldRecord,
+    resolve_revealed_edge_pairs,
 )
 
 from app.engine.cognition.heuristics import (
@@ -124,6 +126,7 @@ async def run_character_cognition_agent(
     world_timestamp: str | None = None,
     character_name_map: Mapping[str, str] | None = None,
     recent_arrivals_cue: str = "",
+    non_secret_reachable_location_ids: set[str] | None = None,
 ) -> CognitionBlock:
     """Execute a single character subconscious cognition agent turn."""
     template = system_prompt_template or get_default_prompt(
@@ -469,6 +472,24 @@ async def run_character_cognition_agent(
 
     eff_parties = list(active_parties or [])
     party_name_map = {**co_present_name_map, character.id: character.name}
+    eff_reachable_ids = non_secret_reachable_location_ids
+    if eff_reachable_ids is None and branch_turns:
+        cog_leaf = branch_turns[-1]
+        cog_rev_ids = set(cog_leaf.world_snapshot.revealed_edge_ids or ())
+        cog_rev_pairs = resolve_revealed_edge_pairs(world.edges, cog_rev_ids)
+        cog_start_id = next(
+            (loc.id for loc in world.locations if loc.is_starting_location),
+            world.locations[0].id if world.locations else active_location.id,
+        )
+        eff_reachable_ids = compute_non_secret_reachable_location_ids(
+            world.locations,
+            world.edges,
+            start_location_id=cog_start_id,
+            revealed_edge_ids=cog_rev_ids,
+            revealed_edge_pairs=cog_rev_pairs,
+            visited_location_ids=cog_leaf.world_snapshot.visited_location_ids or (),
+            current_location_id=active_location.id,
+        )
     party_cognition_section = render_cognition_party_context(
         character_id=character.id,
         character_name=character.name,
@@ -478,6 +499,10 @@ async def run_character_cognition_agent(
         character_name_map=party_name_map,
         character_state=previous_state,
         persona_name=known_persona.name if known_persona is not None else None,
+        world_timestamp=world_timestamp,
+        world_edges=world.edges,
+        location_names={loc.id: loc.name for loc in world.locations},
+        non_secret_reachable_location_ids=eff_reachable_ids,
     )
     party_ctx_block = f"{party_cognition_section}\n\n" if party_cognition_section else ""
     arrivals_ctx_block = (
@@ -783,6 +808,7 @@ async def run_phase3_multi_cognition(
                         world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
                         character_name_map=context.character_name_map,
                         recent_arrivals_cue=context.recent_arrivals_cue,
+                        non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
                     )
                 used_fallback = False
             except ContentFilterBlockedError:
@@ -890,6 +916,7 @@ async def run_phase3_multi_cognition(
                     world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
                     character_name_map=context.character_name_map,
                     recent_arrivals_cue=context.recent_arrivals_cue,
+                    non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
                 )
                 used_fallback = False
             except ContentFilterBlockedError:

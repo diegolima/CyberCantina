@@ -13,9 +13,11 @@ import {
 import { getActiveParties, getCharacterParty } from "../../utils/partyHelpers";
 import {
   computeNonSecretReachableLocationIds,
+  evaluateRoutinePlanDisplay,
   formatTransitStatusLabel,
   getCharacterEffectiveMovementPlan,
   isCharacterInTransit,
+  type SchedulePillInfo,
 } from "../../utils/movementHelpers";
 import type { MovementPlan } from "../../types";
 import { containerHasVisitedDescendants } from "../map/mapValidation";
@@ -152,6 +154,8 @@ export interface CodexCampaignCharacterEntry {
   partyName?: string | null;
   movementPlan?: MovementPlan | null;
   transitStatusLabel?: string | null;
+  schedulePill?: SchedulePillInfo | null;
+  routineScheduleSummary?: string | null;
 }
 
 export interface CodexSearchHit {
@@ -988,9 +992,21 @@ export function buildCampaignCharacterEntries(
       activeParties,
       effectiveStates
     );
+    const worldTs = bundle.current_world_snapshot.world_timestamp;
     const transitStatusLabel = movementPlan
-      ? formatTransitStatusLabel(movementPlan, locNameRecord, playerReachableIds)
+      ? formatTransitStatusLabel(movementPlan, locNameRecord, playerReachableIds, worldTs)
       : null;
+    const routineEval =
+      movementPlan?.mode === "routine"
+        ? evaluateRoutinePlanDisplay({
+            plan: movementPlan,
+            currentLocationId: state.current_location_id,
+            worldTimestamp: worldTs,
+            edges: bundle.visible_edges ?? [],
+            locNameById: locNameRecord,
+            allowedLocationIds: playerReachableIds,
+          })
+        : null;
     const partyRole = cParty
       ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)
         ? "player_party"
@@ -1009,6 +1025,8 @@ export function buildCampaignCharacterEntries(
         partyName: cParty?.name ?? null,
         movementPlan,
         transitStatusLabel,
+        schedulePill: isPresent ? routineEval?.herePill ?? null : null,
+        routineScheduleSummary: routineEval?.codexSummary ?? null,
       },
     ];
   });

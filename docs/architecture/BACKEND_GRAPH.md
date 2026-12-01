@@ -28,7 +28,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.llm_client` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.mentions` | `app.schemas` |
 | `app.engine.model_router` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
-| `app.engine.movement` | `app.schemas` |
+| `app.engine.movement` | `app.engine.world_clock`, `app.schemas` |
 | `app.engine.parties` | `app.engine.movement`, `app.schemas` |
 | `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.phase2_context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.context`, `app.engine.mentions`, `app.engine.parties`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
@@ -185,6 +185,7 @@ graph TD
     app.engine.model_router --> app.providers
     app.engine.model_router --> app.schemas
     app.engine.model_router --> app.security
+    app.engine.movement --> app.engine.world_clock
     app.engine.movement --> app.schemas
     app.engine.parties --> app.engine.movement
     app.engine.parties --> app.schemas

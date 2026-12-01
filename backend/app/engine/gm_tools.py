@@ -32,6 +32,7 @@ from app.engine.gm_talk import (
     strip_reasoning_blocks,
 )
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
+from app.engine.movement import mask_movement_plan_for_player
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.schemas.gm import (
     GmCodexProposal,
@@ -497,6 +498,21 @@ async def execute_gm_tool(
                 return {"error": "Character not found."}, sources, None
             char = matches[0]
             state = bundle.character_states.get(char.id)
+            serialized_movement_plan: dict[str, Any] | None = None
+            if state is not None and state.movement_plan is not None:
+                if vis.unlock_lore:
+                    serialized_movement_plan = state.movement_plan.model_dump()
+                else:
+                    masked_mp = mask_movement_plan_for_player(
+                        state.movement_plan,
+                        edges=bundle.visible_edges,
+                        revealed_edge_ids=vis.revealed_edge_ids,
+                        revealed_edge_pairs=vis.revealed_edge_pairs,
+                        non_secret_reachable_ids=vis.non_secret_reachable_ids or None,
+                    )
+                    serialized_movement_plan = (
+                        masked_mp.model_dump() if masked_mp is not None else None
+                    )
             sources.append(GmSourceRef(kind="character", id=char.id, label=char.name))
             return (
                 {
@@ -510,26 +526,7 @@ async def execute_gm_tool(
                         if state is not None and state.arc_objective is not None
                         else None
                     ),
-                    "movement_plan": (
-                        (
-                            state.movement_plan.model_dump()
-                            if vis.unlock_lore
-                            else {
-                                "status": state.movement_plan.status,
-                                "in_transit": state.movement_plan.in_transit,
-                                "waypoints": [
-                                    w
-                                    for w in state.movement_plan.waypoints
-                                    if w in vis.non_secret_reachable_ids
-                                ]
-                                if vis.non_secret_reachable_ids
-                                else list(state.movement_plan.waypoints),
-                                "known_secret_links": [],
-                            }
-                        )
-                        if state is not None and state.movement_plan is not None
-                        else None
-                    ),
+                    "movement_plan": serialized_movement_plan,
                     "summary": _format_character_detail(char, state, vis=vis, detailed=True),
                 },
                 sources,

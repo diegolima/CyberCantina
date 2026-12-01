@@ -98,6 +98,7 @@ depends_on = [
 [[modules]]
 path = "app.engine.movement"
 depends_on = [
+    "app.engine.world_clock",
     "app.schemas",
 ]
 

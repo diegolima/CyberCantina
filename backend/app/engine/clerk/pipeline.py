@@ -1607,6 +1607,7 @@ async def run_phase5_post_turn_clerk(
         updated_char_plans_out=phase5_char_plans,
         edges=world_rec.edges if world_rec is not None else (),
         valid_location_ids={loc.id for loc in world_rec.locations} if world_rec is not None else set(),
+        world_timestamp=new_timestamp,
     )
     updated_world_snapshot.parties = resolved_parties
 
@@ -1966,6 +1967,8 @@ async def run_phase5_post_turn_clerk(
             elapsed_minutes=turn_elapsed,
             skip_party_ids=pre_on_scene_party_ids,
             skip_character_ids=pre_on_scene_char_ids,
+            prev_world_timestamp=current_timestamp,
+            new_world_timestamp=new_timestamp,
         )
         updated_world_snapshot.parties = final_parties
 

@@ -1,4 +1,5 @@
 export const USER_PARTY_MEMBER_ID = "user" as const;
+export const SECRET_ROUTINE_LOCATION_SENTINEL = "__secret__" as const;
 
 export type TravelIntent = "default" | "stay_behind" | "follow_player";
 export type PartyInviteDecision = "accept" | "refuse";
@@ -27,6 +28,17 @@ export interface MovementLinkOverride {
   bidirectional: boolean;
 }
 
+export interface RoutineEntry {
+  target_time: string;
+  location_id: string;
+  label?: string | null;
+}
+
+export interface StartingRoutineSpec {
+  routine_entries: RoutineEntry[];
+  unit_speed_modifier?: number;
+}
+
 export interface MovementPlan {
   mode?: MovementPlanMode;
   target_location_ids: string[];
@@ -35,6 +47,7 @@ export interface MovementPlan {
   unit_speed_modifier: number;
   known_secret_links: MovementLinkOverride[];
   bypass_blocked_links: MovementLinkOverride[];
+  routine_entries?: RoutineEntry[];
   status: MovementPlanStatus;
   status_reason?: string | null;
   target_index: number;
@@ -42,6 +55,13 @@ export interface MovementPlan {
   leg_elapsed_minutes: number;
   dwell_remaining_minutes: number;
   in_transit: boolean;
+  scheduled_departure_at?: string | null;
+  scheduled_arrival_at?: string | null;
+  delayed_target_location_id?: string | null;
+  delayed_target_time?: string | null;
+  delayed_label?: string | null;
+  intended_departure_time?: string | null;
+  late_by_minutes?: number;
 }
 
 export interface MovementEvent {
@@ -60,7 +80,9 @@ export interface MovementEvent {
 
 export interface MovementPlanUpdatePayload {
   clear?: boolean;
+  mode?: MovementPlanMode;
   target_location_ids?: string[];
+  routine_entries?: RoutineEntry[];
   loop?: boolean;
   dwell_minutes?: number;
   unit_speed_modifier?: number;
@@ -121,6 +143,7 @@ export interface StartingNpcPartySpec {
   leader_id?: string | null;
   name?: string | null;
   shared_goal?: string | null;
+  routine?: StartingRoutineSpec | null;
 }
 
 export interface LocationOverrideOptions {

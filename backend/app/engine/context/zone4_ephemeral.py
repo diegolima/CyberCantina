@@ -13,6 +13,7 @@ from app.engine.affective_engine import (
     seed_initial_care_state,
 )
 from app.engine.mentions import DecomposedUserMessage
+from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.engine.parties import render_zone4_party_and_movement_blocks
 from app.engine.world_clock import describe_world_timestamp
 from app.schemas.character import (
@@ -40,6 +41,7 @@ from app.schemas.world import (
     WorldRecord,
     format_distance_meters,
     format_exit_travel_phrase,
+    resolve_revealed_edge_pairs,
 )
 
 from app.engine.context.lore_scope import (
@@ -235,6 +237,7 @@ def build_zone4_ephemeral_tail_frame(
     narrative_voice: str | None = None,
     routing_prompt_addendum: str = "",
     recent_arrivals_cue: str = "",
+    non_secret_reachable_location_ids: set[str] | None = None,
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     discovered_set = newly_discovered_edge_ids or set()
@@ -728,6 +731,28 @@ def build_zone4_ephemeral_tail_frame(
         if active_parties is not None
         else list(world_snapshot.parties or [])
     )
+    eff_reachable_ids = non_secret_reachable_location_ids
+    if eff_reachable_ids is None and world is not None:
+        z4_rev_ids = set(world_snapshot.revealed_edge_ids or ())
+        z4_rev_pairs = resolve_revealed_edge_pairs(world.edges, z4_rev_ids)
+        z4_start_id = next(
+            (loc.id for loc in world.locations if loc.is_starting_location),
+            world.locations[0].id if world.locations else active_location.id,
+        )
+        eff_reachable_ids = compute_non_secret_reachable_location_ids(
+            world.locations,
+            world.edges,
+            start_location_id=z4_start_id,
+            revealed_edge_ids=z4_rev_ids,
+            revealed_edge_pairs=z4_rev_pairs,
+            visited_location_ids=world_snapshot.visited_location_ids or (),
+            current_location_id=active_location.id,
+        )
+    z4_states = (
+        all_character_states
+        if all_character_states is not None
+        else {character.id: character_state}
+    )
     party_and_movement_section = render_zone4_party_and_movement_blocks(
         active_parties=eff_parties,
         active_location_id=active_location.id,
@@ -737,6 +762,11 @@ def build_zone4_ephemeral_tail_frame(
         established_cognitions=established_cognitions,
         character_name_map=name_lookup_local,
         persona_name=persona_snapshot.name if persona_snapshot else None,
+        character_states=z4_states,
+        world_timestamp=world_snapshot.world_timestamp,
+        world_edges=world.edges if world is not None else (),
+        location_names={loc.id: loc.name for loc in world.locations} if world is not None else {active_location.id: active_location.name},
+        non_secret_reachable_location_ids=eff_reachable_ids,
     )
 
     rev_prop_ids = newly_revealed_prop_ids or set()

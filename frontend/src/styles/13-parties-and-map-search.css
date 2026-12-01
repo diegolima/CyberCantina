@@ -1434,3 +1434,121 @@
   border: 1px solid var(--amber-border-subtle);
   background: var(--amber-bg-subtle);
 }
+
+/* Mode 2 Clock-Driven Routines Editor & Stop Chips */
+.movement-mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass-1);
+  border: 1px solid var(--border-glass-subtle);
+  align-self: flex-start;
+}
+
+.movement-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 0.72rem;
+  border-radius: var(--radius-sm);
+  border-color: transparent;
+  background: transparent;
+}
+
+.movement-mode-tab--active {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-fg);
+}
+
+.movement-clock-lock-note {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-glass-1);
+  border: 1px solid var(--border-glass-subtle);
+}
+
+.routine-stops-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.routine-stop-row,
+.routine-add-stop-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.routine-time-input {
+  width: 84px;
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  padding: 4px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-loc-select {
+  flex: 1 1 130px;
+  min-width: 120px;
+  font-size: 0.74rem;
+  padding: 4px 7px;
+}
+
+.routine-label-input {
+  flex: 1 1 110px;
+  min-width: 100px;
+  font-size: 0.74rem;
+  padding: 4px 7px;
+}
+
+.routine-overlap-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  color: var(--amber-fg-soft);
+  background: var(--status-warning-bg-subtle);
+  border: 1px solid var(--status-warning-border-subtle);
+}
+
+.routine-notice-info {
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  color: var(--violet-fg-soft);
+  background: var(--violet-bg-subtle);
+  border: 1px solid var(--violet-border-subtle);
+}
+
+.routine-stop-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.routine-stop-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  color: var(--text-secondary);
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-glass-subtle);
+}
+
+.routine-stop-chip--active {
+  color: var(--cyan-fg);
+  background: var(--cyan-bg-subtle);
+  border-color: var(--cyan-border-subtle);
+}

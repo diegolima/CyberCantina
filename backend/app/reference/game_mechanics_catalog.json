@@ -878,9 +878,13 @@
         "disband",
         "npc party",
         "leader",
-        "persuasion"
+        "persuasion",
+        "routine",
+        "schedule",
+        "clock",
+        "departure"
       ],
-      "in_one_line": "Parties group co-located characters so companions travel together across exits while enforcing strict same-room co-location and single-party membership.",
+      "in_one_line": "Parties group co-located characters so companions travel together across exits while off-screen NPC parties and solo NPCs can follow ordered routes or daily clock routines.",
       "scales": [
         {
           "label": "/party [invite|kick|leave|disband] [@Name ...] [message]",
@@ -896,15 +900,20 @@
           "label": "NPC-Only Party",
           "range_or_tag": "NPC Party · Leader",
           "meaning": "Groups of 2+ co-located NPCs traveling together under an elected leader (formed in New Campaign Step 3, via Party modal, or when you leave 2+ companions behind)."
+        },
+        {
+          "label": "Daily Routines",
+          "range_or_tag": "HH:MM Clock",
+          "meaning": "Timed daily stops (requires YYYY-MM-DD HH:MM clock) that compute shortest-path departure lead times, pause cleanly for conversations while signaling overdue/upcoming schedule pressure, and fast-forward across multi-day skips."
         }
       ],
       "how_it_changes": [
-        "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader and optional goal (Character Greeting openings require at least one character starting with you).",
+        "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader, optional goal, and (on parseable YYYY-MM-DD HH:MM clocks) an initial Daily Routine when 2+ non-secret spawn locations exist (Character Greeting openings require at least one character starting with you).",
         "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
-        "If a party splits across rooms, any 2+ cluster staying together remains an NPC-only party while isolated singletons leave cleanly (and 2-member NPC parties splitting down to 1 transfer any active off-screen route to that remaining solo character).",
-        "Off-screen NPC parties and solo NPCs can be assigned deterministic multi-stop or cyclic patrol routes in the Party Management modal; transit advances per timed turn along shortest weighted links, hides in-transit characters from room presence, and automatically pauses with an arrival cue if a traveler walks into your room.",
-        "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret transit waypoints in Player Mode.",
-        "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically."
+        "If a party splits across rooms, any 2+ cluster staying together remains an NPC-only party while isolated singletons leave cleanly (and 2-member NPC parties splitting down to 1 transfer any active off-screen route or daily routine to that remaining solo character).",
+        "Off-screen NPC parties and solo NPCs can be assigned either deterministic Ordered Waypoint routes (Manual / Cyclic) or Daily Routine schedules in the Party Management modal; Daily Routines compute shortest-path travel lead times so travelers depart on time to arrive by HH:MM, pause politely when co-located with you while surfacing 'Soon'/'Late' schedule cues, and smoothly catch up after you leave.",
+        "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret transit waypoints and secret routine stop labels in Player Mode.",
+        "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically and re-anchors active routes cleanly."
       ],
       "effect_on_play": [
         "Non-party NPCs stay behind in their current room when you depart rather than teleporting silently with you.",

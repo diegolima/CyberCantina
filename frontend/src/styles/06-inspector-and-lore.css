@@ -1435,3 +1435,40 @@
   font-size: 0.68rem;
   gap: 4px;
 }
+
+/* Clock-Driven Schedule Pressure Pills & Codex Banner */
+.schedule-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.schedule-pill--upcoming {
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-fg);
+}
+
+.schedule-pill--overdue {
+  background: var(--rose-bg);
+  border: 1px solid var(--rose-border);
+  color: var(--rose-fg);
+}
+
+.codex-routine-summary-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  font-size: 0.74rem;
+  color: var(--text-soft);
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-glass-subtle);
+}

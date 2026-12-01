@@ -9,6 +9,7 @@ import re
 import uuid
 
 from app.engine.movement import (
+    evaluate_routine_schedule_state,
     get_in_transit_character_ids,
     reroute_movement_plan_after_relocation,
 )
@@ -18,6 +19,7 @@ from app.schemas.character import (
     CognitionBlock,
 )
 from app.schemas.party import (
+    SECRET_ROUTINE_LOCATION_SENTINEL,
     USER_PARTY_MEMBER_ID,
     LocationOverrideMoveMode,
     MovementPlan,
@@ -129,7 +131,7 @@ def _pause_plan_in_player_party(plan: MovementPlan | None) -> MovementPlan | Non
     """Pause an active solo MovementPlan cleanly while its owner travels in Your Party."""
     if plan is None:
         return None
-    if plan.status == "arrived" and not plan.loop:
+    if plan.mode != "routine" and plan.status == "arrived" and not plan.loop:
         return plan
     return plan.model_copy(
         update={
@@ -137,6 +139,11 @@ def _pause_plan_in_player_party(plan: MovementPlan | None) -> MovementPlan | Non
             "in_transit": False,
             "leg_elapsed_minutes": 0.0,
             "dwell_remaining_minutes": 0.0,
+            "delayed_target_location_id": None,
+            "delayed_target_time": None,
+            "delayed_label": None,
+            "intended_departure_time": None,
+            "late_by_minutes": 0,
         }
     )
 
@@ -555,6 +562,7 @@ def resolve_phase5_spatial_and_parties(
     updated_char_plans_out: dict[str, MovementPlan | None] | None = None,
     edges: Sequence[LocationEdge] | None = None,
     valid_location_ids: set[str] | None = None,
+    world_timestamp: str | None = None,
 ) -> tuple[list[PartyRecord], dict[str, str], PartyEventDelta | None]:
     """Resolve authoritative Phase 5 member locations and Model 1 party state."""
     names = name_map or {}
@@ -599,6 +607,7 @@ def resolve_phase5_spatial_and_parties(
                     valid_location_ids=eff_valid,
                     player_location_id=new_player_location_id,
                     force_resume=True,
+                    world_timestamp=world_timestamp,
                 )
         return reconciled, end_locs, None
 
@@ -806,6 +815,7 @@ def resolve_phase5_spatial_and_parties(
                     eff_edges,
                     valid_location_ids=eff_valid,
                     player_location_id=new_player_location_id,
+                    world_timestamp=world_timestamp,
                 )
                 rerouted_parties.append(rp.model_copy(update={"movement_plan": next_plan}))
             else:
@@ -841,6 +851,7 @@ def resolve_phase5_spatial_and_parties(
                         valid_location_ids=eff_valid,
                         player_location_id=new_player_location_id,
                         force_resume=True,
+                        world_timestamp=world_timestamp,
                     )
                 elif prior_plan is not None and prior_plan.status == "paused_in_player_party":
                     updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
@@ -850,6 +861,7 @@ def resolve_phase5_spatial_and_parties(
                         valid_location_ids=eff_valid,
                         player_location_id=new_player_location_id,
                         force_resume=True,
+                        world_timestamp=world_timestamp,
                     )
                 elif (
                     prior_plan is not None
@@ -863,6 +875,7 @@ def resolve_phase5_spatial_and_parties(
                         eff_edges,
                         valid_location_ids=eff_valid,
                         player_location_id=new_player_location_id,
+                        world_timestamp=world_timestamp,
                     )
 
     # Track any additional splits/formations caused by movement
@@ -919,6 +932,7 @@ def resolve_location_override_movement(
     valid_location_ids: set[str] | None = None,
     prior_char_movement_plans: Mapping[str, MovementPlan | None] | None = None,
     updated_char_plans_out: dict[str, MovementPlan | None] | None = None,
+    world_timestamp: str | None = None,
 ) -> tuple[list[PartyRecord], dict[str, str], set[str]]:
     """Compute new NPC locations and reconciled parties for a player location override."""
     co_party_npcs = get_co_located_player_party_npcs(prior_parties, old_loc_id)
@@ -977,28 +991,61 @@ def resolve_location_override_movement(
         npc_party_member_ids.update(rp.member_ids)
         p_plan = rp.movement_plan
         if p_plan is not None and not p_plan.in_transit:
-            if rp.location_id == target_loc_id and p_plan.status in ("moving", "dwelling"):
-                p_plan = p_plan.model_copy(update={"status": "paused_on_scene"})
-            elif old_loc_id != target_loc_id and rp.location_id != target_loc_id and p_plan.status == "paused_on_scene":
-                cur_goal = (
-                    p_plan.target_location_ids[p_plan.target_index]
-                    if 0 <= p_plan.target_index < len(p_plan.target_location_ids)
-                    else None
-                )
-                if eff_edges and p_plan.dwell_remaining_minutes <= 1e-9 and (
-                    len(p_plan.waypoints) < 2 or rp.location_id == cur_goal
-                ):
+            if rp.location_id == target_loc_id and p_plan.status in ("moving", "dwelling", "paused_on_scene"):
+                if p_plan.mode == "routine" and world_timestamp:
                     p_plan = reroute_movement_plan_after_relocation(
                         p_plan,
                         rp.location_id,
                         eff_edges,
                         valid_location_ids=eff_valid,
                         player_location_id=target_loc_id,
+                        world_timestamp=world_timestamp,
                     )
+                elif p_plan.status in ("moving", "dwelling"):
+                    p_plan = p_plan.model_copy(update={"status": "paused_on_scene"})
+            elif old_loc_id != target_loc_id and rp.location_id != target_loc_id and p_plan.status == "paused_on_scene":
+                if p_plan.mode == "routine":
+                    if world_timestamp:
+                        p_plan = reroute_movement_plan_after_relocation(
+                            p_plan,
+                            rp.location_id,
+                            eff_edges,
+                            valid_location_ids=eff_valid,
+                            player_location_id=target_loc_id,
+                            world_timestamp=world_timestamp,
+                        )
+                    else:
+                        p_plan = p_plan.model_copy(
+                            update={
+                                "status": "dwelling",
+                                "delayed_target_location_id": None,
+                                "delayed_target_time": None,
+                                "delayed_label": None,
+                                "intended_departure_time": None,
+                                "late_by_minutes": 0,
+                            }
+                        )
                 else:
-                    p_plan = p_plan.model_copy(
-                        update={"status": "dwelling" if p_plan.dwell_remaining_minutes > 1e-9 else "moving"}
+                    cur_goal = (
+                        p_plan.target_location_ids[p_plan.target_index]
+                        if 0 <= p_plan.target_index < len(p_plan.target_location_ids)
+                        else None
                     )
+                    if eff_edges and p_plan.dwell_remaining_minutes <= 1e-9 and (
+                        len(p_plan.waypoints) < 2 or rp.location_id == cur_goal
+                    ):
+                        p_plan = reroute_movement_plan_after_relocation(
+                            p_plan,
+                            rp.location_id,
+                            eff_edges,
+                            valid_location_ids=eff_valid,
+                            player_location_id=target_loc_id,
+                            world_timestamp=world_timestamp,
+                        )
+                    else:
+                        p_plan = p_plan.model_copy(
+                            update={"status": "dwelling" if p_plan.dwell_remaining_minutes > 1e-9 else "moving"}
+                        )
         reconciled.append(rp.model_copy(update={"movement_plan": p_plan}))
         reconciled_member_ids.update(rp.member_ids)
 
@@ -1018,6 +1065,7 @@ def resolve_location_override_movement(
                     valid_location_ids=eff_valid,
                     player_location_id=target_loc_id,
                     force_resume=True,
+                    world_timestamp=world_timestamp,
                 )
                 continue
             prior_plan = (prior_char_movement_plans or {}).get(cid)
@@ -1032,32 +1080,66 @@ def resolve_location_override_movement(
                     valid_location_ids=eff_valid,
                     player_location_id=target_loc_id,
                     force_resume=True,
+                    world_timestamp=world_timestamp,
                 )
             elif not prior_plan.in_transit:
-                if c_loc == target_loc_id and prior_plan.status in ("moving", "dwelling"):
-                    updated_char_plans_out[cid] = prior_plan.model_copy(update={"status": "paused_on_scene"})
-                elif old_loc_id != target_loc_id and c_loc != target_loc_id and prior_plan.status == "paused_on_scene":
-                    cur_goal = (
-                        prior_plan.target_location_ids[prior_plan.target_index]
-                        if 0 <= prior_plan.target_index < len(prior_plan.target_location_ids)
-                        else None
-                    )
-                    if eff_edges and prior_plan.dwell_remaining_minutes <= 1e-9 and (
-                        len(prior_plan.waypoints) < 2 or c_loc == cur_goal
-                    ):
+                if c_loc == target_loc_id and prior_plan.status in ("moving", "dwelling", "paused_on_scene"):
+                    if prior_plan.mode == "routine" and world_timestamp:
                         updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
                             prior_plan,
                             c_loc,
                             eff_edges,
                             valid_location_ids=eff_valid,
                             player_location_id=target_loc_id,
+                            world_timestamp=world_timestamp,
                         )
+                    elif prior_plan.status in ("moving", "dwelling"):
+                        updated_char_plans_out[cid] = prior_plan.model_copy(update={"status": "paused_on_scene"})
+                elif old_loc_id != target_loc_id and c_loc != target_loc_id and prior_plan.status == "paused_on_scene":
+                    if prior_plan.mode == "routine":
+                        if world_timestamp:
+                            updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                                prior_plan,
+                                c_loc,
+                                eff_edges,
+                                valid_location_ids=eff_valid,
+                                player_location_id=target_loc_id,
+                                world_timestamp=world_timestamp,
+                            )
+                        else:
+                            updated_char_plans_out[cid] = prior_plan.model_copy(
+                                update={
+                                    "status": "dwelling",
+                                    "delayed_target_location_id": None,
+                                    "delayed_target_time": None,
+                                    "delayed_label": None,
+                                    "intended_departure_time": None,
+                                    "late_by_minutes": 0,
+                                }
+                            )
                     else:
-                        updated_char_plans_out[cid] = prior_plan.model_copy(
-                            update={
-                                "status": "dwelling" if prior_plan.dwell_remaining_minutes > 1e-9 else "moving"
-                            }
+                        cur_goal = (
+                            prior_plan.target_location_ids[prior_plan.target_index]
+                            if 0 <= prior_plan.target_index < len(prior_plan.target_location_ids)
+                            else None
                         )
+                        if eff_edges and prior_plan.dwell_remaining_minutes <= 1e-9 and (
+                            len(prior_plan.waypoints) < 2 or c_loc == cur_goal
+                        ):
+                            updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                                prior_plan,
+                                c_loc,
+                                eff_edges,
+                                valid_location_ids=eff_valid,
+                                player_location_id=target_loc_id,
+                                world_timestamp=world_timestamp,
+                            )
+                        else:
+                            updated_char_plans_out[cid] = prior_plan.model_copy(
+                                update={
+                                    "status": "dwelling" if prior_plan.dwell_remaining_minutes > 1e-9 else "moving"
+                                }
+                            )
 
     return reconciled, end_locs, moving_npcs
 
@@ -1075,6 +1157,7 @@ def resolve_character_location_override(
     edges: Sequence[LocationEdge] | None = None,
     valid_location_ids: set[str] | None = None,
     split_plan_transfers_out: dict[str, MovementPlan] | None = None,
+    world_timestamp: str | None = None,
 ) -> list[PartyRecord]:
     """Update a single NPC's location and strictly reconcile parties without touching player location."""
     end_locs = dict(all_char_locations)
@@ -1098,9 +1181,20 @@ def resolve_character_location_override(
             and rp.movement_plan is not None
             and not rp.movement_plan.in_transit
             and rp.location_id == active_location_id
-            and rp.movement_plan.status in ("moving", "dwelling")
+            and rp.movement_plan.status in ("moving", "dwelling", "paused_on_scene")
         ):
-            rp = rp.model_copy(update={"movement_plan": rp.movement_plan.model_copy(update={"status": "paused_on_scene"})})
+            if rp.movement_plan.mode == "routine" and world_timestamp:
+                next_rp_plan = reroute_movement_plan_after_relocation(
+                    rp.movement_plan,
+                    rp.location_id,
+                    eff_edges,
+                    valid_location_ids=eff_valid,
+                    player_location_id=active_location_id,
+                    world_timestamp=world_timestamp,
+                )
+                rp = rp.model_copy(update={"movement_plan": next_rp_plan})
+            elif rp.movement_plan.status in ("moving", "dwelling"):
+                rp = rp.model_copy(update={"movement_plan": rp.movement_plan.model_copy(update={"status": "paused_on_scene"})})
         reconciled.append(rp)
     if split_plan_transfers_out is not None and raw_transfers:
         for cid, t_plan in raw_transfers.items():
@@ -1111,6 +1205,7 @@ def resolve_character_location_override(
                 valid_location_ids=eff_valid,
                 player_location_id=active_location_id,
                 force_resume=True,
+                world_timestamp=world_timestamp,
             )
             if rerouted is not None:
                 split_plan_transfers_out[cid] = rerouted
@@ -1494,6 +1589,90 @@ def build_party_invite_roll_directives(
     return plan, narr
 
 
+def _format_routine_schedule_cue_line(
+    plan: MovementPlan | None,
+    *,
+    current_location_id: str,
+    world_timestamp: str | None,
+    world_edges: Sequence[LocationEdge],
+    location_names: Mapping[str, str] | None,
+    non_secret_reachable_location_ids: set[str] | None,
+    subject_prefix: str,
+) -> str | None:
+    """Format an upcoming or overdue Mode 2 schedule-pressure cue with strict secret redaction."""
+    if plan is None or plan.mode != "routine" or plan.in_transit or not plan.routine_entries:
+        return None
+    if plan.status == "paused_in_player_party":
+        return None
+
+    loc_names = location_names or {}
+    if world_timestamp:
+        cue = evaluate_routine_schedule_state(
+            plan,
+            current_location_id=current_location_id,
+            world_timestamp=world_timestamp,
+            edges=world_edges,
+            non_secret_reachable_ids=non_secret_reachable_location_ids,
+        )
+        if cue.cue_kind == "none" or cue.is_at_target_room:
+            return None
+        cue_kind = cue.cue_kind
+        target_loc_id = cue.target_location_id
+        target_time = cue.target_time or ""
+        label = cue.label
+        dep_hhmm = cue.intended_departure_time
+        late_mins = cue.late_by_minutes
+        approaching_mins = cue.approaching_minutes
+        is_secret = cue.is_secret_target
+    elif plan.late_by_minutes > 0 and plan.delayed_target_time:
+        # Fallback for callers passing pre-computed delayed fields without world_timestamp
+        raw_loc = plan.delayed_target_location_id
+        is_secret = bool(
+            not raw_loc
+            or raw_loc == SECRET_ROUTINE_LOCATION_SENTINEL
+            or (
+                non_secret_reachable_location_ids is not None
+                and raw_loc not in non_secret_reachable_location_ids
+            )
+        )
+        cue_kind = "overdue"
+        target_loc_id = None if is_secret else raw_loc
+        target_time = plan.delayed_target_time
+        label = None if is_secret else plan.delayed_label
+        dep_hhmm = plan.intended_departure_time
+        late_mins = plan.late_by_minutes
+        approaching_mins = None
+    else:
+        return None
+
+    if is_secret or not target_loc_id:
+        dest_obj = f"an urgent engagement — due by {target_time}"
+        dest_late = "an urgent engagement"
+    else:
+        loc_label = loc_names.get(target_loc_id, target_loc_id)
+        if label:
+            dest_obj = f"{label} at {loc_label} — due by {target_time}"
+            dest_late = f"{label} at {loc_label}"
+        else:
+            dest_obj = f"Go to {loc_label} — due by {target_time}"
+            dest_late = loc_label
+
+    if cue_kind == "upcoming":
+        dep_hint = (
+            "departing now"
+            if (approaching_mins is not None and approaching_mins <= 0)
+            else f"depart in ~{approaching_mins}m"
+        )
+        dep_time_suffix = f" (leave by {dep_hhmm}, {dep_hint})" if dep_hhmm else f" ({dep_hint})"
+        return f"{subject_prefix} {dest_obj}{dep_time_suffix}."
+
+    dep_clause = f", intended departure {dep_hhmm}" if dep_hhmm else ""
+    return (
+        f"{subject_prefix} Running {late_mins}m late for {dest_late} "
+        f"(due by {target_time}{dep_clause})."
+    )
+
+
 def render_cognition_party_context(
     *,
     character_id: str,
@@ -1504,8 +1683,12 @@ def render_cognition_party_context(
     character_name_map: Mapping[str, str],
     character_state: CharacterStateSnapshot | None = None,
     persona_name: str | None = None,
+    world_timestamp: str | None = None,
+    world_edges: Sequence[LocationEdge] = (),
+    location_names: Mapping[str, str] | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
 ) -> str:
-    """Render concise party membership, anti-sycophancy invite, and travel guidance for Phase 3."""
+    """Render concise party membership, Mode 2 schedule cues, invite, and travel guidance for Phase 3."""
     sections: list[str] = []
     player_label = (persona_name or "Player").strip() or "Player"
     char_party = find_member_party(active_parties, character_id)
@@ -1535,6 +1718,43 @@ def render_cognition_party_context(
             )
     else:
         sections.append(f"Party Status: You are NOT in {player_label}'s party (independent actor here).")
+
+    # 1.5 Derived Mode 2 Schedule Reminder / Schedule Pressure (never clobbers arc_objective or shared_goal)
+    if char_party is not None and char_party.location_id == active_location_id:
+        if USER_PARTY_MEMBER_ID not in char_party.member_ids:
+            routine_line = _format_routine_schedule_cue_line(
+                char_party.movement_plan,
+                current_location_id=char_party.location_id,
+                world_timestamp=world_timestamp,
+                world_edges=world_edges,
+                location_names=location_names,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                subject_prefix=f"Group Schedule ({char_party.name or 'Group'}):",
+            )
+            if routine_line:
+                sections.append(
+                    "<routine_schedule>\n"
+                    f"- {routine_line}\n"
+                    "- React naturally to your schedule urgency while preserving prior goals.\n"
+                    "</routine_schedule>"
+                )
+    elif character_state is not None and char_party is None:
+        routine_line = _format_routine_schedule_cue_line(
+            character_state.movement_plan,
+            current_location_id=character_state.current_location_id,
+            world_timestamp=world_timestamp,
+            world_edges=world_edges,
+            location_names=location_names,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            subject_prefix="Personal Schedule:",
+        )
+        if routine_line:
+            sections.append(
+                "<routine_schedule>\n"
+                f"- {routine_line}\n"
+                "- React naturally to your personal schedule urgency while preserving prior goals.\n"
+                "</routine_schedule>"
+            )
 
     # 2. Party action context (invite / leave / kick / disband)
     p_action = pre_turn.party_action
@@ -1660,8 +1880,13 @@ def render_zone4_party_and_movement_blocks(
     established_cognitions: Mapping[str, CognitionBlock] | None = None,
     character_name_map: Mapping[str, str] | None = None,
     persona_name: str | None = None,
+    character_states: Mapping[str, CharacterStateSnapshot] | None = None,
+    world_timestamp: str | None = None,
+    world_edges: Sequence[LocationEdge] = (),
+    location_names: Mapping[str, str] | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
 ) -> str:
-    """Render conditional Zone 4 <active_parties>, party events, and <movement_resolution> directives."""
+    """Render conditional Zone 4 <active_parties>, <schedule_pressure>, party events, and <movement_resolution> directives."""
     blocks: list[str] = []
     names = {c.id: c.name for c in present_characters}
     if character_name_map:
@@ -1697,6 +1922,51 @@ def render_zone4_party_and_movement_blocks(
                 f"{members_str}</party>"
             )
         blocks.append("  <active_parties>\n" + "\n".join(p_lines) + "\n  </active_parties>")
+
+    # 1.5 Derived Mode 2 upcoming reminders & schedule pressure (solo & NPC party, zero solo "party" wording)
+    sched_lines: list[str] = []
+    party_member_ids: set[str] = set()
+    for p in active_parties:
+        party_member_ids.update(p.member_ids)
+    for p in co_located_parties:
+        if USER_PARTY_MEMBER_ID in p.member_ids:
+            continue
+        p_cue = _format_routine_schedule_cue_line(
+            p.movement_plan,
+            current_location_id=p.location_id,
+            world_timestamp=world_timestamp,
+            world_edges=world_edges,
+            location_names=location_names,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            subject_prefix=f"Group '{p.name or 'Group'}' schedule:",
+        )
+        if p_cue:
+            sched_lines.append(f"    - {p_cue}")
+    if character_states:
+        for ch in present_characters:
+            if ch.id in party_member_ids:
+                continue
+            st = character_states.get(ch.id)
+            if st is None or st.current_location_id != active_location_id:
+                continue
+            s_cue = _format_routine_schedule_cue_line(
+                st.movement_plan,
+                current_location_id=st.current_location_id,
+                world_timestamp=world_timestamp,
+                world_edges=world_edges,
+                location_names=location_names,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                subject_prefix=f"{ch.name}'s personal schedule:",
+            )
+            if s_cue:
+                sched_lines.append(f"    - {s_cue}")
+    if sched_lines:
+        blocks.append(
+            "  <schedule_pressure>\n"
+            + "\n".join(sched_lines)
+            + "\n    *(Reflect schedule urgency naturally in character reactions/tone without overriding current room presence unless resolved in dialogue.)*\n"
+            "  </schedule_pressure>"
+        )
 
     # 2. Party Action directives for Phase 4 prose
     p_action = pre_turn.party_action

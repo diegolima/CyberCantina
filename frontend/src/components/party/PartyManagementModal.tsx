@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   Crown,
   LogOut,
   MapPin,
@@ -34,8 +35,10 @@ import {
 } from "../../utils/partyHelpers";
 import {
   computeNonSecretReachableLocationIds,
+  evaluateRoutinePlanDisplay,
   formatTransitStatusLabel,
   isCharacterInTransit,
+  isSecretRoutineLocationId,
 } from "../../utils/movementHelpers";
 import { MovementPlanEditor } from "./MovementPlanEditor";
 
@@ -52,6 +55,7 @@ export interface PartyManagementModalProps {
   presentCharacterIds: string[];
   characterRecords: Record<string, CharacterRecord>;
   characterStates: Record<string, CharacterStateSnapshot>;
+  worldTimestamp?: string | null;
   personaName?: string | null;
   isMutatingLocked?: boolean;
   onSubmitPartyTurn: (action: PartyActionSpec) => void | Promise<void>;
@@ -85,6 +89,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   presentCharacterIds,
   characterRecords,
   characterStates,
+  worldTimestamp = null,
   personaName,
   isMutatingLocked = false,
   onSubmitPartyTurn,
@@ -148,6 +153,79 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
       currentLocationId: activeLocationId,
     });
   }, [unlockLore, locations, edges, revealedEdgeIds, visitedLocationIds, activeLocationId]);
+
+  const renderPlanSummary = (
+    plan: NonNullable<PartyRecord["movement_plan"]>,
+    currentLocationId: string,
+    compact = false
+  ) => {
+    const isRoutine = plan.mode === "routine" && (plan.routine_entries?.length ?? 0) > 0;
+    const display = isRoutine
+      ? evaluateRoutinePlanDisplay({
+          plan,
+          currentLocationId,
+          worldTimestamp,
+          edges,
+          locNameById,
+          allowedLocationIds: playerReachableIds,
+        })
+      : null;
+    const statusText = formatTransitStatusLabel(
+      plan,
+      locNameById,
+      playerReachableIds,
+      worldTimestamp
+    );
+    return (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          marginTop: 4,
+          ...(compact ? { marginLeft: 0 } : {}),
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span className="movement-status-badge">
+            {isRoutine ? <Clock size={10} /> : <Route size={10} />}
+            <span>{statusText}</span>
+          </span>
+          {display?.herePill && (
+            <span
+              className={`schedule-pill ${
+                display.herePill.tone === "overdue"
+                  ? "schedule-pill--overdue"
+                  : "schedule-pill--upcoming"
+              }`}
+              title={display.herePill.title}
+            >
+              {display.herePill.label}
+            </span>
+          )}
+        </div>
+        {isRoutine && (
+          <div className="routine-stop-chips">
+            {(plan.routine_entries ?? []).map((entry, idx) => {
+              const hiddenStop =
+                isSecretRoutineLocationId(entry.location_id) ||
+                (playerReachableIds !== undefined && !playerReachableIds.has(entry.location_id));
+              return (
+                <span
+                  key={`${entry.target_time}-${entry.location_id}-${idx}`}
+                  className={`routine-stop-chip${idx === plan.target_index ? " routine-stop-chip--active" : ""}`}
+                >
+                  {entry.target_time}{" "}
+                  {hiddenStop ? "Secret" : locNameById[entry.location_id] || entry.location_id}
+                  {!hiddenStop && entry.label ? ` · ${entry.label}` : ""}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const invitableCoLocatedNpcs = useMemo(() => {
     const memberSet = new Set(playerPartyNpcIds);
@@ -836,12 +914,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                           Goal: {party.shared_goal}
                         </div>
                       )}
-                      {party.movement_plan && (
-                        <div className="movement-status-badge" style={{ marginTop: 4 }}>
-                          <Route size={11} />
-                          <span>{formatTransitStatusLabel(party.movement_plan, locNameById, playerReachableIds)}</span>
-                        </div>
-                      )}
+                      {party.movement_plan &&
+                        renderPlanSummary(party.movement_plan, party.location_id)}
                     </div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       <span className="party-pill party-pill--subtle">
@@ -883,6 +957,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                       revealedEdgeIds={revealedEdgeIds}
                       visitedLocationIds={visitedLocationIds}
                       unlockLore={unlockLore}
+                      worldTimestamp={worldTimestamp}
                       isLocked={isLocked}
                       onCancel={() => setExpandedRouteKey(null)}
                       onSave={async (payload) => {
@@ -1033,12 +1108,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                             <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
                               ({locNameById[curLoc] || curLoc})
                             </span>
-                            {soloPlan && (
-                              <span className="movement-status-badge" style={{ marginLeft: 8 }}>
-                                <Route size={10} />
-                                <span>{formatTransitStatusLabel(soloPlan, locNameById, playerReachableIds)}</span>
-                              </span>
-                            )}
+                            {soloPlan && renderPlanSummary(soloPlan, curLoc, true)}
                           </span>
                           <div className="party-member-actions">
                             {onPatchCharacterMovementPlan && (
@@ -1098,6 +1168,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                             revealedEdgeIds={revealedEdgeIds}
                             visitedLocationIds={visitedLocationIds}
                             unlockLore={unlockLore}
+                            worldTimestamp={worldTimestamp}
                             isLocked={isLocked}
                             onCancel={() => setExpandedRouteKey(null)}
                             onSave={async (payload) => {

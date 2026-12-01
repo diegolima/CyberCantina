@@ -1570,6 +1570,7 @@ const AppShell: React.FC = () => {
             ...Object.fromEntries(campaignParticipants.map((p) => [p.id, p])),
             ...(bundle.character_records ?? {}),
           }}
+          worldTimestamp={bundle.current_world_snapshot.world_timestamp}
           campaignWorldSettings={bundle.campaign.world_settings}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
@@ -1631,6 +1632,7 @@ const AppShell: React.FC = () => {
             presentCharacterIds={bundle.present_character_ids ?? []}
             characterRecords={charRecordMap}
             characterStates={bundle.character_states ?? {}}
+            worldTimestamp={bundle.current_world_snapshot.world_timestamp}
             personaName={bundle.campaign.persona_snapshot?.name ?? null}
             isMutatingLocked={isStreaming || isPhase4Running}
             onSubmitPartyTurn={(action) => {

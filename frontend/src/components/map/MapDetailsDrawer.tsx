@@ -212,6 +212,7 @@ export interface MapDetailsDrawerProps {
   onMoveOutToParent?: (kind: "location" | "container", id: string) => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   consistencyReport?: ConsistencyReport | null;
+  worldTimestamp?: string | null;
 }
 
 const MapIconPicker: React.FC<{
@@ -1067,6 +1068,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   onMoveOutToParent,
   onOpenMechanicsHelp,
   consistencyReport = null,
+  worldTimestamp = null,
 }) => {
   const [lightboxImage, setLightboxImage] = useState<{
     url: string;
@@ -2725,6 +2727,10 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
           ).filter(
             (ov) =>
               ov.plan.target_location_ids.includes(selectedLocation.id) ||
+              (ov.plan.routine_entries?.some(
+                (entry) => entry.location_id === selectedLocation.id
+              ) ??
+                false) ||
               ov.plan.waypoints.includes(selectedLocation.id) ||
               ov.inTransitEdge?.fromId === selectedLocation.id ||
               ov.inTransitEdge?.toId === selectedLocation.id
@@ -2736,9 +2742,25 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
                 [GM] Active Off-Screen Routes Here
               </div>
               {overlays.map((ov) => (
-                <div key={`${ov.unitKind}-${ov.unitId}`} style={{ fontSize: "0.72rem", color: "var(--text-secondary)" }}>
-                  • <strong>{ov.unitLabel}</strong> ({ov.unitKind}):{" "}
-                  {formatTransitStatusLabel(ov.plan, locNameMap)}
+                <div key={`${ov.unitKind}-${ov.unitId}`} style={{ fontSize: "0.72rem", color: "var(--text-secondary)", marginBottom: 4 }}>
+                  <div>
+                    • <strong>{ov.unitLabel}</strong> ({ov.unitKind}):{" "}
+                    {formatTransitStatusLabel(ov.plan, locNameMap, undefined, worldTimestamp)}
+                  </div>
+                  {ov.plan.mode === "routine" && (ov.plan.routine_entries?.length ?? 0) > 0 && (
+                    <div className="routine-stop-chips" style={{ marginTop: 2, paddingLeft: 10 }}>
+                      {(ov.plan.routine_entries ?? []).map((entry, idx) => (
+                        <span
+                          key={`${entry.target_time}-${entry.location_id}-${idx}`}
+                          className={`routine-stop-chip${idx === ov.plan.target_index ? " routine-stop-chip--active" : ""}`}
+                        >
+                          {entry.target_time}{" "}
+                          {locNameMap[entry.location_id] || entry.location_id}
+                          {entry.label ? ` (${entry.label})` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

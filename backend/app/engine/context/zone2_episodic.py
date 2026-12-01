@@ -84,6 +84,7 @@ class TurnContextBundle:
     active_parties: list[PartyRecord] = field(default_factory=list)
     narrative_voice: NarrativeVoice = "first_person"
     recent_arrivals_cue: str = ""
+    non_secret_reachable_location_ids: set[str] | None = None
 
 
 def _chunk_synopsis_fallback(chunk: EpisodicChunkRecord) -> str:

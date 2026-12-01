@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  Clock,
   FolderPlus,
   Globe,
   Loader2,
@@ -24,10 +25,14 @@ import {
   CreateCampaignPayload,
   NarrativeVoice,
   PersonaRecord,
+  RoutineEntry,
   WorldRecord,
 } from "../types";
+import { isWorldClockParseable } from "../utils/movementHelpers";
+import { RoutineStopsEditor } from "./party/RoutineStopsEditor";
 import {
   type DraftStartingNpcParty,
+  type DraftStartingRoutine,
   getCharacterStartingLocations,
   getCoLocatedCharacters,
   getPlayerStartingLocation,
@@ -37,6 +42,7 @@ import {
   reconcileStateOnWorldChange,
   resolveCharacterEffectiveLocations,
   sanitizeDraftNpcParties,
+  toCharacterRoutinesPayload,
   toStartingNpcPartyPayload,
 } from "./newCampaignHelpers";
 
@@ -166,6 +172,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [npcBuilderLeaderId, setNpcBuilderLeaderId] = useState<string>("");
   const [npcBuilderName, setNpcBuilderName] = useState<string>("");
   const [npcBuilderGoal, setNpcBuilderGoal] = useState<string>("");
+  const [npcBuilderRoutine, setNpcBuilderRoutine] = useState<DraftStartingRoutine | null>(null);
+  const [charRoutines, setCharRoutines] = useState<Record<string, DraftStartingRoutine>>({});
+  const [openRoutineKey, setOpenRoutineKey] = useState<string | null>(null);
 
   // --- Step 4 State: Focus & Preview ---
   const startingLoc = getPlayerStartingLocation(selectedWorld);
@@ -177,6 +186,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const availableSpawnLocations = useMemo(
     () => (startingLoc ? [startingLoc, ...charStartingLocs] : charStartingLocs),
     [startingLoc, charStartingLocs]
+  );
+  const canConfigureStartingRoutines = useMemo(
+    () =>
+      isWorldClockParseable(selectedWorld?.global_rules?.starting_timestamp) &&
+      availableSpawnLocations.length >= 2,
+    [selectedWorld, availableSpawnLocations]
   );
   const hasWorldStartMsg = Boolean(startingLoc?.starting_message?.trim());
 
@@ -265,6 +280,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     setNpcBuilderLeaderId("");
     setNpcBuilderName("");
     setNpcBuilderGoal("");
+    setNpcBuilderRoutine(null);
   };
 
   const handleWorldChange = (worldId: string) => {
@@ -282,9 +298,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         world: w,
         charLocationMap,
         draftNpcParties,
+        charRoutines,
       });
       setCharLocationMap(reconciled.charLocationMap);
       setDraftNpcParties(reconciled.draftNpcParties);
+      setCharRoutines(reconciled.charRoutines);
+      setOpenRoutineKey(null);
       resetNpcBuilder(nextStartId);
     }
   };
@@ -301,10 +320,13 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         startInPartyIds,
         charLocationMap,
         draftNpcParties,
+        charRoutines,
       });
       setStartInPartyIds(reconciled.startInPartyIds);
       setCharLocationMap(reconciled.charLocationMap);
       setDraftNpcParties(reconciled.draftNpcParties);
+      setCharRoutines(reconciled.charRoutines);
+      if (openRoutineKey === `solo:${charId}`) setOpenRoutineKey(null);
       setNpcBuilderMemberIds((prev) => {
         const nextBuilder = prev.filter((id) => id !== charId);
         if (npcBuilderLeaderId === charId) {
@@ -363,9 +385,17 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       leader_id: leaderId,
       name: npcBuilderName.trim(),
       shared_goal: npcBuilderGoal.trim(),
+      routine: canConfigureStartingRoutines ? npcBuilderRoutine : null,
     };
     setDraftNpcParties((prev) => [...prev, nextParty]);
     setCharLocationMap((prev) => {
+      const copy = { ...prev };
+      for (const mid of nextParty.member_ids) {
+        delete copy[mid];
+      }
+      return copy;
+    });
+    setCharRoutines((prev) => {
       const copy = { ...prev };
       for (const mid of nextParty.member_ids) {
         delete copy[mid];
@@ -427,6 +457,21 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
           ? effectiveCharIds.find((cid) => coLocatedIds.has(cid)) ?? effectiveCharIds[0]
           : effectiveCharIds[0];
 
+    const allowedSpawnLocIds = new Set(availableSpawnLocations.map((l) => l.id));
+    const claimedPartyMembers = new Set<string>(effectiveStartInPartyIds);
+    for (const p of sanitizedNpcParties) {
+      for (const mid of p.member_ids) claimedPartyMembers.add(mid);
+    }
+    const soloParticipantIds = new Set(
+      effectiveCharIds.filter((cid) => !claimedPartyMembers.has(cid))
+    );
+    const characterRoutinesPayload = toCharacterRoutinesPayload({
+      charRoutines,
+      soloCharIds: soloParticipantIds,
+      allowedLocIds: allowedSpawnLocIds,
+      routinesSupported: canConfigureStartingRoutines,
+    });
+
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
@@ -440,7 +485,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         persona_id: selectedPersona ? selectedPersona.id : undefined,
         character_locations: effectiveLocationsPayload,
         start_in_party_character_ids: effectiveStartInPartyIds,
-        starting_npc_parties: toStartingNpcPartyPayload(sanitizedNpcParties),
+        starting_npc_parties: toStartingNpcPartyPayload(
+          sanitizedNpcParties,
+          allowedSpawnLocIds,
+          canConfigureStartingRoutines
+        ),
+        character_routines: characterRoutinesPayload,
         narrative_voice: effectiveNarrativeVoice,
       });
       onClose();
@@ -922,6 +972,14 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                       delete copy[c.id];
                                       return copy;
                                     });
+                                    setCharRoutines((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[c.id];
+                                      return copy;
+                                    });
+                                    if (openRoutineKey === `solo:${c.id}`) {
+                                      setOpenRoutineKey(null);
+                                    }
                                     const nextAssigned = new Set<string>(nextStartInParty);
                                     for (const p of draftNpcParties) {
                                       for (const mid of p.member_ids) nextAssigned.add(mid);
@@ -1092,6 +1150,67 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                       </div>
                     </div>
 
+                    {canConfigureStartingRoutines && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                          <span style={{ fontSize: "0.72rem", fontWeight: 600, color: "var(--text-secondary)" }}>
+                            Starting Daily Routine (Optional)
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              if (npcBuilderRoutine) {
+                                setNpcBuilderRoutine(null);
+                              } else {
+                                const defStop =
+                                  availableSpawnLocations.find(
+                                    (l) => l.id !== (npcBuilderLocationId || startLocId)
+                                  )?.id ?? availableSpawnLocations[0]?.id;
+                                if (defStop) {
+                                  setNpcBuilderRoutine({
+                                    routine_entries: [{ target_time: "09:00", location_id: defStop, label: null }],
+                                    unit_speed_modifier: 1.0,
+                                  });
+                                }
+                              }
+                            }}
+                          >
+                            <Clock size={11} />{" "}
+                            {npcBuilderRoutine ? "Clear Routine" : "Add Daily Routine"}
+                          </button>
+                        </div>
+                        {npcBuilderRoutine && (
+                          <RoutineStopsEditor
+                            unitLabel={npcBuilderName.trim() || "New NPC Party"}
+                            entries={npcBuilderRoutine.routine_entries}
+                            speedInput={String(npcBuilderRoutine.unit_speed_modifier)}
+                            onChangeEntries={(next: RoutineEntry[]) =>
+                              setNpcBuilderRoutine(
+                                next.length === 0
+                                  ? null
+                                  : {
+                                      routine_entries: next,
+                                      unit_speed_modifier: npcBuilderRoutine.unit_speed_modifier,
+                                    }
+                              )
+                            }
+                            onChangeSpeed={(raw) => {
+                              const parsed = Number(raw);
+                              setNpcBuilderRoutine({
+                                routine_entries: npcBuilderRoutine.routine_entries,
+                                unit_speed_modifier: Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0,
+                              });
+                            }}
+                            locations={availableSpawnLocations}
+                            edges={selectedWorld?.edges ?? []}
+                            startLocationId={npcBuilderLocationId || startLocId}
+                            allowEmpty={true}
+                          />
+                        )}
+                      </div>
+                    )}
+
                     <div style={{ display: "flex", justifyContent: "flex-end" }}>
                       <button
                         type="button"
@@ -1157,6 +1276,72 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                             Objective: {party.shared_goal}
                           </div>
                         )}
+                        {canConfigureStartingRoutines && (() => {
+                          const pKey = `party:${party.id}`;
+                          const isOpen = openRoutineKey === pKey;
+                          const stopCount = party.routine?.routine_entries.length ?? 0;
+                          return (
+                            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => setOpenRoutineKey(isOpen ? null : pKey)}
+                                >
+                                  <Clock size={11} />
+                                  {stopCount > 0 ? `Routine (${stopCount} stops)` : "Add Routine"}
+                                </button>
+                              </div>
+                              {isOpen && (
+                                <RoutineStopsEditor
+                                  unitLabel={party.name || "NPC Party"}
+                                  entries={party.routine?.routine_entries ?? []}
+                                  speedInput={String(party.routine?.unit_speed_modifier ?? 1.0)}
+                                  onChangeEntries={(next: RoutineEntry[]) =>
+                                    setDraftNpcParties((prev) =>
+                                      prev.map((p) =>
+                                        p.id === party.id
+                                          ? {
+                                              ...p,
+                                              routine:
+                                                next.length === 0
+                                                  ? null
+                                                  : {
+                                                      routine_entries: next,
+                                                      unit_speed_modifier:
+                                                        p.routine?.unit_speed_modifier ?? 1.0,
+                                                    },
+                                            }
+                                          : p
+                                      )
+                                    )
+                                  }
+                                  onChangeSpeed={(raw) => {
+                                    const parsed = Number(raw);
+                                    const eff = Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0;
+                                    setDraftNpcParties((prev) =>
+                                      prev.map((p) =>
+                                        p.id === party.id && p.routine
+                                          ? {
+                                              ...p,
+                                              routine: {
+                                                ...p.routine,
+                                                unit_speed_modifier: eff,
+                                              },
+                                            }
+                                          : p
+                                      )
+                                    );
+                                  }}
+                                  locations={availableSpawnLocations}
+                                  edges={selectedWorld?.edges ?? []}
+                                  startLocationId={party.location_id || startLocId}
+                                  allowEmpty={true}
+                                />
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })
@@ -1175,6 +1360,13 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     </span>
                   </div>
                 </div>
+                {!canConfigureStartingRoutines && (
+                  <div className="movement-clock-lock-note">
+                    {!isWorldClockParseable(selectedWorld?.global_rules?.starting_timestamp)
+                      ? "Daily clock routines are disabled on custom-calendar worlds."
+                      : "Daily routines during campaign setup require at least 2 character starting locations on this world."}
+                  </div>
+                )}
                 <div className="party-card">
                   {soloCharacters.length === 0 ? (
                     <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
@@ -1184,41 +1376,103 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     <div className="party-member-list">
                       {soloCharacters.map((ch) => {
                         const assignedLocId = charLocationMap[ch.id] || startLocId;
+                        const sKey = `solo:${ch.id}`;
+                        const soloRoutine = charRoutines[ch.id];
+                        const isRoutineOpen = openRoutineKey === sKey;
+                        const stopCount = soloRoutine?.routine_entries.length ?? 0;
                         return (
-                          <div key={ch.id} className="party-member-row">
-                            <span className="party-member-name">{ch.name}</span>
-                            <div className="party-member-actions">
-                              {charStartingLocs.length > 0 ? (
-                                <select
-                                  aria-label={`Starting location for ${ch.name}`}
-                                  className="field-select party-relocate-select"
-                                  value={assignedLocId}
-                                  onChange={(e) => {
-                                    const nextLid = e.target.value;
-                                    setCharLocationMap((prev) => {
-                                      const copy = { ...prev };
-                                      if (!nextLid || nextLid === startLocId) {
-                                        delete copy[ch.id];
-                                      } else {
-                                        copy[ch.id] = nextLid;
-                                      }
-                                      return copy;
-                                    });
-                                  }}
-                                >
-                                  {availableSpawnLocations.map((loc) => (
-                                    <option key={loc.id} value={loc.id}>
-                                      {loc.name}
-                                      {loc.id === startLocId ? " (Player Start)" : ""}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : (
-                                <span className="party-pill party-pill--subtle">
-                                  {startingLoc?.name ?? "Starting Location"}
-                                </span>
-                              )}
+                          <div key={ch.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                            <div className="party-member-row">
+                              <span className="party-member-name">{ch.name}</span>
+                              <div className="party-member-actions">
+                                {charStartingLocs.length > 0 ? (
+                                  <select
+                                    aria-label={`Starting location for ${ch.name}`}
+                                    className="field-select party-relocate-select"
+                                    value={assignedLocId}
+                                    onChange={(e) => {
+                                      const nextLid = e.target.value;
+                                      setCharLocationMap((prev) => {
+                                        const copy = { ...prev };
+                                        if (!nextLid || nextLid === startLocId) {
+                                          delete copy[ch.id];
+                                        } else {
+                                          copy[ch.id] = nextLid;
+                                        }
+                                        return copy;
+                                      });
+                                    }}
+                                  >
+                                    {availableSpawnLocations.map((loc) => (
+                                      <option key={loc.id} value={loc.id}>
+                                        {loc.name}
+                                        {loc.id === startLocId ? " (Player Start)" : ""}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span className="party-pill party-pill--subtle">
+                                    {startingLoc?.name ?? "Starting Location"}
+                                  </span>
+                                )}
+                                {canConfigureStartingRoutines && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() =>
+                                      setOpenRoutineKey(isRoutineOpen ? null : sKey)
+                                    }
+                                    aria-label={`Daily routine for ${ch.name}`}
+                                  >
+                                    <Clock size={11} />
+                                    <span>
+                                      {stopCount > 0 ? `Routine (${stopCount})` : "Routine"}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
+                            {canConfigureStartingRoutines && isRoutineOpen && (
+                              <RoutineStopsEditor
+                                unitLabel={ch.name}
+                                entries={soloRoutine?.routine_entries ?? []}
+                                speedInput={String(soloRoutine?.unit_speed_modifier ?? 1.0)}
+                                onChangeEntries={(next: RoutineEntry[]) =>
+                                  setCharRoutines((prev) => {
+                                    const copy = { ...prev };
+                                    if (next.length === 0) {
+                                      delete copy[ch.id];
+                                    } else {
+                                      copy[ch.id] = {
+                                        routine_entries: next,
+                                        unit_speed_modifier:
+                                          prev[ch.id]?.unit_speed_modifier ?? 1.0,
+                                      };
+                                    }
+                                    return copy;
+                                  })
+                                }
+                                onChangeSpeed={(raw) => {
+                                  const parsed = Number(raw);
+                                  const eff =
+                                    Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0;
+                                  setCharRoutines((prev) => {
+                                    if (!prev[ch.id]) return prev;
+                                    return {
+                                      ...prev,
+                                      [ch.id]: {
+                                        ...prev[ch.id],
+                                        unit_speed_modifier: eff,
+                                      },
+                                    };
+                                  });
+                                }}
+                                locations={availableSpawnLocations}
+                                edges={selectedWorld?.edges ?? []}
+                                startLocationId={assignedLocId}
+                                allowEmpty={true}
+                              />
+                            )}
                           </div>
                         );
                       })}

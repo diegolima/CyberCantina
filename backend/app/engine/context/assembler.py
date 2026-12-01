@@ -153,6 +153,7 @@ async def resolve_phase2_turn_context(
     recall_budget_prose_tokens: int | None = None,
     narrative_voice: NarrativeVoice = "first_person",
     recent_arrivals_cue: str | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
 ) -> TurnContextBundle:
     """Phase 2: Scoped RAG & Context Resolution.
     Computes query embeddings once and partitions memory items between shared scene items
@@ -320,6 +321,24 @@ async def resolve_phase2_turn_context(
         )
     )
 
+    eff_reachable_ids = non_secret_reachable_location_ids
+    if eff_reachable_ids is None:
+        rev_ids = set(leaf_turn.world_snapshot.revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(world.edges, rev_ids)
+        start_loc_id = next(
+            (loc.id for loc in world.locations if loc.is_starting_location),
+            world.locations[0].id if world.locations else active_location.id,
+        )
+        eff_reachable_ids = compute_non_secret_reachable_location_ids(
+            world.locations,
+            world.edges,
+            start_location_id=start_loc_id,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
+            current_location_id=active_location.id,
+        )
+
     return TurnContextBundle(
         world=world,
         branch_turns=branch_turns,
@@ -347,6 +366,7 @@ async def resolve_phase2_turn_context(
         active_parties=list(leaf_turn.world_snapshot.parties or []),
         narrative_voice=narrative_voice,
         recent_arrivals_cue=eff_arrivals_cue,
+        non_secret_reachable_location_ids=eff_reachable_ids,
     )
 
 
@@ -392,6 +412,7 @@ def assemble_four_zone_messages(
     pov_character: CharacterRecord | None = None,
     routing_prompt_addendum: str = "",
     recent_arrivals_cue: str | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -586,6 +607,7 @@ def assemble_four_zone_messages(
         narrative_voice=narrative_voice,
         routing_prompt_addendum=routing_prompt_addendum,
         recent_arrivals_cue=eff_arrivals_cue,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

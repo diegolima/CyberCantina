@@ -1,9 +1,22 @@
 import type {
   CharacterRecord,
   LocationNode,
+  RoutineEntry,
   StartingNpcPartySpec,
+  StartingRoutineSpec,
   WorldRecord,
 } from "../types";
+import {
+  hasDuplicateRoutineTimes,
+  isWorldClockParseable,
+  normalizeRoutineHhmm,
+  sortRoutineEntries,
+} from "../utils/movementHelpers";
+
+export interface DraftStartingRoutine {
+  routine_entries: RoutineEntry[];
+  unit_speed_modifier: number;
+}
 
 export interface DraftStartingNpcParty {
   id: string;
@@ -12,6 +25,44 @@ export interface DraftStartingNpcParty {
   leader_id: string;
   name: string;
   shared_goal: string;
+  routine?: DraftStartingRoutine | null;
+}
+
+export function sanitizeDraftRoutine(
+  routine: DraftStartingRoutine | null | undefined,
+  allowedLocIds: ReadonlySet<string>
+): StartingRoutineSpec | null {
+  if (!routine || !routine.routine_entries || routine.routine_entries.length === 0) {
+    return null;
+  }
+  const cleanEntries: RoutineEntry[] = [];
+  for (const e of routine.routine_entries) {
+    const normTime = normalizeRoutineHhmm(e.target_time);
+    if (!normTime || !e.location_id || !allowedLocIds.has(e.location_id)) continue;
+    cleanEntries.push({
+      target_time: normTime,
+      location_id: e.location_id,
+      label: e.label?.trim() || null,
+    });
+  }
+  if (cleanEntries.length === 0) return null;
+  const dedupedByTime: RoutineEntry[] = [];
+  const seen = new Set<string>();
+  for (const e of sortRoutineEntries(cleanEntries)) {
+    if (seen.has(e.target_time)) continue;
+    seen.add(e.target_time);
+    dedupedByTime.push(e);
+  }
+  if (dedupedByTime.length === 0 || hasDuplicateRoutineTimes(dedupedByTime)) {
+    return null;
+  }
+  const speed = Number.isFinite(routine.unit_speed_modifier)
+    ? Math.max(0.25, Math.min(10, routine.unit_speed_modifier))
+    : 1.0;
+  return {
+    routine_entries: dedupedByTime,
+    unit_speed_modifier: speed,
+  };
 }
 
 export function getPlayerStartingLocation(
@@ -36,9 +87,11 @@ export function reconcileStateOnWorldChange(params: {
   world?: WorldRecord | null;
   charLocationMap: Record<string, string>;
   draftNpcParties: readonly DraftStartingNpcParty[];
+  charRoutines?: Record<string, DraftStartingRoutine>;
 }): {
   charLocationMap: Record<string, string>;
   draftNpcParties: DraftStartingNpcParty[];
+  charRoutines: Record<string, DraftStartingRoutine>;
 } {
   const startLocId = getPlayerStartingLocation(params.world)?.id ?? "";
   const allowedIds = new Set<string>(
@@ -47,6 +100,9 @@ export function reconcileStateOnWorldChange(params: {
       ...getCharacterStartingLocations(params.world).map((l) => l.id),
     ].filter(Boolean)
   );
+  const routinesSupported =
+    isWorldClockParseable(params.world?.global_rules?.starting_timestamp) &&
+    allowedIds.size >= 2;
 
   const nextLocMap: Record<string, string> = {};
   for (const [cid, lid] of Object.entries(params.charLocationMap)) {
@@ -55,15 +111,43 @@ export function reconcileStateOnWorldChange(params: {
     }
   }
 
-  const nextParties = params.draftNpcParties.map((party) => ({
-    ...party,
-    location_id:
-      party.location_id && allowedIds.has(party.location_id)
-        ? party.location_id
-        : startLocId,
-  }));
+  const nextParties = params.draftNpcParties.map((party) => {
+    const cleanRoutine = routinesSupported
+      ? sanitizeDraftRoutine(party.routine, allowedIds)
+      : null;
+    return {
+      ...party,
+      location_id:
+        party.location_id && allowedIds.has(party.location_id)
+          ? party.location_id
+          : startLocId,
+      routine: cleanRoutine
+        ? {
+            routine_entries: cleanRoutine.routine_entries,
+            unit_speed_modifier: cleanRoutine.unit_speed_modifier ?? 1.0,
+          }
+        : null,
+    };
+  });
 
-  return { charLocationMap: nextLocMap, draftNpcParties: nextParties };
+  const nextCharRoutines: Record<string, DraftStartingRoutine> = {};
+  if (routinesSupported && params.charRoutines) {
+    for (const [cid, spec] of Object.entries(params.charRoutines)) {
+      const cleaned = sanitizeDraftRoutine(spec, allowedIds);
+      if (cleaned) {
+        nextCharRoutines[cid] = {
+          routine_entries: cleaned.routine_entries,
+          unit_speed_modifier: cleaned.unit_speed_modifier ?? 1.0,
+        };
+      }
+    }
+  }
+
+  return {
+    charLocationMap: nextLocMap,
+    draftNpcParties: nextParties,
+    charRoutines: nextCharRoutines,
+  };
 }
 
 export function reconcileStateOnCharDeselect(params: {
@@ -71,16 +155,21 @@ export function reconcileStateOnCharDeselect(params: {
   startInPartyIds: readonly string[];
   charLocationMap: Record<string, string>;
   draftNpcParties: readonly DraftStartingNpcParty[];
+  charRoutines?: Record<string, DraftStartingRoutine>;
 }): {
   startInPartyIds: string[];
   charLocationMap: Record<string, string>;
   draftNpcParties: DraftStartingNpcParty[];
+  charRoutines: Record<string, DraftStartingRoutine>;
 } {
   const nextStartInParty = params.startInPartyIds.filter(
     (id) => id !== params.charId
   );
   const nextLocMap = { ...params.charLocationMap };
   delete nextLocMap[params.charId];
+
+  const nextCharRoutines = { ...(params.charRoutines ?? {}) };
+  delete nextCharRoutines[params.charId];
 
   const nextParties: DraftStartingNpcParty[] = [];
   for (const party of params.draftNpcParties) {
@@ -100,6 +189,7 @@ export function reconcileStateOnCharDeselect(params: {
     startInPartyIds: nextStartInParty,
     charLocationMap: nextLocMap,
     draftNpcParties: nextParties,
+    charRoutines: nextCharRoutines,
   };
 }
 
@@ -219,15 +309,40 @@ export function reconcileOpeningFocus(params: {
 }
 
 export function toStartingNpcPartyPayload(
-  draftNpcParties: readonly DraftStartingNpcParty[]
+  draftNpcParties: readonly DraftStartingNpcParty[],
+  allowedLocIds?: ReadonlySet<string>,
+  routinesSupported = false
 ): StartingNpcPartySpec[] {
   return draftNpcParties
     .filter((p) => p.member_ids.length >= 2)
-    .map((p) => ({
-      member_ids: [...p.member_ids],
-      location_id: p.location_id || null,
-      leader_id: p.leader_id || p.member_ids[0],
-      name: p.name.trim() || null,
-      shared_goal: p.shared_goal.trim() || null,
-    }));
+    .map((p) => {
+      const cleanRoutine =
+        routinesSupported && allowedLocIds && p.routine
+          ? sanitizeDraftRoutine(p.routine, allowedLocIds)
+          : null;
+      return {
+        member_ids: [...p.member_ids],
+        location_id: p.location_id || null,
+        leader_id: p.leader_id || p.member_ids[0],
+        name: p.name.trim() || null,
+        shared_goal: p.shared_goal.trim() || null,
+        ...(cleanRoutine ? { routine: cleanRoutine } : {}),
+      };
+    });
+}
+
+export function toCharacterRoutinesPayload(params: {
+  charRoutines: Record<string, DraftStartingRoutine>;
+  soloCharIds: ReadonlySet<string>;
+  allowedLocIds: ReadonlySet<string>;
+  routinesSupported: boolean;
+}): Record<string, StartingRoutineSpec> | undefined {
+  if (!params.routinesSupported) return undefined;
+  const out: Record<string, StartingRoutineSpec> = {};
+  for (const [cid, draft] of Object.entries(params.charRoutines)) {
+    if (!params.soloCharIds.has(cid)) continue;
+    const cleaned = sanitizeDraftRoutine(draft, params.allowedLocIds);
+    if (cleaned) out[cid] = cleaned;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }

@@ -721,6 +721,69 @@ def _safe_gm_loc_label(loc_id: str | None, vis: _BranchVisibility, *, fallback: 
     return vis.loc_by_id[loc_id].name if loc_id in vis.loc_by_id else loc_id
 
 
+def _format_movement_plan_summary(
+    mp: Any,
+    vis: _BranchVisibility,
+) -> str:
+    """Format Mode 1 or Mode 2 movement summary honoring Player-Mode secret redaction."""
+    nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
+    nxt_visible = bool(
+        nxt_id
+        and nxt_id in vis.loc_by_id
+        and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
+    )
+    if mp.in_transit:
+        if nxt_visible and nxt_id:
+            return f"In transit -> {vis.loc_by_id[nxt_id].name}"
+        return "In transit"
+
+    if mp.mode == "routine":
+        if vis.unlock_lore:
+            stops_str = ", ".join(
+                f"{e.target_time} {vis.loc_by_id[e.location_id].name if e.location_id in vis.loc_by_id else e.location_id}"
+                + (f" ({e.label})" if e.label else "")
+                for e in (mp.routine_entries or ())
+            )
+            late_suffix = (
+                f", late {mp.late_by_minutes}m for due {mp.delayed_target_time}"
+                if mp.late_by_minutes > 0 and mp.delayed_target_time
+                else ""
+            )
+            dep_suffix = f", next depart {mp.scheduled_departure_at}" if mp.scheduled_departure_at else ""
+            return f"{mp.status} (routine: {stops_str}{dep_suffix}{late_suffix})"
+        if mp.late_by_minutes > 0 and mp.delayed_target_time:
+            if (
+                mp.delayed_target_location_id
+                and mp.delayed_target_location_id in vis.non_secret_reachable_ids
+                and mp.delayed_target_location_id in vis.loc_by_id
+            ):
+                t_name = vis.loc_by_id[mp.delayed_target_location_id].name
+                lbl = f"{mp.delayed_label} at {t_name}" if mp.delayed_label else t_name
+                return f"Running {mp.late_by_minutes}m late for {lbl} (due {mp.delayed_target_time})"
+            return f"Running {mp.late_by_minutes}m late (due {mp.delayed_target_time})"
+        active_entry = (
+            mp.routine_entries[mp.target_index]
+            if mp.routine_entries and 0 <= mp.target_index < len(mp.routine_entries)
+            else None
+        )
+        if active_entry is not None:
+            if (
+                active_entry.location_id in vis.non_secret_reachable_ids
+                and active_entry.location_id in vis.loc_by_id
+            ):
+                t_name = vis.loc_by_id[active_entry.location_id].name
+                return f"Routine stop: {t_name} due {active_entry.target_time}"
+            return f"Scheduled engagement due {active_entry.target_time}"
+        return mp.status.replace("_", " ")
+
+    if vis.unlock_lore:
+        targets_str = " -> ".join(
+            vis.loc_by_id[t].name if t in vis.loc_by_id else t for t in mp.target_location_ids
+        )
+        return f"{mp.status} ({targets_str}{', loop' if mp.loop else ''})"
+    return mp.status.replace("_", " ")
+
+
 def _format_character_detail(
     char: CharacterRecord,
     state: CharacterStateSnapshot | None,
@@ -745,26 +808,9 @@ def _format_character_detail(
             lines.append(f"  Arc Objective: {state.arc_objective.format_prompt_text()}")
         if state.movement_plan is not None:
             mp = state.movement_plan
-            if mp.in_transit:
-                nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
-                nxt = (
-                    vis.loc_by_id[nxt_id].name
-                    if nxt_id
-                    and nxt_id in vis.loc_by_id
-                    and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
-                    else None
-                )
-                lines.append(f"  Transit Status: In transit -> {nxt}" if nxt else "  Transit Status: In transit")
-            elif vis.unlock_lore:
-                stop_names = [
-                    vis.loc_by_id[tid].name if tid in vis.loc_by_id else tid
-                    for tid in mp.target_location_ids
-                ]
-                lines.append(
-                    f"  [GM Mode] Movement Plan ({mp.status}{', loop' if mp.loop else ''}): {' -> '.join(stop_names)}"
-                )
-            elif mp.status != "moving":
-                lines.append(f"  Movement Status: {mp.status.replace('_', ' ')}")
+            summary = _format_movement_plan_summary(mp, vis)
+            prefix = "  [GM Mode] Movement Plan:" if vis.unlock_lore else "  Movement Status:"
+            lines.append(f"{prefix} {summary}")
     if equipped:
         lines.append(f"  Equipped: {', '.join(equipped)}")
     if inventory:
@@ -1321,23 +1367,7 @@ async def build_gm_context_and_messages(
         if np_party.movement_plan is not None:
             mp = np_party.movement_plan
             loc_label = _safe_gm_loc_label(np_party.location_id, vis, fallback=np_party.location_id)
-            nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
-            nxt_visible = bool(
-                nxt_id
-                and nxt_id in vis.loc_by_id
-                and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
-            )
-            if mp.in_transit and nxt_visible and nxt_id:
-                status_str = f"In transit -> {vis.loc_by_id[nxt_id].name}"
-            elif mp.in_transit:
-                status_str = "In transit"
-            elif vis.unlock_lore:
-                targets_str = " -> ".join(
-                    vis.loc_by_id[t].name if t in vis.loc_by_id else t for t in mp.target_location_ids
-                )
-                status_str = f"{mp.status} ({targets_str})"
-            else:
-                status_str = mp.status.replace("_", " ")
+            status_str = _format_movement_plan_summary(mp, vis)
             offscreen_lines.append(
                 f"- Group '{np_party.name or np_party.id}' (at {loc_label}): {status_str}"
             )
@@ -1348,23 +1378,7 @@ async def build_gm_context_and_messages(
         c_label = char.name if char else cid
         mp = st.movement_plan
         loc_label = _safe_gm_loc_label(st.current_location_id, vis, fallback=st.current_location_id)
-        nxt_id = mp.waypoints[1] if len(mp.waypoints) >= 2 else None
-        nxt_visible = bool(
-            nxt_id
-            and nxt_id in vis.loc_by_id
-            and (vis.unlock_lore or nxt_id in vis.non_secret_reachable_ids)
-        )
-        if mp.in_transit and nxt_visible and nxt_id:
-            status_str = f"In transit -> {vis.loc_by_id[nxt_id].name}"
-        elif mp.in_transit:
-            status_str = "In transit"
-        elif vis.unlock_lore:
-            targets_str = " -> ".join(
-                vis.loc_by_id[t].name if t in vis.loc_by_id else t for t in mp.target_location_ids
-            )
-            status_str = f"{mp.status} ({targets_str})"
-        else:
-            status_str = mp.status.replace("_", " ")
+        status_str = _format_movement_plan_summary(mp, vis)
         offscreen_lines.append(f"- {c_label} (solo at {loc_label}): {status_str}")
     if offscreen_lines:
         party_lines.append("Off-Screen Travel & Routes:\n" + "\n".join(offscreen_lines))

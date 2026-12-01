@@ -17,6 +17,7 @@ from app.dependencies import (
     run_entity_pruner,
 )
 from app.engine.clerk_placement import generate_clerk_starting_placement
+from app.engine.movement import is_world_clock_parseable
 from app.engine.phase5_clerk import summarize_turn_for_bookmark
 from app.prompts.defaults import (
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
@@ -164,6 +165,55 @@ async def create_campaign(
     for pid in start_party_ids:
         loc_map[pid] = start_loc.id
 
+    # Pre-LLM validation for Mode 2 Step 3 starting routines (spoiler-safe spawn pool & clock check)
+    spawn_pool_ids = {start_loc.id} | {
+        loc.id for loc in world.locations if getattr(loc, "is_character_starting_location", False)
+    }
+    has_any_routine = bool(req.character_routines) or any(
+        spec.routine is not None for spec in normalized_npc_parties
+    )
+    if has_any_routine:
+        if not is_world_clock_parseable(world.global_rules.starting_timestamp):
+            raise HTTPException(
+                status_code=422,
+                detail="Clock-driven routines require a world with a canonical YYYY-MM-DD HH:MM starting clock.",
+            )
+        if len(spawn_pool_ids) < 2:
+            raise HTTPException(
+                status_code=422,
+                detail="Starting routines require at least 2 starting locations in this world.",
+            )
+
+    def _validate_api_starting_routine(routine_spec: Any) -> None:
+        for entry in routine_spec.routine_entries:
+            if entry.location_id not in valid_loc_ids:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Unknown starting routine location '{entry.location_id}'.",
+                )
+            if entry.location_id not in spawn_pool_ids:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Starting routine stops are restricted to character starting locations.",
+                )
+
+    for npc_spec in normalized_npc_parties:
+        if npc_spec.routine is not None:
+            _validate_api_starting_routine(npc_spec.routine)
+
+    for r_cid, r_spec in (req.character_routines or {}).items():
+        if r_cid not in all_char_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Starting routine references non-participant character '{r_cid}'.",
+            )
+        if r_cid in assigned_party_members:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Character '{r_cid}' belongs to a starting party and cannot take a solo starting routine.",
+            )
+        _validate_api_starting_routine(r_spec)
+
     if req.start_focus == "character":
         focused_loc_id = loc_map.get(primary_char_id, start_loc.id)
         if focused_loc_id != start_loc.id:
@@ -229,11 +279,17 @@ async def create_campaign(
             skip_turn_0_cognition=True,
             start_in_party_character_ids=start_party_ids,
             starting_npc_parties=normalized_npc_parties,
+            character_routines=req.character_routines,
             narrative_voice=req.narrative_voice,
         )
         return repo.get_campaign_state_bundle(camp.id, owner_id=current_user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ForbiddenMovementPlanError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Starting routine stops are restricted to character starting locations.",
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -511,7 +567,9 @@ async def update_campaign_party_movement_plan(
                 campaign_id,
                 party_id,
                 clear=req.clear,
+                mode=req.mode,
                 target_location_ids=req.target_location_ids,
+                routine_entries=req.routine_entries,
                 loop=req.loop,
                 dwell_minutes=req.dwell_minutes,
                 unit_speed_modifier=req.unit_speed_modifier,
@@ -551,7 +609,9 @@ async def update_campaign_character_movement_plan(
                 campaign_id,
                 character_id,
                 clear=req.clear,
+                mode=req.mode,
                 target_location_ids=req.target_location_ids,
+                routine_entries=req.routine_entries,
                 loop=req.loop,
                 dwell_minutes=req.dwell_minutes,
                 unit_speed_modifier=req.unit_speed_modifier,

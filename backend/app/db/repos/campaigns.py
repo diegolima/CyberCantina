@@ -7,9 +7,16 @@ import uuid
 from collections.abc import Sequence
 
 from app.engine.affective_engine import seed_initial_care_state
+from app.engine.movement import build_movement_plan, is_world_clock_parseable
 from app.engine.parties import default_party_name
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock, dump_items_json
-from app.schemas.party import USER_PARTY_MEMBER_ID, PartyRecord, StartingNpcPartySpec
+from app.schemas.party import (
+    USER_PARTY_MEMBER_ID,
+    MovementPlan,
+    PartyRecord,
+    StartingNpcPartySpec,
+    StartingRoutineSpec,
+)
 from app.schemas.persona import PersonaRecord, get_default_persona
 from app.schemas.turn import (
     CampaignRecord,
@@ -22,6 +29,7 @@ from app.schemas.turn import (
 )
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.db.repos.base import (
+    ForbiddenMovementPlanError,
     _delete_campaign_rows,
     _dump_arc_objective_json,
     _dump_care_state_json,
@@ -90,6 +98,7 @@ class CampaignsMixin:
         skip_turn_0_cognition: bool = True,
         start_in_party_character_ids: list[str] | None = None,
         starting_npc_parties: Sequence[StartingNpcPartySpec] | None = None,
+        character_routines: dict[str, StartingRoutineSpec] | None = None,
         narrative_voice: NarrativeVoice | None = None,
     ) -> CampaignRecord:
         """Create a new campaign and initialize Turn 0 (opening scene snapshot)."""
@@ -195,6 +204,80 @@ class CampaignsMixin:
                 loc_map[mid] = party_loc_id
 
         primary_char_loc_id = loc_map.get(character.id, player_loc_id)
+
+        spawn_pool_ids = {player_loc_id} | {
+            loc.id for loc in world.locations if getattr(loc, "is_character_starting_location", False)
+        }
+        has_any_routine = bool(character_routines) or any(
+            spec.routine is not None for spec in normalized_npc_parties
+        )
+        if has_any_routine:
+            if not is_world_clock_parseable(world.global_rules.starting_timestamp):
+                raise ValueError(
+                    "Clock-driven routines require a canonical YYYY-MM-DD HH:MM starting world clock."
+                )
+            if len(spawn_pool_ids) < 2:
+                raise ValueError(
+                    "Starting routines require at least 2 starting locations in this world."
+                )
+
+        def _validate_routine_stops(spec: StartingRoutineSpec) -> None:
+            for entry in spec.routine_entries:
+                if entry.location_id not in valid_loc_ids:
+                    raise ValueError(
+                        f"Unknown starting routine stop '{entry.location_id}' for world '{world.id}'."
+                    )
+                if entry.location_id not in spawn_pool_ids:
+                    raise ForbiddenMovementPlanError(
+                        f"Starting routine stop '{entry.location_id}' is restricted to character starting locations."
+                    )
+
+        starting_party_plans: list[MovementPlan | None] = []
+        for npc_spec in normalized_npc_parties:
+            if npc_spec.routine is not None:
+                _validate_routine_stops(npc_spec.routine)
+                starting_party_plans.append(
+                    build_movement_plan(
+                        current_location_id=npc_spec.location_id or player_loc_id,
+                        edges=world.edges,
+                        valid_location_ids=valid_loc_ids,
+                        unit_speed_modifier=npc_spec.routine.unit_speed_modifier,
+                        player_location_id=player_loc_id,
+                        mode="routine",
+                        routine_entries=npc_spec.routine.routine_entries,
+                        world_timestamp=world.global_rules.starting_timestamp,
+                    )
+                )
+            else:
+                starting_party_plans.append(None)
+
+        solo_routine_plans: dict[str, MovementPlan] = {}
+        for cid, raw_spec in (character_routines or {}).items():
+            if cid not in all_char_ids:
+                raise ValueError(
+                    f"Starting routine references non-participant character '{cid}'."
+                )
+            if cid in assigned_npc_members:
+                raise ValueError(
+                    f"Character '{cid}' belongs to a starting party and cannot take a solo starting routine."
+                )
+            spec = (
+                raw_spec
+                if isinstance(raw_spec, StartingRoutineSpec)
+                else StartingRoutineSpec.model_validate(raw_spec)
+            )
+            _validate_routine_stops(spec)
+            solo_routine_plans[cid] = build_movement_plan(
+                current_location_id=loc_map.get(cid, player_loc_id),
+                edges=world.edges,
+                valid_location_ids=valid_loc_ids,
+                unit_speed_modifier=spec.unit_speed_modifier,
+                player_location_id=player_loc_id,
+                mode="routine",
+                routine_entries=spec.routine_entries,
+                world_timestamp=world.global_rules.starting_timestamp,
+            )
+
         effective_actor_id = actor_id or character.id
         effective_start_focus = start_focus or (
             "world" if effective_actor_id == "__narrator__" else "character"
@@ -310,7 +393,7 @@ class CampaignsMixin:
             if valid_start_party_ids
             else []
         )
-        for npc_spec in normalized_npc_parties:
+        for npc_spec, p_plan in zip(normalized_npc_parties, starting_party_plans, strict=True):
             root_parties.append(
                 PartyRecord(
                     id=f"party_{uuid.uuid4().hex[:8]}",
@@ -320,6 +403,7 @@ class CampaignsMixin:
                     location_id=npc_spec.location_id or player_loc_id,
                     shared_goal=npc_spec.shared_goal,
                     formed_at_turn_id=root_turn_id,
+                    movement_plan=p_plan,
                 )
             )
         root_snapshot = WorldStateSnapshot(
@@ -350,6 +434,7 @@ class CampaignsMixin:
             equipped=list(character.equipped),
             inventory=list(character.inventory),
             care_state=root_care,
+            movement_plan=solo_routine_plans.get(character.id),
         )
         extra_states = [
             CharacterStateSnapshot(
@@ -369,6 +454,7 @@ class CampaignsMixin:
                     extra_char.baseline_psyche,
                     initial_elapsed_minutes=0,
                 ),
+                movement_plan=solo_routine_plans.get(extra_char.id),
             )
             for extra_char in extra_characters
         ]

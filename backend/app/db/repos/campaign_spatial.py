@@ -11,6 +11,7 @@ from app.engine.movement import (
     build_movement_plan,
     compute_non_secret_reachable_location_ids,
     get_in_transit_character_ids,
+    is_world_clock_parseable,
     reroute_movement_plan_after_relocation,
 )
 from app.engine.parties import (
@@ -27,6 +28,8 @@ from app.schemas.party import (
     LocationOverrideMoveMode,
     MovementLinkOverride,
     MovementPlan,
+    MovementPlanMode,
+    RoutineEntry,
 )
 from app.schemas.physical import (
     PhysicalStance,
@@ -257,6 +260,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                 cid: st.movement_plan for cid, st in all_prev_states.items()
             },
             updated_char_plans_out=updated_char_plans,
+            world_timestamp=leaf_turn.world_snapshot.world_timestamp,
         )
 
         if arrival_cards or arrival_media:
@@ -477,6 +481,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             edges=world.edges,
             valid_location_ids=valid_location_ids,
             split_plan_transfers_out=split_transfers,
+            world_timestamp=leaf_turn.world_snapshot.world_timestamp,
         )
 
         prev_st = leaf_turn.character_states.get(character_id)
@@ -495,6 +500,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     valid_location_ids=valid_location_ids,
                     player_location_id=leaf_turn.world_snapshot.active_location_id,
                     force_resume=(prev_st.movement_plan.status == "paused_in_player_party"),
+                    world_timestamp=leaf_turn.world_snapshot.world_timestamp,
                 )
                 has_updated_char_plan = True
         conn = self._connect()
@@ -759,7 +765,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         leaf_turn: Any,
         unlock_lore: bool,
         unit_location_id: str,
-        target_location_ids: list[str],
+        mode: MovementPlanMode = "manual",
+        target_location_ids: list[str] = (),
+        routine_entries: list[RoutineEntry] = (),
         loop: bool = False,
         dwell_minutes: int = 0,
         unit_speed_modifier: float = 1.0,
@@ -767,6 +775,63 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         bypass_blocked_links: list[MovementLinkOverride] | None = None,
     ) -> MovementPlan:
         valid_ids = {loc.id for loc in world.locations}
+        k_links = list(known_secret_links or [])
+        b_links = list(bypass_blocked_links or [])
+        if not unlock_lore and k_links:
+            raise ForbiddenMovementPlanError(
+                "known_secret_links overrides require GM Mode (Unlock Lore)."
+            )
+
+        for ov in [*k_links, *b_links]:
+            if ov.from_location_id not in valid_ids or ov.to_location_id not in valid_ids:
+                raise ValueError("Movement link override references unknown location ID.")
+
+        if mode == "routine":
+            world_ts = leaf_turn.world_snapshot.world_timestamp
+            if not is_world_clock_parseable(world_ts):
+                raise ValueError(
+                    "Clock-driven routines require a canonical YYYY-MM-DD HH:MM world clock."
+                )
+            parsed_entries = [
+                e if isinstance(e, RoutineEntry) else RoutineEntry.model_validate(e)
+                for e in (routine_entries or [])
+            ]
+            if not parsed_entries:
+                raise ValueError("Daily routines require at least one scheduled stop.")
+            for entry in parsed_entries:
+                if entry.location_id not in valid_ids:
+                    raise ValueError(
+                        f"Unknown location '{entry.location_id}' for world '{world.id}'."
+                    )
+            if not unlock_lore:
+                reachable = self._resolve_player_reachable_ids(
+                    world=world,
+                    leaf_turn=leaf_turn,
+                    unit_location_id=unit_location_id,
+                )
+                for entry in parsed_entries:
+                    if entry.location_id not in reachable:
+                        raise ForbiddenMovementPlanError(
+                            f"Target location '{entry.location_id}' is gated behind an undiscovered secret passage."
+                        )
+                for ov in b_links:
+                    if ov.from_location_id not in reachable or ov.to_location_id not in reachable:
+                        raise ForbiddenMovementPlanError(
+                            "bypass_blocked_links overrides cannot reference secret-gated locations in Player Mode."
+                        )
+            return build_movement_plan(
+                current_location_id=unit_location_id,
+                edges=world.edges,
+                valid_location_ids=valid_ids,
+                unit_speed_modifier=unit_speed_modifier,
+                known_secret_links=k_links,
+                bypass_blocked_links=b_links,
+                player_location_id=leaf_turn.world_snapshot.active_location_id,
+                mode="routine",
+                routine_entries=parsed_entries,
+                world_timestamp=world_ts,
+            )
+
         collapsed: list[str] = []
         for raw in target_location_ids:
             cid = str(raw or "").strip()
@@ -775,20 +840,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         if not collapsed:
             raise ValueError("Movement plan must include at least one target location ID.")
 
-        k_links = list(known_secret_links or [])
-        b_links = list(bypass_blocked_links or [])
-        if not unlock_lore and k_links:
-            raise ForbiddenMovementPlanError(
-                "known_secret_links overrides require GM Mode (Unlock Lore)."
-            )
-
         for tid in collapsed:
             if tid not in valid_ids:
                 raise ValueError(f"Unknown location '{tid}' for world '{world.id}'.")
-
-        for ov in [*k_links, *b_links]:
-            if ov.from_location_id not in valid_ids or ov.to_location_id not in valid_ids:
-                raise ValueError("Movement link override references unknown location ID.")
 
         unique_targets = list(dict.fromkeys(collapsed))
         if loop and len(unique_targets) < 2:
@@ -822,6 +876,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             known_secret_links=k_links,
             bypass_blocked_links=b_links,
             player_location_id=leaf_turn.world_snapshot.active_location_id,
+            mode="manual",
         )
 
     def create_npc_party(
@@ -888,12 +943,19 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         unlock_lore = bool(campaign.world_settings.unlock_lore)
         party_plan: MovementPlan | None = None
         if movement_plan_spec is not None and not movement_plan_spec.get("clear", False):
+            raw_mode = movement_plan_spec.get("mode", "manual")
+            eff_mode: MovementPlanMode = "routine" if raw_mode == "routine" else "manual"
             party_plan = self._validate_and_build_movement_plan(
                 world=world,
                 leaf_turn=leaf_turn,
                 unlock_lore=unlock_lore,
                 unit_location_id=created.location_id,
+                mode=eff_mode,
                 target_location_ids=list(movement_plan_spec.get("target_location_ids") or []),
+                routine_entries=[
+                    RoutineEntry.model_validate(x)
+                    for x in (movement_plan_spec.get("routine_entries") or [])
+                ],
                 loop=bool(movement_plan_spec.get("loop", False)),
                 dwell_minutes=int(movement_plan_spec.get("dwell_minutes", 0)),
                 unit_speed_modifier=float(movement_plan_spec.get("unit_speed_modifier", 1.0)),
@@ -920,9 +982,20 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                         leaf_turn=leaf_turn,
                         unit_location_id=created.location_id,
                     )
-                    if any(tid not in reachable for tid in raw_leader_plan.target_location_ids) or any(
-                        ov.from_location_id not in reachable or ov.to_location_id not in reachable
-                        for ov in raw_leader_plan.bypass_blocked_links
+                    routine_locs = (
+                        [e.location_id for e in raw_leader_plan.routine_entries]
+                        if raw_leader_plan.mode == "routine"
+                        else []
+                    )
+                    if raw_leader_plan.mode == "routine" and raw_leader_plan.delayed_target_location_id:
+                        routine_locs.append(raw_leader_plan.delayed_target_location_id)
+                    if (
+                        any(tid not in reachable for tid in raw_leader_plan.target_location_ids)
+                        or any(tid not in reachable for tid in routine_locs)
+                        or any(
+                            ov.from_location_id not in reachable or ov.to_location_id not in reachable
+                            for ov in raw_leader_plan.bypass_blocked_links
+                        )
                     ):
                         raise ForbiddenMovementPlanError(
                             "Cannot inherit a route targeting secret-gated locations in Player Mode."
@@ -934,6 +1007,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     valid_location_ids={loc.id for loc in world.locations},
                     player_location_id=leaf_turn.world_snapshot.active_location_id,
                     force_resume=True,
+                    world_timestamp=leaf_turn.world_snapshot.world_timestamp,
                 )
 
         if party_plan is not None:
@@ -973,7 +1047,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         party_id: str,
         *,
         clear: bool = False,
+        mode: MovementPlanMode = "manual",
         target_location_ids: list[str] | None = None,
+        routine_entries: list[RoutineEntry] | None = None,
         loop: bool = False,
         dwell_minutes: int = 0,
         unit_speed_modifier: float = 1.0,
@@ -1009,7 +1085,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                 leaf_turn=leaf_turn,
                 unlock_lore=bool(campaign.world_settings.unlock_lore),
                 unit_location_id=target.location_id,
+                mode=mode,
                 target_location_ids=list(target_location_ids or []),
+                routine_entries=list(routine_entries or []),
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,
@@ -1043,7 +1121,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         character_id: str,
         *,
         clear: bool = False,
+        mode: MovementPlanMode = "manual",
         target_location_ids: list[str] | None = None,
+        routine_entries: list[RoutineEntry] | None = None,
         loop: bool = False,
         dwell_minutes: int = 0,
         unit_speed_modifier: float = 1.0,
@@ -1080,7 +1160,9 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                 leaf_turn=leaf_turn,
                 unlock_lore=bool(campaign.world_settings.unlock_lore),
                 unit_location_id=st.current_location_id,
+                mode=mode,
                 target_location_ids=list(target_location_ids or []),
+                routine_entries=list(routine_entries or []),
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,

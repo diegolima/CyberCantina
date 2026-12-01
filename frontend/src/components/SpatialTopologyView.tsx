@@ -216,6 +216,7 @@ export interface SpatialTopologyViewProps {
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
   characterRecords?: Record<string, CharacterRecord>;
+  worldTimestamp?: string | null;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
 }
 
@@ -261,6 +262,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = ({
   parties = [],
   characterStates = {},
   characterRecords = {},
+  worldTimestamp = null,
   onOpenMechanicsHelp,
 }) => {
   // Staged draft state for async editing in campaign (or standalone editor without onChangeGraph)
@@ -2467,6 +2469,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = ({
               externalPortals={selectedExternalPortals}
               containerStats={selectedContainerStats}
               activeLocId={activeLoc?.id}
+              worldTimestamp={worldTimestamp}
               worldContext={worldContext}
               isMutatingLocked={effectiveMutatingLocked}
               isLocationSavedInDb={

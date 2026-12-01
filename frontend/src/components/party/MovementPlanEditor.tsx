@@ -1,17 +1,25 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Route, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, Plus, Route, X } from "lucide-react";
 import type {
   LocationEdge,
   LocationNode,
   MovementLinkOverride,
   MovementPlan,
+  MovementPlanMode,
   MovementPlanUpdatePayload,
+  RoutineEntry,
 } from "../../types";
 import {
   buildRevealedEdgeSetAndPairs,
   computeNonSecretReachableLocationIds,
+  hasDuplicateRoutineTimes,
   isMovementEdgeRevealed,
+  isSecretRoutineLocationId,
+  isWorldClockParseable,
+  normalizeRoutineHhmm,
+  sortRoutineEntries,
 } from "../../utils/movementHelpers";
+import { RoutineStopsEditor } from "./RoutineStopsEditor";
 
 export interface MovementPlanEditorProps {
   unitKind: "party" | "solo";
@@ -25,6 +33,7 @@ export interface MovementPlanEditorProps {
   visitedLocationIds?: string[];
   unlockLore?: boolean;
   isLocked?: boolean;
+  worldTimestamp?: string | null;
   onSave: (payload: MovementPlanUpdatePayload) => void | Promise<void>;
   onCancel?: () => void;
 }
@@ -72,6 +81,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   visitedLocationIds = [],
   unlockLore = false,
   isLocked = false,
+  worldTimestamp = null,
   onSave,
   onCancel,
 }) => {
@@ -110,6 +120,44 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     return fallback ? [fallback] : [];
   }, [existingPlan, reachableIds, allowedDestinations, currentLocationId]);
 
+  const clockParseable = useMemo(() => isWorldClockParseable(worldTimestamp), [worldTimestamp]);
+  const initialPlanMode: MovementPlanMode =
+    existingPlan?.mode === "routine" && clockParseable ? "routine" : "manual";
+
+  const { initialVisibleRoutineEntries, hadRedactedRoutineStops } = useMemo(() => {
+    const raw = existingPlan?.routine_entries ?? [];
+    const visible: RoutineEntry[] = [];
+    let redacted = false;
+    for (const e of raw) {
+      if (isSecretRoutineLocationId(e.location_id) || !reachableIds.has(e.location_id)) {
+        redacted = true;
+      } else {
+        visible.push({
+          target_time: normalizeRoutineHhmm(e.target_time) ?? e.target_time,
+          location_id: e.location_id,
+          label: e.label ?? null,
+        });
+      }
+    }
+    if (visible.length === 0 && allowedDestinations.length > 0 && raw.length === 0) {
+      const defLoc =
+        allowedDestinations.find((l) => l.id !== currentLocationId)?.id ??
+        allowedDestinations[0].id;
+      return {
+        initialVisibleRoutineEntries: [{ target_time: "09:00", location_id: defLoc, label: null }],
+        hadRedactedRoutineStops: redacted,
+      };
+    }
+    return {
+      initialVisibleRoutineEntries: sortRoutineEntries(visible),
+      hadRedactedRoutineStops: redacted,
+    };
+  }, [existingPlan, reachableIds, allowedDestinations, currentLocationId]);
+
+  const [mode, setMode] = useState<MovementPlanMode>(initialPlanMode);
+  const [routineEntries, setRoutineEntries] = useState<RoutineEntry[]>(
+    initialVisibleRoutineEntries
+  );
   const [targetIds, setTargetIds] = useState<string[]>(initialTargets);
   const [nextAddStopId, setNextAddStopId] = useState<string>(() =>
     pickNextStopCandidate(initialTargets, allowedDestinations)
@@ -133,6 +181,8 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
+    setMode(existingPlan?.mode === "routine" && clockParseable ? "routine" : "manual");
+    setRoutineEntries(initialVisibleRoutineEntries);
     setTargetIds(initialTargets);
     setNextAddStopId(pickNextStopCandidate(initialTargets, allowedDestinations));
     setLoop(Boolean(existingPlan?.loop && new Set(initialTargets).size >= 2));
@@ -141,7 +191,16 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     setBypassKeys(hydrateOverrideKeys(existingPlan?.bypass_blocked_links));
     setSecretKeys(hydrateOverrideKeys(existingPlan?.known_secret_links));
     setSaveError(null);
-  }, [unitId, existingPlan, currentLocationId, unlockLore, initialTargets, allowedDestinations]);
+  }, [
+    unitId,
+    existingPlan,
+    currentLocationId,
+    unlockLore,
+    initialTargets,
+    allowedDestinations,
+    clockParseable,
+    initialVisibleRoutineEntries,
+  ]);
 
   const uniqueTargetCount = new Set(targetIds).size;
   useEffect(() => {
@@ -230,19 +289,55 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   };
 
   const handleSubmit = async () => {
+    const effSpeed = parseSpeedValue(speedInput);
+    setSpeedInput(String(effSpeed));
+
+    if (mode === "routine") {
+      if (!clockParseable) return;
+      const cleanRoutine = sortRoutineEntries(
+        routineEntries.filter(
+          (e) =>
+            !isSecretRoutineLocationId(e.location_id) &&
+            reachableIds.has(e.location_id) &&
+            Boolean(normalizeRoutineHhmm(e.target_time))
+        )
+      ).map((e) => ({
+        target_time: normalizeRoutineHhmm(e.target_time)!,
+        location_id: e.location_id,
+        label: e.label?.trim() || null,
+      }));
+      if (cleanRoutine.length === 0 || hasDuplicateRoutineTimes(cleanRoutine)) return;
+      setSaving(true);
+      setSaveError(null);
+      try {
+        await onSave({
+          clear: false,
+          mode: "routine",
+          routine_entries: cleanRoutine,
+          unit_speed_modifier: effSpeed,
+          bypass_blocked_links: buildOverrides(blockedEdges, bypassKeys),
+          known_secret_links: unlockLore ? buildOverrides(secretEdges, secretKeys) : [],
+        });
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const cleanedTargets = collapseConsecutiveTargets(
       targetIds.filter((id) => reachableIds.has(id))
     );
     if (cleanedTargets.length === 0) return;
     const effDwell = parseDwellValue(dwellInput);
-    const effSpeed = parseSpeedValue(speedInput);
     setDwellInput(String(effDwell));
-    setSpeedInput(String(effSpeed));
     setSaving(true);
     setSaveError(null);
     try {
       await onSave({
         clear: false,
+        mode: "manual",
         target_location_ids: cleanedTargets,
         loop: loop && new Set(cleanedTargets).size >= 2,
         dwell_minutes: effDwell,
@@ -308,7 +403,62 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
         </div>
       )}
 
-      <div className="movement-stops-list">
+      <div className="movement-mode-switcher" role="tablist" aria-label="Movement mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "manual"}
+          className={`btn btn-secondary movement-mode-tab ${mode === "manual" ? "movement-mode-tab--active" : ""}`}
+          disabled={disabledAll}
+          onClick={() => setMode("manual")}
+        >
+          <Route size={12} />
+          <span>Manual Waypoints</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "routine"}
+          className={`btn btn-secondary movement-mode-tab ${mode === "routine" ? "movement-mode-tab--active" : ""}`}
+          disabled={disabledAll || !clockParseable}
+          title={
+            clockParseable
+              ? "Follow a daily HH:MM schedule"
+              : "Requires a canonical YYYY-MM-DD HH:MM world clock"
+          }
+          onClick={() => setMode("routine")}
+        >
+          <Clock size={12} />
+          <span>Daily Clock Routine</span>
+        </button>
+      </div>
+      {!clockParseable && (
+        <div className="movement-clock-lock-note">
+          Custom world clock does not use standard YYYY-MM-DD HH:MM times — Manual Waypoints remain
+          active.
+        </div>
+      )}
+
+      {mode === "routine" && clockParseable ? (
+        <RoutineStopsEditor
+          unitLabel={unitLabel}
+          entries={routineEntries}
+          speedInput={speedInput}
+          onChangeEntries={setRoutineEntries}
+          onChangeSpeed={setSpeedInput}
+          onBlurSpeed={() => setSpeedInput(String(parseSpeedValue(speedInput)))}
+          locations={allowedDestinations}
+          edges={edges}
+          startLocationId={currentLocationId}
+          bypassBlockedLinks={buildOverrides(blockedEdges, bypassKeys)}
+          knownSecretLinks={unlockLore ? buildOverrides(secretEdges, secretKeys) : []}
+          disabled={disabledAll}
+          allowEmpty={false}
+          hasSecretRedactedStops={hadRedactedRoutineStops}
+        />
+      ) : (
+        <>
+          <div className="movement-stops-list">
         {targetIds.map((stopId, idx) => (
           <div key={`${stopId}-${idx}`} className="movement-stop-row">
             <span className="movement-stop-index">{idx + 1}.</span>
@@ -439,6 +589,8 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
           />
         </label>
       </div>
+        </>
+      )}
 
       {blockedEdges.length > 0 && (
         <div className="movement-overrides-box">
@@ -525,7 +677,14 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={disabledAll || targetIds.length === 0}
+          disabled={
+            disabledAll ||
+            (mode === "routine"
+              ? !clockParseable ||
+                routineEntries.length === 0 ||
+                hasDuplicateRoutineTimes(routineEntries)
+              : targetIds.length === 0)
+          }
           onClick={() => void handleSubmit()}
           style={{ fontSize: "0.73rem", padding: "4px 10px" }}
         >

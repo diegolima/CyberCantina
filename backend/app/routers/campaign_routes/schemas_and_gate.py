@@ -22,7 +22,12 @@ from app.schemas.world import (
 from app.schemas.party import (
     LocationOverrideMoveMode,
     MovementLinkOverride,
+    MovementPlanMode,
+    RoutineEntry,
     StartingNpcPartySpec,
+    StartingRoutineSpec,
+    format_routine_hhmm,
+    parse_routine_hhmm,
 )
 from fastapi import APIRouter
 from pydantic import (
@@ -59,6 +64,7 @@ class CampaignCreateRequest(BaseModel):
         default_factory=list,
         max_length=50,
     )
+    character_routines: dict[str, StartingRoutineSpec] | None = None
     opening_prose: str | None = None
     start_focus: Literal["world", "character"] = "character"
     focus_character_id: str | None = None
@@ -86,12 +92,35 @@ class CharacterLocationOverrideRequest(BaseModel):
 
 class MovementPlanUpdateRequest(BaseModel):
     clear: bool = False
+    mode: MovementPlanMode = "manual"
     target_location_ids: list[str] = Field(default_factory=list, max_length=64)
+    routine_entries: list[RoutineEntry] = Field(default_factory=list, max_length=48)
     loop: bool = False
     dwell_minutes: int = Field(default=0, ge=0, le=10080)
     unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
     known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
     bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+
+    @model_validator(mode="after")
+    def _validate_routine_mode(self) -> MovementPlanUpdateRequest:
+        if self.clear or self.mode != "routine":
+            return self
+        if not self.routine_entries:
+            raise ValueError("Daily routines require at least one scheduled stop.")
+        seen_times: set[str] = set()
+        keyed: list[tuple[tuple[int, int], RoutineEntry]] = []
+        for entry in self.routine_entries:
+            hm = parse_routine_hhmm(entry.target_time)
+            norm = format_routine_hhmm(*hm)
+            if norm in seen_times:
+                raise ValueError(
+                    f"Duplicate routine time '{norm}'; each stop must have a unique HH:MM."
+                )
+            seen_times.add(norm)
+            keyed.append((hm, entry))
+        keyed.sort(key=lambda item: item[0])
+        self.routine_entries = [item[1] for item in keyed]
+        return self
 
 
 class PartyCreateRequest(BaseModel):

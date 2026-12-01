@@ -36,6 +36,8 @@ export interface CampaignCharacterStateTabProps {
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
   transitStatusLabel?: string | null;
+  schedulePill?: import("../../../utils/movementHelpers").SchedulePillInfo | null;
+  routineScheduleSummary?: string | null;
   locations?: LocationNode[];
   isMutatingLocked?: boolean;
   onRelocateCharacter?: (
@@ -64,6 +66,8 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   partyRole = null,
   partyName = null,
   transitStatusLabel = null,
+  schedulePill = null,
+  routineScheduleSummary = null,
   locations = [],
   isMutatingLocked = false,
   onRelocateCharacter,
@@ -205,6 +209,15 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
                 <span>{transitStatusLabel}</span>
               </span>
             )}
+            {schedulePill && (
+              <span
+                className={`schedule-pill schedule-pill--${schedulePill.tone}`}
+                title={schedulePill.title || schedulePill.label}
+              >
+                <Clock size={10} />
+                <span>{schedulePill.label}</span>
+              </span>
+            )}
           </div>
           <div
             style={{
@@ -219,6 +232,15 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
             Turn ID: {state.turn_id}
           </div>
         </div>
+
+        {routineScheduleSummary && (
+          <div className="codex-routine-summary-banner" title="Derived daily clock schedule">
+            <Clock size={13} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>Daily Schedule:</strong> {routineScheduleSummary}
+            </span>
+          </div>
+        )}
 
         <PhysicalStateControl
           label={character.name}

@@ -565,12 +565,36 @@ def _remap_id(val: Any, id_remap: dict[str, str]) -> Any:
 
 def _remap_movement_plan_dict(
     plan: dict[str, Any], id_remap: dict[str, str]
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     mp_copy = dict(plan)
     if isinstance(mp_copy.get("target_location_ids"), list):
         mp_copy["target_location_ids"] = [
             _remap_id(str(loc_id), id_remap) for loc_id in mp_copy["target_location_ids"]
         ]
+    if mp_copy.get("mode") == "routine" and isinstance(mp_copy.get("routine_entries"), list):
+        remapped_entries: list[Any] = []
+        for entry in mp_copy["routine_entries"]:
+            if not isinstance(entry, dict):
+                continue
+            raw_loc = str(entry.get("location_id") or "").strip()
+            if not raw_loc or raw_loc not in id_remap:
+                continue
+            e_copy = dict(entry)
+            e_copy["location_id"] = id_remap[raw_loc]
+            remapped_entries.append(e_copy)
+        if not remapped_entries:
+            return None
+        mp_copy["routine_entries"] = remapped_entries
+    if mp_copy.get("delayed_target_location_id"):
+        raw_delayed = str(mp_copy["delayed_target_location_id"]).strip()
+        if raw_delayed in id_remap:
+            mp_copy["delayed_target_location_id"] = id_remap[raw_delayed]
+        else:
+            mp_copy["delayed_target_location_id"] = None
+            mp_copy["delayed_target_time"] = None
+            mp_copy["delayed_label"] = None
+            mp_copy["intended_departure_time"] = None
+            mp_copy["late_by_minutes"] = 0
     if isinstance(mp_copy.get("waypoints"), list):
         mp_copy["waypoints"] = [
             _remap_id(str(wp_id), id_remap) for wp_id in mp_copy["waypoints"]
@@ -604,7 +628,8 @@ def _remap_movement_plan_json(raw_json: Any, id_remap: dict[str, str]) -> str | 
         return raw_json
     if not isinstance(parsed, dict):
         return raw_json
-    return json.dumps(_remap_movement_plan_dict(parsed, id_remap))
+    remapped = _remap_movement_plan_dict(parsed, id_remap)
+    return json.dumps(remapped) if remapped is not None else None
 
 
 def _remap_party_dict(party: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any]:

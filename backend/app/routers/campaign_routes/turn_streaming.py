@@ -279,6 +279,7 @@ async def _execute_turn_stream_events_unlocked(
                     cid: st.movement_plan for cid, st in parent_turn.character_states.items()
                 },
                 updated_char_plans_out=updated_override_plans,
+                world_timestamp=parent_turn.world_snapshot.world_timestamp,
             )
             parent_turn.world_snapshot.active_location_id = active_location.id
             parent_turn.world_snapshot.parties = active_parties
@@ -1151,6 +1152,7 @@ async def _execute_turn_stream_events_unlocked(
         recall_budget_prose_tokens=eff_recall_prose_budget,
         narrative_voice=effective_narrative_voice,
         recent_arrivals_cue=recent_arrivals_cue,
+        non_secret_reachable_location_ids=reachable_loc_ids,
     )
 
     recall_owner_id = (
@@ -1303,6 +1305,7 @@ async def _execute_turn_stream_events_unlocked(
             ),
             routing_prompt_addendum=addendum,
             recent_arrivals_cue=context_bundle.recent_arrivals_cue,
+            non_secret_reachable_location_ids=reachable_loc_ids,
         )
 
     messages = _assemble_p4_messages(actor_ctx_ceiling, actor_reserved_out, routing_prompt_addendum)

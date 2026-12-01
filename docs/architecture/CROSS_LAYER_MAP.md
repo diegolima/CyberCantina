@@ -937,6 +937,7 @@ erDiagram
 | :--- |
 | `frontend/src/components/party/MovementPlanEditor.tsx` |
 | `frontend/src/components/party/PartyManagementModal.tsx` |
+| `frontend/src/components/party/RoutineStopsEditor.tsx` |
 
 #### `components/prompts`
 

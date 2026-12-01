@@ -648,6 +648,7 @@ export interface CreateCampaignPayload {
   character_locations?: Record<string, string>;
   start_in_party_character_ids?: string[];
   starting_npc_parties?: StartingNpcPartySpec[];
+  character_routines?: Record<string, import("./party").StartingRoutineSpec>;
   narrative_voice?: NarrativeVoice;
 }
 
