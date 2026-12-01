@@ -98,7 +98,6 @@ function buildInitialState(options: CantinaApiMockOptions = {}) {
     allow_user_model_overrides: true,
     allow_user_providers: true,
     provider_credential_store: "prefer_browser",
-    delegate_cognition_to_clerk: false,
     allow_self_registration: true,
   };
 
@@ -111,11 +110,9 @@ function buildInitialState(options: CantinaApiMockOptions = {}) {
     effective_actor_profile: settings.actor_profile,
     effective_clerk_profile: settings.clerk_profile,
     effective_working_memory_turns: 8,
-    effective_delegate_cognition_to_clerk: false,
     default_actor_profile: settings.actor_profile,
     default_clerk_profile: settings.clerk_profile,
     default_working_memory_turns: 8,
-    default_delegate_cognition_to_clerk: false,
   };
 
   const loginMessages: PublicAdminMessage[] = [
@@ -861,7 +858,6 @@ export async function installCantinaApiMock(
         user_actor_profile: body?.actor_profile ?? state.profileModels.user_actor_profile,
         user_clerk_profile: body?.clerk_profile ?? state.profileModels.user_clerk_profile,
         user_working_memory_turns: body?.working_memory_turns ?? state.profileModels.user_working_memory_turns,
-        user_delegate_cognition_to_clerk: body?.delegate_cognition_to_clerk ?? state.profileModels.user_delegate_cognition_to_clerk,
         user_max_scene_flags: body?.max_scene_flags ?? state.profileModels.user_max_scene_flags,
         user_agent_dispatch_mode: body?.agent_dispatch_mode ?? state.profileModels.user_agent_dispatch_mode,
         user_persona_disclosure_mode: body?.persona_disclosure_mode ?? state.profileModels.user_persona_disclosure_mode,

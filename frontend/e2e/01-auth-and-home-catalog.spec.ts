@@ -172,13 +172,15 @@ test.describe("01 - Auth Gate, Admin Banners, Home Catalog & Browser Credential 
     expect(await profileModal.boundingBox()).toEqual(initialBox);
     await expect(profileModal.getByText("Scene State & Turn Engine")).toBeVisible();
 
-    // Toggle Delegate Cognition to Clerk and confirm debounced auto-save fires
-    await profileModal.getByLabel("Delegate Cognition to Clerk").check();
+    // Change Character Agent Dispatch Mode and confirm auto-save fires
+    await profileModal
+      .getByLabel("Character Agent Dispatch Mode")
+      .selectOption("parallel");
     await expect(profileModal.getByText("Saved")).toBeVisible();
     const putPref = mock.requests.find(
       (r) => r.method === "PUT" && r.pathname === "/api/profile/models"
     );
-    expect(putPref?.body?.delegate_cognition_to_clerk).toBe(true);
+    expect(putPref?.body?.agent_dispatch_mode).toBe("parallel");
 
     // Check Account tab holds merged Account Identity and keeps identical modal size
     await accountTab.click();
@@ -192,9 +194,9 @@ test.describe("01 - Auth Gate, Admin Banners, Home Catalog & Browser Credential 
     // Click "+ Add Provider"
     await profileModal.getByRole("button", { name: /Add Provider/i }).click();
 
-    // Select OpenRouter (Cloud API)
+    // Select OpenRouter
     await profileModal
-      .getByRole("button", { name: /OpenRouter \(Cloud API\)/i })
+      .getByRole("button", { name: "OpenRouter", exact: true })
       .click();
 
     // Verify "Store in Browser only" is checked by default under prefer_browser policy
