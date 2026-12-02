@@ -163,3 +163,155 @@ async def test_stream_chat_fallback_sanitizes_logged_model_and_avoids_payload_le
     assert "\n" not in warnings[0]
     assert "\r" not in warnings[0]
     assert secret_sentinel not in warnings[0]
+
+
+def test_sanitize_plain_label_parity_and_redos_linear_time():
+    from app.schemas.theme import sanitize_plain_label
+
+    assert sanitize_plain_label("  <b>Neon</b>\x07 Guild  ") == "Neon Guild"
+    assert sanitize_plain_label("<script>alert(1)</script>Warm\tNotes") == "alert(1)Warm Notes"
+    assert sanitize_plain_label("Age < 30 & x < 2") == "Age < 30 & x < 2"
+    assert sanitize_plain_label("Rank <ä> ok <10> </>") == "Rank <ä> ok <10> </>"
+    assert sanitize_plain_label("<script alert") == "<script alert"
+
+    adversarial = "<A" * 25000
+    start = time.perf_counter()
+    cleaned = sanitize_plain_label(adversarial)
+    elapsed = time.perf_counter() - start
+    assert cleaned == adversarial
+    assert elapsed < 0.05
+
+
+def test_strict_routing_error_formatting_hides_raw_reason(api_env, api_user_factory, monkeypatch):
+    from app.engine.model_router import (
+        StrictRoutingUnavailableError,
+        format_strict_routing_user_message,
+    )
+    from app.routers.campaign_routes import chapter_routes, turn_streaming
+    from app.schemas.character import CognitionBlock
+    from app.schemas.turn import PreTurnAnalysis
+    from tests.factories import seed_campaign, seed_character, seed_world
+
+    secret_detail = "INTERNAL_SQL_SECRET_PATH"
+    err = StrictRoutingUnavailableError(
+        "rule_1",
+        "Strict\nRule",
+        secret_detail,
+        reason_code="actor_unavailable",
+    )
+    formatted_actor = format_strict_routing_user_message(err.rule_name, err.reason_code)
+    assert "Strict Rule" in formatted_actor
+    assert "target Actor provider is disabled, missing, or not accessible" in formatted_actor
+    assert "\n" not in formatted_actor
+    assert secret_detail not in formatted_actor
+
+    formatted_clerk = format_strict_routing_user_message("Clerk Rule", "clerk_unavailable")
+    assert "Clerk Rule" in formatted_clerk
+    assert "target Clerk provider is disabled, missing, or not accessible" in formatted_clerk
+
+    formatted_fallback = format_strict_routing_user_message("Fallback Rule", "unknown_code")
+    assert "configured model provider is disabled, missing, or not accessible" in formatted_fallback
+
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("sec_strict_user")
+    world = seed_world(repo, owner_id=user_id)
+    char = seed_character(repo, owner_id=user_id, world_id=world.id)
+    camp = seed_campaign(repo, owner_id=user_id, world_id=world.id, character_id=char.id)
+    bundle = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    root_turn = bundle.active_branch_turns[-1]
+    turn_1 = repo.save_turn_node(
+        turn_id="turn_sec_strict_1",
+        campaign_id=camp.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        user_message="Action beat 1.",
+        actor_id=char.id,
+        raw_prose="Prose beat 1.",
+        cognition=CognitionBlock(
+            recall="",
+            feeling="Alert",
+            valence=0.0,
+            arousal=0.3,
+            want="Test",
+            plan="Test",
+        ),
+        pre_turn=PreTurnAnalysis(
+            user_sentiment="neutral",
+            subtext_interpretation="Beat 1",
+            mentioned_entities=[],
+            memory_search_queries=[],
+            spatial_intent="stay",
+        ),
+        world_snapshot=root_turn.world_snapshot.model_copy(update={"turn_id": "turn_sec_strict_1"}),
+        character_state=root_turn.character_state.model_copy(update={"turn_id": "turn_sec_strict_1"}),
+        recalled_items=[],
+    )
+    end_turn_id = turn_1.id
+
+    async def _raise_strict_turn(*_args, **_kwargs):
+        raise StrictRoutingUnavailableError(
+            "rule_secret",
+            "Strict\nRule",
+            secret_detail,
+            reason_code="actor_unavailable",
+        )
+        yield {}
+
+    monkeypatch.setattr(turn_streaming, "_execute_turn_stream_events", _raise_strict_turn)
+
+    sse_resp = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=headers,
+        json={"user_message": "hello"},
+    )
+    assert sse_resp.status_code == 200
+    assert secret_detail not in sse_resp.text
+    assert "Strict Rule" in sse_resp.text
+    assert "target Actor provider is disabled, missing, or not accessible" in sse_resp.text
+
+    sync_resp = client.post(
+        f"/api/campaigns/{camp.id}/turns",
+        headers=headers,
+        json={"user_message": "hello"},
+    )
+    assert sync_resp.status_code == 503
+    assert secret_detail not in sync_resp.text
+    assert "Strict Rule" in sync_resp.json()["detail"]
+
+    def _raise_strict_chapter(*_args, **_kwargs):
+        raise StrictRoutingUnavailableError(
+            "rule_secret_ch",
+            "Chapter Strict",
+            secret_detail,
+            reason_code="clerk_unavailable",
+        )
+
+    monkeypatch.setattr(chapter_routes, "resolve_chapter_routing_sync", _raise_strict_chapter)
+
+    est_resp = client.post(
+        f"/api/campaigns/{camp.id}/chapters/estimate",
+        headers=headers,
+        json={"end_turn_id": end_turn_id},
+    )
+    assert est_resp.status_code == 503
+    assert secret_detail not in est_resp.text
+    assert "Chapter Strict" in est_resp.json()["detail"]
+    assert "target Clerk provider is disabled, missing, or not accessible" in est_resp.json()["detail"]
+
+    chap_create = client.post(
+        f"/api/campaigns/{camp.id}/chapters",
+        headers=headers,
+        json={"end_turn_id": end_turn_id, "generate": False},
+    )
+    assert chap_create.status_code == 200
+    chapter_id = chap_create.json()["chapter"]["id"]
+
+    chap_stream = client.post(
+        f"/api/campaigns/{camp.id}/chapters/{chapter_id}/generate/stream",
+        headers=headers,
+        json={},
+    )
+    assert chap_stream.status_code == 200
+    assert secret_detail not in chap_stream.text
+    assert "Chapter Strict" in chap_stream.text
+    assert "target Clerk provider is disabled, missing, or not accessible" in chap_stream.text

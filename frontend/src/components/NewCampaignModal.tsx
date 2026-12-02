@@ -57,6 +57,7 @@ import {
   resolveEffectiveWorldFilter,
 } from "../utils/characterWorldFilter";
 import {
+  createDraftNpcPartyId,
   type DraftStartingNpcParty,
   type DraftStartingRoutine,
   getCharacterStartingLocations,
@@ -275,6 +276,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [suggestRationales, setSuggestRationales] = useState<Record<string, string>>({});
   const suggestTokenRef = useRef(0);
   const worldEpochRef = useRef(0);
+  const draftNpcPartySeqRef = useRef(0);
   const clearRoutineSuggestUiKey = (key: string) => {
     setSuggestErrors((prev) => {
       if (!(key in prev)) return prev;
@@ -617,8 +619,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     const leaderId = eligibleMembers.includes(npcBuilderLeaderId)
       ? npcBuilderLeaderId
       : eligibleMembers[0];
+    draftNpcPartySeqRef.current += 1;
     const nextParty: DraftStartingNpcParty = {
-      id: `draft_npc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: createDraftNpcPartyId(draftNpcPartySeqRef.current),
       member_ids: [...eligibleMembers],
       location_id: effectiveLocId,
       leader_id: leaderId,

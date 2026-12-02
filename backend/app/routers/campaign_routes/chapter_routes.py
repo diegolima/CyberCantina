@@ -29,6 +29,7 @@ from app.engine.model_router import (
     build_chapter_routing_digest,
     classify_routing_standalone,
     finalize_classification_or_sticky,
+    format_strict_routing_user_message,
     resolve_chapter_routing_sync,
     resolve_fallback_rule,
 )
@@ -105,7 +106,16 @@ def estimate_campaign_chapter(
             steering_note=req.steering_note,
         )
     except StrictRoutingUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.warning(
+            "Chapter estimate strict routing unavailable for campaign '%s' rule '%s' (%s)",
+            sanitize_log_value(campaign_id),
+            sanitize_log_value(exc.rule_id),
+            sanitize_log_value(exc.reason_code),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=format_strict_routing_user_message(exc.rule_name, exc.reason_code),
+        ) from exc
     chapter_profile = resolve_chapter_profile(eff, actor_override=route_exec.actor_profile)
     estimate = estimate_chapter_generation(
         turn_slice,
@@ -350,11 +360,12 @@ async def stream_campaign_chapter_generation(
                     raise
         except StrictRoutingUnavailableError as exc:
             logger.warning(
-                "Chapter generation strict routing unavailable for campaign '%s' rule '%s'",
+                "Chapter generation strict routing unavailable for campaign '%s' rule '%s' (%s)",
                 sanitize_log_value(campaign_id),
                 sanitize_log_value(exc.rule_id),
+                sanitize_log_value(exc.reason_code),
             )
-            msg = str(exc)
+            msg = format_strict_routing_user_message(exc.rule_name, exc.reason_code)
             async with campaign_turn_gate.lock_for(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,

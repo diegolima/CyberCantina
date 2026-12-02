@@ -8,6 +8,7 @@ import { projectTopologyForDepth } from "../map/topologyProjection";
 import { computeFullMapCoords } from "../SpatialTopologyView";
 import { CodexLocationDetail } from "../world/CodexLocationDetail";
 import { WorldCodexTab } from "../world/WorldCodexTab";
+import { createDraftNpcPartyId } from "../newCampaignHelpers";
 
 function makeSpawnWorldFixture() {
   const containers: LocationContainer[] = [];
@@ -426,5 +427,13 @@ describe("Starting Locations & Spoiler Gating UI contracts", () => {
     expect(treeEditor).toContain("Character Spawn");
     expect(treeGm).toContain("Character Spawn");
     expect(treePlayer).not.toContain("Character Spawn");
+  });
+
+  it("generates deterministic, distinct draft NPC party IDs across rapid sequential calls", () => {
+    const id1 = createDraftNpcPartyId(1, 1700000000000);
+    const id2 = createDraftNpcPartyId(2, 1700000000000);
+    expect(id1).toBe("draft_npc_1700000000000_1");
+    expect(id2).toBe("draft_npc_1700000000000_2");
+    expect(id1).not.toBe(id2);
   });
 });

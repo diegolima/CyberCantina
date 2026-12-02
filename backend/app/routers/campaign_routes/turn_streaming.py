@@ -33,6 +33,7 @@ from app.engine.model_router import (
     classify_routing_standalone,
     finalize_classification_or_sticky,
     find_rule_by_id,
+    format_strict_routing_user_message,
     get_llm_scorable_rules,
     match_fast_trigger,
     profiles_match,
@@ -1680,11 +1681,14 @@ async def stream_campaign_turn(
                 yield f"event: {ev_name}\ndata: {payload}\n\n"
         except StrictRoutingUnavailableError as exc:
             logger.warning(
-                "Strict routing unavailable for campaign '%s' rule '%s'",
+                "Strict routing unavailable for campaign '%s' rule '%s' (%s)",
                 sanitize_log_value(campaign_id),
                 sanitize_log_value(exc.rule_id),
+                sanitize_log_value(exc.reason_code),
             )
-            err_payload = json.dumps({"error": str(exc)})
+            err_payload = json.dumps(
+                {"error": format_strict_routing_user_message(exc.rule_name, exc.reason_code)}
+            )
             yield f"event: error\ndata: {err_payload}\n\n"
         except ContentFilterBlockedError:
             logger.warning(
@@ -1784,7 +1788,16 @@ async def submit_campaign_turn_sync(
             campaign_id, owner_id=current_user.id
         )
     except StrictRoutingUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.warning(
+            "Sync turn strict routing unavailable for campaign '%s' rule '%s' (%s)",
+            sanitize_log_value(campaign_id),
+            sanitize_log_value(exc.rule_id),
+            sanitize_log_value(exc.reason_code),
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=format_strict_routing_user_message(exc.rule_name, exc.reason_code),
+        ) from exc
     except ContentFilterBlockedError as exc:
         raise HTTPException(
             status_code=422,
@@ -1958,7 +1971,16 @@ async def retry_turn_phase5(
                         if avail_warn is None:
                             eff_clerk = routed_clerk
                     except StrictRoutingUnavailableError as exc:
-                        raise HTTPException(status_code=503, detail=str(exc)) from exc
+                        logger.warning(
+                            "Phase 5 retry strict routing unavailable for campaign '%s' rule '%s' (%s)",
+                            sanitize_log_value(campaign.id),
+                            sanitize_log_value(exc.rule_id),
+                            sanitize_log_value(exc.reason_code),
+                        )
+                        raise HTTPException(
+                            status_code=503,
+                            detail=format_strict_routing_user_message(exc.rule_name, exc.reason_code),
+                        ) from exc
                 else:
                     logger.warning(
                         "Phase 5 retry for turn '%s': routing disabled or rule '%s' missing; falling back to Primary Clerk.",

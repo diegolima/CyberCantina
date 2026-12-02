@@ -7,6 +7,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from app.config import (
     DEFAULT_ACTOR_CONTEXT_SIZE,
@@ -33,16 +34,50 @@ from app.security.log_sanitize import sanitize_log_value
 logger = logging.getLogger("cybercantina.model_router")
 
 
+StrictRoutingReasonCode = Literal[
+    "actor_unavailable",
+    "clerk_unavailable",
+    "provider_unavailable",
+]
+
+STRICT_ROUTING_REASON_LABELS: dict[str, str] = {
+    "actor_unavailable": "target Actor provider is disabled, missing, or not accessible",
+    "clerk_unavailable": "target Clerk provider is disabled, missing, or not accessible",
+    "provider_unavailable": "configured model provider is disabled, missing, or not accessible",
+}
+
+
 class StrictRoutingUnavailableError(RuntimeError):
     """Raised when a matched routing rule with strict_no_primary_fallback=True cannot run."""
 
-    def __init__(self, rule_id: str, rule_name: str, reason: str) -> None:
+    def __init__(
+        self,
+        rule_id: str,
+        rule_name: str,
+        reason: str,
+        *,
+        reason_code: StrictRoutingReasonCode = "provider_unavailable",
+    ) -> None:
         self.rule_id = rule_id
         self.rule_name = rule_name
         self.reason = reason
+        self.reason_code: StrictRoutingReasonCode = reason_code
         super().__init__(
             f"Routing rule '{rule_name}' requires its configured model, which is currently unavailable ({reason})."
         )
+
+
+def format_strict_routing_user_message(rule_name: str, reason_code: str) -> str:
+    """Build a user-safe strict-routing unavailable message without serializing raw exception text."""
+    no_ctrl = "".join(ch if (ch >= " " or ch == "\t") else " " for ch in str(rule_name or ""))
+    clean_name = " ".join(no_ctrl.split()).strip()[:80] or "Strict Rule"
+    reason_text = STRICT_ROUTING_REASON_LABELS.get(
+        reason_code, STRICT_ROUTING_REASON_LABELS["provider_unavailable"]
+    )
+    return (
+        f"Routing rule '{clean_name}' requires its configured model, "
+        f"which is currently unavailable ({reason_text})."
+    )
 
 
 @dataclass(frozen=True)
@@ -243,6 +278,7 @@ def resolve_rule_profiles(
                 rule.id,
                 rule.name,
                 "target Actor provider is disabled, missing, or not accessible",
+                reason_code="actor_unavailable",
             )
         return (
             default_actor,
@@ -267,6 +303,7 @@ def resolve_rule_profiles(
                         rule.id,
                         rule.name,
                         "target Clerk provider is disabled, missing, or not accessible",
+                        reason_code="clerk_unavailable",
                     )
                 return (
                     default_actor,

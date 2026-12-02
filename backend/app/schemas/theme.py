@@ -46,8 +46,36 @@ BUILTIN_THEME_IDS: Final[tuple[str, ...]] = (
 DEFAULT_ERROR_HEX: Final[str] = "#f43f5e"
 PROTECTED_ERROR_HEXES: Final[frozenset[str]] = frozenset({"#f43f5e", "#e11d48", "#ef4444"})
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-_HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 _BUILTIN_TIMESTAMP = "2026-01-01T00:00:00+00:00"
+
+
+def _strip_html_tags(text: str) -> str:
+    """Strip HTML-like tags (`<tag...>` / `</tag...>`) in guaranteed O(n) time."""
+    out: list[str] = []
+    cursor = 0
+    n = len(text)
+    while cursor < n:
+        lt = text.find("<", cursor)
+        if lt == -1:
+            out.append(text[cursor:])
+            break
+        name_idx = lt + 1
+        if name_idx < n and text[name_idx] == "/":
+            name_idx += 1
+        if name_idx < n and (
+            ("a" <= text[name_idx] <= "z") or ("A" <= text[name_idx] <= "Z")
+        ):
+            gt = text.find(">", name_idx + 1)
+            if gt == -1:
+                # No closing `>` anywhere in remainder -> no more closed tags can exist.
+                out.append(text[cursor:])
+                break
+            out.append(text[cursor:lt])
+            cursor = gt + 1
+            continue
+        out.append(text[cursor : lt + 1])
+        cursor = lt + 1
+    return "".join(out)
 
 
 def _normalize_hex_color(value: str) -> str:
@@ -64,7 +92,7 @@ def sanitize_plain_label(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Label must be a string.")
     no_ctrl = "".join(ch if (ch >= " " or ch == "\t") else " " for ch in value)
-    no_tags = _HTML_TAG_RE.sub("", no_ctrl)
+    no_tags = _strip_html_tags(no_ctrl)
     return " ".join(no_tags.split()).strip()
 
 
