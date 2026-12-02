@@ -473,10 +473,11 @@ async def run_character_cognition_agent(
     eff_parties = list(active_parties or [])
     party_name_map = {**co_present_name_map, character.id: character.name}
     eff_reachable_ids = non_secret_reachable_location_ids
-    if eff_reachable_ids is None and branch_turns:
-        cog_leaf = branch_turns[-1]
-        cog_rev_ids = set(cog_leaf.world_snapshot.revealed_edge_ids or ())
+    if eff_reachable_ids is None:
+        cog_leaf = branch_turns[-1] if branch_turns else None
+        cog_rev_ids = set(cog_leaf.world_snapshot.revealed_edge_ids or ()) if cog_leaf else set()
         cog_rev_pairs = resolve_revealed_edge_pairs(world.edges, cog_rev_ids)
+        cog_visited = (cog_leaf.world_snapshot.visited_location_ids or ()) if cog_leaf else ()
         cog_start_id = next(
             (loc.id for loc in world.locations if loc.is_starting_location),
             world.locations[0].id if world.locations else active_location.id,
@@ -487,7 +488,7 @@ async def run_character_cognition_agent(
             start_location_id=cog_start_id,
             revealed_edge_ids=cog_rev_ids,
             revealed_edge_pairs=cog_rev_pairs,
-            visited_location_ids=cog_leaf.world_snapshot.visited_location_ids or (),
+            visited_location_ids=cog_visited,
             current_location_id=active_location.id,
         )
     party_cognition_section = render_cognition_party_context(

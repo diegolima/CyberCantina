@@ -233,6 +233,18 @@ def _roll_to_active_routine_occurrence(
                 idx, arr_dt = _next_occurrence_after(entries, idx, arr_dt)
                 continue
             break
+        cur_dep_dt, cur_ok, _, _ = _evaluate_stop_departure(
+            current_location_id=current_location_id,
+            entry=cur_entry,
+            arrival_dt=arr_dt,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            known_secret_links=known_secret_links,
+            bypass_blocked_links=bypass_blocked_links,
+            unit_speed_modifier=unit_speed_modifier,
+        )
+        if cur_ok and cur_dep_dt is not None and now_dt < cur_dep_dt:
+            break
         nxt_idx, nxt_arr_dt = _next_occurrence_after(entries, idx, arr_dt)
         nxt_dep_dt, nxt_ok, _, _ = _evaluate_stop_departure(
             current_location_id=current_location_id,
@@ -339,7 +351,7 @@ def evaluate_routine_schedule_state(
             scheduled_arrival_at=format_world_timestamp(arr_dt),
             scheduled_departure_at=None,
             intended_departure_time=None,
-            target_location_id=entry.location_id,
+            target_location_id=None if is_secret else entry.location_id,
             target_time=entry.target_time,
             label=None if is_secret else entry.label,
             late_by_minutes=0,
@@ -353,13 +365,62 @@ def evaluate_routine_schedule_state(
     sched_dep_str = format_world_timestamp(dep_dt)
     dep_hhmm = format_routine_hhmm(dep_dt.hour, dep_dt.minute)
     if current_location_id == entry.location_id and not plan.in_transit:
+        if len(entries) >= 2:
+            scan_idx, scan_arr_dt = idx, arr_dt
+            for _ in range(len(entries) - 1):
+                scan_idx, scan_arr_dt = _next_occurrence_after(entries, scan_idx, scan_arr_dt)
+                scan_entry = entries[scan_idx]
+                if scan_entry.location_id == current_location_id:
+                    continue
+                nxt_dep_dt, nxt_ok, _, _ = _evaluate_stop_departure(
+                    current_location_id=current_location_id,
+                    entry=scan_entry,
+                    arrival_dt=scan_arr_dt,
+                    edges=edges,
+                    valid_location_ids=valid_location_ids,
+                    known_secret_links=plan.known_secret_links,
+                    bypass_blocked_links=plan.bypass_blocked_links,
+                    unit_speed_modifier=plan.unit_speed_modifier,
+                )
+                if nxt_ok and nxt_dep_dt is not None:
+                    nxt_delta_secs = (nxt_dep_dt - now_dt).total_seconds()
+                    if 0 <= nxt_delta_secs <= UPCOMING_ROUTINE_WINDOW_MINUTES * 60:
+                        nxt_is_secret = bool(
+                            scan_entry.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+                            or (
+                                non_secret_reachable_ids is not None
+                                and scan_entry.location_id not in non_secret_reachable_ids
+                            )
+                        )
+                        nxt_approaching = (
+                            0
+                            if nxt_delta_secs <= 0
+                            else max(1, int(math.ceil(nxt_delta_secs / 60.0)))
+                        )
+                        return RoutineCueState(
+                            cue_kind="upcoming",
+                            target_index=idx,
+                            scheduled_arrival_at=sched_arr_str,
+                            scheduled_departure_at=sched_dep_str,
+                            intended_departure_time=format_routine_hhmm(
+                                nxt_dep_dt.hour, nxt_dep_dt.minute
+                            ),
+                            target_location_id=None if nxt_is_secret else scan_entry.location_id,
+                            target_time=scan_entry.target_time,
+                            label=None if nxt_is_secret else scan_entry.label,
+                            late_by_minutes=0,
+                            approaching_minutes=nxt_approaching,
+                            is_at_target_room=False,
+                            is_secret_target=nxt_is_secret,
+                        )
+                break
         return RoutineCueState(
             cue_kind="none",
             target_index=idx,
             scheduled_arrival_at=sched_arr_str,
             scheduled_departure_at=sched_dep_str,
             intended_departure_time=dep_hhmm,
-            target_location_id=entry.location_id,
+            target_location_id=None if is_secret else entry.location_id,
             target_time=entry.target_time,
             label=None if is_secret else entry.label,
             late_by_minutes=0,
@@ -1150,6 +1211,8 @@ def _routine_cycle_touches_player(
     edges: Sequence[LocationEdge],
     valid_location_ids: set[str],
     new_player_location_id: str | None,
+    *,
+    active_target_index: int | None = None,
 ) -> bool:
     """Return True if player sits on any routine stop or cycle shortest-path leg."""
     if not new_player_location_id:
@@ -1157,7 +1220,8 @@ def _routine_cycle_touches_player(
     entries = plan.routine_entries
     if not entries:
         return True
-    idx = plan.target_index if 0 <= plan.target_index < len(entries) else 0
+    raw_idx = active_target_index if active_target_index is not None else plan.target_index
+    idx = raw_idx if 0 <= raw_idx < len(entries) else 0
     if current_location_id == new_player_location_id:
         return True
     stops = [e.location_id for e in entries]
@@ -1233,6 +1297,8 @@ def advance_routine_movement_plan(
         return current_location_id, paused_plan, []
 
     prev_dt = parse_world_timestamp(prev_world_timestamp)
+    if prev_dt is not None and new_dt < prev_dt:
+        return current_location_id, plan, []
     if prev_dt is None:
         prev_dt = new_dt - timedelta(minutes=max(0.0, float(elapsed_minutes)))
 
@@ -1298,6 +1364,21 @@ def advance_routine_movement_plan(
         return current_location_id, _sync_hold_plan(current_location_id, plan, new_world_timestamp or format_world_timestamp(new_dt)), []
 
     if elapsed_minutes <= 0 and new_dt <= prev_dt:
+        if (
+            not plan.in_transit
+            and new_player_location_id
+            and current_location_id == new_player_location_id
+            and plan.status != "blocked"
+        ):
+            return (
+                current_location_id,
+                _sync_hold_plan(
+                    current_location_id,
+                    plan,
+                    new_world_timestamp or format_world_timestamp(new_dt),
+                ),
+                [],
+            )
         return current_location_id, plan, []
 
     if plan.status == "blocked" and (
@@ -1338,17 +1419,7 @@ def advance_routine_movement_plan(
             status = "dwelling"
             status_reason = None
 
-    # Multi-day fast-forward when player does not sit on any leg/stop of the cycle
-    span_minutes = (eff_end_dt - cur_clock).total_seconds() / 60.0
-    if span_minutes >= 2880.0 and not in_transit:
-        if not _routine_cycle_touches_player(
-            plan, loc, edges, valid_location_ids, new_player_location_id
-        ):
-            excess_days = max(0, int(span_minutes // 1440.0) - 1)
-            if excess_days > 0:
-                cur_clock = cur_clock + timedelta(days=excess_days)
-                arr_dt = arr_dt + timedelta(days=excess_days)
-
+    did_multiday_fast_forward = False
     events: list[MovementEvent] = []
 
     def _emit_ev(
@@ -1386,32 +1457,52 @@ def advance_routine_movement_plan(
     steps = 0
     while cur_clock < eff_end_dt and steps < MAX_TICK_STEPS:
         steps += 1
+        if not did_multiday_fast_forward and not in_transit:
+            span_minutes = (eff_end_dt - cur_clock).total_seconds() / 60.0
+            if span_minutes >= 2880.0:
+                did_multiday_fast_forward = True
+                if not _routine_cycle_touches_player(
+                    plan,
+                    loc,
+                    edges,
+                    valid_location_ids,
+                    new_player_location_id,
+                    active_target_index=target_index,
+                ):
+                    excess_days = max(0, int(span_minutes // 1440.0) - 1)
+                    if excess_days > 0:
+                        cur_clock = cur_clock + timedelta(days=excess_days)
+                        arr_dt = arr_dt + timedelta(days=excess_days)
         goal = entries[target_index].location_id
         if goal not in valid_location_ids:
+            was_blocked = status == "blocked"
             status = "blocked"
             status_reason = f"Target location '{goal}' no longer exists."
             in_transit = False
             leg_elapsed = 0.0
             waypoints = [loc]
-            _emit_ev(
-                "blocked",
-                from_loc=loc,
-                to_loc=goal,
-                note=f"{unit_name} stopped: {status_reason}",
-            )
+            if not was_blocked:
+                _emit_ev(
+                    "blocked",
+                    from_loc=loc,
+                    to_loc=goal,
+                    note=f"{unit_name} stopped: {status_reason}",
+                )
             break
 
         # Case 1: Already at active target room
         if loc == goal and not in_transit:
             if cur_clock < arr_dt:
-                if eff_end_dt <= arr_dt:
+                if eff_end_dt < arr_dt:
                     cur_clock = eff_end_dt
                     status = "dwelling"
+                    status_reason = None
                     waypoints = [loc]
                     break
                 cur_clock = arr_dt
             target_index, arr_dt = _next_occurrence_after(entries, target_index, arr_dt)
             status = "dwelling"
+            status_reason = None
             waypoints = [loc]
             continue
 
@@ -1428,20 +1519,23 @@ def advance_routine_movement_plan(
                 unit_speed_modifier=plan.unit_speed_modifier,
             )
             if not ok or dep_dt is None:
+                was_blocked = status == "blocked"
                 status = "blocked"
                 status_reason = err or "No passable route to destination."
                 waypoints = [loc]
-                _emit_ev(
-                    "blocked",
-                    from_loc=loc,
-                    to_loc=goal,
-                    note=f"{unit_name} blocked: no passable route.",
-                )
+                if not was_blocked:
+                    _emit_ev(
+                        "blocked",
+                        from_loc=loc,
+                        to_loc=goal,
+                        note=f"{unit_name} blocked: no passable route.",
+                    )
                 break
             if cur_clock < dep_dt:
                 if eff_end_dt <= dep_dt:
                     cur_clock = eff_end_dt
                     status = "dwelling"
+                    status_reason = None
                     waypoints = [loc]
                     break
                 cur_clock = dep_dt
@@ -1480,17 +1574,19 @@ def advance_routine_movement_plan(
                 unit_speed_modifier=plan.unit_speed_modifier,
             )
             if path_res is None:
+                was_blocked = status == "blocked"
                 status = "blocked"
                 status_reason = "No passable route to destination."
                 waypoints = [loc]
                 in_transit = False
                 leg_elapsed = 0.0
-                _emit_ev(
-                    "blocked",
-                    from_loc=loc,
-                    to_loc=goal,
-                    note=f"{unit_name} blocked: no passable route.",
-                )
+                if not was_blocked:
+                    _emit_ev(
+                        "blocked",
+                        from_loc=loc,
+                        to_loc=goal,
+                        note=f"{unit_name} blocked: no passable route.",
+                    )
                 break
             if was_in_transit:
                 _emit_ev(
@@ -1563,15 +1659,17 @@ def advance_routine_movement_plan(
 
         if loc == goal:
             if cur_clock < arr_dt:
-                if eff_end_dt <= arr_dt:
+                if eff_end_dt < arr_dt:
                     cur_clock = eff_end_dt
                     status = "dwelling"
+                    status_reason = None
                     waypoints = [loc]
                     break
                 cur_clock = arr_dt
             target_index, arr_dt = _next_occurrence_after(entries, target_index, arr_dt)
             waypoints = [loc]
             status = "dwelling"
+            status_reason = None
             continue
 
         status = "moving"
@@ -1596,7 +1694,7 @@ def advance_routine_movement_plan(
             ),
         )
 
-    eff_ts_str = new_world_timestamp or format_world_timestamp(eff_end_dt)
+    eff_ts_str = format_world_timestamp(eff_end_dt)
     sched_arr_str = format_world_timestamp(arr_dt)
     if status == "blocked":
         final_plan = plan.model_copy(
@@ -1619,7 +1717,9 @@ def advance_routine_movement_plan(
         )
         return loc, final_plan, events
 
-    if status == "paused_on_scene":
+    if status == "paused_on_scene" or (
+        not in_transit and new_player_location_id and loc == new_player_location_id
+    ):
         hold_seed = plan.model_copy(
             update={
                 "status": "paused_on_scene",
@@ -2127,7 +2227,23 @@ def advance_all_offscreen_movements(
             )
         )
         if is_skipped and not is_delay_hold:
-            updated_parties.append(p)
+            if (
+                p.movement_plan.mode == "routine"
+                and p.movement_plan.status == "paused_on_scene"
+                and new_player_location_id is not None
+                and p.location_id != new_player_location_id
+            ):
+                cleared_p_plan = reroute_movement_plan_after_relocation(
+                    p.movement_plan,
+                    p.location_id,
+                    edges,
+                    valid_location_ids=valid_location_ids,
+                    player_location_id=new_player_location_id,
+                    world_timestamp=new_world_timestamp,
+                )
+                updated_parties.append(p.model_copy(update={"movement_plan": cleared_p_plan}))
+            else:
+                updated_parties.append(p)
             continue
         party_label = p.name or "NPC Group"
         unit = _MovementUnit(
@@ -2200,6 +2316,20 @@ def advance_all_offscreen_movements(
             )
         )
         if is_skipped and not is_delay_hold:
+            if (
+                snap.movement_plan.mode == "routine"
+                and snap.movement_plan.status == "paused_on_scene"
+                and new_player_location_id is not None
+                and snap.current_location_id != new_player_location_id
+            ):
+                updated_char_plans[cid] = reroute_movement_plan_after_relocation(
+                    snap.movement_plan,
+                    snap.current_location_id,
+                    edges,
+                    valid_location_ids=valid_location_ids,
+                    player_location_id=new_player_location_id,
+                    world_timestamp=new_world_timestamp,
+                )
             continue
         char_label = character_names.get(cid, cid)
         unit = _MovementUnit(

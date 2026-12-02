@@ -1488,7 +1488,8 @@
 }
 
 .routine-time-input {
-  width: 84px;
+  min-width: 112px;
+  width: auto;
   flex: 0 0 auto;
   font-size: 0.74rem;
   padding: 4px 7px;
@@ -1516,7 +1517,7 @@
   padding: 6px 9px;
   border-radius: var(--radius-sm);
   font-size: 0.72rem;
-  color: var(--amber-fg-soft);
+  color: var(--status-warning-fg-soft);
   background: var(--status-warning-bg-subtle);
   border: 1px solid var(--status-warning-border-subtle);
 }

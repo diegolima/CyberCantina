@@ -22,11 +22,13 @@ import {
   evaluateRoutinePlanDisplay,
   formatTransitStatusLabel,
   hasDuplicateRoutineTimes,
+  hasInvalidRoutineTimes,
   isWorldClockParseable,
   normalizeRoutineHhmm,
   sortRoutineEntries,
 } from "../../utils/movementHelpers";
 import {
+  getCharacterStartingLocations,
   reconcileStateOnWorldChange,
   toCharacterRoutinesPayload,
   toStartingNpcPartyPayload,
@@ -733,5 +735,133 @@ describe("Clock-Driven Routines Frontend Helpers & UI", () => {
     );
     expect(drawerGmHtml).toContain("[GM] Active Off-Screen Routes Here");
     expect(drawerGmHtml).toContain("22:00 Secret Vault");
+  });
+
+  it("enforces frontend audit fixes: invalid times, rollover parity, lookahead, GM notice guard & fallback spawn dedup", () => {
+    const locNames = { [HUB.id]: HUB.name, [ALLEY.id]: ALLEY.name, [VAULT.id]: VAULT.name };
+
+    // 1. hasInvalidRoutineTimes + MovementPlanEditor disables Save Route when a time is cleared
+    expect(hasInvalidRoutineTimes([{ target_time: "", location_id: HUB.id }])).toBe(true);
+    expect(hasInvalidRoutineTimes([{ target_time: "09:00", location_id: HUB.id }])).toBe(false);
+
+    const brokenTimePlan: MovementPlan = {
+      mode: "routine",
+      target_location_ids: [],
+      loop: true,
+      dwell_minutes: 0,
+      unit_speed_modifier: 1,
+      known_secret_links: [],
+      bypass_blocked_links: [],
+      routine_entries: [{ target_time: "", location_id: ALLEY.id }],
+      status: "dwelling",
+      status_reason: null,
+      target_index: 0,
+      waypoints: [HUB.id, ALLEY.id],
+      leg_elapsed_minutes: 0,
+      dwell_remaining_minutes: 0,
+      in_transit: false,
+    };
+    const invalidSaveHtml = renderToStaticMarkup(
+      <MovementPlanEditor
+        unitKind="solo"
+        unitId={SOLIS.id}
+        unitLabel="Solis"
+        currentLocationId={HUB.id}
+        existingPlan={brokenTimePlan}
+        locations={[HUB, ALLEY]}
+        edges={EDGES}
+        worldTimestamp="2084-06-15 08:30"
+        onSave={() => {}}
+      />
+    );
+    expect(invalidSaveHtml).toMatch(/disabled=""[^>]*>Save Route</);
+
+    // 2. GM Mode editing a deleted destination does NOT render Player-Mode secret redaction notice
+    const deletedStopPlan: MovementPlan = {
+      ...brokenTimePlan,
+      routine_entries: [{ target_time: "09:00", location_id: "loc_deleted" }],
+    };
+    const gmDeletedHtml = renderToStaticMarkup(
+      <MovementPlanEditor
+        unitKind="solo"
+        unitId={SOLIS.id}
+        unitLabel="Solis"
+        currentLocationId={HUB.id}
+        existingPlan={deletedStopPlan}
+        locations={[HUB, ALLEY, VAULT]}
+        edges={EDGES}
+        unlockLore
+        worldTimestamp="2084-06-15 08:30"
+        onSave={() => {}}
+      />
+    );
+    expect(gmDeletedHtml).not.toContain("routine-notice-info");
+
+    // 3. Rollover onto __secret__ clears stale depDt (no false 12.5h overdue), and lookahead <= 30m works
+    const rollSecretPlan: MovementPlan = {
+      ...brokenTimePlan,
+      routine_entries: [
+        { target_time: "09:00", location_id: HUB.id, label: "Hub" },
+        { target_time: "22:00", location_id: "__secret__", label: null },
+      ],
+      target_index: 0,
+      scheduled_arrival_at: "2084-06-15 09:00",
+      scheduled_departure_at: "2084-06-15 09:00",
+    };
+    const rolledSecret = evaluateRoutinePlanDisplay({
+      plan: rollSecretPlan,
+      currentLocationId: HUB.id,
+      worldTimestamp: "2084-06-15 09:30",
+      edges: EDGES,
+      locNameById: locNames,
+    });
+    expect(rolledSecret.targetTime).toBe("22:00");
+    expect(rolledSecret.cueKind).toBe("none");
+
+    // Standing at HUB at 09:50 before 10:00 HUB stop, next stop 10:25 ALLEY (dep 10:15, 25m away <= 30m)
+    const lookaheadPlan: MovementPlan = {
+      ...brokenTimePlan,
+      routine_entries: [
+        { target_time: "10:00", location_id: HUB.id, label: "Coffee" },
+        { target_time: "10:25", location_id: ALLEY.id, label: "Sweep" },
+      ],
+      target_index: 0,
+      scheduled_arrival_at: "2084-06-15 10:00",
+    };
+    const lookahead = evaluateRoutinePlanDisplay({
+      plan: lookaheadPlan,
+      currentLocationId: HUB.id,
+      worldTimestamp: "2084-06-15 09:50",
+      edges: EDGES,
+      locNameById: locNames,
+    });
+    expect(lookahead.cueKind).toBe("upcoming");
+    expect(lookahead.targetTime).toBe("10:25");
+
+    // formatTransitStatusLabel matches evaluateRoutinePlanDisplay when currentLocationId + edges are passed
+    expect(
+      formatTransitStatusLabel(lookaheadPlan, locNames, undefined, "2084-06-15 09:50", HUB.id, EDGES)
+    ).toBe(lookahead.elsewhereLabel);
+
+    // 4. Fallback 1-room world without is_starting_location does NOT duplicate hub in getCharacterStartingLocations
+    const singleFallbackWorld: WorldRecord = {
+      id: "w_fallback",
+      name: "One Room",
+      global_rules: {
+        genre: "Noir",
+        tone: "Dark",
+        setting_overview: "Single room.",
+        tech_or_magic_rules: "None",
+        describe_on_first_visit: true,
+        auto_spawn_props_on_search_crit: false,
+        starting_timestamp: "2084-06-15 08:00",
+      },
+      locations: [{ ...ALLEY, is_starting_location: false, is_character_starting_location: true }],
+      edges: [],
+      containers: [],
+      lore_nodes: [],
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    expect(getCharacterStartingLocations(singleFallbackWorld)).toEqual([]);
   });
 });

@@ -571,20 +571,37 @@ def _remap_movement_plan_dict(
         mp_copy["target_location_ids"] = [
             _remap_id(str(loc_id), id_remap) for loc_id in mp_copy["target_location_ids"]
         ]
+    dropped_active_stop = False
     if mp_copy.get("mode") == "routine" and isinstance(mp_copy.get("routine_entries"), list):
         remapped_entries: list[Any] = []
-        for entry in mp_copy["routine_entries"]:
+        index_map: dict[int, int] = {}
+        for orig_idx, entry in enumerate(mp_copy["routine_entries"]):
             if not isinstance(entry, dict):
                 continue
             raw_loc = str(entry.get("location_id") or "").strip()
             if not raw_loc or raw_loc not in id_remap:
                 continue
+            index_map[orig_idx] = len(remapped_entries)
             e_copy = dict(entry)
             e_copy["location_id"] = id_remap[raw_loc]
             remapped_entries.append(e_copy)
         if not remapped_entries:
             return None
         mp_copy["routine_entries"] = remapped_entries
+        try:
+            raw_target_idx = int(mp_copy.get("target_index", 0) or 0)
+        except (TypeError, ValueError):
+            raw_target_idx = 0
+        if raw_target_idx in index_map:
+            mp_copy["target_index"] = index_map[raw_target_idx]
+        else:
+            dropped_active_stop = True
+            mp_copy["target_index"] = 0
+            mp_copy["scheduled_arrival_at"] = None
+            mp_copy["scheduled_departure_at"] = None
+            mp_copy["in_transit"] = False
+            mp_copy["leg_elapsed_minutes"] = 0.0
+            mp_copy["waypoints"] = []
     if mp_copy.get("delayed_target_location_id"):
         raw_delayed = str(mp_copy["delayed_target_location_id"]).strip()
         if raw_delayed in id_remap:
@@ -595,23 +612,30 @@ def _remap_movement_plan_dict(
             mp_copy["delayed_label"] = None
             mp_copy["intended_departure_time"] = None
             mp_copy["late_by_minutes"] = 0
-    if isinstance(mp_copy.get("waypoints"), list):
-        mp_copy["waypoints"] = [
-            _remap_id(str(wp_id), id_remap) for wp_id in mp_copy["waypoints"]
-        ]
+    if not dropped_active_stop and isinstance(mp_copy.get("waypoints"), list):
+        raw_wps = [str(wp_id) for wp_id in mp_copy["waypoints"]]
+        mapped_wps = [id_remap[wp] for wp in raw_wps if wp in id_remap]
+        mp_copy["waypoints"] = mapped_wps
+        if len(mapped_wps) < len(raw_wps):
+            mp_copy["in_transit"] = False
+            mp_copy["leg_elapsed_minutes"] = 0.0
     for ov_key in ("known_secret_links", "bypass_blocked_links"):
         if isinstance(mp_copy.get(ov_key), list):
             new_ov_list: list[Any] = []
             for ov in mp_copy[ov_key]:
                 if isinstance(ov, dict):
+                    raw_from = str(ov.get("from_location_id") or "").strip()
+                    raw_to = str(ov.get("to_location_id") or "").strip()
+                    if raw_from not in id_remap or raw_to not in id_remap:
+                        continue
+                    mapped_from = id_remap[raw_from]
+                    mapped_to = id_remap[raw_to]
+                    if mapped_from == mapped_to:
+                        continue
                     ov_c = dict(ov)
-                    if ov_c.get("from_location_id"):
-                        ov_c["from_location_id"] = _remap_id(str(ov_c["from_location_id"]), id_remap)
-                    if ov_c.get("to_location_id"):
-                        ov_c["to_location_id"] = _remap_id(str(ov_c["to_location_id"]), id_remap)
+                    ov_c["from_location_id"] = mapped_from
+                    ov_c["to_location_id"] = mapped_to
                     new_ov_list.append(ov_c)
-                else:
-                    new_ov_list.append(ov)
             mp_copy[ov_key] = new_ov_list
     return mp_copy
 

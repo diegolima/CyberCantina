@@ -499,7 +499,10 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     world.edges,
                     valid_location_ids=valid_location_ids,
                     player_location_id=leaf_turn.world_snapshot.active_location_id,
-                    force_resume=(prev_st.movement_plan.status == "paused_in_player_party"),
+                    force_resume=(
+                        reconciled_party_for_char is None
+                        and prev_st.movement_plan.status == "paused_in_player_party"
+                    ),
                     world_timestamp=leaf_turn.world_snapshot.world_timestamp,
                 )
                 has_updated_char_plan = True
@@ -738,7 +741,6 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
         *,
         world: WorldRecord,
         leaf_turn: Any,
-        unit_location_id: str,
     ) -> set[str]:
         start_loc_id = next(
             (loc.id for loc in world.locations if loc.is_starting_location),
@@ -755,7 +757,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             revealed_edge_ids=revealed_ids,
             revealed_edge_pairs=revealed_pairs,
             visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
-            current_location_id=unit_location_id,
+            current_location_id=leaf_turn.world_snapshot.active_location_id,
         )
 
     def _validate_and_build_movement_plan(
@@ -807,7 +809,6 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                 reachable = self._resolve_player_reachable_ids(
                     world=world,
                     leaf_turn=leaf_turn,
-                    unit_location_id=unit_location_id,
                 )
                 for entry in parsed_entries:
                     if entry.location_id not in reachable:
@@ -852,7 +853,6 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             reachable = self._resolve_player_reachable_ids(
                 world=world,
                 leaf_turn=leaf_turn,
-                unit_location_id=unit_location_id,
             )
             for tid in collapsed:
                 if tid not in reachable:
@@ -980,7 +980,6 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     reachable = self._resolve_player_reachable_ids(
                         world=world,
                         leaf_turn=leaf_turn,
-                        unit_location_id=created.location_id,
                     )
                     routine_locs = (
                         [e.location_id for e in raw_leader_plan.routine_entries]

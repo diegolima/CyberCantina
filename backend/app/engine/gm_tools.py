@@ -503,12 +503,19 @@ async def execute_gm_tool(
                 if vis.unlock_lore:
                     serialized_movement_plan = state.movement_plan.model_dump()
                 else:
+                    try:
+                        world_edges = repo.get_world(
+                            bundle.campaign.world_id,
+                            owner_id=bundle.campaign.owner_id,
+                        ).edges
+                    except Exception:
+                        world_edges = bundle.visible_edges
                     masked_mp = mask_movement_plan_for_player(
                         state.movement_plan,
-                        edges=bundle.visible_edges,
+                        edges=world_edges,
                         revealed_edge_ids=vis.revealed_edge_ids,
                         revealed_edge_pairs=vis.revealed_edge_pairs,
-                        non_secret_reachable_ids=vis.non_secret_reachable_ids or None,
+                        non_secret_reachable_ids=vis.non_secret_reachable_ids,
                     )
                     serialized_movement_plan = (
                         masked_mp.model_dump() if masked_mp is not None else None

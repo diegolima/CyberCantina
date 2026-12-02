@@ -96,6 +96,10 @@ export function hasDuplicateRoutineTimes(entries: RoutineEntry[]): boolean {
   return false;
 }
 
+export function hasInvalidRoutineTimes(entries: RoutineEntry[]): boolean {
+  return entries.some((e) => !normalizeRoutineHhmm(e.target_time));
+}
+
 function canonicalPairKey(a: string, b: string): string {
   return a <= b ? `${a}|${b}` : `${b}|${a}`;
 }
@@ -570,9 +574,15 @@ export function evaluateRoutinePlanDisplay(params: {
 
   // Evaluate live deadline if worldTimestamp parses cleanly; otherwise fall back to stored fields
   const nowDt = parseWorldTimestamp(worldTimestamp);
-  let activeIdx = plan.target_index >= 0 && plan.target_index < entries.length ? plan.target_index : 0;
+  const seedIdx =
+    plan.target_index >= 0 && plan.target_index < entries.length ? plan.target_index : 0;
+  const seedArrDt = parseWorldTimestamp(plan.scheduled_arrival_at);
+  let activeIdx = seedIdx;
   let activeArrDt: Date | null = null;
   let depDt: Date | null = parseWorldTimestamp(plan.scheduled_departure_at);
+  let lookaheadEntry: RoutineEntry | null = null;
+  let lookaheadDepDt: Date | null = null;
+  let lookaheadApproaching: number | null = null;
 
   if (nowDt) {
     const anchor = resolveClientNextOccurrence(
@@ -595,17 +605,32 @@ export function evaluateRoutinePlanDisplay(params: {
         }
         break;
       }
-      const nxt = nextDailyOccurrence(entries, activeIdx, activeArrDt);
-      let nxtDepMs = nxt.arrDt.getTime();
-      if (currentLocationId && !isSecretRoutineLocationId(nxt.arrDt ? entries[nxt.idx].location_id : null)) {
-        const pRes = computeShortestPathForPlan(currentLocationId, entries[nxt.idx].location_id, edges, {
+      if (currentLocationId && !isSecretRoutineLocationId(cur.location_id)) {
+        const curPath = computeShortestPathForPlan(currentLocationId, cur.location_id, edges, {
           unitSpeedModifier: plan.unit_speed_modifier,
           bypassBlockedLinks: plan.bypass_blocked_links,
           knownSecretLinks: plan.known_secret_links,
         });
-        if (pRes) {
-          nxtDepMs = nxt.arrDt.getTime() - Math.round(pRes.minutes * 60_000);
+        if (curPath) {
+          const curDepMs = activeArrDt.getTime() - Math.round(curPath.minutes * 60_000);
+          if (nowDt.getTime() < curDepMs) {
+            break;
+          }
         }
+      }
+      const nxt = nextDailyOccurrence(entries, activeIdx, activeArrDt);
+      const nxtLocId = entries[nxt.idx].location_id;
+      let nxtDepMs = nxt.arrDt.getTime();
+      if (currentLocationId && nxtLocId !== currentLocationId && !isSecretRoutineLocationId(nxtLocId)) {
+        const pRes = computeShortestPathForPlan(currentLocationId, nxtLocId, edges, {
+          unitSpeedModifier: plan.unit_speed_modifier,
+          bypassBlockedLinks: plan.bypass_blocked_links,
+          knownSecretLinks: plan.known_secret_links,
+        });
+        if (!pRes) {
+          break;
+        }
+        nxtDepMs = nxt.arrDt.getTime() - Math.round(pRes.minutes * 60_000);
       }
       if (nowDt.getTime() >= nxtDepMs) {
         activeIdx = nxt.idx;
@@ -613,6 +638,13 @@ export function evaluateRoutinePlanDisplay(params: {
         continue;
       }
       break;
+    }
+
+    const didRoll =
+      activeIdx !== seedIdx ||
+      (seedArrDt !== null && activeArrDt.getTime() !== seedArrDt.getTime());
+    if (didRoll) {
+      depDt = null;
     }
 
     const activeEntry = entries[activeIdx];
@@ -629,29 +661,66 @@ export function evaluateRoutinePlanDisplay(params: {
       if (pRes) {
         depDt = new Date(activeArrDt.getTime() - Math.round(pRes.minutes * 60_000));
       }
+    } else if (isSecretRoutineLocationId(activeEntry.location_id) && (didRoll || depDt === null)) {
+      depDt = activeArrDt;
+    } else if (currentLocationId && activeEntry.location_id === currentLocationId) {
+      depDt = activeArrDt;
+      if (nowDt.getTime() < activeArrDt.getTime() && entries.length >= 2) {
+        let scanIdx = activeIdx;
+        let scanArrDt = activeArrDt;
+        for (let s = 0; s < entries.length - 1; s++) {
+          const nxt = nextDailyOccurrence(entries, scanIdx, scanArrDt);
+          scanIdx = nxt.idx;
+          scanArrDt = nxt.arrDt;
+          const scanEntry = entries[scanIdx];
+          if (scanEntry.location_id === currentLocationId) continue;
+          let nxtDepMs = scanArrDt.getTime();
+          if (!isSecretRoutineLocationId(scanEntry.location_id)) {
+            const pRes = computeShortestPathForPlan(currentLocationId, scanEntry.location_id, edges, {
+              unitSpeedModifier: plan.unit_speed_modifier,
+              bypassBlockedLinks: plan.bypass_blocked_links,
+              knownSecretLinks: plan.known_secret_links,
+            });
+            if (!pRes) break;
+            nxtDepMs = scanArrDt.getTime() - Math.round(pRes.minutes * 60_000);
+          }
+          const deltaSecs = (nxtDepMs - nowDt.getTime()) / 1000;
+          if (deltaSecs >= 0 && deltaSecs <= UPCOMING_ROUTINE_WINDOW_MINUTES * 60) {
+            lookaheadEntry = scanEntry;
+            lookaheadDepDt = new Date(nxtDepMs);
+            lookaheadApproaching = deltaSecs <= 0 ? 0 : Math.ceil(deltaSecs / 60);
+          }
+          break;
+        }
+      }
     }
   }
 
-  const activeEntry = entries[activeIdx];
-  const isAtTarget = Boolean(currentLocationId && activeEntry.location_id === currentLocationId);
+  const activeEntry = lookaheadEntry ?? entries[activeIdx];
+  const isAtTarget =
+    !lookaheadEntry && Boolean(currentLocationId && activeEntry.location_id === currentLocationId);
+  const effDepDt = lookaheadDepDt ?? depDt;
   const isSecret = !isTargetAllowed(activeEntry.location_id);
   const targetName = isSecret ? null : locNameById[activeEntry.location_id] || activeEntry.location_id;
   const label = isSecret ? null : activeEntry.label ?? null;
-  const intendedDepTime = depDt
-    ? `${String(depDt.getUTCHours()).padStart(2, "0")}:${String(depDt.getUTCMinutes()).padStart(2, "0")}`
+  const intendedDepTime = effDepDt
+    ? `${String(effDepDt.getUTCHours()).padStart(2, "0")}:${String(effDepDt.getUTCMinutes()).padStart(2, "0")}`
     : plan.intended_departure_time ?? null;
 
   let cueKind: "none" | "upcoming" | "overdue" = "none";
   let lateByMinutes = 0;
   let approachingMinutes: number | null = null;
 
-  if (!isAtTarget) {
-    if (nowDt && depDt) {
-      if (nowDt.getTime() > depDt.getTime()) {
+  if (lookaheadEntry && lookaheadApproaching !== null) {
+    cueKind = "upcoming";
+    approachingMinutes = lookaheadApproaching;
+  } else if (!isAtTarget) {
+    if (nowDt && effDepDt) {
+      if (nowDt.getTime() > effDepDt.getTime()) {
         cueKind = "overdue";
-        lateByMinutes = Math.max(1, Math.floor((nowDt.getTime() - depDt.getTime()) / 60_000));
+        lateByMinutes = Math.max(1, Math.floor((nowDt.getTime() - effDepDt.getTime()) / 60_000));
       } else {
-        const diffSec = (depDt.getTime() - nowDt.getTime()) / 1000;
+        const diffSec = (effDepDt.getTime() - nowDt.getTime()) / 1000;
         if (diffSec >= 0 && diffSec <= UPCOMING_ROUTINE_WINDOW_MINUTES * 60) {
           cueKind = "upcoming";
           approachingMinutes = diffSec <= 0 ? 0 : Math.ceil(diffSec / 60);
@@ -665,7 +734,8 @@ export function evaluateRoutinePlanDisplay(params: {
 
   let herePill: SchedulePillInfo | null = null;
   if (cueKind === "overdue") {
-    const dueTime = plan.delayed_target_time ?? activeEntry.target_time;
+    const evaluatedLive = Boolean(nowDt && effDepDt);
+    const dueTime = evaluatedLive ? activeEntry.target_time : plan.delayed_target_time ?? activeEntry.target_time;
     const titlePrefix = isSecret
       ? "Running late for a private engagement"
       : `${label ? `${label} at ` : ""}${targetName}`;
@@ -713,13 +783,17 @@ export function formatTransitStatusLabel(
   plan: MovementPlan | null | undefined,
   locNameById: Record<string, string>,
   allowedLocationIds?: Set<string>,
-  worldTimestamp?: string | null
+  worldTimestamp?: string | null,
+  currentLocationId?: string | null,
+  edges?: LocationEdge[]
 ): string {
   if (!plan) return "";
   if (plan.mode === "routine" && (plan.routine_entries?.length ?? 0) > 0) {
     return evaluateRoutinePlanDisplay({
       plan,
+      currentLocationId,
       worldTimestamp,
+      edges,
       locNameById,
       allowedLocationIds,
     }).elsewhereLabel;
@@ -813,6 +887,7 @@ export interface UnitMovementOverlayData {
   unitKind: "party" | "solo";
   unitId: string;
   unitLabel: string;
+  currentLocationId: string;
   plan: MovementPlan;
   inTransitEdge: { fromId: string; toId: string; ratio: number } | null;
   waypointPairs: Array<{ fromId: string; toId: string }>;
@@ -898,6 +973,7 @@ export function buildUnitMovementOverlays(
       unitKind: "party",
       unitId: p.id,
       unitLabel: p.name || "NPC Party",
+      currentLocationId: p.location_id,
       plan,
       inTransitEdge,
       waypointPairs: collectOverlayWaypointPairs(plan, p.location_id, edges),
@@ -919,6 +995,7 @@ export function buildUnitMovementOverlays(
       unitKind: "solo",
       unitId: cid,
       unitLabel: characterRecords[cid]?.name || cid,
+      currentLocationId: st.current_location_id,
       plan,
       inTransitEdge,
       waypointPairs: collectOverlayWaypointPairs(plan, st.current_location_id, edges),

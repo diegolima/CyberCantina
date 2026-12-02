@@ -10,7 +10,6 @@ import {
   detectRoutineOverlapWarnings,
   hasDuplicateRoutineTimes,
   normalizeRoutineHhmm,
-  parseRoutineTimeMinutes,
   sortRoutineEntries,
 } from "../../utils/movementHelpers";
 
@@ -161,13 +160,12 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
 
       <div className="movement-stops-list">
         {entries.map((entry, idx) => {
-          const dupCount = entries.filter(
-            (other) =>
-              normalizeRoutineHhmm(other.target_time) ===
-              normalizeRoutineHhmm(entry.target_time)
-          ).length;
+          const myNorm = normalizeRoutineHhmm(entry.target_time);
+          const dupCount = myNorm
+            ? entries.filter((other) => normalizeRoutineHhmm(other.target_time) === myNorm).length
+            : 0;
           return (
-            <div key={`${entry.target_time}-${idx}`} className="routine-stop-row">
+            <div key={idx} className="routine-stop-row">
               <input
                 type="time"
                 aria-label={`Stop ${idx + 1} time for ${unitLabel}`}
@@ -176,14 +174,20 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                 disabled={disabled}
                 onChange={(e) => {
                   const val = e.target.value;
-                  const norm = normalizeRoutineHhmm(val);
                   const next = entries.map((item, i) =>
-                    i === idx ? { ...item, target_time: norm ?? val } : item
+                    i === idx ? { ...item, target_time: val } : item
                   );
-                  if (norm && parseRoutineTimeMinutes(norm) !== null && !hasDuplicateRoutineTimes(next)) {
-                    onChangeEntries(sortRoutineEntries(next));
+                  onChangeEntries(next);
+                }}
+                onBlur={() => {
+                  const normalized = entries.map((item) => {
+                    const norm = normalizeRoutineHhmm(item.target_time);
+                    return norm ? { ...item, target_time: norm } : item;
+                  });
+                  if (!hasDuplicateRoutineTimes(normalized) && normalized.every((e) => Boolean(normalizeRoutineHhmm(e.target_time)))) {
+                    onChangeEntries(sortRoutineEntries(normalized));
                   } else {
-                    onChangeEntries(next);
+                    onChangeEntries(normalized);
                   }
                 }}
                 style={dupCount > 1 ? { borderColor: "var(--accent-rose)" } : undefined}

@@ -42,6 +42,9 @@ import {
 } from "../../utils/movementHelpers";
 import { MovementPlanEditor } from "./MovementPlanEditor";
 
+const EMPTY_EDGES: LocationEdge[] = [];
+const EMPTY_IDS: string[] = [];
+
 export interface PartyManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -82,9 +85,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   parties,
   activeLocationId,
   locations,
-  edges = [],
-  revealedEdgeIds = [],
-  visitedLocationIds = [],
+  edges = EMPTY_EDGES,
+  revealedEdgeIds = EMPTY_IDS,
+  visitedLocationIds = EMPTY_IDS,
   unlockLore = false,
   presentCharacterIds,
   characterRecords,
@@ -170,12 +173,16 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
           allowedLocationIds: playerReachableIds,
         })
       : null;
-    const statusText = formatTransitStatusLabel(
-      plan,
-      locNameById,
-      playerReachableIds,
-      worldTimestamp
-    );
+    const statusText = display
+      ? display.elsewhereLabel
+      : formatTransitStatusLabel(
+          plan,
+          locNameById,
+          playerReachableIds,
+          worldTimestamp,
+          currentLocationId,
+          edges
+        );
     return (
       <div
         style={{
@@ -951,6 +958,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                       unitId={party.id}
                       unitLabel={party.name || "NPC Party"}
                       currentLocationId={party.location_id}
+                      playerLocationId={activeLocationId}
                       existingPlan={party.movement_plan}
                       locations={locations}
                       edges={edges}
@@ -1162,6 +1170,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                             unitId={ch.id}
                             unitLabel={ch.name}
                             currentLocationId={curLoc}
+                            playerLocationId={activeLocationId}
                             existingPlan={soloPlan}
                             locations={locations}
                             edges={edges}

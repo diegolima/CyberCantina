@@ -78,8 +78,9 @@ export function getCharacterStartingLocations(
   world?: WorldRecord | null
 ): LocationNode[] {
   if (!world) return [];
+  const startId = getPlayerStartingLocation(world)?.id;
   return world.locations.filter(
-    (l) => Boolean(l.is_character_starting_location) && !l.is_starting_location
+    (l) => Boolean(l.is_character_starting_location) && !l.is_starting_location && l.id !== startId
   );
 }
 

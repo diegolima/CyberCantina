@@ -33,6 +33,8 @@ import {
   NavigationHistoryProvider,
   useNavigationHistory,
 } from "./providers/NavigationHistoryContext";
+
+const EMPTY_STRING_ARRAY: string[] = [];
 import { ThemeProvider } from "./providers/ThemeContext";
 import type { ProfileInitialTab } from "./utils/profilePreferences";
 import {
@@ -1626,8 +1628,8 @@ const AppShell: React.FC = () => {
             activeLocationId={bundle.active_location.id}
             locations={bundle.visible_locations}
             edges={bundle.visible_edges}
-            revealedEdgeIds={bundle.current_world_snapshot.revealed_edge_ids ?? []}
-            visitedLocationIds={bundle.current_world_snapshot.visited_location_ids ?? []}
+            revealedEdgeIds={bundle.current_world_snapshot.revealed_edge_ids ?? EMPTY_STRING_ARRAY}
+            visitedLocationIds={bundle.current_world_snapshot.visited_location_ids ?? EMPTY_STRING_ARRAY}
             unlockLore={bundle.campaign.world_settings?.unlock_lore ?? false}
             presentCharacterIds={bundle.present_character_ids ?? []}
             characterRecords={charRecordMap}

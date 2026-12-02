@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Clock, Plus, Route, X } from "lucide-react";
 import type {
   LocationEdge,
@@ -13,6 +13,7 @@ import {
   buildRevealedEdgeSetAndPairs,
   computeNonSecretReachableLocationIds,
   hasDuplicateRoutineTimes,
+  hasInvalidRoutineTimes,
   isMovementEdgeRevealed,
   isSecretRoutineLocationId,
   isWorldClockParseable,
@@ -21,11 +22,14 @@ import {
 } from "../../utils/movementHelpers";
 import { RoutineStopsEditor } from "./RoutineStopsEditor";
 
+const EMPTY_IDS: string[] = [];
+
 export interface MovementPlanEditorProps {
   unitKind: "party" | "solo";
   unitId: string;
   unitLabel: string;
   currentLocationId: string;
+  playerLocationId?: string;
   existingPlan?: MovementPlan | null;
   locations: LocationNode[];
   edges: LocationEdge[];
@@ -74,11 +78,12 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   unitId,
   unitLabel,
   currentLocationId,
+  playerLocationId,
   existingPlan,
   locations,
   edges,
-  revealedEdgeIds = [],
-  visitedLocationIds = [],
+  revealedEdgeIds = EMPTY_IDS,
+  visitedLocationIds = EMPTY_IDS,
   unlockLore = false,
   isLocked = false,
   worldTimestamp = null,
@@ -99,9 +104,17 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
       startLocationId: startId,
       revealedEdgeIds,
       visitedLocationIds,
-      currentLocationId,
+      currentLocationId: playerLocationId ?? currentLocationId,
     });
-  }, [locations, edges, revealedEdgeIds, visitedLocationIds, currentLocationId, unlockLore]);
+  }, [
+    locations,
+    edges,
+    revealedEdgeIds,
+    visitedLocationIds,
+    playerLocationId,
+    currentLocationId,
+    unlockLore,
+  ]);
 
   const allowedDestinations = useMemo(
     () => locations.filter((l) => reachableIds.has(l.id)),
@@ -129,9 +142,9 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     const visible: RoutineEntry[] = [];
     let redacted = false;
     for (const e of raw) {
-      if (isSecretRoutineLocationId(e.location_id) || !reachableIds.has(e.location_id)) {
+      if (!unlockLore && (isSecretRoutineLocationId(e.location_id) || !reachableIds.has(e.location_id))) {
         redacted = true;
-      } else {
+      } else if (allowedDestinations.some((loc) => loc.id === e.location_id)) {
         visible.push({
           target_time: normalizeRoutineHhmm(e.target_time) ?? e.target_time,
           location_id: e.location_id,
@@ -179,8 +192,18 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const syncSignature = JSON.stringify([
+    unitId,
+    existingPlan ?? null,
+    currentLocationId,
+    unlockLore,
+    clockParseable,
+  ]);
+  const lastSyncSigRef = useRef<string>(syncSignature);
 
   useEffect(() => {
+    if (lastSyncSigRef.current === syncSignature) return;
+    lastSyncSigRef.current = syncSignature;
     setMode(existingPlan?.mode === "routine" && clockParseable ? "routine" : "manual");
     setRoutineEntries(initialVisibleRoutineEntries);
     setTargetIds(initialTargets);
@@ -192,13 +215,11 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     setSecretKeys(hydrateOverrideKeys(existingPlan?.known_secret_links));
     setSaveError(null);
   }, [
-    unitId,
+    syncSignature,
     existingPlan,
-    currentLocationId,
-    unlockLore,
-    initialTargets,
     allowedDestinations,
     clockParseable,
+    initialTargets,
     initialVisibleRoutineEntries,
   ]);
 
@@ -682,7 +703,8 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
             (mode === "routine"
               ? !clockParseable ||
                 routineEntries.length === 0 ||
-                hasDuplicateRoutineTimes(routineEntries)
+                hasDuplicateRoutineTimes(routineEntries) ||
+                hasInvalidRoutineTimes(routineEntries)
               : targetIds.length === 0)
           }
           onClick={() => void handleSubmit()}

@@ -2745,7 +2745,14 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
                 <div key={`${ov.unitKind}-${ov.unitId}`} style={{ fontSize: "0.72rem", color: "var(--text-secondary)", marginBottom: 4 }}>
                   <div>
                     • <strong>{ov.unitLabel}</strong> ({ov.unitKind}):{" "}
-                    {formatTransitStatusLabel(ov.plan, locNameMap, undefined, worldTimestamp)}
+                    {formatTransitStatusLabel(
+                      ov.plan,
+                      locNameMap,
+                      undefined,
+                      worldTimestamp,
+                      ov.currentLocationId,
+                      allEdges
+                    )}
                   </div>
                   {ov.plan.mode === "routine" && (ov.plan.routine_entries?.length ?? 0) > 0 && (
                     <div className="routine-stop-chips" style={{ marginTop: 2, paddingLeft: 10 }}>

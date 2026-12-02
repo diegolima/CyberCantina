@@ -751,6 +751,8 @@ def _format_movement_plan_summary(
             )
             dep_suffix = f", next depart {mp.scheduled_departure_at}" if mp.scheduled_departure_at else ""
             return f"{mp.status} (routine: {stops_str}{dep_suffix}{late_suffix})"
+        if mp.status == "paused_in_player_party":
+            return "paused in player party"
         if mp.late_by_minutes > 0 and mp.delayed_target_time:
             if (
                 mp.delayed_target_location_id

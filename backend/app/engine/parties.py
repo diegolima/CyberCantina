@@ -867,7 +867,7 @@ def resolve_phase5_spatial_and_parties(
                     prior_plan is not None
                     and eff_edges
                     and cid in end_locs
-                    and end_locs[cid] != start_location_id
+                    and end_locs[cid] != all_character_locations.get(cid, start_location_id)
                 ):
                     updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
                         prior_plan,
@@ -1645,14 +1645,16 @@ def _format_routine_schedule_cue_line(
     else:
         return None
 
+    safe_prefix = html.escape(subject_prefix, quote=False)
     if is_secret or not target_loc_id:
         dest_obj = f"an urgent engagement — due by {target_time}"
         dest_late = "an urgent engagement"
     else:
-        loc_label = loc_names.get(target_loc_id, target_loc_id)
-        if label:
-            dest_obj = f"{label} at {loc_label} — due by {target_time}"
-            dest_late = f"{label} at {loc_label}"
+        loc_label = html.escape(loc_names.get(target_loc_id, target_loc_id), quote=False)
+        safe_label = html.escape(label, quote=False) if label else None
+        if safe_label:
+            dest_obj = f"{safe_label} at {loc_label} — due by {target_time}"
+            dest_late = f"{safe_label} at {loc_label}"
         else:
             dest_obj = f"Go to {loc_label} — due by {target_time}"
             dest_late = loc_label
@@ -1664,11 +1666,11 @@ def _format_routine_schedule_cue_line(
             else f"depart in ~{approaching_mins}m"
         )
         dep_time_suffix = f" (leave by {dep_hhmm}, {dep_hint})" if dep_hhmm else f" ({dep_hint})"
-        return f"{subject_prefix} {dest_obj}{dep_time_suffix}."
+        return f"{safe_prefix} {dest_obj}{dep_time_suffix}."
 
     dep_clause = f", intended departure {dep_hhmm}" if dep_hhmm else ""
     return (
-        f"{subject_prefix} Running {late_mins}m late for {dest_late} "
+        f"{safe_prefix} Running {late_mins}m late for {dest_late} "
         f"(due by {target_time}{dep_clause})."
     )
 

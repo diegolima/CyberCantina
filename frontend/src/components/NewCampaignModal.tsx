@@ -28,7 +28,17 @@ import {
   RoutineEntry,
   WorldRecord,
 } from "../types";
-import { isWorldClockParseable } from "../utils/movementHelpers";
+import {
+  hasDuplicateRoutineTimes,
+  hasInvalidRoutineTimes,
+  isWorldClockParseable,
+} from "../utils/movementHelpers";
+
+function clampRoutineSpeed(raw: string): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 1.0;
+  return Math.max(0.25, Math.min(10, parsed));
+}
 import { RoutineStopsEditor } from "./party/RoutineStopsEditor";
 import {
   type DraftStartingNpcParty,
@@ -174,6 +184,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [npcBuilderGoal, setNpcBuilderGoal] = useState<string>("");
   const [npcBuilderRoutine, setNpcBuilderRoutine] = useState<DraftStartingRoutine | null>(null);
   const [charRoutines, setCharRoutines] = useState<Record<string, DraftStartingRoutine>>({});
+  const [routineSpeedDrafts, setRoutineSpeedDrafts] = useState<Record<string, string>>({});
   const [openRoutineKey, setOpenRoutineKey] = useState<string | null>(null);
 
   // --- Step 4 State: Focus & Preview ---
@@ -193,6 +204,19 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       availableSpawnLocations.length >= 2,
     [selectedWorld, availableSpawnLocations]
   );
+  const hasInvalidDraftRoutines = useMemo(() => {
+    if (!canConfigureStartingRoutines) return false;
+    const isRoutineBroken = (r?: DraftStartingRoutine | null) =>
+      Boolean(
+        r &&
+          r.routine_entries.length > 0 &&
+          (hasDuplicateRoutineTimes(r.routine_entries) ||
+            hasInvalidRoutineTimes(r.routine_entries))
+      );
+    if (showNpcBuilder && isRoutineBroken(npcBuilderRoutine)) return true;
+    if (draftNpcParties.some((p) => isRoutineBroken(p.routine))) return true;
+    return Object.values(charRoutines).some((r) => isRoutineBroken(r));
+  }, [canConfigureStartingRoutines, showNpcBuilder, npcBuilderRoutine, draftNpcParties, charRoutines]);
   const hasWorldStartMsg = Boolean(startingLoc?.starting_message?.trim());
 
   const [startFocus, setStartFocus] = useState<"world" | "character">(() =>
@@ -281,6 +305,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     setNpcBuilderName("");
     setNpcBuilderGoal("");
     setNpcBuilderRoutine(null);
+    setRoutineSpeedDrafts((prev) => {
+      if (!("builder" in prev)) return prev;
+      const copy = { ...prev };
+      delete copy.builder;
+      return copy;
+    });
   };
 
   const handleWorldChange = (worldId: string) => {
@@ -303,6 +333,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       setCharLocationMap(reconciled.charLocationMap);
       setDraftNpcParties(reconciled.draftNpcParties);
       setCharRoutines(reconciled.charRoutines);
+      setRoutineSpeedDrafts({});
       setOpenRoutineKey(null);
       resetNpcBuilder(nextStartId);
     }
@@ -385,7 +416,15 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       leader_id: leaderId,
       name: npcBuilderName.trim(),
       shared_goal: npcBuilderGoal.trim(),
-      routine: canConfigureStartingRoutines ? npcBuilderRoutine : null,
+      routine:
+        canConfigureStartingRoutines && npcBuilderRoutine
+          ? {
+              routine_entries: npcBuilderRoutine.routine_entries,
+              unit_speed_modifier: clampRoutineSpeed(
+                routineSpeedDrafts.builder ?? String(npcBuilderRoutine.unit_speed_modifier)
+              ),
+            }
+          : null,
     };
     setDraftNpcParties((prev) => [...prev, nextParty]);
     setCharLocationMap((prev) => {
@@ -1184,22 +1223,45 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                           <RoutineStopsEditor
                             unitLabel={npcBuilderName.trim() || "New NPC Party"}
                             entries={npcBuilderRoutine.routine_entries}
-                            speedInput={String(npcBuilderRoutine.unit_speed_modifier)}
+                            speedInput={
+                              routineSpeedDrafts.builder ??
+                              String(npcBuilderRoutine.unit_speed_modifier)
+                            }
                             onChangeEntries={(next: RoutineEntry[]) =>
                               setNpcBuilderRoutine(
                                 next.length === 0
                                   ? null
                                   : {
                                       routine_entries: next,
-                                      unit_speed_modifier: npcBuilderRoutine.unit_speed_modifier,
+                                      unit_speed_modifier: clampRoutineSpeed(
+                                        routineSpeedDrafts.builder ??
+                                          String(npcBuilderRoutine.unit_speed_modifier)
+                                      ),
                                     }
                               )
                             }
                             onChangeSpeed={(raw) => {
+                              setRoutineSpeedDrafts((prev) => ({ ...prev, builder: raw }));
                               const parsed = Number(raw);
+                              if (Number.isFinite(parsed) && parsed > 0) {
+                                setNpcBuilderRoutine({
+                                  routine_entries: npcBuilderRoutine.routine_entries,
+                                  unit_speed_modifier: Math.max(0.25, Math.min(10, parsed)),
+                                });
+                              }
+                            }}
+                            onBlurSpeed={() => {
+                              const eff = clampRoutineSpeed(
+                                routineSpeedDrafts.builder ??
+                                  String(npcBuilderRoutine.unit_speed_modifier)
+                              );
+                              setRoutineSpeedDrafts((prev) => ({
+                                ...prev,
+                                builder: String(eff),
+                              }));
                               setNpcBuilderRoutine({
                                 routine_entries: npcBuilderRoutine.routine_entries,
-                                unit_speed_modifier: Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0,
+                                unit_speed_modifier: eff,
                               });
                             }}
                             locations={availableSpawnLocations}
@@ -1215,7 +1277,13 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        disabled={npcBuilderMemberIds.length < 2}
+                        disabled={
+                          npcBuilderMemberIds.length < 2 ||
+                          (canConfigureStartingRoutines &&
+                            Boolean(npcBuilderRoutine) &&
+                            (hasDuplicateRoutineTimes(npcBuilderRoutine!.routine_entries) ||
+                              hasInvalidRoutineTimes(npcBuilderRoutine!.routine_entries)))
+                        }
                         onClick={handleSaveNpcParty}
                       >
                         Add NPC Party
@@ -1296,7 +1364,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                 <RoutineStopsEditor
                                   unitLabel={party.name || "NPC Party"}
                                   entries={party.routine?.routine_entries ?? []}
-                                  speedInput={String(party.routine?.unit_speed_modifier ?? 1.0)}
+                                  speedInput={
+                                    routineSpeedDrafts[pKey] ??
+                                    String(party.routine?.unit_speed_modifier ?? 1.0)
+                                  }
                                   onChangeEntries={(next: RoutineEntry[]) =>
                                     setDraftNpcParties((prev) =>
                                       prev.map((p) =>
@@ -1308,8 +1379,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                                   ? null
                                                   : {
                                                       routine_entries: next,
-                                                      unit_speed_modifier:
-                                                        p.routine?.unit_speed_modifier ?? 1.0,
+                                                      unit_speed_modifier: clampRoutineSpeed(
+                                                        routineSpeedDrafts[pKey] ??
+                                                          String(
+                                                            p.routine?.unit_speed_modifier ?? 1.0
+                                                          )
+                                                      ),
                                                     },
                                             }
                                           : p
@@ -1317,8 +1392,34 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                     )
                                   }
                                   onChangeSpeed={(raw) => {
+                                    setRoutineSpeedDrafts((prev) => ({ ...prev, [pKey]: raw }));
                                     const parsed = Number(raw);
-                                    const eff = Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0;
+                                    if (Number.isFinite(parsed) && parsed > 0) {
+                                      const eff = Math.max(0.25, Math.min(10, parsed));
+                                      setDraftNpcParties((prev) =>
+                                        prev.map((p) =>
+                                          p.id === party.id && p.routine
+                                            ? {
+                                                ...p,
+                                                routine: {
+                                                  ...p.routine,
+                                                  unit_speed_modifier: eff,
+                                                },
+                                              }
+                                            : p
+                                        )
+                                      );
+                                    }
+                                  }}
+                                  onBlurSpeed={() => {
+                                    const eff = clampRoutineSpeed(
+                                      routineSpeedDrafts[pKey] ??
+                                        String(party.routine?.unit_speed_modifier ?? 1.0)
+                                    );
+                                    setRoutineSpeedDrafts((prev) => ({
+                                      ...prev,
+                                      [pKey]: String(eff),
+                                    }));
                                     setDraftNpcParties((prev) =>
                                       prev.map((p) =>
                                         p.id === party.id && p.routine
@@ -1436,7 +1537,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                               <RoutineStopsEditor
                                 unitLabel={ch.name}
                                 entries={soloRoutine?.routine_entries ?? []}
-                                speedInput={String(soloRoutine?.unit_speed_modifier ?? 1.0)}
+                                speedInput={
+                                  routineSpeedDrafts[`solo:${ch.id}`] ??
+                                  String(soloRoutine?.unit_speed_modifier ?? 1.0)
+                                }
                                 onChangeEntries={(next: RoutineEntry[]) =>
                                   setCharRoutines((prev) => {
                                     const copy = { ...prev };
@@ -1445,17 +1549,43 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                     } else {
                                       copy[ch.id] = {
                                         routine_entries: next,
-                                        unit_speed_modifier:
-                                          prev[ch.id]?.unit_speed_modifier ?? 1.0,
+                                        unit_speed_modifier: clampRoutineSpeed(
+                                          routineSpeedDrafts[`solo:${ch.id}`] ??
+                                            String(prev[ch.id]?.unit_speed_modifier ?? 1.0)
+                                        ),
                                       };
                                     }
                                     return copy;
                                   })
                                 }
                                 onChangeSpeed={(raw) => {
+                                  const draftKey = `solo:${ch.id}`;
+                                  setRoutineSpeedDrafts((prev) => ({ ...prev, [draftKey]: raw }));
                                   const parsed = Number(raw);
-                                  const eff =
-                                    Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0;
+                                  if (Number.isFinite(parsed) && parsed > 0) {
+                                    const eff = Math.max(0.25, Math.min(10, parsed));
+                                    setCharRoutines((prev) => {
+                                      if (!prev[ch.id]) return prev;
+                                      return {
+                                        ...prev,
+                                        [ch.id]: {
+                                          ...prev[ch.id],
+                                          unit_speed_modifier: eff,
+                                        },
+                                      };
+                                    });
+                                  }
+                                }}
+                                onBlurSpeed={() => {
+                                  const draftKey = `solo:${ch.id}`;
+                                  const eff = clampRoutineSpeed(
+                                    routineSpeedDrafts[draftKey] ??
+                                      String(soloRoutine?.unit_speed_modifier ?? 1.0)
+                                  );
+                                  setRoutineSpeedDrafts((prev) => ({
+                                    ...prev,
+                                    [draftKey]: String(eff),
+                                  }));
                                   setCharRoutines((prev) => {
                                     if (!prev[ch.id]) return prev;
                                     return {
@@ -1931,7 +2061,11 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 type="button"
                 className="btn btn-primary"
                 onClick={() => setStep((s) => (s + 1) as CampaignWizardStep)}
-                disabled={isSubmitting || (step === 2 && selectedCharIds.length === 0)}
+                disabled={
+                  isSubmitting ||
+                  (step === 2 && selectedCharIds.length === 0) ||
+                  (step === 3 && hasInvalidDraftRoutines)
+                }
                 style={{ display: "flex", alignItems: "center", gap: 6 }}
               >
                 <span>Next</span>
@@ -1942,7 +2076,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 type="button"
                 className="btn btn-primary"
                 onClick={() => handleSubmit()}
-                disabled={isSubmitting || selectedCharIds.length === 0}
+                disabled={isSubmitting || selectedCharIds.length === 0 || hasInvalidDraftRoutines}
                 style={{ display: "flex", alignItems: "center", gap: 6 }}
               >
                 <Sparkles size={14} />

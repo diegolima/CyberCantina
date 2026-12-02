@@ -993,11 +993,8 @@ export function buildCampaignCharacterEntries(
       effectiveStates
     );
     const worldTs = bundle.current_world_snapshot.world_timestamp;
-    const transitStatusLabel = movementPlan
-      ? formatTransitStatusLabel(movementPlan, locNameRecord, playerReachableIds, worldTs)
-      : null;
     const routineEval =
-      movementPlan?.mode === "routine"
+      movementPlan?.mode === "routine" && (movementPlan.routine_entries?.length ?? 0) > 0
         ? evaluateRoutinePlanDisplay({
             plan: movementPlan,
             currentLocationId: state.current_location_id,
@@ -1007,6 +1004,18 @@ export function buildCampaignCharacterEntries(
             allowedLocationIds: playerReachableIds,
           })
         : null;
+    const transitStatusLabel = routineEval
+      ? routineEval.elsewhereLabel
+      : movementPlan
+      ? formatTransitStatusLabel(
+          movementPlan,
+          locNameRecord,
+          playerReachableIds,
+          worldTs,
+          state.current_location_id,
+          bundle.visible_edges ?? []
+        )
+      : null;
     const partyRole = cParty
       ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)
         ? "player_party"
