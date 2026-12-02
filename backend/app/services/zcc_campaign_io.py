@@ -481,7 +481,7 @@ def extract_campaign_export_bundle(
         if include_gm_chat:
             raw_gm = conn.execute(
                 """
-                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, created_at
+                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
                 FROM gm_chat_messages
                 WHERE campaign_id = ?
                 ORDER BY created_at ASC, rowid ASC
@@ -996,6 +996,59 @@ def _remap_gm_proposals_json(raw_json: Any, id_remap: dict[str, str]) -> str:
                 else:
                     new_dupes.append(d)
             copy_item["duplicate_matches"] = new_dupes
+        remapped.append(copy_item)
+    return json.dumps(remapped)
+
+
+def _remap_gm_movement_proposals_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    """Remap GmMovementProposal entries across `.zcc` import (remapping char unit_ids & location IDs, preserving party IDs)."""
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "[]"
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return "[]"
+    remapped: list[Any] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        draft_obj = item.get("draft")
+        if not isinstance(draft_obj, dict):
+            continue
+        copy_item = dict(item)
+        copy_item["id"] = f"mprop_{uuid.uuid4().hex[:12]}"
+        draft_copy = dict(draft_obj)
+        unit_kind = draft_copy.get("unit_kind")
+        raw_unit_id = str(draft_copy.get("unit_id") or "")
+        if unit_kind == "character" and raw_unit_id:
+            draft_copy["unit_id"] = str(_remap_id(raw_unit_id, id_remap))
+        raw_targets = draft_copy.get("target_location_ids")
+        if isinstance(raw_targets, list):
+            new_targets: list[str] = []
+            for tid in raw_targets:
+                mapped_tid = _remap_id(str(tid), id_remap)
+                if mapped_tid:
+                    new_targets.append(str(mapped_tid))
+            draft_copy["target_location_ids"] = new_targets
+        raw_entries = draft_copy.get("routine_entries")
+        if isinstance(raw_entries, list):
+            new_entries: list[Any] = []
+            for re_item in raw_entries:
+                if not isinstance(re_item, dict):
+                    continue
+                re_copy = dict(re_item)
+                raw_loc = str(re_copy.get("location_id") or "")
+                mapped_loc = _remap_id(raw_loc, id_remap) if raw_loc != "__secret__" else "__secret__"
+                if mapped_loc:
+                    re_copy["location_id"] = str(mapped_loc)
+                    new_entries.append(re_copy)
+            draft_copy["routine_entries"] = new_entries
+        copy_item["draft"] = draft_copy
         remapped.append(copy_item)
     return json.dumps(remapped)
 
@@ -2092,9 +2145,9 @@ def ingest_campaigns_atomic(
                 conn.execute(
                     """
                     INSERT INTO gm_chat_messages (
-                        id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, created_at
+                        id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         f"gm_{uuid.uuid4().hex[:12]}",
@@ -2105,6 +2158,7 @@ def ingest_campaigns_atomic(
                         _remap_gm_refs_json(gm_row.get("mentions_json"), id_remap),
                         _remap_gm_refs_json(gm_row.get("sources_json"), id_remap),
                         _remap_gm_proposals_json(gm_row.get("proposals_json"), id_remap),
+                        _remap_gm_movement_proposals_json(gm_row.get("movement_proposals_json"), id_remap),
                         str(gm_row.get("created_at") or now),
                     ),
                 )

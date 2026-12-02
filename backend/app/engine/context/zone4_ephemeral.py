@@ -753,13 +753,18 @@ def build_zone4_ephemeral_tail_frame(
         if all_character_states is not None
         else {character.id: character_state}
     )
+    eff_cognitions = (
+        established_cognitions
+        if established_cognitions
+        else ({character.id: established_cognition} if established_cognition is not None else None)
+    )
     party_and_movement_section = render_zone4_party_and_movement_blocks(
         active_parties=eff_parties,
         active_location_id=active_location.id,
         active_location_name=active_location.name,
         present_characters=present_characters or ([] if is_solo else [character]),
         pre_turn=pre_turn,
-        established_cognitions=established_cognitions,
+        established_cognitions=eff_cognitions,
         character_name_map=name_lookup_local,
         persona_name=persona_snapshot.name if persona_snapshot else None,
         character_states=z4_states,

@@ -6,9 +6,13 @@ import type {
   GmMentionRef,
   GmMentionsResponse,
   GmMessagesResponse,
+  GmMovementProposal,
+  GmMovementProposalConfirmPayload,
+  GmMovementProposalConfirmResponse,
   GmStreamCodexProposalEvent,
   GmStreamDoneEvent,
   GmStreamMetaEvent,
+  GmStreamMovementProposalEvent,
   GmStreamNoticeEvent,
   GmStreamToolStatusEvent,
   WorldLoreNodeDraft,
@@ -27,6 +31,7 @@ export interface GmStreamCallbacks {
   onNotice?: (detail: string) => void;
   onToken?: (delta: string) => void;
   onCodexProposal?: (event: GmStreamCodexProposalEvent) => void;
+  onMovementProposal?: (event: GmStreamMovementProposalEvent) => void;
   onDone?: (data: GmStreamDoneEvent) => void;
   onError?: (detail: string) => void;
 }
@@ -136,6 +141,11 @@ export const gmApi = {
           case "codex_proposal":
             callbacks.onCodexProposal?.(parsed as GmStreamCodexProposalEvent);
             break;
+          case "movement_proposal":
+            callbacks.onMovementProposal?.(
+              parsed as GmStreamMovementProposalEvent
+            );
+            break;
           case "done":
             callbacks.onDone?.(parsed as GmStreamDoneEvent);
             break;
@@ -185,6 +195,32 @@ export const gmApi = {
       `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/gm/proposals/${encodeURIComponent(
         proposalId
       )}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "cancelled" }),
+      }
+    ),
+
+  confirmGmMovementProposal: (
+    campaignId: string,
+    proposalId: string,
+    payload: GmMovementProposalConfirmPayload
+  ) =>
+    fetchJson<GmMovementProposalConfirmResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/movement-proposals/${encodeURIComponent(proposalId)}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  cancelGmMovementProposal: (campaignId: string, proposalId: string) =>
+    fetchJson<{ proposal: GmMovementProposal }>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/movement-proposals/${encodeURIComponent(proposalId)}`,
       {
         method: "PATCH",
         body: JSON.stringify({ status: "cancelled" }),

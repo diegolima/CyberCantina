@@ -8,6 +8,7 @@ export interface WorldGlobalRules {
   starting_timestamp: string;
   describe_on_first_visit?: boolean;
   auto_spawn_props_on_search_crit?: boolean;
+  auto_extract_party_routines?: boolean;
 }
 
 export interface LocationProp {

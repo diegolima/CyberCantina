@@ -83,6 +83,7 @@ flowchart TD
     b_4 --> b_21
     b_5 --> b_2
     b_5 --> b_6
+    b_5 --> b_9
     b_5 --> b_12
     b_5 --> b_15
     b_5 --> b_16
@@ -161,7 +162,7 @@ flowchart TD
 | `components (root)` | 27 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/party`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/auth` | 18 | `api`, `components (root)`, `components/chat`, `components/models`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
-| `components/chat` | 25 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/chat` | 26 | `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/inspector` | 7 | `components/map`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 20 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |

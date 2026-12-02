@@ -980,6 +980,7 @@ class SchemaInitMixin:
                     mentions_json TEXT NOT NULL DEFAULT '[]',
                     sources_json TEXT NOT NULL DEFAULT '[]',
                     proposals_json TEXT NOT NULL DEFAULT '[]',
+                    movement_proposals_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL
                 )
                 """
@@ -990,6 +991,10 @@ class SchemaInitMixin:
             if "proposals_json" not in gm_msg_cols:
                 conn.execute(
                     "ALTER TABLE gm_chat_messages ADD COLUMN proposals_json TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "movement_proposals_json" not in gm_msg_cols:
+                conn.execute(
+                    "ALTER TABLE gm_chat_messages ADD COLUMN movement_proposals_json TEXT NOT NULL DEFAULT '[]'"
                 )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_gm_chat_messages_campaign ON gm_chat_messages(campaign_id, anchor_turn_id, created_at)"

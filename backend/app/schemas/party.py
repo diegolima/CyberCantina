@@ -9,6 +9,10 @@ from pydantic import BaseModel, Field, model_validator
 
 USER_PARTY_MEMBER_ID = "user"
 SECRET_ROUTINE_LOCATION_SENTINEL = "__secret__"
+DEFAULT_DWELL_MINUTES = 0
+MAX_DWELL_MINUTES = 10080
+MIN_UNIT_SPEED_MODIFIER = 0.25
+MAX_UNIT_SPEED_MODIFIER = 10.0
 _HHMM_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
 
 
@@ -27,7 +31,8 @@ def parse_routine_hhmm(raw: str) -> tuple[int, int]:
 def format_routine_hhmm(hour: int, minute: int) -> str:
     return f"{hour:02d}:{minute:02d}"
 
-TravelIntent = Literal["default", "stay_behind", "follow_player"]
+TravelIntent = Literal["default", "stay_behind", "follow_player", "excuse_self"]
+EXCUSED_DEPARTURE_MIN_LATE_MINUTES = 15
 PartyInviteDecision = Literal["accept", "refuse"]
 PartyActionKind = Literal["invite", "leave", "kick", "disband"]
 PartyActionSource = Literal["slash_command", "party_modal"]
@@ -46,6 +51,8 @@ MovementEventKind = Literal[
     "in_transit",
     "arrived_destination",
     "arrived_at_player_location",
+    "excused_departure",
+    "auto_extracted_routine",
     "rerouted",
     "blocked",
 ]
@@ -334,3 +341,33 @@ class StartingNpcPartySpec(BaseModel):
             goal = " ".join(self.shared_goal.split())
             self.shared_goal = goal or None
         return self
+
+
+class MovementPlanSuggestRequest(BaseModel):
+    """Request payload for on-demand Clerk-assisted movement route/routine drafting."""
+
+    unit_kind: Literal["party", "character"]
+    unit_id: str | None = Field(default=None, max_length=128)
+    unit_name: str | None = Field(default=None, max_length=160)
+    member_ids: list[str] = Field(default_factory=list, max_length=16)
+    start_location_id: str | None = Field(default=None, max_length=128)
+    shared_goal: str | None = Field(default=None, max_length=300)
+    preferred_mode: MovementPlanMode | None = None
+    hint: str | None = Field(default=None, max_length=300)
+
+
+class MovementPlanSuggestResponse(BaseModel):
+    """Unpersisted Clerk-suggested movement/routine draft for user review."""
+
+    mode: MovementPlanMode
+    routine_entries: list[RoutineEntry] = Field(default_factory=list)
+    target_location_ids: list[str] = Field(default_factory=list)
+    loop: bool = False
+    dwell_minutes: int = Field(default=DEFAULT_DWELL_MINUTES, ge=0, le=MAX_DWELL_MINUTES)
+    unit_speed_modifier: float = Field(
+        default=1.0,
+        ge=MIN_UNIT_SPEED_MODIFIER,
+        le=MAX_UNIT_SPEED_MODIFIER,
+    )
+    rationale: str = ""
+    clock_parseable: bool = True

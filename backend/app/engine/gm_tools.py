@@ -32,16 +32,44 @@ from app.engine.gm_talk import (
     strip_reasoning_blocks,
 )
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
-from app.engine.movement import mask_movement_plan_for_player
+from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
+    evaluate_routine_schedule_state,
+    is_world_clock_parseable,
+    mask_movement_plan_for_player,
+)
+from app.engine.parties import default_party_name, find_member_party
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.schemas.gm import (
     GmCodexProposal,
+    GmMovementPlanAction,
+    GmMovementPlanProposalDraft,
+    GmMovementProposal,
     GmSourceRef,
     GmWorldLoreDraftLLMOutput,
 )
 from app.schemas.llm_tools import LlmToolCall, LlmToolDefinition
+from app.schemas.party import (
+    DEFAULT_DWELL_MINUTES,
+    MAX_DWELL_MINUTES,
+    MAX_UNIT_SPEED_MODIFIER,
+    MIN_UNIT_SPEED_MODIFIER,
+    MovementPlan,
+    MovementPlanMode,
+    RoutineEntry,
+    SECRET_ROUTINE_LOCATION_SENTINEL,
+    USER_PARTY_MEMBER_ID,
+    format_routine_hhmm,
+    parse_routine_hhmm,
+)
 from app.schemas.turn import CampaignStateBundle
-from app.schemas.world import WORLD_LORE_CATEGORIES, WorldLoreNodeDraft
+from app.schemas.world import (
+    WORLD_LORE_CATEGORIES,
+    LocationEdge,
+    LocationNode,
+    WorldLoreNodeDraft,
+    resolve_revealed_edge_pairs,
+)
 from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.engine.gm_tools")
@@ -53,13 +81,14 @@ MAX_GM_PROPOSALS_PER_TURN = 3
 GM_TOOLS_SYSTEM_ADDENDUM = (
     "=== AGENTIC TOOLS POLICY ===\n"
     "- You have read-only lookup tools (`search_world_codex`, `get_world_codex_entry`, `search_campaign_turns`, "
-    "`get_campaign_turns`, `get_campaign_entity`) to inspect earlier turns, Codex entries, or entities not shown in recent context.\n"
-    "- You also have `propose_world_lore_entry`, which presents an editable confirmation card to the player (it does NOT save automatically).\n"
-    "- Call `search_world_codex` before proposing a new Codex entry so you avoid duplicates.\n"
+    "`get_campaign_turns`, `get_campaign_entity`, `get_movement_plans`) to inspect earlier turns, Codex entries, off-screen routes/routines, or entities not shown in recent context.\n"
+    "- You also have `propose_world_lore_entry` and `propose_movement_plan`, which present editable confirmation cards to the player (neither saves automatically).\n"
+    "- Call `search_world_codex` before proposing a new Codex entry so you avoid duplicates; call `get_movement_plans` before proposing a movement/routine change so you see valid location IDs and current plans.\n"
     "- ONLY call `propose_world_lore_entry` when the player explicitly asks to add, save, create, draft, or update a World Codex entry. "
-    "Do NOT call it for exploratory questions (e.g., 'What would be a reasonable entry to add?').\n"
-    "- Never write OOC turn numbers inside `content` (use `source_turns` instead). After calling `propose_world_lore_entry`, "
-    "tell the player the draft is ready for review and confirmation—never claim it is already saved."
+    "ONLY call `propose_movement_plan` when the player explicitly asks to create, set, adjust, or clear an NPC or party route/routine. "
+    "Do NOT call either proposal tool for purely exploratory questions.\n"
+    "- Never write OOC turn numbers inside `content` (use `source_turns` instead). After calling a proposal tool, "
+    "tell the player the draft card is ready for review and confirmation—never claim it is already saved."
 )
 
 GM_TOOLS_MECHANICS_ADDENDUM = (
@@ -209,6 +238,84 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
             "required": ["category", "title", "entity_tags", "content"],
         },
     ),
+    LlmToolDefinition(
+        name="get_movement_plans",
+        description=(
+            "Inspect active NPC-party and solo-character movement plans, live Mode 2 schedule status/lateness, "
+            "clock parseability, and permitted routable locations on the current branch."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "unit_query": {
+                    "type": "string",
+                    "description": "Optional character or NPC party name/ID filter.",
+                },
+                "include_routable_locations": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Include allowed routable location IDs and names.",
+                },
+            },
+            "required": [],
+        },
+    ),
+    LlmToolDefinition(
+        name="propose_movement_plan",
+        description=(
+            "Present a tentative confirmation card to set, update, or clear a Mode 1 ('manual') route or "
+            "Mode 2 ('routine') daily clock schedule for a solo NPC or NPC party. Never mutates campaign state until confirmed."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "unit_kind": {
+                    "type": "string",
+                    "enum": ["party", "character"],
+                    "description": "Target unit type ('party' for an NPC-only group, 'character' for a solo NPC).",
+                },
+                "unit_id_or_name": {
+                    "type": "string",
+                    "description": "Exact ID or name of the NPC party or solo character.",
+                },
+                "action": {
+                    "type": "string",
+                    "enum": ["set", "clear"],
+                    "default": "set",
+                    "description": "'set' to create/replace a route or routine; 'clear' to remove it.",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["routine", "manual"],
+                    "default": "routine",
+                    "description": "'routine' (Mode 2 HH:MM daily schedule) or 'manual' (Mode 1 waypoints).",
+                },
+                "routine_entries": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "target_time": {"type": "string", "description": "HH:MM 24-hour time."},
+                            "location_id": {"type": "string", "description": "Permitted destination location ID."},
+                            "label": {"type": "string", "description": "Optional short activity label."},
+                        },
+                        "required": ["target_time", "location_id"],
+                    },
+                    "description": "Chronological stops when action == 'set' and mode == 'routine'.",
+                },
+                "target_location_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ordered waypoint location IDs when action == 'set' and mode == 'manual'.",
+                },
+                "loop": {"type": "boolean", "default": False},
+                "dwell_minutes": {"type": "integer", "minimum": 0, "maximum": 10080, "default": 0},
+                "unit_speed_modifier": {"type": "number", "minimum": 0.25, "maximum": 10.0, "default": 1.0},
+                "rationale": {"type": "string", "description": "Concise 1-sentence note explaining this route proposal."},
+            },
+            "required": ["unit_kind", "unit_id_or_name", "action"],
+        },
+    ),
 ]
 
 
@@ -234,9 +341,157 @@ def describe_gm_tool_status(tool_name: str, args: dict[str, Any] | None = None) 
         return "Inspecting campaign records…"
     if tool_name == "propose_world_lore_entry":
         return "Preparing World Codex proposal…"
+    if tool_name == "get_movement_plans":
+        return "Inspecting movement routes & routines…"
+    if tool_name == "propose_movement_plan":
+        return "Preparing movement plan proposal…"
     if tool_name == "lookup_game_rules":
         return "Checking CyberCantina game rules…"
     return "Running GM lookup…"
+
+
+def _load_unmasked_world_and_leaf(
+    repo: CantinaRepository,
+    *,
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+) -> tuple[list[LocationNode], list[LocationEdge], str, Any, dict[str, Any], set[str]]:
+    """Load full active-branch world & unmasked leaf snapshot so GM tools never inspect pre-masked state."""
+    try:
+        world_rec = repo.get_world(
+            bundle.campaign.world_id,
+            owner_id=bundle.campaign.owner_id,
+            valid_turn_ids=vis.valid_turn_ids,
+            campaign_id=bundle.campaign.id,
+        )
+        full_locations = list(world_rec.locations)
+        world_edges = list(world_rec.edges)
+    except Exception:
+        full_locations = list(bundle.visible_locations)
+        world_edges = list(bundle.visible_edges)
+
+    raw_leaf = None
+    leaf_id = bundle.campaign.active_leaf_turn_id
+    if leaf_id:
+        try:
+            raw_leaf = repo.get_turn_node(leaf_id)
+        except Exception:
+            raw_leaf = None
+
+    raw_snap = raw_leaf.world_snapshot if raw_leaf is not None else bundle.current_world_snapshot
+    raw_states = (
+        raw_leaf.character_states
+        if raw_leaf is not None and raw_leaf.character_states
+        else bundle.character_states
+    )
+    anchor_loc_id = raw_snap.active_location_id or bundle.active_location.id
+    if vis.unlock_lore:
+        reachable_ids = {loc.id for loc in full_locations}
+    else:
+        rev_ids = set(raw_snap.revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
+        start_id = next(
+            (loc.id for loc in full_locations if loc.is_starting_location),
+            full_locations[0].id if full_locations else anchor_loc_id,
+        )
+        reachable_ids = compute_non_secret_reachable_location_ids(
+            full_locations,
+            world_edges,
+            start_location_id=start_id,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            visited_location_ids=raw_snap.visited_location_ids or (),
+            current_location_id=anchor_loc_id,
+        )
+    return full_locations, world_edges, anchor_loc_id, raw_snap, dict(raw_states), reachable_ids
+
+
+def _plan_has_secret_stops(
+    plan: MovementPlan | None,
+    *,
+    non_secret_reachable_ids: set[str],
+) -> bool:
+    if plan is None:
+        return False
+    for entry in plan.routine_entries:
+        if entry.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or entry.location_id not in non_secret_reachable_ids:
+            return True
+    for tid in plan.target_location_ids:
+        if tid not in non_secret_reachable_ids:
+            return True
+    for ov in plan.known_secret_links:
+        if (
+            ov.from_location_id not in non_secret_reachable_ids
+            or ov.to_location_id not in non_secret_reachable_ids
+        ):
+            return True
+    return False
+
+
+def mask_gm_movement_proposals_for_player(
+    proposals: list[GmMovementProposal],
+    *,
+    unlock_lore: bool,
+    edges: list[LocationEdge],
+    revealed_edge_ids: set[str],
+    revealed_edge_pairs: set[tuple[str, str]],
+    non_secret_reachable_ids: set[str],
+) -> list[GmMovementProposal]:
+    """Redact secret stops & rationale in persisted GmMovementProposal cards when GM Mode is OFF."""
+    if unlock_lore or not proposals:
+        return list(proposals)
+    masked_list: list[GmMovementProposal] = []
+    for prop in proposals:
+        d = prop.draft
+        has_secret = bool(
+            prop.has_hidden_secret_stops
+            or any(
+                e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+                or e.location_id not in non_secret_reachable_ids
+                for e in d.routine_entries
+            )
+            or any(tid not in non_secret_reachable_ids for tid in d.target_location_ids)
+        )
+        if not has_secret:
+            masked_list.append(prop)
+            continue
+        temp_plan = MovementPlan(
+            mode=d.mode,
+            routine_entries=list(d.routine_entries) if d.mode == "routine" else [],
+            target_location_ids=list(d.target_location_ids) if d.mode == "manual" else [],
+            loop=d.loop if d.mode == "manual" else False,
+            dwell_minutes=d.dwell_minutes,
+            unit_speed_modifier=d.unit_speed_modifier,
+        )
+        masked_mp = mask_movement_plan_for_player(
+            temp_plan,
+            edges=edges,
+            revealed_edge_ids=revealed_edge_ids,
+            revealed_edge_pairs=revealed_edge_pairs,
+            non_secret_reachable_ids=non_secret_reachable_ids,
+        )
+        next_entries = (
+            list(masked_mp.routine_entries) if masked_mp is not None and masked_mp.mode == "routine" else []
+        )
+        next_targets = (
+            list(masked_mp.target_location_ids) if masked_mp is not None and masked_mp.mode == "manual" else []
+        )
+        masked_draft = d.model_copy(
+            update={
+                "routine_entries": next_entries,
+                "target_location_ids": next_targets,
+                "rationale": "",
+            }
+        )
+        masked_list.append(
+            prop.model_copy(
+                update={
+                    "draft": masked_draft,
+                    "has_hidden_secret_stops": True,
+                }
+            )
+        )
+    return masked_list
 
 
 def _is_base_world_node(lore_id: str, campaign_id: str | None, origin_lore_id: str | None, base_ids: set[str]) -> bool:
@@ -254,8 +509,8 @@ async def execute_gm_tool(
     vis: _BranchVisibility,
     base_world_ids: set[str],
     call: LlmToolCall,
-    emitted_proposals: list[GmCodexProposal],
-) -> tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | None]:
+    emitted_proposals: list[GmCodexProposal | GmMovementProposal],
+) -> tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | GmMovementProposal | None]:
     """Execute one GM tool strictly against the active branch and `unlock_lore` spoiler rules."""
     name = call.name
     args = call.arguments or {}
@@ -755,6 +1010,449 @@ async def execute_gm_tool(
             None,
         )
 
+    if name == "get_movement_plans":
+        unit_query = str(args.get("unit_query") or "").strip().lower()
+        include_locs = args.get("include_routable_locations", True) is not False
+        full_locs, world_edges, active_loc_id, raw_snap, raw_states, reachable_ids = (
+            _load_unmasked_world_and_leaf(repo, bundle=bundle, vis=vis)
+        )
+        loc_by_id = {loc.id: loc for loc in full_locs}
+        loc_names = {loc.id: loc.name for loc in full_locs}
+        world_ts = raw_snap.world_timestamp
+        clock_parseable = is_world_clock_parseable(world_ts)
+        rev_ids = set(raw_snap.revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
+        raw_parties = list(raw_snap.parties or [])
+        npc_parties = [p for p in raw_parties if USER_PARTY_MEMBER_ID not in p.member_ids]
+        char_records = bundle.character_records
+
+        def _format_live_routine_state(plan: MovementPlan | None, cur_loc: str) -> dict[str, Any] | None:
+            if plan is None or plan.mode != "routine" or not plan.routine_entries:
+                return None
+            cue = evaluate_routine_schedule_state(
+                plan,
+                current_location_id=cur_loc,
+                world_timestamp=world_ts,
+                edges=world_edges,
+                valid_location_ids=set(loc_by_id),
+                non_secret_reachable_ids=None if vis.unlock_lore else reachable_ids,
+            )
+            return {
+                "cue_kind": cue.cue_kind,
+                "target_time": cue.target_time,
+                "target_location_id": cue.target_location_id,
+                "label": cue.label,
+                "scheduled_departure_at": cue.scheduled_departure_at,
+                "late_by_minutes": cue.late_by_minutes,
+                "approaching_minutes": cue.approaching_minutes,
+                "is_at_target_room": cue.is_at_target_room,
+                "is_secret_target": cue.is_secret_target,
+                "blocked_reason": cue.blocked_reason,
+            }
+
+        parties_out: list[dict[str, Any]] = []
+        for party in npc_parties:
+            p_name = party.name or default_party_name(
+                party.member_ids, {cid: c.name for cid, c in char_records.items()}
+            )
+            member_names = [char_records[m].name if m in char_records else m for m in party.member_ids]
+            if unit_query and (
+                unit_query not in party.id.lower()
+                and unit_query not in p_name.lower()
+                and not any(unit_query in mn.lower() for mn in member_names)
+            ):
+                continue
+            loc_hidden = not vis.unlock_lore and party.location_id not in reachable_ids
+            masked_mp = (
+                party.movement_plan
+                if (party.movement_plan is None or vis.unlock_lore)
+                else mask_movement_plan_for_player(
+                    party.movement_plan,
+                    edges=world_edges,
+                    revealed_edge_ids=rev_ids,
+                    revealed_edge_pairs=rev_pairs,
+                    non_secret_reachable_ids=reachable_ids,
+                )
+            )
+            parties_out.append(
+                {
+                    "party_id": party.id,
+                    "name": p_name,
+                    "leader_id": party.leader_id,
+                    "member_ids": list(party.member_ids),
+                    "member_names": member_names,
+                    "location_id": SECRET_ROUTINE_LOCATION_SENTINEL if loc_hidden else party.location_id,
+                    "location_name": "Unknown location" if loc_hidden else loc_names.get(party.location_id, party.location_id),
+                    "shared_goal": party.shared_goal,
+                    "movement_plan": masked_mp.model_dump() if masked_mp is not None else None,
+                    "routine_state": _format_live_routine_state(party.movement_plan, party.location_id),
+                }
+            )
+            sources.append(GmSourceRef(kind="character", id=party.leader_id, label=p_name))
+
+        solos_out: list[dict[str, Any]] = []
+        for cid, char in char_records.items():
+            c_party = find_member_party(raw_parties, cid)
+            if c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids:
+                continue
+            if unit_query and unit_query not in cid.lower() and unit_query not in char.name.lower():
+                continue
+            st = raw_states.get(cid)
+            cur_loc = st.current_location_id if st is not None else active_loc_id
+            loc_hidden = not vis.unlock_lore and cur_loc not in reachable_ids
+            raw_mp = st.movement_plan if st is not None else None
+            masked_mp = (
+                raw_mp
+                if (raw_mp is None or vis.unlock_lore)
+                else mask_movement_plan_for_player(
+                    raw_mp,
+                    edges=world_edges,
+                    revealed_edge_ids=rev_ids,
+                    revealed_edge_pairs=rev_pairs,
+                    non_secret_reachable_ids=reachable_ids,
+                )
+            )
+            solos_out.append(
+                {
+                    "character_id": cid,
+                    "name": char.name,
+                    "in_player_party": bool(c_party is not None and USER_PARTY_MEMBER_ID in c_party.member_ids),
+                    "location_id": SECRET_ROUTINE_LOCATION_SENTINEL if loc_hidden else cur_loc,
+                    "location_name": "Unknown location" if loc_hidden else loc_names.get(cur_loc, cur_loc),
+                    "movement_plan": masked_mp.model_dump() if masked_mp is not None else None,
+                    "routine_state": _format_live_routine_state(raw_mp, cur_loc),
+                }
+            )
+            sources.append(GmSourceRef(kind="character", id=cid, label=char.name))
+
+        routable_locs = (
+            [
+                {"id": loc.id, "name": loc.name}
+                for loc in full_locs
+                if vis.unlock_lore or loc.id in reachable_ids
+            ]
+            if include_locs
+            else []
+        )
+        return (
+            {
+                "world_timestamp": world_ts,
+                "clock_parseable": clock_parseable,
+                "clock_note": (
+                    "Clock is parseable; both Mode 2 ('routine') and Mode 1 ('manual') plans are supported."
+                    if clock_parseable
+                    else "Custom/unparseable calendar; ONLY Mode 1 ('manual') plans are allowed."
+                ),
+                "active_location_id": active_loc_id,
+                "unlock_lore": vis.unlock_lore,
+                "parties": parties_out,
+                "solo_characters": solos_out,
+                "routable_locations": routable_locs,
+            },
+            sources,
+            None,
+        )
+
+    if name == "propose_movement_plan":
+        if len(emitted_proposals) >= MAX_GM_PROPOSALS_PER_TURN:
+            return (
+                {
+                    "status": "limit_reached",
+                    "error": f"Maximum of {MAX_GM_PROPOSALS_PER_TURN} proposals per turn reached.",
+                },
+                sources,
+                None,
+            )
+
+        full_locs, world_edges, _active_loc_id, raw_snap, raw_states, reachable_ids = (
+            _load_unmasked_world_and_leaf(repo, bundle=bundle, vis=vis)
+        )
+        allowed_locs = {
+            loc.id: loc for loc in full_locs if vis.unlock_lore or loc.id in reachable_ids
+        }
+        raw_parties = list(raw_snap.parties or [])
+        npc_parties = [p for p in raw_parties if USER_PARTY_MEMBER_ID not in p.member_ids]
+        char_records = bundle.character_records
+
+        def _resolve_loc(token: Any) -> str | None:
+            raw_t = str(token or "").strip()
+            if not raw_t:
+                return None
+            if raw_t in allowed_locs:
+                return raw_t
+            low = raw_t.casefold()
+            for lid in allowed_locs:
+                if lid.casefold() == low:
+                    return lid
+            name_hits = [lid for lid, loc in allowed_locs.items() if loc.name.strip().casefold() == low]
+            return name_hits[0] if len(name_hits) == 1 else None
+
+        unit_kind = str(args.get("unit_kind") or "").strip().lower()
+        unit_q = str(args.get("unit_id_or_name") or "").strip()
+        action_raw = str(args.get("action") or "set").strip().lower()
+        if unit_kind not in ("party", "character"):
+            return (
+                {"status": "validation_error", "error": "unit_kind must be 'party' or 'character'."},
+                sources,
+                None,
+            )
+        if not unit_q or unit_q.lower() == USER_PARTY_MEMBER_ID:
+            return (
+                {"status": "validation_error", "error": "Must name a valid NPC party or solo character."},
+                sources,
+                None,
+            )
+        if action_raw not in ("set", "clear"):
+            action_raw = "set"
+        action: GmMovementPlanAction = action_raw  # type: ignore[assignment]
+
+        unit_id = ""
+        unit_name = ""
+        existing_raw_plan: MovementPlan | None = None
+        if unit_kind == "party":
+            ql = unit_q.lower()
+            matched_party = next(
+                (p for p in npc_parties if p.id.lower() == ql or (p.name and p.name.lower() == ql)),
+                None,
+            ) or next(
+                (p for p in npc_parties if p.name and ql in p.name.lower()),
+                None,
+            )
+            if matched_party is None:
+                return (
+                    {"status": "validation_error", "error": f"NPC party '{unit_q}' not found on current turn."},
+                    sources,
+                    None,
+                )
+            unit_id = matched_party.id
+            unit_name = matched_party.name or default_party_name(
+                matched_party.member_ids, {cid: c.name for cid, c in char_records.items()}
+            )
+            existing_raw_plan = matched_party.movement_plan
+            sources.append(GmSourceRef(kind="character", id=matched_party.leader_id, label=unit_name))
+        else:
+            ql = unit_q.lower()
+            matched_char = next(
+                (c for c in char_records.values() if c.id.lower() == ql or c.name.lower() == ql),
+                None,
+            ) or next(
+                (c for c in char_records.values() if ql in c.name.lower()),
+                None,
+            )
+            if matched_char is None:
+                return (
+                    {"status": "validation_error", "error": f"Character '{unit_q}' not found in campaign."},
+                    sources,
+                    None,
+                )
+            c_party = find_member_party(raw_parties, matched_char.id)
+            if c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids:
+                return (
+                    {
+                        "status": "validation_error",
+                        "error": (
+                            f"{matched_char.name} belongs to NPC party '{c_party.name or c_party.id}'. "
+                            "Propose the movement plan with unit_kind='party' for that party instead."
+                        ),
+                    },
+                    sources,
+                    None,
+                )
+            unit_id = matched_char.id
+            unit_name = matched_char.name
+            st = raw_states.get(unit_id)
+            existing_raw_plan = st.movement_plan if st is not None else None
+            sources.append(GmSourceRef(kind="character", id=unit_id, label=unit_name))
+
+        has_hidden = (not vis.unlock_lore) and _plan_has_secret_stops(
+            existing_raw_plan, non_secret_reachable_ids=reachable_ids
+        )
+        rationale = " ".join(str(args.get("rationale") or "").split())[:400]
+        clock_parseable = is_world_clock_parseable(raw_snap.world_timestamp)
+        validation_warning: str | None = None
+
+        if action == "clear":
+            draft = GmMovementPlanProposalDraft(
+                unit_kind=unit_kind,  # type: ignore[arg-type]
+                unit_id=unit_id,
+                unit_name=unit_name,
+                action="clear",
+                mode=existing_raw_plan.mode if existing_raw_plan is not None else ("routine" if clock_parseable else "manual"),
+                rationale=rationale,
+            )
+        else:
+            req_mode_raw = str(args.get("mode") or ("routine" if clock_parseable else "manual")).strip().lower()
+            eff_mode: MovementPlanMode = "manual" if req_mode_raw == "manual" else "routine"
+            if eff_mode == "routine" and not clock_parseable:
+                eff_mode = "manual"
+                validation_warning = (
+                    "Custom/unparseable calendar: converted Mode 2 routine proposal to Mode 1 manual waypoints."
+                )
+
+            try:
+                speed = round(
+                    max(MIN_UNIT_SPEED_MODIFIER, min(MAX_UNIT_SPEED_MODIFIER, float(args.get("unit_speed_modifier") or 1.0))),
+                    2,
+                )
+            except (TypeError, ValueError):
+                speed = 1.0
+            try:
+                dwell = max(0, min(MAX_DWELL_MINUTES, int(round(float(args.get("dwell_minutes") or DEFAULT_DWELL_MINUTES)))))
+            except (TypeError, ValueError):
+                dwell = DEFAULT_DWELL_MINUTES
+            loop = bool(args.get("loop", False))
+
+            if eff_mode == "routine":
+                raw_entries = args.get("routine_entries")
+                if not isinstance(raw_entries, list) or not raw_entries:
+                    return (
+                        {"status": "validation_error", "error": "Mode 2 routine proposals require non-empty `routine_entries`."},
+                        sources,
+                        None,
+                    )
+                by_min: dict[int, RoutineEntry] = {}
+                rejected_locs: list[str] = []
+                for item in raw_entries[:24]:
+                    if not isinstance(item, dict):
+                        continue
+                    raw_loc = item.get("location_id")
+                    resolved_loc = _resolve_loc(raw_loc)
+                    if not resolved_loc:
+                        rejected_locs.append(str(raw_loc or ""))
+                        continue
+                    try:
+                        hh, mm = parse_routine_hhmm(str(item.get("target_time") or ""))
+                    except ValueError:
+                        return (
+                            {
+                                "status": "validation_error",
+                                "error": f"Invalid routine target_time '{item.get('target_time')}'; expected HH:MM.",
+                            },
+                            sources,
+                            None,
+                        )
+                    mk = hh * 60 + mm
+                    if mk in by_min:
+                        return (
+                            {
+                                "status": "validation_error",
+                                "error": f"Duplicate routine time '{format_routine_hhmm(hh, mm)}'; every checkpoint needs a unique HH:MM.",
+                            },
+                            sources,
+                            None,
+                        )
+                    lbl = " ".join(str(item.get("label") or "").split())[:120] or None
+                    by_min[mk] = RoutineEntry(
+                        target_time=format_routine_hhmm(hh, mm),
+                        location_id=resolved_loc,
+                        label=lbl,
+                    )
+                if rejected_locs:
+                    return (
+                        {
+                            "status": "validation_error",
+                            "error": "One or more routine locations are unknown or locked behind secret passages in Player Mode.",
+                            "rejected_locations": rejected_locs,
+                            "available_locations": [{"id": lid, "name": loc.name} for lid, loc in allowed_locs.items()],
+                        },
+                        sources,
+                        None,
+                    )
+                sorted_entries = [by_min[k] for k in sorted(by_min.keys())]
+                if not sorted_entries:
+                    return (
+                        {"status": "validation_error", "error": "No valid routine_entries remained after validation."},
+                        sources,
+                        None,
+                    )
+                draft = GmMovementPlanProposalDraft(
+                    unit_kind=unit_kind,  # type: ignore[arg-type]
+                    unit_id=unit_id,
+                    unit_name=unit_name,
+                    action="set",
+                    mode="routine",
+                    routine_entries=sorted_entries,
+                    unit_speed_modifier=speed,
+                    rationale=rationale,
+                )
+            else:
+                raw_targets = args.get("target_location_ids")
+                raw_entries = args.get("routine_entries")
+                candidate_tokens: list[Any] = (
+                    list(raw_targets)
+                    if isinstance(raw_targets, list) and raw_targets
+                    else (
+                        [e.get("location_id") for e in raw_entries if isinstance(e, dict)]
+                        if isinstance(raw_entries, list)
+                        else []
+                    )
+                )
+                resolved_targets: list[str] = []
+                rejected_locs = []
+                for tok in candidate_tokens[:16]:
+                    rl = _resolve_loc(tok)
+                    if not rl:
+                        rejected_locs.append(str(tok or ""))
+                    elif not resolved_targets or resolved_targets[-1] != rl:
+                        resolved_targets.append(rl)
+                if rejected_locs:
+                    return (
+                        {
+                            "status": "validation_error",
+                            "error": "One or more waypoints are unknown or locked behind secret passages in Player Mode.",
+                            "rejected_locations": rejected_locs,
+                            "available_locations": [{"id": lid, "name": loc.name} for lid, loc in allowed_locs.items()],
+                        },
+                        sources,
+                        None,
+                    )
+                if not resolved_targets:
+                    return (
+                        {"status": "validation_error", "error": "Manual route proposals require non-empty `target_location_ids`."},
+                        sources,
+                        None,
+                    )
+                draft = GmMovementPlanProposalDraft(
+                    unit_kind=unit_kind,  # type: ignore[arg-type]
+                    unit_id=unit_id,
+                    unit_name=unit_name,
+                    action="set",
+                    mode="manual",
+                    target_location_ids=resolved_targets,
+                    loop=bool(loop and len(set(resolved_targets)) >= 2),
+                    dwell_minutes=dwell,
+                    unit_speed_modifier=speed,
+                    rationale=rationale,
+                )
+
+        mprop = GmMovementProposal(
+            id=f"mprop_{uuid.uuid4().hex[:12]}",
+            status="pending",
+            draft=draft,
+            has_hidden_secret_stops=has_hidden,
+            validation_warning=validation_warning,
+            created_at=utc_now_iso(),
+        )
+        return (
+            {
+                "status": "proposal_ready",
+                "proposal_id": mprop.id,
+                "unit_kind": draft.unit_kind,
+                "unit_id": draft.unit_id,
+                "unit_name": draft.unit_name,
+                "action": draft.action,
+                "mode": draft.mode,
+                "has_hidden_secret_stops": has_hidden,
+                "validation_warning": validation_warning,
+                "note": (
+                    "Editable movement plan confirmation card is ready for the player. "
+                    "It is NOT applied until they click Confirm."
+                ),
+            },
+            sources,
+            mprop,
+        )
+
     return {"error": f"Unknown tool '{name}'."}, sources, None
 
 
@@ -789,7 +1487,7 @@ def _build_synthesis_messages(
         "=== RETRIEVED TOOL FINDINGS FOR FINAL REPLY ===",
         "Summarize these findings directly in plain prose for the player. "
         "Do NOT output raw tool-call JSON. "
-        "If `propose_world_lore_entry` succeeded, tell the player the draft card is ready for review and confirmation (never claim it is already saved).",
+        "If `propose_world_lore_entry` or `propose_movement_plan` succeeded, tell the player the draft card is ready for review and confirmation (never claim it is already saved).",
     ]
     total_chars = sum(len(line) for line in lines) + 2
     max_total_chars = 5500
@@ -849,7 +1547,7 @@ async def run_gm_tool_loop(
             "content": f"{convo_messages[0]['content']}\n\n{addendum}",
         }
 
-    emitted_proposals: list[GmCodexProposal] = []
+    emitted_proposals: list[GmCodexProposal | GmMovementProposal] = []
     extra_sources: list[GmSourceRef] = []
     tool_trace: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     total_tool_calls = 0
@@ -876,7 +1574,11 @@ async def run_gm_tool_loop(
         if not result.tool_calls:
             clean_text = strip_reasoning_blocks(result.content or "")
             yield ("extra_sources", _dedupe_sources(extra_sources))
-            yield ("proposals", emitted_proposals)
+            yield ("proposals", [p for p in emitted_proposals if isinstance(p, GmCodexProposal)])
+            yield (
+                "movement_proposals",
+                [p for p in emitted_proposals if isinstance(p, GmMovementProposal)],
+            )
             yield ("final_text", clean_text)
             return
 
@@ -936,5 +1638,9 @@ async def run_gm_tool_loop(
 
     # Max rounds or mid-loop unsupported error reached: hand off clean text synthesis to stream_chat
     yield ("extra_sources", _dedupe_sources(extra_sources))
-    yield ("proposals", emitted_proposals)
+    yield ("proposals", [p for p in emitted_proposals if isinstance(p, GmCodexProposal)])
+    yield (
+        "movement_proposals",
+        [p for p in emitted_proposals if isinstance(p, GmMovementProposal)],
+    )
     yield ("fallback_stream", _build_synthesis_messages(prep.messages, tool_trace))

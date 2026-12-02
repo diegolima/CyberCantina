@@ -225,6 +225,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
   const [globalRules, setGlobalRules] = useState<WorldGlobalRules>({
     describe_on_first_visit: true,
     auto_spawn_props_on_search_crit: false,
+    auto_extract_party_routines: false,
     ...world.global_rules,
   });
   const [campaignDescribeFirstVisit, setCampaignDescribeFirstVisit] = useState<boolean>(
@@ -236,6 +237,12 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
     useState<boolean>(
       campaignWorldSettings?.auto_spawn_props_on_search_crit ??
         world.global_rules.auto_spawn_props_on_search_crit ??
+        false
+    );
+  const [campaignAutoExtractPartyRoutines, setCampaignAutoExtractPartyRoutines] =
+    useState<boolean>(
+      campaignWorldSettings?.auto_extract_party_routines ??
+        world.global_rules.auto_extract_party_routines ??
         false
     );
   const [campaignUnlockLore, setCampaignUnlockLore] = useState<boolean>(
@@ -252,11 +259,17 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
           Boolean(campaignWorldSettings.auto_spawn_props_on_search_crit)
         );
       }
+      if (campaignWorldSettings?.auto_extract_party_routines !== undefined) {
+        setCampaignAutoExtractPartyRoutines(
+          Boolean(campaignWorldSettings.auto_extract_party_routines)
+        );
+      }
     }
   }, [
     isCampaignMode,
     campaignWorldSettings?.unlock_lore,
     campaignWorldSettings?.auto_spawn_props_on_search_crit,
+    campaignWorldSettings?.auto_extract_party_routines,
   ]);
 
   useEffect(() => {
@@ -612,6 +625,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
     setGlobalRules({
       describe_on_first_visit: true,
       auto_spawn_props_on_search_crit: false,
+      auto_extract_party_routines: false,
       ...updated.global_rules,
     });
     setContainers(
@@ -718,6 +732,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
             describe_on_first_visit: campaignDescribeFirstVisit,
             unlock_lore: campaignUnlockLore,
             auto_spawn_props_on_search_crit: campaignAutoSpawnOnSearchCrit,
+            auto_extract_party_routines: campaignAutoExtractPartyRoutines,
           });
         }
         if (flushedCampaignLore !== null && onSaveCampaignWorldLore) {
@@ -1592,6 +1607,51 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
                 alignItems: "flex-start",
                 gap: 10,
                 background: "var(--bg-card)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 8,
+                padding: "12px 14px",
+                cursor: isCampaignMode && isMutatingLocked ? "not-allowed" : "pointer",
+                opacity: isCampaignMode && isMutatingLocked ? 0.6 : 1,
+              }}
+            >
+              <input
+                type="checkbox"
+                style={{ marginTop: 3 }}
+                disabled={isCampaignMode && isMutatingLocked}
+                checked={
+                  isCampaignMode
+                    ? campaignAutoExtractPartyRoutines
+                    : Boolean(globalRules.auto_extract_party_routines)
+                }
+                onChange={(e) => {
+                  const nextVal = e.target.checked;
+                  if (isCampaignMode) {
+                    setCampaignAutoExtractPartyRoutines(nextVal);
+                  } else {
+                    setGlobalRules({
+                      ...globalRules,
+                      auto_extract_party_routines: nextVal,
+                    });
+                  }
+                  markDirty();
+                }}
+              />
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <span style={{ fontWeight: 600, fontSize: "0.85rem", color: "var(--text-primary)" }}>
+                  Auto-extract routines when NPC parties form
+                </span>
+                <span style={{ fontSize: "0.76rem", color: "var(--text-secondary)", lineHeight: 1.45 }}>
+                  Off by default. When a new off-screen NPC party forms (or splits from the player party without an active plan), runs one Clerk extraction pass to infer a grounded daily routine or route from the turn context.
+                </span>
+              </div>
+            </label>
+
+            <label
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 10,
+                background: "var(--bg-card)",
                 border:
                   isCampaignMode && campaignUnlockLore
                     ? "1px solid rgba(245, 158, 11, 0.5)"
@@ -1636,6 +1696,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
                         describe_on_first_visit: campaignDescribeFirstVisit,
                         unlock_lore: nextVal,
                         auto_spawn_props_on_search_crit: campaignAutoSpawnOnSearchCrit,
+                        auto_extract_party_routines: campaignAutoExtractPartyRoutines,
                       });
                     } catch (err) {
                       setCampaignUnlockLore(!nextVal);

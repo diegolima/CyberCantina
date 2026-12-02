@@ -594,6 +594,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
             personas.find((p) => p.id === activePersona?.id)?.id ?? personas[0]?.id
           }
           onClose={() => setShowNewCampaignModal(false)}
+          onSuggestMovementPlan={(worldId, payload) =>
+            api.suggestWorldMovementPlan(worldId, payload)
+          }
           onOpenPersonaModal={() => {
             setEditingPersona(null);
             setShowPersonaModal(true);

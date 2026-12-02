@@ -20,9 +20,12 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { api } from "../api";
 import {
   CharacterRecord,
   CreateCampaignPayload,
+  MovementPlanSuggestPayload,
+  MovementPlanSuggestResponse,
   NarrativeVoice,
   PersonaRecord,
   RoutineEntry,
@@ -32,6 +35,8 @@ import {
   hasDuplicateRoutineTimes,
   hasInvalidRoutineTimes,
   isWorldClockParseable,
+  normalizeRoutineHhmm,
+  sortRoutineEntries,
 } from "../utils/movementHelpers";
 
 function clampRoutineSpeed(raw: string): number {
@@ -80,6 +85,10 @@ export interface NewCampaignModalProps {
   initialPersonaId?: string;
   onClose: () => void;
   onCreate: (payload: CreateCampaignPayload) => Promise<void>;
+  onSuggestMovementPlan?: (
+    worldId: string,
+    payload: MovementPlanSuggestPayload
+  ) => Promise<MovementPlanSuggestResponse>;
   onOpenPersonaModal?: () => void;
 }
 
@@ -138,6 +147,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   initialPersonaId,
   onClose,
   onCreate,
+  onSuggestMovementPlan,
   onOpenPersonaModal,
 }) => {
   const selectableWorlds = worlds.filter((w) => !w.pending_deletion);
@@ -186,6 +196,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [charRoutines, setCharRoutines] = useState<Record<string, DraftStartingRoutine>>({});
   const [routineSpeedDrafts, setRoutineSpeedDrafts] = useState<Record<string, string>>({});
   const [openRoutineKey, setOpenRoutineKey] = useState<string | null>(null);
+  const [suggestingKey, setSuggestingKey] = useState<string | null>(null);
+  const [suggestErrors, setSuggestErrors] = useState<Record<string, string>>({});
+  const [suggestRationales, setSuggestRationales] = useState<Record<string, string>>({});
+  const suggestTokenRef = useRef(0);
 
   // --- Step 4 State: Focus & Preview ---
   const startingLoc = getPlayerStartingLocation(selectedWorld);
@@ -305,6 +319,22 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     setNpcBuilderName("");
     setNpcBuilderGoal("");
     setNpcBuilderRoutine(null);
+    if (suggestingKey === "builder") {
+      suggestTokenRef.current += 1;
+      setSuggestingKey(null);
+    }
+    setSuggestErrors((prev) => {
+      if (!("builder" in prev)) return prev;
+      const copy = { ...prev };
+      delete copy.builder;
+      return copy;
+    });
+    setSuggestRationales((prev) => {
+      if (!("builder" in prev)) return prev;
+      const copy = { ...prev };
+      delete copy.builder;
+      return copy;
+    });
     setRoutineSpeedDrafts((prev) => {
       if (!("builder" in prev)) return prev;
       const copy = { ...prev };
@@ -317,6 +347,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     setSelectedWorldId(worldId);
     const w = selectableWorlds.find((item) => item.id === worldId);
     if (w) {
+      suggestTokenRef.current += 1;
+      setSuggestingKey(null);
+      setSuggestErrors({});
+      setSuggestRationales({});
       if (!hasUserEditedName) {
         const nextPrefix = getRandomPrefix();
         setActivePrefix(nextPrefix);
@@ -336,6 +370,74 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       setRoutineSpeedDrafts({});
       setOpenRoutineKey(null);
       resetNpcBuilder(nextStartId);
+    }
+  };
+
+  const runRoutineSuggest = async (
+    targetKey: string,
+    payload: MovementPlanSuggestPayload,
+    apply: (routine: DraftStartingRoutine, speedStr: string) => void
+  ) => {
+    if (!selectedWorld || !canConfigureStartingRoutines || suggestingKey || isSubmitting) {
+      return;
+    }
+    const suggestFn =
+      onSuggestMovementPlan ??
+      ((worldId: string, body: MovementPlanSuggestPayload) =>
+        api.suggestWorldMovementPlan(worldId, body));
+    const token = ++suggestTokenRef.current;
+    setSuggestingKey(targetKey);
+    setSuggestErrors((prev) => {
+      const copy = { ...prev };
+      delete copy[targetKey];
+      return copy;
+    });
+    try {
+      const res = await suggestFn(selectedWorld.id, payload);
+      if (suggestTokenRef.current !== token) return;
+      const spawnSet = new Set(availableSpawnLocations.map((l) => l.id));
+      const cleaned = sortRoutineEntries(
+        (res.routine_entries ?? [])
+          .filter(
+            (e) =>
+              spawnSet.has(e.location_id) &&
+              Boolean(normalizeRoutineHhmm(e.target_time))
+          )
+          .map((e) => ({
+            target_time: normalizeRoutineHhmm(e.target_time)!,
+            location_id: e.location_id,
+            label: e.label ?? null,
+          }))
+      );
+      if (cleaned.length === 0) {
+        setSuggestErrors((prev) => ({
+          ...prev,
+          [targetKey]: "Suggested routine had no valid starting locations.",
+        }));
+        return;
+      }
+      const effSpeed = clampRoutineSpeed(String(res.unit_speed_modifier ?? 1.0));
+      apply(
+        { routine_entries: cleaned, unit_speed_modifier: effSpeed },
+        String(effSpeed)
+      );
+      if (res.rationale?.trim()) {
+        setSuggestRationales((prev) => ({
+          ...prev,
+          [targetKey]: res.rationale.trim(),
+        }));
+      }
+    } catch (err) {
+      if (suggestTokenRef.current === token) {
+        setSuggestErrors((prev) => ({
+          ...prev,
+          [targetKey]: err instanceof Error ? err.message : String(err),
+        }));
+      }
+    } finally {
+      if (suggestTokenRef.current === token) {
+        setSuggestingKey(null);
+      }
     }
   };
 
@@ -1191,34 +1293,85 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
 
                     {canConfigureStartingRoutines && (
                       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
                           <span style={{ fontSize: "0.72rem", fontWeight: 600, color: "var(--text-secondary)" }}>
                             Starting Daily Routine (Optional)
                           </span>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => {
-                              if (npcBuilderRoutine) {
-                                setNpcBuilderRoutine(null);
-                              } else {
-                                const defStop =
-                                  availableSpawnLocations.find(
-                                    (l) => l.id !== (npcBuilderLocationId || startLocId)
-                                  )?.id ?? availableSpawnLocations[0]?.id;
-                                if (defStop) {
-                                  setNpcBuilderRoutine({
-                                    routine_entries: [{ target_time: "09:00", location_id: defStop, label: null }],
-                                    unit_speed_modifier: 1.0,
-                                  });
-                                }
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm movement-suggest-wand-btn"
+                              disabled={
+                                isSubmitting ||
+                                Boolean(suggestingKey) ||
+                                npcBuilderMemberIds.length < 2
                               }
-                            }}
-                          >
-                            <Clock size={11} />{" "}
-                            {npcBuilderRoutine ? "Clear Routine" : "Add Daily Routine"}
-                          </button>
+                              onClick={() =>
+                                void runRoutineSuggest(
+                                  "builder",
+                                  {
+                                    unit_kind: "party",
+                                    unit_name: npcBuilderName.trim() || null,
+                                    member_ids: npcBuilderMemberIds,
+                                    start_location_id: npcBuilderLocationId || startLocId,
+                                    shared_goal: npcBuilderGoal.trim() || null,
+                                    preferred_mode: "routine",
+                                  },
+                                  (routine, speedStr) => {
+                                    setNpcBuilderRoutine(routine);
+                                    setRoutineSpeedDrafts((prev) => ({
+                                      ...prev,
+                                      builder: speedStr,
+                                    }));
+                                  }
+                                )
+                              }
+                              title="Suggest a Daily Routine for this starting NPC party"
+                            >
+                              {suggestingKey === "builder" ? (
+                                <Loader2 size={11} className="spinning" />
+                              ) : (
+                                <Sparkles size={11} />
+                              )}
+                              <span>
+                                {suggestingKey === "builder" ? "Suggesting…" : "Suggest Routine"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => {
+                                if (npcBuilderRoutine) {
+                                  setNpcBuilderRoutine(null);
+                                } else {
+                                  const defStop =
+                                    availableSpawnLocations.find(
+                                      (l) => l.id !== (npcBuilderLocationId || startLocId)
+                                    )?.id ?? availableSpawnLocations[0]?.id;
+                                  if (defStop) {
+                                    setNpcBuilderRoutine({
+                                      routine_entries: [{ target_time: "09:00", location_id: defStop, label: null }],
+                                      unit_speed_modifier: 1.0,
+                                    });
+                                  }
+                                }
+                              }}
+                            >
+                              <Clock size={11} />{" "}
+                              {npcBuilderRoutine ? "Clear Routine" : "Add Daily Routine"}
+                            </button>
+                          </div>
                         </div>
+                        {suggestErrors.builder && (
+                          <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.72rem" }}>
+                            {suggestErrors.builder}
+                          </div>
+                        )}
+                        {suggestRationales.builder && (
+                          <div className="movement-suggest-rationale">
+                            {suggestRationales.builder}
+                          </div>
+                        )}
                         {npcBuilderRoutine && (
                           <RoutineStopsEditor
                             unitLabel={npcBuilderName.trim() || "New NPC Party"}
@@ -1359,7 +1512,57 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                   <Clock size={11} />
                                   {stopCount > 0 ? `Routine (${stopCount} stops)` : "Add Routine"}
                                 </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm movement-suggest-wand-btn"
+                                  disabled={isSubmitting || Boolean(suggestingKey)}
+                                  onClick={() =>
+                                    void runRoutineSuggest(
+                                      pKey,
+                                      {
+                                        unit_kind: "party",
+                                        unit_name: party.name || null,
+                                        member_ids: party.member_ids,
+                                        start_location_id: party.location_id || startLocId,
+                                        shared_goal: party.shared_goal || null,
+                                        preferred_mode: "routine",
+                                      },
+                                      (routine, speedStr) => {
+                                        setDraftNpcParties((prev) =>
+                                          prev.map((p) =>
+                                            p.id === party.id ? { ...p, routine } : p
+                                          )
+                                        );
+                                        setRoutineSpeedDrafts((prev) => ({
+                                          ...prev,
+                                          [pKey]: speedStr,
+                                        }));
+                                        setOpenRoutineKey(pKey);
+                                      }
+                                    )
+                                  }
+                                  title={`Suggest daily routine for ${party.name || "NPC Party"}`}
+                                >
+                                  {suggestingKey === pKey ? (
+                                    <Loader2 size={11} className="spinning" />
+                                  ) : (
+                                    <Sparkles size={11} />
+                                  )}
+                                  <span>
+                                    {suggestingKey === pKey ? "Suggesting…" : "Suggest Routine"}
+                                  </span>
+                                </button>
                               </div>
+                              {suggestErrors[pKey] && (
+                                <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.72rem" }}>
+                                  {suggestErrors[pKey]}
+                                </div>
+                              )}
+                              {suggestRationales[pKey] && (
+                                <div className="movement-suggest-rationale">
+                                  {suggestRationales[pKey]}
+                                </div>
+                              )}
                               {isOpen && (
                                 <RoutineStopsEditor
                                   unitLabel={party.name || "NPC Party"}
@@ -1517,22 +1720,74 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                   </span>
                                 )}
                                 {canConfigureStartingRoutines && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() =>
-                                      setOpenRoutineKey(isRoutineOpen ? null : sKey)
-                                    }
-                                    aria-label={`Daily routine for ${ch.name}`}
-                                  >
-                                    <Clock size={11} />
-                                    <span>
-                                      {stopCount > 0 ? `Routine (${stopCount})` : "Routine"}
-                                    </span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      onClick={() =>
+                                        setOpenRoutineKey(isRoutineOpen ? null : sKey)
+                                      }
+                                      aria-label={`Daily routine for ${ch.name}`}
+                                    >
+                                      <Clock size={11} />
+                                      <span>
+                                        {stopCount > 0 ? `Routine (${stopCount})` : "Routine"}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm movement-suggest-wand-btn"
+                                      disabled={isSubmitting || Boolean(suggestingKey)}
+                                      onClick={() =>
+                                        void runRoutineSuggest(
+                                          sKey,
+                                          {
+                                            unit_kind: "character",
+                                            unit_id: ch.id,
+                                            unit_name: ch.name,
+                                            member_ids: [ch.id],
+                                            start_location_id: assignedLocId,
+                                            preferred_mode: "routine",
+                                          },
+                                          (routine, speedStr) => {
+                                            setCharRoutines((prev) => ({
+                                              ...prev,
+                                              [ch.id]: routine,
+                                            }));
+                                            setRoutineSpeedDrafts((prev) => ({
+                                              ...prev,
+                                              [sKey]: speedStr,
+                                            }));
+                                            setOpenRoutineKey(sKey);
+                                          }
+                                        )
+                                      }
+                                      aria-label={`Suggest routine for ${ch.name}`}
+                                      title={`Suggest daily routine for ${ch.name}`}
+                                    >
+                                      {suggestingKey === sKey ? (
+                                        <Loader2 size={11} className="spinning" />
+                                      ) : (
+                                        <Sparkles size={11} />
+                                      )}
+                                      <span>
+                                        {suggestingKey === sKey ? "Suggesting…" : "Suggest"}
+                                      </span>
+                                    </button>
+                                  </>
                                 )}
                               </div>
                             </div>
+                            {canConfigureStartingRoutines && suggestErrors[sKey] && (
+                              <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.72rem" }}>
+                                {suggestErrors[sKey]}
+                              </div>
+                            )}
+                            {canConfigureStartingRoutines && suggestRationales[sKey] && (
+                              <div className="movement-suggest-rationale">
+                                {suggestRationales[sKey]}
+                              </div>
+                            )}
                             {canConfigureStartingRoutines && isRoutineOpen && (
                               <RoutineStopsEditor
                                 unitLabel={ch.name}

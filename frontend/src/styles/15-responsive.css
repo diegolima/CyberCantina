@@ -957,6 +957,12 @@
   .theme-schematic-cards-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .gm-movement-add-row,
+  .gm-movement-route-options {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

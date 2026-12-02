@@ -33,12 +33,25 @@ from app.dependencies import (
     get_user_media_lock,
     read_upload_bytes_bounded,
     render_webp_bytes,
+    resolve_effective_models,
     run_entity_pruner,
     safe_resolve_asset_path,
     safe_resolve_world_media_path,
 )
+from app.engine.llm_client import ContentFilterBlockedError
+from app.engine.movement import is_world_clock_parseable
+from app.engine.parties import default_party_name
+from app.engine.routine_extractor import suggest_unit_movement_plan
+from app.providers.local_relay import (
+    RelayRemoteError,
+    RelayUnavailableError,
+    relay_tab_context,
+    relay_user_context,
+)
+from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
 from app.routers.media import stage_and_commit_linked_video
 from app.schemas.auth import UserProfile
+from app.schemas.party import MovementPlanSuggestRequest, MovementPlanSuggestResponse
 from app.schemas.seed import SeedUpdateRequest
 from app.schemas.world import (
     WorldMapDraft,
@@ -511,3 +524,128 @@ def delete_world_media(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/worlds/{world_id}/movement-plan/suggest",
+    response_model=MovementPlanSuggestResponse,
+)
+async def suggest_world_movement_plan(
+    world_id: str,
+    req: MovementPlanSuggestRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> MovementPlanSuggestResponse:
+    """Draft a constrained Step 3 Mode 2 starting routine strictly within spawn-eligible locations."""
+    repo = get_repo()
+    try:
+        world = repo.get_world(world_id, base_only=True, owner_id=current_user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    world_ts = getattr(world.global_rules, "starting_timestamp", None)
+    if not is_world_clock_parseable(world_ts):
+        raise HTTPException(
+            status_code=422,
+            detail="Daily clock routines require a parseable world clock (YYYY-MM-DD HH:MM).",
+        )
+
+    starting_loc = next(
+        (loc for loc in world.locations if loc.is_starting_location),
+        world.locations[0] if world.locations else None,
+    )
+    spawn_pool_ids = (
+        {starting_loc.id} if starting_loc is not None else set()
+    ) | {loc.id for loc in world.locations if loc.is_character_starting_location}
+    if len(spawn_pool_ids) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Daily routine suggestions require at least 2 starting/spawn-eligible locations in this world.",
+        )
+    allowed_locations = [loc for loc in world.locations if loc.id in spawn_pool_ids]
+
+    raw_cids: list[str] = []
+    if req.unit_id and req.unit_id != "user":
+        raw_cids.append(req.unit_id)
+    for mid in req.member_ids:
+        if mid and mid != "user" and mid not in raw_cids:
+            raw_cids.append(mid)
+    target_cids: list[str] = (
+        raw_cids if req.unit_kind == "party" else raw_cids[:1] if raw_cids else []
+    )
+    # Enforce owner-scoped lookup on every submitted character ID regardless of unit_kind
+    for cid in raw_cids:
+        try:
+            _ = repo.get_character(cid, owner_id=current_user.id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Character '{cid}' not found.") from exc
+
+    char_summaries: list[str] = []
+    loaded_names: dict[str, str] = {}
+    for cid in target_cids:
+        try:
+            ch = repo.get_character(cid, owner_id=current_user.id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Character '{cid}' not found.") from exc
+        loaded_names[cid] = ch.name
+        char_summaries.append(f"{ch.name}: {ch.tagline or ch.core_persona[:160]}")
+
+    unit_name = (req.unit_name or "").strip() or (
+        default_party_name(target_cids, loaded_names)
+        if req.unit_kind == "party"
+        else (loaded_names.get(target_cids[0], target_cids[0]) if target_cids else "Traveler")
+    )
+    start_loc_id = (req.start_location_id or "").strip() or (
+        starting_loc.id if starting_loc is not None else None
+    )
+    if start_loc_id not in spawn_pool_ids:
+        start_loc_id = starting_loc.id if starting_loc is not None else None
+
+    eff = resolve_effective_models(current_user.id)
+    origin_tab_id = relay_tab_context.get()
+    user_tok = relay_user_context.set(current_user.id)
+    tab_tok = relay_tab_context.set(origin_tab_id)
+    try:
+        res = await suggest_unit_movement_plan(
+            unit_kind=req.unit_kind,
+            unit_name=unit_name,
+            character_summaries=char_summaries,
+            allowed_locations=allowed_locations,
+            edges=world.edges,
+            start_location_id=start_loc_id,
+            shared_goal=(req.shared_goal or "").strip() or None,
+            world_timestamp=world_ts,
+            preferred_mode="routine",
+            user_hint=req.hint,
+            clerk_profile=eff.clerk,
+        )
+        return MovementPlanSuggestResponse(
+            mode=res.mode,
+            routine_entries=res.routine_entries,
+            target_location_ids=res.target_location_ids,
+            loop=res.loop,
+            dwell_minutes=res.dwell_minutes,
+            unit_speed_modifier=res.unit_speed_modifier,
+            rationale=res.rationale,
+            clock_parseable=True,
+        )
+    except RelayUnavailableError:
+        raise HTTPException(status_code=503, detail=_RELAY_ERROR_MESSAGES["relay_unavailable"]) from None
+    except RelayRemoteError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=_RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"]),
+        ) from None
+    except ContentFilterBlockedError:
+        raise HTTPException(status_code=422, detail="Route suggestion was blocked by content safety filters.") from None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Unable to build route suggestion from spawn locations.") from None
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="Clerk could not suggest a route right now. Check your model provider and try again.",
+        ) from None
+    finally:
+        relay_tab_context.reset(tab_tok)
+        relay_user_context.reset(user_tok)

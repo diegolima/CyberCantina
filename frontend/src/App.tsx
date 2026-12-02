@@ -1272,6 +1272,10 @@ const AppShell: React.FC = () => {
             setCodexFocusRequest(null);
             setCampaignWorldSheetTab("codex");
           }}
+          onOpenPartyModal={() => {
+            layout.closeOverlays();
+            setIsPartyModalOpen(true);
+          }}
           onOpenMechanicsHelp={handleOpenMechanicsGuide}
           onOpenChapterInStory={(chapterId) => {
             layout.closeOverlays();
@@ -1624,6 +1628,7 @@ const AppShell: React.FC = () => {
           <PartyManagementModal
             isOpen={isPartyModalOpen}
             onClose={() => setIsPartyModalOpen(false)}
+            campaignId={bundle.campaign.id}
             parties={activeParties}
             activeLocationId={bundle.active_location.id}
             locations={bundle.visible_locations}
@@ -1649,6 +1654,9 @@ const AppShell: React.FC = () => {
             onDisbandNpcParty={handleDisbandParty}
             onPatchPartyMovementPlan={handlePatchPartyMovementPlan}
             onPatchCharacterMovementPlan={handlePatchCharacterMovementPlan}
+            onSuggestMovementPlan={(payload) =>
+              api.suggestCampaignMovementPlan(bundle.campaign.id, payload)
+            }
             onOpenMechanicsHelp={handleOpenMechanicsGuide}
           />
         );

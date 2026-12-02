@@ -14,6 +14,8 @@ import type {
   LocationProp,
   LocationOverrideOptions,
   MemoryShard,
+  MovementPlanSuggestPayload,
+  MovementPlanSuggestResponse,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
   TurnBookmarkSummaryResponse,
@@ -464,4 +466,18 @@ export const campaignsApi = {
       body: JSON.stringify(req),
       signal,
     }),
+
+  suggestCampaignMovementPlan: (
+    campaignId: string,
+    payload: MovementPlanSuggestPayload,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<MovementPlanSuggestResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/movement-plan/suggest`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      }
+    ),
 };

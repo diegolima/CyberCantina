@@ -1,3 +1,4 @@
+import type { MovementPlanMode, RoutineEntry } from "./party";
 import type { CampaignStateBundle } from "./turn";
 import type { WorldLoreCategory, WorldLoreNodeDraft } from "./world";
 
@@ -72,6 +73,46 @@ export interface GmStreamCodexProposalEvent {
   proposal: GmCodexProposal;
 }
 
+export type GmMovementPlanAction = "set" | "clear";
+
+export interface GmMovementPlanProposalDraft {
+  unit_kind: "party" | "character";
+  unit_id: string;
+  unit_name: string;
+  action: GmMovementPlanAction;
+  mode: MovementPlanMode;
+  target_location_ids: string[];
+  routine_entries: RoutineEntry[];
+  loop: boolean;
+  dwell_minutes: number;
+  unit_speed_modifier: number;
+  rationale: string;
+}
+
+export interface GmMovementProposal {
+  id: string;
+  status: GmCodexProposalStatus;
+  draft: GmMovementPlanProposalDraft;
+  has_hidden_secret_stops?: boolean;
+  validation_warning?: string | null;
+  created_at: string;
+}
+
+export interface GmMovementProposalConfirmPayload {
+  proposal_message_id?: string | null;
+  draft?: GmMovementPlanProposalDraft | null;
+}
+
+export interface GmMovementProposalConfirmResponse {
+  bundle: CampaignStateBundle;
+  proposal: GmMovementProposal;
+}
+
+export interface GmStreamMovementProposalEvent {
+  message_id: string;
+  proposal: GmMovementProposal;
+}
+
 export interface CampaignWorldLoreEntryUpsertResponse {
   bundle: CampaignStateBundle;
   saved_lore_id: string;
@@ -87,6 +128,7 @@ export interface GmChatMessage {
   mentions: GmMentionRef[];
   sources: GmSourceRef[];
   proposals?: GmCodexProposal[];
+  movement_proposals?: GmMovementProposal[];
   created_at: string;
 }
 

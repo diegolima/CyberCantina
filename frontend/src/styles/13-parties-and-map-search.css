@@ -1553,3 +1553,62 @@
   background: var(--cyan-bg-subtle);
   border-color: var(--cyan-border-subtle);
 }
+
+/* Excused departure pill & Clerk Magic Wand routine suggest controls */
+.turn-departure-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--amber-fg);
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+}
+
+.movement-plan-editor-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.movement-suggest-wand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  color: var(--amber-fg);
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+}
+
+.movement-suggest-wand-btn:hover:not(:disabled) {
+  background: var(--amber-bg-hover);
+}
+
+.movement-suggest-rationale {
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 0.73rem;
+  line-height: 1.4;
+  color: var(--violet-fg-soft);
+  background: var(--violet-bg-subtle);
+  border: 1px solid var(--violet-border-subtle);
+}
+
+.party-builder-suggest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.party-builder-draft-box {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass-1);
+  border: 1px solid var(--amber-border-subtle);
+}

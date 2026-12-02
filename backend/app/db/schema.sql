@@ -321,7 +321,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     persona_snapshot_json TEXT NULL,
     active_leaf_turn_id TEXT NULL,
     prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL,
-    world_settings_json TEXT NOT NULL DEFAULT '{"describe_on_first_visit": true, "unlock_lore": false, "auto_spawn_props_on_search_crit": false}',
+    world_settings_json TEXT NOT NULL DEFAULT '{"describe_on_first_visit": true, "unlock_lore": false, "auto_spawn_props_on_search_crit": false, "auto_extract_party_routines": false}',
     created_at TEXT NOT NULL
 );
 
@@ -644,6 +644,7 @@ CREATE TABLE IF NOT EXISTS gm_chat_messages (
     mentions_json TEXT NOT NULL DEFAULT '[]',
     sources_json TEXT NOT NULL DEFAULT '[]',
     proposals_json TEXT NOT NULL DEFAULT '[]',
+    movement_proposals_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_gm_chat_messages_campaign

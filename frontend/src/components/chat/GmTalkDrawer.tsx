@@ -17,9 +17,14 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CharacterStateSnapshot,
   GmChatMessage,
+  GmMovementPlanProposalDraft,
   GmSourceRef,
+  LocationEdge,
+  LocationNode,
   MechanicsTopicId,
+  PartyRecord,
   WorldLoreNodeDraft,
 } from "../../types";
 import type { GmModelMeta } from "../../hooks/useGmTalk";
@@ -27,6 +32,7 @@ import { GM_GREETING_MESSAGE, GM_NAME } from "../../utils/gmMentions";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { getMechanicsArticle } from "../world/mechanics/mechanicsHelpers";
 import { GmCodexProposalCard } from "./GmCodexProposalCard";
+import { GmMovementProposalCard } from "./GmMovementProposalCard";
 import { GmMarkdown } from "./GmMarkdown";
 
 export interface GmTalkDrawerProps {
@@ -65,7 +71,22 @@ export interface GmTalkDrawerProps {
     replaceLoreId: string | null
   ) => void;
   onCancelCodexProposal?: (messageId: string, proposalId: string) => void;
+  visibleLocations?: LocationNode[];
+  visibleEdges?: LocationEdge[];
+  revealedEdgeIds?: string[];
+  visitedLocationIds?: string[];
+  activeLocationId?: string | null;
+  worldTimestamp?: string | null;
+  parties?: PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  onConfirmMovementProposal?: (
+    messageId: string,
+    proposalId: string,
+    draft: GmMovementPlanProposalDraft
+  ) => void;
+  onCancelMovementProposal?: (messageId: string, proposalId: string) => void;
   onOpenCodex?: () => void;
+  onOpenPartyModal?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onDismissToolNotice?: () => void;
   onDismissError: () => void;
@@ -104,7 +125,18 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   onDraftCodexEntry,
   onConfirmCodexProposal,
   onCancelCodexProposal,
+  visibleLocations = [],
+  visibleEdges = [],
+  revealedEdgeIds = [],
+  visitedLocationIds = [],
+  activeLocationId = null,
+  worldTimestamp: _worldTimestamp = null,
+  parties: _parties = [],
+  characterStates: _characterStates = {},
+  onConfirmMovementProposal,
+  onCancelMovementProposal,
   onOpenCodex,
+  onOpenPartyModal,
   onOpenMechanicsHelp,
   onDismissToolNotice,
   onDismissError,
@@ -415,6 +447,38 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {!isUser &&
+                    msg.movement_proposals &&
+                    msg.movement_proposals.length > 0 && (
+                      <div className="gm-codex-proposals-stack">
+                        {msg.movement_proposals.map((prop) => (
+                          <GmMovementProposalCard
+                            key={prop.id}
+                            proposal={prop}
+                            unlockLore={unlockLore}
+                            visibleLocations={visibleLocations}
+                            visibleEdges={visibleEdges}
+                            revealedEdgeIds={revealedEdgeIds}
+                            visitedLocationIds={visitedLocationIds}
+                            activeLocationId={activeLocationId}
+                            isBusy={savingProposalId === prop.id}
+                            error={proposalErrors[prop.id] ?? null}
+                            onConfirm={(draft) =>
+                              onConfirmMovementProposal?.(
+                                msg.id,
+                                prop.id,
+                                draft
+                              )
+                            }
+                            onCancel={() =>
+                              onCancelMovementProposal?.(msg.id, prop.id)
+                            }
+                            onOpenPartyModal={onOpenPartyModal}
+                          />
+                        ))}
+                      </div>
+                    )}
                 </div>
               );
             })}

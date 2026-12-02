@@ -30,7 +30,12 @@ import type {
   TurnNodeRecord,
 } from "../../types";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
-import { getPlayerArrivalEventsFromTurn } from "../../utils/movementHelpers";
+import {
+  computeNonSecretReachableLocationIds,
+  getExcusedDepartureEventsFromTurn,
+  getPlayerArrivalEventsFromTurn,
+  isSecretRoutineLocationId,
+} from "../../utils/movementHelpers";
 import { formatPartyActionBadgeLabel } from "../../utils/partyCommand";
 import {
   isNarratorTurnNode,
@@ -1374,6 +1379,70 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                           {ev.note || `${ev.unit_name} arrived at scene`}
                         </span>
                       ))}
+                    {!isRoot &&
+                      (() => {
+                        const departureEvents = getExcusedDepartureEventsFromTurn(
+                          turn.post_turn
+                        );
+                        if (departureEvents.length === 0) return null;
+                        const unlockLore = Boolean(
+                          bundle.campaign.world_settings?.unlock_lore
+                        );
+                        const reachableIds = unlockLore
+                          ? null
+                          : computeNonSecretReachableLocationIds(
+                              bundle.visible_locations ?? [],
+                              bundle.visible_edges ?? [],
+                              {
+                                startLocationId:
+                                  (bundle.visible_locations ?? []).find(
+                                    (l) => l.is_starting_location
+                                  )?.id ??
+                                  bundle.visible_locations?.[0]?.id ??
+                                  bundle.active_location?.id,
+                                revealedEdgeIds:
+                                  turn.world_snapshot?.revealed_edge_ids ??
+                                  bundle.current_world_snapshot?.revealed_edge_ids ??
+                                  [],
+                                visitedLocationIds:
+                                  turn.world_snapshot?.visited_location_ids ??
+                                  bundle.current_world_snapshot?.visited_location_ids ??
+                                  [],
+                                currentLocationId:
+                                  turn.world_snapshot?.active_location_id ??
+                                  bundle.active_location?.id,
+                              }
+                            );
+                        return departureEvents.map((ev, idx) => {
+                          const toHidden =
+                            !ev.to_location_id ||
+                            isSecretRoutineLocationId(ev.to_location_id) ||
+                            (reachableIds !== null &&
+                              !reachableIds.has(ev.to_location_id));
+                          const nextHidden =
+                            !ev.next_waypoint_id ||
+                            isSecretRoutineLocationId(ev.next_waypoint_id) ||
+                            (reachableIds !== null &&
+                              !reachableIds.has(ev.next_waypoint_id));
+                          const maskNote =
+                            !unlockLore &&
+                            ((!ev.to_location_id && !ev.next_waypoint_id) ||
+                              (Boolean(ev.to_location_id) && toHidden) ||
+                              (Boolean(ev.next_waypoint_id) && nextHidden));
+                          const safeText = maskNote
+                            ? `${ev.unit_name} excused themselves and left.`
+                            : ev.note || `${ev.unit_name} excused themselves and left.`;
+                          return (
+                            <span
+                              key={`dep-${ev.unit_id}-${idx}`}
+                              className="turn-departure-pill"
+                              title={safeText}
+                            >
+                              {safeText}
+                            </span>
+                          );
+                        });
+                      })()}
 
                     {/* Phase 4 Clerk & Character Agent Badges ("Pills") */}
                     {!isRoot && (

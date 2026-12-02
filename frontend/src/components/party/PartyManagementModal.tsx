@@ -4,10 +4,12 @@ import {
   ChevronRight,
   Clock,
   Crown,
+  Loader2,
   LogOut,
   MapPin,
   Plus,
   Route,
+  Sparkles,
   Trash2,
   UserMinus,
   UserPlus,
@@ -22,9 +24,12 @@ import {
   type LocationEdge,
   type LocationNode,
   type MechanicsTopicId,
+  type MovementPlanSuggestPayload,
+  type MovementPlanSuggestResponse,
   type MovementPlanUpdatePayload,
   type PartyActionSpec,
   type PartyRecord,
+  type RoutineEntry,
 } from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
@@ -39,8 +44,12 @@ import {
   formatTransitStatusLabel,
   isCharacterInTransit,
   isSecretRoutineLocationId,
+  isWorldClockParseable,
+  normalizeRoutineHhmm,
+  sortRoutineEntries,
 } from "../../utils/movementHelpers";
 import { MovementPlanEditor } from "./MovementPlanEditor";
+import { RoutineStopsEditor } from "./RoutineStopsEditor";
 
 const EMPTY_EDGES: LocationEdge[] = [];
 const EMPTY_IDS: string[] = [];
@@ -48,6 +57,7 @@ const EMPTY_IDS: string[] = [];
 export interface PartyManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
+  campaignId?: string;
   parties: PartyRecord[];
   activeLocationId: string;
   locations: LocationNode[];
@@ -76,12 +86,16 @@ export interface PartyManagementModalProps {
     characterId: string,
     payload: MovementPlanUpdatePayload
   ) => void | Promise<void>;
+  onSuggestMovementPlan?: (
+    payload: MovementPlanSuggestPayload
+  ) => Promise<MovementPlanSuggestResponse>;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
 }
 
 export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   isOpen,
   onClose,
+  campaignId: _campaignId,
   parties,
   activeLocationId,
   locations,
@@ -101,6 +115,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   onDisbandNpcParty,
   onPatchPartyMovementPlan,
   onPatchCharacterMovementPlan,
+  onSuggestMovementPlan,
   onOpenMechanicsHelp,
 }) => {
   const [actionMessage, setActionMessage] = useState("");
@@ -117,6 +132,13 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   const [npcBuilderName, setNpcBuilderName] = useState("");
   const [npcBuilderGoal, setNpcBuilderGoal] = useState("");
   const [npcBuilderInheritRoute, setNpcBuilderInheritRoute] = useState(false);
+  const [npcBuilderMovementPlan, setNpcBuilderMovementPlan] =
+    useState<MovementPlanUpdatePayload | null>(null);
+  const [npcBuilderSuggesting, setNpcBuilderSuggesting] = useState(false);
+  const [npcBuilderSuggestError, setNpcBuilderSuggestError] = useState<string | null>(null);
+  const [npcBuilderSuggestRationale, setNpcBuilderSuggestRationale] = useState<string | null>(null);
+  const [npcBuilderSuggestSpeed, setNpcBuilderSuggestSpeed] = useState("1");
+  const npcBuilderSuggestTokenRef = useRef(0);
   const [expandedRouteKey, setExpandedRouteKey] = useState<string | null>(null);
   const [showSoloSection, setShowSoloSection] = useState(false);
 
@@ -273,12 +295,18 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      npcBuilderSuggestTokenRef.current += 1;
       setExpandedRouteKey(null);
       setShowCreateNpcForm(false);
       setNpcBuilderName("");
       setNpcBuilderGoal("");
       setNpcBuilderInheritRoute(false);
       setNpcBuilderMembers([]);
+      setNpcBuilderMovementPlan(null);
+      setNpcBuilderSuggesting(false);
+      setNpcBuilderSuggestError(null);
+      setNpcBuilderSuggestRationale(null);
+      setNpcBuilderSuggestSpeed("1");
       return;
     }
     setConfirmDisbandId(null);
@@ -289,9 +317,15 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
         ([lid]) => lid === npcBuilderLocId
       );
       if (!currentValid) {
+        npcBuilderSuggestTokenRef.current += 1;
         setNpcBuilderLocId(eligibleNpcLocations[0][0]);
         setNpcBuilderMembers([]);
         setNpcBuilderInheritRoute(false);
+        setNpcBuilderMovementPlan(null);
+        setNpcBuilderSuggesting(false);
+        setNpcBuilderSuggestError(null);
+        setNpcBuilderSuggestRationale(null);
+        setNpcBuilderSuggestSpeed("1");
       } else {
         const candidateIds = new Set(
           (freeNpcsByLocation[npcBuilderLocId] ?? []).map((ch) => ch.id)
@@ -299,9 +333,15 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
         setNpcBuilderMembers((prev) => prev.filter((id) => candidateIds.has(id)));
       }
     } else {
+      npcBuilderSuggestTokenRef.current += 1;
       setNpcBuilderLocId("");
       setNpcBuilderMembers([]);
       setNpcBuilderInheritRoute(false);
+      setNpcBuilderMovementPlan(null);
+      setNpcBuilderSuggesting(false);
+      setNpcBuilderSuggestError(null);
+      setNpcBuilderSuggestRationale(null);
+      setNpcBuilderSuggestSpeed("1");
     }
   }, [isOpen, eligibleNpcLocations, freeNpcsByLocation, npcBuilderLocId]);
 
@@ -313,9 +353,116 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     dialogRef,
   });
 
+  const clockParseable = useMemo(
+    () => isWorldClockParseable(worldTimestamp),
+    [worldTimestamp]
+  );
+
+  const npcBuilderAllowedLocations = useMemo(() => {
+    if (unlockLore) {
+      return locations.filter((l) => !isSecretRoutineLocationId(l.id));
+    }
+    const reachableIds = computeNonSecretReachableLocationIds(locations, edges, {
+      startLocationId:
+        locations.find((l) => l.is_starting_location)?.id ??
+        locations[0]?.id ??
+        activeLocationId,
+      revealedEdgeIds,
+      visitedLocationIds,
+      currentLocationId: activeLocationId,
+    });
+    return locations.filter((l) => reachableIds.has(l.id));
+  }, [locations, edges, revealedEdgeIds, visitedLocationIds, activeLocationId, unlockLore]);
+
   if (!isOpen) return null;
 
-  const isLocked = isMutatingLocked || busyAction;
+  const isLocked = isMutatingLocked || busyAction || npcBuilderSuggesting;
+
+  const clearBuilderDraft = () => {
+    npcBuilderSuggestTokenRef.current += 1;
+    setNpcBuilderMovementPlan(null);
+    setNpcBuilderSuggesting(false);
+    setNpcBuilderSuggestError(null);
+    setNpcBuilderSuggestRationale(null);
+    setNpcBuilderSuggestSpeed("1");
+  };
+
+  const handleSuggestBuilderPlan = async () => {
+    if (!onSuggestMovementPlan || npcBuilderMembers.length < 2 || isLocked) return;
+    const reqToken = ++npcBuilderSuggestTokenRef.current;
+    setNpcBuilderSuggesting(true);
+    setNpcBuilderSuggestError(null);
+    try {
+      const res = await onSuggestMovementPlan({
+        unit_kind: "party",
+        unit_name: npcBuilderName.trim() || null,
+        member_ids: npcBuilderMembers,
+        start_location_id: npcBuilderLocId || activeLocationId,
+        shared_goal: npcBuilderGoal.trim() || null,
+        preferred_mode: clockParseable ? "routine" : "manual",
+      });
+      if (npcBuilderSuggestTokenRef.current !== reqToken) return;
+      const allowedSet = new Set(npcBuilderAllowedLocations.map((l) => l.id));
+      const speedVal = Math.max(
+        0.25,
+        Math.min(10, Number(res.unit_speed_modifier ?? 1.0) || 1.0)
+      );
+      if (res.mode === "routine" && clockParseable && (res.routine_entries?.length ?? 0) > 0) {
+        const cleaned = sortRoutineEntries(
+          res.routine_entries
+            .filter(
+              (e) =>
+                !isSecretRoutineLocationId(e.location_id) &&
+                allowedSet.has(e.location_id) &&
+                Boolean(normalizeRoutineHhmm(e.target_time))
+            )
+            .map((e) => ({
+              target_time: normalizeRoutineHhmm(e.target_time)!,
+              location_id: e.location_id,
+              label: e.label ?? null,
+            }))
+        );
+        if (cleaned.length > 0) {
+          setNpcBuilderMovementPlan({
+            clear: false,
+            mode: "routine",
+            routine_entries: cleaned,
+            unit_speed_modifier: speedVal,
+          });
+          setNpcBuilderSuggestSpeed(String(speedVal));
+          setNpcBuilderSuggestRationale(res.rationale?.trim() || null);
+          setNpcBuilderInheritRoute(false);
+          return;
+        }
+      }
+      const cleanedTargets = (res.target_location_ids ?? []).filter((id) =>
+        allowedSet.has(id)
+      );
+      if (cleanedTargets.length > 0) {
+        setNpcBuilderMovementPlan({
+          clear: false,
+          mode: "manual",
+          target_location_ids: cleanedTargets,
+          loop: Boolean(res.loop && new Set(cleanedTargets).size >= 2),
+          dwell_minutes: Math.max(0, Math.min(10080, Math.round(res.dwell_minutes ?? 0))),
+          unit_speed_modifier: speedVal,
+        });
+        setNpcBuilderSuggestSpeed(String(speedVal));
+        setNpcBuilderSuggestRationale(res.rationale?.trim() || null);
+        setNpcBuilderInheritRoute(false);
+      } else {
+        setNpcBuilderSuggestError("Suggested stops were outside reachable locations.");
+      }
+    } catch (err) {
+      if (npcBuilderSuggestTokenRef.current === reqToken) {
+        setNpcBuilderSuggestError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (npcBuilderSuggestTokenRef.current === reqToken) {
+        setNpcBuilderSuggesting(false);
+      }
+    }
+  };
 
   const getCharName = (id: string) =>
     id === USER_PARTY_MEMBER_ID
@@ -373,12 +520,16 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
         member_ids: npcBuilderMembers,
         name: npcBuilderName.trim() || null,
         shared_goal: npcBuilderGoal.trim() || null,
-        inherit_leader_movement_plan: npcBuilderInheritRoute,
+        movement_plan: npcBuilderMovementPlan,
+        inherit_leader_movement_plan: npcBuilderMovementPlan
+          ? false
+          : npcBuilderInheritRoute,
       });
       setNpcBuilderName("");
       setNpcBuilderGoal("");
       setNpcBuilderInheritRoute(false);
       setNpcBuilderMembers([]);
+      clearBuilderDraft();
       setShowCreateNpcForm(false);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
@@ -784,6 +935,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                     setNpcBuilderGoal("");
                     setNpcBuilderInheritRoute(false);
                     setNpcBuilderMembers([]);
+                    clearBuilderDraft();
                   }
                   return next;
                 });
@@ -823,6 +975,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                         setNpcBuilderLocId(e.target.value);
                         setNpcBuilderMembers([]);
                         setNpcBuilderInheritRoute(false);
+                        clearBuilderDraft();
                       }}
                       style={{ width: "auto", flex: 1, fontSize: "0.78rem", padding: "5px 8px" }}
                     >
@@ -878,14 +1031,124 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                     />
                   </div>
 
+                  {onSuggestMovementPlan && (
+                    <div className="party-builder-suggest-row">
+                      <button
+                        type="button"
+                        className="btn movement-suggest-wand-btn"
+                        disabled={isLocked || npcBuilderMembers.length < 2}
+                        onClick={() => void handleSuggestBuilderPlan()}
+                        title="Generate a draft Route or Daily Routine for this new NPC party"
+                      >
+                        {npcBuilderSuggesting ? (
+                          <Loader2 size={12} className="spinning" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}
+                        <span>
+                          {npcBuilderSuggesting ? "Suggesting…" : "Suggest Route/Routine"}
+                        </span>
+                      </button>
+                      {npcBuilderMovementPlan && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          disabled={isLocked}
+                          onClick={clearBuilderDraft}
+                          style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                        >
+                          Clear Draft
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {npcBuilderSuggestError && (
+                    <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.73rem" }}>
+                      {npcBuilderSuggestError}
+                    </div>
+                  )}
+
+                  {npcBuilderSuggestRationale && (
+                    <div className="movement-suggest-rationale">
+                      {npcBuilderSuggestRationale}
+                    </div>
+                  )}
+
+                  {npcBuilderMovementPlan && (
+                    <div className="party-builder-draft-box">
+                      {npcBuilderMovementPlan.mode === "routine" ? (
+                        <RoutineStopsEditor
+                          unitLabel={npcBuilderName.trim() || "New NPC Party"}
+                          entries={npcBuilderMovementPlan.routine_entries ?? []}
+                          speedInput={npcBuilderSuggestSpeed}
+                          onChangeEntries={(next: RoutineEntry[]) => {
+                            if (next.length === 0) {
+                              clearBuilderDraft();
+                              return;
+                            }
+                            setNpcBuilderMovementPlan((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    routine_entries: next,
+                                  }
+                                : prev
+                            );
+                          }}
+                          onChangeSpeed={(raw) => {
+                            setNpcBuilderSuggestSpeed(raw);
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed) && parsed > 0) {
+                              setNpcBuilderMovementPlan((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      unit_speed_modifier: Math.max(0.25, Math.min(10, parsed)),
+                                    }
+                                  : prev
+                              );
+                            }
+                          }}
+                          onBlurSpeed={() => {
+                            const parsed = Number(npcBuilderSuggestSpeed);
+                            const clamped =
+                              Number.isFinite(parsed) && parsed > 0
+                                ? Math.max(0.25, Math.min(10, parsed))
+                                : 1.0;
+                            setNpcBuilderSuggestSpeed(String(clamped));
+                            setNpcBuilderMovementPlan((prev) =>
+                              prev ? { ...prev, unit_speed_modifier: clamped } : prev
+                            );
+                          }}
+                          locations={npcBuilderAllowedLocations}
+                          edges={edges}
+                          startLocationId={npcBuilderLocId || activeLocationId}
+                          disabled={isLocked}
+                        />
+                      ) : (
+                        <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                          <strong>Draft Waypoints:</strong>{" "}
+                          {(npcBuilderMovementPlan.target_location_ids ?? [])
+                            .map((id) => locNameById[id] || id)
+                            .join(" → ")}
+                          {npcBuilderMovementPlan.loop ? " (loop)" : ""}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <label className="movement-checkbox-label" style={{ fontSize: "0.75rem" }}>
                     <input
                       type="checkbox"
-                      checked={npcBuilderInheritRoute}
-                      disabled={isLocked}
+                      checked={!npcBuilderMovementPlan && npcBuilderInheritRoute}
+                      disabled={isLocked || Boolean(npcBuilderMovementPlan)}
                       onChange={(e) => setNpcBuilderInheritRoute(e.target.checked)}
                     />
-                    <span>Inherit elected leader's active solo route (if any)</span>
+                    <span>
+                      Inherit elected leader's active solo route (if any)
+                      {npcBuilderMovementPlan ? " — cleared by drafted route" : ""}
+                    </span>
                   </label>
 
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -967,6 +1230,20 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                       unlockLore={unlockLore}
                       worldTimestamp={worldTimestamp}
                       isLocked={isLocked}
+                      onSuggest={
+                        onSuggestMovementPlan
+                          ? (preferredMode) =>
+                              onSuggestMovementPlan({
+                                unit_kind: "party",
+                                unit_id: party.id,
+                                unit_name: party.name,
+                                member_ids: party.member_ids,
+                                start_location_id: party.location_id,
+                                shared_goal: party.shared_goal,
+                                preferred_mode: preferredMode,
+                              })
+                          : undefined
+                      }
                       onCancel={() => setExpandedRouteKey(null)}
                       onSave={async (payload) => {
                         const expectedKey = `party:${party.id}`;
@@ -1179,6 +1456,19 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                             unlockLore={unlockLore}
                             worldTimestamp={worldTimestamp}
                             isLocked={isLocked}
+                            onSuggest={
+                              onSuggestMovementPlan
+                                ? (preferredMode) =>
+                                    onSuggestMovementPlan({
+                                      unit_kind: "character",
+                                      unit_id: ch.id,
+                                      unit_name: ch.name,
+                                      member_ids: [ch.id],
+                                      start_location_id: curLoc,
+                                      preferred_mode: preferredMode,
+                                    })
+                                : undefined
+                            }
                             onCancel={() => setExpandedRouteKey(null)}
                             onSave={async (payload) => {
                               const expectedKey = `solo:${ch.id}`;

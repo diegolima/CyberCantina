@@ -126,6 +126,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onSummarizeTurnForBookmark,
   onCampaignBundleChange,
   onOpenCodex,
+  onOpenPartyModal,
   onOpenMechanicsHelp,
   onOpenChapterInStory,
   onRequestCloseChapter,
@@ -2379,7 +2380,29 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             onCancelCodexProposal={(msgId, propId) => {
               void gmTalk.cancelCodexProposal(msgId, propId);
             }}
+            visibleLocations={bundle.visible_locations}
+            visibleEdges={bundle.visible_edges}
+            revealedEdgeIds={bundle.current_world_snapshot?.revealed_edge_ids ?? []}
+            visitedLocationIds={bundle.current_world_snapshot?.visited_location_ids ?? []}
+            activeLocationId={bundle.active_location?.id ?? null}
+            worldTimestamp={bundle.current_world_snapshot?.world_timestamp ?? null}
+            parties={bundle.current_world_snapshot?.parties ?? []}
+            characterStates={bundle.character_states}
+            onConfirmMovementProposal={(msgId, propId, draft) => {
+              void gmTalk.confirmMovementProposal(msgId, propId, draft);
+            }}
+            onCancelMovementProposal={(msgId, propId) => {
+              void gmTalk.cancelMovementProposal(msgId, propId);
+            }}
             onOpenCodex={onOpenCodex}
+            onOpenPartyModal={
+              onOpenPartyModal
+                ? () => {
+                    gmTalk.minimize();
+                    onOpenPartyModal();
+                  }
+                : undefined
+            }
             onOpenMechanicsHelp={
               onOpenMechanicsHelp
                 ? (topicId) => {

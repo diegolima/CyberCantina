@@ -6,6 +6,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.schemas.party import (
+    DEFAULT_DWELL_MINUTES,
+    MAX_DWELL_MINUTES,
+    MAX_UNIT_SPEED_MODIFIER,
+    MIN_UNIT_SPEED_MODIFIER,
+    MovementPlanMode,
+    RoutineEntry,
+)
 from app.schemas.world import (
     WorldLoreCategory,
     WorldLoreNodeDraft,
@@ -17,6 +25,7 @@ GmModelRole = Literal["primary", "clerk"]
 GmMentionKind = Literal["character", "persona", "lore", "location", "container", "turn", "mechanic"]
 GmMentionCategory = Literal["characters", "lore", "locations", "containers", "turns", "mechanics"]
 GmCodexProposalStatus = Literal["pending", "confirmed", "cancelled"]
+GmMovementPlanAction = Literal["set", "clear"]
 
 _CODEX_REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad")
 
@@ -242,9 +251,47 @@ class GmCodexDraftResponse(BaseModel):
 
 
 class GmProposalActionRequest(BaseModel):
-    """Request payload for updating a pending GM Codex proposal state (cancellation)."""
+    """Request payload for updating a pending GM Codex or movement proposal state (cancellation)."""
 
     status: Literal["cancelled"]
+
+
+class GmMovementPlanProposalDraft(BaseModel):
+    """Constrained movement/routine plan draft proposed by Neuromancer for user confirmation."""
+
+    unit_kind: Literal["party", "character"]
+    unit_id: str = Field(..., min_length=1, max_length=128)
+    unit_name: str = Field(..., min_length=1, max_length=200)
+    action: GmMovementPlanAction = "set"
+    mode: MovementPlanMode = "routine"
+    target_location_ids: list[str] = Field(default_factory=list, max_length=16)
+    routine_entries: list[RoutineEntry] = Field(default_factory=list, max_length=24)
+    loop: bool = False
+    dwell_minutes: int = Field(default=DEFAULT_DWELL_MINUTES, ge=0, le=MAX_DWELL_MINUTES)
+    unit_speed_modifier: float = Field(
+        default=1.0,
+        ge=MIN_UNIT_SPEED_MODIFIER,
+        le=MAX_UNIT_SPEED_MODIFIER,
+    )
+    rationale: str = Field(default="", max_length=400)
+
+
+class GmMovementProposal(BaseModel):
+    """Tentative Mode 1/Mode 2 movement or routine proposal attached to a GM Talk reply."""
+
+    id: str
+    status: GmCodexProposalStatus = "pending"
+    draft: GmMovementPlanProposalDraft
+    has_hidden_secret_stops: bool = False
+    validation_warning: str | None = None
+    created_at: str = ""
+
+
+class GmMovementProposalConfirmRequest(BaseModel):
+    """Request payload for `POST /api/campaigns/{id}/gm/movement-proposals/{proposal_id}/confirm`."""
+
+    proposal_message_id: str | None = Field(default=None, max_length=128)
+    draft: GmMovementPlanProposalDraft | None = None
 
 
 class GmChatMessage(BaseModel):
@@ -258,6 +305,7 @@ class GmChatMessage(BaseModel):
     mentions: list[GmMentionRef] = Field(default_factory=list)
     sources: list[GmSourceRef] = Field(default_factory=list)
     proposals: list[GmCodexProposal] = Field(default_factory=list)
+    movement_proposals: list[GmMovementProposal] = Field(default_factory=list)
     created_at: str
 
 

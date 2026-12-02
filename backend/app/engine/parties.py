@@ -6,11 +6,15 @@ from collections.abc import Mapping, Sequence
 import html
 import random
 import re
+from typing import Literal
 import uuid
 
 from app.engine.movement import (
+    RoutineCueState,
     evaluate_routine_schedule_state,
+    execute_excused_departure_step,
     get_in_transit_character_ids,
+    parse_routine_world_timestamp,
     reroute_movement_plan_after_relocation,
 )
 from app.schemas.character import (
@@ -19,9 +23,11 @@ from app.schemas.character import (
     CognitionBlock,
 )
 from app.schemas.party import (
+    EXCUSED_DEPARTURE_MIN_LATE_MINUTES,
     SECRET_ROUTINE_LOCATION_SENTINEL,
     USER_PARTY_MEMBER_ID,
     LocationOverrideMoveMode,
+    MovementEvent,
     MovementPlan,
     PartyActionSpec,
     PartyEventDelta,
@@ -29,7 +35,7 @@ from app.schemas.party import (
     PartyInviteOutcome,
     PartyRecord,
 )
-from app.schemas.turn import CanonicalOutcomeTier, PreTurnAnalysis
+from app.schemas.turn import CanonicalOutcomeTier, ChoiceResolution, PreTurnAnalysis
 from app.schemas.world import LocationEdge
 
 # ---------------------------------------------------------------------------
@@ -106,20 +112,136 @@ def elect_party_leader(
     return chooser.choice(unique_ids)
 
 
+def is_unit_eligible_for_excused_departure(
+    plan: MovementPlan | None,
+    *,
+    current_location_id: str,
+    world_timestamp: str | None,
+    world_edges: Sequence[LocationEdge] = (),
+    valid_location_ids: set[str] | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
+) -> tuple[bool, RoutineCueState | None]:
+    """Return (eligible, live_cue) when a non-player-party Mode 2 unit is >= 15m overdue and can depart."""
+    if (
+        plan is None
+        or plan.mode != "routine"
+        or plan.in_transit
+        or plan.status == "paused_in_player_party"
+        or not plan.routine_entries
+        or not world_timestamp
+        or parse_routine_world_timestamp(world_timestamp) is None
+    ):
+        return False, None
+
+    cue = evaluate_routine_schedule_state(
+        plan,
+        current_location_id=current_location_id,
+        world_timestamp=world_timestamp,
+        edges=world_edges,
+        valid_location_ids=valid_location_ids,
+        non_secret_reachable_ids=non_secret_reachable_location_ids,
+    )
+    if (
+        cue.cue_kind != "overdue"
+        or cue.late_by_minutes < EXCUSED_DEPARTURE_MIN_LATE_MINUTES
+        or cue.blocked_reason
+    ):
+        return False, cue
+    if cue.target_index < 0 or cue.target_index >= len(plan.routine_entries):
+        return False, cue
+    raw_target = plan.routine_entries[cue.target_index].location_id
+    if not raw_target or raw_target == current_location_id or raw_target == SECRET_ROUTINE_LOCATION_SENTINEL:
+        return False, cue
+    return True, cue
+
+
+def _is_character_excuse_suppressed_by_turn(
+    character_id: str,
+    *,
+    pre_turn: PreTurnAnalysis | None,
+    choice_resolution: ChoiceResolution | None,
+    physical_stance: str | None,
+) -> bool:
+    if physical_stance in ("restrained", "incapacitated"):
+        return True
+    if choice_resolution is not None:
+        return True
+    if pre_turn is not None and pre_turn.party_action is not None:
+        pa = pre_turn.party_action
+        if pa.kind == "invite" and (
+            not pa.target_character_ids or character_id in pa.target_character_ids
+        ):
+            return True
+    return False
+
+
 def resolve_character_travel_intent_enum(
     character_id: str,
     active_parties: Sequence[PartyRecord],
     active_location_id: str,
-) -> list[str]:
-    """Return role-scoped non-nullable travel_intent enum values for Phase 3 grammar."""
+    *,
+    player_moving: bool = True,
+    is_narrator: bool = False,
+    pre_turn: PreTurnAnalysis | None = None,
+    choice_resolution: ChoiceResolution | None = None,
+    character_state: CharacterStateSnapshot | None = None,
+    world_timestamp: str | None = None,
+    world_edges: Sequence[LocationEdge] = (),
+    valid_location_ids: set[str] | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
+    leader_excusing_self: bool = False,
+    leader_excuse_eligible: bool = False,
+) -> list[str] | None:
+    """Return role- and eligibility-scoped travel_intent enum values for Phase 3 grammar."""
     party = find_member_party(active_parties, character_id)
-    if party is not None and party.location_id == active_location_id:
-        if USER_PARTY_MEMBER_ID in party.member_ids:
-            return ["default", "stay_behind"]
-        if party.leader_id != character_id:
-            return ["default", "stay_behind", "follow_player"]
+    if player_moving:
+        if party is not None and party.location_id == active_location_id:
+            if USER_PARTY_MEMBER_ID in party.member_ids:
+                return ["default", "stay_behind"]
+            if party.leader_id != character_id:
+                return ["default", "stay_behind", "follow_player"]
+            return ["default", "follow_player"]
         return ["default", "follow_player"]
-    return ["default", "follow_player"]
+
+    if is_narrator:
+        return None
+    stance = character_state.physical_stance if character_state is not None else "unspecified"
+    if _is_character_excuse_suppressed_by_turn(
+        character_id,
+        pre_turn=pre_turn,
+        choice_resolution=choice_resolution,
+        physical_stance=stance,
+    ):
+        return None
+
+    if party is not None:
+        if party.location_id != active_location_id or USER_PARTY_MEMBER_ID in party.member_ids:
+            return None
+        if party.leader_id == character_id:
+            eligible, _ = is_unit_eligible_for_excused_departure(
+                party.movement_plan,
+                current_location_id=party.location_id,
+                world_timestamp=world_timestamp,
+                world_edges=world_edges,
+                valid_location_ids=valid_location_ids,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            )
+            return ["default", "excuse_self"] if eligible else None
+        if leader_excusing_self or leader_excuse_eligible:
+            return ["default", "stay_behind"]
+        return None
+
+    if character_state is None or character_state.current_location_id != active_location_id:
+        return None
+    eligible, _ = is_unit_eligible_for_excused_departure(
+        character_state.movement_plan,
+        current_location_id=character_state.current_location_id,
+        world_timestamp=world_timestamp,
+        world_edges=world_edges,
+        valid_location_ids=valid_location_ids,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+    )
+    return ["default", "excuse_self"] if eligible else None
 
 
 # ---------------------------------------------------------------------------
@@ -563,9 +685,17 @@ def resolve_phase5_spatial_and_parties(
     edges: Sequence[LocationEdge] | None = None,
     valid_location_ids: set[str] | None = None,
     world_timestamp: str | None = None,
+    prev_world_timestamp: str | None = None,
+    turn_elapsed_minutes: float = 0.0,
+    prev_physical_stances: Mapping[str, str] | None = None,
+    location_names: Mapping[str, str] | None = None,
+    excused_departed_party_ids_out: set[str] | None = None,
+    excused_departed_char_ids_out: set[str] | None = None,
+    excused_in_transit_char_ids_out: set[str] | None = None,
 ) -> tuple[list[PartyRecord], dict[str, str], PartyEventDelta | None]:
     """Resolve authoritative Phase 5 member locations and Model 1 party state."""
     names = name_map or {}
+    loc_names = location_names or {}
     player_moved = new_player_location_id != start_location_id
     end_locs: dict[str, str] = {
         cid: loc_id for cid, loc_id in all_character_locations.items()
@@ -704,10 +834,135 @@ def resolve_phase5_spatial_and_parties(
         and not (p.movement_plan is not None and p.movement_plan.in_transit)
     ]
     npc_leader_dest: dict[str, str] = {}
+    eff_valid = valid_location_ids if valid_location_ids is not None else (set(end_locs.values()) | set(valid_neighbor_ids))
+    eff_edges = edges or ()
+    excuse_anchor_ts = prev_world_timestamp or world_timestamp
+
+    def _effective_stance(cid: str) -> str:
+        delta_obj = char_deltas.get(cid)
+        ds = getattr(delta_obj, "physical_stance", "unspecified") if delta_obj is not None else "unspecified"
+        if ds and ds != "unspecified":
+            return str(ds)
+        return str((prev_physical_stances or {}).get(cid, "unspecified") or "unspecified")
+
+    excused_departure_events: list[MovementEvent] = []
+    excused_departed_party_ids: set[str] = set()
+    excused_departed_char_ids: set[str] = set()
+    excused_solo_updates: dict[str, MovementPlan] = {}
+    excused_handled_cids: set[str] = set()
+    partitioned_working_parties: list[PartyRecord] = []
+    npc_parties_handled_as_excused: set[str] = set()
 
     for npc_party in npc_parties_at_start:
         lid = npc_party.leader_id
         l_intent = _intent_for(lid)
+        if (
+            not player_moved
+            and l_intent == "excuse_self"
+            and _effective_stance(lid) not in ("restrained", "incapacitated")
+            and npc_party.movement_plan is not None
+        ):
+            eligible, _ = is_unit_eligible_for_excused_departure(
+                npc_party.movement_plan,
+                current_location_id=start_location_id,
+                world_timestamp=excuse_anchor_ts,
+                world_edges=eff_edges,
+                valid_location_ids=eff_valid,
+            )
+            if eligible:
+                departing_members = [lid]
+                staying_members: list[str] = []
+                for mid in npc_party.member_ids:
+                    if mid == lid:
+                        continue
+                    if (
+                        mid in in_transit_ids
+                        or _intent_for(mid) == "stay_behind"
+                        or _effective_stance(mid) in ("restrained", "incapacitated")
+                    ):
+                        staying_members.append(mid)
+                        stayed_behind_ids.append(mid)
+                    else:
+                        departing_members.append(mid)
+                depart_unit_kind: Literal["party", "solo"] = "party" if len(departing_members) >= 2 else "solo"
+                depart_unit_id = npc_party.id if len(departing_members) >= 2 else lid
+                depart_unit_name = (
+                    (npc_party.name or default_party_name(departing_members, names))
+                    if len(departing_members) >= 2
+                    else names.get(lid, lid)
+                )
+                stepped_loc, stepped_plan, step_events = execute_excused_departure_step(
+                    unit_kind=depart_unit_kind,
+                    unit_id=depart_unit_id,
+                    unit_name=depart_unit_name,
+                    party_id=npc_party.id if len(departing_members) >= 2 else None,
+                    character_id=None if len(departing_members) >= 2 else lid,
+                    current_location_id=start_location_id,
+                    plan=npc_party.movement_plan,
+                    edges=eff_edges,
+                    valid_location_ids=eff_valid,
+                    location_names=loc_names,
+                    turn_elapsed_minutes=turn_elapsed_minutes,
+                    player_location_id=new_player_location_id,
+                    prev_world_timestamp=excuse_anchor_ts,
+                    new_world_timestamp=world_timestamp or excuse_anchor_ts,
+                )
+                if stepped_loc != start_location_id or stepped_plan.in_transit:
+                    npc_parties_handled_as_excused.add(npc_party.id)
+                    excused_handled_cids.update(npc_party.member_ids)
+                    for mid in departing_members:
+                        end_locs[mid] = stepped_loc
+                    for mid in staying_members:
+                        end_locs[mid] = start_location_id
+                    if stepped_plan.in_transit and excused_in_transit_char_ids_out is not None:
+                        excused_in_transit_char_ids_out.update(departing_members)
+                    excused_departure_events.extend(step_events)
+                    if len(departing_members) >= 2:
+                        excused_departed_party_ids.add(npc_party.id)
+                        excused_departed_char_ids.update(departing_members)
+                        partitioned_working_parties.append(
+                            npc_party.model_copy(
+                                update={
+                                    "member_ids": departing_members,
+                                    "name": npc_party.name or default_party_name(departing_members, names),
+                                    "location_id": stepped_loc,
+                                    "movement_plan": stepped_plan,
+                                }
+                            )
+                        )
+                        if len(staying_members) >= 2:
+                            stay_leader = elect_party_leader(staying_members, rng=rng)
+                            partitioned_working_parties.append(
+                                PartyRecord(
+                                    id=f"party_{uuid.uuid4().hex[:8]}",
+                                    name=default_party_name(staying_members, names),
+                                    member_ids=staying_members,
+                                    leader_id=stay_leader,
+                                    location_id=start_location_id,
+                                    shared_goal=npc_party.shared_goal,
+                                    formed_at_turn_id=turn_id,
+                                    movement_plan=None,
+                                )
+                            )
+                    else:
+                        excused_departed_char_ids.add(lid)
+                        excused_solo_updates[lid] = stepped_plan
+                        if len(staying_members) >= 2:
+                            stay_leader = elect_party_leader(staying_members, rng=rng)
+                            partitioned_working_parties.append(
+                                PartyRecord(
+                                    id=npc_party.id,
+                                    name=default_party_name(staying_members, names),
+                                    member_ids=staying_members,
+                                    leader_id=stay_leader,
+                                    location_id=start_location_id,
+                                    shared_goal=npc_party.shared_goal,
+                                    formed_at_turn_id=npc_party.formed_at_turn_id or turn_id,
+                                    movement_plan=None,
+                                )
+                            )
+                    continue
+
         l_trans, l_target = _delta_location_transition(char_deltas.get(lid))
         if player_moved and l_intent == "follow_player":
             l_dest = new_player_location_id
@@ -725,8 +980,14 @@ def resolve_phase5_spatial_and_parties(
         npc_leader_dest[npc_party.id] = l_dest
         end_locs[lid] = l_dest
 
+    pre_partition_working_ids = {p.id for p in working_parties}
+    if npc_parties_handled_as_excused:
+        working_parties = [
+            p for p in working_parties if p.id not in npc_parties_handled_as_excused
+        ] + partitioned_working_parties
+
     for cid, orig_loc in all_character_locations.items():
-        if orig_loc != start_location_id or cid in in_transit_ids:
+        if orig_loc != start_location_id or cid in in_transit_ids or cid in excused_handled_cids:
             continue
         party = find_member_party(working_parties, cid)
         intent = _intent_for(cid)
@@ -781,6 +1042,44 @@ def resolve_phase5_spatial_and_parties(
                 else:
                     end_locs[cid] = start_location_id
                     stayed_behind_ids.append(cid)
+            elif (
+                intent == "excuse_self"
+                and _effective_stance(cid) not in ("restrained", "incapacitated")
+            ):
+                prior_c_plan = (prior_char_movement_plans or {}).get(cid)
+                eligible, _ = is_unit_eligible_for_excused_departure(
+                    prior_c_plan,
+                    current_location_id=start_location_id,
+                    world_timestamp=excuse_anchor_ts,
+                    world_edges=eff_edges,
+                    valid_location_ids=eff_valid,
+                )
+                if eligible and prior_c_plan is not None:
+                    stepped_loc, stepped_plan, step_events = execute_excused_departure_step(
+                        unit_kind="solo",
+                        unit_id=cid,
+                        unit_name=names.get(cid, cid),
+                        party_id=None,
+                        character_id=cid,
+                        current_location_id=start_location_id,
+                        plan=prior_c_plan,
+                        edges=eff_edges,
+                        valid_location_ids=eff_valid,
+                        location_names=loc_names,
+                        turn_elapsed_minutes=turn_elapsed_minutes,
+                        player_location_id=new_player_location_id,
+                        prev_world_timestamp=excuse_anchor_ts,
+                        new_world_timestamp=world_timestamp or excuse_anchor_ts,
+                    )
+                    if stepped_loc != start_location_id or stepped_plan.in_transit:
+                        end_locs[cid] = stepped_loc
+                        excused_departed_char_ids.add(cid)
+                        excused_solo_updates[cid] = stepped_plan
+                        if stepped_plan.in_transit and excused_in_transit_char_ids_out is not None:
+                            excused_in_transit_char_ids_out.add(cid)
+                        excused_departure_events.extend(step_events)
+                        continue
+                end_locs[cid] = start_location_id
             elif c_trans == "move_to_neighbor" and c_target in valid_neighbor_ids:
                 end_locs[cid] = str(c_target)
             else:
@@ -798,13 +1097,13 @@ def resolve_phase5_spatial_and_parties(
 
     prior_by_id = {p.id: p for p in prior_parties}
     eff_valid = valid_location_ids if valid_location_ids is not None else set(end_locs.values())
-    eff_edges = edges or ()
     if eff_edges:
         rerouted_parties: list[PartyRecord] = []
         for rp in reconciled:
             prev_rp = prior_by_id.get(rp.id)
             if (
                 USER_PARTY_MEMBER_ID not in rp.member_ids
+                and rp.id not in excused_departed_party_ids
                 and rp.movement_plan is not None
                 and prev_rp is not None
                 and rp.location_id != prev_rp.location_id
@@ -823,7 +1122,7 @@ def resolve_phase5_spatial_and_parties(
         reconciled = rerouted_parties
 
     if updated_char_plans_out is not None and (
-        prior_char_movement_plans is not None or split_transfers
+        prior_char_movement_plans is not None or split_transfers or excused_solo_updates
     ):
         reconciled_by_member: dict[str, PartyRecord] = {}
         for rp in reconciled:
@@ -831,8 +1130,11 @@ def resolve_phase5_spatial_and_parties(
                 if mid != USER_PARTY_MEMBER_ID:
                     reconciled_by_member[mid] = rp
 
-        all_cids = set(prior_char_movement_plans or {}) | set(split_transfers)
+        all_cids = set(prior_char_movement_plans or {}) | set(split_transfers) | set(excused_solo_updates)
         for cid in all_cids:
+            if cid in excused_solo_updates:
+                updated_char_plans_out[cid] = excused_solo_updates[cid]
+                continue
             cur_party = reconciled_by_member.get(cid)
             prior_plan = (prior_char_movement_plans or {}).get(cid)
             if cur_party is not None:
@@ -878,12 +1180,17 @@ def resolve_phase5_spatial_and_parties(
                         world_timestamp=world_timestamp,
                     )
 
+    if excused_departed_party_ids_out is not None:
+        excused_departed_party_ids_out.update(excused_departed_party_ids)
+    if excused_departed_char_ids_out is not None:
+        excused_departed_char_ids_out.update(excused_departed_char_ids)
+
     # Track any additional splits/formations caused by movement
-    working_ids = {p.id for p in working_parties}
     reconciled_by_id = {p.id: p for p in reconciled}
     has_split_or_travel_event = (
         event_delta is not None
         or player_moved
+        or bool(excused_departure_events)
         or len(reconciled) != len(prior_parties)
         or any(pid not in reconciled_by_id for pid in prior_by_id)
         or any(
@@ -898,8 +1205,10 @@ def resolve_phase5_spatial_and_parties(
             event_delta = PartyEventDelta()
         event_delta.stayed_behind_ids = list(dict.fromkeys(stayed_behind_ids))
         event_delta.followed_player_ids = list(dict.fromkeys(followed_player_ids))
+        if excused_departure_events:
+            event_delta.movement_events.extend(excused_departure_events)
         for pid, p in reconciled_by_id.items():
-            if pid not in working_ids and pid not in prior_by_id:
+            if pid not in pre_partition_working_ids and pid not in prior_by_id:
                 if pid not in event_delta.formed_party_ids:
                     event_delta.formed_party_ids.append(pid)
             elif pid in prior_by_id and p.member_ids != prior_by_id[pid].member_ids:
@@ -1688,7 +1997,11 @@ def render_cognition_party_context(
     world_timestamp: str | None = None,
     world_edges: Sequence[LocationEdge] = (),
     location_names: Mapping[str, str] | None = None,
+    valid_location_ids: set[str] | None = None,
     non_secret_reachable_location_ids: set[str] | None = None,
+    choice_resolution: ChoiceResolution | None = None,
+    leader_excusing_self: bool = False,
+    leader_excuse_eligible: bool = False,
 ) -> str:
     """Render concise party membership, Mode 2 schedule cues, invite, and travel guidance for Phase 3."""
     sections: list[str] = []
@@ -1839,7 +2152,7 @@ def render_cognition_party_context(
                 "Reflect your genuine reaction to going your separate ways.</party_event>"
             )
 
-    # 3. Spatial travel_intent guidance ONLY when moving this turn
+    # 3. Spatial travel_intent guidance (moving turn OR overdue Mode 2 stay turn)
     if pre_turn.spatial_intent != "stay":
         dest_hint = pre_turn.target_location_hint or "another location"
         if char_party is not None and char_party.location_id == active_location_id:
@@ -1868,6 +2181,72 @@ def render_cognition_party_context(
                 "You remain here in this room (`travel_intent='default'`) unless your own goals compel you to "
                 "follow them (`travel_intent='follow_player'`).</travel_intent_guidance>"
             )
+    else:
+        allowed_intents = resolve_character_travel_intent_enum(
+            character_id,
+            active_parties,
+            active_location_id,
+            player_moving=False,
+            is_narrator=False,
+            pre_turn=pre_turn,
+            choice_resolution=choice_resolution,
+            character_state=character_state,
+            world_timestamp=world_timestamp,
+            world_edges=world_edges,
+            valid_location_ids=valid_location_ids,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            leader_excusing_self=leader_excusing_self,
+            leader_excuse_eligible=leader_excuse_eligible,
+        )
+        if allowed_intents and "excuse_self" in allowed_intents:
+            eff_plan = (
+                char_party.movement_plan
+                if char_party is not None
+                else (character_state.movement_plan if character_state is not None else None)
+            )
+            _, cue = is_unit_eligible_for_excused_departure(
+                eff_plan,
+                current_location_id=active_location_id,
+                world_timestamp=world_timestamp,
+                world_edges=world_edges,
+                valid_location_ids=valid_location_ids,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            )
+            late_m = cue.late_by_minutes if cue is not None else EXCUSED_DEPARTURE_MIN_LATE_MINUTES
+            loc_names = location_names or {}
+            if cue is None or cue.is_secret_target or not cue.target_location_id:
+                dest_desc = "an urgent engagement"
+            else:
+                loc_str = loc_names.get(cue.target_location_id, cue.target_location_id)
+                dest_desc = f"{cue.label} at {loc_str}" if cue.label else loc_str
+            role_phrase = (
+                f"As leader of '{char_party.name or 'Group'}', you and your group are"
+                if char_party is not None
+                else "On your personal schedule, you are"
+            )
+            sections.append(
+                "<excused_departure_option>\n"
+                f"{role_phrase} {late_m}m overdue for {dest_desc}.\n"
+                "- Weigh the current conversation/urgency against your obligation. "
+                "If this exchange is stalling or the obligation matters more, set `travel_intent='excuse_self'` "
+                "and commit your <plan> to politely/urgently excusing yourself and stepping out now.\n"
+                "- Otherwise set `travel_intent='default'` to stay in the room for now.\n"
+                "</excused_departure_option>"
+            )
+        elif allowed_intents and "stay_behind" in allowed_intents and char_party is not None:
+            leader_label = character_name_map.get(char_party.leader_id, char_party.leader_id)
+            if leader_excusing_self:
+                sections.append(
+                    f"<travel_intent_guidance>Your NPC group leader {leader_label} is excusing themselves to leave now on schedule. "
+                    "Set `travel_intent='default'` to depart together with your leader, OR `travel_intent='stay_behind'` "
+                    "ONLY if you deliberately choose to remain behind here alone.</travel_intent_guidance>"
+                )
+            else:
+                sections.append(
+                    f"<travel_intent_guidance>Your NPC group leader {leader_label} is running overdue and may excuse themselves to depart. "
+                    "Set `travel_intent='default'` to stay aligned with your group, OR `travel_intent='stay_behind'` "
+                    "ONLY if you intend to split off and remain behind should they leave.</travel_intent_guidance>"
+                )
 
     return "\n".join(sections)
 
@@ -1925,13 +2304,103 @@ def render_zone4_party_and_movement_blocks(
             )
         blocks.append("  <active_parties>\n" + "\n".join(p_lines) + "\n  </active_parties>")
 
+    # Track stay-turn excused departures first so <schedule_pressure> does not contradict them
+    excused_departure_lines: list[str] = []
+    departing_party_ids: set[str] = set()
+    departing_solo_ids: set[str] = set()
+    loc_names = location_names or {}
+
+    if pre_turn.spatial_intent == "stay" and (not pre_turn.party_action or pre_turn.party_action.kind != "invite"):
+        for p in co_located_parties:
+            if USER_PARTY_MEMBER_ID in p.member_ids:
+                continue
+            lcog = cogs.get(p.leader_id)
+            lst = character_states.get(p.leader_id) if character_states else None
+            if (
+                lcog is None
+                or lcog.skipped
+                or getattr(lcog, "travel_intent", "default") != "excuse_self"
+                or (lst is not None and lst.physical_stance in ("restrained", "incapacitated"))
+            ):
+                continue
+            eligible, cue = is_unit_eligible_for_excused_departure(
+                p.movement_plan,
+                current_location_id=p.location_id,
+                world_timestamp=world_timestamp,
+                world_edges=world_edges,
+                valid_location_ids=set(loc_names.keys()) if loc_names else None,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            )
+            if not eligible:
+                continue
+            departing_party_ids.add(p.id)
+            dep_names: list[str] = [names.get(p.leader_id, p.leader_id)]
+            stay_names: list[str] = []
+            for mid in p.member_ids:
+                if mid == p.leader_id:
+                    continue
+                mcog = cogs.get(mid)
+                mst = character_states.get(mid) if character_states else None
+                m_int = getattr(mcog, "travel_intent", "default") if (mcog and not mcog.skipped) else "default"
+                if m_int == "stay_behind" or (mst is not None and mst.physical_stance in ("restrained", "incapacitated")):
+                    stay_names.append(names.get(mid, mid))
+                else:
+                    dep_names.append(names.get(mid, mid))
+            if cue is None or cue.is_secret_target or not cue.target_location_id:
+                dest_str = "an urgent engagement"
+            else:
+                loc_str = html.escape(loc_names.get(cue.target_location_id, cue.target_location_id), quote=False)
+                safe_lbl = html.escape(cue.label, quote=False) if cue.label else None
+                dest_str = f"{safe_lbl} at {loc_str}" if safe_lbl else loc_str
+            stay_note = f" Remaining behind in {html.escape(active_location_name, quote=False)}: {', '.join(stay_names)}." if stay_names else ""
+            excused_departure_lines.append(
+                f"    - {', '.join(dep_names)} MUST excuse themselves and physically exit {html.escape(active_location_name, quote=False)} toward {dest_str}.{stay_note}"
+            )
+
+        if character_states:
+            party_member_ids_pre = {m for p in active_parties for m in p.member_ids}
+            for ch in present_characters:
+                if ch.id in party_member_ids_pre:
+                    continue
+                cog = cogs.get(ch.id)
+                st = character_states.get(ch.id)
+                if (
+                    cog is None
+                    or cog.skipped
+                    or getattr(cog, "travel_intent", "default") != "excuse_self"
+                    or st is None
+                    or st.current_location_id != active_location_id
+                    or st.physical_stance in ("restrained", "incapacitated")
+                ):
+                    continue
+                eligible, cue = is_unit_eligible_for_excused_departure(
+                    st.movement_plan,
+                    current_location_id=st.current_location_id,
+                    world_timestamp=world_timestamp,
+                    world_edges=world_edges,
+                    valid_location_ids=set(loc_names.keys()) if loc_names else None,
+                    non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                )
+                if not eligible:
+                    continue
+                departing_solo_ids.add(ch.id)
+                if cue is None or cue.is_secret_target or not cue.target_location_id:
+                    dest_str = "an urgent engagement"
+                else:
+                    loc_str = html.escape(loc_names.get(cue.target_location_id, cue.target_location_id), quote=False)
+                    safe_lbl = html.escape(cue.label, quote=False) if cue.label else None
+                    dest_str = f"{safe_lbl} at {loc_str}" if safe_lbl else loc_str
+                excused_departure_lines.append(
+                    f"    - {html.escape(ch.name, quote=False)} MUST excuse themselves and physically exit {html.escape(active_location_name, quote=False)} toward {dest_str}."
+                )
+
     # 1.5 Derived Mode 2 upcoming reminders & schedule pressure (solo & NPC party, zero solo "party" wording)
     sched_lines: list[str] = []
     party_member_ids: set[str] = set()
     for p in active_parties:
         party_member_ids.update(p.member_ids)
     for p in co_located_parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids:
+        if USER_PARTY_MEMBER_ID in p.member_ids or p.id in departing_party_ids:
             continue
         p_cue = _format_routine_schedule_cue_line(
             p.movement_plan,
@@ -1946,7 +2415,7 @@ def render_zone4_party_and_movement_blocks(
             sched_lines.append(f"    - {p_cue}")
     if character_states:
         for ch in present_characters:
-            if ch.id in party_member_ids:
+            if ch.id in party_member_ids or ch.id in departing_solo_ids:
                 continue
             st = character_states.get(ch.id)
             if st is None or st.current_location_id != active_location_id:
@@ -1968,6 +2437,13 @@ def render_zone4_party_and_movement_blocks(
             + "\n".join(sched_lines)
             + "\n    *(Reflect schedule urgency naturally in character reactions/tone without overriding current room presence unless resolved in dialogue.)*\n"
             "  </schedule_pressure>"
+        )
+    if excused_departure_lines:
+        blocks.append(
+            "  <excused_departure>\n"
+            + "\n".join(excused_departure_lines)
+            + "\n    CRITICAL: Depict each departing character/group excusing themselves in character and leaving the room by the end of the turn.\n"
+            "  </excused_departure>"
         )
 
     # 2. Party Action directives for Phase 4 prose

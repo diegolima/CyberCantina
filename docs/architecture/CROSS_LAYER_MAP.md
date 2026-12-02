@@ -56,6 +56,8 @@
 | `GET` | `/api/campaigns/{campaign_id}/gm/mentions` | `app.routers.campaign_routes.gm_routes.search_campaign_gm_mentions` | `GmMentionsResponse` | *(backend-only / test / SSE)* |
 | `DELETE` | `/api/campaigns/{campaign_id}/gm/messages` | `app.routers.campaign_routes.gm_routes.clear_campaign_gm_messages` | `dict` | `frontend/src/api/gm.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/gm/messages` | `app.routers.campaign_routes.gm_routes.get_campaign_gm_messages` | `GmMessagesResponse` | `frontend/src/api/gm.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_routes.update_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_routes.confirm_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `PATCH` | `/api/campaigns/{campaign_id}/gm/proposals/{proposal_id}` | `app.routers.campaign_routes.gm_routes.update_campaign_gm_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/item-equip` | `app.routers.campaign_routes.crud_and_state.toggle_campaign_item_equip` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -68,6 +70,7 @@
 | `DELETE` | `/api/campaigns/{campaign_id}/major-events/{turn_id}` | `app.routers.campaign_routes.spatial_routes.delete_campaign_major_event` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/major-events/{turn_id}` | `app.routers.campaign_routes.spatial_routes.update_campaign_major_event` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/map` | `app.routers.campaign_routes.spatial_routes.update_campaign_map` | `CampaignStateBundle` | `frontend/src/api/worlds.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/movement-plan/suggest` | `app.routers.campaign_routes.crud_and_state.suggest_campaign_movement_plan` | `MovementPlanSuggestResponse` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/parties` | `app.routers.campaign_routes.crud_and_state.create_campaign_npc_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}/parties/{party_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/parties/{party_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_party_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -204,6 +207,7 @@
 | `PATCH` | `/api/worlds/{world_id}/media/{media_id}` | `app.routers.worlds.update_world_media_label` | `WorldRecord` | `frontend/src/api/worlds.ts` |
 | `GET` | `/api/worlds/{world_id}/media/{media_id}/impact` | `app.routers.worlds.get_world_media_delete_impact` | `dict` | `frontend/src/api/worlds.ts` |
 | `DELETE` | `/api/worlds/{world_id}/media/{media_id}/video` | `app.routers.worlds.delete_world_media_video` | `WorldRecord` | `frontend/src/api/worlds.ts` |
+| `POST` | `/api/worlds/{world_id}/movement-plan/suggest` | `app.routers.worlds.suggest_world_movement_plan` | `MovementPlanSuggestResponse` | `frontend/src/api/worlds.ts` |
 | `POST` | `/api/worlds/{world_id}/seed-update` | `app.routers.worlds.apply_world_seed_update` | `WorldSeedUpdateResponse` | `frontend/src/api/worlds.ts` |
 | `POST` | `/api/worlds/{world_id}/seed-update/dismiss` | `app.routers.worlds.dismiss_world_seed_update` | `WorldRecord` | `frontend/src/api/worlds.ts` |
 
@@ -580,6 +584,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/prop_spawn.py` | Critical-success situational room prop generation with strict power bounds. |
 
+#### `app.engine.routine_extractor`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/routine_extractor.py` | Constrained Clerk-model routine & route extraction for Magic Wand suggestions and opt-in party splits. |
+
 #### `app.engine.spatial_geometry`
 
 | File | Summary |
@@ -860,6 +870,7 @@ erDiagram
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
 | `frontend/src/components/chat/GmMarkdown.tsx` |
 | `frontend/src/components/chat/GmMentionPopover.tsx` |
+| `frontend/src/components/chat/GmMovementProposalCard.tsx` |
 | `frontend/src/components/chat/GmTalkDrawer.tsx` |
 | `frontend/src/components/chat/LiveStreamingTurnCard.tsx` |
 | `frontend/src/components/chat/SlashCommandPicker.tsx` |

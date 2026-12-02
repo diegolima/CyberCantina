@@ -1269,6 +1269,7 @@ def advance_routine_movement_plan(
     prev_world_timestamp: str | None = None,
     new_world_timestamp: str | None = None,
     co_located_hold: bool = False,
+    allow_initial_co_located_departure: bool = False,
 ) -> tuple[str, MovementPlan, list[MovementEvent]]:
     """Advance one Mode 2 daily clock routine unit deterministically."""
     if plan.status == "paused_in_player_party":
@@ -1360,7 +1361,9 @@ def advance_routine_movement_plan(
         and current_location_id == new_player_location_id
         and (co_located_hold or plan.status == "paused_on_scene")
     )
-    if co_located_hold or is_on_scene_start or is_on_scene_hold:
+    if not allow_initial_co_located_departure and (
+        co_located_hold or is_on_scene_start or is_on_scene_hold
+    ):
         return current_location_id, _sync_hold_plan(current_location_id, plan, new_world_timestamp or format_world_timestamp(new_dt)), []
 
     if elapsed_minutes <= 0 and new_dt <= prev_dt:
@@ -1773,6 +1776,103 @@ def advance_routine_movement_plan(
     return loc, next_plan, events
 
 
+def execute_excused_departure_step(
+    *,
+    unit_kind: Literal["party", "solo"],
+    unit_id: str,
+    unit_name: str,
+    party_id: str | None,
+    character_id: str | None,
+    current_location_id: str,
+    plan: MovementPlan,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    turn_elapsed_minutes: float,
+    player_location_id: str | None,
+    prev_world_timestamp: str | None,
+    new_world_timestamp: str | None,
+) -> tuple[str, MovementPlan, list[MovementEvent]]:
+    """Deterministically execute smart catch-up and step off-scene when an overdue Mode 2 unit excuses itself."""
+    if plan.mode != "routine" or not plan.routine_entries or plan.status == "paused_in_player_party":
+        return current_location_id, plan, []
+    anchor_ts = prev_world_timestamp or new_world_timestamp
+    if parse_world_timestamp(anchor_ts) is None:
+        return current_location_id, plan, []
+
+    eff_elapsed = max(float(turn_elapsed_minutes or 0.0), MIN_EFFECTIVE_LEG_MINUTES)
+    base_plan = plan.model_copy(
+        update={
+            "status": "dwelling" if plan.status == "paused_on_scene" else plan.status,
+            "status_reason": None,
+            "delayed_target_location_id": None,
+            "delayed_target_time": None,
+            "delayed_label": None,
+            "intended_departure_time": None,
+            "late_by_minutes": 0,
+        }
+    )
+    stepped_loc, stepped_plan, sub_events = advance_routine_movement_plan(
+        unit_kind=unit_kind,
+        unit_id=unit_id,
+        unit_name=unit_name,
+        party_id=party_id,
+        character_id=character_id,
+        current_location_id=current_location_id,
+        plan=base_plan,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        elapsed_minutes=eff_elapsed,
+        start_player_location_id=None,
+        new_player_location_id=player_location_id,
+        prev_world_timestamp=anchor_ts,
+        new_world_timestamp=new_world_timestamp or anchor_ts,
+        co_located_hold=False,
+        allow_initial_co_located_departure=True,
+    )
+    if stepped_loc == current_location_id and not stepped_plan.in_transit:
+        return stepped_loc, stepped_plan, sub_events
+
+    first_hop = (
+        stepped_plan.waypoints[1]
+        if stepped_plan.in_transit and len(stepped_plan.waypoints) >= 2
+        else next(
+            (ev.to_location_id for ev in sub_events if ev.to_location_id and ev.to_location_id != current_location_id),
+            stepped_loc,
+        )
+    )
+    next_wp = (
+        stepped_plan.waypoints[1]
+        if stepped_plan.in_transit and len(stepped_plan.waypoints) >= 2
+        else None
+    )
+    ratio = next((ev.progress_ratio for ev in sub_events if ev.progress_ratio is not None), None)
+    if first_hop and first_hop != current_location_id:
+        hop_label = location_names.get(first_hop, first_hop)
+        note = f"{unit_name} excused themselves and headed toward {hop_label}."
+    else:
+        note = f"{unit_name} excused themselves and left."
+
+    departure_ev = MovementEvent(
+        unit_kind=unit_kind,
+        unit_id=unit_id,
+        unit_name=unit_name,
+        party_id=party_id,
+        character_id=character_id,
+        kind="excused_departure",
+        from_location_id=current_location_id,
+        to_location_id=first_hop or stepped_loc,
+        next_waypoint_id=next_wp,
+        progress_ratio=ratio,
+        note=note,
+    )
+    filtered_sub = [
+        ev for ev in sub_events if ev.kind not in ("in_transit", "moved")
+    ]
+    return stepped_loc, stepped_plan, [departure_ev, *filtered_sub]
+
+
 def advance_movement_plan(
     *,
     unit_kind: Literal["party", "solo"],
@@ -1791,6 +1891,7 @@ def advance_movement_plan(
     prev_world_timestamp: str | None = None,
     new_world_timestamp: str | None = None,
     co_located_hold: bool = False,
+    allow_initial_co_located_departure: bool = False,
 ) -> tuple[str, MovementPlan, list[MovementEvent]]:
     """Advance one unit's MovementPlan deterministically by elapsed_minutes (Mode 1 or Mode 2)."""
     if plan.mode == "routine":
@@ -2534,15 +2635,21 @@ def mask_movement_events_for_player(
             )
         else:
             safe_anchor = "" if from_hidden else ev.from_location_id
+            if ev.kind == "in_transit":
+                masked_note = f"{ev.unit_name} is in transit."
+            elif ev.kind == "excused_departure":
+                masked_note = f"{ev.unit_name} excused themselves and left."
+            elif ev.kind == "auto_extracted_routine":
+                masked_note = f"{ev.unit_name} adopted a scheduled routine."
+            else:
+                masked_note = f"{ev.unit_name} is moving off-screen."
             masked.append(
                 ev.model_copy(
                     update={
                         "from_location_id": safe_anchor,
                         "to_location_id": safe_anchor,
                         "next_waypoint_id": None,
-                        "note": f"{ev.unit_name} is in transit."
-                        if ev.kind == "in_transit"
-                        else f"{ev.unit_name} is moving off-screen.",
+                        "note": masked_note,
                     }
                 )
             )

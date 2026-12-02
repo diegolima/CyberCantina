@@ -1084,10 +1084,16 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "routine",
       "schedule",
       "clock",
+      "Daily Routines",
+      "daily routine",
       "departure",
+      "excuse self",
+      "excused departure",
+      "schedule pressure",
+      "suggest routine",
     ],
     inOneLine:
-      "Parties group co-located characters so companions travel together across exits while off-screen NPC parties and solo NPCs can follow ordered routes or daily clock routines.",
+      "Parties group co-located characters so companions travel together across exits while off-screen NPC parties and solo NPCs can follow ordered routes or daily clock routines—and excuse themselves when overdue.",
     scales: [
       {
         label: PARTY_SPEC.syntax,
@@ -1111,24 +1117,25 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "cyan",
       },
       {
-        label: "Daily Routines",
-        rangeOrTag: "HH:MM Clock",
+        label: "Daily Routines & Excused Departures",
+        rangeOrTag: "HH:MM Clock · >= 15m Late",
         meaning:
-          "Timed daily stops (requires YYYY-MM-DD HH:MM clock) that compute shortest-path departure lead times, pause cleanly for conversations while signaling overdue/upcoming schedule pressure, and fast-forward across multi-day skips.",
+          "Timed daily stops (requires YYYY-MM-DD HH:MM clock) pause while chatting until 15+ minutes overdue, when unrestrained solo NPCs or NPC-party leaders can choose excuse_self during Phase 3 to depart politely; followers may still choose stay_behind to split off cleanly.",
         accent: "amber",
       },
     ],
     howItChanges: [
-      "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader, optional goal, and (on parseable YYYY-MM-DD HH:MM clocks) an initial Daily Routine when 2+ non-secret spawn locations exist (Character Greeting openings require at least one character starting with you).",
+      "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader, optional goal, and (on parseable YYYY-MM-DD HH:MM clocks) a Daily Routine drafted manually or via the Sparkles Magic Wand ('Suggest Routine') when 2+ non-secret spawn locations exist.",
       "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
-      "If a party splits across rooms, any 2+ cluster staying together remains an NPC-only party while isolated singletons leave cleanly (and 2-member NPC parties splitting down to 1 transfer any active off-screen route or daily routine to that remaining solo character).",
-      "Off-screen NPC parties and solo NPCs can be assigned either deterministic Ordered Waypoint routes (Manual / Cyclic) or Daily Routine schedules in the Party Management modal; Daily Routines compute shortest-path travel lead times so travelers depart on time to arrive by HH:MM, pause politely when co-located with you while surfacing 'Soon'/'Late' schedule cues, and smoothly catch up after you leave.",
-      "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret transit waypoints and secret routine stop labels in Player Mode.",
+      "If a party splits across rooms—or an NPC-party leader excuses themselves while a follower picks stay_behind—any 2+ cluster remaining together stays an NPC-only party while isolated singletons leave cleanly (and 2-member NPC parties splitting down to 1 transfer any active route or routine to that remaining solo character).",
+      "On static stay turns when an overdue (late by 15+ minutes) solo NPC or NPC-party leader is unrestrained, Phase 3 cognition unlocks excuse_self so Phase 4 narrates a grounded farewell and Phase 5 steps them onto their next stop without double-advancing.",
+      "In the Party Management modal, use the Sparkles Magic Wand ('Suggest Route/Routine') to ask Clerk for a room-grounded route or daily routine, or ask Neuromancer in GM Talk to propose an interactive confirmable movement plan card; an opt-in World Settings toggle can also auto-extract routines when new NPC parties form.",
+      "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret departure destinations, transit waypoints, and secret routine stop labels in Player Mode.",
       "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically and re-anchors active routes cleanly.",
     ],
     effectOnPlay: [
       "Non-party NPCs stay behind in their current room when you depart rather than teleporting silently with you.",
-      "Party membership is snapshotted per turn node, so branching, swiping, or deleting restores exact group lineups.",
+      "Party membership and movement plans are snapshotted per turn node, so branching, swiping, or deleting restores exact group lineups and schedules.",
     ],
     underTheHood: {
       summary:
@@ -1141,6 +1148,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     relatedTopicIds: [
       "spatial-links-travel",
       "care-dyadic-bonds",
+      "gm-neuromancer",
       "gm-overrides-locks",
     ],
   },
@@ -1788,9 +1796,13 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "agentic tools",
       "clerk",
       "spoiler",
+      "movement plan",
+      "routine",
+      "get_movement_plans",
+      "propose_movement_plan",
     ],
     inOneLine:
-      "Neuromancer is your zero-mutation out-of-character GM assistant for recapping turns, querying lore, checking CyberCantina game rules via @mechanics, and drafting human-confirmed Codex entries.",
+      "Neuromancer is your out-of-character GM assistant for recapping turns, querying lore, checking CyberCantina rules via @mechanics, and drafting human-confirmed Codex entries or NPC movement plans.",
     scales: [
       {
         label: GM_SPEC.syntax,
@@ -1803,28 +1815,30 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "Spoiler Boundary",
         rangeOrTag: "Tracks GM Mode",
         meaning:
-          "Spoiler-Safe hides unrevealed secrets, unvisited areas, and NPC private thoughts; GM Mode unlocks full behind-the-scenes visibility.",
+          "Spoiler-Safe hides unrevealed secrets, unvisited areas, secret routine stops/rationales, and NPC private thoughts; GM Mode unlocks full behind-the-scenes visibility.",
         accent: "emerald",
       },
       {
         label: "GM Agentic Tools (Opt-In)",
         rangeOrTag: "Primary or Clerk Role",
         meaning:
-          "Optional native read-only lookups across Codex, turns, cast, and visited rooms—plus lookup_game_rules when @mechanics is active; can run on Clerk while prose stays on Primary.",
+          "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_codex_entry and propose_movement_plan cards; can run on Clerk while prose stays on Primary.",
         accent: "cyan",
       },
     ],
     howItChanges: [
       "Type @ inside GM Mode to browse or live-search Characters, Lore, Locations, Containers, Turns, and Game Mechanics (@mechanics:).",
       "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
+      "Ask Neuromancer to inspect active patrols/schedules (get_movement_plans) or stage a new route, daily routine, or plan removal (propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply.",
       "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card.",
     ],
     effectOnPlay: [
-      "Conversations with Neuromancer never advance the World Clock, mutate CARE states, or pollute story turns.",
-      "Confirmed Draft Codex entries save strictly to the active branch and index immediately for future RAG recall.",
+      "Conversations with Neuromancer never advance the World Clock, mutate CARE states, or add story turns.",
+      "Confirmed Codex entries and confirmed movement plan proposals write strictly to the active branch.",
     ],
     relatedTopicIds: [
       "gm-mode",
+      "spatial-parties",
       "timelines-major-events",
       "memory-lore-flags",
     ],

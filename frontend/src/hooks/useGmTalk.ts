@@ -8,6 +8,8 @@ import type {
   GmMentionCategory,
   GmMentionRef,
   GmModelRole,
+  GmMovementPlanProposalDraft,
+  GmMovementProposal,
   GmSourceRef,
   WorldLoreNodeDraft,
 } from "../types";
@@ -101,6 +103,12 @@ export interface UseGmTalkReturn {
     replaceLoreId: string | null
   ) => Promise<void>;
   cancelCodexProposal: (messageId: string, proposalId: string) => Promise<void>;
+  confirmMovementProposal: (
+    messageId: string,
+    proposalId: string,
+    draft: GmMovementPlanProposalDraft
+  ) => Promise<void>;
+  cancelMovementProposal: (messageId: string, proposalId: string) => Promise<void>;
 }
 
 export function useGmTalk({
@@ -458,6 +466,8 @@ export function useGmTalk({
                 content: partial,
                 mentions: [],
                 sources: [],
+                proposals: [],
+                movement_proposals: [],
                 created_at: new Date().toISOString(),
               },
             ]);
@@ -700,6 +710,22 @@ export function useGmTalk({
     []
   );
 
+  const updateMovementProposalInMessage = useCallback(
+    (
+      messageId: string,
+      updater: (proposals: GmMovementProposal[]) => GmMovementProposal[]
+    ) => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, movement_proposals: updater(m.movement_proposals ?? []) }
+            : m
+        )
+      );
+    },
+    []
+  );
+
   const draftCodexEntry = useCallback(
     async (messageId: string) => {
       if (isStreamingRef.current || isCampaignStreaming || draftingMessageId) return;
@@ -815,6 +841,82 @@ export function useGmTalk({
     [campaignId, savingProposalId, updateProposalInMessage]
   );
 
+  const confirmMovementProposal = useCallback(
+    async (
+      messageId: string,
+      proposalId: string,
+      draft: GmMovementPlanProposalDraft
+    ) => {
+      if (savingProposalId) return;
+      setSavingProposalId(proposalId);
+      setProposalErrors((prev) => {
+        const next = { ...prev };
+        delete next[proposalId];
+        return next;
+      });
+      try {
+        const res = await gmApi.confirmGmMovementProposal(campaignId, proposalId, {
+          proposal_message_id: messageId,
+          draft,
+        });
+        if (!isMountedRef.current) return;
+        updateMovementProposalInMessage(messageId, (existing) =>
+          existing.map((prop) =>
+            prop.id === proposalId
+              ? res.proposal ?? { ...prop, status: "confirmed", draft }
+              : prop
+          )
+        );
+        onCampaignBundleChange?.(res.bundle);
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        const detail =
+          err instanceof Error
+            ? err.message
+            : "Could not apply movement plan proposal.";
+        setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
+      } finally {
+        if (isMountedRef.current) {
+          setSavingProposalId(null);
+        }
+      }
+    },
+    [campaignId, onCampaignBundleChange, savingProposalId, updateMovementProposalInMessage]
+  );
+
+  const cancelMovementProposal = useCallback(
+    async (messageId: string, proposalId: string) => {
+      if (savingProposalId) return;
+      setSavingProposalId(proposalId);
+      setProposalErrors((prev) => {
+        const next = { ...prev };
+        delete next[proposalId];
+        return next;
+      });
+      try {
+        const res = await gmApi.cancelGmMovementProposal(campaignId, proposalId);
+        if (!isMountedRef.current) return;
+        updateMovementProposalInMessage(messageId, (existing) =>
+          existing.map((prop) =>
+            prop.id === proposalId ? res.proposal : prop
+          )
+        );
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        const detail =
+          err instanceof Error
+            ? err.message
+            : "Could not dismiss movement plan proposal.";
+        setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
+      } finally {
+        if (isMountedRef.current) {
+          setSavingProposalId(null);
+        }
+      }
+    },
+    [campaignId, savingProposalId, updateMovementProposalInMessage]
+  );
+
   // Keep mentionSelectedIndex clamped when candidate list shrinks
   useEffect(() => {
     const maxLen =
@@ -877,5 +979,7 @@ export function useGmTalk({
     draftCodexEntry,
     confirmCodexProposal,
     cancelCodexProposal,
+    confirmMovementProposal,
+    cancelMovementProposal,
   };
 }

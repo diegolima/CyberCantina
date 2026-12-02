@@ -43,12 +43,17 @@ from app.engine.mentions import (
     MentionTargetScope,
     decompose_user_message,
 )
-from app.engine.movement import advance_all_offscreen_movements
+from app.engine.movement import (
+    advance_all_offscreen_movements,
+    build_movement_plan,
+    compute_non_secret_reachable_location_ids,
+)
 from app.engine.parties import (
     find_member_party,
     resolve_phase5_spatial_and_parties,
 )
-from app.schemas.party import MovementPlan, PartyEventDelta
+from app.engine.routine_extractor import extract_party_routine_from_turn
+from app.schemas.party import MovementEvent, MovementPlan, PartyEventDelta, USER_PARTY_MEMBER_ID
 from app.engine.phase2_context import resolve_character_previous_state
 from app.engine.spatial_geometry import (
     CandidateKnownLocation,
@@ -81,7 +86,6 @@ from app.schemas.character import (
     normalize_item_key,
     sanitize_character_markup,
 )
-from app.schemas.party import USER_PARTY_MEMBER_ID
 from app.schemas.persona import (
     PersonaItemInstance,
     PersonaRecord,
@@ -130,6 +134,7 @@ from app.schemas.world import (
     normalize_edge_distance_mode,
     normalize_edge_is_vertical,
     normalize_edge_speed_modifier,
+    resolve_revealed_edge_pairs,
 )
 
 from app.engine.clerk.episodic import (
@@ -577,6 +582,7 @@ async def run_phase5_post_turn_clerk(
                 candidate_secrets.append(ln)
     world_for_secrets = None
     gm_unlocked_spatial = False
+    auto_extract_enabled = False
     candidate_known_locations: list[CandidateKnownLocation] = []
     prior_revealed_edge_ids_spatial = {
         *(
@@ -590,8 +596,12 @@ async def run_phase5_post_turn_clerk(
     try:
         camp_for_spatial = repo.get_campaign(campaign_id)
         gm_unlocked_spatial = bool(camp_for_spatial.world_settings.unlock_lore)
+        auto_extract_enabled = bool(
+            getattr(camp_for_spatial.world_settings, "auto_extract_party_routines", False)
+        )
     except Exception:
         gm_unlocked_spatial = False
+        auto_extract_enabled = False
     try:
         world_for_secrets = repo.get_world(
             world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign_id
@@ -1591,6 +1601,9 @@ async def run_phase5_post_turn_clerk(
         and not (st.movement_plan is not None and st.movement_plan.in_transit)
     }
 
+    excused_departed_party_ids: set[str] = set()
+    excused_departed_char_ids: set[str] = set()
+    excused_in_transit_char_ids: set[str] = set()
     resolved_parties, resolved_end_locs, party_event_delta = resolve_phase5_spatial_and_parties(
         prior_parties=list(completed_turn.world_snapshot.parties or []),
         start_location_id=active_location.id,
@@ -1608,6 +1621,19 @@ async def run_phase5_post_turn_clerk(
         edges=world_rec.edges if world_rec is not None else (),
         valid_location_ids={loc.id for loc in world_rec.locations} if world_rec is not None else set(),
         world_timestamp=new_timestamp,
+        prev_world_timestamp=current_timestamp,
+        turn_elapsed_minutes=turn_elapsed,
+        prev_physical_stances={
+            cid: st.physical_stance for cid, st in prev_states_by_char.items()
+        },
+        location_names=(
+            {loc.id: loc.name for loc in world_rec.locations}
+            if world_rec is not None
+            else {active_location.id: active_location.name}
+        ),
+        excused_departed_party_ids_out=excused_departed_party_ids,
+        excused_departed_char_ids_out=excused_departed_char_ids,
+        excused_in_transit_char_ids_out=excused_in_transit_char_ids,
     )
     updated_world_snapshot.parties = resolved_parties
 
@@ -1755,7 +1781,10 @@ async def run_phase5_post_turn_clerk(
                 prev_st.physical_context,
                 c_delta.physical_stance,
                 c_delta.physical_context,
-                location_changed=(char_loc_id != prev_st.current_location_id),
+                location_changed=(
+                    char_loc_id != prev_st.current_location_id
+                    or ch.id in excused_in_transit_char_ids
+                ),
                 time_elapsed_minutes=char_idle_elapsed,
             )
             if char_reset_reason is not None:
@@ -1858,9 +1887,11 @@ async def run_phase5_post_turn_clerk(
             post_care_by_char[ch.id] = post_care
             all_public_witness_events.extend(witness_evs)
 
-        # Co-present witness coupling strictly across characters sharing start_loc -> end_loc
+        # Co-present witness coupling strictly across characters sharing start_loc -> end_loc (excluding excused in-transit)
         co_present_throughout_ids = {
-            cid for cid, end_loc in end_loc_by_char.items() if end_loc == new_location_id
+            cid
+            for cid, end_loc in end_loc_by_char.items()
+            if end_loc == new_location_id and cid not in excused_in_transit_char_ids
         }
         coupled_care_by_char = apply_co_present_witness_coupling(
             post_care_by_char,
@@ -1965,12 +1996,106 @@ async def run_phase5_post_turn_clerk(
             start_player_location_id=active_location.id,
             new_player_location_id=new_location_id,
             elapsed_minutes=turn_elapsed,
-            skip_party_ids=pre_on_scene_party_ids,
-            skip_character_ids=pre_on_scene_char_ids,
+            skip_party_ids=pre_on_scene_party_ids | excused_departed_party_ids,
+            skip_character_ids=pre_on_scene_char_ids | excused_departed_char_ids,
             prev_world_timestamp=current_timestamp,
             new_world_timestamp=new_timestamp,
         )
         updated_world_snapshot.parties = final_parties
+
+        # 4.3. Opt-in Phase 5 Clerk Routine Extraction ONLY for newly formed/converted NPC parties
+        if auto_extract_enabled and party_event_delta is not None and not is_narrator_turn:
+            prior_parties_by_id = {
+                p.id: p for p in (completed_turn.world_snapshot.parties or [])
+            }
+            formed_set = set(party_event_delta.formed_party_ids or [])
+            converted_set = {
+                pid
+                for pid in (party_event_delta.updated_party_ids or [])
+                if pid in prior_parties_by_id
+                and USER_PARTY_MEMBER_ID in prior_parties_by_id[pid].member_ids
+            }
+            newly_npc_party_ids = formed_set | converted_set
+            if newly_npc_party_ids:
+                if gm_unlocked_spatial:
+                    ext_allowed_locs = list(world_rec.locations)
+                else:
+                    ext_rev_ids = set(updated_world_snapshot.revealed_edge_ids or ())
+                    ext_rev_pairs = resolve_revealed_edge_pairs(world_rec.edges, ext_rev_ids)
+                    ext_start_id = next(
+                        (loc.id for loc in world_rec.locations if loc.is_starting_location),
+                        world_rec.locations[0].id if world_rec.locations else new_location_id,
+                    )
+                    ext_reach_ids = compute_non_secret_reachable_location_ids(
+                        world_rec.locations,
+                        world_rec.edges,
+                        start_location_id=ext_start_id,
+                        revealed_edge_ids=ext_rev_ids,
+                        revealed_edge_pairs=ext_rev_pairs,
+                        visited_location_ids=updated_world_snapshot.visited_location_ids or (),
+                        current_location_id=new_location_id,
+                    )
+                    ext_allowed_locs = [loc for loc in world_rec.locations if loc.id in ext_reach_ids]
+                ext_valid_loc_ids = {loc.id for loc in ext_allowed_locs}
+                refreshed_parties: list[object] = []
+                for p in updated_world_snapshot.parties:
+                    if (
+                        p.id in newly_npc_party_ids
+                        and USER_PARTY_MEMBER_ID not in p.member_ids
+                        and p.movement_plan is None
+                        and p.location_id in ext_valid_loc_ids
+                        and len(ext_allowed_locs) >= 2
+                    ):
+                        extracted = await extract_party_routine_from_turn(
+                            party_name=p.name or "Group",
+                            member_names=[char_name_map.get(m, m) for m in p.member_ids],
+                            party_location_id=p.location_id,
+                            shared_goal=p.shared_goal,
+                            user_message=completed_turn.user_message or "",
+                            turn_prose=completed_turn.raw_prose or "",
+                            allowed_locations=ext_allowed_locs,
+                            edges=world_rec.edges,
+                            world_timestamp=new_timestamp,
+                            clerk_profile=clerk_prof,
+                        )
+                        if extracted.has_routine:
+                            try:
+                                built_plan = build_movement_plan(
+                                    mode=extracted.mode,
+                                    current_location_id=p.location_id,
+                                    target_location_ids=extracted.target_location_ids,
+                                    routine_entries=extracted.routine_entries,
+                                    loop=extracted.loop,
+                                    dwell_minutes=extracted.dwell_minutes,
+                                    unit_speed_modifier=extracted.unit_speed_modifier,
+                                    edges=world_rec.edges,
+                                    valid_location_ids=ext_valid_loc_ids,
+                                    player_location_id=new_location_id,
+                                    world_timestamp=new_timestamp,
+                                )
+                                p = p.model_copy(update={"movement_plan": built_plan})
+                                stop_count = (
+                                    len(built_plan.routine_entries)
+                                    if built_plan.mode == "routine"
+                                    else len(built_plan.target_location_ids)
+                                )
+                                mode_desc = "daily routine" if built_plan.mode == "routine" else "patrol route"
+                                movement_events.append(
+                                    MovementEvent(
+                                        unit_kind="party",
+                                        unit_id=p.id,
+                                        unit_name=p.name or "Group",
+                                        party_id=p.id,
+                                        kind="auto_extracted_routine",
+                                        from_location_id=p.location_id,
+                                        to_location_id=p.location_id,
+                                        note=f"{p.name or 'Group'} adopted a {stop_count}-stop {mode_desc}.",
+                                    )
+                                )
+                            except Exception:
+                                pass
+                    refreshed_parties.append(p)
+                updated_world_snapshot.parties = refreshed_parties  # type: ignore[assignment]
 
     touched_char_ids = (
         set(phase5_char_plans.keys())

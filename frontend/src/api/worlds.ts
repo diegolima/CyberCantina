@@ -3,6 +3,8 @@ import type {
   LocationContainer,
   LocationEdge,
   LocationNode,
+  MovementPlanSuggestPayload,
+  MovementPlanSuggestResponse,
   SeedUpdateRequest,
   WorldMapDraft,
   WorldMapReimagineRequest,
@@ -216,6 +218,20 @@ export const worldsApi = {
       `${API_BASE}/worlds/${worldId}/seed-update/dismiss`,
       {
         method: "POST",
+      }
+    ),
+
+  suggestWorldMovementPlan: (
+    worldId: string,
+    payload: MovementPlanSuggestPayload,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<MovementPlanSuggestResponse>(
+      `${API_BASE}/worlds/${encodeURIComponent(worldId)}/movement-plan/suggest`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
       }
     ),
 };

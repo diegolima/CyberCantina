@@ -14,11 +14,24 @@ from app.db.repository import (
 from app.dependencies import (
     get_effective_user_model_settings,
     get_repo,
+    resolve_effective_models,
     run_entity_pruner,
 )
 from app.engine.clerk_placement import generate_clerk_starting_placement
-from app.engine.movement import is_world_clock_parseable
+from app.engine.llm_client import ContentFilterBlockedError
+from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
+    is_world_clock_parseable,
+)
+from app.engine.parties import default_party_name
 from app.engine.phase5_clerk import summarize_turn_for_bookmark
+from app.engine.routine_extractor import suggest_unit_movement_plan
+from app.providers.local_relay import (
+    RelayRemoteError,
+    RelayUnavailableError,
+    relay_tab_context,
+    relay_user_context,
+)
 from app.prompts.defaults import (
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
     PROMPT_KEY_CLERK_WORLD_START_PLACEMENT,
@@ -28,6 +41,7 @@ from app.schemas.character import (
     CharacterObjectiveOverrideRequest,
     CharacterRecord,
 )
+from app.schemas.party import MovementPlanSuggestRequest, MovementPlanSuggestResponse
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.physical import PhysicalStateOverrideRequest
 from app.schemas.turn import (
@@ -37,7 +51,9 @@ from app.schemas.turn import (
     CampaignWorldSettings,
     TurnNodeRecord,
 )
+from app.schemas.world import resolve_revealed_edge_pairs
 from app.security.log_sanitize import sanitize_log_value
+from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
 from fastapi import (
     BackgroundTasks,
     Depends,
@@ -694,6 +710,11 @@ def update_campaign_world_settings(
                 if req.auto_spawn_props_on_search_crit is not None
                 else existing.auto_spawn_props_on_search_crit
             ),
+            auto_extract_party_routines=(
+                req.auto_extract_party_routines
+                if req.auto_extract_party_routines is not None
+                else existing.auto_extract_party_routines
+            ),
             narrative_voice=existing.narrative_voice,
             routing_mode=next_routing_mode,
             pinned_routing_rule_id=next_pinned_rule_id,
@@ -705,6 +726,152 @@ def update_campaign_world_settings(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/campaigns/{campaign_id}/movement-plan/suggest",
+    response_model=MovementPlanSuggestResponse,
+)
+async def suggest_campaign_movement_plan(
+    campaign_id: str,
+    req: MovementPlanSuggestRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> MovementPlanSuggestResponse:
+    """Draft a constrained Clerk movement/routine suggestion for an in-campaign party or solo NPC."""
+    repo = _resolve_facade_attr("get_repo", get_repo)()
+    try:
+        bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
+
+    valid_turn_ids = {t.id for t in bundle.active_branch_turns}
+    try:
+        world_rec = repo.get_world(
+            bundle.campaign.world_id,
+            owner_id=current_user.id,
+            valid_turn_ids=valid_turn_ids,
+            campaign_id=campaign_id,
+        )
+        full_locations = list(world_rec.locations)
+        world_edges = list(world_rec.edges)
+    except Exception:
+        full_locations = list(bundle.visible_locations)
+        world_edges = list(bundle.visible_edges)
+
+    unlock_lore = bool(bundle.campaign.world_settings.unlock_lore)
+    snap = bundle.current_world_snapshot
+    if unlock_lore:
+        allowed_locations = full_locations
+    else:
+        rev_ids = set(snap.revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
+        start_id = next(
+            (loc.id for loc in full_locations if loc.is_starting_location),
+            full_locations[0].id if full_locations else bundle.active_location.id,
+        )
+        reachable_ids = compute_non_secret_reachable_location_ids(
+            full_locations,
+            world_edges,
+            start_location_id=start_id,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            visited_location_ids=snap.visited_location_ids or (),
+            current_location_id=bundle.active_location.id,
+        )
+        allowed_locations = [loc for loc in full_locations if loc.id in reachable_ids]
+
+    allowed_ids = {loc.id for loc in allowed_locations}
+    if not allowed_locations:
+        raise HTTPException(status_code=422, detail="No routable locations available on this branch.")
+
+    unit_name = (req.unit_name or "").strip()
+    start_loc_id = (req.start_location_id or "").strip() or None
+    shared_goal = (req.shared_goal or "").strip() or None
+    char_summaries: list[str] = []
+
+    if req.unit_kind == "party":
+        party_obj = next(
+            (p for p in (snap.parties or []) if req.unit_id and p.id == req.unit_id),
+            None,
+        )
+        eff_members = list(party_obj.member_ids) if party_obj is not None else [m for m in req.member_ids if m != "user"]
+        if party_obj is not None:
+            unit_name = unit_name or party_obj.name or default_party_name(
+                party_obj.member_ids,
+                {cid: c.name for cid, c in bundle.character_records.items()},
+            )
+            if not start_loc_id and party_obj.location_id in allowed_ids:
+                start_loc_id = party_obj.location_id
+            shared_goal = shared_goal or party_obj.shared_goal
+        for mid in eff_members:
+            ch = bundle.character_records.get(mid)
+            if ch is not None:
+                char_summaries.append(f"{ch.name}: {ch.tagline or ch.core_persona[:140]}")
+        unit_name = unit_name or default_party_name(
+            eff_members, {cid: c.name for cid, c in bundle.character_records.items()}
+        )
+    else:
+        cid = (req.unit_id or "").strip()
+        ch = bundle.character_records.get(cid)
+        if ch is None and req.unit_id:
+            raise HTTPException(status_code=404, detail=f"Character '{cid}' not found in campaign.")
+        if ch is not None:
+            unit_name = unit_name or ch.name
+            char_summaries.append(f"{ch.name}: {ch.tagline or ch.core_persona[:160]}")
+        st = bundle.character_states.get(cid)
+        if not start_loc_id and st is not None and st.current_location_id in allowed_ids:
+            start_loc_id = st.current_location_id
+        unit_name = unit_name or cid or "Traveler"
+
+    world_ts = snap.world_timestamp
+    clock_parseable = is_world_clock_parseable(world_ts)
+    eff = _resolve_facade_attr("resolve_effective_models", resolve_effective_models)(current_user.id)
+    origin_tab_id = relay_tab_context.get()
+    user_tok = relay_user_context.set(current_user.id)
+    tab_tok = relay_tab_context.set(origin_tab_id)
+    try:
+        res = await suggest_unit_movement_plan(
+            unit_kind=req.unit_kind,
+            unit_name=unit_name,
+            character_summaries=char_summaries,
+            allowed_locations=allowed_locations,
+            edges=world_edges,
+            start_location_id=start_loc_id if start_loc_id in allowed_ids else None,
+            shared_goal=shared_goal,
+            world_timestamp=world_ts,
+            preferred_mode=req.preferred_mode,
+            user_hint=req.hint,
+            clerk_profile=eff.clerk,
+        )
+        return MovementPlanSuggestResponse(
+            mode=res.mode,
+            routine_entries=res.routine_entries,
+            target_location_ids=res.target_location_ids,
+            loop=res.loop,
+            dwell_minutes=res.dwell_minutes,
+            unit_speed_modifier=res.unit_speed_modifier,
+            rationale=res.rationale,
+            clock_parseable=clock_parseable,
+        )
+    except RelayUnavailableError:
+        raise HTTPException(status_code=503, detail=_RELAY_ERROR_MESSAGES["relay_unavailable"]) from None
+    except RelayRemoteError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=_RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"]),
+        ) from None
+    except ContentFilterBlockedError:
+        raise HTTPException(status_code=422, detail="Route suggestion was blocked by content safety filters.") from None
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Unable to build route suggestion from available locations.") from None
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="Clerk could not suggest a route right now. Check your model provider and try again.",
+        ) from None
+    finally:
+        relay_tab_context.reset(tab_tok)
+        relay_user_context.reset(user_tok)
 
 
 @router.post("/api/campaigns/{campaign_id}/item-equip", response_model=CampaignStateBundle)

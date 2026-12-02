@@ -237,10 +237,19 @@ def _append_party_cognition_schema_fields(
 ) -> None:
     """Attach optional non-nullable flat enum party/travel fields when active on the turn."""
     if travel_intent_enum:
+        if "excuse_self" in travel_intent_enum:
+            t_desc = (
+                "Autonomous overdue-schedule decision: choose 'excuse_self' to excuse yourself and leave now, "
+                "or 'default' to stay in the scene."
+            )
+        elif "follow_player" in travel_intent_enum:
+            t_desc = "Explicit travel choice when player movement occurs this turn."
+        else:
+            t_desc = "Explicit decision on whether to depart ('default') or stay behind ('stay_behind')."
         ordered_props["travel_intent"] = {
             "type": "string",
             "enum": list(travel_intent_enum),
-            "description": "Explicit travel choice when player movement occurs this turn.",
+            "description": t_desc,
         }
         if "travel_intent" not in required_keys:
             required_keys.append("travel_intent")

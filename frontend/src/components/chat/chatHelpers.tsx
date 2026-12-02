@@ -81,6 +81,7 @@ export interface ChatStageProps {
   ) => Promise<string>;
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onOpenCodex?: () => void;
+  onOpenPartyModal?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onOpenChapterInStory?: (chapterId: string) => void;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;

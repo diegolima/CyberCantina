@@ -244,6 +244,7 @@ class CampaignWorldSettingsPatchRequest(BaseModel):
     describe_on_first_visit: bool | None = None
     unlock_lore: bool | None = None
     auto_spawn_props_on_search_crit: bool | None = None
+    auto_extract_party_routines: bool | None = None
     routing_mode: CampaignRoutingMode | None = None
     pinned_routing_rule_id: str | None = Field(default=None, max_length=64)
 

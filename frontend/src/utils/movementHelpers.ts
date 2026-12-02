@@ -1012,3 +1012,19 @@ export function getPlayerArrivalEventsFromTurn(
   if (!events || events.length === 0) return [];
   return events.filter((ev) => ev.kind === "arrived_at_player_location");
 }
+
+export function getExcusedDepartureEventsFromTurn(
+  postTurn: PostTurnStateDelta | null | undefined
+): MovementEvent[] {
+  const events = postTurn?.party_event_delta?.movement_events;
+  if (!events || events.length === 0) return [];
+  return events.filter((ev) => ev.kind === "excused_departure");
+}
+
+export function getAutoExtractedRoutineEventsFromTurn(
+  postTurn: PostTurnStateDelta | null | undefined
+): MovementEvent[] {
+  const events = postTurn?.party_event_delta?.movement_events;
+  if (!events || events.length === 0) return [];
+  return events.filter((ev) => ev.kind === "auto_extracted_routine");
+}

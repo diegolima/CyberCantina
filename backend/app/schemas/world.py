@@ -656,6 +656,10 @@ class WorldGlobalRules(BaseModel):
         default=False,
         description="Default campaign setting: allow Critical Success on /search to materialize a bounded situational prop in empty locations (max once per location).",
     )
+    auto_extract_party_routines: bool = Field(
+        default=False,
+        description="Default campaign setting: opt-in Phase 5 Clerk extraction to draft a cyclical routine when a turn newly forms or converts an NPC-only party without a movement plan.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -1711,6 +1715,7 @@ CANONICAL_WORLD_GLOBAL_RULE_KEYS: frozenset[str] = frozenset(
         "starting_timestamp",
         "describe_on_first_visit",
         "auto_spawn_props_on_search_crit",
+        "auto_extract_party_routines",
     }
 )
 LEGACY_DEPRECATED_WORLD_GLOBAL_RULE_KEYS: frozenset[str] = frozenset(

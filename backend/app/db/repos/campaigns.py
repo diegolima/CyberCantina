@@ -296,6 +296,9 @@ class CampaignsMixin:
             auto_spawn_props_on_search_crit=getattr(
                 world.global_rules, "auto_spawn_props_on_search_crit", False
             ),
+            auto_extract_party_routines=getattr(
+                world.global_rules, "auto_extract_party_routines", False
+            ),
             narrative_voice=effective_narrative_voice,
         )
 

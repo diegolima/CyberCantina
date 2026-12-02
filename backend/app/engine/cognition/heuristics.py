@@ -53,6 +53,7 @@ class PriorCognitionCue:
     observable_action_hint: str
     roll_outcome_tier: CanonicalOutcomeTier | None = None
     observable_consequence_hint: str = ""
+    travel_intent: TravelIntent = "default"
 
 
 def compute_heuristic_party_invite_decision(
@@ -327,10 +328,16 @@ def heuristic_character_cognition(
             ]
 
     travel_intent: TravelIntent = "default"
-    if pre_turn.spatial_intent != "stay":
-        allowed_travel = resolve_character_travel_intent_enum(
-            character.id, active_parties or [], eff_loc
-        )
+    allowed_travel = resolve_character_travel_intent_enum(
+        character.id,
+        active_parties or [],
+        eff_loc,
+        player_moving=(pre_turn.spatial_intent != "stay"),
+        choice_resolution=choice_resolution,
+        character_state=previous_state,
+        pre_turn=pre_turn,
+    )
+    if allowed_travel:
         travel_intent = _compute_heuristic_travel_intent(
             user_message=user_message,
             character=character,

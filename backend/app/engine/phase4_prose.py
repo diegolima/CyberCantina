@@ -165,6 +165,18 @@ def build_offline_simulated_prose(
     # Narrative dialogue and action for the active character
     target_exit = neighbors[0] if neighbors else None
     cogs_lookup = established_cognitions or {}
+    actor_cog = cogs_lookup.get(character.id) or established_cognition
+    excusing_chars = [
+        ch
+        for ch in (present_characters or [character])
+        if (
+            (c_item := cogs_lookup.get(ch.id) or (established_cognition if ch.id == character.id else None))
+            is not None
+            and not c_item.skipped
+            and getattr(c_item, "travel_intent", "default") == "excuse_self"
+        )
+    ]
+
     if pre_turn.party_action is not None:
         pa = pre_turn.party_action
         if pa.kind == "invite":
@@ -194,6 +206,18 @@ def build_offline_simulated_prose(
             action_prose = (
                 f"*{character.name} exhales slowly across {active_location.name} as the party disperses.*\n\n"
                 f"\"Then we're done traveling together. Watch yourself out there.\""
+            )
+    elif pre_turn.spatial_intent == "stay" and excusing_chars:
+        primary_excuse = excusing_chars[0]
+        if primary_excuse.id == character.id:
+            action_prose = (
+                f"*{character.name} checks the time in {active_location.name} and gives an apologetic nod.*\n\n"
+                f"\"I'm already running late for my appointment—I have to excuse myself and head out now.\""
+            )
+        else:
+            action_prose = (
+                f"*{primary_excuse.name} checks the time in {active_location.name}, excuses themselves urgently, "
+                f"and steps out while {character.name} watches them go.*"
             )
     elif pre_turn.spatial_intent in ("move_known", "connect_existing") and pre_turn.target_location_hint:
         actor_cog = cogs_lookup.get(character.id) or established_cognition

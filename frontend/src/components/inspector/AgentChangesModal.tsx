@@ -698,7 +698,11 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
                               const displayNote = destHidden
                                 ? ev.kind === "in_transit"
                                   ? `${ev.unit_name} is in transit.`
-                                  : `${ev.unit_name} is moving off-screen.`
+                                  : ev.kind === "excused_departure"
+                                    ? `${ev.unit_name} excused themselves and left.`
+                                    : ev.kind === "auto_extracted_routine"
+                                      ? `${ev.unit_name} adopted a scheduled routine.`
+                                      : `${ev.unit_name} is moving off-screen.`
                                 : ev.note || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`;
                               return (
                                 <div key={`${ev.unit_id}-${idx}`} style={{ color: "var(--accent-cyan)", fontSize: "0.74rem" }}>

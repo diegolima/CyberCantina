@@ -1,7 +1,7 @@
 export const USER_PARTY_MEMBER_ID = "user" as const;
 export const SECRET_ROUTINE_LOCATION_SENTINEL = "__secret__" as const;
 
-export type TravelIntent = "default" | "stay_behind" | "follow_player";
+export type TravelIntent = "default" | "stay_behind" | "follow_player" | "excuse_self";
 export type PartyInviteDecision = "accept" | "refuse";
 export type PartyActionKind = "invite" | "leave" | "kick" | "disband";
 export type PartyActionSource = "slash_command" | "party_modal";
@@ -19,6 +19,8 @@ export type MovementEventKind =
   | "in_transit"
   | "arrived_destination"
   | "arrived_at_player_location"
+  | "excused_departure"
+  | "auto_extracted_routine"
   | "rerouted"
   | "blocked";
 
@@ -149,4 +151,26 @@ export interface StartingNpcPartySpec {
 export interface LocationOverrideOptions {
   move_mode?: LocationOverrideMoveMode;
   accompanying_character_ids?: string[];
+}
+
+export interface MovementPlanSuggestPayload {
+  unit_kind: "party" | "character";
+  unit_id?: string | null;
+  unit_name?: string | null;
+  member_ids?: string[];
+  start_location_id?: string | null;
+  shared_goal?: string | null;
+  preferred_mode?: MovementPlanMode | null;
+  hint?: string | null;
+}
+
+export interface MovementPlanSuggestResponse {
+  mode: MovementPlanMode;
+  routine_entries: RoutineEntry[];
+  target_location_ids: string[];
+  loop: boolean;
+  dwell_minutes: number;
+  unit_speed_modifier: number;
+  rationale: string;
+  clock_parseable: boolean;
 }

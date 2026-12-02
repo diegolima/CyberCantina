@@ -21,6 +21,8 @@ from app.engine.mentions import (
     decompose_user_message,
 )
 from app.engine.parties import (
+    find_member_party,
+    is_unit_eligible_for_excused_departure,
     render_cognition_party_context,
     resolve_character_travel_intent_enum,
 )
@@ -48,7 +50,7 @@ from app.schemas.character import (
     CognitionBlock,
     format_item_names,
 )
-from app.schemas.party import PartyRecord
+from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.physical import format_physical_state_prompt_value
 from app.schemas.turn import (
@@ -127,6 +129,8 @@ async def run_character_cognition_agent(
     character_name_map: Mapping[str, str] | None = None,
     recent_arrivals_cue: str = "",
     non_secret_reachable_location_ids: set[str] | None = None,
+    leader_excusing_self: bool = False,
+    leader_excuse_eligible: bool = False,
 ) -> CognitionBlock:
     """Execute a single character subconscious cognition agent turn."""
     template = system_prompt_template or get_default_prompt(
@@ -238,8 +242,9 @@ async def run_character_cognition_agent(
         for c in prior_cues:
             roll_note = f" [Roll: {c.roll_outcome_tier}]" if c.roll_outcome_tier else ""
             conseq_note = f" Fallout: '{c.observable_consequence_hint}'." if c.observable_consequence_hint else ""
+            dep_note = " [Departing: excusing themselves to leave]" if c.travel_intent == "excuse_self" else ""
             cue_lines.append(
-                f"  - {c.character_name}: Outward manner: '{c.feeling_summary}'. Aim: '{c.want_summary}'. Action: '{c.observable_action_hint}'.{roll_note}{conseq_note}"
+                f"  - {c.character_name}: Outward manner: '{c.feeling_summary}'. Aim: '{c.want_summary}'. Action: '{c.observable_action_hint}'.{roll_note}{conseq_note}{dep_note}"
             )
         prior_cues_section = (
             "\nObservable Co-Present Character Actions & Postures this turn:\n"
@@ -503,7 +508,11 @@ async def run_character_cognition_agent(
         world_timestamp=world_timestamp,
         world_edges=world.edges,
         location_names={loc.id: loc.name for loc in world.locations},
+        valid_location_ids={loc.id for loc in world.locations},
         non_secret_reachable_location_ids=eff_reachable_ids,
+        choice_resolution=choice_resolution,
+        leader_excusing_self=leader_excusing_self,
+        leader_excuse_eligible=leader_excuse_eligible,
     )
     party_ctx_block = f"{party_cognition_section}\n\n" if party_cognition_section else ""
     arrivals_ctx_block = (
@@ -543,12 +552,21 @@ async def run_character_cognition_agent(
     p3_mod = sys.modules.get("app.engine.phase3_actor")
     active_client = getattr(p3_mod, "llm_client", llm_client) if p3_mod else llm_client
 
-    travel_intent_enum = (
-        resolve_character_travel_intent_enum(
-            character.id, eff_parties, active_location.id
-        )
-        if pre_turn.spatial_intent != "stay"
-        else None
+    travel_intent_enum = resolve_character_travel_intent_enum(
+        character.id,
+        eff_parties,
+        active_location.id,
+        player_moving=(pre_turn.spatial_intent != "stay"),
+        is_narrator=False,
+        pre_turn=pre_turn,
+        choice_resolution=choice_resolution,
+        character_state=previous_state,
+        world_timestamp=world_timestamp,
+        world_edges=world.edges,
+        valid_location_ids={loc.id for loc in world.locations},
+        non_secret_reachable_location_ids=eff_reachable_ids,
+        leader_excusing_self=leader_excusing_self,
+        leader_excuse_eligible=leader_excuse_eligible,
     )
     include_party_invite = bool(
         pre_turn.party_action is not None
@@ -723,6 +741,45 @@ async def run_phase3_multi_cognition(
         primary_id=primary_id,
         choice_target_ids=choice_target_ids,
     )
+    eligible_excuse_party_ids: set[str] = set()
+    if context.pre_turn.spatial_intent == "stay" and not context.is_narrator:
+        valid_loc_ids = {loc.id for loc in context.world.locations}
+        wt = context.leaf_turn.world_snapshot.world_timestamp
+        for p in context.active_parties or ():
+            if (
+                USER_PARTY_MEMBER_ID in p.member_ids
+                or p.location_id != context.active_location.id
+            ):
+                continue
+            elig, _ = is_unit_eligible_for_excused_departure(
+                p.movement_plan,
+                current_location_id=p.location_id,
+                world_timestamp=wt,
+                world_edges=context.world.edges,
+                valid_location_ids=valid_loc_ids,
+                non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
+            )
+            if elig:
+                eligible_excuse_party_ids.add(p.id)
+
+    if dispatch_mode != "parallel" and eligible_excuse_party_ids:
+        char_list = list(ordered_characters)
+        for p in context.active_parties or ():
+            if p.id not in eligible_excuse_party_ids:
+                continue
+            lid = p.leader_id
+            leader_idx = next((idx for idx, c in enumerate(char_list) if c.id == lid), None)
+            if leader_idx is None:
+                continue
+            follower_indices = [
+                idx
+                for idx, c in enumerate(char_list)
+                if c.id in p.member_ids and c.id != lid and c.id not in choice_target_ids
+            ]
+            if follower_indices and min(follower_indices) < leader_idx:
+                leader_obj = char_list.pop(leader_idx)
+                char_list.insert(min(follower_indices), leader_obj)
+        ordered_characters = char_list
     roster = [
         Phase3RosterEntry(
             character_id=c.id,
@@ -775,6 +832,12 @@ async def run_phase3_multi_cognition(
                 ) or resolve_character_previous_state(
                     context.branch_turns, char, context.active_location.id
                 )
+                c_party = find_member_party(context.active_parties or (), char.id)
+                l_excuse_eligible = bool(
+                    c_party is not None
+                    and c_party.id in eligible_excuse_party_ids
+                    and c_party.leader_id != char.id
+                )
                 async with semaphore:
                     cog = await run_character_cognition_agent(
                         user_message=context.user_message,
@@ -810,6 +873,7 @@ async def run_phase3_multi_cognition(
                         character_name_map=context.character_name_map,
                         recent_arrivals_cue=context.recent_arrivals_cue,
                         non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
+                        leader_excuse_eligible=l_excuse_eligible,
                     )
                 used_fallback = False
             except ContentFilterBlockedError:
@@ -884,6 +948,22 @@ async def run_phase3_multi_cognition(
                 ) or resolve_character_previous_state(
                     context.branch_turns, char, context.active_location.id
                 )
+                c_party = find_member_party(context.active_parties or (), char.id)
+                l_excuse_eligible = bool(
+                    c_party is not None
+                    and c_party.id in eligible_excuse_party_ids
+                    and c_party.leader_id != char.id
+                )
+                l_cog = (
+                    results.get(c_party.leader_id)
+                    if (c_party is not None and c_party.leader_id != char.id)
+                    else None
+                )
+                l_excusing_self = bool(
+                    l_cog is not None
+                    and not l_cog.skipped
+                    and getattr(l_cog, "travel_intent", "default") == "excuse_self"
+                )
                 cog = await run_character_cognition_agent(
                     user_message=context.user_message,
                     character=char,
@@ -918,6 +998,8 @@ async def run_phase3_multi_cognition(
                     character_name_map=context.character_name_map,
                     recent_arrivals_cue=context.recent_arrivals_cue,
                     non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
+                    leader_excusing_self=l_excusing_self,
+                    leader_excuse_eligible=l_excuse_eligible,
                 )
                 used_fallback = False
             except ContentFilterBlockedError:
@@ -981,6 +1063,7 @@ async def run_phase3_multi_cognition(
                     observable_action_hint=first_plan_action,
                     roll_outcome_tier=c_tier,
                     observable_consequence_hint=c_consequence,
+                    travel_intent=getattr(cog, "travel_intent", "default"),
                 )
             )
 

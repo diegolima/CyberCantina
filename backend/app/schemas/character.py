@@ -1397,7 +1397,7 @@ class CognitionBlock(BaseModel):
     )
     travel_intent: TravelIntent = Field(
         default="default",
-        description="Spatial movement intent when travel occurs this turn ('default', 'stay_behind', or 'follow_player').",
+        description="Spatial movement intent when travel or overdue schedule pressure occurs ('default', 'stay_behind', 'follow_player', or 'excuse_self').",
     )
     party_invite_decision: PartyInviteDecision | None = Field(
         default=None,
@@ -1409,7 +1409,7 @@ class CognitionBlock(BaseModel):
     def _coerce_travel_intent(cls, v: Any) -> TravelIntent:
         if isinstance(v, str):
             low = v.strip().lower()
-            if low in ("default", "stay_behind", "follow_player"):
+            if low in ("default", "stay_behind", "follow_player", "excuse_self"):
                 return low  # type: ignore[return-value]
         return "default"
 

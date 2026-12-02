@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Clock, Plus, Route, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, Loader2, Plus, Route, Sparkles, X } from "lucide-react";
 import type {
   LocationEdge,
   LocationNode,
   MovementLinkOverride,
   MovementPlan,
   MovementPlanMode,
+  MovementPlanSuggestResponse,
   MovementPlanUpdatePayload,
   RoutineEntry,
 } from "../../types";
@@ -39,6 +40,7 @@ export interface MovementPlanEditorProps {
   isLocked?: boolean;
   worldTimestamp?: string | null;
   onSave: (payload: MovementPlanUpdatePayload) => void | Promise<void>;
+  onSuggest?: (preferredMode: MovementPlanMode) => Promise<MovementPlanSuggestResponse>;
   onCancel?: () => void;
 }
 
@@ -88,6 +90,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   isLocked = false,
   worldTimestamp = null,
   onSave,
+  onSuggest,
   onCancel,
 }) => {
   const locNameById = useMemo(() => {
@@ -192,6 +195,10 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [suggestRationale, setSuggestRationale] = useState<string | null>(null);
+  const suggestTokenRef = useRef(0);
   const syncSignature = JSON.stringify([
     unitId,
     existingPlan ?? null,
@@ -204,6 +211,10 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   useEffect(() => {
     if (lastSyncSigRef.current === syncSignature) return;
     lastSyncSigRef.current = syncSignature;
+    suggestTokenRef.current += 1;
+    setSuggesting(false);
+    setSuggestError(null);
+    setSuggestRationale(null);
     setMode(existingPlan?.mode === "routine" && clockParseable ? "routine" : "manual");
     setRoutineEntries(initialVisibleRoutineEntries);
     setTargetIds(initialTargets);
@@ -385,7 +396,67 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     }
   };
 
-  const disabledAll = isLocked || saving;
+  const disabledAll = isLocked || saving || suggesting;
+
+  const handleSuggest = async () => {
+    if (!onSuggest || disabledAll) return;
+    const reqToken = ++suggestTokenRef.current;
+    setSuggesting(true);
+    setSuggestError(null);
+    try {
+      const res = await onSuggest(mode);
+      if (suggestTokenRef.current !== reqToken) return;
+      const nextMode: MovementPlanMode =
+        res.mode === "routine" && clockParseable && (res.routine_entries?.length ?? 0) > 0
+          ? "routine"
+          : "manual";
+      if (nextMode === "routine") {
+        const cleanedRoutine = sortRoutineEntries(
+          (res.routine_entries ?? [])
+            .filter(
+              (e) =>
+                !isSecretRoutineLocationId(e.location_id) &&
+                reachableIds.has(e.location_id) &&
+                Boolean(normalizeRoutineHhmm(e.target_time))
+            )
+            .map((e) => ({
+              target_time: normalizeRoutineHhmm(e.target_time)!,
+              location_id: e.location_id,
+              label: e.label ?? null,
+            }))
+        );
+        if (cleanedRoutine.length > 0) {
+          setMode("routine");
+          setRoutineEntries(cleanedRoutine);
+          setSpeedInput(String(res.unit_speed_modifier ?? 1.0));
+          setSuggestRationale(res.rationale?.trim() || null);
+          return;
+        }
+      }
+      const cleanedTargets = collapseConsecutiveTargets(
+        (res.target_location_ids ?? []).filter((id) => reachableIds.has(id))
+      );
+      if (cleanedTargets.length > 0) {
+        setMode("manual");
+        setTargetIds(cleanedTargets);
+        setNextAddStopId(pickNextStopCandidate(cleanedTargets, allowedDestinations));
+        setLoop(Boolean(res.loop && new Set(cleanedTargets).size >= 2));
+        setDwellInput(String(res.dwell_minutes ?? 0));
+        setSpeedInput(String(res.unit_speed_modifier ?? 1.0));
+        setSuggestRationale(res.rationale?.trim() || null);
+      } else {
+        setSuggestError("Suggested stops were outside reachable locations.");
+      }
+    } catch (err) {
+      if (suggestTokenRef.current === reqToken) {
+        setSuggestError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (suggestTokenRef.current === reqToken) {
+        setSuggesting(false);
+      }
+    }
+  };
   const canAddStop =
     Boolean(nextAddStopId) &&
     targetIds[targetIds.length - 1] !== nextAddStopId;
@@ -405,18 +476,48 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
           <Route size={13} />
           <span>{headingLabel}</span>
         </span>
-        {onCancel && (
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "2px 4px" }}
-            aria-label="Close route editor"
-            onClick={onCancel}
-          >
-            <X size={13} />
-          </button>
-        )}
+        <div className="movement-plan-editor-header-actions">
+          {onSuggest && (
+            <button
+              type="button"
+              className="btn movement-suggest-wand-btn"
+              disabled={disabledAll}
+              onClick={() => void handleSuggest()}
+              title="Suggest a grounded Route or Daily Routine using Clerk"
+            >
+              {suggesting ? (
+                <Loader2 size={12} className="spinning" />
+              ) : (
+                <Sparkles size={12} />
+              )}
+              <span>{suggesting ? "Suggesting…" : "Suggest Route/Routine"}</span>
+            </button>
+          )}
+          {onCancel && (
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: "2px 4px" }}
+              aria-label="Close route editor"
+              onClick={onCancel}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
       </div>
+
+      {suggestError && (
+        <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.73rem" }}>
+          {suggestError}
+        </div>
+      )}
+
+      {suggestRationale && (
+        <div className="movement-suggest-rationale">
+          {suggestRationale}
+        </div>
+      )}
 
       {saveError && (
         <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.73rem" }}>
