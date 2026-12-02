@@ -350,5 +350,6 @@ export function toCharacterRoutinesPayload(params: {
 
 export function createDraftNpcPartyId(seq: number, nowMs: number = Date.now()): string {
   const safeSeq = Number.isInteger(seq) && seq > 0 ? seq : 1;
-  return `draft_npc_${nowMs}_${safeSeq}`;
+  const safeNow = Number.isFinite(nowMs) ? Math.trunc(nowMs) : Date.now();
+  return `draft_npc_${safeNow}_${safeSeq}`;
 }

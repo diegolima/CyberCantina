@@ -1,8 +1,8 @@
 ---
 feature: codeql-alerts-remediation
-target_version: TBD
+target_version: 0.70.1
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -27,8 +27,9 @@ last_updated: 2026-12-02
   - Replace `str(exc)` in all 5 `except StrictRoutingUnavailableError as exc:` handlers (`chapter_routes.py:107,351` and `turn_streaming.py:1681,1786,1960`) with `format_strict_routing_user_message(...)` and sanitized server-side logging (`sanitize_log_value`)
 
 ## Step 3: Frontend Hygiene Fix
-- [x] Update `frontend/src/components/NewCampaignModal.tsx`:
-  - Add `draftNpcPartySeqRef = useRef(0)` and replace `Math.random().toString(36).slice(2, 6)` at line 621 with monotonic `++draftNpcPartySeqRef.current` suffix
+- [x] Update `frontend/src/components/newCampaignHelpers.ts` and `frontend/src/components/NewCampaignModal.tsx`:
+  - Add `createDraftNpcPartyId` helper in `newCampaignHelpers.ts` with positive integer `seq` and finite `nowMs` guards
+  - Add `draftNpcPartySeqRef = useRef(0)` in `NewCampaignModal.tsx` and replace `Math.random().toString(36).slice(2, 6)` with `createDraftNpcPartyId(draftNpcPartySeqRef.current)` after incrementing `draftNpcPartySeqRef.current`
 
 ## Step 4: Regression Tests
 - [x] Extend `backend/tests/test_security_alerts_regression.py` (and verify `backend/tests/test_themes.py` / `backend/tests/test_model_routing.py`):

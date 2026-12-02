@@ -435,5 +435,12 @@ describe("Starting Locations & Spoiler Gating UI contracts", () => {
     expect(id1).toBe("draft_npc_1700000000000_1");
     expect(id2).toBe("draft_npc_1700000000000_2");
     expect(id1).not.toBe(id2);
+
+    // Invalid seq or non-finite timestamp fallbacks
+    expect(createDraftNpcPartyId(0, 1700000000000)).toBe("draft_npc_1700000000000_1");
+    expect(createDraftNpcPartyId(-3, 1700000000000)).toBe("draft_npc_1700000000000_1");
+    expect(createDraftNpcPartyId(1.5, 1700000000000)).toBe("draft_npc_1700000000000_1");
+    const nanFallback = createDraftNpcPartyId(2, Number.NaN);
+    expect(nanFallback).toMatch(/^draft_npc_\d+_2$/);
   });
 });

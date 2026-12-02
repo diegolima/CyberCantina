@@ -69,7 +69,10 @@ class StrictRoutingUnavailableError(RuntimeError):
 
 def format_strict_routing_user_message(rule_name: str, reason_code: str) -> str:
     """Build a user-safe strict-routing unavailable message without serializing raw exception text."""
-    no_ctrl = "".join(ch if (ch >= " " or ch == "\t") else " " for ch in str(rule_name or ""))
+    no_ctrl = "".join(
+        ch if ((ch >= " " and ch != "\x7f") or ch == "\t") else " "
+        for ch in str(rule_name or "")
+    )
     clean_name = " ".join(no_ctrl.split()).strip()[:80] or "Strict Rule"
     reason_text = STRICT_ROUTING_REASON_LABELS.get(
         reason_code, STRICT_ROUTING_REASON_LABELS["provider_unavailable"]

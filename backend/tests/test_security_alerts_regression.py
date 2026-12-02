@@ -183,19 +183,23 @@ def test_sanitize_plain_label_parity_and_redos_linear_time():
 
 
 def test_strict_routing_error_formatting_hides_raw_reason(api_env, api_user_factory, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.config import ModelProfile, ModelRoutingConfig, ModelRoutingRule
     from app.engine.model_router import (
         StrictRoutingUnavailableError,
         format_strict_routing_user_message,
     )
     from app.routers.campaign_routes import chapter_routes, turn_streaming
     from app.schemas.character import CognitionBlock
-    from app.schemas.turn import PreTurnAnalysis
+    from app.schemas.routing import TurnRoutingDecision
+    from app.schemas.turn import PreTurnAnalysis, TurnTelemetry
     from tests.factories import seed_campaign, seed_character, seed_world
 
     secret_detail = "INTERNAL_SQL_SECRET_PATH"
     err = StrictRoutingUnavailableError(
         "rule_1",
-        "Strict\nRule",
+        "Strict\n\x7fRule",
         secret_detail,
         reason_code="actor_unavailable",
     )
@@ -203,6 +207,7 @@ def test_strict_routing_error_formatting_hides_raw_reason(api_env, api_user_fact
     assert "Strict Rule" in formatted_actor
     assert "target Actor provider is disabled, missing, or not accessible" in formatted_actor
     assert "\n" not in formatted_actor
+    assert "\x7f" not in formatted_actor
     assert secret_detail not in formatted_actor
 
     formatted_clerk = format_strict_routing_user_message("Clerk Rule", "clerk_unavailable")
@@ -315,3 +320,85 @@ def test_strict_routing_error_formatting_hides_raw_reason(api_env, api_user_fact
     assert secret_detail not in chap_stream.text
     assert "Chapter Strict" in chap_stream.text
     assert "target Clerk provider is disabled, missing, or not accessible" in chap_stream.text
+
+    updated_bundle = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    updated_chapter = next(c for c in updated_bundle.chapters if c.id == chapter_id)
+    assert updated_chapter.status == "error"
+    assert secret_detail not in (updated_chapter.error_message or "")
+    assert "Chapter Strict" in (updated_chapter.error_message or "")
+
+    retry_rule = ModelRoutingRule(
+        id="rule_retry",
+        name="Retry Strict",
+        enabled=True,
+        condition="test",
+        actor_profile=ModelProfile(model="m1"),
+        scope="actor_and_clerk",
+        clerk_profile=ModelProfile(model="m2"),
+        strict_no_primary_fallback=True,
+    )
+    monkeypatch.setattr(
+        turn_streaming,
+        "resolve_effective_models",
+        lambda _uid: SimpleNamespace(
+            actor=ModelProfile(model="default-actor"),
+            model_routing=ModelRoutingConfig(enabled=True, rules=[retry_rule]),
+        ),
+    )
+
+    def _raise_retry_strict(*_args, **_kwargs):
+        raise StrictRoutingUnavailableError(
+            "rule_retry",
+            "Retry Strict",
+            secret_detail,
+            reason_code="clerk_unavailable",
+        )
+
+    monkeypatch.setattr(turn_streaming, "resolve_rule_profiles", _raise_retry_strict)
+
+    turn_2 = repo.save_turn_node(
+        turn_id="turn_sec_strict_2",
+        campaign_id=camp.id,
+        parent_turn_id=turn_1.id,
+        depth_index=2,
+        user_message="Action beat 2.",
+        actor_id=char.id,
+        raw_prose="Prose beat 2.",
+        cognition=CognitionBlock(
+            recall="",
+            feeling="Alert",
+            valence=0.0,
+            arousal=0.3,
+            want="Test",
+            plan="Test",
+        ),
+        pre_turn=PreTurnAnalysis(
+            user_sentiment="neutral",
+            subtext_interpretation="Beat 2",
+            mentioned_entities=[],
+            memory_search_queries=[],
+            spatial_intent="stay",
+        ),
+        world_snapshot=turn_1.world_snapshot.model_copy(update={"turn_id": "turn_sec_strict_2"}),
+        character_state=turn_1.character_state.model_copy(update={"turn_id": "turn_sec_strict_2"}),
+        recalled_items=[],
+        telemetry=TurnTelemetry(phase5_pending=True),
+        routing=TurnRoutingDecision(
+            source="fast_trigger",
+            rule_id="rule_retry",
+            rule_name="Retry Strict",
+            scope="actor_and_clerk",
+            actor_model="m1",
+            clerk_model="m2",
+            clerk_swapped=True,
+        ),
+    )
+
+    retry_resp = client.post(
+        f"/api/campaigns/{camp.id}/turns/{turn_2.id}/retry-phase5",
+        headers=headers,
+    )
+    assert retry_resp.status_code == 503
+    assert secret_detail not in retry_resp.text
+    assert "Retry Strict" in retry_resp.json()["detail"]
+    assert "target Clerk provider is disabled, missing, or not accessible" in retry_resp.json()["detail"]

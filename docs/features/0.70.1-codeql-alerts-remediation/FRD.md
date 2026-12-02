@@ -1,8 +1,8 @@
 ---
 feature: codeql-alerts-remediation
-target_version: TBD
+target_version: 0.70.1
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -64,10 +64,11 @@ This document captures the triage of all **4 open GitHub CodeQL code-scanning al
    - *Contingency:* If local CodeQL CLI verification (`python-security-extended.qls`) still propagates exception taint through `exc.rule_name`, drop `rule_name` from the client message, map strictly on `exc.reason_code` via `STRICT_ROUTING_REASON_LABELS` (matching `_RELAY_ERROR_MESSAGES.get(exc.code, ...)` in both routers), and update `test_model_routing.py:922` accordingly.
 
 ### FR-3: Deterministic Monotonic Draft NPC Party IDs (Closes CodeQL #61)
-1. In `frontend/src/components/NewCampaignModal.tsx`:
+1. Add `createDraftNpcPartyId(seq: number, nowMs: number = Date.now()): string` in `frontend/src/components/newCampaignHelpers.ts` (validating positive integer `seq` and finite `nowMs`, formatting `` `draft_npc_${safeNow}_${safeSeq}` ``).
+2. In `frontend/src/components/NewCampaignModal.tsx`:
    - Introduce `const draftNpcPartySeqRef = useRef(0);` inside `NewCampaignModal`.
-   - Replace `Math.random().toString(36).slice(2, 6)` at line 621 inside `handleSaveNpcParty` with `` `draft_npc_${Date.now()}_${++draftNpcPartySeqRef.current}` `` (or incrementing before template interpolation).
-2. Keep `DraftStartingNpcParty`, `routineSpeedDrafts` keying (`party:${party.id}`), `openRoutineKey`, and `toStartingNpcPartyPayload` behavior unchanged.
+   - Replace `Math.random().toString(36).slice(2, 6)` inside `handleSaveNpcParty` with `createDraftNpcPartyId(draftNpcPartySeqRef.current)` after incrementing `draftNpcPartySeqRef.current += 1`.
+3. Keep `DraftStartingNpcParty`, `routineSpeedDrafts` keying (`party:${party.id}`), `openRoutineKey`, and `toStartingNpcPartyPayload` behavior unchanged.
 
 ---
 

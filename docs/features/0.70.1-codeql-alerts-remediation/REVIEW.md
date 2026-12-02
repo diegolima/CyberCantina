@@ -1,8 +1,8 @@
 ---
 feature: codeql-alerts-remediation
-target_version: TBD
+target_version: 0.70.1
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
