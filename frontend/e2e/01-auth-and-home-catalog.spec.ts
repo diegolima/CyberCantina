@@ -89,7 +89,7 @@ test.describe("01 - Auth Gate, Admin Banners, Home Catalog & Browser Credential 
     await expect(page.getByText("Yulia Halim")).toBeVisible();
 
     // Filter characters by search input
-    const searchInput = page.getByPlaceholder("Search characters...");
+    const searchInput = page.getByPlaceholder("Search characters, tags, or worlds...");
     await searchInput.fill("Yulia");
     await expect(page.getByText("Yulia Halim")).toBeVisible();
     await expect(page.getByText("Kira Vance")).toBeHidden();
