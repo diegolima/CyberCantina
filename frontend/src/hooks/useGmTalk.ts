@@ -398,6 +398,7 @@ export function useGmTalk({
 
       const controller = new AbortController();
       streamAbortRef.current = controller;
+      const streamedMovementProposals: GmMovementProposal[] = [];
 
       try {
         let receivedDone = false;
@@ -434,6 +435,12 @@ export function useGmTalk({
               streamingTextRef.current += delta;
               setStreamingText(streamingTextRef.current);
             },
+            onMovementProposal: (ev) => {
+              if (!isMountedRef.current) return;
+              if (ev?.proposal) {
+                streamedMovementProposals.push(ev.proposal);
+              }
+            },
             onDone: (done) => {
               if (!isMountedRef.current) return;
               receivedDone = true;
@@ -455,7 +462,7 @@ export function useGmTalk({
 
         if (!receivedDone && !controller.signal.aborted && isMountedRef.current) {
           const partial = streamingTextRef.current.trim();
-          if (partial) {
+          if (partial || streamedMovementProposals.length > 0) {
             setMessages((prev) => [
               ...prev,
               {
@@ -467,7 +474,7 @@ export function useGmTalk({
                 mentions: [],
                 sources: [],
                 proposals: [],
-                movement_proposals: [],
+                movement_proposals: streamedMovementProposals,
                 created_at: new Date().toISOString(),
               },
             ]);
@@ -847,7 +854,8 @@ export function useGmTalk({
       proposalId: string,
       draft: GmMovementPlanProposalDraft
     ) => {
-      if (savingProposalId) return;
+      const reqCampaignId = campaignId;
+      if (savingProposalId || prevCampaignIdRef.current !== reqCampaignId) return;
       setSavingProposalId(proposalId);
       setProposalErrors((prev) => {
         const next = { ...prev };
@@ -855,11 +863,11 @@ export function useGmTalk({
         return next;
       });
       try {
-        const res = await gmApi.confirmGmMovementProposal(campaignId, proposalId, {
+        const res = await gmApi.confirmGmMovementProposal(reqCampaignId, proposalId, {
           proposal_message_id: messageId,
           draft,
         });
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
         updateMovementProposalInMessage(messageId, (existing) =>
           existing.map((prop) =>
             prop.id === proposalId
@@ -869,14 +877,14 @@ export function useGmTalk({
         );
         onCampaignBundleChange?.(res.bundle);
       } catch (err) {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
         const detail =
           err instanceof Error
             ? err.message
             : "Could not apply movement plan proposal.";
         setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
           setSavingProposalId(null);
         }
       }
@@ -886,7 +894,8 @@ export function useGmTalk({
 
   const cancelMovementProposal = useCallback(
     async (messageId: string, proposalId: string) => {
-      if (savingProposalId) return;
+      const reqCampaignId = campaignId;
+      if (savingProposalId || prevCampaignIdRef.current !== reqCampaignId) return;
       setSavingProposalId(proposalId);
       setProposalErrors((prev) => {
         const next = { ...prev };
@@ -894,22 +903,22 @@ export function useGmTalk({
         return next;
       });
       try {
-        const res = await gmApi.cancelGmMovementProposal(campaignId, proposalId);
-        if (!isMountedRef.current) return;
+        const res = await gmApi.cancelGmMovementProposal(reqCampaignId, proposalId);
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
         updateMovementProposalInMessage(messageId, (existing) =>
           existing.map((prop) =>
             prop.id === proposalId ? res.proposal : prop
           )
         );
       } catch (err) {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
         const detail =
           err instanceof Error
             ? err.message
             : "Could not dismiss movement plan proposal.";
         setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
           setSavingProposalId(null);
         }
       }

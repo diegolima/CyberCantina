@@ -22,7 +22,6 @@ from app.engine.mentions import (
 )
 from app.engine.parties import (
     find_member_party,
-    is_unit_eligible_for_excused_departure,
     render_cognition_party_context,
     resolve_character_travel_intent_enum,
 )
@@ -741,6 +740,7 @@ async def run_phase3_multi_cognition(
         primary_id=primary_id,
         choice_target_ids=choice_target_ids,
     )
+    char_lookup = {c.id: c for c in context.present_characters}
     eligible_excuse_party_ids: set[str] = set()
     if context.pre_turn.spatial_intent == "stay" and not context.is_narrator:
         valid_loc_ids = {loc.id for loc in context.world.locations}
@@ -751,15 +751,29 @@ async def run_phase3_multi_cognition(
                 or p.location_id != context.active_location.id
             ):
                 continue
-            elig, _ = is_unit_eligible_for_excused_departure(
-                p.movement_plan,
-                current_location_id=p.location_id,
+            leader_char = char_lookup.get(p.leader_id)
+            if leader_char is None:
+                continue
+            leader_state = context.all_character_states.get(
+                p.leader_id
+            ) or resolve_character_previous_state(
+                context.branch_turns, leader_char, context.active_location.id
+            )
+            leader_allowed = resolve_character_travel_intent_enum(
+                p.leader_id,
+                context.active_parties or (),
+                context.active_location.id,
+                player_moving=False,
+                is_narrator=context.is_narrator,
+                pre_turn=context.pre_turn,
+                choice_resolution=context.pre_turn.choice_resolutions.get(p.leader_id),
+                character_state=leader_state,
                 world_timestamp=wt,
                 world_edges=context.world.edges,
                 valid_location_ids=valid_loc_ids,
                 non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
             )
-            if elig:
+            if leader_allowed and "excuse_self" in leader_allowed:
                 eligible_excuse_party_ids.add(p.id)
 
     if dispatch_mode != "parallel" and eligible_excuse_party_ids:
@@ -798,7 +812,6 @@ async def run_phase3_multi_cognition(
             )
         )
 
-    char_lookup = {c.id: c for c in context.present_characters}
     results: dict[str, CognitionBlock] = {}
 
     decomp = getattr(context, "decomposed_message", None)
@@ -949,15 +962,16 @@ async def run_phase3_multi_cognition(
                     context.branch_turns, char, context.active_location.id
                 )
                 c_party = find_member_party(context.active_parties or (), char.id)
-                l_excuse_eligible = bool(
-                    c_party is not None
-                    and c_party.id in eligible_excuse_party_ids
-                    and c_party.leader_id != char.id
-                )
                 l_cog = (
                     results.get(c_party.leader_id)
                     if (c_party is not None and c_party.leader_id != char.id)
                     else None
+                )
+                l_excuse_eligible = bool(
+                    c_party is not None
+                    and c_party.id in eligible_excuse_party_ids
+                    and c_party.leader_id != char.id
+                    and l_cog is None
                 )
                 l_excusing_self = bool(
                     l_cog is not None

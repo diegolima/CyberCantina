@@ -254,22 +254,31 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
   useEffect(() => {
     if (isCampaignMode) {
       setCampaignUnlockLore(Boolean(campaignWorldSettings?.unlock_lore));
-      if (campaignWorldSettings?.auto_spawn_props_on_search_crit !== undefined) {
-        setCampaignAutoSpawnOnSearchCrit(
-          Boolean(campaignWorldSettings.auto_spawn_props_on_search_crit)
-        );
-      }
-      if (campaignWorldSettings?.auto_extract_party_routines !== undefined) {
-        setCampaignAutoExtractPartyRoutines(
-          Boolean(campaignWorldSettings.auto_extract_party_routines)
-        );
-      }
+      setCampaignDescribeFirstVisit(
+        campaignWorldSettings?.describe_on_first_visit ??
+          world.global_rules.describe_on_first_visit ??
+          true
+      );
+      setCampaignAutoSpawnOnSearchCrit(
+        campaignWorldSettings?.auto_spawn_props_on_search_crit ??
+          world.global_rules.auto_spawn_props_on_search_crit ??
+          false
+      );
+      setCampaignAutoExtractPartyRoutines(
+        campaignWorldSettings?.auto_extract_party_routines ??
+          world.global_rules.auto_extract_party_routines ??
+          false
+      );
     }
   }, [
     isCampaignMode,
     campaignWorldSettings?.unlock_lore,
+    campaignWorldSettings?.describe_on_first_visit,
     campaignWorldSettings?.auto_spawn_props_on_search_crit,
     campaignWorldSettings?.auto_extract_party_routines,
+    world.global_rules.describe_on_first_visit,
+    world.global_rules.auto_spawn_props_on_search_crit,
+    world.global_rules.auto_extract_party_routines,
   ]);
 
   useEffect(() => {

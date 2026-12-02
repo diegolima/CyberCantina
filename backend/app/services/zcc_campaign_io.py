@@ -1025,13 +1025,19 @@ def _remap_gm_movement_proposals_json(raw_json: Any, id_remap: dict[str, str]) -
         draft_copy = dict(draft_obj)
         unit_kind = draft_copy.get("unit_kind")
         raw_unit_id = str(draft_copy.get("unit_id") or "")
-        if unit_kind == "character" and raw_unit_id:
-            draft_copy["unit_id"] = str(_remap_id(raw_unit_id, id_remap))
+        if unit_kind == "character":
+            if not raw_unit_id:
+                continue
+            mapped_unit_id = id_remap.get(raw_unit_id)
+            if not mapped_unit_id:
+                continue
+            draft_copy["unit_id"] = str(mapped_unit_id)
         raw_targets = draft_copy.get("target_location_ids")
         if isinstance(raw_targets, list):
             new_targets: list[str] = []
             for tid in raw_targets:
-                mapped_tid = _remap_id(str(tid), id_remap)
+                raw_tid = str(tid)
+                mapped_tid = "__secret__" if raw_tid == "__secret__" else id_remap.get(raw_tid)
                 if mapped_tid:
                     new_targets.append(str(mapped_tid))
             draft_copy["target_location_ids"] = new_targets
@@ -1043,7 +1049,7 @@ def _remap_gm_movement_proposals_json(raw_json: Any, id_remap: dict[str, str]) -
                     continue
                 re_copy = dict(re_item)
                 raw_loc = str(re_copy.get("location_id") or "")
-                mapped_loc = _remap_id(raw_loc, id_remap) if raw_loc != "__secret__" else "__secret__"
+                mapped_loc = "__secret__" if raw_loc == "__secret__" else id_remap.get(raw_loc)
                 if mapped_loc:
                     re_copy["location_id"] = str(mapped_loc)
                     new_entries.append(re_copy)

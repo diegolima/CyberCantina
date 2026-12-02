@@ -23,7 +23,7 @@ from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
     is_world_clock_parseable,
 )
-from app.engine.parties import default_party_name
+from app.engine.parties import default_party_name, find_member_party
 from app.engine.phase5_clerk import summarize_turn_for_bookmark
 from app.engine.routine_extractor import suggest_unit_movement_plan
 from app.providers.local_relay import (
@@ -41,7 +41,11 @@ from app.schemas.character import (
     CharacterObjectiveOverrideRequest,
     CharacterRecord,
 )
-from app.schemas.party import MovementPlanSuggestRequest, MovementPlanSuggestResponse
+from app.schemas.party import (
+    MovementPlanSuggestRequest,
+    MovementPlanSuggestResponse,
+    USER_PARTY_MEMBER_ID,
+)
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.physical import PhysicalStateOverrideRequest
 from app.schemas.turn import (
@@ -794,7 +798,25 @@ async def suggest_campaign_movement_plan(
             (p for p in (snap.parties or []) if req.unit_id and p.id == req.unit_id),
             None,
         )
-        eff_members = list(party_obj.member_ids) if party_obj is not None else [m for m in req.member_ids if m != "user"]
+        if req.unit_id and party_obj is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Party '{req.unit_id}' not found on current turn.",
+            )
+        if party_obj is not None and USER_PARTY_MEMBER_ID in party_obj.member_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot generate an autonomous route for the player's party.",
+            )
+        eff_members = (
+            list(party_obj.member_ids)
+            if party_obj is not None
+            else [
+                m
+                for m in req.member_ids
+                if m != USER_PARTY_MEMBER_ID and m in bundle.character_records
+            ]
+        )
         if party_obj is not None:
             unit_name = unit_name or party_obj.name or default_party_name(
                 party_obj.member_ids,
@@ -816,6 +838,12 @@ async def suggest_campaign_movement_plan(
         if ch is None and req.unit_id:
             raise HTTPException(status_code=404, detail=f"Character '{cid}' not found in campaign.")
         if ch is not None:
+            c_party = find_member_party(snap.parties or [], ch.id)
+            if c_party is not None and USER_PARTY_MEMBER_ID in c_party.member_ids:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Cannot generate an autonomous route for a player-party companion.",
+                )
             unit_name = unit_name or ch.name
             char_summaries.append(f"{ch.name}: {ch.tagline or ch.core_persona[:160]}")
         st = bundle.character_states.get(cid)

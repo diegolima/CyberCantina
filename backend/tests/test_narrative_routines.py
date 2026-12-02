@@ -31,6 +31,8 @@ from app.engine.llm_client import llm_client
 from app.engine.movement import (
     advance_all_offscreen_movements,
     build_movement_plan,
+    evaluate_routine_schedule_state,
+    execute_excused_departure_step,
     mask_movement_events_for_player,
 )
 from app.engine.parties import (
@@ -47,6 +49,7 @@ from app.engine.routine_extractor import (
     suggest_unit_movement_plan,
 )
 from app.schemas.character import BaselinePsyche, CharacterRecord, CognitionBlock
+from app.schemas.gm import GmMovementPlanProposalDraft, GmMovementProposal
 from app.schemas.llm_tools import LlmToolCall
 from app.schemas.party import (
     SECRET_ROUTINE_LOCATION_SENTINEL,
@@ -1496,3 +1499,291 @@ async def test_auto_extract_party_routines_opt_in_and_boundaries(
         clerk_profile=ModelProfile(provider="local", model="test", max_tokens=256),
     )
     assert res_suggest.mode == "manual"
+
+
+@pytest.mark.asyncio
+async def test_adversarial_audit_regression_fixes(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify security, masking, validation, and multi-hop fixes from the adversarial audit."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("audituser")
+    persona = repo.create_persona(PersonaCreatePayload(name="Player"), user_id)
+    w, hub_id, plaza_id, vault_id = _seed_hub_plaza_vault_world(repo, user_id)
+    c_party_mate = seed_character(repo, owner_id=user_id, world_id=w.id, name="Lyra")
+    c_solo = seed_character(repo, owner_id=user_id, world_id=w.id, name="Vex")
+    camp = repo.create_campaign(
+        name="Audit Regression Campaign",
+        world_id=w.id,
+        character_id=c_party_mate.id,
+        character_ids=[c_party_mate.id, c_solo.id],
+        persona_id=persona.id,
+        start_in_party_character_ids=[c_party_mate.id],
+        owner_id=user_id,
+    )
+
+    # 1. mask_gm_movement_proposals_for_player handles action="clear" & empty routine drafts without HTTP 500
+    clear_prop = GmMovementProposal(
+        id="mprop_clear_1",
+        status="pending",
+        has_hidden_secret_stops=True,
+        draft=GmMovementPlanProposalDraft(
+            unit_kind="character",
+            unit_id=c_solo.id,
+            unit_name="Vex",
+            action="clear",
+            mode="routine",
+            routine_entries=[],
+            target_location_ids=[],
+            rationale="Clearing Vex's secret Secret Vault schedule.",
+        ),
+    )
+    masked_clear = mask_gm_movement_proposals_for_player(
+        [clear_prop],
+        unlock_lore=False,
+        edges=w.edges,
+        revealed_edge_ids=set(),
+        revealed_edge_pairs=set(),
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    assert len(masked_clear) == 1
+    assert masked_clear[0].draft.action == "clear"
+    assert masked_clear[0].draft.rationale == ""
+
+    # Persist an assistant message with both a clear proposal (secret-flagged) and a set proposal with Vault
+    set_vault_prop = GmMovementProposal(
+        id="mprop_vault_1",
+        status="pending",
+        has_hidden_secret_stops=True,
+        draft=GmMovementPlanProposalDraft(
+            unit_kind="character",
+            unit_id=c_solo.id,
+            unit_name="Vex",
+            action="set",
+            mode="routine",
+            routine_entries=[
+                RoutineEntry(target_time="11:00", location_id=vault_id, label="Stash"),
+                RoutineEntry(target_time="15:00", location_id=plaza_id, label="Patrol"),
+            ],
+            target_location_ids=[],
+            rationale="Sends Vex to Secret Vault.",
+        ),
+    )
+
+    async def _fake_stream(*args, **kwargs):
+        yield ("movement_proposals", [clear_prop, set_vault_prop])
+        yield ("final_text", "Proposed updates.")
+
+    monkeypatch.setattr("app.routers.campaign_routes.gm_routes.run_gm_tool_loop", _fake_stream)
+    monkeypatch.setattr(settings, "gm_tools_enabled", True)
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": True})
+    res_sse = client.post(
+        f"/api/campaigns/{camp.id}/gm/chat",
+        headers=headers,
+        json={"message": "Stage proposals", "mentions": []},
+    )
+    assert res_sse.status_code == 200
+
+    # Switch back to Player Mode and verify GET /gm/messages does not 500 on action="clear" & masks Vault
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": False})
+    res_msgs = client.get(f"/api/campaigns/{camp.id}/gm/messages", headers=headers)
+    assert res_msgs.status_code == 200
+    assert vault_id not in res_msgs.text
+    assert "Secret Vault" not in res_msgs.text
+
+    # 2. PATCH cancel masks secret stops/rationale in Player Mode & 409s on replay
+    res_cancel = client.patch(
+        f"/api/campaigns/{camp.id}/gm/movement-proposals/mprop_vault_1",
+        headers=headers,
+        json={"status": "cancelled"},
+    )
+    assert res_cancel.status_code == 200
+    assert res_cancel.json()["proposal"]["status"] == "cancelled"
+    assert vault_id not in res_cancel.text
+    assert "Secret Vault" not in res_cancel.text
+    assert res_cancel.json()["proposal"]["draft"]["rationale"] == ""
+
+    res_cancel_again = client.patch(
+        f"/api/campaigns/{camp.id}/gm/movement-proposals/mprop_vault_1",
+        headers=headers,
+        json={"status": "cancelled"},
+    )
+    assert res_cancel_again.status_code == 409
+
+    # 3. propose_movement_plan & /movement-plan/suggest reject player-party members and unknown parties
+    bundle_now = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    vis_now = _compute_branch_visibility(bundle_now)
+    player_party = next(p for p in bundle_now.current_world_snapshot.parties if USER_PARTY_MEMBER_ID in p.member_ids)
+    err_dict, _, err_prop = await execute_gm_tool(
+        repo,
+        bundle=bundle_now,
+        vis=vis_now,
+        base_world_ids=set(),
+        call=LlmToolCall(
+            id="tc_pp",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "character",
+                "unit_id_or_name": "Lyra",
+                "action": "set",
+                "mode": "manual",
+                "target_location_ids": [plaza_id],
+            },
+        ),
+        emitted_proposals=[],
+    )
+    assert err_prop is None
+    assert err_dict["status"] == "validation_error"
+
+    res_unk_party = client.post(
+        f"/api/campaigns/{camp.id}/movement-plan/suggest",
+        headers=headers,
+        json={"unit_kind": "party", "unit_id": "nonexistent_party", "preferred_mode": "routine"},
+    )
+    assert res_unk_party.status_code == 404
+
+    res_player_party = client.post(
+        f"/api/campaigns/{camp.id}/movement-plan/suggest",
+        headers=headers,
+        json={"unit_kind": "party", "unit_id": player_party.id, "preferred_mode": "routine"},
+    )
+    assert res_player_party.status_code == 422
+
+    # 4. evaluate_routine_schedule_state redacts secret target on unparseable clock and missing target blocked_reason
+    secret_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(target_time="10:00", location_id="ghost_vault", label="Secret Lab")],
+        waypoints=["hub"],
+    )
+    cue_unparseable = evaluate_routine_schedule_state(
+        secret_plan,
+        current_location_id="hub",
+        world_timestamp="Custom Era, Day 1",
+        edges=w.edges,
+        valid_location_ids={hub_id, plaza_id},
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    assert cue_unparseable.is_secret_target is True
+    assert cue_unparseable.target_location_id is None
+    assert cue_unparseable.label is None
+
+    cue_missing_secret = evaluate_routine_schedule_state(
+        secret_plan,
+        current_location_id="hub",
+        world_timestamp="2084-06-15 09:00",
+        edges=w.edges,
+        valid_location_ids={hub_id, plaza_id},
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    assert cue_missing_secret.is_secret_target is True
+    assert cue_missing_secret.blocked_reason is not None
+    assert "ghost_vault" not in cue_missing_secret.blocked_reason
+
+    # 5. execute_excused_departure_step emits strict 1-hop to_location_id & next_waypoint_id=None once hop 1 finishes
+    chain_locs = [_loc("hub", "Hub", is_start=True), _loc("mid", "Midway"), _loc("end", "Endpoint")]
+    chain_edges = [
+        _edge("e1", "hub", "mid", distance_meters=700),  # 10 min
+        _edge("e2", "mid", "hub", distance_meters=700),
+        _edge("e3", "mid", "end", distance_meters=700),  # 10 min
+        _edge("e4", "end", "mid", distance_meters=700),
+    ]
+    chain_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(target_time="08:00", location_id="end", label="Shift")],
+        waypoints=["hub"],
+        scheduled_arrival_at="2084-06-15 08:00",
+    )
+    stepped_loc, stepped_plan, step_events = execute_excused_departure_step(
+        unit_kind="solo",
+        unit_id="vex",
+        unit_name="Vex",
+        party_id=None,
+        character_id="vex",
+        current_location_id="hub",
+        plan=chain_plan,
+        edges=chain_edges,
+        valid_location_ids={"hub", "mid", "end"},
+        location_names={l.id: l.name for l in chain_locs},
+        turn_elapsed_minutes=15.0,
+        player_location_id="hub",
+        prev_world_timestamp="2084-06-15 08:10",
+        new_world_timestamp="2084-06-15 08:25",
+    )
+    assert stepped_loc == "mid"
+    assert stepped_plan.in_transit is True
+    dep_ev = next(ev for ev in step_events if ev.kind == "excused_departure")
+    assert dep_ev.from_location_id == "hub"
+    assert dep_ev.to_location_id == "mid"
+    assert dep_ev.next_waypoint_id is None
+    assert "Midway" in dep_ev.note
+
+    # 6. _remap_gm_movement_proposals_json drops unmapped characters/locations and preserves __secret__
+    raw_remap_input = json.dumps(
+        [
+            {
+                "id": "old_drop",
+                "draft": {
+                    "unit_kind": "character",
+                    "unit_id": "unmapped_char",
+                    "unit_name": "Ghost",
+                    "action": "set",
+                    "mode": "routine",
+                    "routine_entries": [],
+                    "target_location_ids": [],
+                },
+            },
+            {
+                "id": "old_keep",
+                "draft": {
+                    "unit_kind": "character",
+                    "unit_id": "old_c1",
+                    "unit_name": "Vex",
+                    "action": "set",
+                    "mode": "routine",
+                    "routine_entries": [
+                        {"target_time": "09:00", "location_id": "old_loc1", "label": "Ok"},
+                        {"target_time": "10:00", "location_id": "unmapped_loc", "label": "Drop"},
+                        {"target_time": "11:00", "location_id": "__secret__", "label": None},
+                    ],
+                    "target_location_ids": ["old_loc1", "unmapped_loc", "__secret__"],
+                },
+            },
+        ]
+    )
+    remapped_parsed = json.loads(
+        _remap_gm_movement_proposals_json(raw_remap_input, {"old_c1": "new_c1", "old_loc1": "new_loc1"})
+    )
+    assert len(remapped_parsed) == 1
+    assert remapped_parsed[0]["draft"]["unit_id"] == "new_c1"
+    assert [e["location_id"] for e in remapped_parsed[0]["draft"]["routine_entries"]] == ["new_loc1", "__secret__"]
+    assert remapped_parsed[0]["draft"]["target_location_ids"] == ["new_loc1", "__secret__"]
+
+    # 7. extract_party_routine_from_turn rejects stationary Mode 2 routine (all stops == party_location_id)
+    async def _fake_stationary_llm(*args, **kwargs):
+        return ExtractedMovementPlanLLMOutput(
+            has_routine=True,
+            mode="routine",
+            routine_entries=[ExtractedRoutineStopSchema(target_time="10:00", location_id=hub_id, label="Idle")],
+            waypoint_location_ids=[],
+            loop=False,
+            dwell_minutes=0,
+            unit_speed_modifier=1.0,
+            rationale="Stay at hub.",
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _fake_stationary_llm)
+    stationary_res = await extract_party_routine_from_turn(
+        party_name="Scouts",
+        member_names=["Lyra", "Vex"],
+        party_location_id=hub_id,
+        shared_goal="Hold",
+        user_message="Stay at hub",
+        turn_prose="They stay in the hub all day.",
+        allowed_locations=[l for l in w.locations if l.name != "Secret Vault"],
+        edges=w.edges,
+        world_timestamp="2084-06-15 08:10",
+        clerk_profile=ModelProfile(provider="local", model="test", max_tokens=256),
+    )
+    assert stationary_res.has_routine is False

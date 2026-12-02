@@ -365,6 +365,7 @@ class GmChatMixin:
         *,
         valid_turn_ids: set[str] | list[str] | None = None,
         final_draft: GmMovementPlanProposalDraft | None = None,
+        expected_status: GmCodexProposalStatus | None = None,
     ) -> GmMovementProposal | None:
         """Update status and optional edited draft for a GM movement proposal."""
         clause, params = (
@@ -402,14 +403,16 @@ class GmChatMixin:
                 if matched_idx == -1:
                     continue
                 target = parsed[matched_idx]
+                if expected_status is not None and target.status != expected_status:
+                    return None
                 updates: dict[str, Any] = {"status": status}
                 if final_draft is not None:
                     updates["draft"] = final_draft
                 updated_prop = target.model_copy(update=updates)
                 parsed[matched_idx] = updated_prop
                 conn.execute(
-                    "UPDATE gm_chat_messages SET movement_proposals_json = ? WHERE id = ?",
-                    (json.dumps([p.model_dump() for p in parsed]), row["id"]),
+                    "UPDATE gm_chat_messages SET movement_proposals_json = ? WHERE id = ? AND campaign_id = ?",
+                    (json.dumps([p.model_dump() for p in parsed]), row["id"], campaign_id),
                 )
                 conn.commit()
                 return updated_prop

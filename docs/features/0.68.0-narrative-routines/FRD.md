@@ -2,16 +2,16 @@
 feature: narrative-routines
 epic: offscreen-movement-and-routines
 github_issue: 4
-target_version: TBD
+target_version: 0.68.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-02
 ---
 
 # Feature Requirements Document (FRD)
 ## Narrative Routine Intent & Excused Departures
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.68.0`)  
 **Epic:** [Off-Screen Movement & Routines](../../epics/offscreen-movement-and-routines.md)  
 **GitHub Issue:** [#4](https://github.com/diegolima/CyberCantina/issues/4)  
 **Depends On:** Feature #3 ([`0.67.0-clock-routines`](../0.67.0-clock-routines/FRD.md))  

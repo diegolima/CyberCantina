@@ -690,8 +690,10 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
                               const destHidden = Boolean(
                                 playerReachableIds &&
                                   ev.kind !== "arrived_at_player_location" &&
-                                  ((ev.to_location_id &&
-                                    !playerReachableIds.has(ev.to_location_id)) ||
+                                  ((ev.from_location_id &&
+                                    !playerReachableIds.has(ev.from_location_id)) ||
+                                    (ev.to_location_id &&
+                                      !playerReachableIds.has(ev.to_location_id)) ||
                                     (ev.next_waypoint_id &&
                                       !playerReachableIds.has(ev.next_waypoint_id)))
                               );
@@ -703,7 +705,7 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
                                     : ev.kind === "auto_extracted_routine"
                                       ? `${ev.unit_name} adopted a scheduled routine.`
                                       : `${ev.unit_name} is moving off-screen.`
-                                : ev.note || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`;
+                                : (ev.note || "").trim() || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`;
                               return (
                                 <div key={`${ev.unit_id}-${idx}`} style={{ color: "var(--accent-cyan)", fontSize: "0.74rem" }}>
                                   • {displayNote}

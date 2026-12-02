@@ -77,6 +77,57 @@ def _append_unique_sources(target: list[GmSourceRef], incoming: list[GmSourceRef
             target.append(src)
 
 
+def _mask_proposals_for_bundle(
+    repo: object,
+    bundle: object,
+    proposals: list[GmMovementProposal],
+    *,
+    owner_id: str,
+) -> list[GmMovementProposal]:
+    """Mask GM movement proposal secret stops & rationale when Player Mode (!unlock_lore) is active."""
+    from app.schemas.turn import CampaignStateBundle
+
+    if not isinstance(bundle, CampaignStateBundle) or bundle.campaign.world_settings.unlock_lore or not proposals:
+        return list(proposals)
+    valid_turn_ids = {t.id for t in bundle.active_branch_turns}
+    try:
+        world_rec = repo.get_world(  # type: ignore[attr-defined]
+            bundle.campaign.world_id,
+            owner_id=owner_id,
+            valid_turn_ids=valid_turn_ids,
+            campaign_id=bundle.campaign.id,
+        )
+        full_locs = list(world_rec.locations)
+        world_edges = list(world_rec.edges)
+    except Exception:
+        full_locs = list(bundle.visible_locations)
+        world_edges = list(bundle.visible_edges)
+    snap = bundle.current_world_snapshot
+    rev_ids = set(snap.revealed_edge_ids or ())
+    rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
+    start_id = next(
+        (loc.id for loc in full_locs if loc.is_starting_location),
+        full_locs[0].id if full_locs else bundle.active_location.id,
+    )
+    reachable_ids = compute_non_secret_reachable_location_ids(
+        full_locs,
+        world_edges,
+        start_location_id=start_id,
+        revealed_edge_ids=rev_ids,
+        revealed_edge_pairs=rev_pairs,
+        visited_location_ids=snap.visited_location_ids or (),
+        current_location_id=bundle.active_location.id,
+    )
+    return mask_gm_movement_proposals_for_player(
+        proposals,
+        unlock_lore=False,
+        edges=world_edges,
+        revealed_edge_ids=rev_ids,
+        revealed_edge_pairs=rev_pairs,
+        non_secret_reachable_ids=reachable_ids,
+    )
+
+
 @router.get("/api/campaigns/{campaign_id}/gm/messages", response_model=GmMessagesResponse)
 def get_campaign_gm_messages(
     campaign_id: str,
@@ -94,44 +145,14 @@ def get_campaign_gm_messages(
     if not bundle.campaign.world_settings.unlock_lore and any(
         m.movement_proposals for m in messages
     ):
-        try:
-            world_rec = repo.get_world(
-                bundle.campaign.world_id,
-                owner_id=current_user.id,
-                valid_turn_ids=valid_turn_ids,
-                campaign_id=campaign_id,
-            )
-            full_locs = list(world_rec.locations)
-            world_edges = list(world_rec.edges)
-        except Exception:
-            full_locs = list(bundle.visible_locations)
-            world_edges = list(bundle.visible_edges)
-        snap = bundle.current_world_snapshot
-        rev_ids = set(snap.revealed_edge_ids or ())
-        rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
-        start_id = next(
-            (loc.id for loc in full_locs if loc.is_starting_location),
-            full_locs[0].id if full_locs else bundle.active_location.id,
-        )
-        reachable_ids = compute_non_secret_reachable_location_ids(
-            full_locs,
-            world_edges,
-            start_location_id=start_id,
-            revealed_edge_ids=rev_ids,
-            revealed_edge_pairs=rev_pairs,
-            visited_location_ids=snap.visited_location_ids or (),
-            current_location_id=bundle.active_location.id,
-        )
         messages = [
             m.model_copy(
                 update={
-                    "movement_proposals": mask_gm_movement_proposals_for_player(
+                    "movement_proposals": _mask_proposals_for_bundle(
+                        repo,
+                        bundle,
                         m.movement_proposals,
-                        unlock_lore=False,
-                        edges=world_edges,
-                        revealed_edge_ids=rev_ids,
-                        revealed_edge_pairs=rev_pairs,
-                        non_secret_reachable_ids=reachable_ids,
+                        owner_id=current_user.id,
                     )
                 }
             )
@@ -647,6 +668,24 @@ async def confirm_campaign_gm_movement_proposal(
             )
 
         clear_flag = eff_draft.action == "clear"
+        if clear_flag:
+            eff_draft = eff_draft.model_copy(
+                update={
+                    "target_location_ids": [],
+                    "routine_entries": [],
+                    "loop": False,
+                }
+            )
+        elif eff_draft.mode == "routine":
+            eff_draft = eff_draft.model_copy(
+                update={
+                    "target_location_ids": [],
+                    "loop": False,
+                }
+            )
+        else:
+            eff_draft = eff_draft.model_copy(update={"routine_entries": []})
+
         try:
             if eff_draft.unit_kind == "party":
                 updated_bundle = await asyncio.to_thread(
@@ -702,50 +741,73 @@ async def confirm_campaign_gm_movement_proposal(
             "confirmed",
             valid_turn_ids=valid_turn_ids,
             final_draft=eff_draft,
+            expected_status="pending",
         )
+        if confirmed_prop is None:
+            raise HTTPException(
+                status_code=409,
+                detail="GM movement proposal is no longer pending.",
+            )
+        masked_prop = _mask_proposals_for_bundle(
+            repo,
+            updated_bundle,
+            [confirmed_prop],
+            owner_id=current_user.id,
+        )[0]
         return {
             "bundle": updated_bundle.model_dump(),
-            "proposal": (confirmed_prop or existing_prop.model_copy(update={"status": "confirmed", "draft": eff_draft})).model_dump(),
+            "proposal": masked_prop.model_dump(),
         }
 
 
 @router.patch("/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}")
-def update_campaign_gm_movement_proposal(
+async def update_campaign_gm_movement_proposal(
     campaign_id: str,
     proposal_id: str,
     req: GmProposalActionRequest,
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, object]:
     """Cancel a pending GM movement proposal deterministically on the active branch."""
-    repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
-        bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
+    async with campaign_turn_gate.lock_for(campaign_id):
+        repo = _resolve_facade_attr("get_repo", get_repo)()
+        try:
+            bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
 
-    valid_turn_ids = {t.id for t in bundle.active_branch_turns}
-    found = repo.get_gm_movement_proposal(
-        campaign_id,
-        proposal_id,
-        valid_turn_ids=valid_turn_ids,
-    )
-    if found is None:
-        raise HTTPException(
-            status_code=404,
-            detail="GM movement proposal was not found on the active timeline branch.",
+        valid_turn_ids = {t.id for t in bundle.active_branch_turns}
+        found = repo.get_gm_movement_proposal(
+            campaign_id,
+            proposal_id,
+            valid_turn_ids=valid_turn_ids,
         )
-    _msg_id, existing_prop = found
-    if existing_prop.status != "pending":
-        raise HTTPException(
-            status_code=409,
-            detail=f"GM movement proposal has already been {existing_prop.status}.",
+        if found is None:
+            raise HTTPException(
+                status_code=404,
+                detail="GM movement proposal was not found on the active timeline branch.",
+            )
+        _msg_id, existing_prop = found
+        if existing_prop.status != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail=f"GM movement proposal has already been {existing_prop.status}.",
+            )
+        updated = repo.update_gm_movement_proposal_status(
+            campaign_id,
+            proposal_id,
+            req.status,
+            valid_turn_ids=valid_turn_ids,
+            expected_status="pending",
         )
-    updated = repo.update_gm_movement_proposal_status(
-        campaign_id,
-        proposal_id,
-        req.status,
-        valid_turn_ids=valid_turn_ids,
-    )
-    if updated is None:
-        raise HTTPException(status_code=404, detail="GM movement proposal was not found.")
-    return {"proposal": updated.model_dump()}
+        if updated is None:
+            raise HTTPException(
+                status_code=409,
+                detail="GM movement proposal is no longer pending.",
+            )
+        masked_prop = _mask_proposals_for_bundle(
+            repo,
+            bundle,
+            [updated],
+            owner_id=current_user.id,
+        )[0]
+        return {"proposal": masked_prop.model_dump()}

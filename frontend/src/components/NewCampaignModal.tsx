@@ -200,6 +200,27 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [suggestErrors, setSuggestErrors] = useState<Record<string, string>>({});
   const [suggestRationales, setSuggestRationales] = useState<Record<string, string>>({});
   const suggestTokenRef = useRef(0);
+  const worldEpochRef = useRef(0);
+  const clearRoutineSuggestUiKey = (key: string) => {
+    setSuggestErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+    setSuggestRationales((prev) => {
+      if (!(key in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+    setRoutineSpeedDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+  };
 
   // --- Step 4 State: Focus & Preview ---
   const startingLoc = getPlayerStartingLocation(selectedWorld);
@@ -347,6 +368,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     setSelectedWorldId(worldId);
     const w = selectableWorlds.find((item) => item.id === worldId);
     if (w) {
+      worldEpochRef.current += 1;
       suggestTokenRef.current += 1;
       setSuggestingKey(null);
       setSuggestErrors({});
@@ -386,15 +408,23 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       ((worldId: string, body: MovementPlanSuggestPayload) =>
         api.suggestWorldMovementPlan(worldId, body));
     const token = ++suggestTokenRef.current;
+    const epoch = worldEpochRef.current;
     setSuggestingKey(targetKey);
     setSuggestErrors((prev) => {
+      if (!(targetKey in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[targetKey];
+      return copy;
+    });
+    setSuggestRationales((prev) => {
+      if (!(targetKey in prev)) return prev;
       const copy = { ...prev };
       delete copy[targetKey];
       return copy;
     });
     try {
       const res = await suggestFn(selectedWorld.id, payload);
-      if (suggestTokenRef.current !== token) return;
+      if (suggestTokenRef.current !== token || worldEpochRef.current !== epoch) return;
       const spawnSet = new Set(availableSpawnLocations.map((l) => l.id));
       const cleaned = sortRoutineEntries(
         (res.routine_entries ?? [])
@@ -428,14 +458,14 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         }));
       }
     } catch (err) {
-      if (suggestTokenRef.current === token) {
+      if (suggestTokenRef.current === token && worldEpochRef.current === epoch) {
         setSuggestErrors((prev) => ({
           ...prev,
           [targetKey]: err instanceof Error ? err.message : String(err),
         }));
       }
     } finally {
-      if (suggestTokenRef.current === token) {
+      if (suggestTokenRef.current === token && worldEpochRef.current === epoch) {
         setSuggestingKey(null);
       }
     }
@@ -460,6 +490,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       setDraftNpcParties(reconciled.draftNpcParties);
       setCharRoutines(reconciled.charRoutines);
       if (openRoutineKey === `solo:${charId}`) setOpenRoutineKey(null);
+      clearRoutineSuggestUiKey(`solo:${charId}`);
       setNpcBuilderMemberIds((prev) => {
         const nextBuilder = prev.filter((id) => id !== charId);
         if (npcBuilderLeaderId === charId) {
@@ -543,11 +574,17 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
       }
       return copy;
     });
+    for (const mid of nextParty.member_ids) {
+      clearRoutineSuggestUiKey(`solo:${mid}`);
+      if (openRoutineKey === `solo:${mid}`) setOpenRoutineKey(null);
+    }
     resetNpcBuilder(startLocId);
   };
 
   const handleRemoveNpcParty = (partyId: string) => {
     setDraftNpcParties((prev) => prev.filter((p) => p.id !== partyId));
+    clearRoutineSuggestUiKey(`party:${partyId}`);
+    if (openRoutineKey === `party:${partyId}`) setOpenRoutineKey(null);
   };
 
   const handleSubmit = async (e?: React.FormEvent) => {
@@ -1121,6 +1158,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                     if (openRoutineKey === `solo:${c.id}`) {
                                       setOpenRoutineKey(null);
                                     }
+                                    clearRoutineSuggestUiKey(`solo:${c.id}`);
                                     const nextAssigned = new Set<string>(nextStartInParty);
                                     for (const p of draftNpcParties) {
                                       for (const mid of p.member_ids) nextAssigned.add(mid);
@@ -1343,6 +1381,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                               onClick={() => {
                                 if (npcBuilderRoutine) {
                                   setNpcBuilderRoutine(null);
+                                  clearRoutineSuggestUiKey("builder");
                                 } else {
                                   const defStop =
                                     availableSpawnLocations.find(
@@ -1380,19 +1419,20 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                               routineSpeedDrafts.builder ??
                               String(npcBuilderRoutine.unit_speed_modifier)
                             }
-                            onChangeEntries={(next: RoutineEntry[]) =>
-                              setNpcBuilderRoutine(
-                                next.length === 0
-                                  ? null
-                                  : {
-                                      routine_entries: next,
-                                      unit_speed_modifier: clampRoutineSpeed(
-                                        routineSpeedDrafts.builder ??
-                                          String(npcBuilderRoutine.unit_speed_modifier)
-                                      ),
-                                    }
-                              )
-                            }
+                            onChangeEntries={(next: RoutineEntry[]) => {
+                              if (next.length === 0) {
+                                setNpcBuilderRoutine(null);
+                                clearRoutineSuggestUiKey("builder");
+                              } else {
+                                setNpcBuilderRoutine({
+                                  routine_entries: next,
+                                  unit_speed_modifier: clampRoutineSpeed(
+                                    routineSpeedDrafts.builder ??
+                                      String(npcBuilderRoutine.unit_speed_modifier)
+                                  ),
+                                });
+                              }
+                            }}
                             onChangeSpeed={(raw) => {
                               setRoutineSpeedDrafts((prev) => ({ ...prev, builder: raw }));
                               const parsed = Number(raw);
@@ -1571,7 +1611,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                     routineSpeedDrafts[pKey] ??
                                     String(party.routine?.unit_speed_modifier ?? 1.0)
                                   }
-                                  onChangeEntries={(next: RoutineEntry[]) =>
+                                  onChangeEntries={(next: RoutineEntry[]) => {
+                                    if (next.length === 0) {
+                                      clearRoutineSuggestUiKey(pKey);
+                                    }
                                     setDraftNpcParties((prev) =>
                                       prev.map((p) =>
                                         p.id === party.id
@@ -1592,8 +1635,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                             }
                                           : p
                                       )
-                                    )
-                                  }
+                                    );
+                                  }}
                                   onChangeSpeed={(raw) => {
                                     setRoutineSpeedDrafts((prev) => ({ ...prev, [pKey]: raw }));
                                     const parsed = Number(raw);
@@ -1796,7 +1839,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                   routineSpeedDrafts[`solo:${ch.id}`] ??
                                   String(soloRoutine?.unit_speed_modifier ?? 1.0)
                                 }
-                                onChangeEntries={(next: RoutineEntry[]) =>
+                                onChangeEntries={(next: RoutineEntry[]) => {
+                                  if (next.length === 0) {
+                                    clearRoutineSuggestUiKey(sKey);
+                                  }
                                   setCharRoutines((prev) => {
                                     const copy = { ...prev };
                                     if (next.length === 0) {
@@ -1811,8 +1857,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                                       };
                                     }
                                     return copy;
-                                  })
-                                }
+                                  });
+                                }}
                                 onChangeSpeed={(raw) => {
                                   const draftKey = `solo:${ch.id}`;
                                   setRoutineSpeedDrafts((prev) => ({ ...prev, [draftKey]: raw }));

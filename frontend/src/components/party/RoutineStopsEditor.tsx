@@ -206,6 +206,14 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                   );
                 }}
               >
+                {(entry.location_id === "__secret__" ||
+                  !locations.some((loc) => loc.id === entry.location_id)) && (
+                  <option value={entry.location_id} disabled>
+                    {entry.location_id === "__secret__"
+                      ? "Hidden / Unrevealed Location"
+                      : "Unknown / Hidden Location"}
+                  </option>
+                )}
                 {locations.map((loc) => (
                   <option key={loc.id} value={loc.id}>
                     {loc.name}
@@ -217,9 +225,13 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                 maxLength={120}
                 aria-label={`Stop ${idx + 1} label for ${unitLabel}`}
                 className="field-input routine-label-input"
-                placeholder="Activity (optional)"
+                placeholder={
+                  entry.location_id === "__secret__"
+                    ? "Hidden in Player Mode"
+                    : "Activity (optional)"
+                }
                 value={entry.label ?? ""}
-                disabled={disabled}
+                disabled={disabled || entry.location_id === "__secret__"}
                 onChange={(e) => {
                   const nextLabel = e.target.value;
                   onChangeEntries(

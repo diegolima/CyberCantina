@@ -2,9 +2,9 @@
 feature: narrative-routines
 epic: offscreen-movement-and-routines
 github_issue: 4
-target_version: TBD
+target_version: 0.68.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -124,7 +124,7 @@ last_updated: 2026-12-02
   - Backend: `cd backend && .venv/bin/ruff check app tests && .venv/bin/tach check && .venv/bin/pytest tests`
   - Frontend: `npm --prefix frontend run mechanics:export && npm --prefix frontend run arch:check && npm --prefix frontend run css:audit && npm --prefix frontend run build && npm --prefix frontend test`
   - Architecture docs: `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned Merge-Time Documentation Updates** *(deferred until merge to keep parallel worktrees conflict-free)*:
+- [x] **Planned Merge-Time Documentation Updates** *(applied on merge)*:
   - `docs/epics/offscreen-movement-and-routines.md`: mark Feature #4 row `completed`, link `docs/features/<semver>-narrative-routines/FRD.md`, record newly settled invariants.
   - `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: document the Step 3 Daily Routine Magic Wand ("Suggest Route/Routine") and World Settings opt-in party routine extraction toggle.
   - `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: document autonomous excused departures (`late_by_minutes >= 15`), companion vs. follower behavior, GM Talk `get_movement_plans` / `propose_movement_plan` cards, Magic Wand drafting, and opt-in `auto_extract_party_routines`.

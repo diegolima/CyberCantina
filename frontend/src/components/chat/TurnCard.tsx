@@ -1414,24 +1414,34 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                               }
                             );
                         return departureEvents.map((ev, idx) => {
-                          const toHidden =
-                            !ev.to_location_id ||
-                            isSecretRoutineLocationId(ev.to_location_id) ||
-                            (reachableIds !== null &&
-                              !reachableIds.has(ev.to_location_id));
-                          const nextHidden =
-                            !ev.next_waypoint_id ||
-                            isSecretRoutineLocationId(ev.next_waypoint_id) ||
-                            (reachableIds !== null &&
-                              !reachableIds.has(ev.next_waypoint_id));
+                          const fromHidden = Boolean(
+                            ev.from_location_id &&
+                              (isSecretRoutineLocationId(ev.from_location_id) ||
+                                (reachableIds !== null &&
+                                  !reachableIds.has(ev.from_location_id)))
+                          );
+                          const toHidden = Boolean(
+                            ev.to_location_id &&
+                              (isSecretRoutineLocationId(ev.to_location_id) ||
+                                (reachableIds !== null &&
+                                  !reachableIds.has(ev.to_location_id)))
+                          );
+                          const nextHidden = Boolean(
+                            ev.next_waypoint_id &&
+                              (isSecretRoutineLocationId(ev.next_waypoint_id) ||
+                                (reachableIds !== null &&
+                                  !reachableIds.has(ev.next_waypoint_id)))
+                          );
                           const maskNote =
                             !unlockLore &&
                             ((!ev.to_location_id && !ev.next_waypoint_id) ||
-                              (Boolean(ev.to_location_id) && toHidden) ||
-                              (Boolean(ev.next_waypoint_id) && nextHidden));
+                              fromHidden ||
+                              toHidden ||
+                              nextHidden);
                           const safeText = maskNote
                             ? `${ev.unit_name} excused themselves and left.`
-                            : ev.note || `${ev.unit_name} excused themselves and left.`;
+                            : (ev.note || "").trim() ||
+                              `${ev.unit_name} excused themselves and left.`;
                           return (
                             <span
                               key={`dep-${ev.unit_id}-${idx}`}

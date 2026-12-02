@@ -539,10 +539,10 @@ async def suggest_world_movement_plan(
     repo = get_repo()
     try:
         world = repo.get_world(world_id, base_only=True, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"World '{world_id}' not found.") from None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="World request cannot be processed.") from None
 
     world_ts = getattr(world.global_rules, "starting_timestamp", None)
     if not is_world_clock_parseable(world_ts):

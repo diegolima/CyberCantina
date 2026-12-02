@@ -291,19 +291,28 @@ def evaluate_routine_schedule_state(
 
     now_dt = parse_world_timestamp(world_timestamp)
     if now_dt is None:
+        safe_idx = max(0, min(plan.target_index, len(plan.routine_entries) - 1))
+        raw_entry = plan.routine_entries[safe_idx]
+        raw_is_secret = bool(
+            raw_entry.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+            or (
+                non_secret_reachable_ids is not None
+                and raw_entry.location_id not in non_secret_reachable_ids
+            )
+        )
         return RoutineCueState(
             cue_kind="none",
-            target_index=plan.target_index,
+            target_index=safe_idx,
             scheduled_arrival_at=plan.scheduled_arrival_at,
             scheduled_departure_at=plan.scheduled_departure_at,
             intended_departure_time=plan.intended_departure_time,
-            target_location_id=plan.routine_entries[plan.target_index].location_id,
-            target_time=plan.routine_entries[plan.target_index].target_time,
-            label=plan.routine_entries[plan.target_index].label,
+            target_location_id=None if raw_is_secret else raw_entry.location_id,
+            target_time=raw_entry.target_time,
+            label=None if raw_is_secret else raw_entry.label,
             late_by_minutes=0,
             approaching_minutes=None,
             is_at_target_room=False,
-            is_secret_target=False,
+            is_secret_target=raw_is_secret,
             blocked_reason="World clock does not support timed routines.",
         )
 
@@ -358,7 +367,7 @@ def evaluate_routine_schedule_state(
             approaching_minutes=None,
             is_at_target_room=False,
             is_secret_target=is_secret,
-            blocked_reason=err,
+            blocked_reason="Target destination is unavailable." if is_secret else err,
         )
 
     sched_arr_str = format_world_timestamp(arr_dt)
@@ -1812,6 +1821,26 @@ def execute_excused_departure_step(
             "late_by_minutes": 0,
         }
     )
+    anchor_cue = evaluate_routine_schedule_state(
+        base_plan,
+        current_location_id=current_location_id,
+        world_timestamp=anchor_ts,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+    )
+    initial_first_hop: str | None = None
+    if anchor_cue.target_location_id and anchor_cue.target_location_id != current_location_id:
+        initial_path_res = compute_shortest_path(
+            current_location_id,
+            anchor_cue.target_location_id,
+            edges,
+            known_secret_links=base_plan.known_secret_links,
+            bypass_blocked_links=base_plan.bypass_blocked_links,
+            unit_speed_modifier=base_plan.unit_speed_modifier,
+        )
+        if initial_path_res and len(initial_path_res[0]) >= 2:
+            initial_first_hop = initial_path_res[0][1]
+
     stepped_loc, stepped_plan, sub_events = advance_routine_movement_plan(
         unit_kind=unit_kind,
         unit_id=unit_id,
@@ -1834,20 +1863,26 @@ def execute_excused_departure_step(
     if stepped_loc == current_location_id and not stepped_plan.in_transit:
         return stepped_loc, stepped_plan, sub_events
 
-    first_hop = (
+    still_at_origin_in_transit = (
+        stepped_plan.in_transit
+        and stepped_loc == current_location_id
+        and len(stepped_plan.waypoints) >= 2
+        and stepped_plan.waypoints[0] == current_location_id
+    )
+    first_hop = initial_first_hop or (
         stepped_plan.waypoints[1]
-        if stepped_plan.in_transit and len(stepped_plan.waypoints) >= 2
+        if still_at_origin_in_transit
         else next(
             (ev.to_location_id for ev in sub_events if ev.to_location_id and ev.to_location_id != current_location_id),
             stepped_loc,
         )
     )
-    next_wp = (
-        stepped_plan.waypoints[1]
-        if stepped_plan.in_transit and len(stepped_plan.waypoints) >= 2
+    next_wp = stepped_plan.waypoints[1] if still_at_origin_in_transit else None
+    ratio = (
+        next((ev.progress_ratio for ev in sub_events if ev.progress_ratio is not None), None)
+        if still_at_origin_in_transit
         else None
     )
-    ratio = next((ev.progress_ratio for ev in sub_events if ev.progress_ratio is not None), None)
     if first_hop and first_hop != current_location_id:
         hop_label = location_names.get(first_hop, first_hop)
         note = f"{unit_name} excused themselves and headed toward {hop_label}."
@@ -1912,6 +1947,7 @@ def advance_movement_plan(
             prev_world_timestamp=prev_world_timestamp,
             new_world_timestamp=new_world_timestamp,
             co_located_hold=co_located_hold,
+            allow_initial_co_located_departure=allow_initial_co_located_departure,
         )
     if elapsed_minutes <= 0:
         return current_location_id, plan, []

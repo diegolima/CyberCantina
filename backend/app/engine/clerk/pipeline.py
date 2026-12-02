@@ -1634,6 +1634,7 @@ async def run_phase5_post_turn_clerk(
         excused_departed_party_ids_out=excused_departed_party_ids,
         excused_departed_char_ids_out=excused_departed_char_ids,
         excused_in_transit_char_ids_out=excused_in_transit_char_ids,
+        choice_target_ids=set(completed_turn.pre_turn.choice_resolutions.keys()),
     )
     updated_world_snapshot.parties = resolved_parties
 
@@ -2073,25 +2074,26 @@ async def run_phase5_post_turn_clerk(
                                     player_location_id=new_location_id,
                                     world_timestamp=new_timestamp,
                                 )
-                                p = p.model_copy(update={"movement_plan": built_plan})
-                                stop_count = (
-                                    len(built_plan.routine_entries)
-                                    if built_plan.mode == "routine"
-                                    else len(built_plan.target_location_ids)
-                                )
-                                mode_desc = "daily routine" if built_plan.mode == "routine" else "patrol route"
-                                movement_events.append(
-                                    MovementEvent(
-                                        unit_kind="party",
-                                        unit_id=p.id,
-                                        unit_name=p.name or "Group",
-                                        party_id=p.id,
-                                        kind="auto_extracted_routine",
-                                        from_location_id=p.location_id,
-                                        to_location_id=p.location_id,
-                                        note=f"{p.name or 'Group'} adopted a {stop_count}-stop {mode_desc}.",
+                                if built_plan.status != "blocked":
+                                    p = p.model_copy(update={"movement_plan": built_plan})
+                                    stop_count = (
+                                        len(built_plan.routine_entries)
+                                        if built_plan.mode == "routine"
+                                        else len(built_plan.target_location_ids)
                                     )
-                                )
+                                    mode_desc = "daily routine" if built_plan.mode == "routine" else "patrol route"
+                                    movement_events.append(
+                                        MovementEvent(
+                                            unit_kind="party",
+                                            unit_id=p.id,
+                                            unit_name=p.name or "Group",
+                                            party_id=p.id,
+                                            kind="auto_extracted_routine",
+                                            from_location_id=p.location_id,
+                                            to_location_id=p.location_id,
+                                            note=f"{p.name or 'Group'} adopted a {stop_count}-stop {mode_desc}.",
+                                        )
+                                    )
                             except Exception:
                                 pass
                     refreshed_parties.append(p)
@@ -2101,6 +2103,7 @@ async def run_phase5_post_turn_clerk(
         set(phase5_char_plans.keys())
         | set(tick_char_plans.keys())
         | set(moved_char_locs.keys())
+        | {cid for cid, loc in resolved_end_locs.items() if loc != all_char_locations.get(cid)}
     )
     if touched_char_ids:
         participants_lookup = {kp.id: kp for kp in known_participants}

@@ -42,6 +42,8 @@ import {
   computeNonSecretReachableLocationIds,
   evaluateRoutinePlanDisplay,
   formatTransitStatusLabel,
+  hasDuplicateRoutineTimes,
+  hasInvalidRoutineTimes,
   isCharacterInTransit,
   isSecretRoutineLocationId,
   isWorldClockParseable,
@@ -392,6 +394,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     const reqToken = ++npcBuilderSuggestTokenRef.current;
     setNpcBuilderSuggesting(true);
     setNpcBuilderSuggestError(null);
+    setNpcBuilderSuggestRationale(null);
     try {
       const res = await onSuggestMovementPlan({
         unit_kind: "party",
@@ -513,6 +516,71 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
       setLocalError("Select at least 2 co-located characters.");
       return;
     }
+    const allowedSet = new Set(npcBuilderAllowedLocations.map((l) => l.id));
+    let sanitizedPlan: MovementPlanUpdatePayload | null = npcBuilderMovementPlan;
+    if (npcBuilderMovementPlan && !npcBuilderMovementPlan.clear) {
+      const parsedSpd = Number(npcBuilderSuggestSpeed);
+      const effSpeed =
+        Number.isFinite(parsedSpd) && parsedSpd > 0
+          ? Math.max(0.25, Math.min(10, Math.round(parsedSpd * 100) / 100))
+          : 1.0;
+      if (npcBuilderMovementPlan.mode === "routine") {
+        const rawEntries = npcBuilderMovementPlan.routine_entries ?? [];
+        if (rawEntries.length === 0) {
+          setLocalError("Daily routine draft must include at least 1 stop (or clear the draft).");
+          return;
+        }
+        if (hasInvalidRoutineTimes(rawEntries)) {
+          setLocalError("All routine stop times must be valid 24-hour HH:MM values.");
+          return;
+        }
+        if (hasDuplicateRoutineTimes(rawEntries)) {
+          setLocalError("Duplicate routine stop times are not allowed.");
+          return;
+        }
+        if (
+          rawEntries.some(
+            (entry) =>
+              isSecretRoutineLocationId(entry.location_id) ||
+              !allowedSet.has(entry.location_id)
+          )
+        ) {
+          setLocalError("All routine stops must point to valid reachable locations.");
+          return;
+        }
+        sanitizedPlan = {
+          clear: false,
+          mode: "routine",
+          routine_entries: sortRoutineEntries(
+            rawEntries.map((entry) => ({
+              target_time: normalizeRoutineHhmm(entry.target_time)!,
+              location_id: entry.location_id,
+              label: entry.label?.trim() ? entry.label.trim() : null,
+            }))
+          ),
+          unit_speed_modifier: effSpeed,
+        };
+      } else {
+        const cleanTargets = (npcBuilderMovementPlan.target_location_ids ?? []).filter(
+          (id) => !isSecretRoutineLocationId(id) && allowedSet.has(id)
+        );
+        if (cleanTargets.length === 0) {
+          setLocalError("Manual route draft must include at least 1 reachable waypoint (or clear the draft).");
+          return;
+        }
+        sanitizedPlan = {
+          clear: false,
+          mode: "manual",
+          target_location_ids: cleanTargets,
+          loop: Boolean(npcBuilderMovementPlan.loop && new Set(cleanTargets).size >= 2),
+          dwell_minutes: Math.max(
+            0,
+            Math.min(10080, Math.round(npcBuilderMovementPlan.dwell_minutes ?? 0))
+          ),
+          unit_speed_modifier: effSpeed,
+        };
+      }
+    }
     setBusyAction(true);
     setLocalError(null);
     try {
@@ -520,8 +588,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
         member_ids: npcBuilderMembers,
         name: npcBuilderName.trim() || null,
         shared_goal: npcBuilderGoal.trim() || null,
-        movement_plan: npcBuilderMovementPlan,
-        inherit_leader_movement_plan: npcBuilderMovementPlan
+        movement_plan: sanitizedPlan,
+        inherit_leader_movement_plan: sanitizedPlan
           ? false
           : npcBuilderInheritRoute,
       });
@@ -1125,14 +1193,82 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
                           edges={edges}
                           startLocationId={npcBuilderLocId || activeLocationId}
                           disabled={isLocked}
+                          allowEmpty={true}
                         />
                       ) : (
-                        <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
-                          <strong>Draft Waypoints:</strong>{" "}
-                          {(npcBuilderMovementPlan.target_location_ids ?? [])
-                            .map((id) => locNameById[id] || id)
-                            .join(" → ")}
-                          {npcBuilderMovementPlan.loop ? " (loop)" : ""}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                            <strong>Draft Waypoints:</strong>
+                            {(npcBuilderMovementPlan.target_location_ids ?? []).map((id, idx) => (
+                              <span
+                                key={`${id}-${idx}`}
+                                className="party-pill party-pill--subtle"
+                                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                              >
+                                <span>{idx + 1}. {locNameById[id] || id}</span>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  disabled={isLocked}
+                                  aria-label={`Remove draft waypoint ${idx + 1}`}
+                                  onClick={() => {
+                                    const nextTargets = (npcBuilderMovementPlan.target_location_ids ?? []).filter((_, i) => i !== idx);
+                                    if (nextTargets.length === 0) {
+                                      clearBuilderDraft();
+                                      return;
+                                    }
+                                    setNpcBuilderMovementPlan((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            target_location_ids: nextTargets,
+                                            loop: Boolean(prev.loop && new Set(nextTargets).size >= 2),
+                                          }
+                                        : prev
+                                    );
+                                  }}
+                                  style={{ padding: "1px 4px", lineHeight: 1 }}
+                                >
+                                  <X size={10} />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                            <label className="movement-checkbox-label">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(npcBuilderMovementPlan.loop)}
+                                disabled={isLocked || new Set(npcBuilderMovementPlan.target_location_ids ?? []).size < 2}
+                                onChange={(e) =>
+                                  setNpcBuilderMovementPlan((prev) =>
+                                    prev ? { ...prev, loop: e.target.checked } : prev
+                                  )
+                                }
+                              />
+                              <span>Loop</span>
+                            </label>
+                            <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              <span>Dwell (m):</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={10080}
+                                value={npcBuilderMovementPlan.dwell_minutes ?? 0}
+                                disabled={isLocked}
+                                onChange={(e) => {
+                                  const rawVal = Number(e.target.value);
+                                  const clamped = Number.isFinite(rawVal)
+                                    ? Math.max(0, Math.min(10080, Math.round(rawVal)))
+                                    : 0;
+                                  setNpcBuilderMovementPlan((prev) =>
+                                    prev ? { ...prev, dwell_minutes: clamped } : prev
+                                  );
+                                }}
+                                style={{ width: 64 }}
+                              />
+                            </label>
+                          </div>
                         </div>
                       )}
                     </div>

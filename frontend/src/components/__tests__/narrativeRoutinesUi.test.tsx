@@ -23,6 +23,7 @@ import { TurnCard } from "../chat/TurnCard";
 import { AgentChangesModal } from "../inspector/AgentChangesModal";
 import { MovementPlanEditor } from "../party/MovementPlanEditor";
 import { PartyManagementModal } from "../party/PartyManagementModal";
+import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { NewCampaignModal } from "../NewCampaignModal";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
 import { MECHANICS_ARTICLES } from "../world/mechanics/mechanicsCatalog";
@@ -682,5 +683,63 @@ describe("Feature #4: Narrative Routine Intent & Excused Departures UI", () => {
     expect(gmTopic).toBeDefined();
     expect(JSON.stringify(partiesTopic)).toContain("excuse_self");
     expect(JSON.stringify(gmTopic)).toContain("propose_movement_plan");
+    expect(JSON.stringify(gmTopic)).toContain("propose_world_lore_entry");
+    expect(JSON.stringify(gmTopic)).not.toContain("propose_codex_entry");
+  });
+
+  it("renders disabled secret stop placeholder, masks Mode 1 secret proposal rationale, and shows Mode/Action switcher", () => {
+    const secretStopsHtml = renderToStaticMarkup(
+      <RoutineStopsEditor
+        unitLabel="Mira"
+        entries={[{ target_time: "09:00", location_id: "__secret__", label: null }]}
+        speedInput="1"
+        onChangeEntries={() => {}}
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        locations={[HUB, ALLEY]}
+        edges={EDGES.filter((e) => !e.is_secret)}
+        allowEmpty={true}
+        hasSecretRedactedStops={true}
+      />
+    );
+    expect(secretStopsHtml).toContain("Hidden / Unrevealed Location");
+    expect(secretStopsHtml).toContain("Hidden in Player Mode");
+
+    const mode1SecretProposal: GmMovementProposal = {
+      id: "mprop_mode1_secret",
+      status: "pending",
+      has_hidden_secret_stops: false,
+      created_at: "2084-06-15T08:00:00Z",
+      draft: {
+        unit_kind: "character",
+        unit_id: KIRA.id,
+        unit_name: "Kira",
+        action: "set",
+        mode: "manual",
+        target_location_ids: [ALLEY.id, VAULT.id],
+        routine_entries: [],
+        loop: false,
+        dwell_minutes: 0,
+        unit_speed_modifier: 1,
+        rationale: "Move into Secret Vault through hidden door.",
+      },
+    };
+    const cardHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={mode1SecretProposal}
+        unlockLore={false}
+        visibleLocations={[HUB, ALLEY, VAULT]}
+        visibleEdges={EDGES}
+        revealedEdgeIds={["e_hub_alley"]}
+        visitedLocationIds={[HUB.id, ALLEY.id]}
+        activeLocationId={ALLEY.id}
+        worldTimestamp="2084-06-15 08:00"
+      />
+    );
+    expect(cardHtml).not.toContain("Move into Secret Vault through hidden door.");
+    expect(cardHtml).toContain("Daily Routine");
+    expect(cardHtml).toContain("Manual Waypoints");
+    expect(cardHtml).toContain("Clear Plan");
+    expect(cardHtml).toContain("hidden/unrevealed locations");
   });
 });

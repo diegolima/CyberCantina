@@ -1822,7 +1822,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "GM Agentic Tools (Opt-In)",
         rangeOrTag: "Primary or Clerk Role",
         meaning:
-          "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_codex_entry and propose_movement_plan cards; can run on Clerk while prose stays on Primary.",
+          "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_world_lore_entry and propose_movement_plan cards; can run on Clerk while prose stays on Primary.",
         accent: "cyan",
       },
     ],

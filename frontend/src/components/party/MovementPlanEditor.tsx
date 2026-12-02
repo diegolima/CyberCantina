@@ -403,6 +403,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     const reqToken = ++suggestTokenRef.current;
     setSuggesting(true);
     setSuggestError(null);
+    setSuggestRationale(null);
     try {
       const res = await onSuggest(mode);
       if (suggestTokenRef.current !== reqToken) return;

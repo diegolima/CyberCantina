@@ -692,6 +692,7 @@ def resolve_phase5_spatial_and_parties(
     excused_departed_party_ids_out: set[str] | None = None,
     excused_departed_char_ids_out: set[str] | None = None,
     excused_in_transit_char_ids_out: set[str] | None = None,
+    choice_target_ids: set[str] | None = None,
 ) -> tuple[list[PartyRecord], dict[str, str], PartyEventDelta | None]:
     """Resolve authoritative Phase 5 member locations and Model 1 party state."""
     names = name_map or {}
@@ -845,6 +846,19 @@ def resolve_phase5_spatial_and_parties(
             return str(ds)
         return str((prev_physical_stances or {}).get(cid, "unspecified") or "unspecified")
 
+    _choice_targets = choice_target_ids or set()
+
+    def _excuse_suppressed(cid: str) -> bool:
+        if _effective_stance(cid) in ("restrained", "incapacitated"):
+            return True
+        if cid in _choice_targets:
+            return True
+        if party_action is not None and party_action.kind == "invite" and (
+            not party_action.target_character_ids or cid in party_action.target_character_ids
+        ):
+            return True
+        return False
+
     excused_departure_events: list[MovementEvent] = []
     excused_departed_party_ids: set[str] = set()
     excused_departed_char_ids: set[str] = set()
@@ -859,7 +873,7 @@ def resolve_phase5_spatial_and_parties(
         if (
             not player_moved
             and l_intent == "excuse_self"
-            and _effective_stance(lid) not in ("restrained", "incapacitated")
+            and not _excuse_suppressed(lid)
             and npc_party.movement_plan is not None
         ):
             eligible, _ = is_unit_eligible_for_excused_departure(
@@ -878,10 +892,9 @@ def resolve_phase5_spatial_and_parties(
                     if (
                         mid in in_transit_ids
                         or _intent_for(mid) == "stay_behind"
-                        or _effective_stance(mid) in ("restrained", "incapacitated")
+                        or _excuse_suppressed(mid)
                     ):
                         staying_members.append(mid)
-                        stayed_behind_ids.append(mid)
                     else:
                         departing_members.append(mid)
                 depart_unit_kind: Literal["party", "solo"] = "party" if len(departing_members) >= 2 else "solo"
@@ -910,6 +923,7 @@ def resolve_phase5_spatial_and_parties(
                 if stepped_loc != start_location_id or stepped_plan.in_transit:
                     npc_parties_handled_as_excused.add(npc_party.id)
                     excused_handled_cids.update(npc_party.member_ids)
+                    stayed_behind_ids.extend(staying_members)
                     for mid in departing_members:
                         end_locs[mid] = stepped_loc
                     for mid in staying_members:
@@ -1044,7 +1058,7 @@ def resolve_phase5_spatial_and_parties(
                     stayed_behind_ids.append(cid)
             elif (
                 intent == "excuse_self"
-                and _effective_stance(cid) not in ("restrained", "incapacitated")
+                and not _excuse_suppressed(cid)
             ):
                 prior_c_plan = (prior_char_movement_plans or {}).get(cid)
                 eligible, _ = is_unit_eligible_for_excused_departure(
@@ -2310,7 +2324,7 @@ def render_zone4_party_and_movement_blocks(
     departing_solo_ids: set[str] = set()
     loc_names = location_names or {}
 
-    if pre_turn.spatial_intent == "stay" and (not pre_turn.party_action or pre_turn.party_action.kind != "invite"):
+    if pre_turn.spatial_intent == "stay":
         for p in co_located_parties:
             if USER_PARTY_MEMBER_ID in p.member_ids:
                 continue
@@ -2320,7 +2334,12 @@ def render_zone4_party_and_movement_blocks(
                 lcog is None
                 or lcog.skipped
                 or getattr(lcog, "travel_intent", "default") != "excuse_self"
-                or (lst is not None and lst.physical_stance in ("restrained", "incapacitated"))
+                or _is_character_excuse_suppressed_by_turn(
+                    p.leader_id,
+                    pre_turn=pre_turn,
+                    choice_resolution=pre_turn.choice_resolutions.get(p.leader_id),
+                    physical_stance=lst.physical_stance if lst is not None else None,
+                )
             ):
                 continue
             eligible, cue = is_unit_eligible_for_excused_departure(
@@ -2342,7 +2361,12 @@ def render_zone4_party_and_movement_blocks(
                 mcog = cogs.get(mid)
                 mst = character_states.get(mid) if character_states else None
                 m_int = getattr(mcog, "travel_intent", "default") if (mcog and not mcog.skipped) else "default"
-                if m_int == "stay_behind" or (mst is not None and mst.physical_stance in ("restrained", "incapacitated")):
+                if m_int == "stay_behind" or _is_character_excuse_suppressed_by_turn(
+                    mid,
+                    pre_turn=pre_turn,
+                    choice_resolution=pre_turn.choice_resolutions.get(mid),
+                    physical_stance=mst.physical_stance if mst is not None else None,
+                ):
                     stay_names.append(names.get(mid, mid))
                 else:
                     dep_names.append(names.get(mid, mid))
@@ -2370,7 +2394,12 @@ def render_zone4_party_and_movement_blocks(
                     or getattr(cog, "travel_intent", "default") != "excuse_self"
                     or st is None
                     or st.current_location_id != active_location_id
-                    or st.physical_stance in ("restrained", "incapacitated")
+                    or _is_character_excuse_suppressed_by_turn(
+                        ch.id,
+                        pre_turn=pre_turn,
+                        choice_resolution=pre_turn.choice_resolutions.get(ch.id),
+                        physical_stance=st.physical_stance,
+                    )
                 ):
                     continue
                 eligible, cue = is_unit_eligible_for_excused_departure(

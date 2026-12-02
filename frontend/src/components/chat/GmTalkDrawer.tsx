@@ -130,9 +130,9 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   revealedEdgeIds = [],
   visitedLocationIds = [],
   activeLocationId = null,
-  worldTimestamp: _worldTimestamp = null,
-  parties: _parties = [],
-  characterStates: _characterStates = {},
+  worldTimestamp = null,
+  parties = [],
+  characterStates = {},
   onConfirmMovementProposal,
   onCancelMovementProposal,
   onOpenCodex,
@@ -462,6 +462,9 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                             revealedEdgeIds={revealedEdgeIds}
                             visitedLocationIds={visitedLocationIds}
                             activeLocationId={activeLocationId}
+                            worldTimestamp={worldTimestamp}
+                            parties={parties}
+                            characterStates={characterStates}
                             isBusy={savingProposalId === prop.id}
                             error={proposalErrors[prop.id] ?? null}
                             onConfirm={(draft) =>

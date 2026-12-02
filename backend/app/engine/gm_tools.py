@@ -438,51 +438,72 @@ def mask_gm_movement_proposals_for_player(
     non_secret_reachable_ids: set[str],
 ) -> list[GmMovementProposal]:
     """Redact secret stops & rationale in persisted GmMovementProposal cards when GM Mode is OFF."""
+    _unused = (edges, revealed_edge_ids, revealed_edge_pairs)
     if unlock_lore or not proposals:
         return list(proposals)
     masked_list: list[GmMovementProposal] = []
     for prop in proposals:
         d = prop.draft
+        has_secret_entry = any(
+            e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+            or e.location_id not in non_secret_reachable_ids
+            for e in d.routine_entries
+        )
+        has_secret_target = any(
+            tid == SECRET_ROUTINE_LOCATION_SENTINEL
+            or tid not in non_secret_reachable_ids
+            for tid in d.target_location_ids
+        )
         has_secret = bool(
-            prop.has_hidden_secret_stops
-            or any(
-                e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
-                or e.location_id not in non_secret_reachable_ids
-                for e in d.routine_entries
-            )
-            or any(tid not in non_secret_reachable_ids for tid in d.target_location_ids)
+            prop.has_hidden_secret_stops or has_secret_entry or has_secret_target
         )
         if not has_secret:
             masked_list.append(prop)
             continue
-        temp_plan = MovementPlan(
-            mode=d.mode,
-            routine_entries=list(d.routine_entries) if d.mode == "routine" else [],
-            target_location_ids=list(d.target_location_ids) if d.mode == "manual" else [],
-            loop=d.loop if d.mode == "manual" else False,
-            dwell_minutes=d.dwell_minutes,
-            unit_speed_modifier=d.unit_speed_modifier,
-        )
-        masked_mp = mask_movement_plan_for_player(
-            temp_plan,
-            edges=edges,
-            revealed_edge_ids=revealed_edge_ids,
-            revealed_edge_pairs=revealed_edge_pairs,
-            non_secret_reachable_ids=non_secret_reachable_ids,
-        )
-        next_entries = (
-            list(masked_mp.routine_entries) if masked_mp is not None and masked_mp.mode == "routine" else []
-        )
-        next_targets = (
-            list(masked_mp.target_location_ids) if masked_mp is not None and masked_mp.mode == "manual" else []
-        )
-        masked_draft = d.model_copy(
-            update={
-                "routine_entries": next_entries,
-                "target_location_ids": next_targets,
-                "rationale": "",
-            }
-        )
+        if d.action == "clear":
+            masked_draft = d.model_copy(
+                update={
+                    "routine_entries": [],
+                    "target_location_ids": [],
+                    "rationale": "",
+                }
+            )
+        elif d.mode == "routine":
+            masked_entries = [
+                e.model_copy(
+                    update={
+                        "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
+                        "label": None,
+                    }
+                )
+                if (
+                    e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+                    or e.location_id not in non_secret_reachable_ids
+                )
+                else e
+                for e in d.routine_entries
+            ]
+            masked_draft = d.model_copy(
+                update={
+                    "routine_entries": masked_entries,
+                    "target_location_ids": [],
+                    "rationale": "",
+                }
+            )
+        else:
+            filtered_targets = [
+                tid
+                for tid in d.target_location_ids
+                if tid != SECRET_ROUTINE_LOCATION_SENTINEL
+                and tid in non_secret_reachable_ids
+            ]
+            masked_draft = d.model_copy(
+                update={
+                    "routine_entries": [],
+                    "target_location_ids": filtered_targets,
+                    "rationale": "",
+                }
+            )
         masked_list.append(
             prop.model_copy(
                 update={
@@ -762,6 +783,8 @@ async def execute_gm_tool(
                         world_edges = repo.get_world(
                             bundle.campaign.world_id,
                             owner_id=bundle.campaign.owner_id,
+                            valid_turn_ids={t.id for t in bundle.active_branch_turns},
+                            campaign_id=bundle.campaign.id,
                         ).edges
                     except Exception:
                         world_edges = bundle.visible_edges
@@ -1246,14 +1269,21 @@ async def execute_gm_tool(
                     None,
                 )
             c_party = find_member_party(raw_parties, matched_char.id)
-            if c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids:
+            if c_party is not None:
+                if USER_PARTY_MEMBER_ID in c_party.member_ids:
+                    err_msg = (
+                        f"{matched_char.name} is currently in the player's party and travels with the player. "
+                        "They must leave the party before adopting an independent movement plan."
+                    )
+                else:
+                    err_msg = (
+                        f"{matched_char.name} belongs to NPC party '{c_party.name or c_party.id}'. "
+                        "Propose the movement plan with unit_kind='party' for that party instead."
+                    )
                 return (
                     {
                         "status": "validation_error",
-                        "error": (
-                            f"{matched_char.name} belongs to NPC party '{c_party.name or c_party.id}'. "
-                            "Propose the movement plan with unit_kind='party' for that party instead."
-                        ),
+                        "error": err_msg,
                     },
                     sources,
                     None,

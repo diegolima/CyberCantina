@@ -13,11 +13,14 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  CharacterStateSnapshot,
+  GmMovementPlanAction,
   GmMovementPlanProposalDraft,
   GmMovementProposal,
   LocationEdge,
   LocationNode,
   MovementPlanMode,
+  PartyRecord,
   RoutineEntry,
 } from "../../types";
 import {
@@ -25,6 +28,8 @@ import {
   hasDuplicateRoutineTimes,
   hasInvalidRoutineTimes,
   isSecretRoutineLocationId,
+  isWorldClockParseable,
+  normalizeRoutineHhmm,
   sortRoutineEntries,
 } from "../../utils/movementHelpers";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
@@ -32,6 +37,8 @@ import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 const EMPTY_LOCATIONS: LocationNode[] = [];
 const EMPTY_EDGES: LocationEdge[] = [];
 const EMPTY_IDS: string[] = [];
+const EMPTY_PARTIES: PartyRecord[] = [];
+const EMPTY_STATES: Record<string, CharacterStateSnapshot> = {};
 
 export interface GmMovementProposalCardProps {
   proposal: GmMovementProposal;
@@ -41,6 +48,9 @@ export interface GmMovementProposalCardProps {
   revealedEdgeIds?: string[];
   visitedLocationIds?: string[];
   activeLocationId?: string | null;
+  worldTimestamp?: string | null;
+  parties?: PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
   isBusy?: boolean;
   error?: string | null;
   onConfirm?: (draft: GmMovementPlanProposalDraft) => void;
@@ -56,12 +66,16 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   revealedEdgeIds = EMPTY_IDS,
   visitedLocationIds = EMPTY_IDS,
   activeLocationId = null,
+  worldTimestamp,
+  parties = EMPTY_PARTIES,
+  characterStates = EMPTY_STATES,
   isBusy = false,
   error = null,
   onConfirm,
   onCancel,
   onOpenPartyModal,
 }) => {
+  const [action, setAction] = useState<GmMovementPlanAction>(proposal.draft.action);
   const [mode, setMode] = useState<MovementPlanMode>(proposal.draft.mode);
   const [targetLocationIds, setTargetLocationIds] = useState<string[]>(
     proposal.draft.target_location_ids ?? []
@@ -80,6 +94,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
+    setAction(proposal.draft.action);
     setMode(proposal.draft.mode);
     setTargetLocationIds(proposal.draft.target_location_ids ?? []);
     setRoutineEntries(proposal.draft.routine_entries ?? []);
@@ -97,6 +112,15 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     return map;
   }, [visibleLocations]);
 
+  const worldStartId = useMemo(
+    () =>
+      visibleLocations.find((l) => l.is_starting_location)?.id ??
+      visibleLocations[0]?.id ??
+      activeLocationId ??
+      undefined,
+    [visibleLocations, activeLocationId]
+  );
+
   const allowedLocations = useMemo(() => {
     if (visibleLocations.length === 0) return EMPTY_LOCATIONS;
     if (unlockLore) {
@@ -106,7 +130,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
       visibleLocations,
       visibleEdges,
       {
-        startLocationId: activeLocationId ?? undefined,
+        startLocationId: worldStartId,
         revealedEdgeIds,
         visitedLocationIds,
         currentLocationId: activeLocationId ?? undefined,
@@ -117,10 +141,31 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     visibleLocations,
     visibleEdges,
     unlockLore,
+    worldStartId,
     activeLocationId,
     revealedEdgeIds,
     visitedLocationIds,
   ]);
+
+  const unitStartLocationId = useMemo(() => {
+    if (proposal.draft.unit_kind === "party") {
+      const matchedParty = parties.find((p) => p.id === proposal.draft.unit_id);
+      if (matchedParty?.location_id) return matchedParty.location_id;
+    } else {
+      const st = characterStates[proposal.draft.unit_id];
+      if (st?.current_location_id) return st.current_location_id;
+    }
+    return activeLocationId ?? undefined;
+  }, [
+    proposal.draft.unit_kind,
+    proposal.draft.unit_id,
+    parties,
+    characterStates,
+    activeLocationId,
+  ]);
+
+  const clockParseable =
+    worldTimestamp === undefined ? true : isWorldClockParseable(worldTimestamp);
 
   const allowedLocationIds = useMemo(
     () => new Set(allowedLocations.map((l) => l.id)),
@@ -180,24 +225,26 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     );
   }
 
-  const isClearAction = proposal.draft.action === "clear";
+  const isClearAction = action === "clear";
   const hasSecretStopsInDraft =
     !isClearAction &&
-    (mode === "routine"
-      ? routineEntries.some(
-          (e) =>
-            isSecretRoutineLocationId(e.location_id) ||
-            (!unlockLore &&
-              allowedLocationIds.size > 0 &&
-              !allowedLocationIds.has(e.location_id))
-        )
-      : targetLocationIds.some(
-          (id) =>
-            isSecretRoutineLocationId(id) ||
-            (!unlockLore &&
-              allowedLocationIds.size > 0 &&
-              !allowedLocationIds.has(id))
-        ));
+    (routineEntries.some(
+      (e) =>
+        isSecretRoutineLocationId(e.location_id) ||
+        (!unlockLore &&
+          visibleLocations.length > 0 &&
+          !allowedLocationIds.has(e.location_id))
+    ) ||
+      targetLocationIds.some(
+        (id) =>
+          isSecretRoutineLocationId(id) ||
+          (!unlockLore &&
+            visibleLocations.length > 0 &&
+            !allowedLocationIds.has(id))
+      ));
+  const isHiddenRedacted = Boolean(
+    !unlockLore && (proposal.has_hidden_secret_stops || hasSecretStopsInDraft)
+  );
 
   const parsedSpeedNum = Number(speedInput);
   const clampedSpeed = Number.isFinite(parsedSpeedNum) && parsedSpeedNum > 0
@@ -248,12 +295,21 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     }
     setLocalError(null);
     const cleanedRoutine =
-      !isClearAction && mode === "routine" ? sortRoutineEntries(routineEntries) : [];
+      !isClearAction && mode === "routine"
+        ? sortRoutineEntries(
+            routineEntries.map((entry) => ({
+              target_time: normalizeRoutineHhmm(entry.target_time) ?? entry.target_time.trim(),
+              location_id: entry.location_id,
+              label: entry.label?.trim() ? entry.label.trim() : null,
+            }))
+          )
+        : [];
     const cleanedWaypoints =
       !isClearAction && mode === "manual" ? [...targetLocationIds] : [];
     onConfirm?.({
       ...proposal.draft,
-      mode,
+      action,
+      mode: !isClearAction ? mode : proposal.draft.mode,
       target_location_ids: cleanedWaypoints,
       routine_entries: cleanedRoutine,
       loop: !isClearAction && mode === "manual" ? loop : false,
@@ -291,13 +347,66 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
         </span>
       </div>
 
-      {proposal.draft.rationale && (
+      <div
+        className="gm-movement-route-options"
+        role="group"
+        aria-label="Movement proposal mode"
+      >
+        <button
+          type="button"
+          className={`btn btn-sm ${
+            !isClearAction && mode === "routine" ? "btn-amber" : "btn-secondary"
+          }`}
+          disabled={isBusy || !clockParseable}
+          title={
+            clockParseable
+              ? "Switch to Mode 2 daily routine schedule"
+              : "Custom calendar does not support clock routines"
+          }
+          onClick={() => {
+            setAction("set");
+            setMode("routine");
+            setLocalError(null);
+          }}
+        >
+          Daily Routine
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${
+            !isClearAction && mode === "manual" ? "btn-amber" : "btn-secondary"
+          }`}
+          disabled={isBusy}
+          onClick={() => {
+            setAction("set");
+            setMode("manual");
+            setLocalError(null);
+          }}
+        >
+          Manual Waypoints
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${
+            isClearAction ? "btn-amber" : "btn-secondary"
+          }`}
+          disabled={isBusy}
+          onClick={() => {
+            setAction("clear");
+            setLocalError(null);
+          }}
+        >
+          Clear Plan
+        </button>
+      </div>
+
+      {proposal.draft.rationale && !isHiddenRedacted && (
         <p className="gm-movement-proposal-rationale">
           {proposal.draft.rationale}
         </p>
       )}
 
-      {proposal.has_hidden_secret_stops && !unlockLore && (
+      {isHiddenRedacted && (
         <div className="gm-movement-proposal-warning" role="status">
           <AlertTriangle size={13} />
           <span>
@@ -336,9 +445,10 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
           onBlurSpeed={() => setSpeedInput(String(clampedSpeed))}
           locations={allowedLocations}
           edges={visibleEdges}
-          startLocationId={activeLocationId ?? undefined}
+          startLocationId={unitStartLocationId}
           disabled={isBusy}
-          hasSecretRedactedStops={Boolean(proposal.has_hidden_secret_stops && !unlockLore)}
+          allowEmpty={true}
+          hasSecretRedactedStops={isHiddenRedacted}
         />
       ) : (
         <div className="gm-movement-waypoints-editor">
@@ -472,9 +582,9 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
         </div>
       )}
 
-      {displayError && (
+      {(displayError || validationProblem) && (
         <div className="gm-codex-proposal-error" role="alert">
-          {displayError}
+          {displayError || validationProblem}
         </div>
       )}
 

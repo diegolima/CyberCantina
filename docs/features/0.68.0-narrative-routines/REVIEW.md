@@ -2,9 +2,9 @@
 feature: narrative-routines
 epic: offscreen-movement-and-routines
 github_issue: 4
-target_version: TBD
+target_version: 0.68.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-02
 ---
 

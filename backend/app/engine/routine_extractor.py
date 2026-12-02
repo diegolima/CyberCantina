@@ -574,8 +574,13 @@ async def extract_party_routine_from_turn(
             preferred_mode=eff_mode,
             require_routine_flag=True,
         )
-        if normalized.has_routine and eff_mode == "manual" and len(set(normalized.target_location_ids)) < 2:
-            return ExtractedRoutineResult(has_routine=False, mode="manual")
+        if normalized.has_routine:
+            if normalized.mode == "manual" and len(set(normalized.target_location_ids)) < 2:
+                return ExtractedRoutineResult(has_routine=False, mode="manual")
+            if normalized.mode == "routine":
+                distinct_stops = {e.location_id for e in normalized.routine_entries}
+                if not distinct_stops or distinct_stops == {party_location_id}:
+                    return ExtractedRoutineResult(has_routine=False, mode="routine")
         return normalized
     except Exception as exc:
         logger.debug(
