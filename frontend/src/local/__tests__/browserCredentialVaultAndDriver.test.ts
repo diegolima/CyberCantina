@@ -7,6 +7,7 @@ import {
   setProviderCredential,
 } from "../credentialVault";
 import {
+  extractCacheUsage,
   normalizeRemoteBaseUrl,
   probeRemoteProvider,
   RemoteDriverError,
@@ -617,5 +618,117 @@ describe("remoteProviderDriver", () => {
     expect(compBody.messages[0].content).toBe("Return json");
     expect(compRes.cache_read_tokens).toBe(800);
     expect(compRes.cache_creation_tokens).toBe(200);
+  });
+
+  it("sends stream_options on non-AIHorde streams, strips stream_options on 400, avoids false 400 retries, and avoids zero-masking", async () => {
+    // 1. OpenRouter stream sends stream_options and retries without it on 400
+    const streamRetryFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('{"error":{"message":"unknown parameter stream_options"}}', { status: 400 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          [
+            'data: {"choices":[{"delta":{"content":"Ok"}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5}}',
+            "data: [DONE]",
+          ].join("\n"),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        )
+      );
+    vi.stubGlobal("fetch", streamRetryFetch);
+
+    const streamOut = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-stream-opts",
+        driver: "openrouter",
+        provider_id: "prov_or",
+        mode: "stream",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "anthropic/claude-sonnet-4",
+        messages: [{ role: "user", content: "Hello" }],
+        options: { temperature: 0.7, max_tokens: 128 },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    expect(streamOut.content).toBe("Ok");
+    const firstStreamPayload = JSON.parse(streamRetryFetch.mock.calls[0][1].body);
+    expect(firstStreamPayload.stream_options).toEqual({ include_usage: true });
+    const retriedStreamPayload = JSON.parse(streamRetryFetch.mock.calls[1][1].body);
+    expect(retriedStreamPayload.stream_options).toBeUndefined();
+
+    // 2. AI Horde stream omits stream_options
+    const hordeFetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        ['data: {"choices":[{"delta":{"content":"Horde"}}]}', "data: [DONE]"].join("\n"),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } }
+      )
+    );
+    vi.stubGlobal("fetch", hordeFetch);
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-horde-stream",
+        driver: "aihorde",
+        provider_id: "prov_horde",
+        mode: "stream",
+        base_url: "https://oai.stablehorde.net/v1",
+        model: "some-model",
+        messages: [{ role: "user", content: "Hi" }],
+        options: { temperature: 0.7, max_tokens: 64 },
+      },
+      "0000000000",
+      () => {}
+    );
+    expect(JSON.parse(hordeFetch.mock.calls[0][1].body).stream_options).toBeUndefined();
+
+    // 3. Unrelated 400 (context length exceeded) does NOT trigger spurious duplicate retry
+    const noRetryFetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        '{"error":{"type":"invalid_request_error","message":"maximum context length exceeded"}}',
+        { status: 400 }
+      )
+    );
+    vi.stubGlobal("fetch", noRetryFetch);
+    await expect(
+      runRemoteProviderChat(
+        {
+          type: "llm.request",
+          request_id: "r-no-false-retry",
+          driver: "openrouter",
+          provider_id: "prov_or",
+          mode: "stream",
+          base_url: "https://openrouter.ai/api/v1",
+          model: "anthropic/claude-sonnet-4",
+          messages: [
+            { role: "system", content: "Zone 1" },
+            { role: "user", content: "Zone 4" },
+          ],
+          options: {
+            temperature: 0.7,
+            max_tokens: 256,
+            prompt_cache_ttl: "5m",
+            cache_breakpoints: [0],
+          },
+        },
+        "sk-or-test",
+        () => {}
+      )
+    ).rejects.toMatchObject({ code: "inference_failed" });
+    expect(noRetryFetch).toHaveBeenCalledTimes(1);
+
+    // 4. extractCacheUsage does not let cached_tokens: 0 mask cache_read_input_tokens: 900
+    expect(
+      extractCacheUsage({
+        prompt_tokens_details: { cached_tokens: 0 },
+        cache_read_input_tokens: 900,
+      })
+    ).toEqual({ cache_read_tokens: 900, cache_creation_tokens: null });
+    expect(
+      extractCacheUsage({ prompt_tokens_details: { cached_tokens: 0 } })
+    ).toEqual({ cache_read_tokens: 0, cache_creation_tokens: null });
   });
 });

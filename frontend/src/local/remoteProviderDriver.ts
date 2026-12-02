@@ -14,15 +14,23 @@ import {
 } from "./types";
 
 const MAX_CACHE_BREAKPOINTS = 4;
-const RESPONSE_FORMAT_ERR_MARKERS = ["response_format", "json_object", "json_schema"];
+const RESPONSE_FORMAT_ERR_MARKERS = [
+  "response_format",
+  "json_object",
+  "json_schema",
+  "json mode",
+  "structured output",
+];
 const CACHE_CONTROL_ERR_MARKERS = [
   "cache_control",
   "ephemeral",
   "ttl",
-  "content",
-  "type",
-  "array",
-  "string",
+  "expected a string",
+  "must be a string",
+  "valid string",
+  "not a string",
+  "content block",
+  "content array",
 ];
 
 function coerceNonnegInt(val: unknown): number | null {
@@ -114,6 +122,17 @@ export function stripPromptCacheControl(messages: unknown): Record<string, unkno
   });
 }
 
+function pickCacheTokenCount(candidates: readonly unknown[]): number | null {
+  let sawZero = false;
+  for (const candidate of candidates) {
+    const coerced = coerceNonnegInt(candidate);
+    if (coerced === null) continue;
+    if (coerced > 0) return coerced;
+    sawZero = true;
+  }
+  return sawZero ? 0 : null;
+}
+
 export function extractCacheUsage(usage: any): {
   cache_read_tokens: number | null;
   cache_creation_tokens: number | null;
@@ -125,14 +144,16 @@ export function extractCacheUsage(usage: any): {
     usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
       ? usage.prompt_tokens_details
       : {};
-  const cacheRead =
-    coerceNonnegInt(details.cached_tokens) ??
-    coerceNonnegInt(usage.cache_read_input_tokens) ??
-    coerceNonnegInt(usage.cached_tokens);
-  const cacheCreation =
-    coerceNonnegInt(usage.cache_creation_input_tokens) ??
-    coerceNonnegInt(usage.cache_write_tokens) ??
-    coerceNonnegInt(details.cache_write_tokens);
+  const cacheRead = pickCacheTokenCount([
+    details.cached_tokens,
+    usage.cache_read_input_tokens,
+    usage.cached_tokens,
+  ]);
+  const cacheCreation = pickCacheTokenCount([
+    usage.cache_creation_input_tokens,
+    usage.cache_write_tokens,
+    details.cache_write_tokens,
+  ]);
   return {
     cache_read_tokens: cacheRead,
     cache_creation_tokens: cacheCreation,
@@ -520,10 +541,7 @@ class OpenAiCompatAdapter {
     if (
       "response_format" in activePayload &&
       (RESPONSE_FORMAT_ERR_MARKERS.some((m) => errTextLower.includes(m)) ||
-        (attempt === 0 &&
-          (errTextLower.includes("unsupported") ||
-            errTextLower.includes("invalid") ||
-            errTextLower.includes("format"))))
+        (attempt === 0 && errTextLower.includes("format")))
     ) {
       const retry = { ...activePayload };
       delete retry.response_format;
@@ -1414,6 +1432,9 @@ export async function runRemoteProviderChat(
       });
 
     let activePayload = { ...basePayload };
+    if (req.mode === "stream" && driver !== "aihorde") {
+      activePayload.stream_options = { include_usage: true };
+    }
     let resp = await postOai(activePayload);
     let cachedErrText = "";
 
@@ -1426,12 +1447,19 @@ export async function runRemoteProviderChat(
           `Provider model '${req.model}' does not support native tools.`
         );
       }
-      for (let retryAttempt = 0; retryAttempt < 4 && resp.status === 400; retryAttempt += 1) {
-        const nextPayload = activeAdapter.nextBadRequestPayload(
-          activePayload,
-          errLower,
-          retryAttempt
-        );
+      for (let retryAttempt = 0; retryAttempt < 5 && resp.status === 400; retryAttempt += 1) {
+        let nextPayload: Record<string, unknown> | null = null;
+        if ("stream_options" in activePayload && errLower.includes("stream_options")) {
+          const stripped = { ...activePayload };
+          delete stripped.stream_options;
+          nextPayload = stripped;
+        } else {
+          nextPayload = activeAdapter.nextBadRequestPayload(
+            activePayload,
+            errLower,
+            retryAttempt
+          );
+        }
         if (!nextPayload) break;
         activePayload = nextPayload;
         resp = await postOai(activePayload);

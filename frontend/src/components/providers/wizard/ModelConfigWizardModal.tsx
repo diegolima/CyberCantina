@@ -320,6 +320,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     setLocalUrl(scope === "user" && !preset.supportsBrowserRelay ? "" : preset.defaultUrl);
     setLocalProbe(null);
     setLocalSnapshot(null);
+    if (!cloudSelected || !cloudSnapshot) {
+      setPromptCacheTtl("off");
+    }
   };
 
   const handleChangePlacement = (next: LocalPlacement) => {
@@ -396,6 +399,13 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             }
             setLocalProbe(banner);
             const reused = Boolean(matchingExistingLocal && reuseLocal);
+            if ((!cloudSelected || !cloudSnapshot) && effectiveLocalType === "openai_compat") {
+              setPromptCacheTtl(
+                reused && matchingExistingLocal
+                  ? matchingExistingLocal.prompt_cache_ttl ?? "off"
+                  : "off"
+              );
+            }
             setLocalSnapshot({
               providerId: reused ? matchingExistingLocal!.id : null,
               providerName: reused ? matchingExistingLocal!.name : daemon.label,
@@ -434,6 +444,13 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       });
       if (res.reachable) {
         const reused = Boolean(matchingExistingLocal && reuseLocal);
+        if ((!cloudSelected || !cloudSnapshot) && effectiveLocalType === "openai_compat") {
+          setPromptCacheTtl(
+            reused && matchingExistingLocal
+              ? matchingExistingLocal.prompt_cache_ttl ?? "off"
+              : "off"
+          );
+        }
         setLocalSnapshot({
           providerId: reused ? matchingExistingLocal!.id : null,
           providerName: reused ? matchingExistingLocal!.name : daemon.label,
@@ -827,7 +844,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const ensurePersistedProvider = async (
     kind: "local" | "cloud" | "webgpu",
     snap: WizardConnectionSnapshot,
-    options?: { token?: string; storeInBrowser?: boolean }
+    options?: { token?: string; storeInBrowser?: boolean; applyPromptCache?: boolean }
   ): Promise<string> => {
     const useBrowserVault =
       Boolean(options?.storeInBrowser) &&
@@ -837,6 +854,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       snap.providerType === "webgpu" ||
       snap.providerType === "browser_ollama" ||
       useBrowserVault;
+    const supportsPromptCache =
+      snap.providerType === "openrouter" || snap.providerType === "openai_compat";
+    const shouldApplyPromptCache = Boolean(options?.applyPromptCache) && supportsPromptCache;
 
     if (snap.reusedExisting && snap.providerId) {
       const existing = store.byId(snap.providerId);
@@ -848,12 +868,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         const desiredStorage = useBrowserVault ? "browser" : "server";
         const storageChanged =
           existing.scope === "user" && existing.credential_storage !== desiredStorage;
-        const supportsPromptCache =
-          snap.providerType === "openrouter" || snap.providerType === "openai_compat";
         const promptCacheTtlChanged =
-          kind === "cloud" &&
-          supportsPromptCache &&
-          (existing.prompt_cache_ttl ?? "off") !== promptCacheTtl;
+          shouldApplyPromptCache && (existing.prompt_cache_ttl ?? "off") !== promptCacheTtl;
         const trimmedToken = options?.token?.trim() || "";
 
         if (useBrowserVault) {
@@ -916,7 +932,17 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
     const fingerprint = `${kind}|${snap.providerType}|${normalizeUrlForMatch(snap.baseUrl)}|${useBrowserVault ? "browser" : "server"}`;
     const cachedCreatedId = createdProviderIdsRef.current[fingerprint];
-    if (cachedCreatedId && store.byId(cachedCreatedId)) {
+    const cachedExisting = cachedCreatedId ? store.byId(cachedCreatedId) : undefined;
+    if (cachedCreatedId && cachedExisting) {
+      if (
+        shouldApplyPromptCache &&
+        (cachedExisting.prompt_cache_ttl ?? "off") !== promptCacheTtl
+      ) {
+        await store.update(cachedExisting.id, {
+          expected_version: cachedExisting.version,
+          prompt_cache_ttl: promptCacheTtl,
+        });
+      }
       return cachedCreatedId;
     }
 
@@ -938,10 +964,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             useBrowserVault
               ? null
               : options?.token?.trim() || null,
-          prompt_cache_ttl:
-            snap.providerType === "openrouter" || snap.providerType === "openai_compat"
-              ? promptCacheTtl
-              : "off",
+          prompt_cache_ttl: shouldApplyPromptCache ? promptCacheTtl : "off",
         },
       },
       { skipAutoProbe: true }
@@ -1019,6 +1042,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     setApplying(true);
     setApplyError(null);
     try {
+      const applyActorPromptCache =
+        (actorType === "openrouter" || actorType === "openai_compat") &&
+        isClaudeModelId(actorModel);
       let actorProviderId: string;
       if (zeroInstall) {
         actorProviderId = await ensurePersistedProvider("webgpu", activeActorSource);
@@ -1026,9 +1052,12 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         actorProviderId = await ensurePersistedProvider("cloud", effectiveCloudSnapshot, {
           token: cloudToken,
           storeInBrowser: effectiveCloudStoreInBrowser,
+          applyPromptCache: applyActorPromptCache,
         });
       } else {
-        actorProviderId = await ensurePersistedProvider("local", activeActorSource);
+        actorProviderId = await ensurePersistedProvider("local", activeActorSource, {
+          applyPromptCache: applyActorPromptCache,
+        });
       }
 
       let clerkProviderId = actorProviderId;
@@ -1238,11 +1267,21 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setLocalUrl(nextUrl);
                 setLocalProbe(null);
                 setLocalSnapshot(null);
+                if (!cloudSelected || !cloudSnapshot) {
+                  setPromptCacheTtl("off");
+                }
               }}
               onChangeReuseExisting={(reuse) => {
                 setReuseLocal(reuse);
                 setLocalProbe(null);
                 setLocalSnapshot(null);
+                if (!cloudSelected || !cloudSnapshot) {
+                  setPromptCacheTtl(
+                    reuse && matchingExistingLocal && effectiveLocalType === "openai_compat"
+                      ? matchingExistingLocal.prompt_cache_ttl ?? "off"
+                      : "off"
+                  );
+                }
               }}
               onTestConnection={() => void handleTestLocal()}
             />

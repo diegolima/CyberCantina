@@ -613,3 +613,67 @@ async def test_local_relay_hub_forwards_cache_options_and_usage() -> None:
     assert out == "Hi"
     assert usage_out[0].cache_read_tokens == 420
     assert usage_out[0].cache_creation_tokens == 80
+
+
+# ------------------------------------------------------------ adversarial audit regressions
+def test_audit_regressions_breakpoints_usage_and_400_retries() -> None:
+    # 1. AIHordeProvider delegates to super() to strip response_format when reasoning_effort is absent
+    horde = AIHordeProvider()
+    horde_payload = {
+        "model": "gpt-like",
+        "messages": [{"role": "user", "content": "hi"}],
+        "response_format": {"type": "json_object"},
+    }
+    horde_retry = horde.next_bad_request_payload(horde_payload, "unknown field response_format", 0)
+    assert horde_retry is not None
+    assert "response_format" not in horde_retry
+
+    # 2. Unrelated HTTP 400 (context length exceeded) must NOT false-trigger response_format or cache_control retries
+    oai = OpenAICompatProvider()
+    or_adapter = OpenRouterProvider()
+    unrelated_err = '{"error": {"type": "invalid_request_error", "message": "maximum context length exceeded"}}'
+    rf_payload = {
+        "model": "gpt-4o",
+        "messages": [{"role": "system", "content": "Static"}],
+        "response_format": {"type": "json_object"},
+    }
+    assert oai.next_bad_request_payload(rf_payload, unrelated_err, 0) is None
+    assert or_adapter.next_bad_request_payload(rf_payload, unrelated_err, 0) is None
+
+    cc_payload = oai.build_chat_payload(
+        model="anthropic/claude-sonnet-4",
+        messages=[{"role": "system", "content": "Static"}, {"role": "user", "content": "Tail"}],
+        temperature=0.7,
+        max_tokens=256,
+        stream=True,
+        prompt_cache_ttl="5m",
+        cache_breakpoints=(0,),
+    )
+    assert oai.next_bad_request_payload(cc_payload, unrelated_err, 0) is None
+
+    # 3. extract_cache_token_usage must not let cached_tokens=0 mask cache_read_input_tokens=900
+    assert extract_cache_token_usage(
+        {
+            "prompt_tokens_details": {"cached_tokens": 0},
+            "cache_read_input_tokens": 900,
+        }
+    ) == (900, None)
+    assert extract_cache_token_usage({"prompt_tokens_details": {"cached_tokens": 0}}) == (0, None)
+
+    # 4. compute_four_zone_cache_breakpoints walks backward over an empty trailing Zone 3 turn
+    z_trailing_empty = [
+        {"role": "system", "content": "Zone 1"},
+        {"role": "user", "content": "Earlier valid turn"},
+        {"role": "assistant", "content": "   "},
+        {"role": "user", "content": "Zone 4 ephemeral"},
+    ]
+    assert compute_four_zone_cache_breakpoints(z_trailing_empty) == (0, 1)
+
+    # 5. apply_prompt_cache_control ignores Python bools (True/False)
+    msgs = [
+        {"role": "system", "content": "Zone 1"},
+        {"role": "user", "content": "Zone 2"},
+        {"role": "user", "content": "Zone 4"},
+    ]
+    unmodified = apply_prompt_cache_control(msgs, [True, False], "5m")  # type: ignore[list-item]
+    assert not has_prompt_cache_control(unmodified)

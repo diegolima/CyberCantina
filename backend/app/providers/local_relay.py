@@ -377,7 +377,11 @@ class LocalRelayHub:
         if prompt_cache_ttl in ("off", "5m", "1h"):
             options_payload["prompt_cache_ttl"] = prompt_cache_ttl
         if cache_breakpoints:
-            options_payload["cache_breakpoints"] = list(cache_breakpoints)
+            safe_bps = [
+                bp for bp in cache_breakpoints if isinstance(bp, int) and not isinstance(bp, bool)
+            ]
+            if safe_bps:
+                options_payload["cache_breakpoints"] = safe_bps
         payload = {
             "type": "llm.request",
             "request_id": request_id,

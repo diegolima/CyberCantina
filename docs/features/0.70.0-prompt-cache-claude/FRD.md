@@ -1,15 +1,15 @@
 ---
 feature: prompt-cache-claude
-target_version: TBD
+target_version: 0.70.0
 document_type: frd
-status: under_review
+status: completed
 last_updated: 2026-12-02
 ---
 
 # Feature Requirements Document (FRD)
 ## Claude Prompt Caching & Structured Output Resilience (OpenRouter & OpenAI-Compatible)
 
-**Status:** Under Review (`TBD`)  
+**Status:** Completed (`0.70.0`)  
 **Worktree:** `.worktrees/prompt-cache-claude` (`feat/prompt-cache-claude`)  
 
 ---

@@ -30,15 +30,23 @@ logger = logging.getLogger("cybercantina.providers.openai_compat")
 _AIHORDE_ANON_TOKEN = "0000000000"
 _AIHORDE_ANON_SEMAPHORE = asyncio.Semaphore(1)
 _MAX_CACHE_BREAKPOINTS = 4
-_RESPONSE_FORMAT_ERR_MARKERS = ("response_format", "json_object", "json_schema")
+_RESPONSE_FORMAT_ERR_MARKERS = (
+    "response_format",
+    "json_object",
+    "json_schema",
+    "json mode",
+    "structured output",
+)
 _CACHE_CONTROL_ERR_MARKERS = (
     "cache_control",
     "ephemeral",
     "ttl",
-    "content",
-    "type",
-    "array",
-    "string",
+    "expected a string",
+    "must be a string",
+    "valid string",
+    "not a string",
+    "content block",
+    "content array",
 )
 
 
@@ -64,8 +72,13 @@ def apply_prompt_cache_control(
     marker = _cache_control_marker(ttl)
     target_indices = {
         idx
-        for idx in sorted(set(cache_breakpoints))[:_MAX_CACHE_BREAKPOINTS]
-        if 0 <= idx < len(messages)
+        for idx in sorted(
+            {
+                i
+                for i in cache_breakpoints
+                if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(messages)
+            }
+        )[:_MAX_CACHE_BREAKPOINTS]
     }
     if not target_indices:
         return messages
@@ -326,10 +339,7 @@ class OpenAICompatProvider:
         """Return an adjusted payload to retry on HTTP 400, or None to stop retrying."""
         if "response_format" in payload and (
             any(marker in error_text_lower for marker in _RESPONSE_FORMAT_ERR_MARKERS)
-            or (
-                attempt == 0
-                and any(marker in error_text_lower for marker in ("unsupported", "invalid", "format"))
-            )
+            or (attempt == 0 and "format" in error_text_lower)
         ):
             retry = dict(payload)
             retry.pop("response_format", None)
@@ -498,11 +508,11 @@ class AIHordeProvider(OpenAICompatProvider):
         error_text_lower: str,
         attempt: int,
     ) -> dict[str, Any] | None:
-        if "reasoning_effort" not in payload:
-            return None
-        retry = dict(payload)
-        retry.pop("reasoning_effort", None)
-        return retry
+        if "reasoning_effort" in payload:
+            retry = dict(payload)
+            retry.pop("reasoning_effort", None)
+            return retry
+        return super().next_bad_request_payload(payload, error_text_lower, attempt)
 
     def request_semaphore(self, headers: dict[str, str]) -> contextlib.AbstractAsyncContextManager[Any]:
         if _AIHORDE_ANON_TOKEN in headers.get("Authorization", ""):

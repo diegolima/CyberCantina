@@ -250,7 +250,6 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
     setTestResult(null);
     setNeedsCorsSetup(false);
     setCorsConfirmed(false);
-    setPromptCacheTtl("off");
     setError(null);
     try {
       const effectiveUrl = url.trim() || defaultUrlFor(providerType);

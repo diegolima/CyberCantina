@@ -314,6 +314,19 @@ def _coerce_nonneg_int(val: Any) -> int | None:
     return None
 
 
+def _pick_cache_token_count(candidates: tuple[Any, ...]) -> int | None:
+    """Return the first positive coerced token count, falling back to 0 if any candidate was 0."""
+    saw_zero = False
+    for candidate in candidates:
+        coerced = _coerce_nonneg_int(candidate)
+        if coerced is None:
+            continue
+        if coerced > 0:
+            return coerced
+        saw_zero = True
+    return 0 if saw_zero else None
+
+
 def extract_cache_token_usage(usage: Any) -> tuple[int | None, int | None]:
     """Extract ``(cache_read_tokens, cache_creation_tokens)`` across OpenRouter, OpenAI, Gemini, and Anthropic shapes."""
     if not isinstance(usage, dict):
@@ -321,28 +334,20 @@ def extract_cache_token_usage(usage: Any) -> tuple[int | None, int | None]:
     details = usage.get("prompt_tokens_details")
     details_dict = details if isinstance(details, dict) else {}
 
-    cache_read: int | None = None
-    for candidate in (
-        details_dict.get("cached_tokens"),
-        usage.get("cache_read_input_tokens"),
-        usage.get("cached_tokens"),
-    ):
-        coerced = _coerce_nonneg_int(candidate)
-        if coerced is not None:
-            cache_read = coerced
-            break
-
-    cache_creation: int | None = None
-    for candidate in (
-        usage.get("cache_creation_input_tokens"),
-        usage.get("cache_write_tokens"),
-        details_dict.get("cache_write_tokens"),
-    ):
-        coerced = _coerce_nonneg_int(candidate)
-        if coerced is not None:
-            cache_creation = coerced
-            break
-
+    cache_read = _pick_cache_token_count(
+        (
+            details_dict.get("cached_tokens"),
+            usage.get("cache_read_input_tokens"),
+            usage.get("cached_tokens"),
+        )
+    )
+    cache_creation = _pick_cache_token_count(
+        (
+            usage.get("cache_creation_input_tokens"),
+            usage.get("cache_write_tokens"),
+            details_dict.get("cache_write_tokens"),
+        )
+    )
     return cache_read, cache_creation
 
 
@@ -370,15 +375,15 @@ def compute_four_zone_cache_breakpoints(
     if messages[0].get("role") == "system" and _has_text(0):
         breakpoints.append(0)
 
-    if last_eligible >= 1 and messages[1].get("role") == "system" and _has_text(1):
+    has_zone2_system = last_eligible >= 1 and messages[1].get("role") == "system"
+    if has_zone2_system and _has_text(1):
         breakpoints.append(1)
 
-    if (
-        last_eligible not in breakpoints
-        and messages[last_eligible].get("role") != "system"
-        and _has_text(last_eligible)
-    ):
-        breakpoints.append(last_eligible)
+    z3_start = 2 if has_zone2_system else 1
+    for idx in range(last_eligible, z3_start - 1, -1):
+        if messages[idx].get("role") != "system" and _has_text(idx):
+            breakpoints.append(idx)
+            break
 
     return tuple(breakpoints)
 
@@ -1155,7 +1160,7 @@ class LLMClient:
             active_payload = dict(oai_payload)
             resp = await client.post(v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds)
             attempt = 0
-            while resp.status_code == 400:
+            while resp.status_code == 400 and attempt < 4:
                 if _is_safety_http_error(resp.status_code, resp.text):
                     raise ContentFilterBlockedError(
                         f"http_{resp.status_code}",
@@ -1492,7 +1497,7 @@ class LLMClient:
                 v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
             )
             attempt = 0
-            while resp.status_code == 400:
+            while resp.status_code == 400 and attempt < 4:
                 err_lower = resp.text.lower()
                 if _is_tools_unsupported_error_text(err_lower):
                     raise ToolsUnsupportedError(

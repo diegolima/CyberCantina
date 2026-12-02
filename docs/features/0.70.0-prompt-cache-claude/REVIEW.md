@@ -1,8 +1,8 @@
 ---
 feature: prompt-cache-claude
-target_version: TBD
+target_version: 0.70.0
 document_type: review
-status: under_review
+status: completed
 last_updated: 2026-12-02
 ---
 

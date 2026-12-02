@@ -1,8 +1,8 @@
 ---
 feature: prompt-cache-claude
-target_version: TBD
+target_version: 0.70.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -116,6 +116,17 @@ last_updated: 2026-12-02
   - `backend/.venv/bin/pytest backend/tests` (764 passed)
   - `npm --prefix frontend run arch:check && npm --prefix frontend run css:audit && npm --prefix frontend run mechanics:check && npm --prefix frontend run build && npm --prefix frontend test` (86 files, 572 passed)
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
+
+  - *Conscious update note:* During Stage 5/6 (`v0.70.0`), backend `pytest tests` expanded to 765 passed and frontend Vitest expanded to 86 files, 573 passed.
+
+---
+
+## Stage 6: Adversarial Audit Fixes
+- [x] `ProviderEditor.tsx`: stopped `handleTest` from resetting `promptCacheTtl` back to `"off"` during draft connection probes.
+- [x] `remoteProviderDriver.ts`: added `stream_options: { include_usage: true }` on non-AI Horde streaming requests + HTTP 400 strip fallback so browser-stored OpenRouter/OpenAI-compat keys capture cache telemetry.
+- [x] `ModelConfigWizardModal.tsx`: scoped `promptCacheTtl` writes strictly via explicit `applyActorPromptCache`, supported reused local `openai_compat` gateways, fixed cached retry updates, and prevented non-Claude model switches or separate Clerk creates from saving stale TTLs.
+- [x] `openai_compat.py`: added `super().next_bad_request_payload(...)` delegation in `AIHordeProvider` and tightened `RESPONSE_FORMAT_ERR_MARKERS` / `CACHE_CONTROL_ERR_MARKERS` across backend + browser driver so unrelated 400s (`invalid_request_error`, context overflow) never trigger false retries.
+- [x] `llm_client.py` & `local_relay.py` & `remoteProviderDriver.ts`: bounded non-streaming 400 retry loops (`attempt < 4`), prevented `cached_tokens == 0` zero-masking, walked backward over empty trailing Zone 3 turns in `compute_four_zone_cache_breakpoints`, and guarded Python `bool` breakpoint indices.
 
 ---
 
