@@ -1,8 +1,8 @@
 ---
 feature: character-world-badges-and-filtering
-target_version: TBD
+target_version: 0.69.0
 document_type: review
-status: under_review
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -78,3 +78,9 @@ last_updated: 2026-12-02
   - Make `.world-filter-select` a **self-contained** primitive in `02-primitives.css` (do NOT combine it with `.field-select`), and ensure every CSS class and modifier added to `02-primitives.css` / `10-home.css` / `15-responsive.css` is actively emitted in production TSX.
   - Add `.world-filter-select` to `15-responsive.css:457`'s `font-size: 16px` mobile rule and add `@media (max-width: 620px)` stacking rules for `.character-filter-row` and narrower `.character-world-badge-label` `max-width`.
   - Keep `characterWorldFilter.ts` importing only `../types` (`arch:check`) and regenerate `docs/architecture/` via `scripts/generate_arch_docs.py` (enforced in CI via `--check`).
+
+### 9. Post-Implementation Adversarial Audit Fixes (Resolved Before Merge)
+- **Linear Slug Trimming (`js/polynomial-redos`):** Replaced `.replace(/^-+|-+$/g, "")` in `normalizeWorldSearchSlug` (`characterWorldFilter.ts`) with linear `startsWith("-")` / `endsWith("-")` slicing after `.replace(/\s+/g, "-").replace(/-+/g, "-")`.
+- **Hidden-Dropdown `STANDALONE_WORLD_FILTER` Guard:** Updated `resolveEffectiveWorldFilter` (`characterWorldFilter.ts`) to return `""` whenever `!options.hasAnyWorldAssociation`, preventing a character list from staying filtered to `"__standalone__"` after `WorldFilterSelect` hides.
+- **`pending_deletion` Exclusion in Home & Export:** Filtered `worlds` with `!w.pending_deletion` in `HomeEntityPickerModal` (`characterWorldMap`) and `ExportBundleModal` (`activeWorlds`), matching `NewCampaignModal`.
+- **Export Form `Enter` Trap & Search Width:** Prevented `Enter` inside `ExportBundleModal`'s Characters search input from submitting `<form onSubmit={handleExport}>`, added `min-width: 130px` on `.ui-search-wrap--export`, and updated combined search + world-filter empty-state copy across all three modals.

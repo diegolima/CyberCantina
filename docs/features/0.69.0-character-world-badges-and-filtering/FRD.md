@@ -1,15 +1,15 @@
 ---
 feature: character-world-badges-and-filtering
-target_version: TBD
+target_version: 0.69.0
 document_type: frd
-status: under_review
+status: completed
 last_updated: 2026-12-02
 ---
 
 # Feature Requirements Document (FRD)
 ## Associated World Badges & World Filtering on Character Lists
 
-**Status:** Under Review (`TBD`)  
+**Status:** Completed (`0.69.0`)  
 **Scope:** Frontend (`HomeEntityPickerModal`, `NewCampaignModal` Step 2, `ExportBundleModal`, shared world filter helpers & UI primitives, `App.tsx` world-delete character refresh)  
 
 ---

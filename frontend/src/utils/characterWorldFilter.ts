@@ -28,12 +28,14 @@ export interface FilterCharactersWithWorldParams {
  * and repeated hyphens into a single `-`.
  */
 export function normalizeWorldSearchSlug(name: string): string {
-  return name
+  let slug = name
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/-+/g, "-");
+  if (slug.startsWith("-")) slug = slug.slice(1);
+  if (slug.endsWith("-")) slug = slug.slice(0, -1);
+  return slug;
 }
 
 /**
@@ -106,7 +108,7 @@ export function resolveEffectiveWorldFilter(
   worldFilter: CharacterWorldFilterValue,
   options: CharacterWorldFilterOptions
 ): CharacterWorldFilterValue {
-  if (!worldFilter) return "";
+  if (!worldFilter || !options.hasAnyWorldAssociation) return "";
   if (worldFilter === STANDALONE_WORLD_FILTER) {
     return options.standaloneCount > 0 ? STANDALONE_WORLD_FILTER : "";
   }

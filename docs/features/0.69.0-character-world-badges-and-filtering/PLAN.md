@@ -1,8 +1,8 @@
 ---
 feature: character-world-badges-and-filtering
-target_version: TBD
+target_version: 0.69.0
 document_type: plan
-status: under_review
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -87,11 +87,12 @@ last_updated: 2026-12-02
   - `npm --prefix frontend test`
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
 
-## Stage 5: Planned `../cybercantina-wiki` Updates (Deferred to Merge Time)
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`:
+## Stage 5: Post-Implementation Audit Fixes & `../cybercantina-wiki` Updates
+- [x] Implement post-implementation adversarial audit fixes (linear slug trimming in `normalizeWorldSearchSlug`, `!options.hasAnyWorldAssociation` guard in `resolveEffectiveWorldFilter`, `!w.pending_deletion` world filtering in `HomeEntityPickerModal` & `ExportBundleModal`, `Enter` submit guard & `.ui-search-wrap--export` `min-width` in `ExportBundleModal`, combined search+world empty-state messages, and regression tests)
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`:
   - Document the cyan world badge and World filter dropdown in the Home **Characters** browser and the Step 1 world prioritization + World filter in **New Campaign → Step 2**.
-- [ ] `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md`:
+- [x] `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md`:
   - Note that setting **Home World Association** on a character surfaces a live-updating world badge and enables filtering across Home, New Campaign, and Export Bundle lists without modifying manual `#tags`.
-- [ ] `../cybercantina-wiki/Importing-and-Exporting.md`:
+- [x] `../cybercantina-wiki/Importing-and-Exporting.md`:
   - Document filtering characters by associated world (and `Standalone`) in **Export Bundle** before using `All` / `None` batch selection.
-- [ ] Verify wiki edits with `git -C ../cybercantina-wiki diff` at merge time.
+- [x] Verify wiki edits with `git -C ../cybercantina-wiki diff` at merge time.

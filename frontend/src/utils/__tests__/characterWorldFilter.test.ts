@@ -73,6 +73,7 @@ describe("characterWorldFilter", () => {
       expect(normalizeWorldSearchSlug("  --Neo  Veridia--  ")).toBe("neo-veridia");
       expect(normalizeWorldSearchSlug("東京 サイバー")).toBe("東京-サイバー");
       expect(normalizeWorldSearchSlug("   ")).toBe("");
+      expect(normalizeWorldSearchSlug("-".repeat(5000) + "a")).toBe("a");
     });
   });
 
@@ -156,6 +157,13 @@ describe("characterWorldFilter", () => {
         resolveEffectiveWorldFilter(STANDALONE_WORLD_FILTER, {
           ...options,
           standaloneCount: 0,
+        })
+      ).toBe("");
+      expect(
+        resolveEffectiveWorldFilter(STANDALONE_WORLD_FILTER, {
+          hasAnyWorldAssociation: false,
+          worlds: [],
+          standaloneCount: 2,
         })
       ).toBe("");
     });

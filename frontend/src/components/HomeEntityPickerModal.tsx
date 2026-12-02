@@ -123,9 +123,19 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
 
   const worldMap = useMemo(() => buildWorldMap(worlds), [worlds]);
 
+  const activeCharacterWorlds = useMemo(
+    () => worlds.filter((w) => !w.pending_deletion),
+    [worlds]
+  );
+
+  const characterWorldMap = useMemo(
+    () => buildWorldMap(activeCharacterWorlds),
+    [activeCharacterWorlds]
+  );
+
   const characterWorldFilterOptions = useMemo(
-    () => buildCharacterWorldFilterOptions(characters, worldMap),
-    [characters, worldMap]
+    () => buildCharacterWorldFilterOptions(characters, characterWorldMap),
+    [characters, characterWorldMap]
   );
 
   const effectiveWorldFilter = useMemo(
@@ -162,7 +172,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
             (p.physical_appearance && p.physical_appearance.toLowerCase().includes(q))
         );
       case "characters":
-        return filterCharactersWithWorld(characters, worldMap, {
+        return filterCharactersWithWorld(characters, characterWorldMap, {
           query: searchQuery,
           worldFilter: effectiveWorldFilter,
           includeTagline: true,
@@ -194,6 +204,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
     searchQuery,
     effectiveWorldFilter,
     worldMap,
+    characterWorldMap,
     charMap,
   ]);
 
@@ -327,9 +338,11 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
               {hasActiveFilter ? (
                 <div>
                   <div>
-                    {searchQuery.trim()
-                      ? `No ${categoryMeta.title.toLowerCase()} match "${searchQuery}"`
-                      : `No ${categoryMeta.title.toLowerCase()} match the selected world filter`}
+                    {searchQuery.trim() && category === "characters" && effectiveWorldFilter
+                      ? `No characters match "${searchQuery}" in the selected world filter`
+                      : searchQuery.trim()
+                        ? `No ${categoryMeta.title.toLowerCase()} match "${searchQuery}"`
+                        : `No ${categoryMeta.title.toLowerCase()} match the selected world filter`}
                   </div>
                   <div style={{ marginTop: 12 }}>
                     <button
@@ -448,7 +461,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
                 const char = item as CharacterRecord;
                 const img = getEntityPrimaryImage("characters", char);
                 const associatedWorld = char.world_id
-                  ? worldMap.get(char.world_id)
+                  ? characterWorldMap.get(char.world_id)
                   : undefined;
 
                 return (

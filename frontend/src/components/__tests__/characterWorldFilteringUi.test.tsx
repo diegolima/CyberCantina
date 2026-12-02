@@ -251,8 +251,13 @@ describe("Character world badges & filtering UI", () => {
     );
   });
 
-  it("renders WorldFilterSelect and world badges in ExportBundleModal", () => {
+  it("renders WorldFilterSelect and world badges in ExportBundleModal, omitting pending_deletion worlds", () => {
     const world = makeWorld({ id: "w1", name: "Neo-Kyoto" });
+    const archivedWorld = makeWorld({
+      id: "w_arch",
+      name: "Archived World",
+      pending_deletion: true,
+    });
     const char1 = makeCharacter({
       id: "c1",
       name: "Kael Vex",
@@ -265,11 +270,17 @@ describe("Character world badges & filtering UI", () => {
       world_id: null,
       tags: [],
     });
+    const charArchived = makeCharacter({
+      id: "c3",
+      name: "Archived Linked",
+      world_id: "w_arch",
+      tags: [],
+    });
 
     const html = ReactDOMServer.renderToStaticMarkup(
       <ExportBundleModal
-        characters={[char1, char2]}
-        worlds={[world]}
+        characters={[char1, char2, charArchived]}
+        worlds={[world, archivedWorld]}
         personas={[]}
         onClose={() => {}}
       />
@@ -278,7 +289,47 @@ describe("Character world badges & filtering UI", () => {
     expect(html).toContain('placeholder="Search name, tag, or world..."');
     expect(html).toContain('aria-label="Filter characters by world"');
     expect(html).toContain("Neo-Kyoto (1)");
-    expect(html).toContain("Standalone (1)");
+    expect(html).toContain("Standalone (2)");
     expect(html).toContain('character-world-badge-label">Neo-Kyoto<');
+    expect(html).not.toContain('character-world-badge-label">Archived World<');
+  });
+
+  it("omits pending_deletion worlds from HomeEntityPickerModal character badges and dropdown", () => {
+    const activeWorld = makeWorld({ id: "w_act", name: "Active World" });
+    const archivedWorld = makeWorld({
+      id: "w_old",
+      name: "Archived World",
+      pending_deletion: true,
+    });
+    const c1 = makeCharacter({
+      id: "c1",
+      name: "Active Resident",
+      world_id: "w_act",
+    });
+    const c2 = makeCharacter({
+      id: "c2",
+      name: "Archived Resident",
+      world_id: "w_old",
+    });
+
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <HomeEntityPickerModal
+        category="characters"
+        personas={[]}
+        characters={[c1, c2]}
+        worlds={[activeWorld, archivedWorld]}
+        campaigns={[]}
+        onClose={() => {}}
+        onSelectCampaign={() => {}}
+        onSelectCharacter={() => {}}
+        onSelectWorld={() => {}}
+        onSelectPersona={() => {}}
+        onNewClick={() => {}}
+      />
+    );
+
+    expect(html).toContain("Active World (1)");
+    expect(html).toContain("Standalone (1)");
+    expect(html).not.toContain("Archived World");
   });
 });

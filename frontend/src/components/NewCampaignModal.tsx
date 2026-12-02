@@ -1221,9 +1221,11 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                     style={{ gridColumn: "1 / -1" }}
                   >
                     <div>
-                      {charSearch.trim()
-                        ? `No characters matching "${charSearch}".`
-                        : "No characters match the selected world filter."}
+                      {charSearch.trim() && effectiveCharWorldFilter
+                        ? `No characters matching "${charSearch}" in the selected world filter.`
+                        : charSearch.trim()
+                          ? `No characters matching "${charSearch}".`
+                          : "No characters match the selected world filter."}
                     </div>
                     <div style={{ marginTop: 8 }}>
                       <button

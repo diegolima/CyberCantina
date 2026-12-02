@@ -104,7 +104,12 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     dialogRef,
   });
 
-  const worldMap = useMemo(() => buildWorldMap(worlds), [worlds]);
+  const activeWorlds = useMemo(
+    () => worlds.filter((w) => !w.pending_deletion),
+    [worlds]
+  );
+
+  const worldMap = useMemo(() => buildWorldMap(activeWorlds), [activeWorlds]);
 
   const charWorldFilterOptions = useMemo(
     () => buildCharacterWorldFilterOptions(characters, worldMap),
@@ -130,10 +135,10 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
       filterCharacters(
         characters,
         charSearch,
-        worlds,
+        activeWorlds,
         effectiveCharWorldFilter
       ),
-    [characters, charSearch, worlds, effectiveCharWorldFilter]
+    [characters, charSearch, activeWorlds, effectiveCharWorldFilter]
   );
   const visibleWorlds = useMemo(
     () => filterWorlds(worlds, worldSearch),
@@ -535,6 +540,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                     placeholder="Search name, tag, or world..."
                     value={charSearch}
                     onChange={(e) => setCharSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                      }
+                    }}
                   />
                   {charSearch && (
                     <button
@@ -650,9 +660,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                   <span>
                     {characters.length === 0
                       ? "No characters created yet."
-                      : charSearch.trim()
-                        ? `No characters matching "${charSearch}".`
-                        : "No characters matching the selected world filter."}
+                      : charSearch.trim() && effectiveCharWorldFilter
+                        ? `No characters matching "${charSearch}" in the selected world filter.`
+                        : charSearch.trim()
+                          ? `No characters matching "${charSearch}".`
+                          : "No characters matching the selected world filter."}
                   </span>
                   {(charSearch.trim() || effectiveCharWorldFilter) && (
                     <button
