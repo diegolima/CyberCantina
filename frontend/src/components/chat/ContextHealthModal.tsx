@@ -40,7 +40,12 @@ import {
   getScopedEpisodicChunks,
   resolveWitnessNames,
 } from "./contextHealthHelpers";
-import { formatDurationMs } from "./proseTelemetryHelpers";
+import {
+  computePhaseCacheTotals,
+  computeTurnCacheTotals,
+  formatCacheTotalsPair,
+  formatDurationMs,
+} from "./proseTelemetryHelpers";
 import {
   formatRoutingSourceLabel,
   isNonPrimaryRoutingDecision,
@@ -253,6 +258,8 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
     [bundle, characters]
   );
 
+  const turnCacheTotals = computeTurnCacheTotals(telemetry);
+
   if (!isOpen) return null;
 
   const overallStatus = telemetry?.overall_status ?? "idle";
@@ -438,6 +445,17 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                             : "Estimated"}
                       </strong>
                     </div>
+                    {turnCacheTotals && (
+                      <div className="context-health-summary-stat">
+                        <span className="context-health-stat-label">Prompt Cache</span>
+                        <strong>
+                          {formatCacheTotalsPair(
+                            turnCacheTotals.readTokens,
+                            turnCacheTotals.creationTokens,
+                          )}
+                        </strong>
+                      </div>
+                    )}
                   </div>
 
                   {inspectedTurn?.routing &&
@@ -530,6 +548,15 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                       const isExpanded = Boolean(expandedPhases[phaseKey]);
                       const hasCalls = Boolean(summary && summary.calls.length > 0);
                       const isPending = phaseKey === "phase5_clerk" && telemetry.phase5_pending;
+                      const phaseCacheTotals = summary?.calls
+                        ? computePhaseCacheTotals(summary.calls)
+                        : null;
+                      const phaseCacheText = phaseCacheTotals
+                        ? formatCacheTotalsPair(
+                            phaseCacheTotals.readTokens,
+                            phaseCacheTotals.creationTokens,
+                          )
+                        : null;
 
                       return (
                         <div
@@ -559,6 +586,11 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                                   {summary && summary.call_count > 1 && (
                                     <span className="context-health-call-count">
                                       {summary.call_count} calls
+                                    </span>
+                                  )}
+                                  {phaseCacheText && (
+                                    <span className="context-health-call-count">
+                                      cache: {phaseCacheText}
                                     </span>
                                   )}
                                   {isPending && (
@@ -637,6 +669,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                                     <th>Model</th>
                                     <th>Prompt</th>
                                     <th>Output</th>
+                                    <th>Cache</th>
                                     <th>Time</th>
                                     <th>Stop</th>
                                     <th>Source</th>
@@ -665,6 +698,12 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                                       <td className="context-health-mono">{c.model || "—"}</td>
                                       <td>{formatTokenCount(c.prompt_tokens)}</td>
                                       <td>{formatTokenCount(c.completion_tokens)}</td>
+                                      <td className="context-health-mono">
+                                        {formatCacheTotalsPair(
+                                          c.cache_read_tokens ?? 0,
+                                          c.cache_creation_tokens ?? 0,
+                                        ) ?? "—"}
+                                      </td>
                                       <td className="context-health-mono">
                                         {formatDurationMs(c.duration_ms) ?? "—"}
                                       </td>

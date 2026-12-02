@@ -22,6 +22,7 @@ import { getWebGpuModelInfos } from "../../local/webgpuCatalog";
 import { useOptionalLocalRelay } from "../../providers/LocalRelayContext";
 import {
   LLMProvider,
+  PromptCacheTtl,
   ProviderColor,
   ProviderCredentialStoreMode,
   ProviderProbeResponse,
@@ -112,6 +113,9 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
   const [token, setToken] = useState("");
   const [clearToken, setClearToken] = useState(false);
   const [storeInBrowser, setStoreInBrowser] = useState(initialStoreInBrowser);
+  const [promptCacheTtl, setPromptCacheTtl] = useState<PromptCacheTtl>(
+    existing?.prompt_cache_ttl ?? "off"
+  );
   const [color, setColor] = useState<ProviderColor>(
     existing?.color ?? pickSuggestedProviderColor(store.providers)
   );
@@ -131,6 +135,8 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
   const isWebGpu = providerType === "webgpu";
   const isBrowserOllama = providerType === "browser_ollama";
   const isBrowserLocal = isWebGpu || isBrowserOllama;
+  const supportsPromptCache =
+    providerType === "openrouter" || providerType === "openai_compat";
   const typeGroups = getProviderTypeGroups(scope);
   const showBrowserCredentialOption = !isBrowserLocal && scope === "user";
   const browserCheckDisabled =
@@ -228,6 +234,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
     setTestResult(null);
     setNeedsCorsSetup(false);
     setCorsConfirmed(false);
+    setPromptCacheTtl("off");
     if (!name || PRESET_NAMES.has(name)) {
       setName(DEFAULT_NAME_BY_TYPE[nextType]);
     }
@@ -243,6 +250,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
     setTestResult(null);
     setNeedsCorsSetup(false);
     setCorsConfirmed(false);
+    setPromptCacheTtl("off");
     setError(null);
     try {
       const effectiveUrl = url.trim() || defaultUrlFor(providerType);
@@ -370,6 +378,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
               base_url: effectiveUrl,
               bearer_token:
                 isBrowserLocal || effectiveStoreInBrowser ? null : token || null,
+              prompt_cache_ttl: supportsPromptCache ? promptCacheTtl : "off",
             },
           },
           { skipAutoProbe: effectiveStoreInBrowser }
@@ -384,6 +393,10 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
         }
       } else {
         const p = props.provider;
+        const nextPromptCacheTtl =
+          supportsPromptCache && promptCacheTtl !== (p.prompt_cache_ttl ?? "off")
+            ? promptCacheTtl
+            : undefined;
         if (showBrowserCredentialOption && effectiveStoreInBrowser) {
           relay?.ensureConnected();
           const updated = await store.update(p.id, {
@@ -396,6 +409,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
                 : undefined,
             clear_bearer_token: p.has_bearer_token ? true : undefined,
             credential_storage: "browser",
+            prompt_cache_ttl: nextPromptCacheTtl,
           });
           if (clearToken) {
             deleteProviderCredential(userId, updated.id);
@@ -415,6 +429,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
               !isWebGpu && url.trim() !== (p.base_url ?? "")
                 ? effectiveUrl || undefined
                 : undefined,
+            prompt_cache_ttl: nextPromptCacheTtl,
           });
         } else {
           const migrationToken =
@@ -438,6 +453,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
               ? undefined
               : clearToken || undefined,
             credential_storage: isBrowserLocal ? undefined : "server",
+            prompt_cache_ttl: nextPromptCacheTtl,
           });
           if (showBrowserCredentialOption) {
             deleteProviderCredential(userId, updated.id);
@@ -811,6 +827,37 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
               the saved token is never sent to a different server.
             </div>
           )}
+        </div>
+      )}
+
+      {supportsPromptCache && (
+        <div className="form-group">
+          <div className="provider-label-row">
+            <label className="form-label" htmlFor="provider-prompt-cache-ttl" style={{ marginBottom: 0 }}>
+              Prompt Cache (Claude)
+            </label>
+            <InfoTooltip
+              align="left"
+              text="Opt-in Anthropic cache_control breakpoints for Phase 4 Storyteller prose on Claude models. Off (default) avoids cache-write surcharges if you pause >5m between turns. 5m writes cost 1.25× (refresh free on hit); 1h writes cost 2.0× and survive longer reading pauses. Both discount cached reads ~90% (0.1×). Custom proxy model aliases must contain 'claude'."
+            />
+          </div>
+          <select
+            id="provider-prompt-cache-ttl"
+            className="field-select"
+            value={promptCacheTtl}
+            disabled={deleteOnly}
+            onChange={(e) => setPromptCacheTtl(e.target.value as PromptCacheTtl)}
+          >
+            <option value="off">Off — No cache write surcharge (Default)</option>
+            <option value="5m">5m TTL — 1.25× write, ~90% off steady-pace reads</option>
+            <option value="1h">1h TTL — 2.0× write, ~90% off across long pauses</option>
+          </select>
+          <div className="form-hint" style={{ marginTop: 4 }}>
+            Applies to Phase 4 Storyteller prose on Claude models.
+            {providerType === "openai_compat"
+              ? " Only enable if this gateway supports Anthropic cache_control blocks (e.g., LiteLLM)."
+              : ""}
+          </div>
         </div>
       )}
 

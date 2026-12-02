@@ -690,6 +690,49 @@ describe("Model Configuration Wizard helpers & components", () => {
     expect(modelsHybridHtml).toContain("Healthy Ollama detected");
     expect(modelsHybridHtml).toContain("Local Ollama (save costs)");
     expect(modelsHybridHtml).not.toContain("$0 background tokens");
+    // OpenRouter + Claude Actor surfaces inline Prompt Cache (Claude) defaulting to off
+    expect(modelsHybridHtml).toContain("Prompt Cache (Claude)");
+    expect(modelsHybridHtml).toContain("Off — No write surcharge (Default)");
+
+    // Non-Claude model on OpenRouter hides the Claude prompt-cache selector
+    const modelsNonClaudeCloudHtml = renderToStaticMarkup(
+      <WizardModelsStep
+        scope="system"
+        singleUserMode={false}
+        zeroInstall={false}
+        webgpuCapabilities={null}
+        localSnapshot={null}
+        cloudSnapshot={{
+          providerId: null,
+          providerName: "OpenRouter",
+          providerType: "openrouter",
+          presetId: "openrouter",
+          baseUrl: "https://openrouter.ai/api/v1",
+          chatModels: ["deepseek/deepseek-chat", "google/gemini-2.5-flash"],
+          modelsInfo: [],
+          protocol: "openai_compat",
+          reusedExisting: false,
+          isLocal: false,
+        }}
+        healthyOllamaProviders={[]}
+        selectedHealthyOllamaId={null}
+        healthyOllamaModels={[]}
+        healthyOllamaModelsInfo={[]}
+        actorModel="deepseek/deepseek-chat"
+        clerkModel="google/gemini-2.5-flash"
+        assistantMode="same_provider"
+        clerkRunOnCpu={false}
+        recheckingLocal={false}
+        onChangeActorModel={vi.fn()}
+        onChangeClerkModel={vi.fn()}
+        onChangeAssistantMode={vi.fn()}
+        onSelectHealthyOllamaId={vi.fn()}
+        onChangeClerkRunOnCpu={vi.fn()}
+        onRecheckLocalModels={vi.fn()}
+        onAddLocalAssistant={vi.fn()}
+      />
+    );
+    expect(modelsNonClaudeCloudHtml).not.toContain("Prompt Cache (Claude)");
 
     const modelsSplitOllamaHtml = renderToStaticMarkup(
       <WizardModelsStep
@@ -737,6 +780,7 @@ describe("Model Configuration Wizard helpers & components", () => {
         actorProviderLabel="OpenRouter"
         actorModel="anthropic/claude-3.7-sonnet"
         actorContextCapLabel={null}
+        actorPromptCacheTtl="5m"
         clerkMirrorsActor={false}
         clerkProviderLabel="Local Ollama"
         clerkModel="qwen3:8b"
@@ -762,6 +806,7 @@ describe("Model Configuration Wizard helpers & components", () => {
     );
     expect(reviewRoutingHtml).toContain("Situational Model Routing is currently enabled");
     expect(reviewRoutingHtml).toContain("unchecked by default because your current budgets were customized");
+    expect(reviewRoutingHtml).toContain("Claude cache: 5m");
 
     const doneWebGpuHtml = renderToStaticMarkup(
       <WizardReviewStep

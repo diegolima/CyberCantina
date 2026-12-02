@@ -96,6 +96,7 @@ def _to_response(record: ProviderRecord, user: UserProfile) -> ProviderResponse:
         base_url=record.base_url if show_url else None,
         has_bearer_token=bool(record.secret_enc),
         credential_storage=record.credential_storage,
+        prompt_cache_ttl=record.prompt_cache_ttl,
         usable=problem is None,
         unusable_reason=problem if problem in ("disabled", "byop_disabled", "browser_storage_disabled") else None,  # type: ignore[arg-type]
         cached_models=cached_models,
@@ -215,6 +216,7 @@ async def create_provider(
             bearer_token=raw_token or None,
             network_restricted=not allow_private,
             credential_storage=storage,
+            prompt_cache_ttl=payload.settings.prompt_cache_ttl,
         )
         if payload.type == "webgpu":
             store.record_probe(
@@ -342,6 +344,7 @@ async def update_provider(
             bearer_token=raw_token or None,
             clear_bearer_token=clear_token,
             credential_storage=next_storage,
+            prompt_cache_ttl=payload.prompt_cache_ttl,
         )
     except ProviderNameConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

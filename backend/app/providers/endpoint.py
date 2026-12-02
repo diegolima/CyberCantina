@@ -23,5 +23,6 @@ class ResolvedEndpoint:
     # Requesting user for system-scoped browser providers (where owner_id is None).
     caller_user_id: str | None = None
     credential_storage: str = "server"
+    prompt_cache_ttl: str = "off"
     provider_name: str | None = None
     provider_color: str = "neutral"

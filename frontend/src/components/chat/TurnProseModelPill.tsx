@@ -7,6 +7,7 @@ import {
   computeTurnTotalCostUsd,
   formatCostUsd,
   formatDurationMs,
+  formatPromptCacheSummary,
   formatProseSpeed,
   formatShortModelLabel,
   getProseCallTelemetry,
@@ -71,6 +72,7 @@ export const TurnProseModelPill: React.FC<TurnProseModelPillProps> = ({
   const durationLabel = formatDurationMs(call.duration_ms) ?? "—";
   const ttftLabel = formatDurationMs(call.ttft_ms);
   const speedText = formatProseSpeed(computeProseSpeed(call));
+  const promptCacheText = formatPromptCacheSummary(call);
   const proseCostText = formatCostUsd(call.cost_usd);
   const turnTotalCost = computeTurnTotalCostUsd(turn.telemetry);
   const showTurnTotalCost = Boolean(
@@ -168,6 +170,13 @@ export const TurnProseModelPill: React.FC<TurnProseModelPillProps> = ({
                 </span>
               </span>
             </div>
+
+            {promptCacheText && (
+              <div className="turn-model-popover-row">
+                <span className="turn-model-popover-label">Prompt cache</span>
+                <span className="turn-model-popover-value">{promptCacheText}</span>
+              </div>
+            )}
 
             {call.finish_reason === "length" && (
               <div className="turn-model-popover-row">

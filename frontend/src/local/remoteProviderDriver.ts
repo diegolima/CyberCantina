@@ -1,5 +1,6 @@
 import type {
   ProbeErrorCode,
+  PromptCacheTtl,
   ProviderModelInfo,
   ProviderProbeResponse,
   ProviderType,
@@ -8,8 +9,135 @@ import {
   extractCostUsd,
   extractOllamaUsage,
   type RelayDriverResult,
+  type RelayLlmMessage,
   type RelayLlmRequest,
 } from "./types";
+
+const MAX_CACHE_BREAKPOINTS = 4;
+const RESPONSE_FORMAT_ERR_MARKERS = ["response_format", "json_object", "json_schema"];
+const CACHE_CONTROL_ERR_MARKERS = [
+  "cache_control",
+  "ephemeral",
+  "ttl",
+  "content",
+  "type",
+  "array",
+  "string",
+];
+
+function coerceNonnegInt(val: unknown): number | null {
+  if (typeof val !== "number" || !Number.isFinite(val) || val < 0) return null;
+  return Math.floor(val);
+}
+
+export function isClaudeModelId(model: string | null | undefined): boolean {
+  return (model ?? "").toLowerCase().includes("claude");
+}
+
+export function applyPromptCacheControl(
+  messages: RelayLlmMessage[],
+  cacheBreakpoints: readonly number[] | undefined,
+  ttl: PromptCacheTtl | undefined
+): RelayLlmMessage[] {
+  if ((ttl !== "5m" && ttl !== "1h") || !cacheBreakpoints || cacheBreakpoints.length === 0) {
+    return messages;
+  }
+  const marker: Record<string, string> =
+    ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
+  const sortedUnique = Array.from(new Set(cacheBreakpoints))
+    .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < messages.length)
+    .sort((a, b) => a - b)
+    .slice(0, MAX_CACHE_BREAKPOINTS);
+  if (sortedUnique.length === 0) return messages;
+
+  const targetSet = new Set(sortedUnique);
+  return messages.map((msg, idx) => {
+    if (!targetSet.has(idx)) return msg;
+    if (typeof msg.content !== "string" || !msg.content.trim()) return msg;
+    return {
+      ...msg,
+      content: [
+        {
+          type: "text",
+          text: msg.content,
+          cache_control: { ...marker },
+        },
+      ],
+    } as unknown as RelayLlmMessage;
+  });
+}
+
+export function hasPromptCacheControl(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false;
+  return messages.some(
+    (m) =>
+      m &&
+      typeof m === "object" &&
+      Array.isArray((m as { content?: unknown }).content) &&
+      (m as { content: unknown[] }).content.some(
+        (part) => part && typeof part === "object" && "cache_control" in part
+      )
+  );
+}
+
+export function stripPromptCacheControl(messages: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(messages)) return [];
+  return messages.map((msg) => {
+    if (!msg || typeof msg !== "object") return msg as Record<string, unknown>;
+    const rec = msg as Record<string, unknown>;
+    const content = rec.content;
+    if (
+      Array.isArray(content) &&
+      content.some((part) => part && typeof part === "object" && "cache_control" in part)
+    ) {
+      if (
+        content.length === 1 &&
+        content[0] &&
+        typeof content[0] === "object" &&
+        (content[0] as { type?: unknown }).type === "text" &&
+        typeof (content[0] as { text?: unknown }).text === "string"
+      ) {
+        return { ...rec, content: (content[0] as { text: string }).text };
+      }
+      return {
+        ...rec,
+        content: content.map((part) => {
+          if (part && typeof part === "object") {
+            const { cache_control: _dropped, ...rest } = part as Record<string, unknown>;
+            return rest;
+          }
+          return part;
+        }),
+      };
+    }
+    return rec;
+  });
+}
+
+export function extractCacheUsage(usage: any): {
+  cache_read_tokens: number | null;
+  cache_creation_tokens: number | null;
+} {
+  if (!usage || typeof usage !== "object") {
+    return { cache_read_tokens: null, cache_creation_tokens: null };
+  }
+  const details =
+    usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
+      ? usage.prompt_tokens_details
+      : {};
+  const cacheRead =
+    coerceNonnegInt(details.cached_tokens) ??
+    coerceNonnegInt(usage.cache_read_input_tokens) ??
+    coerceNonnegInt(usage.cached_tokens);
+  const cacheCreation =
+    coerceNonnegInt(usage.cache_creation_input_tokens) ??
+    coerceNonnegInt(usage.cache_write_tokens) ??
+    coerceNonnegInt(details.cache_write_tokens);
+  return {
+    cache_read_tokens: cacheRead,
+    cache_creation_tokens: cacheCreation,
+  };
+}
 
 const EMBED_KEYWORDS = [
   "embed",
@@ -240,6 +368,7 @@ class OpenAiCompatAdapter {
   readonly requireHttps: boolean = false;
   readonly requiresBrowserChatToken: boolean = false;
   readonly minMaxTokens: number | null = null;
+  readonly supportsExplicitPromptCache: boolean = true;
 
   normalizePath(path: string): string {
     return path || "/v1";
@@ -346,9 +475,19 @@ class OpenAiCompatAdapter {
     const maxTokens = this.minMaxTokens
       ? Math.max(req.options.max_tokens, this.minMaxTokens)
       : req.options.max_tokens;
+    const ttl = req.options.prompt_cache_ttl ?? "off";
+    const wireMessages =
+      req.mode === "stream" &&
+      this.supportsExplicitPromptCache &&
+      (ttl === "5m" || ttl === "1h") &&
+      isClaudeModelId(req.model) &&
+      req.options.cache_breakpoints &&
+      req.options.cache_breakpoints.length > 0
+        ? applyPromptCacheControl(req.messages, req.options.cache_breakpoints, ttl)
+        : req.messages;
     const payload: Record<string, unknown> = {
       model: req.model,
-      messages: req.messages,
+      messages: wireMessages,
       temperature: req.options.temperature,
       max_tokens: maxTokens,
       stream: req.mode === "stream",
@@ -356,7 +495,11 @@ class OpenAiCompatAdapter {
     if (req.mode === "complete" && req.options.tools && req.options.tools.length > 0) {
       payload.tools = req.options.tools;
       payload.tool_choice = "auto";
-    } else if (req.mode === "complete" && (req.options.json_mode || req.options.json_schema)) {
+    } else if (
+      req.mode === "complete" &&
+      (req.options.json_mode || req.options.json_schema) &&
+      !isClaudeModelId(req.model)
+    ) {
       payload.response_format = { type: "json_object" };
     }
     if (req.options.disable_reasoning) {
@@ -369,11 +512,32 @@ class OpenAiCompatAdapter {
     // Generic OpenAI-compatible APIs do not accept non-standard reasoning params.
   }
 
-  async retryBadRequest(
-    _activePayload: Record<string, unknown>,
-    _errTextLower: string,
-    _postOai: (payload: Record<string, unknown>) => Promise<Response>
-  ): Promise<{ resp: Response; payload: Record<string, unknown> } | null> {
+  nextBadRequestPayload(
+    activePayload: Record<string, unknown>,
+    errTextLower: string,
+    attempt: number
+  ): Record<string, unknown> | null {
+    if (
+      "response_format" in activePayload &&
+      (RESPONSE_FORMAT_ERR_MARKERS.some((m) => errTextLower.includes(m)) ||
+        (attempt === 0 &&
+          (errTextLower.includes("unsupported") ||
+            errTextLower.includes("invalid") ||
+            errTextLower.includes("format"))))
+    ) {
+      const retry = { ...activePayload };
+      delete retry.response_format;
+      return retry;
+    }
+    if (
+      hasPromptCacheControl(activePayload.messages) &&
+      CACHE_CONTROL_ERR_MARKERS.some((m) => errTextLower.includes(m))
+    ) {
+      return {
+        ...activePayload,
+        messages: stripPromptCacheControl(activePayload.messages),
+      };
+    }
     return null;
   }
 
@@ -401,23 +565,21 @@ class ReasoningObjectOpenAiAdapter extends OpenAiCompatAdapter {
     payload.reasoning = { effort: "none" };
   }
 
-  override async retryBadRequest(
+  override nextBadRequestPayload(
     activePayload: Record<string, unknown>,
     errTextLower: string,
-    postOai: (payload: Record<string, unknown>) => Promise<Response>
-  ): Promise<{ resp: Response; payload: Record<string, unknown> } | null> {
-    if (!activePayload.reasoning || !errTextLower.includes("reasoning")) {
-      return null;
+    attempt: number
+  ): Record<string, unknown> | null {
+    if ("reasoning" in activePayload && errTextLower.includes("reasoning")) {
+      const reasoning = activePayload.reasoning as Record<string, unknown> | undefined;
+      if (reasoning && reasoning.effort === "none") {
+        return { ...activePayload, reasoning: { exclude: true } };
+      }
+      const retry = { ...activePayload };
+      delete retry.reasoning;
+      return retry;
     }
-    const retry1: Record<string, unknown> = { ...activePayload, reasoning: { exclude: true } };
-    let resp = await postOai(retry1);
-    if (resp.status === 400) {
-      const retry2: Record<string, unknown> = { ...retry1 };
-      delete retry2.reasoning;
-      resp = await postOai(retry2);
-      return { resp, payload: retry2 };
-    }
-    return { resp, payload: retry1 };
+    return super.nextBadRequestPayload(activePayload, errTextLower, attempt);
   }
 }
 
@@ -504,6 +666,7 @@ class NanoGptAdapter extends ReasoningObjectOpenAiAdapter {
   override readonly type: OpenAiCompatDriverType = "nanogpt";
   override readonly label: string = "NanoGPT";
   override readonly defaultBaseUrl: string = "https://nano-gpt.com/api/v1";
+  override readonly supportsExplicitPromptCache: boolean = false;
 
   override async probe(ctx: ProbeContext): Promise<ProviderProbeResponse> {
     // Reachability-only probe: /models is public and does not verify the API key.
@@ -573,6 +736,7 @@ class AiHordeAdapter extends OpenAiCompatAdapter {
   override readonly requireHttps: boolean = true;
   override readonly requiresBrowserChatToken: boolean = true;
   override readonly minMaxTokens: number = 16;
+  override readonly supportsExplicitPromptCache: boolean = false;
 
   override normalizePath(path: string): string {
     if (!path || !path.endsWith("/v1")) {
@@ -634,18 +798,17 @@ class AiHordeAdapter extends OpenAiCompatAdapter {
     payload.reasoning_effort = "none";
   }
 
-  override async retryBadRequest(
+  override nextBadRequestPayload(
     activePayload: Record<string, unknown>,
-    _errTextLower: string,
-    postOai: (payload: Record<string, unknown>) => Promise<Response>
-  ): Promise<{ resp: Response; payload: Record<string, unknown> } | null> {
-    if (!("reasoning_effort" in activePayload)) {
-      return null;
+    errTextLower: string,
+    attempt: number
+  ): Record<string, unknown> | null {
+    if ("reasoning_effort" in activePayload) {
+      const retryPayload = { ...activePayload };
+      delete retryPayload.reasoning_effort;
+      return retryPayload;
     }
-    const retryPayload = { ...activePayload };
-    delete retryPayload.reasoning_effort;
-    const resp = await postOai(retryPayload);
-    return { resp, payload: retryPayload };
+    return super.nextBadRequestPayload(activePayload, errTextLower, attempt);
   }
 
   override async resolveModelFallback(
@@ -966,6 +1129,8 @@ async function readSseStream(
   let fullContent = "";
   let promptTokens: number | null = null;
   let completionTokens: number | null = null;
+  let cacheReadTokens: number | null = null;
+  let cacheCreationTokens: number | null = null;
   let costUsd: number | null = null;
   let finishReason: string | null = null;
 
@@ -982,6 +1147,11 @@ async function readSseStream(
         if (typeof usage.completion_tokens === "number") completionTokens = usage.completion_tokens;
         const parsedCost = extractCostUsd(usage.cost);
         if (parsedCost !== null) costUsd = parsedCost;
+        const cacheUsage = extractCacheUsage(usage);
+        if (cacheUsage.cache_read_tokens !== null) cacheReadTokens = cacheUsage.cache_read_tokens;
+        if (cacheUsage.cache_creation_tokens !== null) {
+          cacheCreationTokens = cacheUsage.cache_creation_tokens;
+        }
       }
       const fr = chunk?.choices?.[0]?.finish_reason;
       if (typeof fr === "string" && fr) {
@@ -1014,6 +1184,8 @@ async function readSseStream(
     done_reason: finishReason,
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
+    cache_read_tokens: cacheReadTokens,
+    cache_creation_tokens: cacheCreationTokens,
     cost_usd: costUsd,
   };
 }
@@ -1247,19 +1419,32 @@ export async function runRemoteProviderChat(
 
     if (resp.status === 400 || resp.status === 422) {
       cachedErrText = await resp.text().catch(() => "");
-      const errLower = cachedErrText.toLowerCase();
+      let errLower = cachedErrText.toLowerCase();
       if (isToolsUnsupportedErrorText(errLower)) {
         throw new RemoteDriverError(
           "tools_unsupported",
           `Provider model '${req.model}' does not support native tools.`
         );
       }
-      if (resp.status === 400) {
-        const retried = await activeAdapter.retryBadRequest(activePayload, errLower, postOai);
-        if (retried) {
-          resp = retried.resp;
-          activePayload = retried.payload;
-          cachedErrText = "";
+      for (let retryAttempt = 0; retryAttempt < 4 && resp.status === 400; retryAttempt += 1) {
+        const nextPayload = activeAdapter.nextBadRequestPayload(
+          activePayload,
+          errLower,
+          retryAttempt
+        );
+        if (!nextPayload) break;
+        activePayload = nextPayload;
+        resp = await postOai(activePayload);
+        cachedErrText = "";
+        if (resp.status === 400 || resp.status === 422) {
+          cachedErrText = await resp.text().catch(() => "");
+          errLower = cachedErrText.toLowerCase();
+          if (isToolsUnsupportedErrorText(errLower)) {
+            throw new RemoteDriverError(
+              "tools_unsupported",
+              `Provider model '${req.model}' does not support native tools.`
+            );
+          }
         }
       }
     }
@@ -1311,12 +1496,15 @@ export async function runRemoteProviderChat(
       choiceMsg.content || choiceMsg.reasoning_content || choiceMsg.reasoning || ""
     );
     const usage = data?.usage;
+    const cacheUsage = extractCacheUsage(usage);
     const toolCalls = Array.isArray(choiceMsg.tool_calls) ? choiceMsg.tool_calls : undefined;
     return {
       content,
       done_reason: data?.choices?.[0]?.finish_reason || null,
       prompt_tokens: typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : null,
       completion_tokens: typeof usage?.completion_tokens === "number" ? usage.completion_tokens : null,
+      cache_read_tokens: cacheUsage.cache_read_tokens,
+      cache_creation_tokens: cacheUsage.cache_creation_tokens,
       cost_usd: extractCostUsd(usage?.cost),
       tool_calls: toolCalls,
     };

@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertTriangle, Check, Download, Loader2, Sliders } from "lucide-react";
 import type { WebGpuProgress } from "../../../local/types";
+import type { PromptCacheTtl } from "../../../types";
 import type { BudgetPresetValues, WizardDispatchMode, WizardScope } from "./wizardTypes";
 
 export interface WizardReviewStepProps {
@@ -9,6 +10,7 @@ export interface WizardReviewStepProps {
   actorProviderLabel: string;
   actorModel: string;
   actorContextCapLabel: string | null;
+  actorPromptCacheTtl?: PromptCacheTtl;
   clerkMirrorsActor: boolean;
   clerkProviderLabel: string;
   clerkModel: string;
@@ -39,6 +41,7 @@ export const WizardReviewStep: React.FC<WizardReviewStepProps> = ({
   actorProviderLabel,
   actorModel,
   actorContextCapLabel,
+  actorPromptCacheTtl = "off",
   clerkMirrorsActor,
   clerkProviderLabel,
   clerkModel,
@@ -152,7 +155,12 @@ export const WizardReviewStep: React.FC<WizardReviewStepProps> = ({
         <div className="wizard-review-row">
           <span className="wizard-review-key">Storyteller (Primary)</span>
           <span className="wizard-review-val wizard-review-mono">
-            {actorModel} <span className="form-hint">({actorProviderLabel}{actorContextCapLabel ? ` · ${actorContextCapLabel}` : ""})</span>
+            {actorModel}{" "}
+            <span className="form-hint">
+              ({actorProviderLabel}
+              {actorContextCapLabel ? ` · ${actorContextCapLabel}` : ""}
+              {actorPromptCacheTtl !== "off" ? ` · Claude cache: ${actorPromptCacheTtl}` : ""})
+            </span>
           </span>
         </div>
         <div className="wizard-review-row">

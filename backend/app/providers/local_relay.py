@@ -8,7 +8,7 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -47,6 +47,8 @@ class RelayCompletionResult:
     done_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
     eval_duration_ms: int | None = None
     cost_usd: float | None = None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
@@ -56,6 +58,8 @@ class RelayCompletionResult:
 class RelayStreamUsage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
     done_reason: str | None = None
     eval_duration_ms: int | None = None
     cost_usd: float | None = None
@@ -224,6 +228,8 @@ class LocalRelayHub:
                         RelayStreamUsage(
                             prompt_tokens=_coerce_opt_int(raw.get("prompt_tokens")),
                             completion_tokens=_coerce_opt_int(raw.get("completion_tokens")),
+                            cache_read_tokens=_coerce_opt_int(raw.get("cache_read_tokens")),
+                            cache_creation_tokens=_coerce_opt_int(raw.get("cache_creation_tokens")),
                             done_reason=(str(raw["done_reason"]) if raw.get("done_reason") else None),
                             eval_duration_ms=_coerce_opt_int(raw.get("eval_duration_ms")),
                             cost_usd=_coerce_opt_float(raw.get("cost_usd")),
@@ -240,6 +246,8 @@ class LocalRelayHub:
                         done_reason=(str(raw["done_reason"]) if raw.get("done_reason") else None),
                         prompt_tokens=_coerce_opt_int(raw.get("prompt_tokens")),
                         completion_tokens=_coerce_opt_int(raw.get("completion_tokens")),
+                        cache_read_tokens=_coerce_opt_int(raw.get("cache_read_tokens")),
+                        cache_creation_tokens=_coerce_opt_int(raw.get("cache_creation_tokens")),
                         eval_duration_ms=_coerce_opt_int(raw.get("eval_duration_ms")),
                         cost_usd=_coerce_opt_float(raw.get("cost_usd")),
                         tool_calls=tc_list,
@@ -343,6 +351,8 @@ class LocalRelayHub:
         timeout: float,
         provider_id: str | None = None,
         usage_out: list[RelayStreamUsage] | None = None,
+        prompt_cache_ttl: str = "off",
+        cache_breakpoints: Sequence[int] | None = None,
     ) -> AsyncIterator[str]:
         session = self._pick_session(user_id, relay_tab_context.get())
         request_id = f"req_{uuid.uuid4().hex}"
@@ -355,6 +365,19 @@ class LocalRelayHub:
             queue=queue,
             usage_out=usage_out,
         )
+        options_payload: dict[str, Any] = {
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "context_size": context_size,
+            "keep_alive": keep_alive,
+            "json_mode": False,
+            "json_schema": None,
+            "disable_reasoning": disable_reasoning,
+        }
+        if prompt_cache_ttl in ("off", "5m", "1h"):
+            options_payload["prompt_cache_ttl"] = prompt_cache_ttl
+        if cache_breakpoints:
+            options_payload["cache_breakpoints"] = list(cache_breakpoints)
         payload = {
             "type": "llm.request",
             "request_id": request_id,
@@ -364,15 +387,7 @@ class LocalRelayHub:
             "base_url": base_url,
             "model": model,
             "messages": messages,
-            "options": {
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "context_size": context_size,
-                "keep_alive": keep_alive,
-                "json_mode": False,
-                "json_schema": None,
-                "disable_reasoning": disable_reasoning,
-            },
+            "options": options_payload,
         }
         completed = False
         try:

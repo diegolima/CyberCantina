@@ -514,4 +514,108 @@ describe("remoteProviderDriver", () => {
       )
     ).rejects.toMatchObject({ code: "tools_unsupported" });
   });
+
+  it("injects 4-zone cache_control for Claude, omits json_object, strips on 400 retry, and extracts cache usage", async () => {
+    const fetchMock = vi
+      .fn()
+      // 1st call (stream): rejects cache_control -> retries cleanly unwrapped
+      .mockResolvedValueOnce(
+        new Response('{"error":"unknown field cache_control ttl"}', { status: 400 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          [
+            'data: {"choices":[{"delta":{"content":"Cached reply"}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5000,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":4100},"cache_write_tokens":900}}',
+            "data: [DONE]",
+          ].join("\n"),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        )
+      )
+      // 2nd call (complete): Claude structured call omits response_format and extracts Anthropic cache fields
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: '{"ok":true}' } }],
+            usage: {
+              prompt_tokens: 1200,
+              completion_tokens: 15,
+              cache_read_input_tokens: 800,
+              cache_creation_input_tokens: 200,
+            },
+          }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks: string[] = [];
+    const streamRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-claude-cache",
+        driver: "openrouter",
+        provider_id: "prov_or",
+        mode: "stream",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "anthropic/claude-sonnet-4",
+        messages: [
+          { role: "system", content: "Zone 1" },
+          { role: "assistant", content: "Zone 3" },
+          { role: "user", content: "Zone 4" },
+        ],
+        options: {
+          temperature: 0.7,
+          max_tokens: 512,
+          prompt_cache_ttl: "1h",
+          cache_breakpoints: [0, 1],
+        },
+      },
+      "sk-or-test",
+      (delta) => chunks.push(delta)
+    );
+
+    const firstBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(firstBody.messages[0].content).toEqual([
+      { type: "text", text: "Zone 1", cache_control: { type: "ephemeral", ttl: "1h" } },
+    ]);
+    expect(firstBody.messages[1].content).toEqual([
+      { type: "text", text: "Zone 3", cache_control: { type: "ephemeral", ttl: "1h" } },
+    ]);
+    expect(firstBody.messages[2].content).toBe("Zone 4");
+
+    const retryBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(retryBody.messages[0].content).toBe("Zone 1");
+    expect(retryBody.messages[1].content).toBe("Zone 3");
+    expect(chunks.join("")).toBe("Cached reply");
+    expect(streamRes.cache_read_tokens).toBe(4100);
+    expect(streamRes.cache_creation_tokens).toBe(900);
+
+    const compRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-claude-json",
+        driver: "openai_compat",
+        provider_id: "prov_proxy",
+        mode: "complete",
+        base_url: "https://proxy.example.com/v1",
+        model: "claude-3.7-sonnet",
+        messages: [{ role: "user", content: "Return json" }],
+        options: {
+          temperature: 0.2,
+          max_tokens: 256,
+          json_mode: true,
+          prompt_cache_ttl: "5m",
+          cache_breakpoints: [0],
+        },
+      },
+      "sk-proxy",
+      () => {}
+    );
+    const compBody = JSON.parse(fetchMock.mock.calls[2][1].body);
+    expect(compBody.response_format).toBeUndefined();
+    expect(compBody.messages[0].content).toBe("Return json");
+    expect(compRes.cache_read_tokens).toBe(800);
+    expect(compRes.cache_creation_tokens).toBe(200);
+  });
 });

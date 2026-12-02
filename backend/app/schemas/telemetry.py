@@ -34,6 +34,8 @@ class LlmCallTelemetry(BaseModel):
     provider_color: ProviderColor | None = None
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
+    cache_read_tokens: int | None = Field(default=None, ge=0)
+    cache_creation_tokens: int | None = Field(default=None, ge=0)
     usage_source: TokenUsageSource = "estimated"
     context_ceiling: int | None = Field(default=None, ge=1)
     finish_reason: str = "unknown"

@@ -10,6 +10,7 @@ import {
 } from "../../../local/credentialVault";
 import { probeBrowserOllama } from "../../../local/ollamaDriver";
 import {
+  isClaudeModelId,
   probeRemoteProvider,
   RemoteProviderDriverType,
 } from "../../../local/remoteProviderDriver";
@@ -28,6 +29,7 @@ import { useOptionalLocalRelay } from "../../../providers/LocalRelayContext";
 import type {
   AppSettings,
   ProfileModelSettingsResponse,
+  PromptCacheTtl,
   ProviderCredentialStoreMode,
   ProviderModelInfo,
   ProviderType,
@@ -163,6 +165,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const [assistantMode, setAssistantMode] = useState<AssistantMode>("mirror");
   const [selectedHealthyOllamaId, setSelectedHealthyOllamaId] = useState<string | null>(null);
   const [clerkRunOnCpu, setClerkRunOnCpu] = useState(false);
+  const [promptCacheTtl, setPromptCacheTtl] = useState<PromptCacheTtl>("off");
   const [recheckingLocal, setRecheckingLocal] = useState(false);
 
   const initialBudgetsCustomized = useMemo(() => {
@@ -507,6 +510,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       });
 
       if (res.reachable) {
+        setPromptCacheTtl(
+          reused && matchingExistingCloud
+            ? matchingExistingCloud.prompt_cache_ttl ?? "off"
+            : "off"
+        );
         setCloudSnapshot({
           providerId: reused ? matchingExistingCloud!.id : null,
           providerName: reused ? matchingExistingCloud!.name : cloudPreset.label,
@@ -840,16 +848,23 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         const desiredStorage = useBrowserVault ? "browser" : "server";
         const storageChanged =
           existing.scope === "user" && existing.credential_storage !== desiredStorage;
+        const supportsPromptCache =
+          snap.providerType === "openrouter" || snap.providerType === "openai_compat";
+        const promptCacheTtlChanged =
+          kind === "cloud" &&
+          supportsPromptCache &&
+          (existing.prompt_cache_ttl ?? "off") !== promptCacheTtl;
         const trimmedToken = options?.token?.trim() || "";
 
         if (useBrowserVault) {
-          if (storageChanged || baseUrlChanged) {
+          if (storageChanged || baseUrlChanged || promptCacheTtlChanged) {
             await store.update(existing.id, {
               expected_version: existing.version,
               base_url: baseUrlChanged ? snap.baseUrl : undefined,
               credential_storage: storageChanged ? "browser" : undefined,
               clear_bearer_token:
                 storageChanged && existing.has_bearer_token ? true : undefined,
+              prompt_cache_ttl: promptCacheTtlChanged ? promptCacheTtl : undefined,
             });
           }
           if (trimmedToken) {
@@ -866,12 +881,18 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
           });
           await store.probe(existing.id, { force: true });
         } else {
-          if (storageChanged || baseUrlChanged || (kind === "cloud" && trimmedToken)) {
+          if (
+            storageChanged ||
+            baseUrlChanged ||
+            promptCacheTtlChanged ||
+            (kind === "cloud" && trimmedToken)
+          ) {
             await store.update(existing.id, {
               expected_version: existing.version,
               base_url: baseUrlChanged ? snap.baseUrl : undefined,
               bearer_token: kind === "cloud" && trimmedToken ? trimmedToken : undefined,
               credential_storage: storageChanged ? "server" : undefined,
+              prompt_cache_ttl: promptCacheTtlChanged ? promptCacheTtl : undefined,
             });
           }
           if (storageChanged && existing.credential_storage === "browser") {
@@ -917,6 +938,10 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             useBrowserVault
               ? null
               : options?.token?.trim() || null,
+          prompt_cache_ttl:
+            snap.providerType === "openrouter" || snap.providerType === "openai_compat"
+              ? promptCacheTtl
+              : "off",
         },
       },
       { skipAutoProbe: true }
@@ -1178,6 +1203,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setCloudToken("");
                 setCloudProbe(null);
                 setCloudSnapshot(null);
+                setPromptCacheTtl("off");
                 setStep("connect_cloud");
               }}
               onFallbackCloud={() => {
@@ -1189,6 +1215,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setCloudToken("");
                 setCloudProbe(null);
                 setCloudSnapshot(null);
+                setPromptCacheTtl("off");
                 setStep("connect_cloud");
               }}
             />
@@ -1246,11 +1273,13 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setCloudToken("");
                 setCloudProbe(null);
                 setCloudSnapshot(null);
+                setPromptCacheTtl("off");
               }}
               onChangeUrl={(nextUrl) => {
                 setCloudUrl(nextUrl);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
+                setPromptCacheTtl("off");
               }}
               onChangeToken={(nextToken) => {
                 setCloudToken(nextToken);
@@ -1267,6 +1296,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setReuseCloud(reuse);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
+                setPromptCacheTtl(
+                  reuse && matchingExistingCloud
+                    ? matchingExistingCloud.prompt_cache_ttl ?? "off"
+                    : "off"
+                );
               }}
               onTestConnection={() => void handleTestCloud()}
             />
@@ -1288,6 +1322,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               clerkModel={clerkModel}
               assistantMode={assistantMode}
               clerkRunOnCpu={clerkRunOnCpu}
+              promptCacheTtl={promptCacheTtl}
               recheckingLocal={recheckingLocal}
               onChangeActorModel={(m) => {
                 setActorModel(m);
@@ -1297,6 +1332,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               onChangeAssistantMode={handleSelectAssistantMode}
               onSelectHealthyOllamaId={handleSelectHealthyOllama}
               onChangeClerkRunOnCpu={setClerkRunOnCpu}
+              onChangePromptCacheTtl={setPromptCacheTtl}
               onRecheckLocalModels={(id) => void handleRecheckLocalModels(id)}
               onAddLocalAssistant={() => {
                 setLocalSelected(true);
@@ -1318,6 +1354,12 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               actorProviderLabel={activeActorSource?.providerName ?? "WebGPU"}
               actorModel={actorModel}
               actorContextCapLabel={actorContextCapLabel}
+              actorPromptCacheTtl={
+                (actorType === "openrouter" || actorType === "openai_compat") &&
+                isClaudeModelId(actorModel)
+                  ? promptCacheTtl
+                  : "off"
+              }
               clerkMirrorsActor={assistantMode === "mirror"}
               clerkProviderLabel={activeClerkSource?.providerName ?? ""}
               clerkModel={clerkModel}

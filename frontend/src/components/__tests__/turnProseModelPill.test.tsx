@@ -15,10 +15,12 @@ import { ProvidersProvider } from "../providers/ProvidersContext";
 import { TurnCard } from "../chat/TurnCard";
 import { TurnProseModelPill } from "../chat/TurnProseModelPill";
 import {
+  computeCacheHitPct,
   computeProseSpeed,
   computeTurnTotalCostUsd,
   formatCostUsd,
   formatDurationMs,
+  formatPromptCacheSummary,
   formatProseSpeed,
   formatShortModelLabel,
   getProseCallTelemetry,
@@ -446,18 +448,41 @@ describe("TurnProseModelPill & TurnCard SSR", () => {
     expect(html).toContain("Inspect all 4 phases");
   });
 
-  it("omits Cost row when cost_usd is null", () => {
-    const turn = makeTurn(1, makeTelemetry([makeCall({ cost_usd: null })]));
-    const html = ReactDOMServer.renderToStaticMarkup(
+  it("omits Cost and Prompt cache rows when null/zero, and displays Prompt cache when active", () => {
+    expect(computeCacheHitPct(9000, 7400)).toBe(82);
+    expect(computeCacheHitPct(500, 4000)).toBe(100);
+    expect(computeCacheHitPct(5000, 0)).toBeNull();
+
+    const uncachedTurn = makeTurn(1, makeTelemetry([makeCall({ cost_usd: null })]));
+    const uncachedHtml = ReactDOMServer.renderToStaticMarkup(
       <TurnProseModelPill
-        turn={turn}
+        turn={uncachedTurn}
         isOpen={true}
         onToggle={() => {}}
         onClose={() => {}}
       />,
     );
-    expect(html).not.toContain("Prose cost");
-    expect(html).not.toContain(">Cost<");
+    expect(uncachedHtml).not.toContain("Prose cost");
+    expect(uncachedHtml).not.toContain(">Cost<");
+    expect(uncachedHtml).not.toContain("Prompt cache");
+
+    const cachedCall = makeCall({
+      prompt_tokens: 9000,
+      cache_read_tokens: 7400,
+      cache_creation_tokens: 1200,
+    });
+    expect(formatPromptCacheSummary(cachedCall)).toBe("82% hit · 7.4k read · 1.2k written");
+    const cachedTurn = makeTurn(2, makeTelemetry([cachedCall]));
+    const cachedHtml = ReactDOMServer.renderToStaticMarkup(
+      <TurnProseModelPill
+        turn={cachedTurn}
+        isOpen={true}
+        onToggle={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(cachedHtml).toContain("Prompt cache");
+    expect(cachedHtml).toContain("82% hit · 7.4k read · 1.2k written");
   });
 
   it("uses Feather watermark for actor ModelCard and Cpu for clerk ModelCard", () => {

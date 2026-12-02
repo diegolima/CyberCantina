@@ -157,3 +157,127 @@ export function formatCostUsd(costUsd: number | null | undefined): string | null
   if (costUsd < 0.01) return `$${costUsd.toFixed(4)}`;
   return `$${costUsd.toFixed(2)}`;
 }
+
+function formatCompactCacheCount(tokens: number): string {
+  if (tokens >= 1000) {
+    return `${(tokens / 1000).toFixed(1)}k`;
+  }
+  return String(Math.round(tokens));
+}
+
+/**
+ * Compute prompt-cache hit percentage clamped to [0, 100].
+ * Uses max(promptTokens, cacheReadTokens) as denominator so providers that omit
+ * cached tokens from prompt_tokens never exceed 100%.
+ */
+export function computeCacheHitPct(
+  promptTokens: number,
+  cacheReadTokens: number | null | undefined,
+): number | null {
+  if (
+    cacheReadTokens == null ||
+    !Number.isFinite(cacheReadTokens) ||
+    cacheReadTokens <= 0
+  ) {
+    return null;
+  }
+  const safePrompt =
+    Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 0;
+  const denom = Math.max(safePrompt, cacheReadTokens);
+  if (denom <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round((cacheReadTokens / denom) * 100)));
+}
+
+/** Format a compact read/write pair (e.g. "7.4k read · 1.2k written"). */
+export function formatCacheTotalsPair(
+  readTokens: number,
+  creationTokens: number,
+): string | null {
+  const safeRead =
+    Number.isFinite(readTokens) && readTokens > 0 ? Math.floor(readTokens) : 0;
+  const safeWrite =
+    Number.isFinite(creationTokens) && creationTokens > 0
+      ? Math.floor(creationTokens)
+      : 0;
+  if (safeRead === 0 && safeWrite === 0) return null;
+  const parts: string[] = [];
+  if (safeRead > 0) parts.push(`${formatCompactCacheCount(safeRead)} read`);
+  if (safeWrite > 0) parts.push(`${formatCompactCacheCount(safeWrite)} written`);
+  return parts.join(" · ");
+}
+
+/** Format a single call's cache hit % + read/write token summary for TurnProseModelPill. */
+export function formatPromptCacheSummary(
+  call: LlmCallTelemetry,
+): string | null {
+  const readTok =
+    typeof call.cache_read_tokens === "number" &&
+    Number.isFinite(call.cache_read_tokens) &&
+    call.cache_read_tokens > 0
+      ? Math.floor(call.cache_read_tokens)
+      : 0;
+  const writeTok =
+    typeof call.cache_creation_tokens === "number" &&
+    Number.isFinite(call.cache_creation_tokens) &&
+    call.cache_creation_tokens > 0
+      ? Math.floor(call.cache_creation_tokens)
+      : 0;
+  if (readTok === 0 && writeTok === 0) return null;
+
+  const parts: string[] = [];
+  if (readTok > 0) {
+    const hitPct = computeCacheHitPct(call.prompt_tokens, readTok);
+    if (hitPct !== null) {
+      parts.push(`${hitPct}% hit`);
+    }
+    parts.push(`${formatCompactCacheCount(readTok)} read`);
+  }
+  if (writeTok > 0) {
+    parts.push(`${formatCompactCacheCount(writeTok)} written`);
+  }
+  return parts.join(" · ");
+}
+
+export interface CacheTotalsSummary {
+  readTokens: number;
+  creationTokens: number;
+}
+
+/** Aggregate cache read/write token counts across a phase's calls. */
+export function computePhaseCacheTotals(
+  calls: readonly LlmCallTelemetry[],
+): CacheTotalsSummary | null {
+  let readTokens = 0;
+  let creationTokens = 0;
+  for (const c of calls) {
+    if (
+      typeof c.cache_read_tokens === "number" &&
+      Number.isFinite(c.cache_read_tokens) &&
+      c.cache_read_tokens > 0
+    ) {
+      readTokens += Math.floor(c.cache_read_tokens);
+    }
+    if (
+      typeof c.cache_creation_tokens === "number" &&
+      Number.isFinite(c.cache_creation_tokens) &&
+      c.cache_creation_tokens > 0
+    ) {
+      creationTokens += Math.floor(c.cache_creation_tokens);
+    }
+  }
+  if (readTokens === 0 && creationTokens === 0) return null;
+  return { readTokens, creationTokens };
+}
+
+/** Aggregate cache read/write token counts across all recorded phases on a turn. */
+export function computeTurnCacheTotals(
+  telemetry: TurnTelemetry | null | undefined,
+): CacheTotalsSummary | null {
+  if (!telemetry?.phases) return null;
+  const allCalls: LlmCallTelemetry[] = [];
+  for (const phaseKey of TELEMETRY_PHASE_ORDER) {
+    const summary = telemetry.phases[phaseKey];
+    if (summary?.calls) allCalls.push(...summary.calls);
+  }
+  return computePhaseCacheTotals(allCalls);
+}

@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+import inspect
 import logging
 import re
 import sys
 from typing import Any
 
 from app.config import settings
-from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.llm_client import (
+    ContentFilterBlockedError,
+    compute_four_zone_cache_breakpoints,
+    llm_client,
+)
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.phase3_cognition import parse_cognition_xml, strip_xml_tag_blocks
 from app.engine.mentions import DecomposedUserMessage
@@ -398,8 +403,23 @@ async def stream_phase4_prose(
 
     async def _token_generator() -> AsyncIterator[str]:
         try:
+            cache_breakpoints = compute_four_zone_cache_breakpoints(messages)
+            stream_kwargs: dict[str, Any] = {
+                "profile": actor_prof,
+                "disable_reasoning": True,
+            }
+            if cache_breakpoints:
+                try:
+                    sig = inspect.signature(effective_client.stream_chat)
+                    if "cache_breakpoints" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD
+                        for p in sig.parameters.values()
+                    ):
+                        stream_kwargs["cache_breakpoints"] = cache_breakpoints
+                except (ValueError, TypeError):
+                    pass
             with telemetry_phase_scope("phase4_prose", prose_label):
-                async for delta in effective_client.stream_chat(messages, profile=actor_prof, disable_reasoning=True):
+                async for delta in effective_client.stream_chat(messages, **stream_kwargs):
                     yield delta
         except ContentFilterBlockedError:
             raise

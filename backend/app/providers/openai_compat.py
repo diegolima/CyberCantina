@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 import contextlib
 import logging
 import ssl
@@ -28,6 +29,115 @@ logger = logging.getLogger("cybercantina.providers.openai_compat")
 
 _AIHORDE_ANON_TOKEN = "0000000000"
 _AIHORDE_ANON_SEMAPHORE = asyncio.Semaphore(1)
+_MAX_CACHE_BREAKPOINTS = 4
+_RESPONSE_FORMAT_ERR_MARKERS = ("response_format", "json_object", "json_schema")
+_CACHE_CONTROL_ERR_MARKERS = (
+    "cache_control",
+    "ephemeral",
+    "ttl",
+    "content",
+    "type",
+    "array",
+    "string",
+)
+
+
+def is_claude_model_id(model: str) -> bool:
+    """Return True when ``model`` targets a Claude model (covers OpenRouter/Bedrock/Vertex/proxy aliases)."""
+    return "claude" in (model or "").lower()
+
+
+def _cache_control_marker(ttl: str) -> dict[str, str]:
+    if ttl == "1h":
+        return {"type": "ephemeral", "ttl": "1h"}
+    return {"type": "ephemeral"}
+
+
+def apply_prompt_cache_control(
+    messages: list[dict[str, Any]],
+    cache_breakpoints: Sequence[int],
+    ttl: str,
+) -> list[dict[str, Any]]:
+    """Clone ``messages`` and attach Anthropic-style ``cache_control`` blocks at valid non-empty breakpoints."""
+    if ttl not in ("5m", "1h") or not cache_breakpoints:
+        return messages
+    marker = _cache_control_marker(ttl)
+    target_indices = {
+        idx
+        for idx in sorted(set(cache_breakpoints))[:_MAX_CACHE_BREAKPOINTS]
+        if 0 <= idx < len(messages)
+    }
+    if not target_indices:
+        return messages
+
+    cloned: list[dict[str, Any]] = []
+    for idx, msg in enumerate(messages):
+        if idx not in target_indices:
+            cloned.append(msg)
+            continue
+        content = msg.get("content")
+        if not isinstance(content, str) or not content.strip():
+            cloned.append(msg)
+            continue
+        msg_copy = dict(msg)
+        msg_copy["content"] = [
+            {
+                "type": "text",
+                "text": content,
+                "cache_control": dict(marker),
+            }
+        ]
+        cloned.append(msg_copy)
+    return cloned
+
+
+def has_prompt_cache_control(messages: Any) -> bool:
+    """Return True if any message in ``messages`` carries a ``cache_control`` block."""
+    if not isinstance(messages, list):
+        return False
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and "cache_control" in part for part in content
+        ):
+            return True
+    return False
+
+
+def strip_prompt_cache_control(messages: Any) -> list[dict[str, Any]]:
+    """Return a cloned message list with ``cache_control`` unwrapped back into plain strings."""
+    if not isinstance(messages, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            cleaned.append(msg)
+            continue
+        content = msg.get("content")
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and "cache_control" in part for part in content
+        ):
+            msg_copy = dict(msg)
+            if (
+                len(content) == 1
+                and isinstance(content[0], dict)
+                and content[0].get("type") == "text"
+                and isinstance(content[0].get("text"), str)
+            ):
+                msg_copy["content"] = content[0]["text"]
+            else:
+                msg_copy["content"] = [
+                    {k: v for k, v in part.items() if k != "cache_control"}
+                    if isinstance(part, dict)
+                    else part
+                    for part in content
+                ]
+            cleaned.append(msg_copy)
+        else:
+            cleaned.append(msg)
+    return cleaned
 
 
 def bearer_headers(token: str | None) -> dict[str, str]:
@@ -73,6 +183,7 @@ class OpenAICompatProvider:
     persist_probed_models: bool = True
     min_max_tokens: int | None = None
     include_referer_headers: bool = False
+    supports_explicit_prompt_cache: bool = True
     probe_timeout_seconds: float = 5.0
 
     def effective_token(self, token: str | None) -> str | None:
@@ -172,16 +283,28 @@ class OpenAICompatProvider:
         disable_reasoning: bool = False,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = None,
+        prompt_cache_ttl: str = "off",
+        cache_breakpoints: Sequence[int] | None = None,
     ) -> dict[str, Any]:
         eff_max_tokens = max(max_tokens, self.min_max_tokens) if self.min_max_tokens else max_tokens
+        wire_messages = (
+            apply_prompt_cache_control(messages, cache_breakpoints, prompt_cache_ttl)
+            if (
+                self.supports_explicit_prompt_cache
+                and prompt_cache_ttl in ("5m", "1h")
+                and is_claude_model_id(model)
+                and cache_breakpoints
+            )
+            else messages
+        )
         payload: dict[str, Any] = {
             "model": model,
-            "messages": messages,
+            "messages": wire_messages,
             "temperature": temperature,
             "max_tokens": eff_max_tokens,
             "stream": stream,
         }
-        if not stream and (json_mode or json_schema is not None):
+        if not stream and (json_mode or json_schema is not None) and not is_claude_model_id(model):
             payload["response_format"] = {"type": "json_object"}
         if tools:
             payload["tools"] = tools
@@ -201,6 +324,22 @@ class OpenAICompatProvider:
         attempt: int,
     ) -> dict[str, Any] | None:
         """Return an adjusted payload to retry on HTTP 400, or None to stop retrying."""
+        if "response_format" in payload and (
+            any(marker in error_text_lower for marker in _RESPONSE_FORMAT_ERR_MARKERS)
+            or (
+                attempt == 0
+                and any(marker in error_text_lower for marker in ("unsupported", "invalid", "format"))
+            )
+        ):
+            retry = dict(payload)
+            retry.pop("response_format", None)
+            return retry
+        if has_prompt_cache_control(payload.get("messages")) and any(
+            marker in error_text_lower for marker in _CACHE_CONTROL_ERR_MARKERS
+        ):
+            retry = dict(payload)
+            retry["messages"] = strip_prompt_cache_control(payload.get("messages"))
+            return retry
         return None
 
     def request_semaphore(self, headers: dict[str, str]) -> contextlib.AbstractAsyncContextManager[Any]:
@@ -237,16 +376,14 @@ class _ReasoningObjectOpenAICompatProvider(OpenAICompatProvider):
         error_text_lower: str,
         attempt: int,
     ) -> dict[str, Any] | None:
-        if "reasoning" not in payload or "reasoning" not in error_text_lower:
-            return None
-        retry = dict(payload)
-        if attempt == 0:
-            retry["reasoning"] = {"exclude": True}
-            return retry
-        if attempt == 1:
+        if "reasoning" in payload and "reasoning" in error_text_lower:
+            retry = dict(payload)
+            if payload["reasoning"] == {"effort": "none"}:
+                retry["reasoning"] = {"exclude": True}
+                return retry
             retry.pop("reasoning", None)
             return retry
-        return None
+        return super().next_bad_request_payload(payload, error_text_lower, attempt)
 
 
 class OpenRouterProvider(_ReasoningObjectOpenAICompatProvider):
@@ -295,6 +432,7 @@ class NanoGPTProvider(_ReasoningObjectOpenAICompatProvider):
     provider_type: str = "nanogpt"
     display_name: str = "NanoGPT"
     default_base_url: str | None = NANOGPT_DEFAULT_BASE_URL
+    supports_explicit_prompt_cache: bool = False
 
     async def probe(
         self,
@@ -343,6 +481,7 @@ class AIHordeProvider(OpenAICompatProvider):
     requires_server_api_key: bool = False
     min_max_tokens: int | None = 16
     include_referer_headers: bool = True
+    supports_explicit_prompt_cache: bool = False
 
     def effective_token(self, token: str | None) -> str | None:
         return (token or "").strip() or _AIHORDE_ANON_TOKEN

@@ -208,6 +208,7 @@ describe("Browser credential store UI", () => {
     );
     expect(nanoGptEditorHtml).toContain(">NanoGPT<");
     expect(nanoGptEditorHtml).toContain("NanoGPT API Key");
+    expect(nanoGptEditorHtml).not.toContain("Prompt Cache (Claude)");
 
     const openAiCompatEditorHtml = renderToStaticMarkup(
       <ProvidersProvider probeSystem={false}>
@@ -228,5 +229,23 @@ describe("Browser credential store UI", () => {
     expect(openAiCompatEditorHtml).toContain(">OpenAI-Compatible<");
     expect(openAiCompatEditorHtml).toContain("API Key / Bearer token");
     expect(openAiCompatEditorHtml).toContain("https://api.openai.com/v1");
+    expect(openAiCompatEditorHtml).toContain("Prompt Cache (Claude)");
+    expect(openAiCompatEditorHtml).toContain("Off — No cache write surcharge (Default)");
+
+    const openRouterEditorHtml = renderToStaticMarkup(
+      <ProvidersProvider probeSystem={false}>
+        <ProviderEditor
+          mode="edit"
+          provider={{
+            ...USER_BROWSER_OR,
+            prompt_cache_ttl: "1h",
+          }}
+          credentialStoreMode="prefer_browser"
+          onDone={vi.fn()}
+        />
+      </ProvidersProvider>
+    );
+    expect(openRouterEditorHtml).toContain("Prompt Cache (Claude)");
+    expect(openRouterEditorHtml).toContain('value="1h" selected=""');
   });
 });

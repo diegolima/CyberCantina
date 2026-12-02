@@ -2213,6 +2213,16 @@
   padding-right: 0;
 }
 
+.wizard-cache-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-1);
+}
+
 .wizard-model-select {
   flex: 2;
   min-width: 220px;

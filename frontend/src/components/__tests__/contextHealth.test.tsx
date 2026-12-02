@@ -732,4 +732,37 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     expect(emptyHtml).toContain("exceeds 12 turns");
     expect(emptyHtml).toContain("oldest 6 turns");
   });
+
+  it("renders prompt-cache summary stat, phase badge, and per-call Cache column when cache tokens exist", () => {
+    const cachedTelemetry: TurnTelemetry = {
+      ...SAMPLE_WARNING_TELEMETRY,
+      phases: {
+        ...SAMPLE_WARNING_TELEMETRY.phases,
+        phase4_prose: {
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!,
+          calls: [
+            {
+              ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.calls[0],
+              cache_read_tokens: 7400,
+              cache_creation_tokens: 1200,
+            },
+          ],
+        },
+      },
+    };
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={cachedTelemetry}
+        turnDepth={4}
+        initialExpandedPhases={{ phase4_prose: true }}
+      />
+    );
+    expect(html).toContain("Prompt Cache");
+    expect(html).toContain("7.4k read · 1.2k written");
+    expect(html).toContain("cache: 7.4k read · 1.2k written");
+    expect(html).toContain("<th>Cache</th>");
+    expect(html).toContain(">7.4k read · 1.2k written</td>");
+  });
 });

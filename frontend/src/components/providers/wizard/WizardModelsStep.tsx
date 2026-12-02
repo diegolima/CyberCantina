@@ -9,7 +9,9 @@ import {
   Search,
 } from "lucide-react";
 import type { WebGpuCapabilities } from "../../../local/types";
-import type { LLMProvider, ProviderModelInfo, ProviderType } from "../../../types";
+import { isClaudeModelId } from "../../../local/remoteProviderDriver";
+import type { LLMProvider, PromptCacheTtl, ProviderModelInfo, ProviderType } from "../../../types";
+import { InfoTooltip } from "../../shared/InfoTooltip";
 import { OllamaEnvGuide, copyCommandText } from "../OllamaEnvGuide";
 import { resolveCuratedSuggestions } from "./curatedModelSuggestions";
 import { OLLAMA_PULL_RECOMMENDATIONS } from "./wizardPresets";
@@ -34,12 +36,14 @@ export interface WizardModelsStepProps {
   clerkModel: string;
   assistantMode: AssistantMode;
   clerkRunOnCpu: boolean;
+  promptCacheTtl?: PromptCacheTtl;
   recheckingLocal: boolean;
   onChangeActorModel: (model: string) => void;
   onChangeClerkModel: (model: string) => void;
   onChangeAssistantMode: (mode: AssistantMode) => void;
   onSelectHealthyOllamaId: (id: string) => void;
   onChangeClerkRunOnCpu: (val: boolean) => void;
+  onChangePromptCacheTtl?: (ttl: PromptCacheTtl) => void;
   onRecheckLocalModels: (providerId?: string | null) => void;
   onAddLocalAssistant: () => void;
 }
@@ -165,12 +169,14 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
   clerkModel,
   assistantMode,
   clerkRunOnCpu,
+  promptCacheTtl = "off",
   recheckingLocal,
   onChangeActorModel,
   onChangeClerkModel,
   onChangeAssistantMode,
   onSelectHealthyOllamaId,
   onChangeClerkRunOnCpu,
+  onChangePromptCacheTtl,
   onRecheckLocalModels,
   onAddLocalAssistant,
 }) => {
@@ -187,6 +193,9 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
   const isLocalOnly = Boolean(localSnapshot && !cloudSnapshot && !isPureWebGpu);
   const isActorOllama =
     actorProviderType === "ollama" || actorProviderType === "browser_ollama";
+  const showClaudePromptCache =
+    (actorProviderType === "openrouter" || actorProviderType === "openai_compat") &&
+    isClaudeModelId(actorModel);
 
   const hasLocalForHybrid = Boolean(
     cloudSnapshot && (localSnapshot || healthyOllamaProviders.length > 0)
@@ -377,6 +386,30 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
                 rechecking={recheckingLocal}
                 onRecheck={() => onRecheckLocalModels(localSnapshot?.providerId)}
               />
+            )}
+
+            {showClaudePromptCache && (
+              <div className="wizard-cache-box">
+                <div className="provider-label-row">
+                  <label className="form-label" htmlFor="wizard-claude-prompt-cache" style={{ marginBottom: 0 }}>
+                    Prompt Cache (Claude)
+                  </label>
+                  <InfoTooltip
+                    align="left"
+                    text="Optional Anthropic cache_control breakpoints for Phase 4 Storyteller turns. Off avoids cache-write surcharges if you take >5 minutes between turns. 5m (1.25× write) and 1h (2.0× write) cut repeat prompt reads ~90% (0.1×)."
+                  />
+                </div>
+                <select
+                  id="wizard-claude-prompt-cache"
+                  className="field-select"
+                  value={promptCacheTtl}
+                  onChange={(e) => onChangePromptCacheTtl?.(e.target.value as PromptCacheTtl)}
+                >
+                  <option value="off">Off — No write surcharge (Default)</option>
+                  <option value="5m">5m TTL — 1.25× write, ~90% off steady-pace reads</option>
+                  <option value="1h">1h TTL — 2.0× write, ~90% off across long pauses</option>
+                </select>
+              </div>
             )}
           </>
         )}

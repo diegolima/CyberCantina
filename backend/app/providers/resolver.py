@@ -94,6 +94,7 @@ def resolve_endpoint(
         network_restricted=record.network_restricted,
         owner_id=record.owner_id,
         credential_storage=record.credential_storage,
+        prompt_cache_ttl=record.prompt_cache_ttl,
         provider_name=record.name,
         provider_color=record.color,
     )

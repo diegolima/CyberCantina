@@ -77,6 +77,7 @@ export type ProviderType =
 export type ProviderScope = "system" | "user";
 export type ProviderColor = "neutral" | "cyan" | "purple" | "indigo" | "bronze";
 export type CredentialStorage = "server" | "browser";
+export type PromptCacheTtl = "off" | "5m" | "1h";
 export type ProviderCredentialStoreMode =
   | "server_only"
   | "prefer_server"
@@ -124,6 +125,7 @@ export interface LLMProvider {
   base_url: string | null;
   has_bearer_token: boolean;
   credential_storage?: CredentialStorage;
+  prompt_cache_ttl?: PromptCacheTtl;
   usable: boolean;
   unusable_reason: "disabled" | "byop_disabled" | "browser_storage_disabled" | null;
   cached_models: ProviderModelInfo[];
@@ -141,7 +143,11 @@ export interface ProviderCreatePayload {
   color: ProviderColor;
   is_enabled: boolean;
   credential_storage?: CredentialStorage;
-  settings: { base_url: string; bearer_token?: string | null };
+  settings: {
+    base_url: string;
+    bearer_token?: string | null;
+    prompt_cache_ttl?: PromptCacheTtl;
+  };
 }
 
 export interface ProviderUpdatePayload {
@@ -153,6 +159,7 @@ export interface ProviderUpdatePayload {
   bearer_token?: string;
   clear_bearer_token?: boolean;
   credential_storage?: CredentialStorage;
+  prompt_cache_ttl?: PromptCacheTtl;
 }
 
 export interface ProviderDraft {

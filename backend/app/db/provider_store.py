@@ -14,6 +14,7 @@ from app.schemas.provider import (
     ProviderRecord,
     normalize_provider_name,
     provider_name_key,
+    resolve_prompt_cache_ttl,
 )
 from app.security.secret_box import SecretBox, load_secret_box
 
@@ -66,6 +67,7 @@ class ProviderStore:
         cached_raw = json.loads(row["cached_models_json"] or "[]")
         raw_storage = row["credential_storage"] if "credential_storage" in row.keys() else "server"
         cred_storage = "browser" if raw_storage == "browser" else "server"
+        cache_ttl = resolve_prompt_cache_ttl(row["type"], settings.get("prompt_cache_ttl"))
         return ProviderRecord(
             id=row["id"],
             name=row["name"],
@@ -78,6 +80,7 @@ class ProviderStore:
             base_url=settings.get("base_url", ""),
             secret_enc=row["secret_enc"],
             credential_storage=cred_storage,
+            prompt_cache_ttl=cache_ttl,
             network_restricted=bool(row["network_restricted"]),
             cached_models=[ProviderModelInfo.model_validate(m) for m in cached_raw],
             models_hash=row["models_hash"],
@@ -174,6 +177,7 @@ class ProviderStore:
         bearer_token: str | None,
         network_restricted: bool,
         credential_storage: str = "server",
+        prompt_cache_ttl: str | None = None,
         conn: sqlite3.Connection | None = None,
     ) -> ProviderRecord:
         if name is None or not name.strip():
@@ -195,6 +199,7 @@ class ProviderStore:
         now = _now()
         provider_id = f"prov_{uuid.uuid4().hex[:16]}"
         storage = "browser" if credential_storage == "browser" else "server"
+        eff_cache_ttl = resolve_prompt_cache_ttl(type, prompt_cache_ttl)
         secret = self.box.seal(bearer_token) if (bearer_token and storage == "server") else None
         owns = conn is None
         active = conn or self._connect()
@@ -208,7 +213,8 @@ class ProviderStore:
                     """,
                     (
                         provider_id, display, key, type, scope, owner_id, color, 1 if is_enabled else 0,
-                        json.dumps({"base_url": base_url}), secret, storage, 1 if network_restricted else 0, now, now,
+                        json.dumps({"base_url": base_url, "prompt_cache_ttl": eff_cache_ttl}),
+                        secret, storage, 1 if network_restricted else 0, now, now,
                     ),
                 )
             except sqlite3.IntegrityError as exc:
@@ -223,7 +229,8 @@ class ProviderStore:
             record = ProviderRecord(
                 id=provider_id, name=display, name_key=key, type=type, scope=scope, owner_id=owner_id,
                 color=color, is_enabled=is_enabled, base_url=base_url, secret_enc=secret,
-                credential_storage=storage, network_restricted=network_restricted, version=1, created_at=now, updated_at=now,
+                credential_storage=storage, prompt_cache_ttl=eff_cache_ttl,
+                network_restricted=network_restricted, version=1, created_at=now, updated_at=now,
             )
         return record
 
@@ -239,6 +246,7 @@ class ProviderStore:
         bearer_token: str | None = None,
         clear_bearer_token: bool = False,
         credential_storage: str | None = None,
+        prompt_cache_ttl: str | None = None,
     ) -> ProviderRecord:
         current = self.get(provider_id)
         if current is None:
@@ -259,6 +267,11 @@ class ProviderStore:
             secret = None
         if bearer_token and new_storage == "server":
             secret = self.box.seal(bearer_token)
+        new_cache_ttl = (
+            current.prompt_cache_ttl
+            if prompt_cache_ttl is None
+            else resolve_prompt_cache_ttl(current.type, prompt_cache_ttl)
+        )
         conn = self._connect()
         try:
             try:
@@ -271,7 +284,10 @@ class ProviderStore:
                     (
                         new_name, new_key, color or current.color,
                         1 if (current.is_enabled if is_enabled is None else is_enabled) else 0,
-                        json.dumps({"base_url": base_url if base_url is not None else current.base_url}),
+                        json.dumps({
+                            "base_url": base_url if base_url is not None else current.base_url,
+                            "prompt_cache_ttl": new_cache_ttl,
+                        }),
                         secret, new_storage, _now(), provider_id, expected_version,
                     ),
                 )

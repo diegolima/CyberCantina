@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
@@ -9,7 +10,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -313,6 +314,75 @@ def _coerce_nonneg_int(val: Any) -> int | None:
     return None
 
 
+def extract_cache_token_usage(usage: Any) -> tuple[int | None, int | None]:
+    """Extract ``(cache_read_tokens, cache_creation_tokens)`` across OpenRouter, OpenAI, Gemini, and Anthropic shapes."""
+    if not isinstance(usage, dict):
+        return None, None
+    details = usage.get("prompt_tokens_details")
+    details_dict = details if isinstance(details, dict) else {}
+
+    cache_read: int | None = None
+    for candidate in (
+        details_dict.get("cached_tokens"),
+        usage.get("cache_read_input_tokens"),
+        usage.get("cached_tokens"),
+    ):
+        coerced = _coerce_nonneg_int(candidate)
+        if coerced is not None:
+            cache_read = coerced
+            break
+
+    cache_creation: int | None = None
+    for candidate in (
+        usage.get("cache_creation_input_tokens"),
+        usage.get("cache_write_tokens"),
+        details_dict.get("cache_write_tokens"),
+    ):
+        coerced = _coerce_nonneg_int(candidate)
+        if coerced is not None:
+            cache_creation = coerced
+            break
+
+    return cache_read, cache_creation
+
+
+def compute_four_zone_cache_breakpoints(
+    messages: Sequence[dict[str, Any]],
+) -> tuple[int, ...]:
+    """Return sorted message indices for stable 4-Zone KV breakpoints (never Zone 4 tail).
+
+    Layout from ``assemble_four_zone_messages``:
+    - Index 0: Zone 1 static system prompt
+    - Index 1 (optional): Zone 2 episodic LOD summary (when role == 'system')
+    - Indices 2..-2 (optional): Zone 3 append-only recent turns
+    - Index -1: Zone 4 ephemeral turn frame + current user message (never cached)
+    """
+    if len(messages) < 2:
+        return ()
+
+    last_eligible = len(messages) - 2
+    breakpoints: list[int] = []
+
+    def _has_text(idx: int) -> bool:
+        content = messages[idx].get("content")
+        return isinstance(content, str) and bool(content.strip())
+
+    if messages[0].get("role") == "system" and _has_text(0):
+        breakpoints.append(0)
+
+    if last_eligible >= 1 and messages[1].get("role") == "system" and _has_text(1):
+        breakpoints.append(1)
+
+    if (
+        last_eligible not in breakpoints
+        and messages[last_eligible].get("role") != "system"
+        and _has_text(last_eligible)
+    ):
+        breakpoints.append(last_eligible)
+
+    return tuple(breakpoints)
+
+
 def _coerce_provider_color(raw: Any) -> ProviderColor | None:
     if isinstance(raw, str) and raw in _VALID_PROVIDER_COLORS:
         return raw  # type: ignore[return-value]
@@ -396,6 +466,8 @@ def _record_llm_telemetry(
     ttft_ms: int | None = None,
     eval_duration_ms: int | None = None,
     cost_usd: float | None = None,
+    cache_read_tokens: int | None = None,
+    cache_creation_tokens: int | None = None,
 ) -> None:
     collector = active_turn_telemetry.get()
     phase = active_telemetry_phase.get()
@@ -426,6 +498,8 @@ def _record_llm_telemetry(
             provider_color=_coerce_provider_color(provider_color),
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
+            cache_read_tokens=_coerce_nonneg_int(cache_read_tokens),
+            cache_creation_tokens=_coerce_nonneg_int(cache_creation_tokens),
             usage_source=usage_source,
             context_ceiling=_resolve_telemetry_context_ceiling(
                 profile,
@@ -545,6 +619,7 @@ class CallTarget:
     caller_user_id: str | None = None
     provider_id: str | None = None
     credential_storage: str = "server"
+    prompt_cache_ttl: str = "off"
     provider_name: str | None = None
     provider_color: str | None = None
 
@@ -580,6 +655,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
                 caller_user_id=endpoint.caller_user_id,
                 provider_id=endpoint.provider_id,
                 credential_storage=endpoint.credential_storage,
+                prompt_cache_ttl=endpoint.prompt_cache_ttl,
                 provider_name=endpoint.provider_name,
                 provider_color=endpoint.provider_color,
             )
@@ -597,6 +673,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
                 oai,
                 provider_type=ptype,
                 provider_id=endpoint.provider_id,
+                prompt_cache_ttl=endpoint.prompt_cache_ttl,
                 provider_name=endpoint.provider_name,
                 provider_color=endpoint.provider_color,
             )
@@ -896,6 +973,8 @@ class LLMClient:
                 started_at=started_at,
                 eval_duration_ms=res.eval_duration_ms,
                 cost_usd=res.cost_usd,
+                cache_read_tokens=res.cache_read_tokens,
+                cache_creation_tokens=res.cache_creation_tokens,
             )
             if _is_safety_finish_reason(res.done_reason) and not final_text.strip():
                 raise ContentFilterBlockedError(
@@ -1129,6 +1208,7 @@ class LLMClient:
         choice0 = data["choices"][0]
         choice_msg = choice0["message"]
         usage = data.get("usage") or {}
+        cache_read_tok, cache_create_tok = extract_cache_token_usage(usage)
         final_text = (
             choice_msg.get("content")
             or choice_msg.get("reasoning_content")
@@ -1150,6 +1230,8 @@ class LLMClient:
             started_at=started_at,
             retries=attempt,
             cost_usd=_coerce_opt_cost_usd(usage.get("cost")),
+            cache_read_tokens=cache_read_tok,
+            cache_creation_tokens=cache_create_tok,
         )
         if _is_safety_finish_reason(choice0.get("finish_reason")) and not str(final_text or "").strip():
             raise ContentFilterBlockedError(
@@ -1288,6 +1370,8 @@ class LLMClient:
                 started_at=started_at,
                 eval_duration_ms=res.eval_duration_ms,
                 cost_usd=res.cost_usd,
+                cache_read_tokens=res.cache_read_tokens,
+                cache_creation_tokens=res.cache_creation_tokens,
             )
             return LlmToolCompletionResult(
                 content=content,
@@ -1463,6 +1547,7 @@ class LLMClient:
         choice0 = data["choices"][0]
         choice_msg = choice0["message"]
         usage = data.get("usage") or {}
+        cache_read_tok, cache_create_tok = extract_cache_token_usage(usage)
         parsed_calls = _parse_tool_calls(choice_msg.get("tool_calls"))
         final_text = (
             choice_msg.get("content")
@@ -1485,6 +1570,8 @@ class LLMClient:
             started_at=started_at,
             retries=attempt,
             cost_usd=_coerce_opt_cost_usd(usage.get("cost")),
+            cache_read_tokens=cache_read_tok,
+            cache_creation_tokens=cache_create_tok,
         )
         return LlmToolCompletionResult(
             content=final_text,
@@ -1500,6 +1587,7 @@ class LLMClient:
         *,
         profile: ModelProfile | None = None,
         disable_reasoning: bool = False,
+        cache_breakpoints: Sequence[int] | None = None,
     ) -> AsyncIterator[str]:
         """Stream token deltas from Ollama (/api/chat or /v1/chat/completions) or OpenRouter."""
         active_profile = profile or settings.actor_profile
@@ -1528,6 +1616,8 @@ class LLMClient:
                     timeout=active_profile.timeout_seconds,
                     provider_id=target.provider_id,
                     usage_out=usage_out,
+                    prompt_cache_ttl=target.prompt_cache_ttl,
+                    cache_breakpoints=cache_breakpoints,
                 ):
                     if delta and first_token_at is None:
                         first_token_at = time.monotonic()
@@ -1562,6 +1652,8 @@ class LLMClient:
                     ),
                     eval_duration_ms=u.eval_duration_ms if u else None,
                     cost_usd=u.cost_usd if u else None,
+                    cache_read_tokens=u.cache_read_tokens if u else None,
+                    cache_creation_tokens=u.cache_creation_tokens if u else None,
                 )
             u_final = usage_out[-1] if usage_out else None
             if (
@@ -1747,14 +1839,28 @@ class LLMClient:
         adapter = get_openai_compat_provider(target.provider_type) or DEFAULT_OPENAI_COMPAT_PROVIDER
         v1_url = get_chat_completions_url(target)
         headers = target.openai_headers
-        oai_payload = adapter.build_chat_payload(
-            model=active_profile.model,
-            messages=messages,
-            temperature=active_profile.temperature,
-            max_tokens=active_profile.max_tokens,
-            stream=True,
-            disable_reasoning=disable_reasoning,
-        )
+        build_kwargs: dict[str, Any] = {
+            "model": active_profile.model,
+            "messages": messages,
+            "temperature": active_profile.temperature,
+            "max_tokens": active_profile.max_tokens,
+            "stream": True,
+            "disable_reasoning": disable_reasoning,
+        }
+        if cache_breakpoints and target.prompt_cache_ttl in ("5m", "1h"):
+            try:
+                sig = inspect.signature(adapter.build_chat_payload)
+                has_varkw = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig.parameters.values()
+                )
+                if has_varkw or "prompt_cache_ttl" in sig.parameters:
+                    build_kwargs["prompt_cache_ttl"] = target.prompt_cache_ttl
+                if has_varkw or "cache_breakpoints" in sig.parameters:
+                    build_kwargs["cache_breakpoints"] = cache_breakpoints
+            except (ValueError, TypeError):
+                pass
+        oai_payload = adapter.build_chat_payload(**build_kwargs)
 
         async with adapter.request_semaphore(headers):
             active_payload = dict(oai_payload)
@@ -1766,7 +1872,7 @@ class LLMClient:
             oai_prompt_tok: int | None = None
             oai_comp_tok: int | None = None
             oai_finish_reason: Any = None
-            for attempt in range(4):
+            for attempt in range(5):
                 try:
                     stream_ok = False
                     async with client.stream("POST", v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds) as resp:
@@ -1836,6 +1942,8 @@ class LLMClient:
                         oai_comp_tok = None
                         oai_finish_reason = None
                         oai_cost_usd: float | None = None
+                        oai_cache_read_tok: int | None = None
+                        oai_cache_create_tok: int | None = None
                         first_token_at: float | None = None
                         try:
                             async for line in resp.aiter_lines():
@@ -1856,6 +1964,11 @@ class LLMClient:
                                             parsed_cost = _coerce_opt_cost_usd(chunk_usage.get("cost"))
                                             if parsed_cost is not None:
                                                 oai_cost_usd = parsed_cost
+                                        c_read, c_create = extract_cache_token_usage(chunk_usage)
+                                        if c_read is not None:
+                                            oai_cache_read_tok = c_read
+                                        if c_create is not None:
+                                            oai_cache_create_tok = c_create
                                     choices = chunk.get("choices", [])
                                     if choices:
                                         if choices[0].get("finish_reason"):
@@ -1890,6 +2003,8 @@ class LLMClient:
                                     else None
                                 ),
                                 cost_usd=oai_cost_usd,
+                                cache_read_tokens=oai_cache_read_tok,
+                                cache_creation_tokens=oai_cache_create_tok,
                             )
                         if _is_safety_finish_reason(oai_finish_reason) and not "".join(oai_stream_parts).strip():
                             raise ContentFilterBlockedError(
@@ -1902,7 +2017,7 @@ class LLMClient:
                 except ContentFilterBlockedError:
                     raise
                 except Exception:
-                    if attempt == 3 or not is_openai_compat_provider(target.provider_type):
+                    if attempt == 4 or not is_openai_compat_provider(target.provider_type):
                         raise
 
 

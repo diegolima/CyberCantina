@@ -12,6 +12,17 @@ ProviderType = Literal["ollama", "openai_compat", "openrouter", "aihorde", "nano
 ProviderScope = Literal["system", "user"]
 ProviderColor = Literal["neutral", "cyan", "purple", "indigo", "bronze"]
 CredentialStorage = Literal["server", "browser"]
+PromptCacheTtl = Literal["off", "5m", "1h"]
+PROMPT_CACHE_SUPPORTED_TYPES: frozenset[str] = frozenset({"openrouter", "openai_compat"})
+
+
+def resolve_prompt_cache_ttl(provider_type: str, raw_value: object = None) -> PromptCacheTtl:
+    """Normalize prompt-cache TTL by provider type (opt-in 'off' default; unsupported types forced 'off')."""
+    if provider_type not in PROMPT_CACHE_SUPPORTED_TYPES:
+        return "off"
+    if isinstance(raw_value, str) and raw_value in ("off", "5m", "1h"):
+        return raw_value  # type: ignore[return-value]
+    return "off"
 ProbeErrorCode = Literal[
     "dns_failure",
     "connect_refused",
@@ -73,6 +84,10 @@ class OllamaProviderSettings(BaseModel):
         description="Server URL, e.g. http://localhost:11434 or https://api.openai.com/v1 (defaults to https://openrouter.ai/api/v1 for OpenRouter, https://oai.stablehorde.net/v1 for AI Horde, https://nano-gpt.com/api/v1 for NanoGPT).",
     )
     bearer_token: str | None = Field(default=None, description="Optional bearer token, or mandatory API key for cloud providers.")
+    prompt_cache_ttl: PromptCacheTtl | None = Field(
+        default=None,
+        description="Opt-in explicit Claude prompt-cache TTL ('off', '5m', or '1h') for OpenRouter / OpenAI-compatible gateways.",
+    )
 
 
 class ProviderCreatePayload(BaseModel):
@@ -94,6 +109,10 @@ class ProviderUpdatePayload(BaseModel):
     bearer_token: str | None = Field(default=None, description="Set or rotate the token.")
     clear_bearer_token: bool = False
     credential_storage: CredentialStorage | None = None
+    prompt_cache_ttl: PromptCacheTtl | None = Field(
+        default=None,
+        description="Opt-in explicit Claude prompt-cache TTL ('off', '5m', or '1h') for OpenRouter / OpenAI-compatible gateways.",
+    )
 
 
 class ProviderDraft(BaseModel):
@@ -116,6 +135,7 @@ class ProviderResponse(BaseModel):
     base_url: str | None = None
     has_bearer_token: bool
     credential_storage: CredentialStorage = "server"
+    prompt_cache_ttl: PromptCacheTtl = "off"
     usable: bool = True
     unusable_reason: UnusableReason | None = None
     cached_models: list[ProviderModelInfo] = Field(default_factory=list)
@@ -176,6 +196,7 @@ class ProviderRecord:
     base_url: str
     secret_enc: bytes | None = field(default=None, repr=False)
     credential_storage: CredentialStorage = "server"
+    prompt_cache_ttl: PromptCacheTtl = "off"
     network_restricted: bool = False
     cached_models: list[ProviderModelInfo] = field(default_factory=list)
     models_hash: str | None = None

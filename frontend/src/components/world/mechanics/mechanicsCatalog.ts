@@ -1485,8 +1485,9 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       ...PHASE_CONTEXT_SCALES,
     ],
     howItChanges: [
-      "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill—to inspect Telemetry, Scene & Recall (flags and recalled items), Episodic Memory (sealed Zone 2 rolling summaries with salience, witnesses, and keywords), and the searchable Lore Index.",
+      "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill—to inspect Telemetry (including prompt-cache read/write tokens), Scene & Recall (flags and recalled items), Episodic Memory (sealed Zone 2 rolling summaries with salience, witnesses, and keywords), and the searchable Lore Index.",
       "When endpoints near their context ceiling—resolved from Ollama num_ctx or OpenRouter / OpenAI-compat / NanoGPT / AI Horde model metadata (catalog, live probe, or persisted cache)—overflow protection cascades oldest Zone 2 summaries down to synopses before trimming recent turns.",
+      "For Claude models on OpenRouter or opted-in OpenAI-compatible gateways, you can optionally enable Prompt Cache (Off / 5m / 1h, Off by default) in Provider Editor or the Guided Model Setup Wizard to place explicit cache_control breakpoints at Zone 1, Zone 2, and the Zone 3 tail (never ephemeral Zone 4).",
     ],
     effectOnPlay: [
       "Keeping volatile data in Zone 4 preserves local KV-cache prefixes so turns respond much faster on Ollama, llama.cpp, and vLLM.",

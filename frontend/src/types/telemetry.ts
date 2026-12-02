@@ -22,6 +22,8 @@ export interface LlmCallTelemetry {
   provider_color?: ProviderColor | null;
   prompt_tokens: number;
   completion_tokens: number;
+  cache_read_tokens?: number | null;
+  cache_creation_tokens?: number | null;
   usage_source: TokenUsageSource;
   context_ceiling?: number | null;
   finish_reason: string;

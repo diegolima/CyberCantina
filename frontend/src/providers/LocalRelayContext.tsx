@@ -774,6 +774,18 @@ export const LocalRelayProvider: React.FC<{
           done_reason: result.done_reason || null,
           prompt_tokens: typeof result.prompt_tokens === "number" ? result.prompt_tokens : null,
           completion_tokens: typeof result.completion_tokens === "number" ? result.completion_tokens : null,
+          cache_read_tokens:
+            typeof result.cache_read_tokens === "number" &&
+            Number.isFinite(result.cache_read_tokens) &&
+            result.cache_read_tokens >= 0
+              ? Math.floor(result.cache_read_tokens)
+              : null,
+          cache_creation_tokens:
+            typeof result.cache_creation_tokens === "number" &&
+            Number.isFinite(result.cache_creation_tokens) &&
+            result.cache_creation_tokens >= 0
+              ? Math.floor(result.cache_creation_tokens)
+              : null,
           eval_duration_ms:
             typeof result.eval_duration_ms === "number" &&
             Number.isFinite(result.eval_duration_ms) &&
