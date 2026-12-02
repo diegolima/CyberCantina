@@ -2,16 +2,16 @@
 feature: clock-routines
 epic: offscreen-movement-and-routines
 github_issue: 3
-target_version: TBD
+target_version: 0.67.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-02
 ---
 
 # Feature Requirements Document (FRD)
 ## Clock-Driven Routines & Schedule Pressure
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.67.0`)  
 **Epic:** [Off-Screen Movement & Routines](../../epics/offscreen-movement-and-routines.md)  
 **GitHub Issue:** [#3](https://github.com/diegolima/CyberCantina/issues/3)  
 **Depends On:**

@@ -2,9 +2,9 @@
 feature: clock-routines
 epic: offscreen-movement-and-routines
 github_issue: 3
-target_version: TBD
+target_version: 0.67.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -103,8 +103,8 @@ last_updated: 2026-12-02
 - [x] Comprehensive frontend suite (`arch:check`, `css:audit`, `build`, `vitest` covering `movementHelpers.ts`, `NewCampaignModal` Step 3 reconciliation, `MovementPlanEditor` Mode 1/2 + `"__secret__"` handling + overlap warnings, `PartyManagementModal`, `CharacterRow` `Here`/`Elsewhere` pills, `CodexCharacterDetail` / `CampaignCharacterStateTab`, `MapDetailsDrawer` Mode 2 GM-only filter & projection)
 - [ ] *(Optional before merge)* Live Playwright E2E check on isolated port
 - [x] Regenerate & verify architecture docs: `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned Merge-Time Documentation Updates** *(deferred until merge to keep parallel worktrees conflict-free)*:
-  - `docs/epics/offscreen-movement-and-routines.md`: mark Feature #3 row `completed`, link `docs/features/<semver>-clock-routines/FRD.md`, record any newly settled invariants.
+- [x] **Merge-Time Documentation Updates** *(applied in release commit & sibling wiki)*:
+  - `docs/epics/offscreen-movement-and-routines.md`: mark Feature #3 row `completed`, link `docs/features/0.67.0-clock-routines/FRD.md`, record newly settled invariants.
   - `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: document optional Step 3 Daily Routine setup (parseable clock + `>= 2` spawn locations prerequisite).
   - `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: document Mode 2 clock routines (`HH:MM` stops, custom-calendar Mode 1 fallback), `<= 30m` upcoming reminders, delay-on-interaction lateness cues, smart catch-up, and secret-stop redaction.
   - `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: document Live Inspector `Here` upcoming/overdue pills, `Elsewhere` next-stop labels, Codex Current schedule display, and GM Map routine loop overlays.

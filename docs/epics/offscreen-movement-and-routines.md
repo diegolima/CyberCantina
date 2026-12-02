@@ -1,7 +1,7 @@
 ---
 epic: offscreen-movement-and-routines
-status: active
-last_updated: 2026-12-01
+status: completed
+last_updated: 2026-12-02
 github_project: https://github.com/users/diegolima/projects/2
 github_milestone: https://github.com/diegolima/CyberCantina/milestone/1
 ---
@@ -88,6 +88,7 @@ Every child feature under this epic must honor these contracts so earlier increm
 | **Routine membership lifecycle** | Pause solo routine in player party; optional leader inheritance on NPC party formation; leader-transfer inheritance | Preserves solo schedules across temporary player recruitment and keeps NPC patrols intact across roster shifts. |
 | **Spoiler gating** | Operational editing in both modes (non-secret/discovered); secret overrides & full route overlays GM-Mode-only | Matches existing map/lore spoiler contract (`unlock_lore`) cleanly. |
 | **Shared speed field (`v0.66.0`)** | Name the per-unit movement speed field `unit_speed_modifier` across `MovementPlan` (party + solo) instead of `party_speed_modifier` | Avoids leaking "party" terminology onto autonomous solo NPC routes in APIs, schemas, and prompts. |
+| **Mode 2 clock gating, `"__secret__"` masking & reachability anchor (`v0.67.0`)** | Gate Mode 2 (`mode == "routine"`) behind `is_world_clock_parseable`, mask unvisited secret stops in Player Mode with `"__secret__"` + `label: null` (preserving `target_index`), and anchor Player-Mode reachable graph queries at `leaf_turn.world_snapshot.active_location_id` rather than target coordinates | Keeps custom-calendar worlds cleanly on Mode 1, prevents Player-Mode location/label leaks or silent `target_index` corruption, and closes presence-oracle probing into unvisited secret branches. |
 
 ---
 
@@ -97,7 +98,7 @@ Every child feature under this epic must honor these contracts so earlier increm
 |---|---|---|---|---|---|---|
 | 1 | Starting Locations & Campaign Parties | — | `completed` | [#1](https://github.com/diegolima/CyberCantina/issues/1) | [0.64.0-starting-locations-and-parties](../features/0.64.0-starting-locations-and-parties/FRD.md) | `is_character_starting_location` (schema, editor, `.zcc`, World Wizard, seed worlds), Turn 0 spawn/visited decoupling, starting NPC party grouping, co-located Greeting gate |
 | 2 | Deterministic Off-Screen Movement Engine | #1 | `completed` | [#2](https://github.com/diegolima/CyberCantina/issues/2) | [0.66.0-offscreen-movement-engine](../features/0.66.0-offscreen-movement-engine/FRD.md) | Unified party + solo Mode 1 `MovementPlan` (`unit_speed_modifier`, one-shot & dwell loops), Dijkstra edge stepping, node-anchored `in_transit`, interception, Clerk snapshots, complete Player-Mode masking, GM map overlays & `.zcc` |
-| 3 | Clock-Driven Routines & Schedule Pressure | #2 | `planned` | [#3](https://github.com/diegolima/CyberCantina/issues/3) | — | Mode 2 `target_time → location` routines, travel-time departure calc, `NewCampaignModal` & Party Modal setup, delay-on-interaction, smart catch-up, Cognition/Zone 4 lateness cues |
+| 3 | Clock-Driven Routines & Schedule Pressure | #2 | `completed` | [#3](https://github.com/diegolima/CyberCantina/issues/3) | [0.67.0-clock-routines](../features/0.67.0-clock-routines/FRD.md) | Mode 2 `target_time → location` routines, travel-time departure calc, `NewCampaignModal` & Party Modal setup, delay-on-interaction, smart catch-up, Cognition/Zone 4 lateness cues |
 | 4 | Narrative Routine Intent & Excused Departures | #3 | `backlog` | [#4](https://github.com/diegolima/CyberCantina/issues/4) | — | Optional LLM routine extraction on party formation, autonomous on-screen excused departures when overdue, GM Talk routine tools |
 
 ---
