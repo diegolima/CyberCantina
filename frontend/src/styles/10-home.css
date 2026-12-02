@@ -517,6 +517,18 @@
   flex-wrap: wrap;
 }
 
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-2);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  line-height: 1.3;
+  padding: 1px 6px;
+}
+
 .home-picker-delete-btn {
   color: var(--text-muted);
   border-color: transparent;

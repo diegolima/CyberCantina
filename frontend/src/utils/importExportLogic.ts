@@ -1,4 +1,9 @@
 import { CharacterRecord, PersonaRecord, ThemeRecord, WorldRecord } from "../types";
+import {
+  buildWorldMap,
+  type CharacterWorldFilterValue,
+  filterCharactersWithWorld,
+} from "./characterWorldFilter";
 
 export interface MissingWorldDependency {
   worldId: string;
@@ -123,28 +128,19 @@ export function computeSuggestedBundleName(
 }
 
 /**
- * Filter characters by name and tags (case-insensitive).
+ * Filter characters by name, tags, and (when worlds are supplied) associated world name/filter.
  */
 export function filterCharacters(
   characters: CharacterRecord[],
-  query: string
+  query: string,
+  worlds: readonly WorldRecord[] = [],
+  worldFilter: CharacterWorldFilterValue = ""
 ): CharacterRecord[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return characters;
-  const cleanQ = q.startsWith("#") ? q.slice(1).trim() : q;
-  return characters.filter((c) => {
-    if (c.name.toLowerCase().includes(q)) return true;
-    if (
-      c.tags &&
-      c.tags.some(
-        (t) =>
-          t.toLowerCase().includes(q) ||
-          (cleanQ.length > 0 && t.toLowerCase().includes(cleanQ))
-      )
-    ) {
-      return true;
-    }
-    return false;
+  const worldMap = buildWorldMap(worlds);
+  return filterCharactersWithWorld(characters, worldMap, {
+    query,
+    worldFilter,
+    includeTagline: false,
   });
 }
 

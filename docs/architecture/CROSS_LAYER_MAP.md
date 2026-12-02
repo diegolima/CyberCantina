@@ -983,6 +983,7 @@ erDiagram
 | File |
 | :--- |
 | `frontend/src/components/shared/AdminMessageBannerList.tsx` |
+| `frontend/src/components/shared/CharacterWorldBadge.tsx` |
 | `frontend/src/components/shared/ClickToEditField.tsx` |
 | `frontend/src/components/shared/ImageLightboxModal.tsx` |
 | `frontend/src/components/shared/InfoTooltip.tsx` |
@@ -996,6 +997,7 @@ erDiagram
 | `frontend/src/components/shared/ThemePaneBackdrop.tsx` |
 | `frontend/src/components/shared/UnsupportedFieldsTab.tsx` |
 | `frontend/src/components/shared/VideoUploadControls.tsx` |
+| `frontend/src/components/shared/WorldFilterSelect.tsx` |
 
 #### `components/story`
 
@@ -1113,6 +1115,7 @@ erDiagram
 | :--- |
 | `frontend/src/utils/adminMessageState.ts` |
 | `frontend/src/utils/campaignLayout.ts` |
+| `frontend/src/utils/characterWorldFilter.ts` |
 | `frontend/src/utils/choiceCommand.ts` |
 | `frontend/src/utils/drawerSwipe.ts` |
 | `frontend/src/utils/entityImages.ts` |

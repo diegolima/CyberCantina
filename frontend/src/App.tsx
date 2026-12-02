@@ -898,8 +898,12 @@ const AppShell: React.FC = () => {
         }
       } else if (deleteTarget.kind === "world") {
         await api.deleteWorld(deleteTarget.world.id);
-        const updatedWorlds = await api.listWorlds();
+        const [updatedWorlds, updatedChars] = await Promise.all([
+          api.listWorlds(),
+          api.listCharacters(),
+        ]);
         setWorlds(updatedWorlds);
+        setCharacters(updatedChars);
         if (activeWorld?.id === deleteTarget.world.id) {
           setActiveWorld(updatedWorlds[0] ?? null);
         }

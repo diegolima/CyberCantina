@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CharacterRecord, PersonaRecord, WorldRecord } from "../../types";
+import { STANDALONE_WORLD_FILTER } from "../characterWorldFilter";
 import {
   computeSuggestedBundleName,
   filterCharacters,
@@ -297,6 +298,44 @@ describe("importExportLogic", () => {
 
     it("returns empty array when no characters match", () => {
       expect(filterCharacters(dummyChars, "nonexistent")).toHaveLength(0);
+    });
+
+    it("filters by associated world name/slug and worldFilter when worlds are supplied (without matching tagline)", () => {
+      const withStandalone: CharacterRecord[] = [
+        ...dummyChars,
+        {
+          ...dummyChars[0],
+          id: "char_4",
+          name: "Lone Wolf",
+          world_id: null,
+          tagline: "Mercenary",
+          tags: [],
+        },
+      ];
+
+      expect(
+        filterCharacters(withStandalone, "solaris-outpost", dummyWorlds).map(
+          (c) => c.id
+        )
+      ).toEqual(["char_3"]);
+
+      expect(
+        filterCharacters(withStandalone, "", dummyWorlds, "world_1").map(
+          (c) => c.id
+        )
+      ).toEqual(["char_1", "char_2"]);
+
+      expect(
+        filterCharacters(
+          withStandalone,
+          "",
+          dummyWorlds,
+          STANDALONE_WORLD_FILTER
+        ).map((c) => c.id)
+      ).toEqual(["char_4"]);
+
+      // Preserves includeTagline: false semantics for export search
+      expect(filterCharacters(withStandalone, "Hacker", dummyWorlds)).toEqual([]);
     });
   });
 

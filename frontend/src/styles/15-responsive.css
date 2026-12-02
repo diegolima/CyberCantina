@@ -472,6 +472,7 @@
   .turn-bookmark-note-input,
   .ui-search-input,
   .ui-search-bar-input,
+  .world-filter-select,
   .gm-codex-proposal-field input[type="text"],
   .gm-codex-proposal-field select,
   .gm-codex-proposal-field textarea {
@@ -962,6 +963,23 @@
   .gm-movement-route-options {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .character-filter-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .character-filter-row .ui-search-wrap,
+  .world-filter-select,
+  .world-filter-select--compact {
+    width: 100%;
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .character-world-badge-label {
+    max-width: 140px;
   }
 }
 

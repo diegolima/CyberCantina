@@ -35,6 +35,14 @@ import {
   formatMediaBytes,
   validateExportPassword,
 } from "../utils/importExportLogic";
+import {
+  buildCharacterWorldFilterOptions,
+  buildWorldMap,
+  type CharacterWorldFilterValue,
+  resolveEffectiveWorldFilter,
+} from "../utils/characterWorldFilter";
+import { CharacterWorldBadge } from "./shared/CharacterWorldBadge";
+import { WorldFilterSelect } from "./shared/WorldFilterSelect";
 
 export interface ExportBundleModalProps {
   characters: CharacterRecord[];
@@ -67,6 +75,8 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
 
   // Category search filters
   const [charSearch, setCharSearch] = useState("");
+  const [charWorldFilter, setCharWorldFilter] =
+    useState<CharacterWorldFilterValue>("");
   const [worldSearch, setWorldSearch] = useState("");
   const [personaSearch, setPersonaSearch] = useState("");
 
@@ -94,10 +104,36 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     dialogRef,
   });
 
+  const worldMap = useMemo(() => buildWorldMap(worlds), [worlds]);
+
+  const charWorldFilterOptions = useMemo(
+    () => buildCharacterWorldFilterOptions(characters, worldMap),
+    [characters, worldMap]
+  );
+
+  const effectiveCharWorldFilter = useMemo(
+    () => resolveEffectiveWorldFilter(charWorldFilter, charWorldFilterOptions),
+    [charWorldFilter, charWorldFilterOptions]
+  );
+
+  const toggleCharWorldFilter = (targetWorldId: string) => {
+    setCharWorldFilter((prev) =>
+      resolveEffectiveWorldFilter(prev, charWorldFilterOptions) === targetWorldId
+        ? ""
+        : targetWorldId
+    );
+  };
+
   // Filtered lists based on search queries
   const visibleChars = useMemo(
-    () => filterCharacters(characters, charSearch),
-    [characters, charSearch]
+    () =>
+      filterCharacters(
+        characters,
+        charSearch,
+        worlds,
+        effectiveCharWorldFilter
+      ),
+    [characters, charSearch, worlds, effectiveCharWorldFilter]
   );
   const visibleWorlds = useMemo(
     () => filterWorlds(worlds, worldSearch),
@@ -490,13 +526,13 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                 <Users size={16} color="var(--accent-amber)" />
                 Characters ({selectedCharIds.size} / {characters.length})
               </span>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, justifyContent: "flex-end", minWidth: 260 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, justifyContent: "flex-end", minWidth: 260, flexWrap: "wrap" }}>
                 <div className="ui-search-wrap ui-search-wrap--export">
                   <Search size={13} className="ui-search-icon" />
                   <input
                     type="text"
                     className="ui-search-input ui-search-input--compact ui-search-input--cyan"
-                    placeholder="Search name or tag..."
+                    placeholder="Search name, tag, or world..."
                     value={charSearch}
                     onChange={(e) => setCharSearch(e.target.value)}
                   />
@@ -506,16 +542,27 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                       className="ui-search-clear"
                       onClick={() => setCharSearch("")}
                       title="Clear search"
+                      aria-label="Clear search"
                     >
                       <X size={12} />
                     </button>
                   )}
                 </div>
+                <WorldFilterSelect
+                  compact
+                  value={effectiveCharWorldFilter}
+                  options={charWorldFilterOptions}
+                  onChange={setCharWorldFilter}
+                />
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={selectAllVisibleChars}
-                  title={charSearch ? "Select all matching characters" : "Select all characters"}
+                  title={
+                    charSearch.trim() || effectiveCharWorldFilter
+                      ? "Select all matching characters"
+                      : "Select all characters"
+                  }
                 >
                   All
                 </button>
@@ -523,7 +570,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                   type="button"
                   className="btn btn-sm"
                   onClick={selectNoneVisibleChars}
-                  title={charSearch ? "Deselect matching characters" : "Deselect all characters"}
+                  title={
+                    charSearch.trim() || effectiveCharWorldFilter
+                      ? "Deselect matching characters"
+                      : "Deselect all characters"
+                  }
                 >
                   None
                 </button>
@@ -532,7 +583,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
 
             <div
               style={{
-                maxHeight: 140,
+                maxHeight: 190,
                 overflowY: "auto",
                 border: "1px solid var(--border-color)",
                 borderRadius: 6,
@@ -544,6 +595,9 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
             >
               {visibleChars.map((c) => {
                 const selected = selectedCharIds.has(c.id);
+                const associatedWorld = c.world_id
+                  ? worldMap.get(c.world_id)
+                  : undefined;
                 return (
                   <div
                     key={c.id}
@@ -561,28 +615,57 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                     }}
                   >
                     {selected ? (
-                      <CheckSquare size={16} color="var(--accent-amber)" />
+                      <CheckSquare size={16} color="var(--accent-amber)" style={{ flexShrink: 0 }} />
                     ) : (
-                      <Square size={16} color="var(--text-muted)" />
+                      <Square size={16} color="var(--text-muted)" style={{ flexShrink: 0 }} />
                     )}
-                    <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      <div style={{ fontSize: "0.85rem", fontWeight: 500 }}>{c.name}</div>
+                    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
+                      <div style={{ fontSize: "0.85rem", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</div>
                       {c.tags && c.tags.length > 0 ? (
-                        <div style={{ fontSize: "0.72rem", color: "var(--accent-amber)", opacity: 0.85, overflow: "hidden", textOverflow: "ellipsis" }}>
+                        <div style={{ fontSize: "0.72rem", color: "var(--accent-amber)", opacity: 0.85, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {c.tags.map((t) => `#${t}`).join(" ")}
                         </div>
                       ) : c.tagline ? (
-                        <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {c.tagline}
                         </div>
                       ) : null}
+                      {associatedWorld && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                          <CharacterWorldBadge
+                            compact
+                            worldId={associatedWorld.id}
+                            worldName={associatedWorld.name}
+                            active={effectiveCharWorldFilter === associatedWorld.id}
+                            onToggle={toggleCharWorldFilter}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
               {visibleChars.length === 0 && (
-                <div style={{ padding: 8, color: "var(--text-muted)", fontSize: "0.8rem", gridColumn: "1 / -1" }}>
-                  {characters.length === 0 ? "No characters created yet." : `No characters matching "${charSearch}".`}
+                <div style={{ padding: 8, color: "var(--text-muted)", fontSize: "0.8rem", gridColumn: "1 / -1", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <span>
+                    {characters.length === 0
+                      ? "No characters created yet."
+                      : charSearch.trim()
+                        ? `No characters matching "${charSearch}".`
+                        : "No characters matching the selected world filter."}
+                  </span>
+                  {(charSearch.trim() || effectiveCharWorldFilter) && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setCharSearch("");
+                        setCharWorldFilter("");
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  )}
                 </div>
               )}
             </div>

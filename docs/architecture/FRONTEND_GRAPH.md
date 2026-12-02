@@ -169,7 +169,7 @@ flowchart TD
 | `components/party` | 3 | `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 3 | *(leaf)* |
 | `components/providers` | 15 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
-| `components/shared` | 14 | `hooks`, `providers`, `types`, `utils` |
+| `components/shared` | 16 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 8 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 17 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
@@ -178,5 +178,5 @@ flowchart TD
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 23 | *(leaf)* |
-| `utils` | 25 | `local`, `types` |
+| `utils` | 26 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

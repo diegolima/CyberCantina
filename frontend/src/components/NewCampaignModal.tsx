@@ -13,6 +13,7 @@ import {
   Lock,
   MapPin,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   User,
@@ -45,6 +46,16 @@ function clampRoutineSpeed(raw: string): number {
   return Math.max(0.25, Math.min(10, parsed));
 }
 import { RoutineStopsEditor } from "./party/RoutineStopsEditor";
+import { CharacterWorldBadge } from "./shared/CharacterWorldBadge";
+import { WorldFilterSelect } from "./shared/WorldFilterSelect";
+import {
+  buildCharacterWorldFilterOptions,
+  buildWorldMap,
+  type CharacterWorldFilterValue,
+  filterCharactersWithWorld,
+  prioritizeCharactersByWorld,
+  resolveEffectiveWorldFilter,
+} from "../utils/characterWorldFilter";
 import {
   type DraftStartingNpcParty,
   type DraftStartingRoutine,
@@ -80,6 +91,7 @@ export interface NewCampaignModalProps {
   worlds: WorldRecord[];
   characters: CharacterRecord[];
   personas: PersonaRecord[];
+  initialStep?: CampaignWizardStep;
   initialWorldId?: string;
   initialCharacterId?: string;
   initialPersonaId?: string;
@@ -142,6 +154,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   worlds,
   characters,
   personas,
+  initialStep = 1,
   initialWorldId,
   initialCharacterId,
   initialPersonaId,
@@ -150,10 +163,16 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   onSuggestMovementPlan,
   onOpenPersonaModal,
 }) => {
-  const selectableWorlds = worlds.filter((w) => !w.pending_deletion);
-  const selectableCharacters = characters.filter((c) => !c.pending_deletion);
+  const selectableWorlds = useMemo(
+    () => worlds.filter((w) => !w.pending_deletion),
+    [worlds]
+  );
+  const selectableCharacters = useMemo(
+    () => characters.filter((c) => !c.pending_deletion),
+    [characters]
+  );
 
-  const [step, setStep] = useState<CampaignWizardStep>(1);
+  const [step, setStep] = useState<CampaignWizardStep>(initialStep);
 
   // --- Step 1 State: World, Persona, Name ---
   const [selectedWorldId, setSelectedWorldId] = useState(() =>
@@ -179,6 +198,61 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>(() =>
     resolveInitialCharacterIds(selectableCharacters, initialCharacterId)
   );
+  const [charSearch, setCharSearch] = useState("");
+  const [charWorldFilter, setCharWorldFilter] =
+    useState<CharacterWorldFilterValue>("");
+
+  const selectableWorldMap = useMemo(
+    () => buildWorldMap(selectableWorlds),
+    [selectableWorlds]
+  );
+
+  const prioritizedSelectableCharacters = useMemo(
+    () => prioritizeCharactersByWorld(selectableCharacters, selectedWorldId),
+    [selectableCharacters, selectedWorldId]
+  );
+
+  const charWorldFilterOptions = useMemo(
+    () =>
+      buildCharacterWorldFilterOptions(
+        prioritizedSelectableCharacters,
+        selectableWorldMap,
+        selectedWorldId
+      ),
+    [prioritizedSelectableCharacters, selectableWorldMap, selectedWorldId]
+  );
+
+  const effectiveCharWorldFilter = useMemo(
+    () => resolveEffectiveWorldFilter(charWorldFilter, charWorldFilterOptions),
+    [charWorldFilter, charWorldFilterOptions]
+  );
+
+  const visibleSelectableCharacters = useMemo(
+    () =>
+      filterCharactersWithWorld(
+        prioritizedSelectableCharacters,
+        selectableWorldMap,
+        {
+          query: charSearch,
+          worldFilter: effectiveCharWorldFilter,
+          includeTagline: true,
+        }
+      ),
+    [
+      prioritizedSelectableCharacters,
+      selectableWorldMap,
+      charSearch,
+      effectiveCharWorldFilter,
+    ]
+  );
+
+  const toggleStep2WorldFilter = (targetWorldId: string) => {
+    setCharWorldFilter((prev) =>
+      resolveEffectiveWorldFilter(prev, charWorldFilterOptions) === targetWorldId
+        ? ""
+        : targetWorldId
+    );
+  };
 
   // --- Step 3 State: Starting Locations & Parties ---
   const [startInPartyIds, setStartInPartyIds] = useState<string[]>([]);
@@ -366,6 +440,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
 
   const handleWorldChange = (worldId: string) => {
     setSelectedWorldId(worldId);
+    setCharWorldFilter("");
     const w = selectableWorlds.find((item) => item.id === worldId);
     if (w) {
       worldEpochRef.current += 1;
@@ -1026,6 +1101,39 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                 </span>
               </div>
 
+              {selectableCharacters.length > 0 && (
+                <div className="character-filter-row">
+                  <div className="ui-search-wrap" style={{ margin: 0 }}>
+                    <Search size={13} className="ui-search-icon" />
+                    <input
+                      type="text"
+                      className="ui-search-input ui-search-input--compact ui-search-input--cyan"
+                      placeholder="Search characters, tags, or worlds..."
+                      value={charSearch}
+                      onChange={(e) => setCharSearch(e.target.value)}
+                    />
+                    {charSearch && (
+                      <button
+                        type="button"
+                        className="ui-search-clear"
+                        onClick={() => setCharSearch("")}
+                        title="Clear search"
+                        aria-label="Clear search"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <WorldFilterSelect
+                    compact
+                    value={effectiveCharWorldFilter}
+                    options={charWorldFilterOptions}
+                    onChange={setCharWorldFilter}
+                    highlightedWorldId={selectedWorldId}
+                  />
+                </div>
+              )}
+
               <div
                 style={{
                   display: "grid",
@@ -1036,8 +1144,11 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                   paddingRight: 4,
                 }}
               >
-                {selectableCharacters.map((char) => {
+                {visibleSelectableCharacters.map((char) => {
                   const isSelected = selectedCharIds.includes(char.id);
+                  const associatedWorld = char.world_id
+                    ? selectableWorldMap.get(char.world_id)
+                    : undefined;
                   return (
                     <div
                       key={char.id}
@@ -1065,7 +1176,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         onChange={() => handleToggleChar(char.id)}
                         style={{ cursor: "pointer" }}
                       />
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
                         <div
                           style={{
                             fontWeight: 600,
@@ -1089,10 +1200,45 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
                         >
                           {char.tagline || char.core_persona?.slice(0, 50) || "No description"}
                         </div>
+                        {associatedWorld && (
+                          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+                            <CharacterWorldBadge
+                              compact
+                              worldId={associatedWorld.id}
+                              worldName={associatedWorld.name}
+                              active={effectiveCharWorldFilter === associatedWorld.id}
+                              onToggle={toggleStep2WorldFilter}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
                 })}
+                {selectableCharacters.length > 0 && visibleSelectableCharacters.length === 0 && (
+                  <div
+                    className="ui-empty-state ui-empty-state--compact ui-empty-state--dashed"
+                    style={{ gridColumn: "1 / -1" }}
+                  >
+                    <div>
+                      {charSearch.trim()
+                        ? `No characters matching "${charSearch}".`
+                        : "No characters match the selected world filter."}
+                    </div>
+                    <div style={{ marginTop: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setCharSearch("");
+                          setCharWorldFilter("");
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {selectedCharIds.length === 0 && (

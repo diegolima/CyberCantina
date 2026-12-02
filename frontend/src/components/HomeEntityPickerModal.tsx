@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "../hooks/useModalDialog";
 import {
   ArrowUpCircle,
@@ -20,6 +20,15 @@ import {
   WorldRecord,
 } from "../types";
 import { EntityCategory, getEntityPrimaryImage } from "../utils/entityImages";
+import {
+  buildCharacterWorldFilterOptions,
+  buildWorldMap,
+  type CharacterWorldFilterValue,
+  filterCharactersWithWorld,
+  resolveEffectiveWorldFilter,
+} from "../utils/characterWorldFilter";
+import { CharacterWorldBadge } from "./shared/CharacterWorldBadge";
+import { WorldFilterSelect } from "./shared/WorldFilterSelect";
 
 export interface HomeEntityPickerModalProps {
   category: EntityCategory;
@@ -65,6 +74,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
   onDeletePersona,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  const [worldFilter, setWorldFilter] = useState<CharacterWorldFilterValue>("");
   const [failedThumbUrls, setFailedThumbUrls] = useState<Record<string, boolean>>({});
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
@@ -73,6 +83,10 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
     onClose,
     dialogRef,
   });
+
+  useEffect(() => {
+    setWorldFilter("");
+  }, [category]);
 
   const categoryMeta = useMemo(() => {
     switch (category) {
@@ -107,11 +121,25 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
     }
   }, [category]);
 
-  const worldMap = useMemo(() => {
-    const map = new Map<string, WorldRecord>();
-    worlds.forEach((w) => map.set(w.id, w));
-    return map;
-  }, [worlds]);
+  const worldMap = useMemo(() => buildWorldMap(worlds), [worlds]);
+
+  const characterWorldFilterOptions = useMemo(
+    () => buildCharacterWorldFilterOptions(characters, worldMap),
+    [characters, worldMap]
+  );
+
+  const effectiveWorldFilter = useMemo(
+    () => resolveEffectiveWorldFilter(worldFilter, characterWorldFilterOptions),
+    [worldFilter, characterWorldFilterOptions]
+  );
+
+  const toggleCharacterWorldFilter = (targetWorldId: string) => {
+    setWorldFilter((prev) =>
+      resolveEffectiveWorldFilter(prev, characterWorldFilterOptions) === targetWorldId
+        ? ""
+        : targetWorldId
+    );
+  };
 
   const charMap = useMemo(() => {
     const map = new Map<string, CharacterRecord>();
@@ -134,13 +162,11 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
             (p.physical_appearance && p.physical_appearance.toLowerCase().includes(q))
         );
       case "characters":
-        return characters.filter(
-          (c) =>
-            !q ||
-            c.name.toLowerCase().includes(q) ||
-            (c.tagline && c.tagline.toLowerCase().includes(q)) ||
-            (c.tags && c.tags.some((t) => t.toLowerCase().includes(q)))
-        );
+        return filterCharactersWithWorld(characters, worldMap, {
+          query: searchQuery,
+          worldFilter: effectiveWorldFilter,
+          includeTagline: true,
+        });
       case "worlds":
         return worlds.filter(
           (w) =>
@@ -159,7 +185,21 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
           return Boolean(matchName || matchWorld || matchChar);
         });
     }
-  }, [category, personas, characters, worlds, campaigns, searchQuery, worldMap, charMap]);
+  }, [
+    category,
+    personas,
+    characters,
+    worlds,
+    campaigns,
+    searchQuery,
+    effectiveWorldFilter,
+    worldMap,
+    charMap,
+  ]);
+
+  const hasActiveFilter = Boolean(
+    searchQuery.trim() || (category === "characters" && effectiveWorldFilter)
+  );
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -223,16 +263,40 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
 
         {/* Search Bar */}
         <div style={{ padding: "12px 18px 4px 18px", flexShrink: 0 }}>
-          <div className="ui-search-wrap" style={{ margin: 0 }}>
-            <Search size={14} className="ui-search-icon" />
-            <input
-              type="text"
-              className="ui-search-input"
-              placeholder={`Search ${categoryMeta.title.toLowerCase()}...`}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              autoFocus
-            />
+          <div className="character-filter-row">
+            <div className="ui-search-wrap" style={{ margin: 0 }}>
+              <Search size={14} className="ui-search-icon" />
+              <input
+                type="text"
+                className="ui-search-input"
+                placeholder={
+                  category === "characters"
+                    ? "Search characters, tags, or worlds..."
+                    : `Search ${categoryMeta.title.toLowerCase()}...`
+                }
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                autoFocus
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="ui-search-clear"
+                  onClick={() => setSearchQuery("")}
+                  title="Clear search"
+                  aria-label="Clear search"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            {category === "characters" && (
+              <WorldFilterSelect
+                value={effectiveWorldFilter}
+                options={characterWorldFilterOptions}
+                onChange={setWorldFilter}
+              />
+            )}
           </div>
         </div>
 
@@ -260,8 +324,26 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
               <div style={{ marginBottom: 12, opacity: 0.5 }}>
                 {categoryMeta.icon}
               </div>
-              {searchQuery.trim() ? (
-                <div>No {categoryMeta.title.toLowerCase()} match "{searchQuery}"</div>
+              {hasActiveFilter ? (
+                <div>
+                  <div>
+                    {searchQuery.trim()
+                      ? `No ${categoryMeta.title.toLowerCase()} match "${searchQuery}"`
+                      : `No ${categoryMeta.title.toLowerCase()} match the selected world filter`}
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setWorldFilter("");
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div>
                   No {categoryMeta.title.toLowerCase()} created yet.
@@ -365,6 +447,9 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
               if (category === "characters") {
                 const char = item as CharacterRecord;
                 const img = getEntityPrimaryImage("characters", char);
+                const associatedWorld = char.world_id
+                  ? worldMap.get(char.world_id)
+                  : undefined;
 
                 return (
                   <div
@@ -387,10 +472,18 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
                       <div className="home-picker-item-sub">
                         {char.tagline || char.core_persona || "AI Actor"}
                       </div>
-                      {char.tags && char.tags.length > 0 && (
-                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                          {char.tags.slice(0, 4).map((tag) => (
-                            <span key={tag} className="tag-chip" style={{ fontSize: "0.64rem", padding: "1px 5px" }}>
+                      {(associatedWorld || (char.tags && char.tags.length > 0)) && (
+                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center", marginTop: 4 }}>
+                          {associatedWorld && (
+                            <CharacterWorldBadge
+                              worldId={associatedWorld.id}
+                              worldName={associatedWorld.name}
+                              active={effectiveWorldFilter === associatedWorld.id}
+                              onToggle={toggleCharacterWorldFilter}
+                            />
+                          )}
+                          {char.tags?.slice(0, 4).map((tag) => (
+                            <span key={tag} className="tag-chip">
                               #{tag}
                             </span>
                           ))}
