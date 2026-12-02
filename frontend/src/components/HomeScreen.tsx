@@ -374,13 +374,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       activeWebGpuSpec.size_mb > 2000
   );
 
+  const showAutoDowngradeSubnote = Boolean(
+    relay?.webgpuAutoDowngradedFrom &&
+      !isWebGpuUnsupported &&
+      effectiveActorModel?.model === LOW_TIER_WEBGPU_MODEL
+  );
+
   const showWebGpuNotice =
     activeActorProvider?.type === "webgpu" &&
     (canConfigureProviders ||
       isWebGpuUnsupported ||
       canOfferLowDowngrade ||
-      Boolean(relay?.webgpuAutoDowngradedFrom)) &&
-    (!noticeDismissed || Boolean(relay?.webgpuAutoDowngradedFrom));
+      showAutoDowngradeSubnote) &&
+    (!noticeDismissed || showAutoDowngradeSubnote);
 
   const hasSetupAction = Boolean(
     canConfigureProviders && (onOpenGuidedSetup || onOpenProviders)
@@ -652,12 +658,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </>
                   )}
                 </div>
-                {relay?.webgpuAutoDowngradedFrom &&
-                  !isWebGpuUnsupported &&
-                  effectiveActorModel?.model === LOW_TIER_WEBGPU_MODEL && (
+                {showAutoDowngradeSubnote && (
                   <div className="home-webgpu-notice-subnote">
                     Automatically switched from{" "}
-                    <code>{relay.webgpuAutoDowngradedFrom}</code> to{" "}
+                    <code>{relay?.webgpuAutoDowngradedFrom}</code> to{" "}
                     <strong>{lowSpec?.label ?? "SmolLM2 1.7B"}</strong> (~1.8 GB)
                     because this device appears memory-constrained. You can switch
                     models anytime in Profile &gt; Models.
@@ -669,7 +673,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       "This device appears memory-constrained; switching to SmolLM2 1.7B reduces OOM risk."}
                   </div>
                 )}
-                {switchWebGpuError && (
+                {canOfferLowDowngrade && switchWebGpuError && (
                   <div className="home-webgpu-notice-error">{switchWebGpuError}</div>
                 )}
                 {(hasSetupAction || hasLowDowngradeAction) && (

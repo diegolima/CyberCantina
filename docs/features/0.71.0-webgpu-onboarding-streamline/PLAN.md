@@ -1,8 +1,8 @@
 ---
 feature: webgpu-onboarding-streamline
-target_version: TBD
+target_version: 0.71.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -64,9 +64,9 @@ last_updated: 2026-12-02
   - `(cd backend && .venv/bin/ruff check app tests && .venv/bin/tach check) && backend/.venv/bin/pytest backend/tests` (final pre-handoff sanity check)
 
 ## Stage 5: Planned `../cybercantina-wiki` Updates (Deferred to Merge Time)
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`:
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`:
   - Update the **WebGPU Onboarding Notice** bullet to reflect `"Ready to play in your browser (WebGPU)"`, the unified **`Guided Setup`** / **`Manual Setup`** split button, removal of Home banner preload and one-click upgrade buttons (noting pre-download lives in Guided Setup's completion step and larger browser models live in Guided Setup & post-turn speed nudges), retention of the low-tier **SmolLM2 1.7B** safety fallback & auto-downgrade note, and hiding the supported notice for non-BYOP users.
-- [ ] `../cybercantina-wiki/Providers-Models-and-Embeddings.md`:
+- [x] `../cybercantina-wiki/Providers-Models-and-Embeddings.md`:
   - Align the Guided Setup entry-point wording (`Guided Setup` split button → `Manual Setup`) where the Home Deck WebGPU banner is referenced.
-- [ ] Confirm `frontend/src/components/world/mechanics/mechanicsCatalog.ts` needs no changes (onboarding provider UI is not a game mechanic).
-- [ ] Verify wiki edits with `git -C ../cybercantina-wiki diff` at merge time.
+- [x] Confirm `frontend/src/components/world/mechanics/mechanicsCatalog.ts` needs no changes (onboarding provider UI is not a game mechanic).
+- [x] Verify wiki edits with `git -C ../cybercantina-wiki diff` at merge time.

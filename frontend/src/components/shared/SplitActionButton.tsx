@@ -46,7 +46,9 @@ export const SplitActionButton: React.FC<SplitActionButtonProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(defaultOpen);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
   const menuId = useId();
+  const isMenuVisible = menuOpen && !disabled;
 
   useEffect(() => {
     if (disabled && menuOpen) {
@@ -55,7 +57,7 @@ export const SplitActionButton: React.FC<SplitActionButtonProps> = ({
   }, [disabled, menuOpen]);
 
   useEffect(() => {
-    if (!menuOpen || typeof window === "undefined" || typeof document === "undefined") {
+    if (!isMenuVisible || typeof window === "undefined" || typeof document === "undefined") {
       return;
     }
 
@@ -70,6 +72,7 @@ export const SplitActionButton: React.FC<SplitActionButtonProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setMenuOpen(false);
+        toggleRef.current?.focus();
       }
     };
 
@@ -79,7 +82,7 @@ export const SplitActionButton: React.FC<SplitActionButtonProps> = ({
       document.removeEventListener("mousedown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [menuOpen]);
+  }, [isMenuVisible]);
 
   if (menuItems.length === 0) {
     return (
@@ -118,12 +121,13 @@ export const SplitActionButton: React.FC<SplitActionButtonProps> = ({
         <span>{primaryLabel}</span>
       </button>
       <button
+        ref={toggleRef}
         type="button"
         className={`btn ui-split-btn__toggle ${variantClass} ${buttonClassName}`.trim()}
         disabled={disabled}
         aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        aria-controls={menuOpen ? menuId : undefined}
+        aria-expanded={isMenuVisible}
+        aria-controls={isMenuVisible ? menuId : undefined}
         aria-label={toggleAriaLabel}
         title={toggleAriaLabel}
         data-testid={testId ? `${testId}-toggle` : undefined}
@@ -132,7 +136,7 @@ export const SplitActionButton: React.FC<SplitActionButtonProps> = ({
         <ChevronDown size={13} />
       </button>
 
-      {menuOpen && !disabled && (
+      {isMenuVisible && (
         <div
           id={menuId}
           role="menu"

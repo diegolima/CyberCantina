@@ -442,6 +442,28 @@ describe("WebGPU capability advisor UI", () => {
     expect(nonByopAutoDowngradedHtml).toContain("Automatically switched from");
     expect(nonByopAutoDowngradedHtml).not.toContain("we recommend adding");
     expect(nonByopAutoDowngradedHtml).not.toContain("home-webgpu-notice-actions");
+
+    const nonByopStaleAutoDowngradeHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider
+        value={makeRelayValue({
+          webgpuCapabilities: makeCaps("high"),
+          webgpuAutoDowngradedFrom: DEFAULT_WEBGPU_MODEL,
+          canEditWebGpuModel: false,
+        })}
+      >
+        <HomeScreen
+          {...baseHomeProps}
+          currentUser={REGULAR_USER}
+          allowUserProviders={false}
+          effectiveActorModel={{
+            providerId: WEBGPU_PROVIDER.id,
+            model: DEFAULT_WEBGPU_MODEL,
+            contextSize: 4096,
+          }}
+        />
+      </LocalRelayContext.Provider>
+    );
+    expect(nonByopStaleAutoDowngradeHtml).not.toContain("home-webgpu-notice");
   });
 
   it("renders ProviderEditor N/A diagnostics when adapterFound is false", () => {

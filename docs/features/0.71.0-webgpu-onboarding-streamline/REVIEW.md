@@ -1,8 +1,8 @@
 ---
 feature: webgpu-onboarding-streamline
-target_version: TBD
+target_version: 0.71.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
@@ -69,3 +69,9 @@ last_updated: 2026-12-02
 - Added `initialStep?: WizardStepId` to `ModelConfigWizardModalProps` and explicit `<ProvidersContext.Provider>` wrapping so Step 1 positive and Step 2 negative `"Configure manually"` tests are runnable in Node SSR Vitest.
 - Verified `Download` icon retention in `HomeScreen.tsx`, explicit removal of `preloadingWebGpu` from `canOfferLowDowngrade` `disabled`, and `webgpuCapabilities.ts` `"OpenRouter"` non-duplication.
 - Named the new unit test file `frontend/src/components/__tests__/splitActionButton.test.tsx` and included the full `AGENTS.md` check suite in `PLAN.md`.
+
+## Post-Implementation Adversarial Audit Fixes (Resolved Before Merge)
+- **SplitActionButton Escape Focus & Disabled ARIA Consistency:** Attached `toggleRef` to `.ui-split-btn__toggle` to restore focus on `Escape` dismissal, and unified menu visibility via `isMenuVisible = menuOpen && !disabled` so a disabled split button never emits `aria-expanded="true"` or a dangling `aria-controls`.
+- **Stale `webgpuAutoDowngradedFrom` Ghost Banner Guard:** Derived `showAutoDowngradeSubnote` in `HomeScreen.tsx` and used it consistently in both `showWebGpuNotice` and the subnote render so switching away from `LOW_TIER_WEBGPU_MODEL` never leaves an un-dismissible ghost banner for non-BYOP users.
+- **Scoped `switchWebGpuError` Visibility:** Gated `switchWebGpuError` rendering on `canOfferLowDowngrade && switchWebGpuError` so stale errors cannot persist after switching away from low-tier fallback eligibility.
+- **Stronger SSR Test Assertions:** Asserted `aria-expanded="false"`, omitted `aria-controls`/`role="menu"` when disabled, `menuDirection="up"` + `menuAlign="right"` classes, `data-testid` propagation in `splitActionButton.test.tsx`, and added a stale-`webgpuAutoDowngradedFrom` regression check in `webgpuCapabilityUi.test.tsx`.

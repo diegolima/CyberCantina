@@ -103,32 +103,36 @@ describe("SplitActionButton", () => {
         ]}
       />
     );
+    expect(disabledParentHtml).toContain('aria-expanded="false"');
+    expect(disabledParentHtml).not.toContain("aria-controls");
     expect(disabledParentHtml).not.toContain('role="menu"');
   });
 
-  it("wires primary and menu-item click callbacks cleanly", () => {
-    const onPrimary = vi.fn();
-    const onManual = vi.fn();
-    const el = (
+  it("applies menuDirection/menuAlign classes and data-testid attributes across split controls", () => {
+    const html = renderToStaticMarkup(
       <SplitActionButton
         primaryLabel="Guided Setup"
-        onPrimaryClick={onPrimary}
+        onPrimaryClick={vi.fn()}
+        menuAlign="right"
+        menuDirection="up"
         defaultOpen={true}
+        testId="setup-split"
         menuItems={[
           {
             id: "manual-setup",
             label: "Manual Setup",
-            onClick: onManual,
+            icon: <SlidersHorizontal size={13} />,
+            onClick: vi.fn(),
+            testId: "manual-setup-item",
           },
         ]}
       />
     );
 
-    expect(el.props.onPrimaryClick).toBe(onPrimary);
-    expect(el.props.menuItems[0].onClick).toBe(onManual);
-    el.props.onPrimaryClick();
-    el.props.menuItems[0].onClick();
-    expect(onPrimary).toHaveBeenCalledTimes(1);
-    expect(onManual).toHaveBeenCalledTimes(1);
+    expect(html).toContain('data-testid="setup-split"');
+    expect(html).toContain('data-testid="setup-split-toggle"');
+    expect(html).toContain('data-testid="manual-setup-item"');
+    expect(html).toContain("ui-split-btn__menu--up");
+    expect(html).toContain("ui-split-btn__menu--right");
   });
 });

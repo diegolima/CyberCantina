@@ -1,15 +1,15 @@
 ---
 feature: webgpu-onboarding-streamline
-target_version: TBD
+target_version: 0.71.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-02
 ---
 
 # Feature Requirements Document (FRD)
 ## Streamlined Home Deck WebGPU Onboarding Banner & Guided Setup Split Button
 
-**Status:** Under Review (`TBD`)  
+**Status:** Completed (`0.71.0`)  
 **Scope:** Frontend (`HomeScreen`, reusable `SplitActionButton`, `ModelConfigWizardModal` Step 1 escape hatch, modular styles & Vitest tests)  
 
 ---
