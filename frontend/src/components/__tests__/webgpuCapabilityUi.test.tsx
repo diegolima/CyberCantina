@@ -30,6 +30,14 @@ const ADMIN_USER: UserProfile = {
   updated_at: "2026-11-30T00:00:00Z",
 };
 
+const REGULAR_USER: UserProfile = {
+  ...ADMIN_USER,
+  id: "u_player",
+  username: "player",
+  display_name: "Player",
+  role: "user",
+};
+
 const WEBGPU_PROVIDER: LLMProvider = {
   id: "prov_wg",
   name: "Browser WebGPU",
@@ -247,7 +255,7 @@ describe("WebGPU capability advisor UI", () => {
     expect(downgradeHtml).toContain("Switch to Qwen 2.5 3B Instruct");
   });
 
-  it("renders HomeScreen WebGPU notice variants: high upgrade CTA, preload when loadedModel differs, low downgrade, auto-downgraded, and unsupported", () => {
+  it("renders streamlined HomeScreen WebGPU notice: split button CTA, low-tier fallback, auto-downgrade, unsupported, and non-BYOP visibility", () => {
     const baseHomeProps = {
       personas: [],
       characters: [],
@@ -269,6 +277,8 @@ describe("WebGPU capability advisor UI", () => {
       onOpenNotes: vi.fn(),
       onOpenProfile: vi.fn(),
       onOpenAdmin: vi.fn(),
+      onOpenProviders: vi.fn(),
+      onOpenGuidedSetup: vi.fn(),
       onLogout: vi.fn(),
       effectiveActorModel: {
         providerId: WEBGPU_PROVIDER.id,
@@ -281,15 +291,32 @@ describe("WebGPU capability advisor UI", () => {
       <LocalRelayContext.Provider
         value={makeRelayValue({
           webgpuCapabilities: makeCaps("high"),
-          webgpuLoadedModel: LOW_TIER_WEBGPU_MODEL, // differs from DEFAULT_WEBGPU_MODEL -> Preload visible!
+          webgpuLoadedModel: LOW_TIER_WEBGPU_MODEL,
         })}
       >
         <HomeScreen {...baseHomeProps} />
       </LocalRelayContext.Provider>
     );
-    expect(highHtml).toContain("Try Qwen 2.5 7B Instruct");
-    expect(highHtml).toContain("8k ctx");
-    expect(highHtml).toContain("Preload Browser Model");
+    expect(highHtml).toContain("Ready to play in your browser (WebGPU)");
+    expect(highHtml).toContain("Guided Setup");
+    expect(highHtml).toContain("ui-split-btn__toggle");
+    expect(highHtml).not.toContain("Try Qwen 2.5 7B Instruct");
+    expect(highHtml).not.toContain("8k ctx");
+    expect(highHtml).not.toContain("Preload Browser Model");
+    expect(highHtml).not.toContain("Add Optimal Provider");
+    expect(highHtml).not.toContain("Configure Providers (Admin)");
+
+    const manualOnlyHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider
+        value={makeRelayValue({
+          webgpuCapabilities: makeCaps("high"),
+        })}
+      >
+        <HomeScreen {...baseHomeProps} onOpenGuidedSetup={undefined} />
+      </LocalRelayContext.Provider>
+    );
+    expect(manualOnlyHtml).toContain("Manual Setup");
+    expect(manualOnlyHtml).not.toContain("ui-split-btn__toggle");
 
     const lowHtml = renderToStaticMarkup(
       <LocalRelayContext.Provider
@@ -335,6 +362,86 @@ describe("WebGPU capability advisor UI", () => {
     expect(unsupportedHtml).toContain("is-unsupported");
     // Ensure Ollama/OpenRouter guidance is not duplicated from capabilities.reason
     expect(unsupportedHtml.match(/OpenRouter/g)?.length).toBe(1);
+
+    // Non-BYOP users (allowUserProviders: false)
+    const nonByopSupportedHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider
+        value={makeRelayValue({
+          webgpuCapabilities: makeCaps("high"),
+          canEditWebGpuModel: false,
+        })}
+      >
+        <HomeScreen
+          {...baseHomeProps}
+          currentUser={REGULAR_USER}
+          allowUserProviders={false}
+        />
+      </LocalRelayContext.Provider>
+    );
+    expect(nonByopSupportedHtml).not.toContain("home-webgpu-notice");
+
+    const nonByopLowDowngradeHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider
+        value={makeRelayValue({
+          webgpuCapabilities: makeCaps("low"),
+          canEditWebGpuModel: true,
+        })}
+      >
+        <HomeScreen
+          {...baseHomeProps}
+          currentUser={REGULAR_USER}
+          allowUserProviders={false}
+        />
+      </LocalRelayContext.Provider>
+    );
+    expect(nonByopLowDowngradeHtml).toContain("home-webgpu-notice");
+    expect(nonByopLowDowngradeHtml).toContain("Switch to SmolLM2 1.7B Instruct");
+    expect(nonByopLowDowngradeHtml).not.toContain("Guided Setup");
+    expect(nonByopLowDowngradeHtml).not.toContain("we recommend adding");
+
+    const nonByopUnsupportedHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider
+        value={makeRelayValue({
+          webgpuCapabilities: makeCaps("unsupported"),
+          canEditWebGpuModel: false,
+        })}
+      >
+        <HomeScreen
+          {...baseHomeProps}
+          currentUser={REGULAR_USER}
+          allowUserProviders={false}
+        />
+      </LocalRelayContext.Provider>
+    );
+    expect(nonByopUnsupportedHtml).toContain("home-webgpu-notice");
+    expect(nonByopUnsupportedHtml).toContain("Ask your server administrator");
+    expect(nonByopUnsupportedHtml).not.toContain("Add an");
+    expect(nonByopUnsupportedHtml).not.toContain("Guided Setup");
+    expect(nonByopUnsupportedHtml).not.toContain("home-webgpu-notice-actions");
+
+    const nonByopAutoDowngradedHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider
+        value={makeRelayValue({
+          webgpuCapabilities: makeCaps("low"),
+          webgpuAutoDowngradedFrom: DEFAULT_WEBGPU_MODEL,
+          canEditWebGpuModel: false,
+        })}
+      >
+        <HomeScreen
+          {...baseHomeProps}
+          currentUser={REGULAR_USER}
+          allowUserProviders={false}
+          effectiveActorModel={{
+            providerId: WEBGPU_PROVIDER.id,
+            model: LOW_TIER_WEBGPU_MODEL,
+            contextSize: 4096,
+          }}
+        />
+      </LocalRelayContext.Provider>
+    );
+    expect(nonByopAutoDowngradedHtml).toContain("Automatically switched from");
+    expect(nonByopAutoDowngradedHtml).not.toContain("we recommend adding");
+    expect(nonByopAutoDowngradedHtml).not.toContain("home-webgpu-notice-actions");
   });
 
   it("renders ProviderEditor N/A diagnostics when adapterFound is false", () => {

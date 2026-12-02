@@ -10,6 +10,7 @@ import {
   Globe,
   LogOut,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   StickyNote,
   Upload,
@@ -33,6 +34,7 @@ import {
   WorldRecord,
 } from "../types";
 import { AdminMessageBannerList } from "./shared/AdminMessageBannerList";
+import { SplitActionButton } from "./shared/SplitActionButton";
 import { ThemeHeroIconGlyph } from "./shared/ThemeHeroIconGlyph";
 import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import {
@@ -289,9 +291,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [showImportModal, setShowImportModal] = useState(false);
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
-  const [preloadingWebGpu, setPreloadingWebGpu] = useState(false);
   const [switchingWebGpu, setSwitchingWebGpu] = useState(false);
-  const [preloadError, setPreloadError] = useState<string | null>(null);
+  const [switchWebGpuError, setSwitchWebGpuError] = useState<string | null>(null);
 
   useOverlayBackHandler({
     id: "home-entity-picker",
@@ -341,9 +342,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [effectiveActorModel?.providerId, relay?.allProviders]
   );
 
-  const showWebGpuNotice =
-    activeActorProvider?.type === "webgpu" &&
-    (!noticeDismissed || Boolean(relay?.webgpuAutoDowngradedFrom));
   const canConfigureProviders =
     currentUser?.role === "admin" || allowUserProviders;
 
@@ -366,17 +364,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const webgpuCaps = relay?.webgpuCapabilities;
   const isWebGpuUnsupported =
     relay?.webgpuSupported === false || webgpuCaps?.tier === "unsupported";
-  const upgradeSpec = webgpuCaps?.recommendedUpgradeModel
-    ? getWebGpuModelSpec(webgpuCaps.recommendedUpgradeModel)
-    : undefined;
-  const canOfferUpgrade = Boolean(
-    !isWebGpuUnsupported &&
-      webgpuCaps?.supported &&
-      upgradeSpec &&
-      relay?.canEditWebGpuModel &&
-      activeWebGpuSpec &&
-      activeWebGpuSpec.size_mb <= 2600
-  );
   const lowSpec = getWebGpuModelSpec(LOW_TIER_WEBGPU_MODEL);
   const canOfferLowDowngrade = Boolean(
     !isWebGpuUnsupported &&
@@ -386,6 +373,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       activeWebGpuSpec &&
       activeWebGpuSpec.size_mb > 2000
   );
+
+  const showWebGpuNotice =
+    activeActorProvider?.type === "webgpu" &&
+    (canConfigureProviders ||
+      isWebGpuUnsupported ||
+      canOfferLowDowngrade ||
+      Boolean(relay?.webgpuAutoDowngradedFrom)) &&
+    (!noticeDismissed || Boolean(relay?.webgpuAutoDowngradedFrom));
+
+  const hasSetupAction = Boolean(
+    canConfigureProviders && (onOpenGuidedSetup || onOpenProviders)
+  );
+  const hasLowDowngradeAction = Boolean(canOfferLowDowngrade && lowSpec);
 
   const dismissWebGpuNotice = () => {
     setNoticeDismissed(true);
@@ -610,7 +610,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <div className="home-webgpu-notice-title">
                   {isWebGpuUnsupported
                     ? "WebGPU is unavailable on this browser or GPU"
-                    : "WebGPU is pre-configured out of the box"}
+                    : "Ready to play in your browser (WebGPU)"}
                 </div>
                 <div className="home-webgpu-notice-text">
                   {isWebGpuUnsupported ? (
@@ -618,8 +618,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {webgpuCaps?.reason ||
                         relay?.webgpuError ||
                         "This browser cannot run WebGPU models."}{" "}
-                      Add an <strong>Ollama (Browser Relay)</strong> or{" "}
-                      <strong>OpenRouter</strong> provider to start generating turns.
+                      {canConfigureProviders ? (
+                        <>
+                          Add an <strong>Ollama (Browser Relay)</strong> or{" "}
+                          <strong>OpenRouter</strong> provider to start generating turns.
+                        </>
+                      ) : (
+                        <>
+                          Ask your server administrator to configure a provider, or switch
+                          to a WebGPU-capable browser to start generating turns.
+                        </>
+                      )}
                     </>
                   ) : (
                     <>
@@ -631,10 +640,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </code>{" "}
                       running locally on your browser GPU (first turn downloads ~
                       {activeWebGpuSizeGb} GB into browser cache,{" "}
-                      {activeWebGpuCtxLabel} context cap). For optimal speed, larger
-                      models, and 12k+ context, we recommend adding a{" "}
-                      <strong>Local Ollama</strong> or <strong>OpenRouter</strong>{" "}
-                      provider.
+                      {activeWebGpuCtxLabel} context cap).
+                      {canConfigureProviders && (
+                        <>
+                          {" "}
+                          For optimal speed, larger models, and 12k+ context, we
+                          recommend adding a <strong>Local Ollama</strong> or{" "}
+                          <strong>OpenRouter</strong> provider.
+                        </>
+                      )}
                     </>
                   )}
                 </div>
@@ -655,121 +669,73 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       "This device appears memory-constrained; switching to SmolLM2 1.7B reduces OOM risk."}
                   </div>
                 )}
-                {preloadError && (
-                  <div className="home-webgpu-notice-error">{preloadError}</div>
+                {switchWebGpuError && (
+                  <div className="home-webgpu-notice-error">{switchWebGpuError}</div>
                 )}
-                <div className="home-webgpu-notice-actions">
-                  {canConfigureProviders && onOpenGuidedSetup && (
-                    <button
-                      type="button"
-                      className="btn btn-purple btn-sm"
-                      onClick={onOpenGuidedSetup}
-                    >
-                      <Sparkles size={13} />
-                      Guided Setup
-                    </button>
-                  )}
-                  {canConfigureProviders && onOpenProviders && (
-                    <button
-                      type="button"
-                      className="btn btn-amber btn-sm"
-                      onClick={onOpenProviders}
-                    >
-                      {currentUser?.role === "admin"
-                        ? "Configure Providers (Admin)"
-                        : "Add Optimal Provider"}
-                    </button>
-                  )}
-                  {canOfferUpgrade && upgradeSpec && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={switchingWebGpu || preloadingWebGpu || !!relay?.webgpuProgress}
-                      onClick={async () => {
-                        setSwitchingWebGpu(true);
-                        setPreloadError(null);
-                        try {
-                          await relay?.switchWebGpuModel(upgradeSpec.name, {
-                            targetContextSize:
-                              webgpuCaps?.recommendedUpgradeContext ??
-                              upgradeSpec.maxContextTokens,
-                          });
-                        } catch (err: any) {
-                          setPreloadError(
-                            err?.message || "Failed to switch WebGPU model."
-                          );
-                        } finally {
-                          setSwitchingWebGpu(false);
+                {(hasSetupAction || hasLowDowngradeAction) && (
+                  <div className="home-webgpu-notice-actions">
+                    {canConfigureProviders && onOpenGuidedSetup && (
+                      <SplitActionButton
+                        primaryLabel="Guided Setup"
+                        primaryIcon={<Sparkles size={13} />}
+                        onPrimaryClick={onOpenGuidedSetup}
+                        variantClass="btn-purple"
+                        buttonClassName="btn-sm"
+                        toggleAriaLabel="More setup options"
+                        menuAlign="left"
+                        menuDirection="down"
+                        testId="home-webgpu-setup"
+                        menuItems={
+                          onOpenProviders
+                            ? [
+                                {
+                                  id: "manual-setup",
+                                  label: "Manual Setup",
+                                  icon: <SlidersHorizontal size={13} />,
+                                  onClick: onOpenProviders,
+                                  testId: "home-webgpu-manual-setup",
+                                },
+                              ]
+                            : []
                         }
-                      }}
-                    >
-                      <Sparkles size={13} />
-                      Try {upgradeSpec.label} (~
-                      {(upgradeSpec.size_mb / 1024).toFixed(1)} GB,{" "}
-                      {Math.round(
-                        (webgpuCaps?.recommendedUpgradeContext ??
-                          upgradeSpec.maxContextTokens) / 1024
-                      )}
-                      k ctx)
-                    </button>
-                  )}
-                  {canOfferLowDowngrade && lowSpec && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={switchingWebGpu || preloadingWebGpu || !!relay?.webgpuProgress}
-                      onClick={async () => {
-                        setSwitchingWebGpu(true);
-                        setPreloadError(null);
-                        try {
-                          await relay?.switchWebGpuModel(lowSpec.name, {
-                            targetContextSize: lowSpec.maxContextTokens,
-                          });
-                        } catch (err: any) {
-                          setPreloadError(
-                            err?.message || "Failed to switch WebGPU model."
-                          );
-                        } finally {
-                          setSwitchingWebGpu(false);
-                        }
-                      }}
-                    >
-                      Switch to {lowSpec.label} (~
-                      {(lowSpec.size_mb / 1024).toFixed(1)} GB)
-                    </button>
-                  )}
-                  {!isWebGpuUnsupported &&
-                    effectiveActorModel?.model &&
-                    relay?.webgpuLoadedModel !== effectiveActorModel.model && (
+                      />
+                    )}
+                    {canConfigureProviders && !onOpenGuidedSetup && onOpenProviders && (
+                      <button
+                        type="button"
+                        className="btn btn-purple btn-sm"
+                        onClick={onOpenProviders}
+                      >
+                        Manual Setup
+                      </button>
+                    )}
+                    {canOfferLowDowngrade && lowSpec && (
                       <button
                         type="button"
                         className="btn btn-sm"
-                        disabled={preloadingWebGpu || switchingWebGpu || !!relay?.webgpuProgress}
+                        disabled={switchingWebGpu || !!relay?.webgpuProgress}
                         onClick={async () => {
-                          setPreloadingWebGpu(true);
-                          setPreloadError(null);
+                          setSwitchingWebGpu(true);
+                          setSwitchWebGpuError(null);
                           try {
-                            await relay?.preloadWebGpu(
-                              effectiveActorModel.model!,
-                              effectiveActorModel.contextSize
-                            );
+                            await relay?.switchWebGpuModel(lowSpec.name, {
+                              targetContextSize: lowSpec.maxContextTokens,
+                            });
                           } catch (err: any) {
-                            setPreloadError(
-                              err?.message || "Failed to preload WebGPU model."
+                            setSwitchWebGpuError(
+                              err?.message || "Failed to switch WebGPU model."
                             );
                           } finally {
-                            setPreloadingWebGpu(false);
+                            setSwitchingWebGpu(false);
                           }
                         }}
                       >
-                        {preloadingWebGpu || relay?.webgpuProgress
-                          ? `Loading (${Math.round(
-                              (relay?.webgpuProgress?.progress ?? 0) * 100
-                            )}%)…`
-                          : "Preload Browser Model"}
+                        Switch to {lowSpec.label} (~
+                        {(lowSpec.size_mb / 1024).toFixed(1)} GB)
                       </button>
                     )}
-                </div>
+                  </div>
+                )}
               </div>
               <button
                 type="button"

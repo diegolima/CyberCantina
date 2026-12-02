@@ -83,6 +83,7 @@ export interface ModelConfigWizardModalProps {
   credentialStoreMode?: ProviderCredentialStoreMode;
   appSettings?: AppSettings | null;
   profileSettings?: ProfileModelSettingsResponse | null;
+  initialStep?: WizardStepId;
   onAdminApplied?: (updated: SettingsUpdateResponse) => void;
   onProfileApplied?: (updated: ProfileModelSettingsResponse) => void;
   onFineTuneModels?: () => void;
@@ -95,6 +96,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   credentialStoreMode = "prefer_server",
   appSettings = null,
   profileSettings = null,
+  initialStep = "hosting",
   onAdminApplied,
   onProfileApplied,
   onFineTuneModels,
@@ -122,7 +124,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   });
 
   // Step & hosting state
-  const [step, setStep] = useState<WizardStepId>("hosting");
+  const [step, setStep] = useState<WizardStepId>(initialStep);
   const [zeroInstall, setZeroInstall] = useState(false);
   const [localSelected, setLocalSelected] = useState(false);
   const [cloudSelected, setCloudSelected] = useState(false);
@@ -1445,6 +1447,16 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               >
                 {step === "hosting" ? "Cancel" : "← Back"}
               </button>
+              {step === "hosting" && (
+                <button
+                  type="button"
+                  className="wizard-text-link"
+                  onClick={onClose}
+                  disabled={applying}
+                >
+                  Configure manually
+                </button>
+              )}
               {step === "connect_local" && cloudSelected && (
                 <button
                   type="button"

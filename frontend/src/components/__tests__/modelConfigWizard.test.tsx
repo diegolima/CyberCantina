@@ -18,6 +18,7 @@ import {
   type ProvidersStore,
 } from "../providers/ProvidersContext";
 import { ProvidersManager } from "../providers/ProvidersManager";
+import { ModelConfigWizardModal } from "../providers/wizard/ModelConfigWizardModal";
 import { resolveCuratedSuggestions } from "../providers/wizard/curatedModelSuggestions";
 import { WizardConnectStep } from "../providers/wizard/WizardConnectStep";
 import { WizardHostingStep } from "../providers/wizard/WizardHostingStep";
@@ -605,6 +606,34 @@ describe("Model Configuration Wizard helpers & components", () => {
       </LocalRelayContext.Provider>
     );
     expect(homeHtml).toContain("Guided Setup");
+    expect(homeHtml).toContain("ui-split-btn__main");
+    expect(homeHtml).toContain("ui-split-btn__toggle");
+
+    const wizardStep1Html = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <ProvidersContext.Provider value={makeStore([])}>
+          <ModelConfigWizardModal
+            scope="system"
+            initialStep="hosting"
+            onClose={vi.fn()}
+          />
+        </ProvidersContext.Provider>
+      </LocalRelayContext.Provider>
+    );
+    expect(wizardStep1Html).toContain("Configure manually");
+
+    const wizardStep2Html = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <ProvidersContext.Provider value={makeStore([])}>
+          <ModelConfigWizardModal
+            scope="system"
+            initialStep="connect_local"
+            onClose={vi.fn()}
+          />
+        </ProvidersContext.Provider>
+      </LocalRelayContext.Provider>
+    );
+    expect(wizardStep2Html).not.toContain("Configure manually");
   });
 
   it("renders wizard steps for Hosting, Connect, Models (save costs + pull + OLLAMA_MAX_LOADED_MODELS), Review, and Done", () => {

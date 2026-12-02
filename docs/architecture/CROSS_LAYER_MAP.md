@@ -992,6 +992,7 @@ erDiagram
 | `frontend/src/components/shared/PhysicalStateControl.tsx` |
 | `frontend/src/components/shared/PwaUpdateBanner.tsx` |
 | `frontend/src/components/shared/ServerUnreachableScreen.tsx` |
+| `frontend/src/components/shared/SplitActionButton.tsx` |
 | `frontend/src/components/shared/SplitSaveButton.tsx` |
 | `frontend/src/components/shared/ThemeHeroIconGlyph.tsx` |
 | `frontend/src/components/shared/ThemePaneBackdrop.tsx` |
