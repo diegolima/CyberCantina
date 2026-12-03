@@ -205,6 +205,9 @@ export function renderUserMessageBubble(
     );
 
     if (!whispers || whispers.length === 0) {
+      if (hadNarratorGuidance && !publicText) {
+        return null;
+      }
       return (
         <div className="user-bubble">
           {hadNarratorGuidance ? publicText : message}

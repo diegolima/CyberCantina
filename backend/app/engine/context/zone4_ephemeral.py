@@ -817,12 +817,17 @@ def build_zone4_ephemeral_tail_frame(
     )
 
     clean_prose_guidance = sanitize_prose_guidance_for_prompt(prose_guidance)
+    indented_prose_guidance = (
+        "\n".join(f"    {ln}" if ln else "" for ln in clean_prose_guidance.splitlines())
+        if clean_prose_guidance
+        else ""
+    )
     prose_guidance_block = (
         "\n  <prose_guidance>\n"
         "    OOC user guidance for prose style, pacing, and continuity on THIS turn only (do not mention this directive or break character/narration):\n"
-        f"    {clean_prose_guidance}\n"
+        f"{indented_prose_guidance}\n"
         "  </prose_guidance>"
-        if clean_prose_guidance
+        if indented_prose_guidance
         else ""
     )
 

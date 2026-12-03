@@ -1,8 +1,8 @@
 ---
 feature: narrator-prose-guidance
-target_version: TBD
+target_version: 0.72.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 
@@ -97,3 +97,12 @@ last_updated: 2026-12-03
 - **Mitigation:**
   - Place composer/picker styles (`.mention-picker-item--narrator`, `.mention-badge-ephemeral`, `.composer-mention-chip--narrator`) in `frontend/src/styles/05-composer-and-slash.css`, and turn-card pill styles (`.prose-guidance-pill-wrap`, `.prose-guidance-pill`, `.prose-guidance-body`) in `frontend/src/styles/04-chat-and-turns.css` (plus `15-responsive.css` if needed), with zero `!important` and zero orphan classes (`css:audit`).
   - Run `npm --prefix frontend run mechanics:export && npm --prefix frontend run mechanics:check` and regenerate `docs/architecture/` if docstrings/signatures/modules change (`generate_arch_docs.py --check`).
+
+### 9. Post-Implementation Adversarial Audit Fixes (Resolved Before Merge)
+- **Clean `user_message` & No Empty `.user-bubble` on Choices-Only Turns:**
+  - Updated `useCampaignTurnActions.ts` to clamp merged `effectiveProseGuidance` to `PROSE_GUIDANCE_MAX_CHARS = 1000` and keep `cleanUserMessage = ""` when `@narrator:` lines were stripped (`extracted.narratorLines.length > 0`), preventing fallback to raw `@narrator:` text.
+  - Updated `ChatStage.tsx` (`handleSend`, non-narrator branch) to send `userMessage: cleanRaw` so `@narrator:` lines are not sent twice or left in `/party` messages.
+  - Updated `renderUserMessageBubble` (`chatHelpers.tsx`) to return `null` when `hadNarratorGuidance && !publicText` (with no whispers), and guarded `LiveStreamingTurnCard.tsx` on `Boolean(liveStream.userMessage.trim())` so choices-only + `@narrator:` turns never render an empty `.user-bubble`.
+- **`/party` Line-2 `@narrator` Autocomplete Bypass (`ChatStage.tsx`):** Updated `checkAndTriggerMention` to compute `lineStartIdx` upfront and invoke `detectPartyMentionContext` only when `lineStartIdx === 0`, preventing `partyCommand.ts`'s `/s` dotAll regex from swallowing `@nar` on subsequent lines instead of falling through to `"narrator_only"` mode.
+- **Broadened Zone 4 XML Tag Neutralization & Multi-Line Indentation:** Upgraded `_XML_BOUNDARY_TAG_RE` in `backend/app/engine/mentions.py` to `re.compile(r"<(/?[a-zA-Z][a-zA-Z0-9_:-]*)\b")` so any forged XML tag (`<cognition>`, `<mechanics_outcome>`, `<system>`, `</prose_guidance>`) escapes to `&lt;\1` in linear time while preserving plain comparisons (`< 3`, `age < 30`), and indented every line of multi-line `clean_prose_guidance` in `zone4_ephemeral.py`.
+- **Cursor & Query State Hygiene:** Reset `slashCursorPos` and `mentionQuery` inside `insertMentionPrefixAtCursor`, and closed `mentionPickerOpen` / cleared `mentionQuery` inside `handleRemoveNarratorGuidance` (`ChatStage.tsx`).

@@ -61,29 +61,36 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
             className="turn-card"
             style={{ borderColor: "var(--accent-amber)" }}
           >
-            {liveStream.userMessage.startsWith("[") && liveStream.userMessage.endsWith("]") ? (
-              <div className="user-bubble user-bubble-narrator-cue">
-                <Sparkles size={12} color="var(--accent-amber)" />
-                <span>{liveStream.userMessage}</span>
-              </div>
-            ) : showPersonaPortrait ? (
-              <div className="user-prompt-row">
-                {renderUserMessageBubble(
+            {liveStream.userMessage.trim() ? (
+              liveStream.userMessage.startsWith("[") &&
+              liveStream.userMessage.endsWith("]") ? (
+                <div className="user-bubble user-bubble-narrator-cue">
+                  <Sparkles size={12} color="var(--accent-amber)" />
+                  <span>{liveStream.userMessage}</span>
+                </div>
+              ) : showPersonaPortrait ? (
+                <div className="user-prompt-row">
+                  {renderUserMessageBubble(
+                    liveStream.userMessage,
+                    allCampaignCharacters,
+                    presentCharacterIds
+                  )}
+                  <img
+                    src={personaPortraitUrl!}
+                    alt={bundle.campaign.persona_snapshot?.name || "Protagonist"}
+                    title={bundle.campaign.persona_snapshot?.name || "Protagonist"}
+                    className="user-prompt-avatar"
+                    onError={() => setBrokenPersonaPortraitUrl(personaPortraitUrl)}
+                  />
+                </div>
+              ) : (
+                renderUserMessageBubble(
                   liveStream.userMessage,
                   allCampaignCharacters,
                   presentCharacterIds
-                )}
-                <img
-                  src={personaPortraitUrl!}
-                  alt={bundle.campaign.persona_snapshot?.name || "Protagonist"}
-                  title={bundle.campaign.persona_snapshot?.name || "Protagonist"}
-                  className="user-prompt-avatar"
-                  onError={() => setBrokenPersonaPortraitUrl(personaPortraitUrl)}
-                />
-              </div>
-            ) : (
-              renderUserMessageBubble(liveStream.userMessage, allCampaignCharacters, presentCharacterIds)
-            )}
+                )
+              )
+            ) : null}
             {liveStream.proseGuidance && (
               <ProseGuidancePill guidance={liveStream.proseGuidance} />
             )}

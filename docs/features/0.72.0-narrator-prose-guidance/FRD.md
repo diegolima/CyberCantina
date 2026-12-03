@@ -1,15 +1,15 @@
 ---
 feature: narrator-prose-guidance
-target_version: TBD
+target_version: 0.72.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 
 # Feature Requirements Document (FRD)
 ## Ephemeral `@narrator:` Prose Guidance
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.72.0`)  
 **Scope:** Backend (`engine/mentions.py`, `db/turn_verbatim.py`, `schemas/turn.py`, `engine/context/{assembler.py,zone4_ephemeral.py}`, `routers/campaign_routes/turn_streaming.py`, `reference/game_mechanics_catalog.json`), Frontend (`types/{mechanics.ts,turn.ts}`, `utils/mentions.ts`, `hooks/useCampaignTurnActions.ts`, `components/{CharacterMentionPicker.tsx,ChatStage.tsx}`, `components/chat/{ChatComposer.tsx,ProseGuidancePill.tsx,TurnCard.tsx,LiveStreamingTurnCard.tsx,SlashHelpTray.tsx}`, `components/world/mechanics/mechanicsCatalog.ts`, `styles/{04-chat-and-turns.css,05-composer-and-slash.css,15-responsive.css}`)
 
 ---

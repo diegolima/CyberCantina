@@ -11,6 +11,7 @@ import type {
 import { decomposeClientUserMessage } from "../../utils/mentions";
 import { CharacterMentionPicker } from "../CharacterMentionPicker";
 import { ChatComposer } from "../chat/ChatComposer";
+import { renderUserMessageBubble } from "../chat/chatHelpers";
 import { LiveStreamingTurnCard } from "../chat/LiveStreamingTurnCard";
 import { ProseGuidancePill } from "../chat/ProseGuidancePill";
 import { SlashHelpTray } from "../chat/SlashHelpTray";
@@ -379,5 +380,33 @@ describe("@narrator prose guidance UI SSR", () => {
     expect(liveHtml).toContain("I scan the catwalk.");
     expect(liveHtml).not.toContain("@narrator: Keep prose concise.");
     expect(liveHtml).toContain("prose-guidance-pill");
+
+    // Empty userMessage + proseGuidance (e.g. staged /choice + @narrator:) must not render an empty user-bubble
+    const choicesOnlyLiveHtml = renderToStaticMarkup(
+      <LiveStreamingTurnCard
+        liveStream={{
+          userMessage: "",
+          proseGuidance: "Keep pacing brisk.",
+          preTurn: null,
+          recalledItems: [],
+          cognitionRaw: "",
+          cognitionParsed: null,
+          proseText: "",
+          phaseStatus: "Phase 4: Streaming...",
+        }}
+        bundle={bundle}
+        character={CHAR_YULIA}
+        allCampaignCharacters={[CHAR_YULIA]}
+        presentCharacterIds={[CHAR_YULIA.id]}
+        phase3Progress={null}
+      />
+    );
+    expect(choicesOnlyLiveHtml).not.toContain('class="user-bubble"');
+    expect(choicesOnlyLiveHtml).toContain("prose-guidance-pill");
+
+    // renderUserMessageBubble omits empty bubble when input had only @narrator: lines
+    expect(
+      renderUserMessageBubble("@narrator: Be brief.", [CHAR_YULIA], [CHAR_YULIA.id])
+    ).toBeNull();
   });
 });

@@ -791,8 +791,15 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   ) => {
     const textarea = textareaRef.current;
     const cursorPos = cursorOffset ?? textarea?.selectionStart ?? newText.length;
+    const textBeforeCursor = newText.slice(0, cursorPos);
+    const lastNewlineIdx = textBeforeCursor.lastIndexOf("\n");
+    const lineStartIdx = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
+    const lineBeforeCursor = textBeforeCursor.slice(lineStartIdx);
 
-    if (slashOverride === null || slashOverride.command === "party") {
+    if (
+      lineStartIdx === 0 &&
+      (slashOverride === null || slashOverride.command === "party")
+    ) {
       const prefix = getSlashCommandPrefix(slashOverride);
       const partyCtx = detectPartyMentionContext(
         prefix + newText,
@@ -816,10 +823,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     }
 
     if (slashOverride !== null) {
-      const textBeforeCursor = newText.slice(0, cursorPos);
-      const lastNewlineIdx = textBeforeCursor.lastIndexOf("\n");
-      const lineStartIdx = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
-      const lineBeforeCursor = textBeforeCursor.slice(lineStartIdx);
       if (
         lineStartIdx > 0 &&
         lineBeforeCursor.startsWith("@") &&
@@ -838,11 +841,6 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       setMentionPickerOpen(false);
       return;
     }
-
-    const textBeforeCursor = newText.slice(0, cursorPos);
-    const lastNewlineIdx = textBeforeCursor.lastIndexOf("\n");
-    const lineStartIdx = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
-    const lineBeforeCursor = textBeforeCursor.slice(lineStartIdx);
 
     if (lineBeforeCursor.startsWith("@") && !lineBeforeCursor.includes(":")) {
       const query = lineBeforeCursor.slice(1);
@@ -976,11 +974,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     const newPrefix = `@${targetName}: `;
     const newText =
       textBeforeLine + newPrefix + restOfLine.trimStart() + textAfterLine;
+    const newCursorPos = lineStartIdx + newPrefix.length;
     setInputText(newText);
+    setSlashCursorPos(newCursorPos);
     setMentionPickerOpen(false);
+    setMentionQuery("");
     setSubmitSlashError(null);
 
-    const newCursorPos = lineStartIdx + newPrefix.length;
     setTimeout(() => {
       if (textareaRef.current) {
         textareaRef.current.focus();
@@ -1036,6 +1036,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   const handleRemoveNarratorGuidance = () => {
     setInputText(stripNarratorGuidanceLines(inputText));
+    setMentionPickerOpen(false);
+    setMentionQuery("");
     setSubmitSlashError(null);
   };
 
@@ -1729,7 +1731,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           ...(proseGuidance ? { proseGuidance } : {}),
         })
       : sendTurnWithRouting({
-          userMessage: raw,
+          userMessage: cleanRaw,
           parentTurnId: targetParentId,
           diceMode,
           manualDiceOverride: diceMode === "forced" ? parsedDice : null,

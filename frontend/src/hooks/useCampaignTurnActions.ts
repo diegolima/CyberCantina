@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamCampaignTurn } from "../api";
-import { extractClientNarratorGuidance } from "../utils/mentions";
+import {
+  extractClientNarratorGuidance,
+  PROSE_GUIDANCE_MAX_CHARS,
+} from "../utils/mentions";
 import { applyPhase5TurnDelta } from "../utils/turnDelta";
 import type {
   CampaignMajorEventUpdatePayload,
@@ -107,8 +110,11 @@ export function useCampaignTurnActions({
       [extracted.proseGuidance, opts.proseGuidance?.trim() || null]
         .filter((part, idx, arr): part is string => Boolean(part) && arr.indexOf(part) === idx)
         .join("\n")
+        .trim()
+        .slice(0, PROSE_GUIDANCE_MAX_CHARS)
         .trim() || null;
-    const cleanUserMessage = extracted.cleanText || opts.userMessage;
+    const cleanUserMessage =
+      extracted.narratorLines.length > 0 ? extracted.cleanText : opts.userMessage;
 
     setLiveStream({
       userMessage: cleanUserMessage,

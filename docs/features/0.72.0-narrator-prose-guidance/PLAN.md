@@ -1,8 +1,8 @@
 ---
 feature: narrator-prose-guidance
-target_version: TBD
+target_version: 0.72.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 
@@ -105,6 +105,6 @@ last_updated: 2026-12-03
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
 
 ## Stage 5: Planned Sibling Wiki Updates (Applied at Merge Time)
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Add a dedicated subsection alongside `@Character:` whispers & Narrator commands explaining `@narrator: <guidance>` syntax, Phase 4 ephemeral scope, standalone vs `/narrate`, and Edit/Swipe behavior.
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note `@narrator` in the `@` mention picker, amber composer chip, and expandable `@narrator guidance` pill on TurnCard.
-- [ ] `../cybercantina-wiki/Architecture-Context-Memory-and-State.md`: Document `<prose_guidance>` in Zone 4's ephemeral tail frame and its exclusion from `user_message`, Zone 1–3, CARE, and `turn_verbatim`.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Add a dedicated subsection alongside `@Character:` whispers & Narrator commands explaining `@narrator: <guidance>` syntax, Phase 4 ephemeral scope, standalone vs `/narrate`, and Edit/Swipe behavior.
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note `@narrator` in the `@` mention picker, amber composer chip, and expandable `@narrator guidance` pill on TurnCard.
+- [x] `../cybercantina-wiki/Architecture-Context-Memory-and-State.md`: Document `<prose_guidance>` in Zone 4's ephemeral tail frame and its exclusion from `user_message`, Zone 1–3, CARE, and `turn_verbatim`.

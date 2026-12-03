@@ -24,7 +24,7 @@ _NARRATOR_MENTION_LINE_RE = re.compile(
     r"^[ \t]*@narrator[ \t]*:(?P<content>[^\n]*)$", re.IGNORECASE
 )
 _XML_BOUNDARY_TAG_RE = re.compile(
-    r"<(/?(?:prose_guidance|scene_context|actor_directive))\b", re.IGNORECASE
+    r"<(/?[a-zA-Z][a-zA-Z0-9_:-]*)\b"
 )
 PROSE_GUIDANCE_MAX_CHARS = 1000
 
