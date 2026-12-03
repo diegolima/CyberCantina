@@ -20,21 +20,27 @@ export function computeContinuousStayInfo(
   activeLocationId: string
 ): ContinuousStayInfo | null {
   if (branchTurns.length === 0) return null;
-  let earliestIdx = branchTurns.length - 1;
-  if (branchTurns[earliestIdx].world_snapshot.active_location_id !== activeLocationId) {
+  if (branchTurns[branchTurns.length - 1].world_snapshot.active_location_id !== activeLocationId) {
     return null;
   }
-  while (
-    earliestIdx > 0 &&
-    branchTurns[earliestIdx - 1].world_snapshot.active_location_id === activeLocationId
-  ) {
-    earliestIdx -= 1;
+  const suffix: TurnNodeRecord[] = [];
+  for (let i = branchTurns.length - 1; i >= 0; i -= 1) {
+    const turn = branchTurns[i];
+    if (turn.world_snapshot.active_location_id !== activeLocationId) {
+      break;
+    }
+    suffix.push(turn);
   }
-  const earliest = branchTurns[earliestIdx];
+  suffix.reverse();
+  const playableTurns = suffix.filter((t) => t.actor_id !== "__arrival__");
+  if (playableTurns.length === 0) {
+    return null;
+  }
+  const earliest = playableTurns[0];
   return {
     startTurnId: earliest.id,
     startDepth: earliest.depth_index,
-    turnCount: branchTurns.length - earliestIdx,
+    turnCount: playableTurns.length,
   };
 }
 

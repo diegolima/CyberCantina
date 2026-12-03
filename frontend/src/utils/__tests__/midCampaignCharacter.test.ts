@@ -145,6 +145,25 @@ describe("midCampaignCharacter helpers", () => {
     });
     expect(computeContinuousStayInfo(turns, "loc_alley")).toBeNull();
     expect(computeContinuousStayInfo([], "loc_bar")).toBeNull();
+
+    // Excludes synthetic __arrival__ turns and returns null if only __arrival__ occurred in suffix
+    const arrivalOnly = [
+      makeTurn("t0", 0, "loc_alley"),
+      makeTurn("t1", 1, "loc_bar", "__arrival__"),
+    ];
+    expect(computeContinuousStayInfo(arrivalOnly, "loc_bar")).toBeNull();
+
+    const arrivalThenPlayable = [
+      makeTurn("t0", 0, "loc_alley"),
+      makeTurn("t1", 1, "loc_bar", "__arrival__"),
+      makeTurn("t2", 2, "loc_bar", "char_primary"),
+      makeTurn("t3", 3, "loc_bar", "char_primary"),
+    ];
+    expect(computeContinuousStayInfo(arrivalThenPlayable, "loc_bar")).toEqual({
+      startTurnId: "t2",
+      startDepth: 2,
+      turnCount: 2,
+    });
   });
 
   it("filters eligible characters by excluding pending_deletion and active branch states", () => {

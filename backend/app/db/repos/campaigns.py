@@ -57,11 +57,17 @@ def compute_continuous_stay_start(
     """Return (earliest_turn_id, earliest_depth_index) for the unbroken suffix at active_location_id."""
     if not branch_turns:
         raise ValueError("Cannot compute continuous stay without branch turns.")
-    earliest = branch_turns[-1]
+    suffix: list[TurnNodeRecord] = []
     for turn in reversed(branch_turns):
         if turn.world_snapshot.active_location_id != active_location_id:
             break
-        earliest = turn
+        suffix.append(turn)
+    if not suffix:
+        earliest = branch_turns[-1]
+        return earliest.id, int(earliest.depth_index)
+    suffix.reverse()
+    non_arrival = [t for t in suffix if t.actor_id != "__arrival__"]
+    earliest = non_arrival[0] if non_arrival else suffix[0]
     return earliest.id, int(earliest.depth_index)
 
 
@@ -606,11 +612,25 @@ class CampaignsMixin:
         )
         valid_locs_by_id = {loc.id: loc for loc in world.locations}
         if target_loc_id not in valid_locs_by_id:
-            # Verify whether target_loc_id exists in another world (422) vs missing (404)
-            self.get_location(target_loc_id)
-            raise ValueError(
-                f"Location '{target_loc_id}' does not belong to world '{campaign.world_id}'."
-            )
+            # Verify whether target_loc_id exists in another owner-accessible world (422) vs missing/foreign (404)
+            conn_chk = self._connect()
+            try:
+                loc_row = conn_chk.execute(
+                    """
+                    SELECT w.owner_id
+                    FROM location_nodes l
+                    JOIN worlds w ON w.id = l.world_id
+                    WHERE l.id = ?
+                    """,
+                    (target_loc_id,),
+                ).fetchone()
+            finally:
+                conn_chk.close()
+            if loc_row is not None and (owner_id is None or loc_row["owner_id"] == owner_id):
+                raise ValueError(
+                    f"Location '{target_loc_id}' does not belong to world '{campaign.world_id}'."
+                )
+            raise KeyError(f"Location '{target_loc_id}' not found")
 
         unlock_lore = bool(campaign.world_settings.unlock_lore)
         if not unlock_lore:

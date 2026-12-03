@@ -358,6 +358,7 @@ const AppShell: React.FC = () => {
     isPhase4Running,
     phase4ProgressByTurn,
     streamError,
+    setStreamError,
     dismissStreamError,
     stopTurnStream,
     pendingLocationOverrideId,
@@ -959,6 +960,14 @@ const AppShell: React.FC = () => {
     }
   };
 
+  const activeLeafTurn =
+    bundle && bundle.active_branch_turns.length > 0
+      ? bundle.active_branch_turns[bundle.active_branch_turns.length - 1]
+      : null;
+  const isLeafPhase5Pending = Boolean(activeLeafTurn?.telemetry?.phase5_pending);
+  const isCampaignMutatingLocked =
+    isStreaming || isPhase4Running || isLeafPhase5Pending;
+
   const handleAddCampaignCharacter = async (payload: AddCampaignCharacterPayload) => {
     if (!bundle) return;
     const updated = await api.addCampaignCharacter(bundle.campaign.id, payload);
@@ -970,7 +979,7 @@ const AppShell: React.FC = () => {
   };
 
   const handleRemoveLeafAddedCharacter = async (characterId: string) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
+    if (!bundle || isCampaignMutatingLocked) return;
     try {
       const updated = await api.removeLeafAddedCharacter(
         bundle.campaign.id,
@@ -981,7 +990,11 @@ const AppShell: React.FC = () => {
         prev.map((c) => (c.id === updated.campaign.id ? updated.campaign : c))
       );
     } catch (err) {
-      console.error("Failed to undo added campaign character:", err);
+      setStreamError({
+        kind: "action",
+        message: err instanceof Error ? err.message : String(err),
+        retryable: false,
+      });
     }
   };
 
@@ -1500,7 +1513,7 @@ const AppShell: React.FC = () => {
           onOpenAddCharacterModal={() => setIsAddCharacterModalOpen(true)}
           onRemoveLeafAddedCharacter={handleRemoveLeafAddedCharacter}
           onOpenMechanicsHelp={handleOpenMechanicsGuide}
-          isMutatingLocked={isStreaming || isPhase4Running}
+          isMutatingLocked={isCampaignMutatingLocked}
         />
       )}
 
@@ -1626,7 +1639,7 @@ const AppShell: React.FC = () => {
           campaignWorldSettings={bundle.campaign.world_settings}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
-          isMutatingLocked={isStreaming || isPhase4Running}
+          isMutatingLocked={isCampaignMutatingLocked}
           onSaveCampaignWorldSettings={handleUpdateCampaignWorldSettings}
           onSaveCampaignWorldLore={handleSaveCampaignWorldLore}
           onSaveCampaignLocationLore={handleSaveCampaignLocationLore}
@@ -1644,11 +1657,7 @@ const AppShell: React.FC = () => {
           onOverrideCharacterObjective={handleOverrideCharacterObjective}
           onOverridePlayerPhysicalState={handleOverridePlayerPhysicalState}
           campaignPrimaryCharacterId={bundle.campaign.character_id}
-          leafTurn={
-            bundle.active_branch_turns.length > 0
-              ? bundle.active_branch_turns[bundle.active_branch_turns.length - 1]
-              : null
-          }
+          leafTurn={activeLeafTurn}
           onOpenAddCharacterModal={() => setIsAddCharacterModalOpen(true)}
           onRemoveLeafAddedCharacter={handleRemoveLeafAddedCharacter}
           onClose={() => {
@@ -1673,7 +1682,7 @@ const AppShell: React.FC = () => {
           allCharacters={characters}
           worlds={worlds}
           branchTurns={bundle.active_branch_turns}
-          isMutatingLocked={isStreaming || isPhase4Running}
+          isMutatingLocked={isCampaignMutatingLocked}
           onSubmit={handleAddCampaignCharacter}
           onSuggestMovementPlan={(payload) =>
             api.suggestCampaignMovementPlan(bundle.campaign.id, payload)

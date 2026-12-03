@@ -264,8 +264,9 @@ describe("Mid-Campaign Add Character UI SSR contracts", () => {
     expect(html).toContain("Just arrived");
     expect(html).toContain("Already present in this scene");
     expect(html).toContain("Turn 3 onward");
-    // First-person POV note
+    // First-person POV note matches Storyteller POV contract
     expect(html).toContain("First-person campaign");
+    expect(html).toContain("Storyteller POV");
     // Pre-filled baseline_psyche objective in Customize Initial State & Route
     expect(html).toContain("Secure ledger backups");
     expect(html).toContain("before dawn patrol");
@@ -329,6 +330,7 @@ describe("Mid-Campaign Add Character UI SSR contracts", () => {
       />
     );
     expect(htmlOffscreenChecked).toContain("Autonomous Solo Route");
+    expect(htmlOffscreenChecked).toContain("add-char-route-hint");
   });
 
   it("renders leaf undo-remove buttons on CharacterRow and CodexCharacterDetail strictly when canUndoRemove is true", () => {

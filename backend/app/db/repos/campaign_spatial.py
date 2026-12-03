@@ -943,7 +943,7 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             cid: st.current_location_id for cid, st in leaf_turn.character_states.items()
         }
         participant_ids = list(
-            dict.fromkeys([campaign.character_id, *(campaign.participant_character_ids or []), *all_char_locations.keys()])
+            dict.fromkeys([campaign.character_id, *all_char_locations.keys()])
         )
         name_map = self._load_character_names(participant_ids)
         clean_member_ids = list(dict.fromkeys(str(m).strip() for m in member_ids if str(m).strip()))

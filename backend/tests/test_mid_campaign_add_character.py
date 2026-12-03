@@ -196,6 +196,24 @@ def test_post_character_status_codes_and_objective_clear_override(
     )
     assert r_bad_loc.status_code == 404
 
+    # 422 when location belongs to a different world owned by same user; 404 for another user's private world
+    other_world = seed_world(repo, owner_id=user_id, name="Other User World")
+    r_other_world = client.post(
+        f"/api/campaigns/{camp.id}/characters",
+        headers=headers,
+        json={"character_id": recruit.id, "location_id": other_world.locations[0].id},
+    )
+    assert r_other_world.status_code == 422
+
+    foreign_user = seed_user(repo, username="foreign_oracle_user")
+    foreign_world = seed_world(repo, owner_id=foreign_user.id, name="Foreign Private World")
+    r_foreign_loc = client.post(
+        f"/api/campaigns/{camp.id}/characters",
+        headers=headers,
+        json={"character_id": recruit.id, "location_id": foreign_world.locations[0].id},
+    )
+    assert r_foreign_loc.status_code == 404
+
     # 400 on archived (pending_deletion) character
     conn = repo._connect()
     try:
@@ -1006,3 +1024,67 @@ async def test_epistemic_isolation_arrived_vs_continuous_stay_and_zone4_boundari
     assert "epistemic_boundaries" in combined_prompt
     assert "Soren" in combined_prompt
     assert "just arrived" in combined_prompt.lower()
+
+    # Audit regression: compute_episodic_chunk_witnesses blocks straddling arrived characters even when later turns exist
+    post_join_turn = updated_branch_turns[-1].model_copy(
+        update={
+            "id": "turn_post_straddle",
+            "depth_index": updated_branch_turns[-1].depth_index + 1,
+            "actor_id": recruit_arrived.id,
+        }
+    )
+    arrived_straddle_witnesses = compute_episodic_chunk_witnesses(
+        [*updated_branch_turns, post_join_turn], join_metas=join_metas
+    )
+    assert recruit_arrived.id not in arrived_straddle_witnesses
+
+    # Audit regression: assemble_four_zone_messages with present_characters=None still filters Zone 2 chunks
+    solo_fallback_msgs = assemble_four_zone_messages(
+        world=world,
+        character=recruit_arrived,
+        branch_turns=updated_branch_turns,
+        episodic_chunks=[straddling_chunk, stay_chunk],
+        active_location=world.locations[0],
+        neighbors=[],
+        recalled_items=[],
+        pre_turn=PreTurnAnalysis(),
+        user_message="What happened here?",
+        present_characters=None,
+    )
+    solo_fallback_text = "\n".join(str(m.get("content", "")) for m in solo_fallback_msgs)
+    assert "ORANGE" not in solo_fallback_text
+    assert "AMBER" not in solo_fallback_text
+
+    # Audit regression: compute_continuous_stay_start skips leading __arrival__ turns in suffix
+    arrival_prefix = updated_branch_turns[0].model_copy(
+        update={
+            "id": "turn_arrival_synthetic",
+            "depth_index": 50,
+            "actor_id": "__arrival__",
+            "world_snapshot": updated_branch_turns[-1].world_snapshot.model_copy(
+                update={"active_location_id": locs["Main Bar"]}
+            ),
+        }
+    )
+    playable_followup = updated_branch_turns[-1].model_copy(
+        update={
+            "id": "turn_playable_followup",
+            "depth_index": 51,
+            "actor_id": primary.id,
+        }
+    )
+    alley_breaker = updated_branch_turns[0].model_copy(
+        update={
+            "id": "turn_alley_breaker",
+            "depth_index": 49,
+            "actor_id": primary.id,
+            "world_snapshot": updated_branch_turns[0].world_snapshot.model_copy(
+                update={"active_location_id": locs["Cargo Alley"]}
+            ),
+        }
+    )
+    stay_id_no_arrival, stay_depth_no_arrival = compute_continuous_stay_start(
+        [alley_breaker, arrival_prefix, playable_followup], locs["Main Bar"]
+    )
+    assert stay_id_no_arrival == "turn_playable_followup"
+    assert stay_depth_no_arrival == 51

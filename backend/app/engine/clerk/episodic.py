@@ -66,6 +66,12 @@ def compute_episodic_chunk_witnesses(
         jm = (join_metas or {}).get(cid)
         if (
             jm is not None
+            and jm.entry_mode == "arrived"
+            and chunk_start_depth <= jm.joined_at_depth
+        ):
+            continue
+        if (
+            jm is not None
             and jm.entry_mode == "present_for_stay"
             and jm.witness_from_depth is not None
             and chunk_start_depth < jm.witness_from_depth

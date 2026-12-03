@@ -700,7 +700,7 @@ def assemble_four_zone_messages(
         else settings.memory_config.zone2_budget_share_pct
     )
 
-    if not is_narrator and not eff_is_solo and present_characters:
+    if not is_narrator and not eff_is_solo and cast_for_meta:
         active_chunks = [
             ch
             for ch in episodic_chunks
@@ -708,7 +708,7 @@ def assemble_four_zone_messages(
                 did_character_witness_chunk(
                     ch, c.id, branch_turns, join_metas.get(c.id)
                 )
-                for c in present_characters
+                for c in cast_for_meta
             )
         ]
     else:

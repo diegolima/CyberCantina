@@ -252,6 +252,8 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
   const isFirstPerson =
     bundle.campaign.world_settings?.narrative_voice === "first_person";
   const disabledAll = isMutatingLocked || submitting;
+  const hasInvalidDraftPlan =
+    !isSameRoom && assignMovementPlan && !draftMovementPlan;
 
   const handleSelectCharacter = (char: CharacterRecord) => {
     setSelectedCharacterId(char.id);
@@ -299,7 +301,10 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
+    <div
+      className="modal-backdrop add-char-modal-backdrop"
+      onClick={() => !submitting && onClose()}
+    >
       <div
         ref={dialogRef}
         className="modal-panel add-char-modal"
@@ -516,8 +521,9 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                 <div className="add-char-pov-note">
                   <Info size={13} style={{ flexShrink: 0 }} />
                   <span>
-                    First-person campaign: the player narrator will only observe this character
-                    once they share a location with the player.
+                    First-person campaign: scenes with the primary character stay in
+                    1st-person POV, while scenes meeting this character alone use
+                    Storyteller POV.
                   </span>
                 </div>
               )}
@@ -642,6 +648,12 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                           />
                         </div>
                       )}
+                      {hasInvalidDraftPlan && (
+                        <p className="add-char-route-hint">
+                          Configure at least one valid destination or uncheck the movement
+                          plan option to continue.
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -661,7 +673,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={!selectedCharacter || !locationId || disabledAll}
+              disabled={!selectedCharacter || !locationId || hasInvalidDraftPlan || disabledAll}
             >
               {submitting ? (
                 <>

@@ -1,8 +1,8 @@
 ---
 feature: mid-campaign-add-character
-target_version: TBD
+target_version: 0.73.0
 document_type: frd
-status: under_review
+status: completed
 last_updated: 2026-12-03
 ---
 

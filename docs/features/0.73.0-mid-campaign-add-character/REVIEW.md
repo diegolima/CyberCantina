@@ -1,8 +1,8 @@
 ---
 feature: mid-campaign-add-character
-target_version: TBD
+target_version: 0.73.0
 document_type: review
-status: under_review
+status: completed
 last_updated: 2026-12-03
 ---
 
@@ -94,3 +94,13 @@ This document catalogs codebase traps, subtle interactions, and boundary invaria
   1. New domain exceptions (`CharacterAlreadyInBranchError`) and context helpers (`did_character_witness_turn`, `did_character_witness_chunk`) must be re-exported on facades (`db/repository.py`, `engine/context/__init__.py`, `engine/phase2_context.py`).
   2. `test_engine_and_branches.py` L833 sends `POST /api/campaigns/{camp_id}/characters` with `{"character_id": old_char_id}` (omitting `location_id`) and asserts `status_code == 400`. Making `location_id` non-optional in `CampaignAddCharacterRequest` would break L836 with `422` before reaching the `pending_deletion` check.
 - **Mitigation:** Keep `CampaignAddCharacterRequest.location_id: str | None = None` optional at the API schema level (defaulting to `leaf_turn.world_snapshot.active_location_id` when `None`), while requiring explicit selection in `AddCampaignCharacterModal.tsx`. Keep pure frontend helpers in `frontend/src/utils/midCampaignCharacter.ts` importing only leaf `../types`.
+
+### Post-Implementation Adversarial Audit Fixes (0.73.0)
+- **Multi-tenant location oracle (`campaigns.py`)**: Replaced un-scoped `get_location` check with an owner-scoped `location_nodes JOIN worlds` check so other users' private locations return `404` rather than leaking existence via `422`.
+- **Exception detail sanitization (`crud_and_state.py`)**: Replaced `str(exc)` propagation in `add_campaign_character` / `remove_campaign_character` `HTTPException` responses with fixed user-safe messages (`py/stack-trace-exposure`).
+- **Straddling `"arrived"` chunk witnesses (`episodic.py`)**: Excluded `"arrived"` characters whenever `chunk_start_depth <= joined_at_depth` so post-join compaction spanning pre-join turns never bakes pre-arrival memory into `witness_character_ids`.
+- **Zone 2 `present_characters=None` guard (`assembler.py`)**: Iterated `cast_for_meta` instead of `present_characters` when filtering `join_meta_json` bounds so fallback calls never bypass epistemic scoping.
+- **Synthetic `__arrival__` stay-floor guard (`campaigns.py`, `midCampaignCharacter.ts`)**: Ignored synthetic `__arrival__` turns when computing `continuous_stay_start_turn_id` / continuous-stay bounds so undoable arrival cues never masquerade as continuous scene history.
+- **Modal FR-4.2 copy, draft validation & stacking (`AddCampaignCharacterModal.tsx`, `07-modals-and-forms.css`)**: Aligned 1st-person hint to `"scenes meeting this character alone use Storyteller POV"`, blocked invalid off-screen draft plans with `.add-char-route-hint`, and set `.add-char-modal-backdrop` above `--z-modal`.
+- **`phase5_pending` lock & undo error feedback (`App.tsx`)**: Included `activeLeafTurn?.telemetry?.phase5_pending` in `isCampaignMutatingLocked` and surfaced `handleRemoveLeafAddedCharacter` failures via `setStreamError`.
+- **Branch-scoped `create_npc_party` roster (`campaign_spatial.py`)**: Derived `name_map` solely from `[campaign.character_id, *all_char_locations.keys()]` instead of `campaign.participant_character_ids`.

@@ -1,6 +1,6 @@
 ---
 feature: mid-campaign-add-character
-target_version: TBD
+target_version: 0.73.0
 document_type: plan
 status: completed
 last_updated: 2026-12-03
@@ -130,8 +130,8 @@ last_updated: 2026-12-03
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
 
 ## Stage 7: Planned User-Facing Docs (Deferred to Merge Time)
-- [ ] Check if `frontend/src/components/world/mechanics/mechanicsCatalog.ts` needs a short note on mid-campaign character arrivals & epistemic isolation (`Game Mechanics` codex)
-- [ ] Plan updates to `../cybercantina-wiki/` (apply and verify with `git -C ../cybercantina-wiki diff` at merge time):
+- [x] Check if `frontend/src/components/world/mechanics/mechanicsCatalog.ts` needs a short note on mid-campaign character arrivals & epistemic isolation (`Game Mechanics` codex) *(Reviewed: existing Knowledge/Privacy and Off-Screen Movement mechanics cover the shared engine rules; no new codex topic needed.)*
+- [x] Plan updates to `../cybercantina-wiki/` (applied and verified with `git -C ../cybercantina-wiki diff` at merge time):
   - `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document `+ Add Character` from the Live Inspector and World Codex (`Major Characters`), location/Player-Mode vs. GM-Mode rules, initial state & off-screen route customization, and leaf-turn `"Remove (added this turn)"` undo.
   - `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document `"Just arrived"` vs. `"Already present in this scene"` continuous-stay context rules and 1st-person POV behavior when meeting newly added characters.
   - `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Briefly mention adding pre-existing characters mid-campaign from the Inspector or Codex.

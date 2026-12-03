@@ -892,6 +892,10 @@
 }
 
 /* Mid-Campaign Add Character Modal */
+.modal-backdrop.add-char-modal-backdrop {
+  z-index: calc(var(--z-modal, 1000) + 10);
+}
+
 .modal-panel.add-char-modal {
   width: min(720px, 95vw);
   max-height: 90vh;
@@ -1259,6 +1263,12 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-deep);
+}
+
+.add-char-route-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--amber-fg);
 }
 
 .add-char-footer {

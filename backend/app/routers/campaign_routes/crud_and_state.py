@@ -356,7 +356,7 @@ async def add_campaign_character(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Campaign, character, or location not found.") from exc
         except CharacterAlreadyInBranchError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise HTTPException(status_code=409, detail="Character is already active on this branch.") from exc
         except ForbiddenMovementPlanError as exc:
             raise HTTPException(
                 status_code=403,
@@ -369,7 +369,25 @@ async def add_campaign_character(
                     status_code=400,
                     detail="Archived or deleted characters cannot be added to a campaign.",
                 ) from exc
-            raise HTTPException(status_code=422, detail=msg) from exc
+            if "does not belong to world" in msg:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Target location does not belong to this campaign's world.",
+                ) from exc
+            if "present_for_stay" in msg:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Continuous-stay context is only valid when placing a character in the current location.",
+                ) from exc
+            if "current room" in msg:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Off-screen movement plans cannot be assigned when placing a character in the current room.",
+                ) from exc
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid character placement or movement plan request.",
+            ) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/characters/{character_id}", response_model=CampaignStateBundle)
@@ -398,7 +416,10 @@ async def remove_campaign_character(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Campaign or character not found on active turn.") from exc
         except LeafCharacterRemovalForbiddenError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=409,
+                detail="Only characters added on the active leaf turn can be removed.",
+            ) from exc
 
 
 @router.get("/api/campaigns/{campaign_id}/persona-state", response_model=PersonaTurnStateSnapshot | None)
