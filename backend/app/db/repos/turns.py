@@ -45,6 +45,8 @@ from app.db.repos.base import (
     UNSET,
     _dump_arc_objective_json,
     _parse_arc_objective_json,
+    _dump_join_meta_json,
+    _parse_join_meta_json,
     _dump_movement_plan_json,
     _parse_movement_plan_json,
     _parse_care_state_json,
@@ -390,6 +392,12 @@ class TurnsBranchesMixin:
             }
             for st in extra_character_states or []:
                 states_by_char[st.character_id] = st
+            if parent_turn_id is not None:
+                for cid, st in list(states_by_char.items()):
+                    if st.join_meta is not None and st.join_meta.arrival_cue_pending:
+                        states_by_char[cid] = st.model_copy(
+                            update={"join_meta": st.join_meta.without_pending_arrival_cue()}
+                        )
 
             if parent_turn_id is not None:
                 parent_pts = conn.execute(
@@ -484,6 +492,18 @@ class TurnsBranchesMixin:
                                 if "movement_plan_json" in pcs_keys
                                 else None
                             ),
+                            join_meta=(
+                                raw_jm.without_pending_arrival_cue()
+                                if (
+                                    raw_jm := _parse_join_meta_json(
+                                        pcs["join_meta_json"]
+                                        if "join_meta_json" in pcs_keys
+                                        else None
+                                    )
+                                )
+                                is not None
+                                else None
+                            ),
                         )
 
             for st in states_by_char.values():
@@ -495,9 +515,9 @@ class TurnsBranchesMixin:
                         equipped_json, inventory_json, unlocked_persona_keys_json,
                         persona_knowledge_provenance_json, affective_state_json,
                         physical_stance, physical_context, arc_objective_json,
-                        movement_plan_json
+                        movement_plan_json, join_meta_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn_id,
@@ -518,6 +538,7 @@ class TurnsBranchesMixin:
                         sanitize_physical_context(st.physical_context),
                         _dump_arc_objective_json(st.arc_objective),
                         _dump_movement_plan_json(st.movement_plan),
+                        _dump_join_meta_json(st.join_meta),
                     ),
                 )
                 conn.execute(
@@ -772,10 +793,11 @@ class TurnsBranchesMixin:
                 )
             for st in [updated_character_state, *(extra_character_states or [])]:
                 live_row = conn.execute(
-                    "SELECT equipped_json, inventory_json, affective_state_json FROM character_states WHERE turn_id = ? AND character_id = ?",
+                    "SELECT equipped_json, inventory_json, affective_state_json, join_meta_json FROM character_states WHERE turn_id = ? AND character_id = ?",
                     (turn_id, st.character_id),
                 ).fetchone()
                 eff_care = st.care_state
+                eff_join_meta = st.join_meta
                 if live_row:
                     live_eq = coerce_item_list(json.loads(live_row["equipped_json"] or "[]"))
                     live_inv = coerce_item_list(json.loads(live_row["inventory_json"] or "[]"))
@@ -784,8 +806,12 @@ class TurnsBranchesMixin:
                     )
                     if eff_care is None and "affective_state_json" in live_row.keys():
                         eff_care = _parse_care_state_json(live_row["affective_state_json"])
+                    if eff_join_meta is None and "join_meta_json" in live_row.keys():
+                        eff_join_meta = _parse_join_meta_json(live_row["join_meta_json"])
                 else:
                     merged_eq, merged_inv = list(st.equipped), list(st.inventory)
+                if eff_join_meta is not None and eff_join_meta.arrival_cue_pending:
+                    eff_join_meta = eff_join_meta.without_pending_arrival_cue()
 
                 conn.execute(
                     """
@@ -795,9 +821,9 @@ class TurnsBranchesMixin:
                         relationship_notes_json, equipped_json, inventory_json,
                         unlocked_persona_keys_json, persona_knowledge_provenance_json,
                         affective_state_json, physical_stance, physical_context,
-                        arc_objective_json, movement_plan_json
+                        arc_objective_json, movement_plan_json, join_meta_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(turn_id, character_id) DO UPDATE SET
                         current_location_id = excluded.current_location_id,
                         mood_label = excluded.mood_label,
@@ -814,7 +840,8 @@ class TurnsBranchesMixin:
                         physical_stance = excluded.physical_stance,
                         physical_context = excluded.physical_context,
                         arc_objective_json = excluded.arc_objective_json,
-                        movement_plan_json = excluded.movement_plan_json
+                        movement_plan_json = excluded.movement_plan_json,
+                        join_meta_json = excluded.join_meta_json
                     """,
                     (
                         turn_id,
@@ -835,6 +862,7 @@ class TurnsBranchesMixin:
                         sanitize_physical_context(st.physical_context),
                         _dump_arc_objective_json(st.arc_objective),
                         _dump_movement_plan_json(st.movement_plan),
+                        _dump_join_meta_json(eff_join_meta),
                     ),
                 )
             conn.commit()
@@ -1108,6 +1136,9 @@ class TurnsBranchesMixin:
                 movement_plan=_parse_movement_plan_json(
                     r["movement_plan_json"] if "movement_plan_json" in r_keys else None
                 ),
+                join_meta=_parse_join_meta_json(
+                    r["join_meta_json"] if "join_meta_json" in r_keys else None
+                ),
             )
         for t in turns:
             t.character_states = states_by_turn.get(
@@ -1153,7 +1184,8 @@ class TurnsBranchesMixin:
                     cs.physical_stance,
                     cs.physical_context,
                     cs.arc_objective_json,
-                    cs.movement_plan_json
+                    cs.movement_plan_json,
+                    cs.join_meta_json
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
@@ -1236,7 +1268,8 @@ class TurnsBranchesMixin:
                     cs.physical_stance,
                     cs.physical_context,
                     cs.arc_objective_json,
-                    cs.movement_plan_json
+                    cs.movement_plan_json,
+                    cs.join_meta_json
                 FROM branch_path bp
                 JOIN turn_nodes t ON t.id = bp.id
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
@@ -1291,7 +1324,8 @@ class TurnsBranchesMixin:
                     cs.physical_stance,
                     cs.physical_context,
                     cs.arc_objective_json,
-                    cs.movement_plan_json
+                    cs.movement_plan_json,
+                    cs.join_meta_json
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
@@ -1482,12 +1516,11 @@ class TurnsBranchesMixin:
                 [campaign.world_id, *deleted_ids],
             )
 
-            # 5. Clean up campaign_characters that joined on a deleted turn and have no remaining state
+            # 5. Clean up campaign_characters with no remaining character_states across the campaign
             conn.execute(
-                f"""
+                """
                 DELETE FROM campaign_characters
                 WHERE campaign_id = ?
-                  AND joined_at_turn_id IN ({placeholders})
                   AND character_id != ?
                   AND NOT EXISTS (
                       SELECT 1 FROM character_states cs
@@ -1495,7 +1528,7 @@ class TurnsBranchesMixin:
                       WHERE t.campaign_id = ? AND cs.character_id = campaign_characters.character_id
                   )
                 """,
-                [campaign_id, *deleted_ids, campaign.character_id, campaign_id],
+                [campaign_id, campaign.character_id, campaign_id],
             )
 
             conn.commit()
@@ -1625,14 +1658,14 @@ class TurnsBranchesMixin:
         ]
 
         char_ids: list[str] = []
-        if campaign.character_id and campaign.character_id not in char_ids:
+        if leaf_turn.character_states:
+            if campaign.character_id and campaign.character_id in leaf_turn.character_states:
+                char_ids.append(campaign.character_id)
+            for cid in leaf_turn.character_states.keys():
+                if cid not in char_ids:
+                    char_ids.append(cid)
+        elif campaign.character_id:
             char_ids.append(campaign.character_id)
-        for cid in campaign.participant_character_ids or []:
-            if cid not in char_ids:
-                char_ids.append(cid)
-        for cid in leaf_turn.character_states.keys():
-            if cid not in char_ids:
-                char_ids.append(cid)
 
         char_records: dict[str, CharacterRecord] = {}
         for cid in char_ids:
@@ -2048,7 +2081,8 @@ class TurnsBranchesMixin:
                         physical_stance = ?,
                         physical_context = ?,
                         arc_objective_json = ?,
-                        movement_plan_json = ?
+                        movement_plan_json = ?,
+                        join_meta_json = ?
                     WHERE turn_id = ? AND character_id = ?
                     """,
                     (
@@ -2062,6 +2096,7 @@ class TurnsBranchesMixin:
                         sanitize_physical_context(st.physical_context),
                         _dump_arc_objective_json(st.arc_objective),
                         _dump_movement_plan_json(st.movement_plan),
+                        _dump_join_meta_json(st.join_meta),
                         turn_id,
                         st.character_id,
                     ),
@@ -2314,6 +2349,9 @@ class TurnsBranchesMixin:
                 ),
                 movement_plan=_parse_movement_plan_json(
                     r["movement_plan_json"] if "movement_plan_json" in r.keys() else None
+                ),
+                join_meta=_parse_join_meta_json(
+                    r["join_meta_json"] if "join_meta_json" in r.keys() else None
                 ),
             ),
             recalled_items=[

@@ -1367,6 +1367,10 @@ class SchemaInitMixin:
                 conn.execute(
                     "ALTER TABLE character_states ADD COLUMN movement_plan_json TEXT NULL"
                 )
+            if "join_meta_json" not in cs_cols:
+                conn.execute(
+                    "ALTER TABLE character_states ADD COLUMN join_meta_json TEXT NULL"
+                )
 
             pts_cols = {
                 r["name"]

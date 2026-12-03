@@ -39,7 +39,9 @@ export interface MovementPlanEditorProps {
   unlockLore?: boolean;
   isLocked?: boolean;
   worldTimestamp?: string | null;
-  onSave: (payload: MovementPlanUpdatePayload) => void | Promise<void>;
+  draftMode?: boolean;
+  onDraftChange?: (plan: MovementPlanUpdatePayload | null) => void;
+  onSave?: (payload: MovementPlanUpdatePayload) => void | Promise<void>;
   onSuggest?: (preferredMode: MovementPlanMode) => Promise<MovementPlanSuggestResponse>;
   onCancel?: () => void;
 }
@@ -89,6 +91,8 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   unlockLore = false,
   isLocked = false,
   worldTimestamp = null,
+  draftMode = false,
+  onDraftChange,
   onSave,
   onSuggest,
   onCancel,
@@ -320,12 +324,10 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
     return Math.max(0.25, Math.min(10, parsed));
   };
 
-  const handleSubmit = async () => {
+  const buildDraftPayload = useMemo((): MovementPlanUpdatePayload | null => {
     const effSpeed = parseSpeedValue(speedInput);
-    setSpeedInput(String(effSpeed));
-
     if (mode === "routine") {
-      if (!clockParseable) return;
+      if (!clockParseable) return null;
       const cleanRoutine = sortRoutineEntries(
         routineEntries.filter(
           (e) =>
@@ -338,45 +340,64 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
         location_id: e.location_id,
         label: e.label?.trim() || null,
       }));
-      if (cleanRoutine.length === 0 || hasDuplicateRoutineTimes(cleanRoutine)) return;
-      setSaving(true);
-      setSaveError(null);
-      try {
-        await onSave({
-          clear: false,
-          mode: "routine",
-          routine_entries: cleanRoutine,
-          unit_speed_modifier: effSpeed,
-          bypass_blocked_links: buildOverrides(blockedEdges, bypassKeys),
-          known_secret_links: unlockLore ? buildOverrides(secretEdges, secretKeys) : [],
-        });
-      } catch (err) {
-        setSaveError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSaving(false);
-      }
-      return;
+      if (cleanRoutine.length === 0 || hasDuplicateRoutineTimes(cleanRoutine)) return null;
+      return {
+        clear: false,
+        mode: "routine",
+        routine_entries: cleanRoutine,
+        unit_speed_modifier: effSpeed,
+        bypass_blocked_links: buildOverrides(blockedEdges, bypassKeys),
+        known_secret_links: unlockLore ? buildOverrides(secretEdges, secretKeys) : [],
+      };
     }
 
     const cleanedTargets = collapseConsecutiveTargets(
       targetIds.filter((id) => reachableIds.has(id))
     );
-    if (cleanedTargets.length === 0) return;
+    if (cleanedTargets.length === 0) return null;
     const effDwell = parseDwellValue(dwellInput);
-    setDwellInput(String(effDwell));
+    return {
+      clear: false,
+      mode: "manual",
+      target_location_ids: cleanedTargets,
+      loop: loop && new Set(cleanedTargets).size >= 2,
+      dwell_minutes: effDwell,
+      unit_speed_modifier: effSpeed,
+      bypass_blocked_links: buildOverrides(blockedEdges, bypassKeys),
+      known_secret_links: unlockLore ? buildOverrides(secretEdges, secretKeys) : [],
+    };
+  }, [
+    mode,
+    clockParseable,
+    routineEntries,
+    reachableIds,
+    targetIds,
+    loop,
+    dwellInput,
+    speedInput,
+    blockedEdges,
+    bypassKeys,
+    unlockLore,
+    secretEdges,
+    secretKeys,
+  ]);
+
+  useEffect(() => {
+    if (!draftMode || !onDraftChange) return;
+    onDraftChange(buildDraftPayload);
+  }, [draftMode, onDraftChange, buildDraftPayload]);
+
+  const handleSubmit = async () => {
+    if (!onSave || !buildDraftPayload) return;
+    const effSpeed = parseSpeedValue(speedInput);
+    setSpeedInput(String(effSpeed));
+    if (buildDraftPayload.mode === "manual") {
+      setDwellInput(String(parseDwellValue(dwellInput)));
+    }
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave({
-        clear: false,
-        mode: "manual",
-        target_location_ids: cleanedTargets,
-        loop: loop && new Set(cleanedTargets).size >= 2,
-        dwell_minutes: effDwell,
-        unit_speed_modifier: effSpeed,
-        bypass_blocked_links: buildOverrides(blockedEdges, bypassKeys),
-        known_secret_links: unlockLore ? buildOverrides(secretEdges, secretKeys) : [],
-      });
+      await onSave(buildDraftPayload);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -385,6 +406,7 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
   };
 
   const handleClear = async () => {
+    if (!onSave) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -785,36 +807,38 @@ export const MovementPlanEditor: React.FC<MovementPlanEditorProps> = ({
         </div>
       )}
 
-      <div className="movement-editor-actions">
-        {existingPlan && (
+      {!draftMode && (
+        <div className="movement-editor-actions">
+          {existingPlan && (
+            <button
+              type="button"
+              className="btn party-btn-danger-outline"
+              disabled={disabledAll}
+              onClick={() => void handleClear()}
+              style={{ fontSize: "0.73rem", padding: "4px 9px" }}
+            >
+              Clear Route
+            </button>
+          )}
           <button
             type="button"
-            className="btn party-btn-danger-outline"
-            disabled={disabledAll}
-            onClick={() => void handleClear()}
-            style={{ fontSize: "0.73rem", padding: "4px 9px" }}
+            className="btn btn-primary"
+            disabled={
+              disabledAll ||
+              (mode === "routine"
+                ? !clockParseable ||
+                  routineEntries.length === 0 ||
+                  hasDuplicateRoutineTimes(routineEntries) ||
+                  hasInvalidRoutineTimes(routineEntries)
+                : targetIds.length === 0)
+            }
+            onClick={() => void handleSubmit()}
+            style={{ fontSize: "0.73rem", padding: "4px 10px" }}
           >
-            Clear Route
+            Save Route
           </button>
-        )}
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={
-            disabledAll ||
-            (mode === "routine"
-              ? !clockParseable ||
-                routineEntries.length === 0 ||
-                hasDuplicateRoutineTimes(routineEntries) ||
-                hasInvalidRoutineTimes(routineEntries)
-              : targetIds.length === 0)
-          }
-          onClick={() => void handleSubmit()}
-          style={{ fontSize: "0.73rem", padding: "4px 10px" }}
-        >
-          Save Route
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

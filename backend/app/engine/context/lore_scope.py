@@ -12,6 +12,7 @@ from app.config import (
 )
 from app.engine.movement import get_in_transit_character_ids
 from app.schemas.character import (
+    CharacterJoinMetadata,
     CharacterRecord,
     CharacterStateSnapshot,
     ItemInstance,
@@ -309,6 +310,78 @@ def was_character_present_on_turn(turn: TurnNodeRecord, character_id: str) -> bo
     return False
 
 
+def did_character_witness_turn(
+    turn: TurnNodeRecord,
+    character_id: str,
+    join_meta: CharacterJoinMetadata | None = None,
+) -> bool:
+    """Return True if character_id witnessed turn, honoring mid-campaign join cutoffs."""
+    if join_meta is None:
+        return was_character_present_on_turn(turn, character_id)
+    if join_meta.entry_mode == "arrived":
+        if turn.depth_index <= join_meta.joined_at_depth:
+            return False
+        return was_character_present_on_turn(turn, character_id)
+    # entry_mode == "present_for_stay"
+    if turn.depth_index > join_meta.joined_at_depth:
+        return was_character_present_on_turn(turn, character_id)
+    if (
+        join_meta.witness_from_depth is not None
+        and join_meta.witness_from_depth <= turn.depth_index <= join_meta.joined_at_depth
+    ):
+        return (
+            turn.actor_id != "__arrival__"
+            and turn.world_snapshot.active_location_id == join_meta.join_location_id
+        )
+    return False
+
+
+def did_character_witness_chunk(
+    chunk: EpisodicChunkRecord,
+    character_id: str,
+    branch_turns: Sequence[TurnNodeRecord],
+    join_meta: CharacterJoinMetadata | None = None,
+) -> bool:
+    """Return True if character_id witnessed a sealed episodic chunk without straddling leaks."""
+    wids = getattr(chunk, "witness_character_ids", None) or []
+    if join_meta is None:
+        if wids:
+            return character_id in wids
+        return any(
+            chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
+            and was_character_present_on_turn(t, character_id)
+            for t in branch_turns
+        )
+    if join_meta.entry_mode == "arrived":
+        if chunk.start_turn_depth <= join_meta.joined_at_depth:
+            return False
+        if wids:
+            return character_id in wids
+        return any(
+            chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
+            and did_character_witness_turn(t, character_id, join_meta)
+            for t in branch_turns
+        )
+    # entry_mode == "present_for_stay"
+    if chunk.end_turn_depth <= join_meta.joined_at_depth:
+        return (
+            join_meta.witness_from_depth is not None
+            and chunk.start_turn_depth >= join_meta.witness_from_depth
+        )
+    if (
+        join_meta.witness_from_depth is not None
+        and chunk.start_turn_depth < join_meta.witness_from_depth
+    ):
+        return False
+    if wids:
+        return character_id in wids
+    return any(
+        chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
+        and did_character_witness_turn(t, character_id, join_meta)
+        for t in branch_turns
+    )
+
+
 def get_character_working_window(
     branch_turns: list[TurnNodeRecord],
     episodic_chunks: list[EpisodicChunkRecord],
@@ -316,6 +389,7 @@ def get_character_working_window(
     character_id: str | None = None,
     is_narrator: bool = False,
     working_memory_turns: int | None = None,
+    join_meta: CharacterJoinMetadata | None = None,
 ) -> list[TurnNodeRecord]:
     """Return the exact slice of unsummarized turns present in Zone 3 Working Memory."""
     max_summarized_depth = max((c.end_turn_depth for c in episodic_chunks), default=-1)
@@ -326,7 +400,7 @@ def get_character_working_window(
         and (
             is_narrator
             or not character_id
-            or was_character_present_on_turn(t, character_id)
+            or did_character_witness_turn(t, character_id, join_meta)
         )
     ]
     wm_limit = (
@@ -468,6 +542,11 @@ def resolve_triggered_item_lore(
         character_id=primary_speaker_id,
         is_narrator=is_narrator,
         working_memory_turns=working_memory_turns,
+        join_meta=(
+            all_character_states[primary_speaker_id].join_meta
+            if primary_speaker_id and primary_speaker_id in all_character_states
+            else None
+        ),
     )
 
     # Also suppress any RAG-recalled world artifact lore already substantively present in Zone 3
@@ -491,6 +570,7 @@ def resolve_triggered_item_lore(
             character_id=c.id,
             is_narrator=False,
             working_memory_turns=working_memory_turns,
+            join_meta=c_state.join_meta,
         )
         char_entries: list[tuple[str, ItemInstance]] = [
             *(("equipped", it) for it in coerce_item_list(list(c_state.equipped))),

@@ -656,6 +656,25 @@ def _remap_movement_plan_json(raw_json: Any, id_remap: dict[str, str]) -> str | 
     return json.dumps(remapped) if remapped is not None else None
 
 
+def _remap_join_meta_json(raw_json: Any, id_remap: dict[str, str]) -> str | None:
+    if not raw_json or not isinstance(raw_json, str):
+        return None
+    stripped = raw_json.strip()
+    if not stripped or stripped in ("null", "None", "{}"):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    out = dict(parsed)
+    for key in ("joined_at_turn_id", "join_location_id", "witness_from_turn_id"):
+        if isinstance(out.get(key), str) and out[key]:
+            out[key] = _remap_id(out[key], id_remap)
+    return json.dumps(out)
+
+
 def _remap_party_dict(party: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any]:
     p_copy = dict(party)
     if isinstance(p_copy.get("member_ids"), list):
@@ -1907,9 +1926,9 @@ def ingest_campaigns_atomic(
                         relationship_notes_json, equipped_json, inventory_json,
                         unlocked_persona_keys_json, persona_knowledge_provenance_json,
                         affective_state_json, physical_stance, physical_context,
-                        arc_objective_json, movement_plan_json
+                        arc_objective_json, movement_plan_json, join_meta_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         mapped_tid,
@@ -1930,6 +1949,7 @@ def ingest_campaigns_atomic(
                         sanitize_physical_context(cs.get("physical_context")),
                         cs.get("arc_objective_json"),
                         _remap_movement_plan_json(cs.get("movement_plan_json"), id_remap),
+                        _remap_join_meta_json(cs.get("join_meta_json"), id_remap),
                     ),
                 )
 

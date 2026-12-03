@@ -1547,6 +1547,27 @@ class CognitionBlock(BaseModel):
         )
 
 
+CharacterJoinEntryMode = Literal["arrived", "present_for_stay"]
+
+
+class CharacterJoinMetadata(BaseModel):
+    """Branch-scoped mid-campaign join provenance and epistemic witness cutoff."""
+
+    joined_at_turn_id: str
+    joined_at_depth: int = Field(ge=0)
+    join_location_id: str
+    entry_mode: CharacterJoinEntryMode = "arrived"
+    witness_from_turn_id: str | None = None
+    witness_from_depth: int | None = Field(default=None, ge=0)
+    arrival_cue_pending: bool = False
+
+    def without_pending_arrival_cue(self) -> CharacterJoinMetadata:
+        """Return a copy with arrival_cue_pending cleared once consumed on a child turn."""
+        if not self.arrival_cue_pending:
+            return self
+        return self.model_copy(update={"arrival_cue_pending": False})
+
+
 class CharacterStateSnapshot(BaseModel):
     """Turn-indexed affective, spatial, inventory, and motivational state of a character."""
 
@@ -1565,6 +1586,10 @@ class CharacterStateSnapshot(BaseModel):
     movement_plan: MovementPlan | None = Field(
         default=None,
         description="Solo NPC off-screen navigation plan & transit state (null when inactive or party-bound).",
+    )
+    join_meta: CharacterJoinMetadata | None = Field(
+        default=None,
+        description="Branch-scoped mid-campaign join metadata & epistemic witness cutoff.",
     )
     relationship_notes: dict[str, str] = Field(default_factory=dict)
     equipped: list[ItemInstance] = Field(default_factory=list)

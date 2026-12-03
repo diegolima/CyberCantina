@@ -16,6 +16,7 @@ from app.engine.mentions import (
 )
 from app.engine.world_clock import describe_world_timestamp
 from app.schemas.character import (
+    CharacterJoinMetadata,
     CharacterObjective,
     CharacterRecord,
     CharacterStateSnapshot,
@@ -48,9 +49,10 @@ from dataclasses import (
 )
 
 from app.engine.context.lore_scope import (
+    did_character_witness_chunk,
+    did_character_witness_turn,
     estimate_messages_tokens,
     estimate_text_tokens,
-    was_character_present_on_turn,
 )
 from app.engine.context.zone1_static import DiscoveredPersonaView
 
@@ -485,27 +487,18 @@ def build_cognition_witnessed_synopsis_strip(
     character_id: str,
     *,
     max_tokens: int = 350,
+    join_meta: CharacterJoinMetadata | None = None,
 ) -> str:
     """Render an epistemically-filtered 1-line synopsis strip of episodes witnessed by `character_id`."""
     if not episodic_chunks or max_tokens <= 0:
         return ""
 
     ordered = sorted(episodic_chunks, key=lambda c: (c.start_turn_depth, c.end_turn_depth))
-    witnessed: list[EpisodicChunkRecord] = []
-    for chunk in ordered:
-        wids = getattr(chunk, "witness_character_ids", None) or []
-        if wids:
-            if character_id not in wids:
-                continue
-        else:
-            # Legacy chunk without witness list: infer from constituent turns
-            if not any(
-                chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
-                and was_character_present_on_turn(t, character_id)
-                for t in branch_turns
-            ):
-                continue
-        witnessed.append(chunk)
+    witnessed: list[EpisodicChunkRecord] = [
+        chunk
+        for chunk in ordered
+        if did_character_witness_chunk(chunk, character_id, branch_turns, join_meta)
+    ]
 
     if not witnessed:
         return ""
@@ -554,6 +547,7 @@ def build_cognition_recent_turns_tail(
     character_name_map: Mapping[str, str] | None = None,
     max_turns: int = 3,
     max_tokens: int = 300,
+    join_meta: CharacterJoinMetadata | None = None,
 ) -> str:
     """Render a compact, whisper-filtered tail of up to `max_turns` recent witnessed unsummarized turns."""
     if not branch_turns or max_turns <= 0 or max_tokens <= 0:
@@ -565,7 +559,7 @@ def build_cognition_recent_turns_tail(
         for t in branch_turns
         if t.depth_index > max_sum_depth
         and t.actor_id != "__arrival__"
-        and was_character_present_on_turn(t, character_id)
+        and did_character_witness_turn(t, character_id, join_meta)
     ][-max_turns:]
     if not witnessed_recent:
         return ""
@@ -625,11 +619,12 @@ def elevate_compacted_episode_turns(
     is_narrator: bool = False,
     max_user_chars: int = 160,
     max_prose_chars: int = 340,
+    join_meta: CharacterJoinMetadata | None = None,
 ) -> list[RecalledMemoryItem]:
     """Dynamic Turn Elevation + Slotted Witness RAG for compacted episodes and verbatim turn hits.
 
     Elevates `turn_verbatim`, `event_{turn_id}`, and matching `episodic_chunk` entries directly from
-    `branch_turns` (strictly filtered by `was_character_present_on_turn` and full-roster whisper
+    `branch_turns` (strictly filtered by `did_character_witness_turn` and full-roster whisper
     isolation) so characters recover exact dialogue/commitments cleanly.
     """
     if not recalled_items or not branch_turns:
@@ -648,7 +643,7 @@ def elevate_compacted_episode_turns(
             t
             for t in branch_turns
             if t.depth_index > max_sum_depth
-            and was_character_present_on_turn(t, target_character_id)
+            and did_character_witness_turn(t, target_character_id, join_meta)
         ]
     else:
         unsummarized = [t for t in branch_turns if t.depth_index > max_sum_depth]
@@ -693,7 +688,7 @@ def elevate_compacted_episode_turns(
             if (
                 not is_narrator
                 and target_character_id is not None
-                and not was_character_present_on_turn(matched_turn, target_character_id)
+                and not did_character_witness_turn(matched_turn, target_character_id, join_meta)
             ):
                 continue
             u_clean, p_clean, speaker_label = _format_clean_exchange(matched_turn)
@@ -727,7 +722,7 @@ def elevate_compacted_episode_turns(
             and (
                 is_narrator
                 or target_character_id is None
-                or was_character_present_on_turn(t, target_character_id)
+                or did_character_witness_turn(t, target_character_id, join_meta)
             )
         ]
         if not chunk_turns:

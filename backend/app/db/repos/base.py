@@ -16,6 +16,7 @@ from app.db.provider_store import ProviderStore
 from app.db.vector_store import VectorStore
 from app.schemas.affective import AffectiveCareState
 from app.schemas.character import (
+    CharacterJoinMetadata,
     CharacterObjective,
     GalleryImage,
     ItemInstance,
@@ -107,8 +108,36 @@ def _dump_movement_plan_json(plan: MovementPlan | None) -> str | None:
     return plan.model_dump_json()
 
 
+def _parse_join_meta_json(raw_json: str | None) -> CharacterJoinMetadata | None:
+    """Deserialize join_meta_json column, returning None for NULL/empty/invalid rows."""
+    if not raw_json:
+        return None
+    stripped = raw_json.strip()
+    if not stripped or stripped in ("{}", "null", "None"):
+        return None
+    try:
+        return CharacterJoinMetadata.model_validate_json(stripped)
+    except Exception:
+        return None
+
+
+def _dump_join_meta_json(meta: CharacterJoinMetadata | None) -> str | None:
+    """Serialize optional CharacterJoinMetadata for SQLite persistence (NULL when absent)."""
+    if meta is None:
+        return None
+    return meta.model_dump_json()
+
+
 class ForbiddenMovementPlanError(PermissionError):
     """Raised when a Player Mode request attempts secret routing or hidden link overrides."""
+
+
+class CharacterAlreadyInBranchError(ValueError):
+    """Raised when attempting to add a character already present on the active branch."""
+
+
+class LeafCharacterRemovalForbiddenError(ValueError):
+    """Raised when attempting to undo-remove a character ineligible on the active leaf turn."""
 
 def _dump_provenance_json(prov: dict[str, Any] | None) -> str:
     """Serialize persona knowledge provenance dict for SQLite persistence."""

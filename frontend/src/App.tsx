@@ -11,6 +11,7 @@ import {
 import { ChatStage } from "./components/ChatStage";
 import type { ContextHealthTab } from "./components/chat/ContextHealthModal";
 import { type DeleteTarget } from "./components/DeleteConfirmationModal";
+import { AddCampaignCharacterModal } from "./components/inspector/AddCampaignCharacterModal";
 import { LiveInspector } from "./components/LiveInspector";
 import { HomeScreen } from "./components/HomeScreen";
 import { AppSidebar } from "./components/AppSidebar";
@@ -63,6 +64,7 @@ import {
   computeWebGpuEditPermissions,
 } from "./utils/webgpuProfileSwitch";
 import {
+  AddCampaignCharacterPayload,
   AppRoute,
   AppSettings,
   AuthSessionResponse,
@@ -153,6 +155,7 @@ const AppShell: React.FC = () => {
   } | null>(null);
   const [focusComposerNonce, setFocusComposerNonce] = useState(0);
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
+  const [isAddCharacterModalOpen, setIsAddCharacterModalOpen] = useState(false);
   const [exportingCampaign, setExportingCampaign] =
     useState<CampaignRecord | null>(null);
   const [showPersonaModal, setShowPersonaModal] = useState(false);
@@ -435,6 +438,13 @@ const AppShell: React.FC = () => {
     id: "party-modal",
     isOpen: Boolean(bundle && campaignWorld && isPartyModalOpen),
     onClose: () => setIsPartyModalOpen(false),
+  });
+
+  useOverlayBackHandler({
+    id: "add-character-modal",
+    isOpen: Boolean(bundle && campaignWorld && isAddCharacterModalOpen),
+    priority: 3,
+    onClose: () => setIsAddCharacterModalOpen(false),
   });
 
   useOverlayBackHandler({
@@ -949,12 +959,42 @@ const AppShell: React.FC = () => {
     }
   };
 
+  const handleAddCampaignCharacter = async (payload: AddCampaignCharacterPayload) => {
+    if (!bundle) return;
+    const updated = await api.addCampaignCharacter(bundle.campaign.id, payload);
+    setBundle(updated);
+    setCampaigns((prev) =>
+      prev.map((c) => (c.id === updated.campaign.id ? updated.campaign : c))
+    );
+    setIsAddCharacterModalOpen(false);
+  };
+
+  const handleRemoveLeafAddedCharacter = async (characterId: string) => {
+    if (!bundle || isStreaming || isPhase4Running) return;
+    try {
+      const updated = await api.removeLeafAddedCharacter(
+        bundle.campaign.id,
+        characterId
+      );
+      setBundle(updated);
+      setCampaigns((prev) =>
+        prev.map((c) => (c.id === updated.campaign.id ? updated.campaign : c))
+      );
+    } catch (err) {
+      console.error("Failed to undo added campaign character:", err);
+    }
+  };
+
   const campaignActiveCharacterIds = useMemo(() => {
     if (!bundle?.campaign) return new Set<string>();
     const activeIds = new Set<string>();
-    const campaignCharIds = bundle.campaign.participant_character_ids?.length
-      ? bundle.campaign.participant_character_ids
-      : [bundle.campaign.character_id].filter(Boolean);
+    const branchStateIds = Object.keys(bundle.character_states ?? {});
+    const campaignCharIds =
+      branchStateIds.length > 0
+        ? branchStateIds
+        : bundle.campaign.participant_character_ids?.length
+          ? bundle.campaign.participant_character_ids
+          : [bundle.campaign.character_id].filter(Boolean);
 
     // Collect all campaign character records (including historical/snapshots)
     const campaignRecords: CharacterRecord[] = [];
@@ -995,7 +1035,7 @@ const AppShell: React.FC = () => {
     }
 
     return activeIds;
-  }, [bundle?.campaign, bundle?.character_records, characters, campaignCharacter]);
+  }, [bundle?.campaign, bundle?.character_records, bundle?.character_states, characters, campaignCharacter]);
 
   const campaignParticipants = useMemo(
     () => characters.filter((ch) => campaignActiveCharacterIds.has(ch.id)),
@@ -1457,6 +1497,8 @@ const AppShell: React.FC = () => {
           onSaveCampaignLocationProps={handleSaveCampaignLocationProps}
           onToggleCampaignPropReveal={handleToggleCampaignPropReveal}
           onTransferCampaignProp={handleTransferCampaignProp}
+          onOpenAddCharacterModal={() => setIsAddCharacterModalOpen(true)}
+          onRemoveLeafAddedCharacter={handleRemoveLeafAddedCharacter}
           onOpenMechanicsHelp={handleOpenMechanicsGuide}
           isMutatingLocked={isStreaming || isPhase4Running}
         />
@@ -1601,6 +1643,14 @@ const AppShell: React.FC = () => {
           onOverrideCharacterPhysicalState={handleOverrideCharacterPhysicalState}
           onOverrideCharacterObjective={handleOverrideCharacterObjective}
           onOverridePlayerPhysicalState={handleOverridePlayerPhysicalState}
+          campaignPrimaryCharacterId={bundle.campaign.character_id}
+          leafTurn={
+            bundle.active_branch_turns.length > 0
+              ? bundle.active_branch_turns[bundle.active_branch_turns.length - 1]
+              : null
+          }
+          onOpenAddCharacterModal={() => setIsAddCharacterModalOpen(true)}
+          onRemoveLeafAddedCharacter={handleRemoveLeafAddedCharacter}
           onClose={() => {
             setCampaignWorldSheetTab(null);
             setCodexFocusRequest(null);
@@ -1611,6 +1661,23 @@ const AppShell: React.FC = () => {
               setCodexFocusRequest(null);
             }
           }}
+        />
+      )}
+
+      {/* Lifted Mid-Campaign Add Character Modal */}
+      {bundle && campaignWorld && isAddCharacterModalOpen && (
+        <AddCampaignCharacterModal
+          isOpen={isAddCharacterModalOpen}
+          onClose={() => setIsAddCharacterModalOpen(false)}
+          bundle={bundle}
+          allCharacters={characters}
+          worlds={worlds}
+          branchTurns={bundle.active_branch_turns}
+          isMutatingLocked={isStreaming || isPhase4Running}
+          onSubmit={handleAddCampaignCharacter}
+          onSuggestMovementPlan={(payload) =>
+            api.suggestCampaignMovementPlan(bundle.campaign.id, payload)
+          }
         />
       )}
 

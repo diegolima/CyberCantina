@@ -300,6 +300,18 @@ export interface CognitionBlock {
   party_invite_decision?: PartyInviteDecision | null;
 }
 
+export type CharacterJoinEntryMode = "arrived" | "present_for_stay";
+
+export interface CharacterJoinMetadata {
+  joined_at_turn_id: string;
+  joined_at_depth: number;
+  join_location_id: string;
+  entry_mode: CharacterJoinEntryMode;
+  witness_from_turn_id?: string | null;
+  witness_from_depth?: number | null;
+  arrival_cue_pending?: boolean;
+}
+
 export interface CharacterStateSnapshot {
   turn_id: string;
   character_id: string;
@@ -311,6 +323,7 @@ export interface CharacterStateSnapshot {
   active_plan: string;
   arc_objective?: CharacterObjective | null;
   movement_plan?: MovementPlan | null;
+  join_meta?: CharacterJoinMetadata | null;
   relationship_notes: Record<string, string>;
   equipped?: ItemInstance[];
   inventory: ItemInstance[];

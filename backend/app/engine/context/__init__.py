@@ -24,6 +24,8 @@ from app.engine.context.lore_scope import (
     _LORE_OVERLAP_STOPWORDS,
     _ITEM_SIGNAL_ADJECTIVES,
     was_character_present_on_turn,
+    did_character_witness_turn,
+    did_character_witness_chunk,
     get_character_working_window,
     is_lore_substantively_in_working_window,
     _item_matches_turn_signal,
@@ -67,6 +69,7 @@ from app.engine.context.zone4_ephemeral import (
     build_zone4_ephemeral_tail_frame,
 )
 from app.engine.context.assembler import (
+    append_pending_join_arrival_cues,
     resolve_phase2_turn_context,
     assemble_four_zone_messages,
 )
@@ -84,6 +87,8 @@ __all__ = [
     "_LORE_OVERLAP_STOPWORDS",
     "_ITEM_SIGNAL_ADJECTIVES",
     "was_character_present_on_turn",
+    "did_character_witness_turn",
+    "did_character_witness_chunk",
     "get_character_working_window",
     "is_lore_substantively_in_working_window",
     "_item_matches_turn_signal",
@@ -119,6 +124,7 @@ __all__ = [
     "_project_snapshot_to_elapsed",
     "resolve_character_previous_state",
     "build_zone4_ephemeral_tail_frame",
+    "append_pending_join_arrival_cues",
     "resolve_phase2_turn_context",
     "assemble_four_zone_messages",
 ]

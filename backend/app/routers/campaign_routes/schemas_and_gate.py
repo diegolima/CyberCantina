@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from app.schemas.character import ItemFlag
+from app.schemas.character import CharacterJoinEntryMode, ItemFlag
 from app.schemas.gm import GmCodexProposal
 from app.schemas.routing import CampaignRoutingMode
 from app.schemas.turn import CampaignStateBundle, NarrativeVoice
@@ -74,6 +74,12 @@ class CampaignCreateRequest(BaseModel):
 class CampaignAddCharacterRequest(BaseModel):
     character_id: str
     location_id: str | None = None
+    entry_mode: CharacterJoinEntryMode = "arrived"
+    arc_objective_summary: str | None = Field(default=None, max_length=240)
+    arc_objective_deadline: str | None = Field(default=None, max_length=120)
+    active_want: str | None = Field(default=None, max_length=500)
+    active_plan: str | None = Field(default=None, max_length=500)
+    movement_plan: MovementPlanUpdateRequest | None = None
 
 
 class BranchCheckoutRequest(BaseModel):

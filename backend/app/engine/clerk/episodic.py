@@ -14,18 +14,18 @@ from app.engine.mentions import (
     build_full_whisper_roster,
     sanitize_history_for_episodic_summary,
 )
-from app.engine.phase2_context import was_character_present_on_turn
+from app.engine.phase2_context import did_character_witness_turn
 from app.prompts import (
     get_default_prompt,
     render_template,
 )
-from app.schemas.character import CharacterRecord
+from app.schemas.character import CharacterJoinMetadata, CharacterRecord
 from app.schemas.turn import (
     EpisodicChunkLLMOutput,
     ExtractedCharacterMemory,
     TurnNodeRecord,
 )
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 def _resolve_summarize_fn():
     import sys
@@ -37,8 +37,11 @@ def _resolve_summarize_fn():
     return summarize_turn_chunk
 
 
-def compute_episodic_chunk_witnesses(turns: Sequence[TurnNodeRecord]) -> list[str]:
-    """Return ordered list of character IDs who were physically present during any turn in the chunk."""
+def compute_episodic_chunk_witnesses(
+    turns: Sequence[TurnNodeRecord],
+    join_metas: Mapping[str, CharacterJoinMetadata] | None = None,
+) -> list[str]:
+    """Return ordered list of character IDs who witnessed turns in the chunk, honoring join cutoffs."""
     candidate_ids: list[str] = []
     seen: set[str] = set()
     for t in turns:
@@ -58,8 +61,17 @@ def compute_episodic_chunk_witnesses(turns: Sequence[TurnNodeRecord]) -> list[st
                 candidate_ids.append(cid)
 
     witnesses: list[str] = []
+    chunk_start_depth = turns[0].depth_index if turns else 0
     for cid in candidate_ids:
-        if any(was_character_present_on_turn(t, cid) for t in turns):
+        jm = (join_metas or {}).get(cid)
+        if (
+            jm is not None
+            and jm.entry_mode == "present_for_stay"
+            and jm.witness_from_depth is not None
+            and chunk_start_depth < jm.witness_from_depth
+        ):
+            continue
+        if any(did_character_witness_turn(t, cid, jm) for t in turns):
             witnesses.append(cid)
     return witnesses
 

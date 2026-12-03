@@ -1,4 +1,5 @@
 import type {
+  AddCampaignCharacterPayload,
   CampaignMajorEventUpdatePayload,
   CampaignRecord,
   CampaignStateBundle,
@@ -85,6 +86,26 @@ export const campaignsApi = {
       {
         method: "POST",
         body: JSON.stringify({ location_id: locationId }),
+      }
+    ),
+
+  addCampaignCharacter: (
+    campaignId: string,
+    payload: AddCampaignCharacterPayload
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/characters`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  removeLeafAddedCharacter: (campaignId: string, characterId: string) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}`,
+      {
+        method: "DELETE",
       }
     ),
 

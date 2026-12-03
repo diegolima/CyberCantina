@@ -1415,3 +1415,34 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+.codex-add-char-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--emerald-fg);
+  background: var(--emerald-bg);
+  border-color: var(--emerald-border);
+}
+
+.codex-add-char-btn:hover:not(:disabled) {
+  background: var(--emerald-bg-hover);
+  border-color: var(--accent-emerald);
+  color: var(--text-primary);
+}
+
+.codex-char-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--rose-fg);
+  background: var(--rose-bg);
+  border-color: var(--rose-border);
+}
+
+.codex-char-undo-btn:hover:not(:disabled) {
+  background: var(--rose-bg-hover);
+  border-color: var(--accent-rose);
+  color: var(--text-primary);
+}

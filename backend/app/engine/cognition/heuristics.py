@@ -376,6 +376,7 @@ def select_cognition_recalled_items(
     *,
     token_budget: int | None = None,
     personal_shard_quota: int = 2,
+    restrict_shared_to_lore: bool = False,
 ) -> list[RecalledMemoryItem]:
     """Merge shared scene items and character-scoped memories with personal shard quota protection.
 
@@ -401,6 +402,12 @@ def select_cognition_recalled_items(
             other_items.append(m)
 
     for m in shared_scene_items:
+        if restrict_shared_to_lore and m.source_type not in (
+            "lore",
+            "location_lore",
+            "container_lore",
+        ):
+            continue
         if m.id in seen_ids:
             continue
         seen_ids.add(m.id)

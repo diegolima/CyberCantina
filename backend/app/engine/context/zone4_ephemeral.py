@@ -837,6 +837,47 @@ def build_zone4_ephemeral_tail_frame(
         else ""
     )
 
+    epistemic_boundaries_block = ""
+    if not is_narrator and not is_solo and present_characters:
+        states_map = all_character_states or {character.id: character_state}
+        floors: dict[str, int] = {}
+        cutoff_lines: list[str] = []
+        for pc in present_characters:
+            pc_st = states_map.get(pc.id)
+            jm = pc_st.join_meta if pc_st is not None else None
+            if jm is None:
+                floors[pc.id] = 0
+                continue
+            if jm.entry_mode == "arrived":
+                floor = jm.joined_at_depth + 1
+                floors[pc.id] = floor
+                cutoff_lines.append(
+                    f"    - {pc.name}: Newly entered on Turn {jm.joined_at_depth}; has ZERO knowledge of campaign events, dialogue, or <recalled_memories_and_lore> at or before Turn {jm.joined_at_depth}."
+                )
+            else:
+                floor = (
+                    jm.witness_from_depth
+                    if jm.witness_from_depth is not None
+                    else jm.joined_at_depth
+                )
+                floors[pc.id] = floor
+                if floor > 0:
+                    cutoff_lines.append(
+                        f"    - {pc.name}: Only witnessed events in {active_location.name} from Turn {floor} onward; has ZERO knowledge of earlier campaign events, prior rooms, or <recalled_memories_and_lore> before Turn {floor}."
+                    )
+        has_mixed_floors = len(set(floors.values())) > 1
+        has_recall_history = any(
+            m.source_type in ("episodic_chunk", "turn_verbatim")
+            for m in recalled_items
+        )
+        if cutoff_lines and (has_mixed_floors or has_recall_history):
+            epistemic_boundaries_block = (
+                "\n  <epistemic_boundaries>\n"
+                + "\n".join(cutoff_lines)
+                + "\n    CRITICAL: Never allow characters listed above to reference, react to, or imply knowledge of events prior to their entry cutoff unless explicitly spoken aloud this turn.\n"
+                "  </epistemic_boundaries>"
+            )
+
     return (
         "<scene_context>\n"
         f"  <world_clock>{describe_world_timestamp(world_snapshot.world_timestamp)}</world_clock>\n"
@@ -844,7 +885,7 @@ def build_zone4_ephemeral_tail_frame(
         f"  <active_location name=\"{active_location.name}\">{spatial_hierarchy_block}{parent_container_block}\n"
         f"    {active_location.description}\n"
         f"    Props & Atmosphere: {env_tags}{local_lore_block}{location_props_block}\n"
-        f"  </active_location>{transition_cue_block}{co_present_section}{party_and_movement_section}{arrivals_block}\n"
+        f"  </active_location>{transition_cue_block}{co_present_section}{party_and_movement_section}{arrivals_block}{epistemic_boundaries_block}\n"
         f"  <connected_locations>\n{exits_text}\n  </connected_locations>\n"
         f"  <recalled_memories_and_lore>\n{memories_text}\n  </recalled_memories_and_lore>\n"
         f"  <auxiliary_prompt_analysis>\n"

@@ -938,9 +938,23 @@ export function buildCampaignCharacterEntries(
   for (const c of participants ?? []) byId.set(c.id, c);
   byId.set(primaryCharacter.id, primaryCharacter);
 
-  const ids = bundle.campaign.participant_character_ids?.length
-    ? bundle.campaign.participant_character_ids
-    : [bundle.campaign.character_id];
+  const allStates = bundle.character_states ?? {};
+  const effectiveStates =
+    allStates[primaryCharacter.id] || !bundle.current_character_state
+      ? allStates
+      : { ...allStates, [primaryCharacter.id]: bundle.current_character_state };
+  const branchStateIds = Object.keys(effectiveStates);
+  const participantIds = bundle.campaign.participant_character_ids;
+  const ids =
+    branchStateIds.length > 0
+      ? participantIds?.length
+        ? branchStateIds.filter(
+            (id) => id === primaryCharacter.id || participantIds.includes(id)
+          )
+        : branchStateIds
+      : participantIds?.length
+        ? participantIds
+        : [bundle.campaign.character_id];
   const orderedIds = [
     primaryCharacter.id,
     ...ids.filter((id) => id !== primaryCharacter.id),
@@ -954,11 +968,6 @@ export function buildCampaignCharacterEntries(
   const activeParties = getActiveParties(bundle);
 
   const locNameRecord = Object.fromEntries(locNames);
-  const allStates = bundle.character_states ?? {};
-  const effectiveStates =
-    allStates[primaryCharacter.id] || !bundle.current_character_state
-      ? allStates
-      : { ...allStates, [primaryCharacter.id]: bundle.current_character_state };
   const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
   const playerReachableIds = unlockLore
     ? undefined

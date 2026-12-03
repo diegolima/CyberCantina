@@ -15,6 +15,7 @@ import {
   Package,
   ScrollText,
   Sparkles,
+  Trash2,
   User,
   UserCheck,
   Users,
@@ -96,6 +97,8 @@ interface CodexCharacterDetailProps {
     topicId: MechanicsTopicId,
     returnTarget?: CodexReturnTarget
   ) => void;
+  canUndoRemove?: boolean;
+  onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
 }
 
 function resolveCharacterInitialTab(
@@ -130,6 +133,8 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   unlockLore = false,
   onOverridePlayerPhysicalState,
   onOpenMechanicsHelp,
+  canUndoRemove = false,
+  onRemoveLeafAddedCharacter,
 }) => {
   const hasState = Boolean(characterEntry?.state);
   const [activeCharTab, setActiveCharTab] = useState<CodexCharacterSubtab>(() =>
@@ -657,6 +662,17 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="codex-detail-title-row">
                 <h3 className="codex-detail-title">{record.name}</h3>
+                {canUndoRemove && onRemoveLeafAddedCharacter && (
+                  <button
+                    type="button"
+                    className="btn btn-sm codex-char-undo-btn"
+                    disabled={isMutatingLocked}
+                    onClick={() => void onRemoveLeafAddedCharacter(record.id)}
+                    title="Undo adding this character on the active leaf turn"
+                  >
+                    <Trash2 size={12} /> Remove (added this turn)
+                  </button>
+                )}
               </div>
               {record.tagline?.trim() && (
                 <div className="codex-character-tagline">{record.tagline}</div>

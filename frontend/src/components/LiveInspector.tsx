@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   MapPin,
+  UserPlus,
   Users,
 } from "lucide-react";
 import type { RightPanelMode } from "../utils/campaignLayout";
@@ -30,6 +31,7 @@ import {
   getCoLocatedPlayerPartyNpcs,
 } from "../utils/partyHelpers";
 import { USER_PARTY_MEMBER_ID } from "../types";
+import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
 import { getEntityPrimaryImage } from "../utils/entityImages";
 import {
   InspectorSection,
@@ -120,6 +122,8 @@ interface LiveInspectorProps {
   onOpenWorldSheet?: () => void;
   onOpenCharacterInCodex?: (characterId: string) => void;
   onOpenPersonaInCodex?: (personaId: string) => void;
+  onOpenAddCharacterModal?: () => void;
+  onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   defaultElsewhereOpen?: boolean;
   isMutatingLocked?: boolean;
@@ -147,6 +151,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   onOpenWorldSheet,
   onOpenCharacterInCodex,
   onOpenPersonaInCodex,
+  onOpenAddCharacterModal,
+  onRemoveLeafAddedCharacter,
   onOpenMechanicsHelp,
   defaultElsewhereOpen = false,
   isMutatingLocked = false,
@@ -175,6 +181,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
 
   // Latest vs previous turn on the active branch, used for "changed this turn" indicators
   const turns = bundle.active_branch_turns;
+  const leafTurn = turns.length > 0 ? turns[turns.length - 1] : undefined;
   const prevTurn = turns.length > 1 ? turns[turns.length - 2] : undefined;
 
   // Participant roster: primary character first, then present, then elsewhere
@@ -408,6 +415,14 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         schedulePill={row.schedulePill}
         showPresenceLabel={showPresenceLabel}
         onOpenInCodex={onOpenCharacterInCodex}
+        canUndoRemove={canUndoLeafAddedCharacter(
+          row.record.id,
+          row.state,
+          bundle.campaign,
+          leafTurn
+        )}
+        onUndoRemove={onRemoveLeafAddedCharacter}
+        isMutatingLocked={isMutatingLocked}
       />
     );
   };
@@ -535,7 +550,20 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
             <Users size={13} color="var(--accent-emerald)" />
             Here
           </span>
-          <span className="inspector-section-meta">{1 + presentRows.length}</span>
+          <span className="inspector-here-actions">
+            {onOpenAddCharacterModal && (
+              <button
+                type="button"
+                className="btn btn-sm inspector-add-char-btn"
+                disabled={isMutatingLocked}
+                onClick={onOpenAddCharacterModal}
+                title="Add another character to this campaign"
+              >
+                <UserPlus size={12} /> + Add Character
+              </button>
+            )}
+            <span className="inspector-section-meta">{1 + presentRows.length}</span>
+          </span>
         </div>
         <PhysicalStateControl
           label={personaName}

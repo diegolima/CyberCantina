@@ -355,6 +355,7 @@
   /* Full-Screen Campaign Modals on Mobile (Story, Context Health, Party) */
   .story-modal-panel,
   .modal-panel.context-health-modal,
+  .modal-panel.add-char-modal,
   .party-modal-card {
     width: 100vw;
     max-width: 100vw;
@@ -473,6 +474,10 @@
   .ui-search-input,
   .ui-search-bar-input,
   .world-filter-select,
+  .add-char-search-input,
+  .add-char-select,
+  .add-char-field input[type="text"],
+  .add-char-field textarea,
   .gm-codex-proposal-field input[type="text"],
   .gm-codex-proposal-field select,
   .gm-codex-proposal-field textarea {
@@ -518,7 +523,8 @@
   .codex-psyche-grid,
   .codex-mechanics-hood-grid,
   .story-chapters-layout,
-  .admin-chapter-settings-grid {
+  .admin-chapter-settings-grid,
+  .add-char-field-grid {
     grid-template-columns: 1fr;
   }
 }

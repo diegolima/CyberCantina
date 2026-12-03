@@ -16,9 +16,11 @@ import {
   Skull,
   User,
   UserCheck,
+  UserPlus,
   X,
 } from "lucide-react";
 import { api } from "../../api";
+import { canUndoLeafAddedCharacter } from "../../utils/midCampaignCharacter";
 import type {
   CharacterObjectiveOverridePayload,
   CodexReturnTarget,
@@ -162,6 +164,10 @@ interface WorldCodexTabProps {
     payload: PhysicalStateOverridePayload
   ) => Promise<void> | void;
   onReturnToWorldTab?: (tab: "map" | "settings") => void;
+  campaignPrimaryCharacterId?: string;
+  leafTurn?: TurnNodeRecord | null;
+  onOpenAddCharacterModal?: () => void;
+  onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
 }
 
 const SECTION_ICON: Record<CodexSectionId, React.ReactNode> = {
@@ -214,7 +220,20 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = ({
   onOverrideCharacterObjective,
   onOverridePlayerPhysicalState,
   onReturnToWorldTab,
+  campaignPrimaryCharacterId,
+  leafTurn,
+  onOpenAddCharacterModal,
+  onRemoveLeafAddedCharacter,
 }) => {
+  const effectiveLeafTurn =
+    leafTurn ??
+    (activeBranchTurns.length > 0
+      ? activeBranchTurns[activeBranchTurns.length - 1]
+      : null);
+  const resolvedPrimaryCharId =
+    campaignPrimaryCharacterId ??
+    campaignCharacters.find((c) => c.isPrimary)?.record.id ??
+    "";
   const canEditWorldLore = !isCampaignMode || (unlockLore && !isMutatingLocked);
   const [activeSection, setActiveSection] = useState<CodexSectionId | null>(() => {
     if (
@@ -1366,6 +1385,13 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = ({
             onOpenMechanicsHelp={(topicId, returnTarget) =>
               handleOpenMechanicsTopic(topicId, returnTarget ?? null)
             }
+            canUndoRemove={canUndoLeafAddedCharacter(
+              hit.characterEntry.record.id,
+              hit.characterEntry.state,
+              resolvedPrimaryCharId ? { character_id: resolvedPrimaryCharId } : null,
+              effectiveLeafTurn
+            )}
+            onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
           />
         );
       }
@@ -1526,6 +1552,17 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = ({
           onOpenMechanicsHelp={(topicId, returnTarget) =>
             handleOpenMechanicsTopic(topicId, returnTarget ?? null)
           }
+          canUndoRemove={
+            selectedChar.kind === "character" && selectedChar.characterEntry
+              ? canUndoLeafAddedCharacter(
+                  selectedChar.characterEntry.record.id,
+                  selectedChar.characterEntry.state,
+                  resolvedPrimaryCharId ? { character_id: resolvedPrimaryCharId } : null,
+                  effectiveLeafTurn
+                )
+              : false
+          }
+          onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
         />
       );
     }
@@ -1640,6 +1677,19 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = ({
               )}
             </div>
           )}
+
+          {isCampaignMode &&
+            activeSection === "major_characters" &&
+            onOpenAddCharacterModal && (
+              <button
+                type="button"
+                className="btn btn-sm codex-add-char-btn"
+                disabled={isMutatingLocked}
+                onClick={onOpenAddCharacterModal}
+              >
+                <UserPlus size={13} /> Add Character
+              </button>
+            )}
 
           {canEditWorldLore &&
             (!activeSection || isEditableCodexSection(activeSection)) && (

@@ -1,5 +1,5 @@
 import React from "react";
-import { BookOpen, Clock, MapPin, User, Users } from "lucide-react";
+import { BookOpen, Clock, MapPin, Trash2, User, Users } from "lucide-react";
 import {
   CharacterRecord,
   CharacterStateSnapshot,
@@ -29,6 +29,12 @@ interface CharacterRowProps {
   showPresenceLabel?: boolean;
   /** Open this character directly in the Codex on the Current tab. */
   onOpenInCodex?: (characterId: string) => void;
+  /** True when the character was added on the active leaf turn and can be undo-removed. */
+  canUndoRemove?: boolean;
+  /** Undo adding this leaf-turn character. */
+  onUndoRemove?: (characterId: string) => void;
+  /** Lock mutating actions during turn streaming or phase 4 updates. */
+  isMutatingLocked?: boolean;
 }
 
 /** Compact clickable character card in the right pane that opens the unified Codex dossier. */
@@ -44,6 +50,9 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
   schedulePill = null,
   showPresenceLabel = true,
   onOpenInCodex,
+  canUndoRemove = false,
+  onUndoRemove,
+  isMutatingLocked = false,
 }) => {
   const care = state.care_state ?? null;
   const composureValue = care ? care.composure : 0.82;
@@ -191,6 +200,21 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
           <BookOpen size={13} className="char-row-open-icon" aria-hidden="true" />
         </span>
       </button>
+      {canUndoRemove && onUndoRemove && (
+        <div className="char-row-undo-bar">
+          <span className="char-row-undo-badge">Added this turn</span>
+          <button
+            type="button"
+            className="char-row-undo-btn"
+            disabled={isMutatingLocked}
+            onClick={() => onUndoRemove(character.id)}
+            aria-label={`Remove ${character.name} (added this turn)`}
+            title="Undo adding this character (available until next turn)"
+          >
+            <Trash2 size={11} /> Remove
+          </button>
+        </div>
+      )}
     </div>
   );
 };

@@ -44,6 +44,8 @@ from typing import Any
 
 from app.engine.context.lore_scope import (
     _PROMPT_SAFETY_MARGIN_TOKENS,
+    did_character_witness_chunk,
+    did_character_witness_turn,
     estimate_messages_tokens,
     get_character_working_window,
     get_immediate_level1_container,
@@ -71,6 +73,31 @@ from app.engine.context.zone4_ephemeral import (
     resolve_character_previous_state,
 )
 
+def append_pending_join_arrival_cues(
+    base_cue: str,
+    *,
+    leaf_turn: TurnNodeRecord,
+    active_location: LocationNode,
+    present_characters: Sequence[CharacterRecord] | None,
+) -> str:
+    """Append concise arrival lines for mid-campaign newcomers with arrival_cue_pending=True."""
+    lines: list[str] = [base_cue.strip()] if base_cue and base_cue.strip() else []
+    states = leaf_turn.character_states or {}
+    for pc in present_characters or ():
+        st = states.get(pc.id)
+        if st is None or st.join_meta is None:
+            continue
+        if (
+            st.join_meta.arrival_cue_pending
+            and st.current_location_id == active_location.id
+            and st.join_meta.join_location_id == active_location.id
+        ):
+            lines.append(
+                f"{pc.name} has just arrived at {active_location.name} and has not witnessed earlier events here."
+            )
+    return "\n".join(lines)
+
+
 def _safe_recent_arrivals_cue(
     *,
     world: WorldRecord,
@@ -83,47 +110,53 @@ def _safe_recent_arrivals_cue(
         if leaf_turn.post_turn and leaf_turn.post_turn.party_event_delta
         else ()
     )
-    if not raw_events:
-        return ""
-    rev_ids = set(leaf_turn.world_snapshot.revealed_edge_ids or ())
-    rev_pairs = resolve_revealed_edge_pairs(world.edges, rev_ids)
-    start_loc_id = next(
-        (loc.id for loc in world.locations if loc.is_starting_location),
-        world.locations[0].id if world.locations else active_location.id,
-    )
-    reachable = compute_non_secret_reachable_location_ids(
-        world.locations,
-        world.edges,
-        start_location_id=start_loc_id,
-        revealed_edge_ids=rev_ids,
-        revealed_edge_pairs=rev_pairs,
-        visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
-        current_location_id=active_location.id,
-    )
-    masked = mask_movement_events_for_player(
-        raw_events,
-        edges=world.edges,
-        revealed_edge_ids=rev_ids,
-        revealed_edge_pairs=rev_pairs,
-        non_secret_reachable_ids=reachable,
-    )
-    present_ids = {c.id for c in present_characters}
-    co_located_parties = {
-        p.id
-        for p in (leaf_turn.world_snapshot.parties or ())
-        if p.location_id == active_location.id
-        and not (p.movement_plan is not None and p.movement_plan.in_transit)
-    }
-    filtered = [
-        ev
-        for ev in masked
-        if (ev.unit_kind == "solo" and ev.character_id in present_ids)
-        or (ev.unit_kind == "party" and ev.party_id in co_located_parties)
-    ]
-    return format_recent_arrivals_cue(
-        filtered,
-        location_names={loc.id: loc.name for loc in world.locations},
-        active_location_id=active_location.id,
+    base_cue = ""
+    if raw_events:
+        rev_ids = set(leaf_turn.world_snapshot.revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(world.edges, rev_ids)
+        start_loc_id = next(
+            (loc.id for loc in world.locations if loc.is_starting_location),
+            world.locations[0].id if world.locations else active_location.id,
+        )
+        reachable = compute_non_secret_reachable_location_ids(
+            world.locations,
+            world.edges,
+            start_location_id=start_loc_id,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
+            current_location_id=active_location.id,
+        )
+        masked = mask_movement_events_for_player(
+            raw_events,
+            edges=world.edges,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            non_secret_reachable_ids=reachable,
+        )
+        present_ids = {c.id for c in (present_characters or ())}
+        co_located_parties = {
+            p.id
+            for p in (leaf_turn.world_snapshot.parties or ())
+            if p.location_id == active_location.id
+            and not (p.movement_plan is not None and p.movement_plan.in_transit)
+        }
+        filtered = [
+            ev
+            for ev in masked
+            if (ev.unit_kind == "solo" and ev.character_id in present_ids)
+            or (ev.unit_kind == "party" and ev.party_id in co_located_parties)
+        ]
+        base_cue = format_recent_arrivals_cue(
+            filtered,
+            location_names={loc.id: loc.name for loc in world.locations},
+            active_location_id=active_location.id,
+        )
+    return append_pending_join_arrival_cues(
+        base_cue,
+        leaf_turn=leaf_turn,
+        active_location=active_location,
+        present_characters=present_characters,
     )
 
 
@@ -164,9 +197,20 @@ async def resolve_phase2_turn_context(
         if decomposed_message is not None
         else decompose_user_message(user_message, present_characters)
     )
+    leaf_turn = branch_turns[-1]
+    join_metas = {
+        c.id: leaf_turn.character_states[c.id].join_meta
+        for c in present_characters
+        if c.id in leaf_turn.character_states
+        and leaf_turn.character_states[c.id].join_meta is not None
+    }
     valid_branch_turn_ids = {t.id for t in branch_turns}
     character_witnessed_turn_ids = {
-        c.id: {t.id for t in branch_turns if was_character_present_on_turn(t, c.id)}
+        c.id: {
+            t.id
+            for t in branch_turns
+            if did_character_witness_turn(t, c.id, join_metas.get(c.id))
+        }
         for c in present_characters
     }
     char_ids = [c.id for c in present_characters]
@@ -202,6 +246,7 @@ async def resolve_phase2_turn_context(
                 character_id=c.id,
                 is_narrator=is_narrator,
                 working_memory_turns=working_memory_turns,
+                join_meta=join_metas.get(c.id),
             )
         }
         for c in present_characters
@@ -210,7 +255,12 @@ async def resolve_phase2_turn_context(
         c.id: (c.start_turn_depth, c.end_turn_depth) for c in episodic_chunks
     }
     episodic_chunk_witnesses = {
-        c.id: set(c.witness_character_ids) for c in episodic_chunks
+        ec.id: {
+            c.id
+            for c in present_characters
+            if did_character_witness_chunk(ec, c.id, branch_turns, join_metas.get(c.id))
+        }
+        for ec in episodic_chunks
     }
     turn_depth_by_id = {t.id: t.depth_index for t in branch_turns}
 
@@ -235,7 +285,6 @@ async def resolve_phase2_turn_context(
         exclude_container_id=imm_container.id if imm_container else None,
     )
 
-    leaf_turn = branch_turns[-1]
     target_elapsed = leaf_turn.world_snapshot.campaign_elapsed_minutes
     all_character_states = {
         c.id: _project_snapshot_to_elapsed(
@@ -300,6 +349,7 @@ async def resolve_phase2_turn_context(
             is_narrator=is_narrator,
             max_user_chars=elevate_user_chars,
             max_prose_chars=elevate_prose_chars,
+            join_meta=join_metas.get(cid),
         )
         for cid, items in per_char_items.items()
     }
@@ -450,7 +500,15 @@ def assemble_four_zone_messages(
         "content": zone1_prompt,
     }
 
-    # Determine where Working Memory (Zone 3) starts, filtering to turns where character was in the room
+    # Determine where Working Memory (Zone 3) starts, filtering to turns witnessed by present cast
+    leaf_turn = branch_turns[-1]
+    cast_for_meta = present_characters or [zone_pov_char]
+    join_metas = {
+        c.id: leaf_turn.character_states[c.id].join_meta
+        for c in cast_for_meta
+        if c.id in leaf_turn.character_states
+        and leaf_turn.character_states[c.id].join_meta is not None
+    }
     max_summarized_depth = max((c.end_turn_depth for c in episodic_chunks), default=-1)
     storyteller_cast = present_characters or [character]
     unsummarized_turns = [
@@ -462,9 +520,14 @@ def assemble_four_zone_messages(
             is_narrator
             or eff_is_solo
             or (
-                any(was_character_present_on_turn(t, c.id) for c in storyteller_cast)
+                any(
+                    did_character_witness_turn(t, c.id, join_metas.get(c.id))
+                    for c in storyteller_cast
+                )
                 if narrative_voice == "storyteller"
-                else was_character_present_on_turn(t, zone_pov_char.id)
+                else did_character_witness_turn(
+                    t, zone_pov_char.id, join_metas.get(zone_pov_char.id)
+                )
             )
         )
     ]
@@ -534,7 +597,6 @@ def assemble_four_zone_messages(
             )
 
     # Zone 4: Ephemeral Turn Frame + latest user message at the very tail
-    leaf_turn = branch_turns[-1]
     target_elapsed = leaf_turn.world_snapshot.campaign_elapsed_minutes
     char_state = _project_snapshot_to_elapsed(
         resolve_character_previous_state(branch_turns, zone_pov_char, active_location.id),
@@ -638,7 +700,19 @@ def assemble_four_zone_messages(
         else settings.memory_config.zone2_budget_share_pct
     )
 
-    active_chunks = list(episodic_chunks)
+    if not is_narrator and not eff_is_solo and present_characters:
+        active_chunks = [
+            ch
+            for ch in episodic_chunks
+            if any(
+                did_character_witness_chunk(
+                    ch, c.id, branch_turns, join_metas.get(c.id)
+                )
+                for c in present_characters
+            )
+        ]
+    else:
+        active_chunks = list(episodic_chunks)
     zone2, initial_lod_tiers = render_zone2_lod_episodic_summary(
         active_chunks,
         lod_summary_chunks=eff_lod_chunks,

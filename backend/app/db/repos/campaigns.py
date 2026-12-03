@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 import uuid
 from collections.abc import Sequence
 
 from app.engine.affective_engine import seed_initial_care_state
 from app.engine.movement import build_movement_plan, is_world_clock_parseable
-from app.engine.parties import default_party_name
-from app.schemas.character import CharacterStateSnapshot, CognitionBlock, dump_items_json
+from app.engine.parties import default_party_name, elect_party_leader
+from app.schemas.character import (
+    CharacterJoinEntryMode,
+    CharacterJoinMetadata,
+    CharacterObjective,
+    CharacterStateSnapshot,
+    CognitionBlock,
+    dump_items_json,
+)
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID,
     MovementPlan,
@@ -25,16 +33,36 @@ from app.schemas.turn import (
     NarrativeVoice,
     PostTurnStateDelta,
     PreTurnAnalysis,
+    TurnNodeRecord,
     WorldStateSnapshot,
 )
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.db.repos.base import (
+    CharacterAlreadyInBranchError,
     ForbiddenMovementPlanError,
+    LeafCharacterRemovalForbiddenError,
     _delete_campaign_rows,
     _dump_arc_objective_json,
     _dump_care_state_json,
+    _dump_join_meta_json,
+    _dump_movement_plan_json,
     utc_now_iso,
 )
+
+
+def compute_continuous_stay_start(
+    branch_turns: Sequence[TurnNodeRecord],
+    active_location_id: str,
+) -> tuple[str, int]:
+    """Return (earliest_turn_id, earliest_depth_index) for the unbroken suffix at active_location_id."""
+    if not branch_turns:
+        raise ValueError("Cannot compute continuous stay without branch turns.")
+    earliest = branch_turns[-1]
+    for turn in reversed(branch_turns):
+        if turn.world_snapshot.active_location_id != active_location_id:
+            break
+        earliest = turn
+    return earliest.id, int(earliest.depth_index)
 
 
 def _seed_objective_at_depth(char, depth: int):
@@ -543,6 +571,14 @@ class CampaignsMixin:
         campaign_id: str,
         character_id: str,
         location_id: str | None = None,
+        *,
+        entry_mode: CharacterJoinEntryMode = "arrived",
+        arc_objective_summary: str | None = None,
+        arc_objective_deadline: str | None = None,
+        arc_objective_set: bool = False,
+        active_want: str | None = None,
+        active_plan: str | None = None,
+        movement_plan_spec: dict[str, Any] | None = None,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
         """Register an additional character in an active campaign and initialize their state at the current leaf turn."""
@@ -555,9 +591,103 @@ class CampaignsMixin:
                 f"Character '{character_id}' is archived or deleted and cannot be added to a campaign."
             )
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        target_loc_id = location_id or leaf_turn.world_snapshot.active_location_id
-        # Validate location exists
-        self.get_location(target_loc_id)
+        if character_id in leaf_turn.character_states:
+            raise CharacterAlreadyInBranchError(
+                f"Character '{character_id}' is already active on this branch."
+            )
+
+        active_loc_id = leaf_turn.world_snapshot.active_location_id
+        target_loc_id = (location_id or "").strip() or active_loc_id
+
+        branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+        valid_turn_ids = {t.id for t in branch_turns}
+        world = self.get_world(
+            campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id
+        )
+        valid_locs_by_id = {loc.id: loc for loc in world.locations}
+        if target_loc_id not in valid_locs_by_id:
+            # Verify whether target_loc_id exists in another world (422) vs missing (404)
+            self.get_location(target_loc_id)
+            raise ValueError(
+                f"Location '{target_loc_id}' does not belong to world '{campaign.world_id}'."
+            )
+
+        unlock_lore = bool(campaign.world_settings.unlock_lore)
+        if not unlock_lore:
+            reachable_ids = self._resolve_player_reachable_ids(
+                world=world, leaf_turn=leaf_turn
+            )
+            if target_loc_id not in reachable_ids:
+                raise ForbiddenMovementPlanError(
+                    f"Target location '{target_loc_id}' is gated behind an undiscovered secret passage."
+                )
+
+        if entry_mode == "present_for_stay" and target_loc_id != active_loc_id:
+            raise ValueError(
+                "Continuous-stay context ('present_for_stay') is only valid when placing a character in the current location."
+            )
+
+        built_plan: MovementPlan | None = None
+        if movement_plan_spec and not movement_plan_spec.get("clear", False):
+            if target_loc_id == active_loc_id:
+                raise ValueError(
+                    "Off-screen movement plans cannot be assigned when placing a character in the current room."
+                )
+            built_plan = self._validate_and_build_movement_plan(
+                world=world,
+                leaf_turn=leaf_turn,
+                unlock_lore=unlock_lore,
+                unit_location_id=target_loc_id,
+                mode=movement_plan_spec.get("mode", "manual"),
+                target_location_ids=list(movement_plan_spec.get("target_location_ids") or []),
+                routine_entries=list(movement_plan_spec.get("routine_entries") or []),
+                loop=bool(movement_plan_spec.get("loop", False)),
+                dwell_minutes=int(movement_plan_spec.get("dwell_minutes") or 0),
+                unit_speed_modifier=float(movement_plan_spec.get("unit_speed_modifier") or 1.0),
+                known_secret_links=movement_plan_spec.get("known_secret_links"),
+                bypass_blocked_links=movement_plan_spec.get("bypass_blocked_links"),
+            )
+
+        if arc_objective_set:
+            clean_summary = (arc_objective_summary or "").strip()
+            if not clean_summary:
+                joined_objective = None
+            else:
+                clean_deadline = (arc_objective_deadline or "").strip() or None
+                joined_objective = CharacterObjective(
+                    summary=clean_summary,
+                    deadline_cue=clean_deadline,
+                    set_at_turn_depth=max(0, int(leaf_turn.depth_index)),
+                )
+        else:
+            joined_objective = _seed_objective_at_depth(char, leaf_turn.depth_index)
+
+        resolved_want = (active_want or "").strip() or char.baseline_psyche.default_want
+        resolved_plan = (active_plan or "").strip() or char.baseline_psyche.default_plan
+
+        if entry_mode == "present_for_stay":
+            witness_tid, witness_depth = compute_continuous_stay_start(
+                branch_turns, target_loc_id
+            )
+            join_meta = CharacterJoinMetadata(
+                joined_at_turn_id=leaf_turn.id,
+                joined_at_depth=max(0, int(leaf_turn.depth_index)),
+                join_location_id=target_loc_id,
+                entry_mode="present_for_stay",
+                witness_from_turn_id=witness_tid,
+                witness_from_depth=witness_depth,
+                arrival_cue_pending=False,
+            )
+        else:
+            join_meta = CharacterJoinMetadata(
+                joined_at_turn_id=leaf_turn.id,
+                joined_at_depth=max(0, int(leaf_turn.depth_index)),
+                join_location_id=target_loc_id,
+                entry_mode="arrived",
+                witness_from_turn_id=None,
+                witness_from_depth=None,
+                arrival_cue_pending=(target_loc_id == active_loc_id),
+            )
 
         joined_care = seed_initial_care_state(
             char.baseline_psyche,
@@ -575,17 +705,15 @@ class CampaignsMixin:
                 """,
                 (campaign_id, char.id, leaf_turn.id, now),
             )
-            joined_objective = _seed_objective_at_depth(char, leaf_turn.depth_index)
             conn.execute(
                 """
                 INSERT INTO character_states (
                     turn_id, character_id, current_location_id, mood_label,
                     valence, arousal, active_want, active_plan, relationship_notes_json,
-                    equipped_json, inventory_json, affective_state_json, arc_objective_json
+                    equipped_json, inventory_json, affective_state_json, arc_objective_json,
+                    movement_plan_json, join_meta_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(turn_id, character_id) DO UPDATE SET
-                    current_location_id = excluded.current_location_id
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     leaf_turn.id,
@@ -594,16 +722,143 @@ class CampaignsMixin:
                     char.baseline_psyche.mood_label,
                     char.baseline_psyche.valence,
                     char.baseline_psyche.arousal,
-                    char.baseline_psyche.default_want,
-                    char.baseline_psyche.default_plan,
+                    resolved_want,
+                    resolved_plan,
                     json.dumps({"user": "Acquaintance / Uncertain trust"}),
                     dump_items_json(char.equipped),
                     dump_items_json(char.inventory),
                     _dump_care_state_json(joined_care),
                     _dump_arc_objective_json(joined_objective),
+                    _dump_movement_plan_json(built_plan),
+                    _dump_join_meta_json(join_meta),
                 ),
             )
             conn.commit()
+        finally:
+            conn.close()
+
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def remove_leaf_added_character(
+        self,
+        campaign_id: str,
+        character_id: str,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Undo adding a character on the current leaf turn before any subsequent turn advances."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise RuntimeError(f"Campaign '{campaign_id}' has no active leaf turn")
+
+        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
+        st = leaf_turn.character_states.get(character_id)
+        if st is None:
+            raise KeyError(
+                f"Character '{character_id}' is not present on the active turn of campaign '{campaign_id}'."
+            )
+        if character_id == campaign.character_id:
+            raise LeafCharacterRemovalForbiddenError(
+                "The campaign's primary character cannot be removed."
+            )
+        if leaf_turn.actor_id == character_id:
+            raise LeafCharacterRemovalForbiddenError(
+                "Cannot remove the character who spoke on the active turn."
+            )
+        if st.join_meta is None or st.join_meta.joined_at_turn_id != leaf_turn.id:
+            raise LeafCharacterRemovalForbiddenError(
+                "Only characters added on the current leaf turn can be removed."
+            )
+
+        reconciled_parties: list[PartyRecord] = []
+        parties_changed = False
+        solo_plan_transfers: dict[str, MovementPlan] = {}
+        name_map = self._load_character_names(list(leaf_turn.character_states.keys()))
+        for party in leaf_turn.world_snapshot.parties or ():
+            if character_id not in party.member_ids:
+                reconciled_parties.append(party)
+                continue
+            parties_changed = True
+            remaining = [mid for mid in party.member_ids if mid != character_id]
+            if USER_PARTY_MEMBER_ID in remaining:
+                if len(remaining) >= 2:
+                    reconciled_parties.append(
+                        party.model_copy(
+                            update={
+                                "member_ids": remaining,
+                                "leader_id": USER_PARTY_MEMBER_ID,
+                            }
+                        )
+                    )
+            else:
+                if len(remaining) >= 2:
+                    next_leader = elect_party_leader(
+                        remaining, current_leader_id=party.leader_id
+                    )
+                    reconciled_parties.append(
+                        party.model_copy(
+                            update={
+                                "member_ids": remaining,
+                                "leader_id": next_leader,
+                                "name": default_party_name(remaining, name_map),
+                            }
+                        )
+                    )
+                elif len(remaining) == 1 and party.movement_plan is not None:
+                    sole_id = remaining[0]
+                    sole_st = leaf_turn.character_states.get(sole_id)
+                    if sole_st is not None and sole_st.movement_plan is None:
+                        solo_plan_transfers[sole_id] = party.movement_plan
+
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                "DELETE FROM character_states WHERE turn_id = ? AND character_id = ?",
+                (leaf_turn.id, character_id),
+            )
+            if parties_changed:
+                conn.execute(
+                    "UPDATE world_state_snapshots SET parties_json = ? WHERE turn_id = ?",
+                    (
+                        json.dumps([p.model_dump() for p in reconciled_parties]),
+                        leaf_turn.id,
+                    ),
+                )
+            for sole_id, transferred_plan in solo_plan_transfers.items():
+                conn.execute(
+                    "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
+                    (_dump_movement_plan_json(transferred_plan), leaf_turn.id, sole_id),
+                )
+
+            still_in_campaign = conn.execute(
+                """
+                SELECT 1 FROM character_states cs
+                JOIN turn_nodes t ON t.id = cs.turn_id
+                WHERE t.campaign_id = ? AND cs.character_id = ?
+                LIMIT 1
+                """,
+                (campaign_id, character_id),
+            ).fetchone()
+            if not still_in_campaign:
+                conn.execute(
+                    "DELETE FROM campaign_characters WHERE campaign_id = ? AND character_id = ?",
+                    (campaign_id, character_id),
+                )
+                conn.execute(
+                    "DELETE FROM campaign_character_memories WHERE campaign_id = ? AND character_id = ?",
+                    (campaign_id, character_id),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM vector_entries
+                    WHERE campaign_id = ? AND source_type = 'character_shard' AND character_id = ?
+                    """,
+                    (campaign_id, character_id),
+                )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 

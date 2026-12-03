@@ -79,6 +79,7 @@ from app.schemas.affective import (
     VisibilityScope,
 )
 from app.schemas.character import (
+    CharacterJoinMetadata,
     CharacterObjective,
     CharacterRecord,
     CharacterStateSnapshot,
@@ -1694,6 +1695,11 @@ async def run_phase5_post_turn_clerk(
                 care_state=projected_care,
                 physical_stance=next_stance,
                 physical_context=next_ctx,
+                join_meta=(
+                    prev_st.join_meta.without_pending_arrival_cue()
+                    if prev_st.join_meta is not None
+                    else None
+                ),
             )
             updated_states_by_char[ch.id] = (
                 base_snap
@@ -1831,6 +1837,11 @@ async def run_phase5_post_turn_clerk(
                 persona_knowledge_provenance=dict(prev_st.persona_knowledge_provenance),
                 physical_stance=next_stance,
                 physical_context=next_ctx,
+                join_meta=(
+                    prev_st.join_meta.without_pending_arrival_cue()
+                    if prev_st.join_meta is not None
+                    else None
+                ),
             )
 
             # Python-enforced epistemic visibility ceiling
@@ -2164,6 +2175,11 @@ async def run_phase5_post_turn_clerk(
                         "movement_plan": next_plan,
                         "physical_stance": next_st,
                         "physical_context": next_ctx,
+                        "join_meta": (
+                            base_prev.join_meta.without_pending_arrival_cue()
+                            if base_prev.join_meta is not None
+                            else None
+                        ),
                     }
                 )
                 updated_states_by_char[cid] = materialize_snapshot_with_care(
@@ -2175,6 +2191,11 @@ async def run_phase5_post_turn_clerk(
                         "turn_id": completed_turn.id,
                         "current_location_id": next_loc,
                         "movement_plan": next_plan,
+                        "join_meta": (
+                            base_prev.join_meta.without_pending_arrival_cue()
+                            if base_prev.join_meta is not None
+                            else None
+                        ),
                     }
                 )
 
@@ -2597,7 +2618,18 @@ async def run_phase5_post_turn_clerk(
         )
 
     if needs_chunk_summary and summary_output is not None:
-        chunk_witnesses = compute_episodic_chunk_witnesses(chunk_slice)
+        chunk_join_metas: dict[str, CharacterJoinMetadata] = {}
+        for t in chunk_slice:
+            for cid, cst in (t.character_states or {}).items():
+                if cst.join_meta is not None:
+                    chunk_join_metas[cid] = cst.join_meta
+        for cid, cst in updated_states_by_char.items():
+            if cst.join_meta is not None:
+                chunk_join_metas[cid] = cst.join_meta
+        chunk_witnesses = compute_episodic_chunk_witnesses(
+            chunk_slice,
+            join_metas=chunk_join_metas,
+        )
         chunk_salience = compute_episodic_chunk_salience(
             chunk_slice,
             extracted_memories=(

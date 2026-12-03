@@ -39,7 +39,8 @@
 | `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/generate/stream` | `app.routers.campaign_routes.chapter_routes.stream_campaign_chapter_generation` | — | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/merge` | `app.routers.campaign_routes.chapter_routes.merge_campaign_chapters` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/split` | `app.routers.campaign_routes.chapter_routes.split_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
-| `POST` | `/api/campaigns/{campaign_id}/characters` | `app.routers.campaign_routes.crud_and_state.add_campaign_character` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/characters` | `app.routers.campaign_routes.crud_and_state.add_campaign_character` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `DELETE` | `/api/campaigns/{campaign_id}/characters/{character_id}` | `app.routers.campaign_routes.crud_and_state.remove_campaign_character` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_character_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/memories` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_memories` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/characters/{character_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -893,6 +894,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/inspector/AddCampaignCharacterModal.tsx` |
 | `frontend/src/components/inspector/AgentChangesModal.tsx` |
 | `frontend/src/components/inspector/CharacterRow.tsx` |
 | `frontend/src/components/inspector/InspectorLocationCard.tsx` |
@@ -1125,6 +1127,7 @@ erDiagram
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
 | `frontend/src/utils/mentions.ts` |
+| `frontend/src/utils/midCampaignCharacter.ts` |
 | `frontend/src/utils/movementHelpers.ts` |
 | `frontend/src/utils/narratorCognition.ts` |
 | `frontend/src/utils/navigationHistory.ts` |

@@ -161,6 +161,7 @@ async def run_character_cognition_agent(
         shared_scene_items,
         character_recalled_items,
         token_budget=recall_budget_cognition_tokens,
+        restrict_shared_to_lore=True,
     )
     recalled_text = "\n".join(
         f"  - [{m.source_type.upper()}] {m.title}: {m.short_content if (m.render_form == 'short' and m.short_content) else m.content}"
@@ -395,6 +396,7 @@ async def run_character_cognition_agent(
         branch_turns or (),
         character.id,
         max_tokens=350,
+        join_meta=previous_state.join_meta,
     )
     synopsis_section = (
         f"Story So Far (Witnessed Episode Synopses):\n{witnessed_synopses}\n\n"
@@ -409,6 +411,7 @@ async def run_character_cognition_agent(
         character_name_map=character_name_map,
         max_turns=3,
         max_tokens=300,
+        join_meta=previous_state.join_meta,
     )
     recent_tail_section = (
         f"Recent Scene Exchanges (Witnessed):\n{recent_tail_text}\n\n"
@@ -1144,8 +1147,8 @@ async def generate_clerk_cognition(
         previous_state=previous_state,
         active_location=active_location,
         neighbors=neighbors,
-        shared_scene_items=recalled_items,
-        character_recalled_items=[],
+        shared_scene_items=[],
+        character_recalled_items=recalled_items,
         pre_turn=pre_turn,
         co_present_characters=[],
         prior_cues=None,

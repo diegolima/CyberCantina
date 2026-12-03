@@ -63,6 +63,7 @@ from app.db.provider_store import ProviderStore
 from app.db.repos.turns import resolve_effective_location_props
 from app.engine.phase1_pre import run_phase1_pre_analysis, select_prioritized_known_entities
 from app.engine.phase2_context import (
+    append_pending_join_arrival_cues,
     assemble_four_zone_messages,
     merge_zone4_recalled_items,
     resolve_actor_context_ceiling,
@@ -241,7 +242,11 @@ async def _execute_turn_stream_events_unlocked(
     primary_character = repo.get_character(
         campaign.character_id, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids
     )
-    participant_ids = campaign.participant_character_ids or [campaign.character_id]
+    participant_ids = (
+        list(parent_turn.character_states.keys())
+        if parent_turn.character_states
+        else [campaign.character_id]
+    )
     participants: list[CharacterRecord] = []
     for cid in participant_ids:
         try:
@@ -355,8 +360,8 @@ async def _execute_turn_stream_events_unlocked(
         c
         for c in participants
         if c.id not in in_transit_ids
-        and parent_turn.character_states.get(c.id, parent_turn.character_state).current_location_id
-        == active_location.id
+        and c.id in parent_turn.character_states
+        and parent_turn.character_states[c.id].current_location_id == active_location.id
     ]
 
     parent_ped = parent_turn.post_turn.party_event_delta if parent_turn.post_turn else None
@@ -398,6 +403,12 @@ async def _execute_turn_stream_events_unlocked(
         present_arrival_events,
         location_names={loc.id: loc.name for loc in world.locations},
         active_location_id=active_location.id,
+    )
+    recent_arrivals_cue = append_pending_join_arrival_cues(
+        recent_arrivals_cue,
+        leaf_turn=parent_turn,
+        active_location=active_location,
+        present_characters=present_characters,
     )
 
     # Collect secret-safe active-scene and world-pool entity candidates (prioritized once effective_user_message is resolved)
@@ -1455,6 +1466,11 @@ async def _execute_turn_stream_events_unlocked(
         active_location.id if character.id in present_char_ids else primary_true_loc_id
     )
     canonical_primary_care = base_primary_care.model_copy(update={"is_provisional": False})
+    next_primary_join_meta = (
+        base_primary_state.join_meta.without_pending_arrival_cue()
+        if base_primary_state.join_meta is not None
+        else None
+    )
     canonical_primary_state = materialize_snapshot_with_care(
         base_primary_state, canonical_primary_care
     ).model_copy(
@@ -1465,6 +1481,7 @@ async def _execute_turn_stream_events_unlocked(
             "active_want": base_primary_state.active_want,
             "active_plan": base_primary_state.active_plan,
             "arc_objective": base_primary_state.arc_objective,
+            "join_meta": next_primary_join_meta,
         }
     )
     initial_char_state = CharacterStateSnapshot(
@@ -1490,6 +1507,7 @@ async def _execute_turn_stream_events_unlocked(
         movement_plan=base_primary_state.movement_plan,
         physical_stance=base_primary_state.physical_stance,
         physical_context=base_primary_state.physical_context,
+        join_meta=next_primary_join_meta,
     )
 
     # Seed all participant character states so UI doesn't drop co-present character state
@@ -1497,7 +1515,15 @@ async def _execute_turn_stream_events_unlocked(
     canonical_extra_states = []
     for p in participants:
         if p.id != character.id and p.id in context_bundle.all_character_states:
-            st = context_bundle.all_character_states[p.id].model_copy(update={"turn_id": new_turn_id})
+            raw_extra = context_bundle.all_character_states[p.id]
+            next_extra_join_meta = (
+                raw_extra.join_meta.without_pending_arrival_cue()
+                if raw_extra.join_meta is not None
+                else None
+            )
+            st = raw_extra.model_copy(
+                update={"turn_id": new_turn_id, "join_meta": next_extra_join_meta}
+            )
             p_base_care = ensure_snapshot_care_state(
                 st,
                 p.baseline_psyche,
@@ -1876,7 +1902,19 @@ async def retry_turn_phase5(
                 campaign_id=campaign.id,
                 valid_turn_ids=valid_turn_ids,
             )
-            participant_ids = campaign.participant_character_ids or [campaign.character_id]
+            retry_state_ids = list(
+                dict.fromkeys(
+                    [
+                        *(saved_turn.character_states.keys() if saved_turn.character_states else ()),
+                        *(
+                            parent_turn.character_states.keys()
+                            if parent_turn is not None and parent_turn.character_states
+                            else ()
+                        ),
+                    ]
+                )
+            )
+            participant_ids = retry_state_ids or [campaign.character_id]
             participants: list[CharacterRecord] = []
             for cid in participant_ids:
                 try:

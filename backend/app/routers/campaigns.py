@@ -106,6 +106,7 @@ from app.routers.campaign_routes.crud_and_state import (  # noqa: F401
     list_campaigns,
     create_campaign,
     add_campaign_character,
+    remove_campaign_character,
     get_campaign_player_turn_state,
     delete_campaign,
     get_campaign_state,

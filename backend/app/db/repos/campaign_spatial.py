@@ -21,7 +21,11 @@ from app.engine.parties import (
     resolve_character_location_override,
     resolve_location_override_movement,
 )
-from app.db.repos.base import ForbiddenMovementPlanError, _dump_movement_plan_json
+from app.db.repos.base import (
+    ForbiddenMovementPlanError,
+    _dump_join_meta_json,
+    _dump_movement_plan_json,
+)
 from app.schemas.character import CharacterObjective, CognitionBlock
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID,
@@ -451,12 +455,10 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             )
 
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        participant_set = set(campaign.participant_character_ids or [campaign.character_id]) | set(
-            leaf_turn.character_states.keys()
-        )
+        participant_set = set(leaf_turn.character_states.keys())
         if character_id not in participant_set:
             raise ValueError(
-                f"Character '{character_id}' is not a participant in campaign '{campaign_id}'."
+                f"Character '{character_id}' is not a participant on the active turn of campaign '{campaign_id}'."
             )
 
         all_char_locations = {
@@ -517,7 +519,35 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                     location_changed=(target_loc.id != prev_st.current_location_id),
                     time_elapsed_minutes=0,
                 )
-                if has_updated_char_plan:
+                clear_join_arrival = bool(
+                    prev_st.join_meta is not None
+                    and prev_st.join_meta.arrival_cue_pending
+                    and target_loc.id != prev_st.join_meta.join_location_id
+                )
+                next_join_meta_json = (
+                    _dump_join_meta_json(prev_st.join_meta.without_pending_arrival_cue())
+                    if clear_join_arrival and prev_st.join_meta is not None
+                    else None
+                )
+                if has_updated_char_plan and clear_join_arrival:
+                    conn.execute(
+                        """
+                        UPDATE character_states
+                        SET current_location_id = ?, physical_stance = ?, physical_context = ?,
+                            movement_plan_json = ?, join_meta_json = ?
+                        WHERE turn_id = ? AND character_id = ?
+                        """,
+                        (
+                            target_loc.id,
+                            next_stance,
+                            next_ctx,
+                            _dump_movement_plan_json(updated_char_plan),
+                            next_join_meta_json,
+                            leaf_turn.id,
+                            character_id,
+                        ),
+                    )
+                elif has_updated_char_plan:
                     conn.execute(
                         """
                         UPDATE character_states
@@ -530,6 +560,23 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
                             next_stance,
                             next_ctx,
                             _dump_movement_plan_json(updated_char_plan),
+                            leaf_turn.id,
+                            character_id,
+                        ),
+                    )
+                elif clear_join_arrival:
+                    conn.execute(
+                        """
+                        UPDATE character_states
+                        SET current_location_id = ?, physical_stance = ?, physical_context = ?,
+                            join_meta_json = ?
+                        WHERE turn_id = ? AND character_id = ?
+                        """,
+                        (
+                            target_loc.id,
+                            next_stance,
+                            next_ctx,
+                            next_join_meta_json,
                             leaf_turn.id,
                             character_id,
                         ),
@@ -593,12 +640,10 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             raise ValueError(f"Campaign '{campaign_id}' has no active turn")
 
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        participant_set = set(campaign.participant_character_ids or [campaign.character_id]) | set(
-            leaf_turn.character_states.keys()
-        )
+        participant_set = set(leaf_turn.character_states.keys())
         if character_id not in participant_set:
             raise ValueError(
-                f"Character '{character_id}' is not a participant in campaign '{campaign_id}'."
+                f"Character '{character_id}' is not a participant on the active turn of campaign '{campaign_id}'."
             )
 
         norm_stance = normalize_physical_stance(physical_stance)
@@ -639,12 +684,10 @@ class CampaignMapOpsMixin(CampaignMapUpdateMixin, CampaignLoreItemsMixin):
             raise ValueError(f"Campaign '{campaign_id}' has no active turn")
 
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        participant_set = set(campaign.participant_character_ids or [campaign.character_id]) | set(
-            leaf_turn.character_states.keys()
-        )
+        participant_set = set(leaf_turn.character_states.keys())
         if character_id not in participant_set:
             raise ValueError(
-                f"Character '{character_id}' is not a participant in campaign '{campaign_id}'."
+                f"Character '{character_id}' is not a participant on the active turn of campaign '{campaign_id}'."
             )
 
         existing_state = leaf_turn.character_states.get(character_id)

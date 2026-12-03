@@ -168,6 +168,10 @@ interface WorldInspectorModalProps {
     payload: PhysicalStateOverridePayload
   ) => Promise<void> | void;
   onRequestSeedUpdate?: (world: WorldRecord) => void;
+  campaignPrimaryCharacterId?: string;
+  leafTurn?: TurnNodeRecord | null;
+  onOpenAddCharacterModal?: () => void;
+  onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
 }
 
 export type WorldTab = "base" | "media" | "map" | "codex" | "settings" | "unsupported";
@@ -216,6 +220,10 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
   onOverrideCharacterObjective,
   onOverridePlayerPhysicalState,
   onRequestSeedUpdate,
+  campaignPrimaryCharacterId,
+  leafTurn,
+  onOpenAddCharacterModal,
+  onRemoveLeafAddedCharacter,
 }) => {
   const isCampaignMode = mode === "campaign";
   const [activeTab, setActiveTab] = useState<WorldTab>(() =>
@@ -1444,6 +1452,10 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = ({
             onOverrideCharacterPhysicalState={onOverrideCharacterPhysicalState}
             onOverrideCharacterObjective={onOverrideCharacterObjective}
             onOverridePlayerPhysicalState={onOverridePlayerPhysicalState}
+            campaignPrimaryCharacterId={campaignPrimaryCharacterId}
+            leafTurn={leafTurn}
+            onOpenAddCharacterModal={onOpenAddCharacterModal}
+            onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
             onUpdateLoreNodes={(updater) => {
               setLoreNodes(updater);
               if (isCampaignMode) {

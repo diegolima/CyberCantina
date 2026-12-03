@@ -9,6 +9,7 @@ import type {
 } from "./affective";
 import type { CampaignChapterRecord } from "./chapter";
 import type {
+  CharacterJoinEntryMode,
   CharacterObjective,
   CharacterRecord,
   CharacterStateSnapshot,
@@ -21,6 +22,7 @@ import type {
   PreTurnAnalysis,
 } from "./mechanics";
 import type {
+  MovementPlanUpdatePayload,
   PartyActionSpec,
   PartyEventDelta,
   PartyRecord,
@@ -743,6 +745,17 @@ export interface CampaignTurnSendOptions {
   routeOverrideRuleId?: string | null;
   releaseStickyRoute?: boolean;
   proseGuidance?: string | null;
+}
+
+export interface AddCampaignCharacterPayload {
+  character_id: string;
+  location_id: string;
+  entry_mode?: CharacterJoinEntryMode;
+  arc_objective_summary?: string | null;
+  arc_objective_deadline?: string | null;
+  active_want?: string | null;
+  active_plan?: string | null;
+  movement_plan?: MovementPlanUpdatePayload | null;
 }
 
 export interface CampaignStreamError {

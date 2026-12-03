@@ -9,7 +9,9 @@ from app.auth import get_current_user
 from app.db.repository import (
     UNSET,
     ChapterBoundaryConflictError,
+    CharacterAlreadyInBranchError,
     ForbiddenMovementPlanError,
+    LeafCharacterRemovalForbiddenError,
 )
 from app.dependencies import (
     get_effective_user_model_settings,
@@ -57,7 +59,10 @@ from app.schemas.turn import (
 )
 from app.schemas.world import resolve_revealed_edge_pairs
 from app.security.log_sanitize import sanitize_log_value
-from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
+from app.routers.campaign_routes.turn_streaming import (
+    _RELAY_ERROR_MESSAGES,
+    _assert_parent_turn_finalized,
+)
 from fastapi import (
     BackgroundTasks,
     Depends,
@@ -315,27 +320,85 @@ async def create_campaign(
 
 
 @router.post("/api/campaigns/{campaign_id}/characters", response_model=CampaignStateBundle)
-def add_campaign_character(
+async def add_campaign_character(
     campaign_id: str,
     req: CampaignAddCharacterRequest,
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
-    """Add an additional character to a campaign (optionally stationed at a specific location_id)."""
-    repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
-        return repo.add_character_to_campaign(
-            campaign_id=campaign_id,
-            character_id=req.character_id,
-            location_id=req.location_id,
-            owner_id=current_user.id,
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Campaign, character, or location not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Archived or deleted characters cannot be added to a campaign.",
-        ) from exc
+    """Add an additional character to a campaign with location, initial state, and optional movement plan."""
+    async with campaign_turn_gate.lock_for(campaign_id):
+        repo = _resolve_facade_attr("get_repo", get_repo)()
+        fields_set = req.model_fields_set
+
+        def _run() -> CampaignStateBundle:
+            camp = repo.get_campaign(campaign_id, owner_id=current_user.id)
+            if camp.active_leaf_turn_id:
+                leaf_turn = repo.get_turn_node(camp.active_leaf_turn_id)
+                _assert_parent_turn_finalized(leaf_turn)
+            return repo.add_character_to_campaign(
+                campaign_id=campaign_id,
+                character_id=req.character_id,
+                location_id=req.location_id,
+                entry_mode=req.entry_mode,
+                arc_objective_summary=req.arc_objective_summary,
+                arc_objective_deadline=req.arc_objective_deadline,
+                arc_objective_set=("arc_objective_summary" in fields_set),
+                active_want=req.active_want,
+                active_plan=req.active_plan,
+                movement_plan_spec=(
+                    req.movement_plan.model_dump() if req.movement_plan is not None else None
+                ),
+                owner_id=current_user.id,
+            )
+
+        try:
+            return await asyncio.to_thread(_run)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Campaign, character, or location not found.") from exc
+        except CharacterAlreadyInBranchError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ForbiddenMovementPlanError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Secret locations, secret links, or link overrides require GM Mode.",
+            ) from exc
+        except ValueError as exc:
+            msg = str(exc)
+            if "archived or deleted" in msg:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Archived or deleted characters cannot be added to a campaign.",
+                ) from exc
+            raise HTTPException(status_code=422, detail=msg) from exc
+
+
+@router.delete("/api/campaigns/{campaign_id}/characters/{character_id}", response_model=CampaignStateBundle)
+async def remove_campaign_character(
+    campaign_id: str,
+    character_id: str,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Undo adding a character on the active leaf turn before any subsequent turn advances."""
+    async with campaign_turn_gate.lock_for(campaign_id):
+        repo = _resolve_facade_attr("get_repo", get_repo)()
+
+        def _run() -> CampaignStateBundle:
+            camp = repo.get_campaign(campaign_id, owner_id=current_user.id)
+            if camp.active_leaf_turn_id:
+                leaf_turn = repo.get_turn_node(camp.active_leaf_turn_id)
+                _assert_parent_turn_finalized(leaf_turn)
+            return repo.remove_leaf_added_character(
+                campaign_id=campaign_id,
+                character_id=character_id,
+                owner_id=current_user.id,
+            )
+
+        try:
+            return await asyncio.to_thread(_run)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Campaign or character not found on active turn.") from exc
+        except LeafCharacterRemovalForbiddenError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/api/campaigns/{campaign_id}/persona-state", response_model=PersonaTurnStateSnapshot | None)
@@ -835,8 +898,19 @@ async def suggest_campaign_movement_plan(
     else:
         cid = (req.unit_id or "").strip()
         ch = bundle.character_records.get(cid)
-        if ch is None and req.unit_id:
-            raise HTTPException(status_code=404, detail=f"Character '{cid}' not found in campaign.")
+        if ch is None and cid:
+            try:
+                ch = repo.get_character(cid, owner_id=current_user.id)
+            except KeyError as exc:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Character '{cid}' not found.",
+                ) from exc
+            if ch.pending_deletion:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Archived or deleted characters cannot be routed.",
+                )
         if ch is not None:
             c_party = find_member_party(snap.parties or [], ch.id)
             if c_party is not None and USER_PARTY_MEMBER_ID in c_party.member_ids:
