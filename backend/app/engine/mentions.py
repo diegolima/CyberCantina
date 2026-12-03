@@ -20,6 +20,13 @@ _SMART_DOUBLE_QUOTES = ("“", "”", "„", "‟", "«", "»")
 _SMART_SINGLE_QUOTES = ("‘", "’", "‚", "‛")
 
 _MENTION_LINE_RE = re.compile(r"^@(?P<name>[^:\n]+):(?P<content>.*)$")
+_NARRATOR_MENTION_LINE_RE = re.compile(
+    r"^[ \t]*@narrator[ \t]*:(?P<content>[^\n]*)$", re.IGNORECASE
+)
+_XML_BOUNDARY_TAG_RE = re.compile(
+    r"<(/?(?:prose_guidance|scene_context|actor_directive))\b", re.IGNORECASE
+)
+PROSE_GUIDANCE_MAX_CHARS = 1000
 
 
 class DecomposedUserMessage(BaseModel):
@@ -41,6 +48,14 @@ class DecomposedUserMessage(BaseModel):
     remote_whispers: list[CharacterWhisper] = Field(
         default_factory=list,
         description="Whispers directed to characters not currently in the room.",
+    )
+    prose_guidance_lines: list[str] = Field(
+        default_factory=list,
+        description="Ephemeral @narrator: guidance lines stripped from user_message.",
+    )
+    prose_guidance: str | None = Field(
+        default=None,
+        description="Merged ephemeral @narrator: guidance for Phase 4 prose generation.",
     )
 
 
@@ -135,6 +150,88 @@ def _normalize_name_key(name: str) -> str:
     return re.sub(r"\s+", " ", name.strip().lower())
 
 
+def extract_narrator_prose_guidance(
+    raw_text: str,
+) -> tuple[str, str | None, list[str]]:
+    """Extract and strip line-starting ``@narrator:`` directives from raw user text.
+
+    Returns ``(cleaned_text, merged_guidance_or_none, raw_guidance_lines)``.
+    Empty or whitespace-only ``@narrator:`` lines are still stripped from
+    ``cleaned_text`` and recorded in ``raw_guidance_lines``, while
+    ``merged_guidance_or_none`` contains only non-empty guidance lines capped to
+    ``PROSE_GUIDANCE_MAX_CHARS``.
+    """
+    if not raw_text:
+        return "", None, []
+
+    kept_lines: list[str] = []
+    raw_guidance_lines: list[str] = []
+    non_empty_guidance: list[str] = []
+
+    for raw_line in raw_text.splitlines():
+        norm_line = normalize_quotes(raw_line)
+        narr_match = _NARRATOR_MENTION_LINE_RE.match(norm_line)
+        if narr_match:
+            raw_guidance_lines.append(raw_line)
+            cleaned_content = narr_match.group("content").strip()
+            if cleaned_content:
+                non_empty_guidance.append(cleaned_content)
+            continue
+        kept_lines.append(raw_line)
+
+    cleaned_text = "\n".join(kept_lines).strip()
+    merged = "\n".join(non_empty_guidance).strip()
+    if merged:
+        merged = merged[:PROSE_GUIDANCE_MAX_CHARS].strip()
+    return cleaned_text, (merged or None), raw_guidance_lines
+
+
+def merge_prose_guidance(*parts: str | None) -> str | None:
+    """Merge and deduplicate optional prose guidance fragments up to ``PROSE_GUIDANCE_MAX_CHARS``."""
+    unique_blocks: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        if not part:
+            continue
+        cleaned = str(part).strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        unique_blocks.append(cleaned)
+    if not unique_blocks:
+        return None
+    merged = "\n".join(unique_blocks).strip()
+    return merged[:PROSE_GUIDANCE_MAX_CHARS].strip() or None
+
+
+def sanitize_prose_guidance_for_prompt(guidance: str | None) -> str:
+    """Sanitize ephemeral prose guidance before injecting into Zone 4 XML."""
+    if not guidance:
+        return ""
+    text = str(guidance).replace("\r\n", "\n").replace("\r", "\n")
+    # Strip ASCII control characters while preserving tabs and newlines
+    text = "".join(
+        ch for ch in text if ch in ("\n", "\t") or (ord(ch) >= 32 and ord(ch) != 127)
+    )
+    # Neutralize XML boundary tags that could close or forge Zone 4 sections
+    text = _XML_BOUNDARY_TAG_RE.sub(r"&lt;\1", text)
+    lines = [line.rstrip() for line in text.split("\n")]
+    collapsed: list[str] = []
+    blank_run = 0
+    for line in lines:
+        if not line.strip():
+            blank_run += 1
+            if blank_run <= 1 and collapsed:
+                collapsed.append("")
+        else:
+            blank_run = 0
+            collapsed.append(line)
+    result = "\n".join(collapsed).strip()
+    if len(result) > PROSE_GUIDANCE_MAX_CHARS:
+        result = result[:PROSE_GUIDANCE_MAX_CHARS].rstrip()
+    return result
+
+
 def decompose_user_message(
     raw_text: str,
     campaign_characters: list[CharacterRecord],
@@ -142,7 +239,8 @@ def decompose_user_message(
 ) -> DecomposedUserMessage:
     """Decompose raw user message into public text and character-directed whispers.
 
-    Strictly matches line-starting `@Character Name: <content>` against campaign roster.
+    Strictly matches line-starting `@narrator: <guidance>` (takes precedence over any
+    character named 'Narrator') and `@Character Name: <content>` against campaign roster.
     Merges multiple mention lines for the same character.
     Categorizes targets as LOCAL vs REMOTE based on present_character_ids.
     """
@@ -165,12 +263,28 @@ def decompose_user_message(
     # Dict to aggregate multiple lines per character
     whispers_dict: dict[str, CharacterWhisper] = {}
     whispers_order: list[str] = []
+    guidance_raw_lines: list[str] = []
+    guidance_contents: list[str] = []
 
     for raw_line in raw_text.splitlines():
         line = normalize_quotes(raw_line)
+        narr_match = _NARRATOR_MENTION_LINE_RE.match(line)
+        if narr_match:
+            guidance_raw_lines.append(raw_line)
+            content = narr_match.group("content").strip()
+            if content:
+                guidance_contents.append(content)
+            continue
+
         match = _MENTION_LINE_RE.match(line)
         if match:
             candidate_name = _normalize_name_key(match.group("name"))
+            if candidate_name == "narrator":
+                guidance_raw_lines.append(raw_line)
+                content = match.group("content").strip()
+                if content:
+                    guidance_contents.append(content)
+                continue
             target_char = char_lookup.get(candidate_name)
             if target_char:
                 content = match.group("content").lstrip()
@@ -198,13 +312,16 @@ def decompose_user_message(
                     existing.sensory_parts.extend(sensory)
                 continue
 
-        # If not matching a known campaign character mention, line is public
+        # If not matching @narrator or a known campaign character mention, line is public
         public_lines.append(raw_line)
 
     ordered_whispers = [whispers_dict[cid] for cid in whispers_order]
     remote_whispers = [
         w for w in ordered_whispers if w.target_scope == MentionTargetScope.REMOTE
     ]
+    merged_guidance = "\n".join(guidance_contents).strip()
+    if merged_guidance:
+        merged_guidance = merged_guidance[:PROSE_GUIDANCE_MAX_CHARS].strip()
 
     return DecomposedUserMessage(
         raw_message=raw_text,
@@ -212,6 +329,8 @@ def decompose_user_message(
         whispers=ordered_whispers,
         whispers_by_character_id=whispers_dict,
         remote_whispers=remote_whispers,
+        prose_guidance_lines=guidance_raw_lines,
+        prose_guidance=merged_guidance or None,
     )
 
 

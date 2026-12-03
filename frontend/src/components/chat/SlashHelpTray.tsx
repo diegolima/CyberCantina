@@ -134,6 +134,10 @@ export const SlashHelpTray: React.FC<SlashHelpTrayProps> = ({
       <div className="slash-help-footer">
         <span className="slash-help-footer-title">Also in Composer:</span>
         <span className="slash-help-footer-item">
+          <code>@narrator: &lt;guidance&gt;</code> Ephemeral Phase 4 prose
+          steering (not kept in context)
+        </span>
+        <span className="slash-help-footer-item">
           <code>@Character: &quot;spoken&quot; sensory</code> Private whisper or
           remote comms
         </span>

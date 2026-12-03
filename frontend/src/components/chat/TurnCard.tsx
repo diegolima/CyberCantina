@@ -44,6 +44,7 @@ import {
 } from "../../utils/narratorCognition";
 import type { ActiveAgentModalTarget } from "../inspector/AgentChangesModal";
 import { StandaloneArrivalCard } from "./StandaloneArrivalCard";
+import { ProseGuidancePill } from "./ProseGuidancePill";
 import { TurnBookmarkNoteRow } from "./TurnBookmarkNoteRow";
 import { TurnProseModelPill } from "./TurnProseModelPill";
 import { TurnSwipeSwitcher } from "./TurnSwipeSwitcher";
@@ -568,6 +569,9 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                       </div>
                     ) : (
                       renderUserMessageBubble(turn.user_message, allCampaignCharacters, presentCharacterIds, turn.whispers)
+                    )}
+                    {turn.pre_turn?.prose_guidance && (
+                      <ProseGuidancePill guidance={turn.pre_turn.prose_guidance} />
                     )}
                   </div>
                 </div>

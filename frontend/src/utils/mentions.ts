@@ -1,8 +1,32 @@
-import { CharacterRecord, CharacterWhisper, DecomposedUserMessage, MentionTargetScope } from "../types";
+import {
+  CharacterRecord,
+  CharacterWhisper,
+  DecomposedUserMessage,
+  MentionTargetScope,
+} from "../types";
+
+export const PROSE_GUIDANCE_MAX_CHARS = 1000;
 
 const SMART_DOUBLE_QUOTES = ["“", "”", "„", "‟", "«", "»"];
 const SMART_SINGLE_QUOTES = ["‘", "’", "‚", "‛"];
 const MENTION_LINE_RE = /^@([^:\n]+?)\s*:\s*(.*)$/;
+const NARRATOR_LINE_RE = /^[ \t]*@narrator[ \t]*:(.*)$/i;
+
+export type MentionPickerMode =
+  | "whisper"
+  | "narrator_only"
+  | "party_invite"
+  | "party_kick";
+
+export type MentionPickerItem =
+  | { kind: "narrator" }
+  | { kind: "character"; character: CharacterRecord };
+
+export interface ExtractedClientNarratorGuidance {
+  cleanText: string;
+  proseGuidance: string | null;
+  narratorLines: string[];
+}
 
 export function normalizeQuotes(text: string): string {
   if (!text) return "";
@@ -14,6 +38,90 @@ export function normalizeQuotes(text: string): string {
     res = res.replaceAll(q, "'");
   }
   return res;
+}
+
+export function buildMentionPickerItems(
+  characters: readonly CharacterRecord[],
+  filterText: string,
+  mode: MentionPickerMode = "whisper"
+): MentionPickerItem[] {
+  const cleanFilter = filterText.trim().toLowerCase();
+  const matchesNarrator =
+    !cleanFilter ||
+    "narrator".includes(cleanFilter) ||
+    "prose guidance".includes(cleanFilter);
+
+  if (mode === "narrator_only") {
+    return matchesNarrator ? [{ kind: "narrator" }] : [];
+  }
+
+  const charItems: MentionPickerItem[] = characters
+    .filter((c) => {
+      if (!cleanFilter) return true;
+      return (
+        c.name.toLowerCase().includes(cleanFilter) ||
+        Boolean(c.tagline && c.tagline.toLowerCase().includes(cleanFilter))
+      );
+    })
+    .map((character) => ({ kind: "character", character }));
+
+  if (mode === "whisper" && matchesNarrator) {
+    return [{ kind: "narrator" }, ...charItems];
+  }
+  return charItems;
+}
+
+export function extractClientNarratorGuidance(
+  rawText: string
+): ExtractedClientNarratorGuidance {
+  if (!rawText) {
+    return { cleanText: "", proseGuidance: null, narratorLines: [] };
+  }
+
+  const keptLines: string[] = [];
+  const narratorLines: string[] = [];
+  const guidanceParts: string[] = [];
+
+  for (const rawLine of rawText.split("\n")) {
+    const line = normalizeQuotes(rawLine);
+    const narrMatch = line.match(NARRATOR_LINE_RE);
+    if (narrMatch) {
+      narratorLines.push(rawLine);
+      const trimmed = narrMatch[1].trim();
+      if (trimmed) {
+        guidanceParts.push(trimmed);
+      }
+      continue;
+    }
+    keptLines.push(rawLine);
+  }
+
+  const cleanText = keptLines.join("\n").trim();
+  const merged = guidanceParts
+    .join("\n")
+    .trim()
+    .slice(0, PROSE_GUIDANCE_MAX_CHARS)
+    .trim();
+
+  return {
+    cleanText,
+    proseGuidance: merged || null,
+    narratorLines,
+  };
+}
+
+export function formatNarratorGuidanceLines(guidance: string): string {
+  if (!guidance) return "";
+  return guidance
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => `@narrator: ${line}`)
+    .join("\n");
+}
+
+export function stripNarratorGuidanceLines(rawText: string): string {
+  return extractClientNarratorGuidance(rawText).cleanText;
 }
 
 export function parseWhisperContent(content: string): { speech: string[]; sensory: string[] } {
@@ -54,6 +162,8 @@ export function decomposeClientUserMessage(
       whispers: [],
       whispers_by_character_id: {},
       remote_whispers: [],
+      prose_guidance: null,
+      narrator_lines: [],
     };
   }
 
@@ -66,12 +176,32 @@ export function decomposeClientUserMessage(
   const publicLines: string[] = [];
   const whispersDict: Record<string, CharacterWhisper> = {};
   const order: string[] = [];
+  const narratorLines: string[] = [];
+  const guidanceParts: string[] = [];
 
   for (const rawLine of rawText.split("\n")) {
     const line = normalizeQuotes(rawLine);
+    const narrMatch = line.match(NARRATOR_LINE_RE);
+    if (narrMatch) {
+      narratorLines.push(rawLine);
+      const trimmed = narrMatch[1].trim();
+      if (trimmed) {
+        guidanceParts.push(trimmed);
+      }
+      continue;
+    }
+
     const match = line.match(MENTION_LINE_RE);
     if (match) {
       const candName = match[1].trim().toLowerCase();
+      if (candName === "narrator") {
+        narratorLines.push(rawLine);
+        const trimmed = match[2].trim();
+        if (trimmed) {
+          guidanceParts.push(trimmed);
+        }
+        continue;
+      }
       const targetChar = charLookup[candName];
       if (targetChar) {
         const content = match[2];
@@ -102,6 +232,11 @@ export function decomposeClientUserMessage(
 
   const whispers = order.map((id) => whispersDict[id]);
   const remoteWhispers = whispers.filter((w) => w.target_scope === "remote");
+  const mergedGuidance = guidanceParts
+    .join("\n")
+    .trim()
+    .slice(0, PROSE_GUIDANCE_MAX_CHARS)
+    .trim();
 
   return {
     raw_message: rawText,
@@ -109,5 +244,7 @@ export function decomposeClientUserMessage(
     whispers,
     whispers_by_character_id: whispersDict,
     remote_whispers: remoteWhispers,
+    prose_guidance: mergedGuidance || null,
+    narrator_lines: narratorLines,
   };
 }

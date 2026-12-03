@@ -26,6 +26,7 @@ import {
   renderUserMessageBubble,
   type LiveStreamState,
 } from "./chatHelpers";
+import { ProseGuidancePill } from "./ProseGuidancePill";
 import {
   formatRoutingSourceLabel,
   isNonPrimaryRoutingDecision,
@@ -82,6 +83,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
               </div>
             ) : (
               renderUserMessageBubble(liveStream.userMessage, allCampaignCharacters, presentCharacterIds)
+            )}
+            {liveStream.proseGuidance && (
+              <ProseGuidancePill guidance={liveStream.proseGuidance} />
             )}
             <div className="meta-strip">
               <span className="badge badge-dice">{liveStream.phaseStatus}</span>

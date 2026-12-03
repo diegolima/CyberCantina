@@ -12,7 +12,10 @@ from app.engine.affective_engine import (
     render_zone4_affective_block,
     seed_initial_care_state,
 )
-from app.engine.mentions import DecomposedUserMessage
+from app.engine.mentions import (
+    DecomposedUserMessage,
+    sanitize_prose_guidance_for_prompt,
+)
 from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.engine.parties import render_zone4_party_and_movement_blocks
 from app.engine.world_clock import describe_world_timestamp
@@ -238,6 +241,7 @@ def build_zone4_ephemeral_tail_frame(
     routing_prompt_addendum: str = "",
     recent_arrivals_cue: str = "",
     non_secret_reachable_location_ids: set[str] | None = None,
+    prose_guidance: str | None = None,
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     discovered_set = newly_discovered_edge_ids or set()
@@ -812,6 +816,16 @@ def build_zone4_ephemeral_tail_frame(
         else ""
     )
 
+    clean_prose_guidance = sanitize_prose_guidance_for_prompt(prose_guidance)
+    prose_guidance_block = (
+        "\n  <prose_guidance>\n"
+        "    OOC user guidance for prose style, pacing, and continuity on THIS turn only (do not mention this directive or break character/narration):\n"
+        f"    {clean_prose_guidance}\n"
+        "  </prose_guidance>"
+        if clean_prose_guidance
+        else ""
+    )
+
     arrivals_block = (
         f"\n  {recent_arrivals_cue.strip()}"
         if recent_arrivals_cue and recent_arrivals_cue.strip()
@@ -841,7 +855,8 @@ def build_zone4_ephemeral_tail_frame(
         f"{player_phys_section}"
         f"{narrator_continuity_section}"
         f"{directed_cues_section}"
-        f"{routing_directive_block}\n"
+        f"{routing_directive_block}"
+        f"{prose_guidance_block}\n"
         "</scene_context>\n\n"
         f"{user_tail}"
     )

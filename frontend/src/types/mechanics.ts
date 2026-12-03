@@ -131,6 +131,7 @@ export interface PreTurnAnalysis {
   is_search_action?: boolean;
   search_focus?: string | null;
   roll_was_pinned?: boolean;
+  prose_guidance?: string | null;
 }
 
 export type MechanicsSubcategoryId =

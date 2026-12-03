@@ -49,6 +49,11 @@ import {
   GM_NAME,
   type GmMentionTrigger,
 } from "../../utils/gmMentions";
+import {
+  buildMentionPickerItems,
+  type MentionPickerItem,
+  type MentionPickerMode,
+} from "../../utils/mentions";
 import { shouldEnterSubmitComposer } from "./chatHelpers";
 
 function isCoarsePointerDevice(): boolean {
@@ -138,11 +143,14 @@ export interface ChatComposerProps {
   mentionPickerOpen: boolean;
   setMentionPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   mentionQuery: string;
-  mentionMode?: "whisper" | "party_invite" | "party_kick";
+  mentionMode?: MentionPickerMode;
   mentionCharacters?: CharacterRecord[];
   mentionSelectedIndex: number;
   setMentionSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
   filteredMentionCharacters: CharacterRecord[];
+  mentionPickerItems?: MentionPickerItem[];
+  onSelectNarrator?: () => void;
+  onRemoveNarratorGuidance?: () => void;
   activeSlash?: ActiveSlashCommand | null;
   slashPickerOpen?: boolean;
   slashPickerStage?: "command" | "subcommand";
@@ -241,6 +249,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   mentionSelectedIndex,
   setMentionSelectedIndex,
   filteredMentionCharacters,
+  mentionPickerItems,
+  onSelectNarrator,
+  onRemoveNarratorGuidance,
   activeSlash = null,
   slashPickerOpen = false,
   slashPickerStage = "command",
@@ -307,6 +318,24 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const isGmActive = Boolean(gmMode?.isActive);
   const activeSlashSpec =
     !isGmActive && activeSlash ? getSlashCommandSpec(activeSlash.command) : null;
+  const effectiveMentionItems =
+    mentionPickerItems ??
+    buildMentionPickerItems(filteredMentionCharacters, mentionQuery, mentionMode);
+  const hasNarratorGuidance = Boolean(
+    decomposedInput.prose_guidance ||
+      (decomposedInput.narrator_lines && decomposedInput.narrator_lines.length > 0)
+  );
+  const hasWhispers = decomposedInput.whispers.length > 0;
+  const handleSelectNarratorFallback = () => {
+    if (onSelectNarrator) {
+      onSelectNarrator();
+      return;
+    }
+    const trimmed = inputText.trimEnd();
+    const next = trimmed ? `${trimmed}\n@narrator: ` : "@narrator: ";
+    setInputText(next);
+    setMentionPickerOpen(false);
+  };
   const effectiveSlashAvailability: SlashCommandAvailabilityContext =
     slashAvailabilityContext ?? {
       presentCharacterCount: presentCharacters.length,
@@ -537,11 +566,37 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               ))}
             </div>
           )}
-          {!isGmActive && decomposedInput.whispers.length > 0 && (
+          {!isGmActive && (hasWhispers || hasNarratorGuidance) && (
             <div className="composer-mention-chips-strip">
               <span className="composer-mention-chips-label">
-                Targeted Whispers:
+                {hasWhispers && hasNarratorGuidance
+                  ? "Active Cues:"
+                  : hasNarratorGuidance
+                  ? "Prose Guidance:"
+                  : "Targeted Whispers:"}
               </span>
+              {hasNarratorGuidance && (
+                <div className="composer-mention-chip composer-mention-chip--narrator">
+                  <Sparkles size={11} />
+                  <span className="mention-chip-name">@narrator</span>
+                  <span className="mention-badge-ephemeral">
+                    Prose Guidance (this turn)
+                  </span>
+                  <button
+                    type="button"
+                    className="mention-chip-remove"
+                    onClick={() =>
+                      onRemoveNarratorGuidance
+                        ? onRemoveNarratorGuidance()
+                        : handleRemoveMentionChip("narrator")
+                    }
+                    aria-label="Remove @narrator guidance"
+                    title="Remove @narrator guidance"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              )}
               {decomposedInput.whispers.map((w) => (
                 <div key={w.character_id} className="composer-mention-chip">
                   <span className="mention-chip-name">@{w.character_name}</span>
@@ -713,6 +768,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   selectedIndex={mentionSelectedIndex}
                   mode={mentionMode}
                   onSelect={handleSelectMention}
+                  onSelectNarrator={handleSelectNarratorFallback}
                   onClose={() => setMentionPickerOpen(false)}
                 />
                 <SlashCommandPicker
@@ -802,11 +858,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                       }
                     }}
                     onKeyDown={(e) => {
-                      if (mentionPickerOpen && filteredMentionCharacters.length > 0) {
+                      if (mentionPickerOpen && effectiveMentionItems.length > 0) {
                         if (e.key === "ArrowDown") {
                           e.preventDefault();
                           setMentionSelectedIndex(
-                            (prev) => (prev + 1) % filteredMentionCharacters.length
+                            (prev) => (prev + 1) % effectiveMentionItems.length
                           );
                           return;
                         }
@@ -814,18 +870,22 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                           e.preventDefault();
                           setMentionSelectedIndex(
                             (prev) =>
-                              (prev - 1 + filteredMentionCharacters.length) %
-                              filteredMentionCharacters.length
+                              (prev - 1 + effectiveMentionItems.length) %
+                              effectiveMentionItems.length
                           );
                           return;
                         }
                         if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
                           e.preventDefault();
                           const picked =
-                            filteredMentionCharacters[mentionSelectedIndex] ||
-                            filteredMentionCharacters[0];
+                            effectiveMentionItems[mentionSelectedIndex] ||
+                            effectiveMentionItems[0];
                           if (picked) {
-                            handleSelectMention(picked);
+                            if (picked.kind === "narrator") {
+                              handleSelectNarratorFallback();
+                            } else {
+                              handleSelectMention(picked.character);
+                            }
                           }
                           return;
                         }

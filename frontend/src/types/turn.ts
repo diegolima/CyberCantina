@@ -542,6 +542,7 @@ export interface TurnSubmitOptions {
   search_focus?: string | null;
   route_override_rule_id?: string | null;
   release_sticky_route?: boolean;
+  prose_guidance?: string | null;
 }
 
 export type MentionTargetScope = "local" | "remote";
@@ -561,6 +562,8 @@ export interface DecomposedUserMessage {
   whispers: CharacterWhisper[];
   whispers_by_character_id: Record<string, CharacterWhisper>;
   remote_whispers: CharacterWhisper[];
+  prose_guidance?: string | null;
+  narrator_lines?: string[];
 }
 
 export interface MentionSuggestion {
@@ -702,6 +705,7 @@ export interface Phase5CompletePayload {
 
 export interface LiveStreamState {
   userMessage: string;
+  proseGuidance?: string | null;
   preTurn: PreTurnAnalysis | null;
   routingDecision?: TurnRoutingDecision | null;
   recalledItems: RecalledMemoryItem[];
@@ -738,6 +742,7 @@ export interface CampaignTurnSendOptions {
   searchFocus?: string | null;
   routeOverrideRuleId?: string | null;
   releaseStickyRoute?: boolean;
+  proseGuidance?: string | null;
 }
 
 export interface CampaignStreamError {

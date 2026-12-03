@@ -646,7 +646,8 @@
   }
 
   .user-prompt-row,
-  .user-message-container {
+  .user-message-container,
+  .prose-guidance-pill-wrap {
     max-width: 96%;
   }
 

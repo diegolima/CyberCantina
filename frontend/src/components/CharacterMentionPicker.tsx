@@ -1,6 +1,10 @@
 import React, { useEffect, useRef } from "react";
-import { User, Radio } from "lucide-react";
+import { User, Radio, Sparkles } from "lucide-react";
 import { CharacterRecord } from "../types";
+import {
+  buildMentionPickerItems,
+  type MentionPickerMode,
+} from "../utils/mentions";
 
 export interface CharacterMentionPickerProps {
   isOpen: boolean;
@@ -8,8 +12,9 @@ export interface CharacterMentionPickerProps {
   characters: CharacterRecord[];
   presentCharacterIds: string[];
   selectedIndex: number;
-  mode?: "whisper" | "party_invite" | "party_kick";
+  mode?: MentionPickerMode;
   onSelect: (character: CharacterRecord) => void;
+  onSelectNarrator?: () => void;
   onClose: () => void;
   position?: { top: number; left: number };
 }
@@ -22,18 +27,11 @@ export const CharacterMentionPicker: React.FC<CharacterMentionPickerProps> = ({
   selectedIndex,
   mode = "whisper",
   onSelect,
+  onSelectNarrator,
   onClose,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-
-  const cleanFilter = filterText.trim().toLowerCase();
-  const filtered = characters.filter((c) => {
-    if (!cleanFilter) return true;
-    return (
-      c.name.toLowerCase().includes(cleanFilter) ||
-      (c.tagline && c.tagline.toLowerCase().includes(cleanFilter))
-    );
-  });
+  const items = buildMentionPickerItems(characters, filterText, mode);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -49,7 +47,7 @@ export const CharacterMentionPicker: React.FC<CharacterMentionPickerProps> = ({
     };
   }, [isOpen, onClose]);
 
-  if (!isOpen || filtered.length === 0) {
+  if (!isOpen || items.length === 0) {
     return null;
   }
 
@@ -61,14 +59,50 @@ export const CharacterMentionPicker: React.FC<CharacterMentionPickerProps> = ({
             ? "Invite to Party"
             : mode === "party_kick"
             ? "Remove from Party"
-            : "Whisper to Character"}
+            : mode === "narrator_only"
+            ? "Prose Guidance"
+            : "Whisper or Steer Prose"}
         </span>
         <span className="mention-picker-shortcut">Tab or Enter to select</span>
       </div>
       <div className="mention-picker-list">
-        {filtered.map((char, idx) => {
-          const isPresent = presentCharacterIds.includes(char.id);
+        {items.map((item, idx) => {
           const isSelected = idx === selectedIndex;
+          if (item.kind === "narrator") {
+            return (
+              <div
+                key="__narrator_guidance__"
+                className={`mention-picker-item mention-picker-item--narrator ${
+                  isSelected ? "selected" : ""
+                }`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onSelectNarrator?.();
+                }}
+              >
+                <div className="mention-picker-avatar mention-picker-avatar--narrator">
+                  <Sparkles size={13} />
+                </div>
+                <div className="mention-picker-info">
+                  <div className="mention-picker-name-row">
+                    <span className="mention-picker-name">@narrator</span>
+                    <span
+                      className="mention-badge-ephemeral"
+                      title="Steers Phase 4 prose only; never saved into future LLM context"
+                    >
+                      Prose Guidance · Ephemeral
+                    </span>
+                  </div>
+                  <div className="mention-picker-tagline">
+                    Steer prose style or continuity for this turn only (not saved to context)
+                  </div>
+                </div>
+              </div>
+            );
+          }
+
+          const char = item.character;
+          const isPresent = presentCharacterIds.includes(char.id);
           return (
             <div
               key={char.id}

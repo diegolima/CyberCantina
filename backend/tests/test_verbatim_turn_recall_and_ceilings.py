@@ -599,3 +599,31 @@ async def test_backfill_reindex_zcc_roundtrip_and_gm_talk(
     assert f"[Turn Recap] Turn {t1.depth_index}" not in pinned_prompt_text
     assert not any(s.kind == "episodic" and s.id == f"turn_{t1.id}" for s in prep_pinned.retrieved_sources)
     assert any(s.kind == "turn" and s.id == t1.id for s in prep_pinned.pinned_sources)
+
+
+def test_turn_verbatim_ignores_narrator_guidance_even_with_narrator_character() -> None:
+    """Defense-in-depth: build_turn_verbatim_index_specs never indexes @narrator: lines."""
+    specs = build_turn_verbatim_index_specs(
+        turn_id="turn_n_1",
+        depth_index=4,
+        actor_id="char_elena",
+        speaker_label="Elena",
+        user_message=(
+            "I scan the corridor.\n"
+            "@narrator: Do not repeat cybernetic metaphors.\n"
+            '@Narrator: "Secret should not leak."'
+        ),
+        raw_prose="Elena sweeps her gaze across the bulkhead.",
+        participant_names_by_id={
+            "char_elena": "Elena",
+            "char_narrator": "Narrator",
+        },
+        mentioned_entities=["Corridor"],
+    )
+    assert len(specs) == 1
+    assert specs[0].entry_id == "turn_turn_n_1"
+    assert specs[0].character_id is None
+    assert "Do not repeat cybernetic metaphors." not in specs[0].content
+    assert "Secret should not leak." not in specs[0].content
+    assert "I scan the corridor." in specs[0].content
+

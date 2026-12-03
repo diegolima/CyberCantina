@@ -23,7 +23,11 @@ from app.engine.affective_engine import (
     materialize_snapshot_with_care,
 )
 from app.engine.llm_client import ContentFilterBlockedError
-from app.engine.mentions import decompose_user_message
+from app.engine.mentions import (
+    decompose_user_message,
+    extract_narrator_prose_guidance,
+    merge_prose_guidance,
+)
 from app.engine.model_router import (
     ResolvedRouteExecution,
     StrictRoutingUnavailableError,
@@ -466,7 +470,13 @@ async def _execute_turn_stream_events_unlocked(
     eff_disclosure_mode = get_effective_persona_disclosure_mode(owner_id)
     effective_prompts = repo.resolve_effective_prompts(user_id=owner_id, campaign_id=campaign.id)
 
-    effective_user_message = req.user_message.strip()
+    effective_user_message, extracted_prose_guidance, narrator_guidance_lines = (
+        extract_narrator_prose_guidance(req.user_message)
+    )
+    effective_prose_guidance = merge_prose_guidance(
+        extracted_prose_guidance, req.prose_guidance
+    )
+    saw_narrator_line = len(narrator_guidance_lines) > 0
     is_search_action = bool(req.search_action)
     search_focus = (
         req.search_focus.strip()[:240]
@@ -652,6 +662,11 @@ async def _execute_turn_stream_events_unlocked(
             )
         elif req.narrative_mode == "custom":
             effective_user_message = req.narrator_directive or "[Director request]"
+        elif effective_prose_guidance or saw_narrator_line:
+            raise HTTPException(
+                status_code=422,
+                detail="Add an action or dialogue alongside @narrator:, or use /narrate for a Narrator-only turn.",
+            )
         else:
             raise HTTPException(status_code=400, detail="User message cannot be empty")
 
@@ -1006,6 +1021,9 @@ async def _execute_turn_stream_events_unlocked(
             active_location.id,
         )
 
+    if effective_prose_guidance:
+        pre_turn.prose_guidance = effective_prose_guidance
+
     if route_exec is None:
         route_exec = finalize_classification_or_sticky(
             routing_config=routing_config,
@@ -1307,6 +1325,7 @@ async def _execute_turn_stream_events_unlocked(
             routing_prompt_addendum=addendum,
             recent_arrivals_cue=context_bundle.recent_arrivals_cue,
             non_secret_reachable_location_ids=reachable_loc_ids,
+            prose_guidance=effective_prose_guidance,
         )
 
     messages = _assemble_p4_messages(actor_ctx_ceiling, actor_reserved_out, routing_prompt_addendum)

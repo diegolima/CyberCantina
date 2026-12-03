@@ -129,10 +129,12 @@ def build_turn_verbatim_index_specs(
 
     if not is_scene_start:
         for raw_line in raw_user.splitlines():
-            norm_line = _normalize_quotes(raw_line)
+            norm_line = _normalize_quotes(raw_line).lstrip()
             match = _MENTION_LINE_RE.match(norm_line)
             if match:
                 cand_key = _normalize_name_key(match.group("name"))
+                if cand_key == "narrator":
+                    continue
                 matched = name_to_id.get(cand_key)
                 if matched is not None:
                     cid, cname = matched

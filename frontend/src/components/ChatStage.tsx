@@ -68,8 +68,13 @@ import {
 } from "../utils/slashCommands";
 import { useMagicWand } from "../hooks/useMagicWand";
 import {
+  buildMentionPickerItems,
   decomposeClientUserMessage,
+  extractClientNarratorGuidance,
+  formatNarratorGuidanceLines,
   normalizeQuotes,
+  stripNarratorGuidanceLines,
+  type MentionPickerMode,
 } from "../utils/mentions";
 import {
   ActiveAgentModalTarget,
@@ -439,10 +444,22 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     pendingLocationOverrideId ?? bundle.active_location.id
   }:${editingTurn ? `edit-${editingTurn.id}` : "new"}`;
 
+  const strippedWandText = stripNarratorGuidanceLines(inputText);
   const magicWand = useMagicWand({
     fieldRole: "player_turn_prompt",
-    value: inputText,
-    onChange: setInputText,
+    value: strippedWandText,
+    onChange: (enrichedText) => {
+      const { narratorLines } = extractClientNarratorGuidance(inputTextRef.current);
+      if (narratorLines.length === 0) {
+        setInputText(enrichedText);
+        return;
+      }
+      const joinedGuidance = narratorLines.join("\n");
+      const trimmedEnriched = enrichedText.trimEnd();
+      setInputText(
+        trimmedEnriched ? `${trimmedEnriched}\n${joinedGuidance}` : joinedGuidance
+      );
+    },
     contextRef: {
       scope: "campaign_turn",
       campaign_id: bundle.campaign.id,
@@ -450,7 +467,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       override_location_id: pendingLocationOverrideId ?? null,
     },
     contextKey: wandContextKey,
-    disabled: isBusy || Boolean(activeSlash),
+    disabled: isBusy || Boolean(activeSlash) || !strippedWandText.trim(),
     maxWords: 120,
   });
 
@@ -511,9 +528,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
-  const [mentionMode, setMentionMode] = useState<
-    "whisper" | "party_invite" | "party_kick"
-  >("whisper");
+  const [mentionMode, setMentionMode] = useState<MentionPickerMode>("whisper");
   const [mentionTriggerStart, setMentionTriggerStart] = useState<number | null>(
     null
   );
@@ -565,6 +580,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     () => formatActiveSlashCommand(activeSlash, inputText),
     [activeSlash, inputText]
   );
+  const cleanEffectiveRawInput = useMemo(
+    () => extractClientNarratorGuidance(effectiveRawInput).cleanText,
+    [effectiveRawInput]
+  );
 
   const slashAutocomplete = useMemo(() => {
     if (mentionPickerOpen || slashPickerDismissed) return null;
@@ -606,13 +625,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     () =>
       submitSlashError ??
       validateSlashCommandInput(
-        effectiveRawInput,
+        cleanEffectiveRawInput,
         activeSlash,
         slashAvailabilityContext
       ),
     [
       submitSlashError,
-      effectiveRawInput,
+      cleanEffectiveRawInput,
       activeSlash,
       slashAvailabilityContext,
     ]
@@ -695,10 +714,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   );
 
   const partyCommandState = useMemo(() => {
-    if (!isPartySlashCommand(effectiveRawInput)) {
+    if (!isPartySlashCommand(cleanEffectiveRawInput)) {
       return { action: null, error: null };
     }
-    return parsePartySlashCommand(effectiveRawInput, {
+    return parsePartySlashCommand(cleanEffectiveRawInput, {
       allCharacters: allCampaignCharacters,
       presentCharacterIds,
       activeParties,
@@ -706,7 +725,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       charLocations: charLocationMap,
     });
   }, [
-    effectiveRawInput,
+    cleanEffectiveRawInput,
     allCampaignCharacters,
     presentCharacterIds,
     activeParties,
@@ -727,13 +746,30 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     );
   }, [mentionPool, mentionQuery]);
 
+  const mentionPickerItems = useMemo(
+    () => buildMentionPickerItems(mentionPool, mentionQuery, mentionMode),
+    [mentionPool, mentionQuery, mentionMode]
+  );
+
   useEffect(() => {
     setMentionSelectedIndex(0);
   }, [mentionQuery, mentionMode]);
 
   const decomposedInput = useMemo(() => {
+    if (activeSlash) {
+      const extracted = extractClientNarratorGuidance(inputText);
+      return {
+        raw_message: inputText,
+        public_text: extracted.cleanText,
+        whispers: [],
+        whispers_by_character_id: {},
+        remote_whispers: [],
+        prose_guidance: extracted.proseGuidance,
+        narrator_lines: extracted.narratorLines,
+      };
+    }
     return decomposeClientUserMessage(
-      activeSlash ? "" : inputText,
+      inputText,
       allCampaignCharacters,
       presentCharacterIds
     );
@@ -780,6 +816,25 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     }
 
     if (slashOverride !== null) {
+      const textBeforeCursor = newText.slice(0, cursorPos);
+      const lastNewlineIdx = textBeforeCursor.lastIndexOf("\n");
+      const lineStartIdx = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
+      const lineBeforeCursor = textBeforeCursor.slice(lineStartIdx);
+      if (
+        lineStartIdx > 0 &&
+        lineBeforeCursor.startsWith("@") &&
+        !lineBeforeCursor.includes(":")
+      ) {
+        const query = lineBeforeCursor.slice(1);
+        if (buildMentionPickerItems([], query, "narrator_only").length > 0) {
+          setMentionMode("narrator_only");
+          setMentionTriggerStart(lineStartIdx);
+          setMentionCandidates([]);
+          setMentionQuery(query);
+          setMentionPickerOpen(true);
+          return;
+        }
+      }
       setMentionPickerOpen(false);
       return;
     }
@@ -790,11 +845,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     const lineBeforeCursor = textBeforeCursor.slice(lineStartIdx);
 
     if (lineBeforeCursor.startsWith("@") && !lineBeforeCursor.includes(":")) {
+      const query = lineBeforeCursor.slice(1);
+      const items = buildMentionPickerItems(allCampaignCharacters, query, "whisper");
       setMentionMode("whisper");
       setMentionTriggerStart(lineStartIdx);
       setMentionCandidates(allCampaignCharacters);
-      setMentionQuery(lineBeforeCursor.slice(1));
-      setMentionPickerOpen(true);
+      setMentionQuery(query);
+      setMentionPickerOpen(items.length > 0);
     } else {
       setMentionPickerOpen(false);
     }
@@ -896,11 +953,55 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     focusTextareaAt(0);
   };
 
+  const insertMentionPrefixAtCursor = (targetName: string) => {
+    const textarea = textareaRef.current;
+    const cursorPos = textarea?.selectionStart ?? inputText.length;
+    const textBeforeCursor = inputText.slice(0, cursorPos);
+    const lastNewlineIdx = textBeforeCursor.lastIndexOf("\n");
+    const lineStartIdx = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
+
+    const nextNewlineIdx = inputText.indexOf("\n", cursorPos);
+    const lineFull = inputText.slice(
+      lineStartIdx,
+      nextNewlineIdx === -1 ? inputText.length : nextNewlineIdx
+    );
+
+    const textBeforeLine = inputText.slice(0, lineStartIdx);
+    const restOfLine = lineFull.includes(":")
+      ? lineFull.slice(lineFull.indexOf(":") + 1)
+      : "";
+    const textAfterLine =
+      nextNewlineIdx === -1 ? "" : inputText.slice(nextNewlineIdx);
+
+    const newPrefix = `@${targetName}: `;
+    const newText =
+      textBeforeLine + newPrefix + restOfLine.trimStart() + textAfterLine;
+    setInputText(newText);
+    setMentionPickerOpen(false);
+    setSubmitSlashError(null);
+
+    const newCursorPos = lineStartIdx + newPrefix.length;
+    setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(newCursorPos, newCursorPos);
+      }
+    }, 10);
+  };
+
+  const handleSelectNarratorMention = () => {
+    insertMentionPrefixAtCursor("narrator");
+  };
+
   const handleSelectMention = (char: CharacterRecord) => {
     const textarea = textareaRef.current;
     const cursorPos = textarea?.selectionStart ?? inputText.length;
 
-    if (mentionMode !== "whisper" && mentionTriggerStart !== null) {
+    if (
+      mentionMode !== "whisper" &&
+      mentionMode !== "narrator_only" &&
+      mentionTriggerStart !== null
+    ) {
       const { nextText, nextCursorPos } = applyPartyMentionSelection(
         inputText,
         cursorPos,
@@ -920,36 +1021,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       return;
     }
 
-    const textBeforeCursor = inputText.slice(0, cursorPos);
-    const lastNewlineIdx = textBeforeCursor.lastIndexOf("\n");
-    const lineStartIdx = lastNewlineIdx === -1 ? 0 : lastNewlineIdx + 1;
-
-    const nextNewlineIdx = inputText.indexOf("\n", cursorPos);
-    const lineFull = inputText.slice(
-      lineStartIdx,
-      nextNewlineIdx === -1 ? inputText.length : nextNewlineIdx
-    );
-
-    const textBeforeLine = inputText.slice(0, lineStartIdx);
-    const restOfLine = lineFull.includes(":")
-      ? lineFull.slice(lineFull.indexOf(":") + 1)
-      : "";
-    const textAfterLine =
-      nextNewlineIdx === -1 ? "" : inputText.slice(nextNewlineIdx);
-
-    const newPrefix = `@${char.name}: `;
-    const newText =
-      textBeforeLine + newPrefix + restOfLine.trimStart() + textAfterLine;
-    setInputText(newText);
-    setMentionPickerOpen(false);
-
-    const newCursorPos = lineStartIdx + newPrefix.length;
-    setTimeout(() => {
-      if (textareaRef.current) {
-        textareaRef.current.focus();
-        textareaRef.current.setSelectionRange(newCursorPos, newCursorPos);
-      }
-    }, 10);
+    insertMentionPrefixAtCursor(char.name);
   };
 
   const handleRemoveMentionChip = (charName: string) => {
@@ -959,6 +1031,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       return !norm.toLowerCase().startsWith(`@${charName.toLowerCase()}:`);
     });
     setInputText(filtered.join("\n"));
+    setSubmitSlashError(null);
+  };
+
+  const handleRemoveNarratorGuidance = () => {
+    setInputText(stripNarratorGuidanceLines(inputText));
+    setSubmitSlashError(null);
   };
 
   const hasActiveGates = useMemo(() => {
@@ -975,8 +1053,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   }, [stagedChoices]);
 
   const choiceSlashWarning = useMemo(() => {
-    if (!isChoiceSlashCommand(effectiveRawInput)) return null;
-    const body = effectiveRawInput.trim().replace(/^\/choices?\s*/i, "").trim();
+    if (!isChoiceSlashCommand(cleanEffectiveRawInput)) return null;
+    const body = cleanEffectiveRawInput.trim().replace(/^\/choices?\s*/i, "").trim();
     const colonIdx = body.indexOf(":");
     const optionsPart =
       colonIdx !== -1
@@ -1000,7 +1078,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       return `Choice label exceeds ${MAX_CHOICE_LABEL_LENGTH} character limit (will be trimmed)`;
     }
     return null;
-  }, [effectiveRawInput]);
+  }, [cleanEffectiveRawInput]);
 
   // Decision D2: When gate choices are staged, promote disabled dice mode to auto
   useEffect(() => {
@@ -1212,7 +1290,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const handleInvokeNarrator = (
     mode: NarrativeMode,
     directive?: string,
-    durationMinutes?: number
+    durationMinutes?: number,
+    proseGuidance?: string | null
   ) => {
     setActivePopover("none");
     setActiveTray("none");
@@ -1228,6 +1307,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         userMessage: "[Describe the current scene]",
         diceMode: "disabled",
         narrativeMode: "describe",
+        ...(proseGuidance ? { proseGuidance } : {}),
       });
     } else if (mode === "advance") {
       const durMsg = durationMinutes
@@ -1240,6 +1320,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         narrativeMode: "advance",
         narratorDirective: durMsg,
         durationMinutes: durationMinutes ?? null,
+        ...(proseGuidance ? { proseGuidance } : {}),
       });
     } else if (mode === "complication") {
       magicWand.reset();
@@ -1250,11 +1331,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         diceMode: "disabled",
         narrativeMode: "complication",
         narratorDirective: directive || "An unexpected complication occurs",
+        ...(proseGuidance ? { proseGuidance } : {}),
       });
     }
   };
 
-  const handleInvokeSearch = (focus?: string) => {
+  const handleInvokeSearch = (focus?: string, proseGuidance?: string | null) => {
     if (isBusy || Boolean(editingTurn) || searchCooldownRemaining > 0) return;
     let parsedDice: number | null = null;
     if (diceMode === "forced" && diceOverride.trim() !== "") {
@@ -1282,6 +1364,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       manualDiceOverride: diceMode === "forced" ? parsedDice : null,
       searchAction: true,
       searchFocus: cleanFocus || null,
+      ...(proseGuidance ? { proseGuidance } : {}),
     });
   };
 
@@ -1400,8 +1483,25 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     const raw = effectiveRawInput.trim();
     if ((!raw && totalStagedOptionsCount === 0) || isBusy) return;
 
+    const extracted = extractClientNarratorGuidance(effectiveRawInput);
+    const cleanRaw = extracted.cleanText.trim();
+    const proseGuidance = extracted.proseGuidance;
+
+    if (
+      extracted.narratorLines.length > 0 &&
+      !cleanRaw &&
+      decomposedInput.whispers.length === 0 &&
+      totalStagedOptionsCount === 0 &&
+      activeSlash === null
+    ) {
+      setSubmitSlashError(
+        "Add an action or dialogue alongside @narrator:, or use /narrate for a Narrator-only turn."
+      );
+      return;
+    }
+
     const submitErr = validateSlashCommandInput(
-      effectiveRawInput,
+      cleanEffectiveRawInput,
       activeSlash,
       slashAvailabilityContext,
       { isSubmitting: true }
@@ -1414,8 +1514,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     if (partyCommandState.error) return;
 
     // Check for slash command shortcuts (excluding /party which submits as a full turn)
-    if (raw.startsWith("/") && !isPartySlashCommand(raw)) {
-      const parts = raw.slice(1).split(/\s+/);
+    if (cleanRaw.startsWith("/") && !isPartySlashCommand(cleanRaw)) {
+      const parts = cleanRaw.slice(1).split(/\s+/);
       const cmdSpec = resolveSlashCommandToken(parts[0] || "");
       const arg = parts.slice(1).join(" ").trim();
 
@@ -1446,7 +1546,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       }
 
       if (cmdSpec?.id === "choice") {
-        const parsed = parseChoiceSlashCommand(raw, presentCharacters);
+        const parsed = parseChoiceSlashCommand(cleanRaw, presentCharacters);
         if (parsed && parsed.choiceSet.options.length > 0) {
           const targetId = parsed.choiceSet.character_id;
           setStagedChoices((prev) => ({
@@ -1484,11 +1584,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         setDiceMode("auto");
         setDiceOverride("");
         magicWand.reset();
-        handleInvokeNarrator("describe");
+        handleInvokeNarrator("describe", undefined, undefined, proseGuidance);
         return;
       }
       if (cmdSpec?.id === "search") {
-        handleInvokeSearch(arg || undefined);
+        handleInvokeSearch(arg || undefined, proseGuidance);
         return;
       }
       if (cmdSpec?.id === "wait") {
@@ -1509,7 +1609,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         handleInvokeNarrator(
           "advance",
           arg || "a few moments",
-          isNaN(dur as number) ? undefined : dur
+          isNaN(dur as number) ? undefined : dur,
+          proseGuidance
         );
         return;
       }
@@ -1522,7 +1623,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         setDiceMode("auto");
         setDiceOverride("");
         magicWand.reset();
-        handleInvokeNarrator("complication", arg || undefined);
+        handleInvokeNarrator("complication", arg || undefined, undefined, proseGuidance);
         return;
       }
       if (cmdSpec?.id === "narrate") {
@@ -1544,6 +1645,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             diceMode: "disabled",
             narrativeMode: "custom",
             narratorDirective: arg,
+            ...(proseGuidance ? { proseGuidance } : {}),
           });
           stashedDraftRef.current = null;
           setEditingTurn(null);
@@ -1590,7 +1692,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     const targetParentId = isEditMode ? editingTurn!.parent_turn_id : undefined;
 
     const narratorOpts = isEditMode && editingTurn
-      ? inferNarratorTurnOptions(editingTurn, raw)
+      ? inferNarratorTurnOptions(editingTurn, cleanRaw)
       : { isNarrator: false };
 
     const draftSnapshot = {
@@ -1618,12 +1720,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
     const sendPromise = narratorOpts.isNarrator
       ? sendTurnWithRouting({
-          userMessage: raw,
+          userMessage: cleanRaw,
           parentTurnId: targetParentId,
           diceMode: "disabled",
           narrativeMode: narratorOpts.narrativeMode,
-          narratorDirective: narratorOpts.narratorDirective || raw,
+          narratorDirective: narratorOpts.narratorDirective || cleanRaw,
           durationMinutes: narratorOpts.durationMinutes,
+          ...(proseGuidance ? { proseGuidance } : {}),
         })
       : sendTurnWithRouting({
           userMessage: raw,
@@ -1634,6 +1737,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           partyAction:
             partyCommandState.action ??
             (isEditMode ? editingTurn?.pre_turn?.party_action ?? null : null),
+          ...(proseGuidance ? { proseGuidance } : {}),
         });
 
     void Promise.resolve(sendPromise).then((outcome) => {
@@ -1665,6 +1769,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const handleSwipeRegenerate = (turn: TurnNodeRecord) => {
     setOpenTurnPopover(null);
     if (isBusy || isDeletingTurn || !turn.parent_turn_id) return;
+    const savedGuidance = turn.pre_turn?.prose_guidance ?? null;
     const narratorOpts = inferNarratorTurnOptions(turn);
     if (narratorOpts.isNarrator) {
       onSendTurn({
@@ -1674,6 +1779,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         narrativeMode: narratorOpts.narrativeMode,
         narratorDirective: narratorOpts.narratorDirective,
         durationMinutes: narratorOpts.durationMinutes,
+        proseGuidance: savedGuidance,
       });
       return;
     }
@@ -1692,6 +1798,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       manualDiceOverride: savedMode === "forced" ? savedManual : null,
       characterChoices: turn.pre_turn?.character_choices,
       partyAction: turn.pre_turn?.party_action ?? null,
+      proseGuidance: savedGuidance,
       ...(turn.pre_turn?.is_search_action
         ? {
             searchAction: true,
@@ -1704,6 +1811,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const handleRetryWithRoute = (turn: TurnNodeRecord, ruleId: string) => {
     setOpenTurnPopover(null);
     if (isBusy || isDeletingTurn || !turn.parent_turn_id) return;
+    const savedGuidance = turn.pre_turn?.prose_guidance ?? null;
     const narratorOpts = inferNarratorTurnOptions(turn);
     if (narratorOpts.isNarrator) {
       onSendTurn({
@@ -1714,6 +1822,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         narratorDirective: narratorOpts.narratorDirective,
         durationMinutes: narratorOpts.durationMinutes,
         routeOverrideRuleId: ruleId,
+        proseGuidance: savedGuidance,
       });
       return;
     }
@@ -1733,6 +1842,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       characterChoices: turn.pre_turn?.character_choices,
       partyAction: turn.pre_turn?.party_action ?? null,
       routeOverrideRuleId: ruleId,
+      proseGuidance: savedGuidance,
       ...(turn.pre_turn?.is_search_action
         ? {
             searchAction: true,
@@ -1762,10 +1872,20 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       };
     }
 
+    const savedGuidance = turn.pre_turn?.prose_guidance?.trim();
+    const formattedGuidance = savedGuidance
+      ? formatNarratorGuidanceLines(savedGuidance)
+      : "";
+    const hydratedInput = formattedGuidance
+      ? turn.user_message
+        ? `${turn.user_message}\n${formattedGuidance}`
+        : formattedGuidance
+      : turn.user_message;
+
     setEditingTurn(turn);
     setActiveSlash(null);
-    setInputText(turn.user_message);
-    setSlashCursorPos(turn.user_message.length);
+    setInputText(hydratedInput);
+    setSlashCursorPos(hydratedInput.length);
     setSubmitSlashError(null);
     setSlashPickerDismissed(false);
 
@@ -2458,6 +2578,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         mentionSelectedIndex={mentionSelectedIndex}
         setMentionSelectedIndex={setMentionSelectedIndex}
         filteredMentionCharacters={filteredMentionCharacters}
+        mentionPickerItems={mentionPickerItems}
+        onSelectNarrator={handleSelectNarratorMention}
+        onRemoveNarratorGuidance={handleRemoveNarratorGuidance}
         activeSlash={activeSlash}
         slashPickerOpen={slashPickerOpen}
         slashPickerStage={slashPickerStage}

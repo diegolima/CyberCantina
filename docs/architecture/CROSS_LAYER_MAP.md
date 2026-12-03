@@ -873,6 +873,7 @@ erDiagram
 | `frontend/src/components/chat/GmMovementProposalCard.tsx` |
 | `frontend/src/components/chat/GmTalkDrawer.tsx` |
 | `frontend/src/components/chat/LiveStreamingTurnCard.tsx` |
+| `frontend/src/components/chat/ProseGuidancePill.tsx` |
 | `frontend/src/components/chat/SlashCommandPicker.tsx` |
 | `frontend/src/components/chat/SlashHelpTray.tsx` |
 | `frontend/src/components/chat/StandaloneArrivalCard.tsx` |

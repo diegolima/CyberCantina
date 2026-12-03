@@ -905,12 +905,15 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
   {
     id: "directing-whispers-privacy",
     subcategoryId: "directing",
-    title: "Whispers, Remote Comms & Privacy (@Character:)",
-    shortTitle: "Whispers & Privacy",
+    title: "Whispers, Remote Comms & @narrator Guidance",
+    shortTitle: "Whispers & @narrator",
     keywords: [
       "whisper",
       "mention",
       "@",
+      "@narrator",
+      "prose guidance",
+      "ephemeral",
       "remote",
       "comms",
       "privacy",
@@ -920,7 +923,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "epistemic",
     ],
     inOneLine:
-      "Use @Character Name: blocks to privately address one person in the room, feed hidden sensory/GM cues, or reach an off-site ally over remote comms without breaking room privacy.",
+      "Use @Character Name: blocks for private whispers or remote comms, and @narrator: lines to steer Phase 4 prose style or continuity for a single turn without polluting future context.",
     scales: [
       {
         label: "Shared Public Action",
@@ -944,22 +947,25 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "emerald",
       },
       {
-        label: "Solo / Empty Room",
-        rangeOrTag: "0 NPCs Present",
+        label: "Ephemeral Prose Guidance",
+        rangeOrTag: "@narrator: <note>",
         meaning:
-          "Runs lore recall, d20 rolls, secret discovery, and exits normally without pulling or hallucinating absent characters.",
+          "Steers the Phase 4 prose writer for this turn only (e.g. removing repetitions or pacing tweaks); stripped before saving so it never enters Zone 2/3, RAG, or character cognition.",
         accent: "amber",
       },
     ],
     howItChanges: [
-      "Type @ in the composer to open the character mention picker, separating present NPCs from off-site contacts.",
+      "Type @ in the composer to open the mention picker with @narrator pinned at the top alongside present NPCs and off-site contacts.",
       "Characters only retain Zone 3 verbatim turns from scenes where they were physically present (or remote comms directed specifically to them).",
+      "Combine @narrator: lines with dialogue, @whispers, or slash commands (/search, /party); standalone @narrator: requires an action (use /narrate for Narrator-only turns).",
     ],
     effectOnPlay: [
       "Co-present characters never see private whispers or unquoted cues directed at someone else—preventing accidental omniscient AI leaks.",
       "When Phase 5 seals an episodic summary chunk, private whisper lines are scrubbed first so secrets aren't leaked through shared Zone 2 summaries.",
+      "Committed turns remember @narrator guidance in a collapsible pill for Edit and Swipe without injecting it back into future LLM prompts.",
     ],
     relatedTopicIds: [
+      "directing-narrator-clock",
       "directing-knowledge-gossip",
       "care-dyadic-bonds",
       "memory-3-tier",
@@ -1008,6 +1014,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       ],
     },
     relatedTopicIds: [
+      "directing-whispers-privacy",
       "care-overview",
       "spatial-links-travel",
       "dice-modes",

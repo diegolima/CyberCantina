@@ -413,6 +413,7 @@ def assemble_four_zone_messages(
     routing_prompt_addendum: str = "",
     recent_arrivals_cue: str | None = None,
     non_secret_reachable_location_ids: set[str] | None = None,
+    prose_guidance: str | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -608,6 +609,7 @@ def assemble_four_zone_messages(
         routing_prompt_addendum=routing_prompt_addendum,
         recent_arrivals_cue=eff_arrivals_cue,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        prose_guidance=prose_guidance,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

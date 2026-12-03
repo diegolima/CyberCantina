@@ -697,12 +697,15 @@
     {
       "id": "directing-whispers-privacy",
       "subcategory_id": "directing",
-      "title": "Whispers, Remote Comms & Privacy (@Character:)",
-      "short_title": "Whispers & Privacy",
+      "title": "Whispers, Remote Comms & @narrator Guidance",
+      "short_title": "Whispers & @narrator",
       "keywords": [
         "whisper",
         "mention",
         "@",
+        "@narrator",
+        "prose guidance",
+        "ephemeral",
         "remote",
         "comms",
         "privacy",
@@ -711,7 +714,7 @@
         "solo",
         "epistemic"
       ],
-      "in_one_line": "Use @Character Name: blocks to privately address one person in the room, feed hidden sensory/GM cues, or reach an off-site ally over remote comms without breaking room privacy.",
+      "in_one_line": "Use @Character Name: blocks for private whispers or remote comms, and @narrator: lines to steer Phase 4 prose style or continuity for a single turn without polluting future context.",
       "scales": [
         {
           "label": "Shared Public Action",
@@ -729,21 +732,24 @@
           "meaning": "Reaches an off-site participant over radio/comms, updating their mood and bond without moving them into the room."
         },
         {
-          "label": "Solo / Empty Room",
-          "range_or_tag": "0 NPCs Present",
-          "meaning": "Runs lore recall, d20 rolls, secret discovery, and exits normally without pulling or hallucinating absent characters."
+          "label": "Ephemeral Prose Guidance",
+          "range_or_tag": "@narrator: <note>",
+          "meaning": "Steers the Phase 4 prose writer for this turn only (e.g. removing repetitions or pacing tweaks); stripped before saving so it never enters Zone 2/3, RAG, or character cognition."
         }
       ],
       "how_it_changes": [
-        "Type @ in the composer to open the character mention picker, separating present NPCs from off-site contacts.",
-        "Characters only retain Zone 3 verbatim turns from scenes where they were physically present (or remote comms directed specifically to them)."
+        "Type @ in the composer to open the mention picker with @narrator pinned at the top alongside present NPCs and off-site contacts.",
+        "Characters only retain Zone 3 verbatim turns from scenes where they were physically present (or remote comms directed specifically to them).",
+        "Combine @narrator: lines with dialogue, @whispers, or slash commands (/search, /party); standalone @narrator: requires an action (use /narrate for Narrator-only turns)."
       ],
       "effect_on_play": [
         "Co-present characters never see private whispers or unquoted cues directed at someone else—preventing accidental omniscient AI leaks.",
-        "When Phase 5 seals an episodic summary chunk, private whisper lines are scrubbed first so secrets aren't leaked through shared Zone 2 summaries."
+        "When Phase 5 seals an episodic summary chunk, private whisper lines are scrubbed first so secrets aren't leaked through shared Zone 2 summaries.",
+        "Committed turns remember @narrator guidance in a collapsible pill for Edit and Swipe without injecting it back into future LLM prompts."
       ],
       "under_the_hood": null,
       "related_topic_ids": [
+        "directing-narrator-clock",
         "directing-knowledge-gossip",
         "care-dyadic-bonds",
         "memory-3-tier"
@@ -814,6 +820,7 @@
         ]
       },
       "related_topic_ids": [
+        "directing-whispers-privacy",
         "care-overview",
         "spatial-links-travel",
         "dice-modes"

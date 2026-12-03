@@ -411,6 +411,10 @@ class PreTurnAnalysis(PreTurnLLMOutput):
     roll_was_pinned: bool = False
     party_action: PartyActionSpec | None = None
     routing_scores: list[RuleClassificationScore] = Field(default_factory=list)
+    prose_guidance: str | None = Field(
+        default=None,
+        description="Ephemeral single-turn Phase 4 prose guidance stripped from user_message (never persisted into LLM context).",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -1696,6 +1700,19 @@ class TurnSubmitRequest(BaseModel):
         default=False,
         description="When True, clears any inherited sticky routing cooldown before evaluating this turn.",
     )
+    prose_guidance: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="Optional single-turn ephemeral guidance for Phase 4 prose generation.",
+    )
+
+    @field_validator("prose_guidance", mode="before")
+    @classmethod
+    def _normalize_prose_guidance(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        cleaned = str(v).strip()
+        return cleaned or None
 
     @field_validator("narrative_mode", mode="before")
     @classmethod

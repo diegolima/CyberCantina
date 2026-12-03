@@ -199,9 +199,17 @@ export function renderUserMessageBubble(
         ? turnWhispers
         : decomposed.whispers;
     const publicText = decomposed.public_text.trim();
+    const hadNarratorGuidance = Boolean(
+      decomposed.prose_guidance ||
+        (decomposed.narrator_lines && decomposed.narrator_lines.length > 0)
+    );
 
     if (!whispers || whispers.length === 0) {
-      return <div className="user-bubble">{message}</div>;
+      return (
+        <div className="user-bubble">
+          {hadNarratorGuidance ? publicText : message}
+        </div>
+      );
     }
 
     return (

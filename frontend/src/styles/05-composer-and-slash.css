@@ -507,6 +507,11 @@
   background: var(--violet-bg-hover);
 }
 
+.mention-picker-item--narrator:hover,
+.mention-picker-item--narrator.selected {
+  background: var(--amber-bg-subtle);
+}
+
 .mention-picker-avatar {
   width: 24px;
   height: 24px;
@@ -517,6 +522,11 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.mention-picker-avatar--narrator {
+  background: var(--amber-bg-subtle);
+  color: var(--accent-amber);
 }
 
 .mention-picker-info {
@@ -577,6 +587,30 @@
   border-radius: 12px;
   font-size: 0.75rem;
   color: #f3e8ff;
+}
+
+.composer-mention-chip--narrator {
+  background: var(--amber-bg-subtle);
+  border-color: var(--amber-border);
+  color: var(--amber-fg);
+}
+
+.composer-mention-chip--narrator .mention-chip-name {
+  color: var(--accent-amber);
+}
+
+.mention-badge-ephemeral {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.67rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-fg);
+  white-space: nowrap;
 }
 
 .mention-chip-name {

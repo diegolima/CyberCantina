@@ -1,8 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildMentionPickerItems,
+  decomposeClientUserMessage,
+  extractClientNarratorGuidance,
+  formatNarratorGuidanceLines,
   normalizeQuotes,
   parseWhisperContent,
-  decomposeClientUserMessage,
+  stripNarratorGuidanceLines,
 } from "../mentions";
 import { CharacterRecord } from "../../types";
 
@@ -124,5 +128,65 @@ describe("mentions utility", () => {
     // Since @Elena: is NOT the first string in the line, it is treated as regular public dialogue/action
     expect(decomposed.public_text).toBe(`We walk into the room and I whisper to @Elena: Don't shoot yet.`);
     expect(decomposed.whispers).toHaveLength(0);
+  });
+
+  it("extracts @narrator: lines case-insensitively with precedence over a character named Narrator", () => {
+    const narratorNamedChar: CharacterRecord = {
+      ...mockCharacters[0],
+      id: "char_narrator",
+      name: "Narrator",
+    };
+    const raw = [
+      "I open the hatch carefully.",
+      "@NARRATOR: Stop repeating tapping fingers.",
+      '@Elena: "Cover me."',
+      "  @narrator : Keep dialogue terse.",
+      "@narrator:   ",
+    ].join("\n");
+
+    const extracted = extractClientNarratorGuidance(raw);
+    expect(extracted.cleanText).toBe('I open the hatch carefully.\n@Elena: "Cover me."');
+    expect(extracted.proseGuidance).toBe(
+      "Stop repeating tapping fingers.\nKeep dialogue terse."
+    );
+    expect(extracted.narratorLines).toHaveLength(3);
+
+    const decomposed = decomposeClientUserMessage(
+      raw,
+      [narratorNamedChar, ...mockCharacters],
+      ["char_elena", "char_narrator"]
+    );
+    expect(decomposed.public_text).toBe("I open the hatch carefully.");
+    expect(decomposed.whispers).toHaveLength(1);
+    expect(decomposed.whispers[0].character_id).toBe("char_elena");
+    expect(decomposed.prose_guidance).toBe(
+      "Stop repeating tapping fingers.\nKeep dialogue terse."
+    );
+    expect(decomposed.narrator_lines).toHaveLength(3);
+
+    expect(formatNarratorGuidanceLines("Line one\n\nLine two")).toBe(
+      "@narrator: Line one\n@narrator: Line two"
+    );
+    expect(stripNarratorGuidanceLines(raw)).toBe(
+      'I open the hatch carefully.\n@Elena: "Cover me."'
+    );
+  });
+
+  it("builds mention picker items with @narrator pinned in whisper and narrator_only modes", () => {
+    const whisperAll = buildMentionPickerItems(mockCharacters, "", "whisper");
+    expect(whisperAll[0]).toEqual({ kind: "narrator" });
+    expect(whisperAll).toHaveLength(3);
+
+    const whisperFiltered = buildMentionPickerItems(mockCharacters, "nar", "whisper");
+    expect(whisperFiltered).toEqual([{ kind: "narrator" }]);
+
+    const soloRoom = buildMentionPickerItems([], "", "whisper");
+    expect(soloRoom).toEqual([{ kind: "narrator" }]);
+
+    const narratorOnly = buildMentionPickerItems(mockCharacters, "", "narrator_only");
+    expect(narratorOnly).toEqual([{ kind: "narrator" }]);
+
+    const partyInvite = buildMentionPickerItems(mockCharacters, "", "party_invite");
+    expect(partyInvite.every((item) => item.kind === "character")).toBe(true);
   });
 });

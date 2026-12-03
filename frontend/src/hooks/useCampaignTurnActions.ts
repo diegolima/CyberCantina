@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamCampaignTurn } from "../api";
+import { extractClientNarratorGuidance } from "../utils/mentions";
 import { applyPhase5TurnDelta } from "../utils/turnDelta";
 import type {
   CampaignMajorEventUpdatePayload,
@@ -101,8 +102,17 @@ export function useCampaignTurnActions({
       !isNarrator &&
       Array.isArray(bundle.present_character_ids) &&
       bundle.present_character_ids.length === 0;
+    const extracted = extractClientNarratorGuidance(opts.userMessage);
+    const effectiveProseGuidance =
+      [extracted.proseGuidance, opts.proseGuidance?.trim() || null]
+        .filter((part, idx, arr): part is string => Boolean(part) && arr.indexOf(part) === idx)
+        .join("\n")
+        .trim() || null;
+    const cleanUserMessage = extracted.cleanText || opts.userMessage;
+
     setLiveStream({
-      userMessage: opts.userMessage,
+      userMessage: cleanUserMessage,
+      proseGuidance: effectiveProseGuidance,
       preTurn: null,
       recalledItems: [],
       cognitionRaw: "",
@@ -138,6 +148,9 @@ export function useCampaignTurnActions({
             ? { route_override_rule_id: opts.routeOverrideRuleId }
             : {}),
           ...(opts.releaseStickyRoute ? { release_sticky_route: true } : {}),
+          ...(effectiveProseGuidance
+            ? { prose_guidance: effectiveProseGuidance }
+            : {}),
         },
         {
           onChoicesAdjusted: (data) => {
@@ -157,6 +170,8 @@ export function useCampaignTurnActions({
                 ? {
                     ...prev,
                     preTurn: data.pre_turn,
+                    proseGuidance:
+                      data.pre_turn?.prose_guidance ?? prev.proseGuidance ?? null,
                     recalledItems: data.recalled_items,
                     isNarrator:
                       prev.isNarrator ||

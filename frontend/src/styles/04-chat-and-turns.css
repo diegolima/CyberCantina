@@ -1969,6 +1969,48 @@
   color: var(--text-bright);
 }
 
+.prose-guidance-pill-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 85%;
+  align-self: flex-end;
+}
+
+.prose-guidance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--amber-border);
+  background: var(--amber-bg-subtle);
+  color: var(--amber-fg);
+  font-size: 0.71rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.prose-guidance-pill:hover {
+  background: var(--amber-bg-hover);
+}
+
+.prose-guidance-body {
+  width: 100%;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--amber-border);
+  background: var(--surface-dark-deep);
+  color: var(--text-secondary);
+  font-size: 0.79rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  text-align: left;
+}
+
 /* ==========================================================================
    Turn Context Telemetry & Context Health Indicator (v0.27.0)
    ========================================================================== */
