@@ -299,12 +299,13 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
       {/* 1. Storyteller (Primary / Actor) */}
       <div className="wizard-role-panel">
         <div className="wizard-role-panel-header">
-          <div>
-            <div className="wizard-role-panel-title">1. Storyteller (Prose &amp; Dialogue)</div>
-            <div className="form-hint">
-              Writes scenes, narration, and character dialogue via{" "}
-              <strong>{actorSource?.providerName ?? "WebGPU"}</strong>.
-            </div>
+          <div className="wizard-role-panel-title">
+            <span>1. Storyteller (Prose &amp; Dialogue)</span>
+            <InfoTooltip
+              placement="bottom"
+              align="left"
+              text="Writes scenes, narration, and character dialogue."
+            />
           </div>
           <span className="ui-pill ui-pill--xs ui-pill--amber">
             {actorSource?.providerName ?? "WebGPU"}
@@ -418,13 +419,13 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
       {/* 2. Behind-the-Scenes Assistant (Auxiliary / Clerk) */}
       <div className="wizard-role-panel">
         <div className="wizard-role-panel-header">
-          <div>
-            <div className="wizard-role-panel-title">
-              2. Behind-the-Scenes Assistant (Thoughts, Memory &amp; Rules)
-            </div>
-            <div className="form-hint">
-              Handles private character cognition, intent checks, and memory updates on every turn.
-            </div>
+          <div className="wizard-role-panel-title">
+            <span>2. Behind-the-Scenes Assistant (Thoughts, Memory &amp; Rules)</span>
+            <InfoTooltip
+              placement="top"
+              align="right"
+              text="Handles private character thoughts, intent checks, and memory updates on every turn."
+            />
           </div>
           {!localSnapshot && cloudSnapshot && healthyOllamaProviders.length > 0 && (
             <span className="ui-pill ui-pill--xs ui-pill--emerald">
@@ -473,7 +474,7 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
                 <div className="wizard-mini-card-title">Same as Storyteller</div>
                 <div className="wizard-mini-card-desc">
                   {isLocalOnly
-                    ? "Recommended on 1 GPU: zero VRAM weight swapping."
+                    ? "Recommended on 1 GPU. Simpler setup and lower VRAM usage."
                     : "Simplest setup using one model for everything."}
                 </div>
               </button>

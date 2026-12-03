@@ -805,6 +805,19 @@ describe("Model Configuration Wizard helpers & components", () => {
       />
     );
     expect(modelsSplitOllamaHtml).toContain("OLLAMA_MAX_LOADED_MODELS");
+    expect(modelsSplitOllamaHtml).toContain(
+      'role="tooltip"'
+    );
+    expect(modelsSplitOllamaHtml).toContain(
+      "Writes scenes, narration, and character dialogue."
+    );
+    expect(modelsSplitOllamaHtml).toContain(
+      "Handles private character thoughts, intent checks, and memory updates on every turn."
+    );
+    expect(modelsSplitOllamaHtml).toContain(
+      "Recommended on 1 GPU. Simpler setup and lower VRAM usage."
+    );
+    expect(modelsSplitOllamaHtml).not.toContain("zero VRAM weight swapping");
 
     const reviewRoutingHtml = renderToStaticMarkup(
       <WizardReviewStep

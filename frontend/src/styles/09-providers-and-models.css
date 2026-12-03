@@ -2214,13 +2214,17 @@
 
 .wizard-role-panel-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
 }
 
 .wizard-role-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   font-size: 0.88rem;
   font-weight: 700;
   color: var(--text-primary);
