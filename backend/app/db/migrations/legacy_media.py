@@ -126,6 +126,7 @@ def _migrate_legacy_world_media_table(conn: sqlite3.Connection, media_dir: Path)
         """
     ).fetchall()
 
+    world_media_sources_to_unlink: list[tuple[Path, Path]] = []
     conn.commit()
     conn.execute("PRAGMA foreign_keys = OFF;")
     try:
@@ -146,7 +147,7 @@ def _migrate_legacy_world_media_table(conn: sqlite3.Connection, media_dir: Path)
                     if dst.is_file():
                         byte_sz = dst.stat().st_size
                         if src.is_file() and src != dst:
-                            src.unlink(missing_ok=True)
+                            world_media_sources_to_unlink.append((src, dst))
                 except (PathTraversalError, ValueError, OSError):
                     pass
 
@@ -197,6 +198,13 @@ def _migrate_legacy_world_media_table(conn: sqlite3.Connection, media_dir: Path)
         raise
     finally:
         conn.execute("PRAGMA foreign_keys = ON;")
+
+    for src, dst in world_media_sources_to_unlink:
+        try:
+            if src.is_file() and src != dst:
+                src.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _ensure_post_media_location_column(conn: sqlite3.Connection) -> None:

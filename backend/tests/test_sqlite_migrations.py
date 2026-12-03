@@ -273,3 +273,112 @@ def test_legacy_media_migration_preserves_source_files_if_commit_fails(
     finally:
         raw_conn.rollback()
         raw_conn.close()
+
+
+def test_apply_pending_migrations_works_without_row_factory_and_rejects_reserved_versions(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+    raw_conn = sqlite3.connect(repo.db_path)
+    try:
+        ctx = MigrationContext(conn=raw_conn, media_dir=Path(repo.media_dir))
+        with pytest.raises(ValueError, match="Reserved migration version"):
+            apply_pending_migrations(
+                ctx,
+                migrations=[MigrationSpec(version=BASELINE_VERSION, name="dup", up=lambda _c: None)],
+            )
+        with pytest.raises(ValueError, match="non-empty"):
+            apply_pending_migrations(
+                ctx,
+                migrations=[MigrationSpec(version="   ", name="blank", up=lambda _c: None)],
+            )
+
+        ran: list[str] = []
+        applied = apply_pending_migrations(
+            ctx,
+            migrations=[
+                MigrationSpec(
+                    version="0001_plain_conn",
+                    name="plain_conn",
+                    up=lambda c: ran.append(c.conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0].__str__()),
+                )
+            ],
+        )
+        assert applied == ["0001_plain_conn"]
+        assert ran == ["1"]
+        # Second call skips already applied version using tuple rows
+        assert (
+            apply_pending_migrations(
+                ctx,
+                migrations=[MigrationSpec(version="0001_plain_conn", name="plain_conn", up=lambda _c: ran.append("x"))],
+            )
+            == []
+        )
+        assert ran == ["1"]
+    finally:
+        raw_conn.close()
+
+
+def test_world_media_migration_preserves_source_files_if_commit_fails(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+    user = seed_user(repo)
+    wm_dir = Path(repo.media_dir) / "world_media" / "images"
+    wm_dir.mkdir(parents=True, exist_ok=True)
+    legacy_wm_file = wm_dir / "scene.webp"
+    legacy_wm_file.write_bytes(b"RIFFworld")
+
+    with sqlite3.connect(repo.db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE world_media (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NULL,
+                media_type TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                mime_type TEXT NOT NULL,
+                byte_size INTEGER NOT NULL DEFAULT 0,
+                is_public INTEGER NOT NULL DEFAULT 0,
+                seed_key TEXT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO world_media (id, owner_id, media_type, filename, label, mime_type, byte_size, is_public, seed_key, created_at)
+            VALUES ('wm_1', ?, 'image', 'scene.webp', 'Scene', 'image/webp', 9, 0, NULL, '2026-01-01T00:00:00Z')
+            """,
+            (user.id,),
+        )
+        conn.commit()
+
+    class _FailFinalCommitConn:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self._inner = inner
+            self.commits = 0
+
+        def execute(self, *args: object, **kwargs: object) -> sqlite3.Cursor:
+            return self._inner.execute(*args, **kwargs)  # type: ignore[arg-type]
+
+        def commit(self) -> None:
+            self.commits += 1
+            if self.commits >= 2:
+                raise sqlite3.OperationalError("simulated world_media commit failure")
+            self._inner.commit()
+
+        def rollback(self) -> None:
+            self._inner.rollback()
+
+    raw_conn = repo._connect()
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="simulated world_media commit failure"):
+            legacy_media._migrate_legacy_world_media_table(
+                _FailFinalCommitConn(raw_conn),  # type: ignore[arg-type]
+                Path(repo.media_dir),
+            )
+        assert legacy_wm_file.is_file()
+    finally:
+        raw_conn.close()

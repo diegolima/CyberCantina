@@ -2,16 +2,16 @@
 feature: code-budgets-and-sqlite-migrations
 epic: codebase-modularization-and-budgets
 github_issue: 5
-target_version: TBD
+target_version: 0.74.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 
 # Feature Requirements Document (FRD)
 ## Code-Size Budget Ratchet & SQLite Migration Registry
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.74.0`)  
 **Epic:** [Codebase Modularization & File-Size Budgets](../../epics/codebase-modularization-and-budgets.md)  
 **GitHub Issue:** [#5](https://github.com/diegolima/CyberCantina/issues/5)  
 **Depends On:** None (Increment #1 of Epic)

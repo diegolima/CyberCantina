@@ -147,3 +147,43 @@ def test_ratchet_regrowth_strict_mode_and_refusal_on_violation(tmp_path: Path) -
     _write_lines(big_py, ["def big():"] + ["    pass"] * 120)
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--ratchet"]) == 0
     assert json.loads(baseline.read_text(encoding="utf-8"))["python_functions"] == {}
+
+
+def test_missing_malformed_tampered_caps_and_path_traversal_fail(tmp_path: Path) -> None:
+    mod = _load_budget_module()
+    root = _make_mini_repo(tmp_path)
+    missing_baseline = root / "scripts" / "does_not_exist.json"
+
+    # Missing baseline must fail --check, --strict-ratchet, and --ratchet
+    assert mod.main(["--repo-root", str(root), "--baseline", str(missing_baseline), "--check"]) == 1
+    assert mod.main(["--repo-root", str(root), "--baseline", str(missing_baseline), "--strict-ratchet"]) == 1
+    assert mod.main(["--repo-root", str(root), "--baseline", str(missing_baseline), "--ratchet"]) == 1
+
+    # Malformed JSON baseline returns exit 1 cleanly
+    bad_json = root / "scripts" / "bad.json"
+    bad_json.write_text("{not valid json", encoding="utf-8")
+    assert mod.main(["--repo-root", str(root), "--baseline", str(bad_json), "--check"]) == 1
+
+    # Path traversal in exempt_files must fail
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+    for evil_rel in ("../outside.py", "/etc/hosts"):
+        trav_baseline = _write_baseline(root, exempt={evil_rel: "escape"})
+        assert mod.main(["--repo-root", str(root), "--baseline", str(trav_baseline), "--check"]) == 1
+        assert mod.main(["--repo-root", str(root), "--baseline", str(trav_baseline), "--write-baseline"]) == 1
+
+    # Tampered caps in baseline JSON must be rejected
+    tampered = root / "scripts" / "tampered.json"
+    tampered.write_text(
+        json.dumps(
+            {
+                "caps": {"file_loc": 5000, "python_function_loc": 150, "css_file_loc": 1200},
+                "exempt_files": {},
+                "files": {},
+                "python_functions": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert mod.main(["--repo-root", str(root), "--baseline", str(tampered), "--check"]) == 1
+    assert mod.main(["--repo-root", str(root), "--baseline", str(tampered), "--ratchet"]) == 1

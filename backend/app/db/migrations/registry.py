@@ -85,6 +85,10 @@ def discover_migrations(
             raise ValueError(
                 f"Migration module '{mod_path.name}' must define MIGRATION: MigrationSpec."
             )
+        if not spec.version or not spec.version.strip():
+            raise ValueError(f"Migration module '{mod_path.name}' has blank version.")
+        if spec.version == BASELINE_VERSION:
+            raise ValueError(f"Reserved migration version '{BASELINE_VERSION}' cannot be reused.")
         if spec.version in seen_versions:
             raise ValueError(f"Duplicate migration version detected: '{spec.version}'.")
         seen_versions.add(spec.version)
@@ -98,6 +102,10 @@ def _validate_unique_versions(migrations: Sequence[MigrationSpec]) -> list[Migra
     seen: set[str] = set()
     ordered = sorted(migrations, key=lambda item: item.version)
     for spec in ordered:
+        if not spec.version or not spec.version.strip():
+            raise ValueError("Migration version must be non-empty.")
+        if spec.version == BASELINE_VERSION:
+            raise ValueError(f"Reserved migration version '{BASELINE_VERSION}' cannot be reused.")
         if spec.version in seen:
             raise ValueError(f"Duplicate migration version detected: '{spec.version}'.")
         seen.add(spec.version)
@@ -119,7 +127,7 @@ def apply_pending_migrations(
         return []
 
     applied_rows = ctx.conn.execute("SELECT version FROM schema_migrations").fetchall()
-    applied_versions = {str(row["version"]) for row in applied_rows}
+    applied_versions = {str(row[0]) for row in applied_rows}
     newly_applied: list[str] = []
 
     for spec in loaded:

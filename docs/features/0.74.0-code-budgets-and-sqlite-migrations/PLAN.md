@@ -2,9 +2,9 @@
 feature: code-budgets-and-sqlite-migrations
 epic: codebase-modularization-and-budgets
 github_issue: 5
-target_version: TBD
+target_version: 0.74.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 

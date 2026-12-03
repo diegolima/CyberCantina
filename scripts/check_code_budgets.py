@@ -13,9 +13,9 @@ import argparse
 import ast
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import sys
-from typing import Any
 
 DEFAULT_CAPS: dict[str, int] = {
     "file_loc": 800,
@@ -48,7 +48,6 @@ class _PythonFunctionVisitor(ast.NodeVisitor):
     def __init__(self, rel_path: str) -> None:
         self.rel_path = rel_path
         self.scope: list[str] = []
-        self.in_function = False
         self.spans: dict[str, int] = {}
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
@@ -66,12 +65,9 @@ class _PythonFunctionVisitor(ast.NodeVisitor):
         if span > prev:
             self.spans[qual_key] = span
 
-        was_in_fn = self.in_function
         self.scope.append(node.name)
         self.scope.append("<locals>")
-        self.in_function = True
         self.generic_visit(node)
-        self.in_function = was_in_fn
         self.scope.pop()
         self.scope.pop()
 
@@ -95,6 +91,21 @@ def _is_excluded_frontend_ts(rel_path: str, file_name: str) -> bool:
     if file_name.endswith(".test.ts") or file_name.endswith(".test.tsx"):
         return True
     return False
+
+
+def _resolve_confined_exempt_path(repo_root: Path, rel: str) -> Path | None:
+    """Resolve an exempt_files path strictly inside repo_root without escaping via '..' or symlinks."""
+    if not rel or os.path.isabs(rel) or Path(rel).is_absolute():
+        return None
+    base_abs = os.path.normpath(os.path.abspath(str(repo_root)))
+    candidate_abs = os.path.normpath(os.path.abspath(os.path.join(base_abs, rel)))
+    if not candidate_abs.startswith(base_abs + os.sep):
+        return None
+    base_real = os.path.realpath(base_abs)
+    candidate_real = os.path.realpath(candidate_abs)
+    if not candidate_real.startswith(base_real + os.sep):
+        return None
+    return Path(candidate_real)
 
 
 def scan_repo_budgets(
@@ -167,14 +178,33 @@ def _over_cap_maps(
 def _load_baseline(
     baseline_path: Path,
 ) -> tuple[dict[str, int], dict[str, str], dict[str, int], dict[str, int]]:
-    if not baseline_path.is_file():
-        return dict(DEFAULT_CAPS), dict(DEFAULT_EXEMPT_FILES), {}, {}
-    raw: dict[str, Any] = json.loads(baseline_path.read_text(encoding="utf-8"))
-    caps = {**DEFAULT_CAPS, **{k: int(v) for k, v in raw.get("caps", {}).items()}}
-    exempt = {str(k): str(v) for k, v in raw.get("exempt_files", {}).items()}
-    files = {str(k): int(v) for k, v in raw.get("files", {}).items()}
-    py_fns = {str(k): int(v) for k, v in raw.get("python_functions", {}).items()}
+    raw = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Baseline JSON root must be an object.")
+    raw_caps = raw.get("caps")
+    if not isinstance(raw_caps, dict):
+        raise ValueError("Baseline JSON must contain a 'caps' object.")
+    caps = {str(k): int(v) for k, v in raw_caps.items()}
+    raw_exempt = raw.get("exempt_files", {})
+    raw_files = raw.get("files", {})
+    raw_fns = raw.get("python_functions", {})
+    if not isinstance(raw_exempt, dict) or not isinstance(raw_files, dict) or not isinstance(raw_fns, dict):
+        raise ValueError("Baseline JSON 'exempt_files', 'files', and 'python_functions' must be objects.")
+    exempt = {str(k): str(v) for k, v in raw_exempt.items()}
+    files = {str(k): int(v) for k, v in raw_files.items()}
+    py_fns = {str(k): int(v) for k, v in raw_fns.items()}
     return caps, exempt, files, py_fns
+
+
+def _validate_exempt_files(repo_root: Path, exempt_files: dict[str, str]) -> list[str]:
+    errors: list[str] = []
+    for rel in sorted(exempt_files):
+        resolved = _resolve_confined_exempt_path(repo_root, rel)
+        if resolved is None:
+            errors.append(f"Invalid exempt_files path outside repository: {rel}")
+        elif not resolved.is_file():
+            errors.append(f"Missing exempt_files target: {rel}")
+    return errors
 
 
 def _evaluate_against_baseline(
@@ -185,18 +215,23 @@ def _evaluate_against_baseline(
     baseline_files: dict[str, int],
     baseline_fns: dict[str, int],
 ) -> tuple[list[str], list[str]]:
-    errors: list[str] = []
+    errors = _validate_exempt_files(repo_root, exempt_files)
     stale: list[str] = []
 
-    for rel in sorted(exempt_files):
-        if not (repo_root / rel).is_file():
-            errors.append(f"Missing exempt_files target: {rel}")
+    for cap_key, expected_val in sorted(DEFAULT_CAPS.items()):
+        actual_val = caps.get(cap_key)
+        if actual_val != expected_val:
+            errors.append(
+                f"Baseline caps mismatch for '{cap_key}': baseline has {actual_val}, expected {expected_val}"
+            )
+    if errors:
+        return errors, stale
 
-    over_files, over_fns = _over_cap_maps(scan, caps)
+    over_files, over_fns = _over_cap_maps(scan, DEFAULT_CAPS)
     all_files = {**scan.code_files, **scan.css_files}
 
     for rel, loc in sorted(over_files.items()):
-        cap = caps["css_file_loc"] if rel.endswith(".css") else caps["file_loc"]
+        cap = DEFAULT_CAPS["css_file_loc"] if rel.endswith(".css") else DEFAULT_CAPS["file_loc"]
         ceiling = baseline_files.get(rel)
         if ceiling is None:
             errors.append(f"File exceeds cap ({loc} > {cap} LOC): {rel}")
@@ -212,11 +247,9 @@ def _evaluate_against_baseline(
         elif rel not in over_files:
             stale.append(f"Baseline file now within cap ({current} LOC): {rel}")
         elif current < ceiling:
-            stale.append(
-                f"Baseline file shrank ({current} < {ceiling} LOC): {rel}"
-            )
+            stale.append(f"Baseline file shrank ({current} < {ceiling} LOC): {rel}")
 
-    fn_cap = caps["python_function_loc"]
+    fn_cap = DEFAULT_CAPS["python_function_loc"]
     for key, loc in sorted(over_fns.items()):
         ceiling = baseline_fns.get(key)
         if ceiling is None:
@@ -233,9 +266,7 @@ def _evaluate_against_baseline(
         elif key not in over_fns:
             stale.append(f"Baseline function now within cap ({current} LOC): {key}")
         elif current < ceiling:
-            stale.append(
-                f"Baseline function shrank ({current} < {ceiling} LOC): {key}"
-            )
+            stale.append(f"Baseline function shrank ({current} < {ceiling} LOC): {key}")
 
     return errors, stale
 
@@ -255,6 +286,29 @@ def _write_baseline_json(
     }
     baseline_path.parent.mkdir(parents=True, exist_ok=True)
     baseline_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_write_baseline(repo_root: Path, baseline_path: Path) -> int:
+    exempt_files = dict(DEFAULT_EXEMPT_FILES)
+    if baseline_path.is_file():
+        try:
+            _, exempt_files, _, _ = _load_baseline(baseline_path)
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            print(f"Invalid baseline JSON at {baseline_path}: {exc}", file=sys.stderr)
+            return 1
+    exempt_errors = _validate_exempt_files(repo_root, exempt_files)
+    if exempt_errors:
+        for err in exempt_errors:
+            print(err, file=sys.stderr)
+        return 1
+    scan = scan_repo_budgets(repo_root, exempt_files)
+    over_files, over_fns = _over_cap_maps(scan, DEFAULT_CAPS)
+    _write_baseline_json(baseline_path, DEFAULT_CAPS, exempt_files, over_files, over_fns)
+    print(
+        f"Wrote budget baseline ({len(over_files)} files, {len(over_fns)} Python functions) "
+        f"to {baseline_path}."
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,22 +332,21 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.write_baseline:
-        caps, exempt_files, _, _ = _load_baseline(baseline_path)
-        missing = [rel for rel in sorted(exempt_files) if not (repo_root / rel).is_file()]
-        if missing:
-            for rel in missing:
-                print(f"Missing exempt_files target: {rel}", file=sys.stderr)
-            return 1
-        scan = scan_repo_budgets(repo_root, exempt_files)
-        over_files, over_fns = _over_cap_maps(scan, caps)
-        _write_baseline_json(baseline_path, caps, exempt_files, over_files, over_fns)
-        print(
-            f"Wrote budget baseline ({len(over_files)} files, {len(over_fns)} Python functions) "
-            f"to {baseline_path}."
-        )
-        return 0
+        return _run_write_baseline(repo_root, baseline_path)
 
-    caps, exempt_files, base_files, base_fns = _load_baseline(baseline_path)
+    if not baseline_path.is_file():
+        print(
+            f"Baseline file not found: {baseline_path} (run --write-baseline to initialize).",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        caps, exempt_files, base_files, base_fns = _load_baseline(baseline_path)
+    except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        print(f"Invalid baseline JSON at {baseline_path}: {exc}", file=sys.stderr)
+        return 1
+
     scan = scan_repo_budgets(repo_root, exempt_files)
     errors, stale = _evaluate_against_baseline(
         repo_root, scan, caps, exempt_files, base_files, base_fns
@@ -306,8 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.ratchet:
-        over_files, over_fns = _over_cap_maps(scan, caps)
-        _write_baseline_json(baseline_path, caps, exempt_files, over_files, over_fns)
+        over_files, over_fns = _over_cap_maps(scan, DEFAULT_CAPS)
+        _write_baseline_json(baseline_path, DEFAULT_CAPS, exempt_files, over_files, over_fns)
         print(
             f"Ratcheted baseline ({len(over_files)} files, {len(over_fns)} Python functions) "
             f"at {baseline_path}."

@@ -7,6 +7,8 @@ Adding a new schema change:
     from app.db.migrations.registry import MigrationContext, MigrationSpec
 
     def _up(ctx: MigrationContext) -> None:
+        # Use ctx.conn.execute(...) for transactional=True migrations;
+        # avoid executescript(), which auto-commits pending transactions in sqlite3.
         ...
 
     MIGRATION = MigrationSpec(
