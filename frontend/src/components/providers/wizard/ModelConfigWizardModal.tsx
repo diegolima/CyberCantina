@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Sparkles, X } from "lucide-react";
 import { api } from "../../../api";
 import { useModalDialog } from "../../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../../hooks/useOverlayBackHandler";
@@ -28,6 +28,7 @@ import {
 import { useOptionalLocalRelay } from "../../../providers/LocalRelayContext";
 import type {
   AppSettings,
+  LLMProvider,
   ProfileModelSettingsResponse,
   PromptCacheTtl,
   ProviderCredentialStoreMode,
@@ -42,10 +43,7 @@ import {
 import { useProviders } from "../ProvidersContext";
 import { pickSuggestedProviderColor } from "../providerFormHelpers";
 import { resolveCuratedSuggestions } from "./curatedModelSuggestions";
-import {
-  WizardConnectStep,
-  type ProbeBannerState,
-} from "./WizardConnectStep";
+import { WizardConnectStep } from "./WizardConnectStep";
 import { WizardHostingStep } from "./WizardHostingStep";
 import { WizardModelsStep } from "./WizardModelsStep";
 import {
@@ -54,9 +52,13 @@ import {
   buildAdminSettingsPatch,
   buildDockerProbeCandidates,
   buildProfilePayloadPatch,
+  buildSnapshotFromExistingProvider,
   computeRecommendedDispatchMode,
   detectMatchingExistingProvider,
+  evaluateExistingProviderHealth,
   findHealthyOllamaProviders,
+  findMatchingExistingCloudProviders,
+  findMatchingExistingLocalProviders,
   getCloudProviderPreset,
   getLocalDaemonPreset,
   getWizardSteps,
@@ -72,6 +74,7 @@ import type {
   CloudPresetId,
   LocalDaemonId,
   LocalPlacement,
+  ProbeBannerState,
   WizardConnectionSnapshot,
   WizardScope,
   WizardStepId,
@@ -144,6 +147,12 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   );
   const [localUrl, setLocalUrl] = useState("http://localhost:11434");
   const [reuseLocal, setReuseLocal] = useState(true);
+  const [selectedExistingLocalId, setSelectedExistingLocalId] = useState<string | null>(null);
+  const [reusedLocalProbeOverride, setReusedLocalProbeOverride] = useState<{
+    providerId: string;
+    probe: ProbeBannerState;
+  } | null>(null);
+  const [recheckingExistingLocal, setRecheckingExistingLocal] = useState(false);
   const [testingLocal, setTestingLocal] = useState(false);
   const [localProbe, setLocalProbe] = useState<ProbeBannerState | null>(null);
   const [localSnapshot, setLocalSnapshot] = useState<WizardConnectionSnapshot | null>(null);
@@ -157,9 +166,16 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       (credentialStoreMode === "browser_only" || credentialStoreMode === "prefer_browser")
   );
   const [reuseCloud, setReuseCloud] = useState(true);
+  const [selectedExistingCloudId, setSelectedExistingCloudId] = useState<string | null>(null);
+  const [reusedCloudProbeOverride, setReusedCloudProbeOverride] = useState<{
+    providerId: string;
+    probe: ProbeBannerState;
+  } | null>(null);
+  const [recheckingExistingCloud, setRecheckingExistingCloud] = useState(false);
   const [testingCloud, setTestingCloud] = useState(false);
   const [cloudProbe, setCloudProbe] = useState<ProbeBannerState | null>(null);
   const [cloudSnapshot, setCloudSnapshot] = useState<WizardConnectionSnapshot | null>(null);
+  const autoProbedKeysRef = useRef<Set<string>>(new Set());
 
   // Models & Review state
   const [actorModel, setActorModel] = useState("");
@@ -230,29 +246,74 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   );
 
   // Matching existing providers for reuse
+  const localDaemonPreset = useMemo(() => getLocalDaemonPreset(daemonId), [daemonId]);
+  const isLocalBrowserRelay = scope === "user" || localPlacement === "browser";
+  const localInputBlocked =
+    scope === "system" && isLocalBrowserRelay && !localDaemonPreset.supportsBrowserRelay;
+
   const effectiveLocalType: ProviderType = useMemo(() => {
-    const daemon = getLocalDaemonPreset(daemonId);
-    const isBrowser = scope === "user" || localPlacement === "browser";
-    return daemonId === "ollama" && isBrowser ? "browser_ollama" : daemon.providerType;
-  }, [daemonId, scope, localPlacement]);
+    return daemonId === "ollama" && isLocalBrowserRelay
+      ? "browser_ollama"
+      : localDaemonPreset.providerType;
+  }, [daemonId, isLocalBrowserRelay, localDaemonPreset.providerType]);
+
+  const matchingLocalProviders = useMemo(() => {
+    if (localInputBlocked) return [];
+    return findMatchingExistingLocalProviders(
+      store.providers,
+      store.status,
+      scope,
+      daemonId,
+      effectiveLocalType
+    );
+  }, [localInputBlocked, store.providers, store.status, scope, daemonId, effectiveLocalType]);
 
   const matchingExistingLocal = useMemo(
-    () => detectMatchingExistingProvider(store.providers, scope, effectiveLocalType, localUrl),
-    [store.providers, scope, effectiveLocalType, localUrl]
+    () =>
+      matchingLocalProviders.find((p) => p.id === selectedExistingLocalId) ??
+      matchingLocalProviders[0] ??
+      null,
+    [matchingLocalProviders, selectedExistingLocalId]
   );
+
+  const localExistingHealth = useMemo(() => {
+    if (!matchingExistingLocal) return null;
+    const override =
+      reusedLocalProbeOverride?.providerId === matchingExistingLocal.id
+        ? reusedLocalProbeOverride.probe
+        : null;
+    return evaluateExistingProviderHealth(matchingExistingLocal, store.status, override);
+  }, [matchingExistingLocal, store.status, reusedLocalProbeOverride]);
 
   const cloudPreset = useMemo(() => getCloudProviderPreset(cloudPresetId), [cloudPresetId]);
 
+  const matchingCloudProviders = useMemo(
+    () =>
+      findMatchingExistingCloudProviders(
+        store.providers,
+        store.status,
+        scope,
+        cloudPresetId
+      ),
+    [store.providers, store.status, scope, cloudPresetId]
+  );
+
   const matchingExistingCloud = useMemo(
     () =>
-      detectMatchingExistingProvider(
-        store.providers,
-        scope,
-        cloudPreset.providerType,
-        cloudUrl
-      ),
-    [store.providers, scope, cloudPreset.providerType, cloudUrl]
+      matchingCloudProviders.find((p) => p.id === selectedExistingCloudId) ??
+      matchingCloudProviders[0] ??
+      null,
+    [matchingCloudProviders, selectedExistingCloudId]
   );
+
+  const cloudExistingHealth = useMemo(() => {
+    if (!matchingExistingCloud) return null;
+    const override =
+      reusedCloudProbeOverride?.providerId === matchingExistingCloud.id
+        ? reusedCloudProbeOverride.probe
+        : null;
+    return evaluateExistingProviderHealth(matchingExistingCloud, store.status, override);
+  }, [matchingExistingCloud, store.status, reusedCloudProbeOverride]);
 
   const healthyOllamaProviders = useMemo(
     () => findHealthyOllamaProviders(store.providers, store.status, scope),
@@ -319,6 +380,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const handleSelectDaemon = (id: LocalDaemonId) => {
     const preset = getLocalDaemonPreset(id);
     setDaemonId(id);
+    setReuseLocal(true);
+    setSelectedExistingLocalId(null);
+    setReusedLocalProbeOverride(null);
     setLocalUrl(scope === "user" && !preset.supportsBrowserRelay ? "" : preset.defaultUrl);
     setLocalProbe(null);
     setLocalSnapshot(null);
@@ -329,11 +393,106 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
   const handleChangePlacement = (next: LocalPlacement) => {
     setLocalPlacement(next);
+    setReuseLocal(true);
+    setSelectedExistingLocalId(null);
+    setReusedLocalProbeOverride(null);
     setLocalProbe(null);
     setLocalSnapshot(null);
   };
 
-  const handleTestLocal = async () => {
+  const handleRecheckExistingLocal = async (target: LLMProvider) => {
+    setRecheckingExistingLocal(true);
+    setApplyError(null);
+    try {
+      if (target.type === "browser_ollama") {
+        relay?.ensureConnected();
+        const url = target.base_url || "http://localhost:11434";
+        const res = await probeBrowserOllama(url);
+        const chatModels = res.models.filter((m) => !m.is_embedding).map((m) => m.name);
+        setReusedLocalProbeOverride({
+          providerId: target.id,
+          probe: {
+            reachable: res.reachable,
+            protocol: res.protocol,
+            chatModels,
+            modelsInfo: res.models,
+            errorCode: res.error_code,
+            error: res.error,
+            needsCorsOrLnaSetup: res.needsCorsOrLnaSetup,
+            corsConfirmed: res.corsConfirmed,
+          },
+        });
+        await api
+          .reportClientProbe(target.id, {
+            reachable: res.reachable,
+            protocol: res.protocol,
+            models: res.models,
+            error_code: res.error_code,
+            error: res.error,
+          })
+          .catch(() => {});
+        return;
+      }
+      setReusedLocalProbeOverride((prev) =>
+        prev?.providerId === target.id ? null : prev
+      );
+      await store.probe(target.id, { force: true });
+    } finally {
+      setRecheckingExistingLocal(false);
+    }
+  };
+
+  const handleRecheckExistingCloud = async (target: LLMProvider) => {
+    setRecheckingExistingCloud(true);
+    setApplyError(null);
+    try {
+      setReusedCloudProbeOverride((prev) =>
+        prev?.providerId === target.id ? null : prev
+      );
+      await store.probe(target.id, { force: true });
+    } finally {
+      setRecheckingExistingCloud(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      step !== "connect_local" ||
+      !reuseLocal ||
+      localInputBlocked ||
+      !matchingExistingLocal
+    ) {
+      return;
+    }
+    const state = localExistingHealth?.state;
+    if (state !== "unknown" && state !== "unhealthy") return;
+    const key = `local:${matchingExistingLocal.id}:${matchingExistingLocal.version}`;
+    if (autoProbedKeysRef.current.has(key)) return;
+    autoProbedKeysRef.current.add(key);
+    void handleRecheckExistingLocal(matchingExistingLocal);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, reuseLocal, localInputBlocked, matchingExistingLocal?.id, matchingExistingLocal?.version, localExistingHealth?.state]);
+
+  useEffect(() => {
+    if (step !== "connect_cloud" || !reuseCloud || !matchingExistingCloud) {
+      return;
+    }
+    const state = cloudExistingHealth?.state;
+    if (state !== "unknown" && state !== "unhealthy") return;
+    if (
+      state === "unhealthy" &&
+      cloudExistingHealth?.errorCode === "browser_credential_missing"
+    ) {
+      return;
+    }
+    const key = `cloud:${matchingExistingCloud.id}:${matchingExistingCloud.version}`;
+    if (autoProbedKeysRef.current.has(key)) return;
+    autoProbedKeysRef.current.add(key);
+    void handleRecheckExistingCloud(matchingExistingCloud);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, reuseCloud, matchingExistingCloud?.id, matchingExistingCloud?.version, cloudExistingHealth?.state, cloudExistingHealth?.errorCode]);
+
+  const handleTestLocal = async (): Promise<WizardConnectionSnapshot | null> => {
     const daemon = getLocalDaemonPreset(daemonId);
     const trimmedUrl = localUrl.trim() || daemon.defaultUrl;
     setTestingLocal(true);
@@ -357,7 +516,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         });
         if (res.reachable) {
           const reused = Boolean(matchingExistingLocal && reuseLocal);
-          setLocalSnapshot({
+          const snap: WizardConnectionSnapshot = {
             providerId: reused ? matchingExistingLocal!.id : null,
             providerName: reused ? matchingExistingLocal!.name : "Ollama (Browser Relay)",
             providerType: "browser_ollama",
@@ -368,9 +527,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             protocol: res.protocol,
             reusedExisting: reused,
             isLocal: true,
-          });
+          };
+          setLocalSnapshot(snap);
+          return snap;
         }
-        return;
+        return null;
       }
 
       if (scope === "system") {
@@ -408,7 +569,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                   : "off"
               );
             }
-            setLocalSnapshot({
+            const snap: WizardConnectionSnapshot = {
               providerId: reused ? matchingExistingLocal!.id : null,
               providerName: reused ? matchingExistingLocal!.name : daemon.label,
               providerType: effectiveLocalType,
@@ -419,14 +580,15 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               protocol: res.protocol,
               reusedExisting: reused,
               isLocal: true,
-            });
-            return;
+            };
+            setLocalSnapshot(snap);
+            return snap;
           }
         }
         if (firstProbe) {
           setLocalProbe(firstProbe);
         }
-        return;
+        return null;
       }
 
       // Profile BYOP remote OpenAI-compat URL
@@ -453,7 +615,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               : "off"
           );
         }
-        setLocalSnapshot({
+        const snap: WizardConnectionSnapshot = {
           providerId: reused ? matchingExistingLocal!.id : null,
           providerName: reused ? matchingExistingLocal!.name : daemon.label,
           providerType: effectiveLocalType,
@@ -464,8 +626,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
           protocol: res.protocol,
           reusedExisting: reused,
           isLocal: true,
-        });
+        };
+        setLocalSnapshot(snap);
+        return snap;
       }
+      return null;
     } catch (err: any) {
       setLocalProbe({
         reachable: false,
@@ -475,6 +640,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         errorCode: "unknown",
         error: err?.message || "Connection test failed.",
       });
+      return null;
     } finally {
       setTestingLocal(false);
     }
@@ -485,15 +651,29 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     (credentialStoreMode === "browser_only" ||
       (credentialStoreMode !== "server_only" && cloudStoreInBrowser));
 
-  const handleTestCloud = async () => {
-    const trimmedUrl = cloudUrl.trim() || cloudPreset.defaultUrl;
+  const cloudKeyRequired =
+    cloudPreset.providerType === "openrouter" ||
+    cloudPreset.providerType === "nanogpt" ||
+    (cloudPreset.providerType === "aihorde" && effectiveCloudStoreInBrowser);
+
+  const handleTestCloud = async (): Promise<WizardConnectionSnapshot | null> => {
+    const reused = Boolean(matchingExistingCloud && reuseCloud);
+    const trimmedUrl =
+      reused && matchingExistingCloud?.base_url
+        ? matchingExistingCloud.base_url
+        : cloudUrl.trim() || cloudPreset.defaultUrl;
+    const useBrowserForProbe =
+      reused && matchingExistingCloud
+        ? matchingExistingCloud.scope === "user" &&
+          matchingExistingCloud.credential_storage === "browser"
+        : effectiveCloudStoreInBrowser;
+
     setTestingCloud(true);
     setCloudProbe(null);
     setApplyError(null);
     try {
-      const reused = Boolean(matchingExistingCloud && reuseCloud);
       let res;
-      if (effectiveCloudStoreInBrowser) {
+      if (useBrowserForProbe) {
         relay?.ensureConnected();
         const vaultToken =
           reused && matchingExistingCloud
@@ -519,14 +699,21 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         });
       }
 
-      setCloudProbe({
+      const banner: ProbeBannerState = {
         reachable: res.reachable,
         protocol: res.protocol,
         chatModels: res.chat_models,
         modelsInfo: res.models,
         errorCode: res.error_code,
         error: res.error,
-      });
+      };
+      setCloudProbe(banner);
+      if (reused && matchingExistingCloud) {
+        setReusedCloudProbeOverride({
+          providerId: matchingExistingCloud.id,
+          probe: banner,
+        });
+      }
 
       if (res.reachable) {
         setPromptCacheTtl(
@@ -534,7 +721,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             ? matchingExistingCloud.prompt_cache_ttl ?? "off"
             : "off"
         );
-        setCloudSnapshot({
+        const snap: WizardConnectionSnapshot = {
           providerId: reused ? matchingExistingCloud!.id : null,
           providerName: reused ? matchingExistingCloud!.name : cloudPreset.label,
           providerType: cloudPreset.providerType,
@@ -545,17 +732,28 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
           protocol: res.protocol,
           reusedExisting: reused,
           isLocal: false,
-        });
+        };
+        setCloudSnapshot(snap);
+        return snap;
       }
+      return null;
     } catch (err: any) {
-      setCloudProbe({
+      const failBanner: ProbeBannerState = {
         reachable: false,
         protocol: null,
         chatModels: [],
         modelsInfo: [],
         errorCode: "unknown",
         error: err?.message || "Connection test failed.",
-      });
+      };
+      setCloudProbe(failBanner);
+      if (reused && matchingExistingCloud) {
+        setReusedCloudProbeOverride({
+          providerId: matchingExistingCloud.id,
+          probe: failBanner,
+        });
+      }
+      return null;
     } finally {
       setTestingCloud(false);
     }
@@ -625,15 +823,66 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     setClerkModel(pickedActor);
   };
 
+  const resolvedReusedLocalSnapshot = useMemo(() => {
+    if (localInputBlocked || !reuseLocal || !matchingExistingLocal) return null;
+    if (localExistingHealth?.state !== "healthy") return null;
+    if (localSnapshot?.reusedExisting && localSnapshot.providerId === matchingExistingLocal.id) {
+      return localSnapshot;
+    }
+    return buildSnapshotFromExistingProvider(matchingExistingLocal, localExistingHealth, {
+      presetId: daemonId,
+      isLocal: true,
+    });
+  }, [
+    localInputBlocked,
+    reuseLocal,
+    matchingExistingLocal,
+    localExistingHealth,
+    localSnapshot,
+    daemonId,
+  ]);
+
+  const resolvedReusedCloudSnapshot = useMemo(() => {
+    if (!reuseCloud || !matchingExistingCloud) return null;
+    if (cloudExistingHealth?.state !== "healthy") return null;
+    if (cloudSnapshot?.reusedExisting && cloudSnapshot.providerId === matchingExistingCloud.id) {
+      return cloudSnapshot;
+    }
+    return buildSnapshotFromExistingProvider(matchingExistingCloud, cloudExistingHealth, {
+      presetId: cloudPresetId,
+      isLocal: false,
+    });
+  }, [
+    reuseCloud,
+    matchingExistingCloud,
+    cloudExistingHealth,
+    cloudSnapshot,
+    cloudPresetId,
+  ]);
+
   const effectiveWebGpuSnapshot = zeroInstall ? webgpuSnapshot : null;
-  const effectiveLocalSnapshot = localSelected && !localSkipped ? localSnapshot : null;
-  const effectiveCloudSnapshot = cloudSelected ? cloudSnapshot : null;
+  const effectiveLocalSnapshot =
+    localSelected && !localSkipped
+      ? reuseLocal && matchingExistingLocal
+        ? resolvedReusedLocalSnapshot
+        : localSnapshot
+      : null;
+  const effectiveCloudSnapshot = cloudSelected
+    ? reuseCloud && matchingExistingCloud
+      ? resolvedReusedCloudSnapshot
+      : cloudSnapshot
+    : null;
 
   const handleRecheckLocalModels = async (providerId?: string | null) => {
     setRecheckingLocal(true);
     try {
-      if (providerId && !effectiveLocalSnapshot) {
-        await store.probe(providerId, { force: true });
+      if (providerId && (!effectiveLocalSnapshot || effectiveLocalSnapshot.reusedExisting)) {
+        const target = store.byId(providerId);
+        if (target) {
+          await handleRecheckExistingLocal(target);
+        } else {
+          await store.probe(providerId, { force: true });
+        }
       } else {
         await handleTestLocal();
       }
@@ -716,10 +965,23 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       return localSelected || cloudSelected;
     }
     if (step === "connect_local") {
-      return Boolean(localProbe?.reachable && localSnapshot);
+      if (testingLocal || recheckingExistingLocal || localInputBlocked) {
+        return false;
+      }
+      if (reuseLocal && matchingExistingLocal) {
+        return localExistingHealth?.state === "healthy";
+      }
+      return Boolean(localUrl.trim());
     }
     if (step === "connect_cloud") {
-      return Boolean(cloudProbe?.reachable && cloudSnapshot);
+      if (testingCloud || recheckingExistingCloud) {
+        return false;
+      }
+      if (reuseCloud && matchingExistingCloud) {
+        return cloudExistingHealth?.state === "healthy";
+      }
+      const missingKey = cloudKeyRequired && !cloudToken.trim();
+      return Boolean(cloudUrl.trim()) && !missingKey;
     }
     if (step === "models") {
       if (!actorModel.trim()) return false;
@@ -763,14 +1025,54 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       return;
     }
 
+    let nextLocalSnap = effectiveLocalSnapshot;
+    let nextCloudSnap = effectiveCloudSnapshot;
+
+    if (step === "connect_local") {
+      if (reuseLocal && matchingExistingLocal) {
+        if (!resolvedReusedLocalSnapshot) return;
+        nextLocalSnap = resolvedReusedLocalSnapshot;
+        setLocalSnapshot(resolvedReusedLocalSnapshot);
+        if (
+          (!cloudSelected || !effectiveCloudSnapshot) &&
+          resolvedReusedLocalSnapshot.providerType === "openai_compat"
+        ) {
+          setPromptCacheTtl(matchingExistingLocal.prompt_cache_ttl ?? "off");
+        }
+      } else {
+        let verified = localProbe?.reachable ? localSnapshot : null;
+        if (!verified) {
+          verified = await handleTestLocal();
+          if (!verified) return;
+        }
+        nextLocalSnap = localSelected && !localSkipped ? verified : null;
+      }
+    }
+
+    if (step === "connect_cloud") {
+      if (reuseCloud && matchingExistingCloud) {
+        if (!resolvedReusedCloudSnapshot) return;
+        nextCloudSnap = resolvedReusedCloudSnapshot;
+        setCloudSnapshot(resolvedReusedCloudSnapshot);
+        setPromptCacheTtl(matchingExistingCloud.prompt_cache_ttl ?? "off");
+      } else {
+        let verified = cloudProbe?.reachable ? cloudSnapshot : null;
+        if (!verified) {
+          verified = await handleTestCloud();
+          if (!verified) return;
+        }
+        nextCloudSnap = cloudSelected ? verified : null;
+      }
+    }
+
     const idx = steps.findIndex((s) => s.id === step);
     if (idx < 0 || idx + 1 >= steps.length) return;
     const nextStep = steps[idx + 1].id;
     if (nextStep === "models") {
       initializeModelsForSelection({
         activeWebGpuSnap: effectiveWebGpuSnapshot,
-        activeLocalSnap: effectiveLocalSnapshot,
-        activeCloudSnap: effectiveCloudSnapshot,
+        activeLocalSnap: nextLocalSnap,
+        activeCloudSnap: nextCloudSnap,
       });
     }
     setStep(nextStep);
@@ -1051,9 +1353,14 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       if (zeroInstall) {
         actorProviderId = await ensurePersistedProvider("webgpu", activeActorSource);
       } else if (effectiveCloudSnapshot && activeActorSource === effectiveCloudSnapshot) {
+        const cloudStoreInBrowserForApply =
+          effectiveCloudSnapshot.reusedExisting &&
+          matchingExistingCloud?.id === effectiveCloudSnapshot.providerId
+            ? matchingExistingCloud.credential_storage === "browser"
+            : effectiveCloudStoreInBrowser;
         actorProviderId = await ensurePersistedProvider("cloud", effectiveCloudSnapshot, {
           token: cloudToken,
-          storeInBrowser: effectiveCloudStoreInBrowser,
+          storeInBrowser: cloudStoreInBrowserForApply,
           applyPromptCache: applyActorPromptCache,
         });
       } else {
@@ -1230,6 +1537,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setLocalSelected(false);
                 setCloudSelected(true);
                 setCloudPresetId("aihorde");
+                setReuseCloud(true);
+                setSelectedExistingCloudId(null);
+                setReusedCloudProbeOverride(null);
                 setCloudUrl("https://oai.stablehorde.net/v1");
                 setCloudToken("");
                 setCloudProbe(null);
@@ -1242,6 +1552,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setLocalSelected(false);
                 setCloudSelected(true);
                 setCloudPresetId("openrouter");
+                setReuseCloud(true);
+                setSelectedExistingCloudId(null);
+                setReusedCloudProbeOverride(null);
                 setCloudUrl("https://openrouter.ai/api/v1");
                 setCloudToken("");
                 setCloudProbe(null);
@@ -1260,8 +1573,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               placement={localPlacement}
               url={localUrl}
               matchingExisting={matchingExistingLocal}
+              matchingProviders={matchingLocalProviders}
+              existingHealth={localExistingHealth}
               reuseExisting={reuseLocal}
               testing={testingLocal}
+              recheckingExisting={recheckingExistingLocal}
               probeResult={localProbe}
               onSelectDaemon={handleSelectDaemon}
               onChangePlacement={handleChangePlacement}
@@ -1275,14 +1591,31 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               }}
               onChangeReuseExisting={(reuse) => {
                 setReuseLocal(reuse);
+                setReusedLocalProbeOverride(null);
                 setLocalProbe(null);
                 setLocalSnapshot(null);
+                if (reuse) {
+                  setLocalUrl(matchingExistingLocal?.base_url || localDaemonPreset.defaultUrl);
+                } else {
+                  setLocalUrl("");
+                }
                 if (!cloudSelected || !cloudSnapshot) {
                   setPromptCacheTtl(
                     reuse && matchingExistingLocal && effectiveLocalType === "openai_compat"
                       ? matchingExistingLocal.prompt_cache_ttl ?? "off"
                       : "off"
                   );
+                }
+              }}
+              onSelectExistingProvider={(id) => {
+                setSelectedExistingLocalId(id);
+                setReusedLocalProbeOverride(null);
+                setLocalProbe(null);
+                setLocalSnapshot(null);
+              }}
+              onRecheckExisting={() => {
+                if (matchingExistingLocal) {
+                  void handleRecheckExistingLocal(matchingExistingLocal);
                 }
               }}
               onTestConnection={() => void handleTestLocal()}
@@ -1304,12 +1637,18 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                   getProviderCredential(relay?.currentUserId, matchingExistingCloud.id)
               )}
               matchingExisting={matchingExistingCloud}
+              matchingProviders={matchingCloudProviders}
+              existingHealth={cloudExistingHealth}
               reuseExisting={reuseCloud}
               testing={testingCloud}
+              recheckingExisting={recheckingExistingCloud}
               probeResult={cloudProbe}
               onSelectPreset={(id) => {
                 const preset = getCloudProviderPreset(id);
                 setCloudPresetId(id);
+                setReuseCloud(true);
+                setSelectedExistingCloudId(null);
+                setReusedCloudProbeOverride(null);
                 setCloudUrl(preset.defaultUrl);
                 setCloudToken("");
                 setCloudProbe(null);
@@ -1335,13 +1674,32 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               }}
               onChangeReuseExisting={(reuse) => {
                 setReuseCloud(reuse);
+                setReusedCloudProbeOverride(null);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
+                setCloudToken("");
+                setCloudUrl(
+                  reuse && matchingExistingCloud?.base_url
+                    ? matchingExistingCloud.base_url
+                    : cloudPreset.defaultUrl
+                );
                 setPromptCacheTtl(
                   reuse && matchingExistingCloud
                     ? matchingExistingCloud.prompt_cache_ttl ?? "off"
                     : "off"
                 );
+              }}
+              onSelectExistingProvider={(id) => {
+                setSelectedExistingCloudId(id);
+                setReusedCloudProbeOverride(null);
+                setCloudProbe(null);
+                setCloudSnapshot(null);
+                setCloudToken("");
+              }}
+              onRecheckExisting={() => {
+                if (matchingExistingCloud) {
+                  void handleRecheckExistingCloud(matchingExistingCloud);
+                }
               }}
               onTestConnection={() => void handleTestCloud()}
             />
@@ -1380,6 +1738,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setLocalSkipped(false);
                 setDaemonId("ollama");
                 setLocalPlacement(scope === "system" ? "server" : "browser");
+                setReuseLocal(true);
+                setSelectedExistingLocalId(null);
+                setReusedLocalProbeOverride(null);
                 setLocalUrl("http://localhost:11434");
                 setLocalProbe(null);
                 setLocalSnapshot(null);
@@ -1480,6 +1841,12 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             >
               {applying ? (
                 <span>Applying…</span>
+              ) : (step === "connect_local" && testingLocal) ||
+                (step === "connect_cloud" && testingCloud) ? (
+                <>
+                  <Loader2 size={14} className="spin" />
+                  <span>Testing…</span>
+                </>
               ) : step === "review" ? (
                 <>
                   <Check size={14} />

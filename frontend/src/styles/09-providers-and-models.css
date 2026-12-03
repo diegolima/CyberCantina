@@ -2062,26 +2062,103 @@
 
 .wizard-reuse-banner {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--emerald-border);
   background: var(--emerald-bg-subtle);
 }
 
+.wizard-reuse-banner.is-unhealthy {
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg-subtle);
+}
+
+.wizard-reuse-banner.is-checking,
+.wizard-reuse-banner.is-inactive {
+  border-color: var(--border-subtle);
+  background: var(--bg-panel);
+}
+
+.wizard-reuse-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .wizard-reuse-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.wizard-reuse-select {
+  width: auto;
+  min-width: 160px;
+  max-width: 280px;
+  padding: 3px 8px;
+  font-size: 0.8rem;
 }
 
 .wizard-reuse-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.wizard-reuse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-glass-subtle);
+}
+
+.wizard-reuse-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.wizard-reuse-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.wizard-reuse-status--ok {
+  color: var(--emerald-fg);
+}
+
+.wizard-reuse-status--warn {
+  color: var(--status-warning-fg);
+}
+
+.wizard-reuse-recovery-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wizard-reuse-auth-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-glass-subtle);
 }
 
 .wizard-url-test-row {

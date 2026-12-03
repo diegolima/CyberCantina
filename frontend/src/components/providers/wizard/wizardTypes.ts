@@ -1,9 +1,39 @@
 import type {
   AgentDispatchMode,
+  ProbeErrorCode,
   ProviderModelInfo,
   ProviderScope,
   ProviderType,
 } from "../../../types";
+
+export interface ProbeBannerState {
+  reachable: boolean;
+  protocol: "ollama_native" | "openai_compat" | null;
+  chatModels: string[];
+  modelsInfo: ProviderModelInfo[];
+  errorCode: ProbeErrorCode | null;
+  error: string | null;
+  needsCorsOrLnaSetup?: boolean;
+  corsConfirmed?: boolean;
+  dockerAutoSwitchedUrl?: string | null;
+}
+
+export type ExistingProviderHealthState =
+  | "healthy"
+  | "probing"
+  | "unhealthy"
+  | "unknown";
+
+export interface ExistingProviderHealth {
+  state: ExistingProviderHealthState;
+  chatModels: string[];
+  modelsInfo: ProviderModelInfo[];
+  protocol: "ollama_native" | "openai_compat" | null;
+  errorCode: ProbeErrorCode | null;
+  error: string | null;
+  needsCorsOrLnaSetup?: boolean;
+  corsConfirmed?: boolean;
+}
 
 export type WizardScope = ProviderScope; // "system" | "user"
 

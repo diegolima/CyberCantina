@@ -31,9 +31,13 @@ import {
   buildAdminSettingsPatch,
   buildDockerProbeCandidates,
   buildProfilePayloadPatch,
+  buildSnapshotFromExistingProvider,
   computeRecommendedDispatchMode,
   detectMatchingExistingProvider,
+  evaluateExistingProviderHealth,
   findHealthyOllamaProviders,
+  findMatchingExistingCloudProviders,
+  findMatchingExistingLocalProviders,
   getWizardSteps,
   pickUniqueProviderName,
 } from "../providers/wizard/wizardPresets";
@@ -1012,5 +1016,494 @@ describe("wizard adversarial audit regressions", () => {
     );
     expect(guideHtml).not.toContain("$(whoami)");
     expect(guideHtml).toContain("https://app.example(whoami)");
+  });
+});
+
+describe("wizard connect copy & smart reuse/create UX", () => {
+  const relayValue: LocalRelayContextValue = {
+    currentUserId: "user_1",
+    wsState: "connected",
+    hasBrowserProviders: false,
+    allProviders: [],
+    browserProviders: [],
+    activeJobs: 0,
+    webgpuSupported: false,
+    webgpuError: null,
+    webgpuCapabilities: null,
+    cachedWebGpuModels: new Set(),
+    cachedWebGpuModelsLoaded: true,
+    refreshWebGpuCacheStatus: vi.fn(async () => {}),
+    webgpuLoadedModel: null,
+    webgpuProgress: null,
+    clampNotice: null,
+    dismissClampNotice: vi.fn(),
+    webgpuFailureRecovery: null,
+    dismissFailureRecovery: vi.fn(),
+    webgpuSpeedNudge: null,
+    dismissSpeedNudge: vi.fn(),
+    webgpuAutoDowngradedFrom: null,
+    dismissAutoDowngradeNotice: vi.fn(),
+    canEditWebGpuModel: true,
+    switchWebGpuModel: vi.fn(async () => {}),
+    preloadWebGpu: vi.fn(async () => {}),
+    unloadWebGpu: vi.fn(async () => {}),
+    refreshProviders: vi.fn(async () => {}),
+    ensureConnected: vi.fn(),
+  };
+
+  it("renders updated Ollama pill and Browser Relay placement copy in WizardConnectStep", () => {
+    const html = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="system"
+        daemonId="ollama"
+        placement="server"
+        url="http://localhost:11434"
+        matchingExisting={null}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(html).not.toContain("Ollama · Relay");
+    expect(html).toContain(">Ollama</button>");
+    expect(html).toContain("How should CyberCantina connect to Ollama?");
+    expect(html).toContain("Browser Relay");
+    expect(html).not.toContain("This browsing device (remote server)");
+    expect(html).toContain(
+      "Relays requests through your browser to a server on this device while this tab is open."
+    );
+  });
+
+  it("matches existing local and cloud providers by scope/type/port, sorts healthy first, and preserves base_url", () => {
+    const unhealthyLanOllama = makeProvider({
+      id: "prov_lan_bad",
+      name: "LAN Ollama",
+      type: "ollama",
+      scope: "system",
+      base_url: "http://192.168.1.50:11434",
+      last_error_code: "connect_refused",
+      updated_at: "2026-12-02T00:00:00Z",
+    });
+    const healthyDockerOllama = makeProvider({
+      id: "prov_docker_ok",
+      name: "Docker Ollama",
+      type: "ollama",
+      scope: "system",
+      base_url: "http://host.docker.internal:11434",
+      last_probed_at: "2026-12-02T01:00:00Z",
+      cached_models: [
+        { name: "qwen3:8b", size_mb: 5000, parameter_size: "8B", quantization_level: "Q4", family: "qwen", is_embedding: false },
+      ],
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+    const lmStudio = makeProvider({
+      id: "prov_lm",
+      name: "LM Studio",
+      type: "openai_compat",
+      scope: "system",
+      base_url: "http://192.168.1.20:1234/v1",
+    });
+    const openaiCloud = makeProvider({
+      id: "prov_openai",
+      name: "OpenAI",
+      type: "openai_compat",
+      scope: "system",
+      base_url: "https://api.openai.com/v1",
+      last_probed_at: "2026-12-02T01:00:00Z",
+    });
+    const customCloud = makeProvider({
+      id: "prov_together",
+      name: "Together",
+      type: "openai_compat",
+      scope: "system",
+      base_url: "https://api.together.xyz/v1",
+    });
+
+    const status: ProvidersStore["status"] = {
+      prov_docker_ok: {
+        state: "connected",
+        forVersion: 1,
+        result: {
+          provider_id: "prov_docker_ok",
+          reachable: true,
+          protocol: "ollama_native",
+          models: [],
+          chat_models: [],
+          embedding_models: [],
+          error_code: null,
+          error: null,
+          config_version: 1,
+          probed_at: "2026-12-02T01:00:00Z",
+          from_cache: false,
+        },
+      },
+      prov_lan_bad: {
+        state: "unreachable",
+        forVersion: 1,
+        result: {
+          provider_id: "prov_lan_bad",
+          reachable: false,
+          protocol: null,
+          models: [],
+          chat_models: [],
+          embedding_models: [],
+          error_code: "connect_refused",
+          error: "Connection refused",
+          config_version: 1,
+          probed_at: "2026-12-02T01:00:00Z",
+          from_cache: false,
+        },
+      },
+    };
+
+    const ollamaMatches = findMatchingExistingLocalProviders(
+      [unhealthyLanOllama, healthyDockerOllama, lmStudio, openaiCloud],
+      status,
+      "system",
+      "ollama",
+      "ollama"
+    );
+    expect(ollamaMatches.map((p) => p.id)).toEqual(["prov_docker_ok", "prov_lan_bad"]);
+
+    const lmMatches = findMatchingExistingLocalProviders(
+      [lmStudio, openaiCloud, customCloud],
+      status,
+      "system",
+      "lmstudio",
+      "openai_compat"
+    );
+    expect(lmMatches.map((p) => p.id)).toEqual(["prov_lm"]);
+
+    const customMatches = findMatchingExistingCloudProviders(
+      [lmStudio, openaiCloud, customCloud],
+      status,
+      "system",
+      "custom"
+    );
+    expect(customMatches.map((p) => p.id)).toEqual(["prov_together"]);
+
+    const openaiMatches = findMatchingExistingCloudProviders(
+      [lmStudio, openaiCloud, customCloud],
+      status,
+      "system",
+      "openai"
+    );
+    expect(openaiMatches.map((p) => p.id)).toEqual(["prov_openai"]);
+
+    // Health classification including 0-chat-model healthy Ollama & !usable
+    const dockerHealth = evaluateExistingProviderHealth(healthyDockerOllama, status);
+    expect(dockerHealth.state).toBe("healthy");
+    const lanHealth = evaluateExistingProviderHealth(unhealthyLanOllama, status);
+    expect(lanHealth.state).toBe("unhealthy");
+    expect(lanHealth.errorCode).toBe("connect_refused");
+    const probingHealth = evaluateExistingProviderHealth(healthyDockerOllama, {
+      prov_docker_ok: { state: "probing", forVersion: 1 },
+    });
+    expect(probingHealth.state).toBe("probing");
+    const unknownHealth = evaluateExistingProviderHealth(customCloud, {});
+    expect(unknownHealth.state).toBe("unknown");
+    const blockedHealth = evaluateExistingProviderHealth(
+      makeProvider({ id: "prov_unusable", usable: false, unusable_reason: "byop_disabled" }),
+      {}
+    );
+    expect(blockedHealth.state).toBe("unhealthy");
+    expect(blockedHealth.errorCode).toBe("blocked_by_policy");
+
+    const snap = buildSnapshotFromExistingProvider(unhealthyLanOllama, dockerHealth, {
+      presetId: "ollama",
+      isLocal: true,
+    });
+    expect(snap.baseUrl).toBe("http://192.168.1.50:11434");
+    expect(snap.reusedExisting).toBe(true);
+  });
+
+  it("hides URL inputs on healthy Reuse and enables Continue, gates unhealthy Reuse with Re-check, and enables Continue when Create new URL is filled", () => {
+    const healthyOllama = makeProvider({
+      id: "prov_ollama_ok",
+      name: "Home Ollama",
+      type: "ollama",
+      scope: "system",
+      base_url: "http://192.168.1.50:11434",
+      last_probed_at: "2026-12-02T01:00:00Z",
+      cached_models: [
+        { name: "qwen3:8b", size_mb: 5000, parameter_size: "8B", quantization_level: "Q4", family: "qwen", is_embedding: false },
+      ],
+    });
+    const healthyStatus: ProvidersStore["status"] = {
+      prov_ollama_ok: {
+        state: "connected",
+        forVersion: 1,
+        result: {
+          provider_id: "prov_ollama_ok",
+          reachable: true,
+          protocol: "ollama_native",
+          models: [],
+          chat_models: ["qwen3:8b"],
+          embedding_models: [],
+          error_code: null,
+          error: null,
+          config_version: 1,
+          probed_at: "2026-12-02T01:00:00Z",
+          from_cache: false,
+        },
+      },
+    };
+
+    const healthyModalHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <ProvidersContext.Provider value={makeStore([healthyOllama], healthyStatus)}>
+          <ModelConfigWizardModal
+            scope="system"
+            initialStep="connect_local"
+            onClose={vi.fn()}
+          />
+        </ProvidersContext.Provider>
+      </LocalRelayContext.Provider>
+    );
+    expect(healthyModalHtml).toContain("Home Ollama");
+    expect(healthyModalHtml).toContain("http://192.168.1.50:11434");
+    expect(healthyModalHtml).toContain("Connected — 1 chat model(s) ready.");
+    expect(healthyModalHtml).not.toContain('id="wizard-local-url"');
+    expect(healthyModalHtml).not.toContain("Test Connection");
+    expect(healthyModalHtml).not.toMatch(/disabled=""[^>]*><span>Continue →/);
+
+    const unhealthyOllama = makeProvider({
+      id: "prov_ollama_bad",
+      name: "Offline Ollama",
+      type: "ollama",
+      scope: "system",
+      base_url: "http://localhost:11434",
+      last_error_code: "connect_refused",
+    });
+    const unhealthyStatus: ProvidersStore["status"] = {
+      prov_ollama_bad: {
+        state: "unreachable",
+        forVersion: 1,
+        result: {
+          provider_id: "prov_ollama_bad",
+          reachable: false,
+          protocol: null,
+          models: [],
+          chat_models: [],
+          embedding_models: [],
+          error_code: "connect_refused",
+          error: "Connection refused",
+          config_version: 1,
+          probed_at: "2026-12-02T01:00:00Z",
+          from_cache: false,
+        },
+      },
+    };
+
+    const unhealthyModalHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <ProvidersContext.Provider value={makeStore([unhealthyOllama], unhealthyStatus)}>
+          <ModelConfigWizardModal
+            scope="system"
+            initialStep="connect_local"
+            onClose={vi.fn()}
+          />
+        </ProvidersContext.Provider>
+      </LocalRelayContext.Provider>
+    );
+    expect(unhealthyModalHtml).toContain("Offline Ollama is currently unreachable");
+    expect(unhealthyModalHtml).toContain("Re-check Connection");
+    expect(unhealthyModalHtml).not.toContain('id="wizard-local-url"');
+    expect(unhealthyModalHtml).toMatch(/disabled=""[^>]*><span>Continue →/);
+
+    // Fresh setup (no existing provider, default URL pre-filled) enables Continue immediately
+    const freshModalHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <ProvidersContext.Provider value={makeStore([])}>
+          <ModelConfigWizardModal
+            scope="system"
+            initialStep="connect_local"
+            onClose={vi.fn()}
+          />
+        </ProvidersContext.Provider>
+      </LocalRelayContext.Provider>
+    );
+    expect(freshModalHtml).toContain('id="wizard-local-url"');
+    expect(freshModalHtml).toContain("Test Connection");
+    expect(freshModalHtml).not.toMatch(/disabled=""[^>]*><span>Continue →/);
+
+    // Multiple matching providers render a compact selector inside the Reuse banner
+    const multiStepHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="system"
+        daemonId="ollama"
+        placement="server"
+        url="http://localhost:11434"
+        matchingExisting={healthyOllama}
+        matchingProviders={[healthyOllama, unhealthyOllama]}
+        existingHealth={{
+          state: "healthy",
+          chatModels: ["qwen3:8b"],
+          modelsInfo: [],
+          protocol: "ollama_native",
+          errorCode: null,
+          error: null,
+        }}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onSelectExistingProvider={vi.fn()}
+        onRecheckExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(multiStepHtml).toContain('aria-label="Select existing provider"');
+
+    // Create new mode reveals URL + Test Connection while keeping the Reuse/Create banner pinned
+    const createNewHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="system"
+        daemonId="ollama"
+        placement="server"
+        url=""
+        matchingExisting={healthyOllama}
+        matchingProviders={[healthyOllama]}
+        reuseExisting={false}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(createNewHtml).toContain("Reuse existing");
+    expect(createNewHtml).toContain("Create new");
+    expect(createNewHtml).toContain('id="wizard-local-url"');
+    expect(createNewHtml).toContain("Test Connection");
+
+    // Admin Browser Relay + non-Ollama hides Reuse banner even if matchingExisting passed
+    const blockedWithMatchHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="system"
+        daemonId="lmstudio"
+        placement="browser"
+        url="http://localhost:1234/v1"
+        matchingExisting={makeProvider({ id: "prov_lm", type: "openai_compat", name: "LM Studio" })}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(blockedWithMatchHtml).not.toContain("Existing provider found:");
+    expect(blockedWithMatchHtml).toMatch(/<input[^>]*id="wizard-local-url"[^>]*disabled=""/);
+  });
+
+  it("supports Cloud Reuse hiding fields when healthy and inline Replace API Key recovery on auth failure", () => {
+    const healthyOr = makeProvider({
+      id: "prov_or_ok",
+      name: "OpenRouter Main",
+      type: "openrouter",
+      scope: "system",
+      base_url: "https://openrouter.ai/api/v1",
+      has_bearer_token: true,
+      last_probed_at: "2026-12-02T01:00:00Z",
+    });
+    const healthyOrStatus: ProvidersStore["status"] = {
+      prov_or_ok: {
+        state: "connected",
+        forVersion: 1,
+        result: {
+          provider_id: "prov_or_ok",
+          reachable: true,
+          protocol: "openai_compat",
+          models: [],
+          chat_models: ["anthropic/claude-3.7-sonnet"],
+          embedding_models: [],
+          error_code: null,
+          error: null,
+          config_version: 1,
+          probed_at: "2026-12-02T01:00:00Z",
+          from_cache: false,
+        },
+      },
+    };
+
+    const healthyCloudModalHtml = renderToStaticMarkup(
+      <LocalRelayContext.Provider value={relayValue}>
+        <ProvidersContext.Provider value={makeStore([healthyOr], healthyOrStatus)}>
+          <ModelConfigWizardModal
+            scope="system"
+            initialStep="connect_cloud"
+            onClose={vi.fn()}
+          />
+        </ProvidersContext.Provider>
+      </LocalRelayContext.Provider>
+    );
+    expect(healthyCloudModalHtml).toContain("OpenRouter Main");
+    expect(healthyCloudModalHtml).toContain("Connected — 1 chat model(s) ready.");
+    expect(healthyCloudModalHtml).not.toContain('id="wizard-cloud-url"');
+    expect(healthyCloudModalHtml).not.toContain('id="wizard-cloud-key"');
+    expect(healthyCloudModalHtml).not.toMatch(/disabled=""[^>]*><span>Continue →/);
+
+    const authFailOr = makeProvider({
+      id: "prov_or_bad",
+      name: "OpenRouter Key Expired",
+      type: "openrouter",
+      scope: "user",
+      base_url: "https://openrouter.ai/api/v1",
+      credential_storage: "browser",
+      last_error_code: "browser_credential_missing",
+    });
+    const authRecoveryHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="cloud"
+        scope="user"
+        credentialStoreMode="prefer_browser"
+        presetId="openrouter"
+        url="https://openrouter.ai/api/v1"
+        token=""
+        storeInBrowser={true}
+        matchingExisting={authFailOr}
+        existingHealth={{
+          state: "unhealthy",
+          chatModels: [],
+          modelsInfo: [],
+          protocol: null,
+          errorCode: "browser_credential_missing",
+          error: "Browser API key missing.",
+        }}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectPreset={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeToken={vi.fn()}
+        onChangeStoreInBrowser={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onRecheckExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(authRecoveryHtml).toContain("OpenRouter Key Expired is currently unreachable");
+    expect(authRecoveryHtml).toContain("Re-check Connection");
+    expect(authRecoveryHtml).toContain("Replace API Key");
+    expect(authRecoveryHtml).toContain('id="wizard-cloud-key"');
+    expect(authRecoveryHtml).toContain("Test Connection");
+    expect(authRecoveryHtml).not.toContain('id="wizard-cloud-url"');
   });
 });

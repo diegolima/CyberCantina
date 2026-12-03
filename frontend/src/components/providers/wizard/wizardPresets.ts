@@ -1,7 +1,9 @@
 import type {
   AppSettings,
   LLMProvider,
+  ProbeErrorCode,
   ProfileModelSettingsResponse,
+  ProviderModelInfo,
   ProviderType,
   UserModelSettingsPayload,
 } from "../../../types";
@@ -14,11 +16,16 @@ import type { ProviderStatus } from "../ProvidersContext";
 import type {
   BudgetPresetValues,
   BudgetProfile,
+  CloudPresetId,
   CloudProviderPreset,
   DispatchModeInput,
+  ExistingProviderHealth,
+  ExistingProviderHealthState,
   LocalDaemonId,
   LocalDaemonPreset,
   OllamaPullTier,
+  ProbeBannerState,
+  WizardConnectionSnapshot,
   WizardDispatchMode,
   WizardScope,
   WizardStepMeta,
@@ -314,6 +321,285 @@ function extractHostForMatch(raw: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+function extractHostnameForMatch(raw: string | null | undefined): string | null {
+  const norm = normalizeUrlForMatch(raw);
+  if (!norm) return null;
+  try {
+    return new URL(norm).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function extractUrlPort(raw: string | null | undefined): number | null {
+  const norm = normalizeUrlForMatch(raw);
+  if (!norm) return null;
+  try {
+    const portStr = new URL(norm).port;
+    if (!portStr) return null;
+    const parsed = Number(portStr);
+    return Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const KNOWN_DIRECT_CLOUD_HOSTS: ReadonlySet<string> = new Set(
+  CLOUD_PROVIDER_PRESETS.filter((p) => p.tier === "direct" && p.defaultUrl)
+    .map((p) => extractHostForMatch(p.defaultUrl))
+    .filter((h): h is string => Boolean(h))
+);
+
+const EXPLICIT_LOCAL_OPENAI_PORTS: ReadonlySet<number> = new Set([1234, 5001, 8080]);
+const ALL_LOCAL_OPENAI_PORTS: ReadonlySet<number> = new Set([1234, 5001, 8080, 8000]);
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "host.docker.internal",
+]);
+
+function inferDefaultProtocol(type: ProviderType): "ollama_native" | "openai_compat" {
+  return type === "ollama" || type === "browser_ollama" ? "ollama_native" : "openai_compat";
+}
+
+function formatUnusableMessage(reason: LLMProvider["unusable_reason"]): string {
+  if (reason === "disabled") return "Provider is disabled.";
+  if (reason === "byop_disabled") return "Personal providers are disabled by administrator.";
+  if (reason === "browser_storage_disabled") {
+    return "Browser-only credential storage is disabled by administrator.";
+  }
+  return "Provider is currently unavailable.";
+}
+
+export function isAuthRecoveryErrorCode(code: ProbeErrorCode | null | undefined): boolean {
+  return code === "unauthorized" || code === "browser_credential_missing";
+}
+
+export function evaluateExistingProviderHealth(
+  provider: LLMProvider,
+  status: Record<string, ProviderStatus>,
+  overrideProbe?: ProbeBannerState | null
+): ExistingProviderHealth {
+  if (overrideProbe) {
+    if (overrideProbe.reachable) {
+      const modelsInfo: ProviderModelInfo[] =
+        overrideProbe.modelsInfo.length > 0 ? overrideProbe.modelsInfo : provider.cached_models;
+      const chatModels =
+        overrideProbe.chatModels.length > 0
+          ? overrideProbe.chatModels
+          : modelsInfo.filter((m) => !m.is_embedding).map((m) => m.name);
+      return {
+        state: "healthy",
+        chatModels,
+        modelsInfo,
+        protocol: overrideProbe.protocol ?? inferDefaultProtocol(provider.type),
+        errorCode: null,
+        error: null,
+      };
+    }
+    return {
+      state: "unhealthy",
+      chatModels: [],
+      modelsInfo: [],
+      protocol: null,
+      errorCode: overrideProbe.errorCode ?? "unknown",
+      error: overrideProbe.error ?? null,
+      needsCorsOrLnaSetup: overrideProbe.needsCorsOrLnaSetup,
+      corsConfirmed: overrideProbe.corsConfirmed,
+    };
+  }
+
+  if (!provider.usable) {
+    return {
+      state: "unhealthy",
+      chatModels: [],
+      modelsInfo: [],
+      protocol: null,
+      errorCode: "blocked_by_policy",
+      error: formatUnusableMessage(provider.unusable_reason),
+    };
+  }
+
+  const st = status[provider.id];
+  if (st?.state === "probing") {
+    return {
+      state: "probing",
+      chatModels: [],
+      modelsInfo: [],
+      protocol: null,
+      errorCode: null,
+      error: null,
+    };
+  }
+
+  const versionMatches = st && st.forVersion === provider.version;
+  if (versionMatches && st.state === "connected" && st.result?.reachable === true) {
+    const modelsInfo =
+      st.result.models.length > 0 ? st.result.models : provider.cached_models;
+    const chatModels =
+      st.result.chat_models.length > 0
+        ? st.result.chat_models
+        : modelsInfo.filter((m) => !m.is_embedding).map((m) => m.name);
+    return {
+      state: "healthy",
+      chatModels,
+      modelsInfo,
+      protocol: st.result.protocol ?? inferDefaultProtocol(provider.type),
+      errorCode: null,
+      error: null,
+    };
+  }
+
+  if (versionMatches && st.state === "unreachable") {
+    return {
+      state: "unhealthy",
+      chatModels: [],
+      modelsInfo: [],
+      protocol: null,
+      errorCode: st.result?.error_code ?? provider.last_error_code ?? "unknown",
+      error: st.result?.error ?? null,
+    };
+  }
+
+  if (provider.last_error_code) {
+    return {
+      state: "unhealthy",
+      chatModels: [],
+      modelsInfo: [],
+      protocol: null,
+      errorCode: provider.last_error_code,
+      error: null,
+    };
+  }
+
+  if (provider.last_probed_at) {
+    const modelsInfo = provider.cached_models;
+    const chatModels = modelsInfo.filter((m) => !m.is_embedding).map((m) => m.name);
+    return {
+      state: "healthy",
+      chatModels,
+      modelsInfo,
+      protocol: inferDefaultProtocol(provider.type),
+      errorCode: null,
+      error: null,
+    };
+  }
+
+  return {
+    state: "unknown",
+    chatModels: [],
+    modelsInfo: [],
+    protocol: null,
+    errorCode: null,
+    error: null,
+  };
+}
+
+const HEALTH_SORT_RANK: Record<ExistingProviderHealthState, number> = {
+  healthy: 0,
+  probing: 1,
+  unknown: 2,
+  unhealthy: 3,
+};
+
+function sortExistingByHealth(
+  matches: LLMProvider[],
+  status: Record<string, ProviderStatus>
+): LLMProvider[] {
+  return [...matches].sort((a, b) => {
+    const rankA = HEALTH_SORT_RANK[evaluateExistingProviderHealth(a, status).state];
+    const rankB = HEALTH_SORT_RANK[evaluateExistingProviderHealth(b, status).state];
+    if (rankA !== rankB) return rankA - rankB;
+    return (b.updated_at || "").localeCompare(a.updated_at || "");
+  });
+}
+
+export function findMatchingExistingLocalProviders(
+  providers: readonly LLMProvider[],
+  status: Record<string, ProviderStatus>,
+  scope: WizardScope,
+  daemonId: LocalDaemonId,
+  effectiveLocalType: ProviderType
+): LLMProvider[] {
+  const inScope = providers.filter((p) => p.scope === scope && p.is_enabled);
+  if (effectiveLocalType === "ollama" || effectiveLocalType === "browser_ollama") {
+    return sortExistingByHealth(
+      inScope.filter((p) => p.type === effectiveLocalType),
+      status
+    );
+  }
+  const daemon = getLocalDaemonPreset(daemonId);
+  const matches = inScope.filter((p) => {
+    if (p.type !== "openai_compat") return false;
+    const host = extractHostForMatch(p.base_url);
+    if (host && KNOWN_DIRECT_CLOUD_HOSTS.has(host)) return false;
+    const port = extractUrlPort(p.base_url);
+    if (daemonId === "vllm") {
+      return port === null || !EXPLICIT_LOCAL_OPENAI_PORTS.has(port);
+    }
+    return port === daemon.defaultPort;
+  });
+  return sortExistingByHealth(matches, status);
+}
+
+export function findMatchingExistingCloudProviders(
+  providers: readonly LLMProvider[],
+  status: Record<string, ProviderStatus>,
+  scope: WizardScope,
+  presetId: CloudPresetId
+): LLMProvider[] {
+  const inScope = providers.filter((p) => p.scope === scope && p.is_enabled);
+  const preset = getCloudProviderPreset(presetId);
+  if (
+    preset.providerType === "openrouter" ||
+    preset.providerType === "nanogpt" ||
+    preset.providerType === "aihorde"
+  ) {
+    return sortExistingByHealth(
+      inScope.filter((p) => p.type === preset.providerType),
+      status
+    );
+  }
+  if (preset.id === "custom") {
+    const matches = inScope.filter((p) => {
+      if (p.type !== "openai_compat") return false;
+      const host = extractHostForMatch(p.base_url);
+      if (host && KNOWN_DIRECT_CLOUD_HOSTS.has(host)) return false;
+      const hostname = extractHostnameForMatch(p.base_url);
+      if (hostname && LOOPBACK_HOSTS.has(hostname)) return false;
+      const port = extractUrlPort(p.base_url);
+      if (port !== null && ALL_LOCAL_OPENAI_PORTS.has(port)) return false;
+      return true;
+    });
+    return sortExistingByHealth(matches, status);
+  }
+  const targetHost = extractHostForMatch(preset.defaultUrl);
+  const matches = inScope.filter(
+    (p) => p.type === "openai_compat" && targetHost !== null && extractHostForMatch(p.base_url) === targetHost
+  );
+  return sortExistingByHealth(matches, status);
+}
+
+export function buildSnapshotFromExistingProvider(
+  provider: LLMProvider,
+  health: ExistingProviderHealth,
+  opts: { presetId: string; isLocal: boolean }
+): WizardConnectionSnapshot {
+  return {
+    providerId: provider.id,
+    providerName: provider.name,
+    providerType: provider.type,
+    presetId: opts.presetId,
+    baseUrl: provider.base_url ?? "",
+    chatModels: health.chatModels,
+    modelsInfo: health.modelsInfo,
+    protocol: health.protocol ?? inferDefaultProtocol(provider.type),
+    reusedExisting: true,
+    isLocal: opts.isLocal,
+  };
 }
 
 export function pickUniqueProviderName(
