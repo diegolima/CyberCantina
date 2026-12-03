@@ -2,16 +2,16 @@
 feature: turn-pipeline-core-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 6
-target_version: TBD
+target_version: 0.75.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 
 # Feature Requirements Document (FRD)
 ## Turn Pipeline Core Decomposition
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`v0.75.0`)  
 **Epic:** [Codebase Modularization & File-Size Budgets](../../epics/codebase-modularization-and-budgets.md)  
 **GitHub Issue:** [#6](https://github.com/diegolima/CyberCantina/issues/6)  
 **Depends On:** Feature #1 ([`0.74.0-code-budgets-and-sqlite-migrations`](../0.74.0-code-budgets-and-sqlite-migrations/FRD.md))
@@ -59,19 +59,18 @@ Every edit to either coroutine forces multi-chunk agent reads and raises silent 
 #### FR-1.2 `turn_exec/` Subpackage Modules
 Every file `<= 800 LOC` and every Python function/method `<= 150 LOC`:
 - `turn_exec/__init__.py`: subpackage exports.
-- `turn_exec/types.py`: `_StreamPacketItem`, `_StreamErrorItem`, `_StreamDoneSentinel`, `_PhaseQueueItem`, `_Phase4QueueItem`, `_Phase5QueueItem`, `_RELAY_ERROR_MESSAGES`, `TurnExecContext` dataclass, `_parse_search_slash_command`, `_assert_parent_turn_finalized`, `resolve_turn_attr`.
+- `turn_exec/types.py`: `_StreamPacketItem`, `_StreamErrorItem`, `_StreamDoneSentinel`, `_PhaseQueueItem`, `_Phase4QueueItem`, `_Phase5QueueItem`, `RELAY_ERROR_MESSAGES` (`_RELAY_ERROR_MESSAGES`), `TurnExecutionContext` dataclass, `parse_search_slash_command`, `assert_parent_turn_finalized`, `format_sse_error_event`, and `resolve_turn_attr`.
 - `turn_exec/context_setup.py`: `prepare_turn_context(ctx) -> AsyncIterator[dict[str, Any]]` (split into `<= 150 LOC` helpers):
   - Campaign/world/branch/persona/settings loading, room presence & candidate entity filtering, origin location lookup, narrator auto-detection, `/search` validation & cooldown guard.
-  - Runs `filter_choices_to_present(...)` and yields `{"event": "choices_adjusted", "data": {"dropped_character_ids": dropped_ids}}` strictly **after** `/search` cooldown validation and **before** `/party` action/slash validation, empty-message checks, whisper decomposition, and pre-Phase-1 situational model routing (`turn_streaming.py:571-577`).
+  - Runs `filter_choices_to_present(...)` and yields `{"event": "choices_adjusted", "data": {"dropped_character_ids": dropped_ids}}` strictly **after** `/search` cooldown validation and **before** `/party` action/slash validation, empty-message checks, and whisper decomposition (`turn_streaming.py:571-577`).
 - `turn_exec/phase1_to_3.py`:
-  - `run_turn_phase1(ctx) -> AsyncIterator[dict[str, Any]]`: Phase 1 pre-turn analysis with fallback, choice validation, post-Phase-1 routing + `routing_decision` yield, and same-turn secret discovery evaluation.
-  - `run_turn_phase2(ctx) -> AsyncIterator[dict[str, Any]]`: Phase 2 scoped RAG & context resolution + `phase1_complete` yield.
-  - `run_turn_phase3(ctx) -> AsyncIterator[dict[str, Any]]`: Phase 3 per-character multi-cognition swarm yielding live `Phase3ProgressEvent` packets (filtering internal `_p3_internal_done`), supporting `ContentFilterBlockedError` fallback swap (`routing_decision`), and guaranteeing `finally: p3_task.cancel()` cleanup (`L1285-1289`).
+  - `run_phase1_and_discovery(ctx) -> AsyncIterator[dict[str, Any]]`: pre-Phase-1 situational routing, Phase 1 pre-turn analysis with fallback, `routing_decision` yield, same-turn secret/prop discovery & Crit auto-spawn evaluation, and Phase 2 scoped RAG & context resolution + `phase1_complete` yield.
+  - `run_phase3_cognition(ctx) -> AsyncIterator[dict[str, Any]]`: Phase 3 per-character multi-cognition swarm yielding live `Phase3ProgressEvent` packets (filtering internal `_p3_internal_done`), supporting `ContentFilterBlockedError` fallback swap (`routing_decision`), and guaranteeing `finally: p3_task.cancel()` cleanup (`L1285-1289`).
 - `turn_exec/phase4_stream.py`:
   - `_assemble_p4_messages(...)` (honoring `resolve_turn_attr`).
-  - `run_turn_phase4_stream(ctx) -> AsyncIterator[dict[str, Any]]`: Phase 4 SSE prose streaming tracking `prose_delta` / `emitted_any_prose`, `ContentFilterBlockedError` fallback retry guard + `routing_decision` yield, and `turn_saved` yield after `persist_initial_turn_node(ctx)` (participant seeding + Player-Mode masking).
+  - `stream_phase4_and_persist_turn(ctx) -> AsyncIterator[dict[str, Any]]`: Phase 4 SSE prose streaming tracking `prose_delta` / `emitted_any_prose`, `ContentFilterBlockedError` fallback retry guard + `routing_decision` yield, and `turn_saved` yield after `_persist_provisional_turn_node(ctx)` (participant seeding + Player-Mode masking).
 - `turn_exec/phase5_dispatch.py`:
-  - `run_turn_phase5_dispatch(ctx) -> AsyncIterator[dict[str, Any]]`: shielded Phase 5 post-turn clerk worker + progress queue bridge yielding live `Phase5ProgressEvent` packets and `phase5_complete`, restoring canonical states (`repo.restore_turn_canonical_states(...)`) on non-cancellation error (`L1663`), and preserving `asyncio.shield` client-disconnect SQLite safety.
+  - `run_phase5_and_shield_worker(ctx) -> AsyncIterator[dict[str, Any]]`: shielded Phase 5 post-turn clerk worker + progress queue bridge yielding live `Phase5ProgressEvent` packets and `phase5_complete`, restoring canonical states (`repo.restore_turn_canonical_states(...)`) on non-cancellation error (`L1663`), and preserving `asyncio.shield` client-disconnect SQLite safety.
   - `execute_retry_turn_phase5(...)`: decomposed `retry_turn_phase5` split into `<= 150 LOC` helpers.
 
 #### FR-1.3 Thin `turn_streaming.py` Facade
@@ -84,18 +83,18 @@ Every file `<= 800 LOC` and every Python function/method `<= 150 LOC`:
 ### FR-2: Pillar 2 — `clerk/pipeline.py` Decomposition (`backend/app/engine/clerk/`)
 
 #### FR-2.1 Shared Context, Facade Seam & Objective Helpers
-- `clerk/context.py`: `ClerkTurnContext` mutable dataclass holding inputs, resolved baselines, `WorldPostTurnDelta`, `char_deltas`, and inter-stage outputs (`emit_progress`, `should_fast_path_passive_bystander`, `_resolve_character_agent_fn` checking `app.engine.phase5_clerk` & `app.engine.phase4_clerk`, and `_resolve_routine_extractor_fn` checking `app.engine.clerk.pipeline` & `app.engine.phase5_clerk` for `extract_party_routine_from_turn`).
-- `clerk/objectives.py`: `_arc_objective_content_tokens`, `_is_character_objective_disrupted`, and decomposed `resolve_post_turn_arc_objective` (every helper `<= 150 LOC`).
+- `clerk/context.py`: `ClerkTurnContext` mutable dataclass holding inputs, resolved baselines, `WorldPostTurnDelta`, `char_deltas`, and inter-stage outputs (`emit_progress`, `should_fast_path_passive_bystander`, `resolve_character_agent_fn`, `resolve_routine_extractor_fn`, `resolve_summarize_chunk_structured_fn`, and `resolve_clerk_llm_client` checking `app.engine.clerk.pipeline`, `app.engine.phase5_clerk`, and `app.engine.phase4_clerk`).
+- `clerk/objectives.py`: `_arc_objective_content_tokens`, `is_character_objective_disrupted`, and decomposed `resolve_post_turn_arc_objective` (every helper `<= 150 LOC`).
 
 #### FR-2.2 Ordered Stage Modules
 Every file `<= 800 LOC` and every Python function/method `<= 150 LOC`:
-- `clerk/stage0_dispatch.py`: Phase 5 roster announcement, pre-turn baselines, candidate unrevealed secrets, `_compute_world_delta` (with `telemetry_phase_scope("phase5_clerk", "World Clerk")`), `_invoke_char_agent` / `_run_single_char_agent`, rolling episodic compression check, narrator fast-path, and parallel vs. sequential dispatch (`run_stage0_llm_dispatch(ctx)`).
-- `clerk/stage1_spatial.py`: Step 1 active location transition (`stay`, `move_existing`, `connect_existing`, `improvise_new` + improvised locations/edges/containers + visited tracking).
-- `clerk/stage2_clock_reveals_props.py`: Step 2 world clock advancement & scene flag merging, Step 2.5 prose-grounded secret reveals, Step 2.6 room prop claim validation & arbitration.
-- `clerk/stage3_inventory_parties.py`: Step 3 permanent custody protection + two-tier inventory contention detection & Clerk arbitration, Step 3.5 deterministic party & spatial reconciliation (`resolve_phase5_spatial_and_parties`, excused departures).
-- `clerk/stage4_characters.py`: Step 4 per-character CARE + witness coupling + arc objectives + physical state snapshot reconciliation.
-- `clerk/stage4_movement_gossip.py`: Step 4.2 deterministic off-screen multi-turn movement (`advance_all_offscreen_movements`), Step 4.3 opt-in Clerk routine extraction for newly formed/converted NPC parties (via `_resolve_routine_extractor_fn()`), and Step 4.5 prose-verified gossip & player direct revelations.
-- `clerk/stage5_memories_events_indexing.py`: Step 5 per-character memories (ephemeral extraction + dedup + 40-turn compaction), Step 5.5 Major Event persistence (Codex lore or spatial override), Step 6 sequential vector embedding/indexing & final `repo.update_turn_post_clerk(...)`.
+- `clerk/stage0_dispatch.py`: `prepare_clerk_context(ctx)` + `dispatch_clerk_and_character_agents(ctx)` (roster announcement, pre-turn baselines, candidate unrevealed secrets, `_compute_world_delta` with `telemetry_phase_scope("phase5_clerk", "World Clerk")` & sanitized static `phase4_agent_error`, `_invoke_char_agent` / `_run_single_char_agent`, rolling episodic compression check, narrator fast-path, and parallel vs. sequential dispatch).
+- `clerk/stage1_spatial.py`: `resolve_spatial_transition(ctx)` — Step 1 active location transition (`stay`, `move_existing`, `connect_existing`, `improvise_new` + improvised locations/edges/containers).
+- `clerk/stage2_clock_reveals_props.py`: `resolve_clock_reveals_and_props(ctx)` — Step 2 world clock advancement, first-visit arrival tracking & scene flag merging, Step 2.5 prose-grounded secret reveals, Step 2.6 room prop claim validation & arbitration.
+- `clerk/stage3_inventory_parties.py`: `arbitrate_inventory_and_reconcile_parties(ctx)` — Step 3 permanent custody protection + two-tier inventory contention detection & Clerk arbitration, Step 3.5 deterministic party & spatial reconciliation (`resolve_phase5_spatial_and_parties`, excused departures).
+- `clerk/stage4_characters.py`: `reconcile_character_states_with_care(ctx)` — Step 4 per-character CARE + witness coupling + arc objectives + physical state snapshot reconciliation.
+- `clerk/stage4_movement_gossip.py`: `advance_movements_routines_and_gossip(ctx)` — Step 4.2 deterministic off-screen multi-turn movement (`advance_all_offscreen_movements`), Step 4.3 opt-in Clerk routine extraction for newly formed/converted NPC parties (via `resolve_routine_extractor_fn()`), and Step 4.5 prose-verified gossip & player direct revelations.
+- `clerk/stage5_memories_events_indexing.py`: `persist_and_index_turn_post_clerk(ctx)` — Step 5 per-character memories (ephemeral extraction + dedup + 40-turn compaction), Step 5.5 Major Event persistence (Codex lore or spatial override), Step 6 sequential vector embedding/indexing & final `repo.update_turn_post_clerk(...)`.
 
 #### FR-2.3 Thin `clerk/pipeline.py` Coordinator & Re-Exports
 - Slim `clerk/pipeline.py` (`<= 200 LOC`, every function `<= 150 LOC`) keeping `run_phase5_post_turn_clerk` with its exact keyword signature & return type `(TurnNodeRecord, list[EpisodicChunkRecord])`, chaining Stage 0 -> Stage 1 -> Stage 2 -> Stage 3 -> Stage 4 (`stage4_characters` -> `stage4_movement_gossip`) -> Stage 5, and re-exporting `should_fast_path_passive_bystander`, `resolve_post_turn_arc_objective`, `_is_character_objective_disrupted`, `_resolve_character_agent_fn`, `_resolve_routine_extractor_fn`, and `extract_party_routine_from_turn` for `clerk/__init__.py`, `phase5_clerk.py`, and existing tests.

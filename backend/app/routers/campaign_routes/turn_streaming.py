@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator
@@ -173,9 +174,9 @@ async def stream_campaign_turn(
                 ev_name = packet["event"]
                 payload = json.dumps(packet["data"])
                 yield f"event: {ev_name}\ndata: {payload}\n\n"
-        except BaseException as exc:
-            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
-                raise
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
             err_frame = _format_sse_error_event(campaign_id, exc)
             if err_frame is not None:
                 yield err_frame
@@ -226,7 +227,14 @@ async def submit_campaign_turn_sync(
             detail="The selected model's safety filter blocked this turn.",
         ) from exc
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.warning(
+            "Sync turn target missing for campaign '%s': %s",
+            sanitize_log_value(campaign_id),
+            sanitize_log_value(exc),
+        )
+        raise HTTPException(
+            status_code=404, detail="Campaign or required entity not found."
+        ) from exc
 
 
 @router.post(

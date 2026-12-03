@@ -11,12 +11,13 @@ from app.engine.character_agent import resolve_roll_for_character
 from app.engine.clerk.context import (
     ClerkTurnContext,
     resolve_character_agent_fn,
+    resolve_clerk_llm_client,
     resolve_summarize_chunk_structured_fn,
     should_fast_path_passive_bystander,
 )
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.clerk.memories import _extract_heuristic_character_memories
-from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
 from app.engine.phase2_context import resolve_character_previous_state
 from app.engine.spatial_geometry import (
@@ -366,7 +367,7 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
     )
     try:
         with telemetry_phase_scope("phase5_clerk", "World Clerk"):
-            w_delta = await llm_client.complete_structured(
+            w_delta = await resolve_clerk_llm_client().complete_structured(
                 [
                     {"role": "system", "content": ctx.world_system_prompt},
                     {"role": "user", "content": ctx.world_user_prompt},
@@ -376,7 +377,7 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
             )
     except ContentFilterBlockedError:
         raise
-    except Exception as exc:
+    except Exception:
         if not settings.allow_offline_fallback:
             await ctx.emit_progress(
                 Phase4ProgressEvent(
@@ -385,7 +386,7 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
                     agent_key="clerk",
                     kind="world_clerk",
                     label="clerk",
-                    error=str(exc),
+                    error="World clerk update failed.",
                 )
             )
             raise
@@ -497,7 +498,7 @@ async def _run_single_char_agent(
             )
         )
         return ch.id, c_delta
-    except Exception as exc:
+    except Exception:
         await ctx.emit_progress(
             Phase4ProgressEvent(
                 event="phase4_agent_error",
@@ -505,7 +506,7 @@ async def _run_single_char_agent(
                 agent_key=ch.id,
                 kind="character",
                 label=ch.name,
-                error=str(exc),
+                error="Character state update failed.",
             )
         )
         raise

@@ -2,9 +2,9 @@
 feature: turn-pipeline-core-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 6
-target_version: TBD
+target_version: 0.75.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-03
 ---
 

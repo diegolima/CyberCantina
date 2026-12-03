@@ -11,6 +11,7 @@ from app.config import AgentDispatchMode, ModelProfile
 from app.db.repository import CantinaRepository
 from app.engine.character_agent import run_character_post_turn_agent
 from app.engine.clerk.episodic import summarize_turn_chunk_structured
+from app.engine.llm_client import llm_client
 from app.engine.mentions import DecomposedUserMessage
 from app.engine.parties import find_member_party
 from app.engine.routine_extractor import extract_party_routine_from_turn
@@ -73,6 +74,20 @@ def resolve_summarize_chunk_structured_fn():
         if fn is not None and fn is not summarize_turn_chunk_structured:
             return fn
     return summarize_turn_chunk_structured
+
+
+def resolve_clerk_llm_client():
+    """Resolve `llm_client` honoring facade monkeypatches on clerk/phase5/phase4 facades."""
+    for mod_name in (
+        "app.engine.clerk.pipeline",
+        "app.engine.phase5_clerk",
+        "app.engine.phase4_clerk",
+    ):
+        mod = sys.modules.get(mod_name)
+        client = getattr(mod, "llm_client", None) if mod else None
+        if client is not None and client is not llm_client:
+            return client
+    return llm_client
 
 
 def should_fast_path_passive_bystander(

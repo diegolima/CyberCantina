@@ -114,7 +114,7 @@ def assert_parent_turn_finalized(parent_turn: Any) -> None:
 
 def format_sse_error_event(campaign_id: str, exc: BaseException) -> str | None:
     """Map turn-stream exceptions to sanitized SSE error frames; return None on client cancel."""
-    if isinstance(exc, asyncio.CancelledError):
+    if isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
         return None
     if isinstance(exc, StrictRoutingUnavailableError):
         logger.warning(

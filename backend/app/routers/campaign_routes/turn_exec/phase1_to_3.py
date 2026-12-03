@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from app.config import settings
+from app.db.repos.turns import resolve_effective_location_props
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.model_router import (
     ResolvedRouteExecution,
@@ -434,8 +435,6 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         )
     else:
         ctx.initial_revealed_edge_ids = ctx.prior_revealed_edge_ids
-
-    from app.db.repos.turns import resolve_effective_location_props
 
     effective_unclaimed_props = resolve_effective_location_props(
         ctx.active_location,
