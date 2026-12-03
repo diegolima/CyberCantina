@@ -1,0 +1,490 @@
+import type React from "react";
+import type {
+  ActiveSlashCommand,
+  CampaignTurnSendOptions,
+  CharacterChoiceSet,
+  CharacterRecord,
+  ComposerPopoverId,
+  ComposerTrayId,
+  DecomposedUserMessage,
+  DiceMode,
+  NarrativeMode,
+  NeighborLocationView,
+  TurnNodeRecord,
+} from "../../../types";
+import { parseChoiceSlashCommand } from "../../../utils/choiceCommand";
+import { extractClientNarratorGuidance } from "../../../utils/mentions";
+import { isPartySlashCommand } from "../../../utils/partyCommand";
+import { formatQuickExitMessage } from "../../../utils/partyHelpers";
+import {
+  resolveSlashCommandToken,
+  validateSlashCommandInput,
+  type SlashCommandAvailabilityContext,
+} from "../../../utils/slashCommands";
+import {
+  cleanStagedChoicesForSend,
+  inferNarratorTurnOptions,
+  parseWaitSlashDurationMinutes,
+  type StashedComposerDraft,
+} from "../stage/chatStageHelpers";
+
+export interface UseTurnSubmissionParams {
+  isBusy: boolean;
+  nextTurnRouteOverride: string | null;
+  setNextTurnRouteOverride: React.Dispatch<React.SetStateAction<string | null>>;
+  releaseStickyRoutePending: boolean;
+  setReleaseStickyRoutePending: React.Dispatch<React.SetStateAction<boolean>>;
+  onSendTurn: (opts: CampaignTurnSendOptions) => Promise<unknown> | void;
+  editingTurn: TurnNodeRecord | null;
+  setEditingTurn: React.Dispatch<React.SetStateAction<TurnNodeRecord | null>>;
+  stashedDraftRef: React.MutableRefObject<StashedComposerDraft | null>;
+  inputText: string;
+  setInputText: React.Dispatch<React.SetStateAction<string>>;
+  inputTextRef: React.MutableRefObject<string>;
+  activeSlash: ActiveSlashCommand | null;
+  setActiveSlash: React.Dispatch<React.SetStateAction<ActiveSlashCommand | null>>;
+  activeSlashRef: React.MutableRefObject<ActiveSlashCommand | null>;
+  stagedChoices: Record<string, CharacterChoiceSet>;
+  setStagedChoices: React.Dispatch<React.SetStateAction<Record<string, CharacterChoiceSet>>>;
+  stagedChoicesRef: React.MutableRefObject<Record<string, CharacterChoiceSet>>;
+  setActiveChoiceCharId: React.Dispatch<React.SetStateAction<string>>;
+  totalStagedOptionsCount: number;
+  diceMode: DiceMode;
+  setDiceMode: React.Dispatch<React.SetStateAction<DiceMode>>;
+  diceOverride: string;
+  setDiceOverride: React.Dispatch<React.SetStateAction<string>>;
+  customDirectiveText: string;
+  setCustomDirectiveText: React.Dispatch<React.SetStateAction<string>>;
+  setActivePopover: React.Dispatch<React.SetStateAction<ComposerPopoverId>>;
+  setActiveTray: React.Dispatch<React.SetStateAction<ComposerTrayId>>;
+  setSlashCursorPos: React.Dispatch<React.SetStateAction<number>>;
+  setSubmitSlashError: React.Dispatch<React.SetStateAction<string | null>>;
+  setSlashPickerDismissed: React.Dispatch<React.SetStateAction<boolean>>;
+  setMentionPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setMentionQuery: React.Dispatch<React.SetStateAction<string>>;
+  setMentionSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
+  searchCooldownRemaining: number;
+  effectiveRawInput: string;
+  cleanEffectiveRawInput: string;
+  slashAvailabilityContext: SlashCommandAvailabilityContext;
+  decomposedInput: DecomposedUserMessage;
+  partyCommandState: { action: CampaignTurnSendOptions["partyAction"] | null; error: string | null };
+  presentCharacters: CharacterRecord[];
+  coLocatedPartyNpcs: string[];
+  resetMagicWand: () => void;
+  openGmTalk: (initialPrompt?: string | null) => void;
+}
+
+export function useTurnSubmission({
+  isBusy,
+  nextTurnRouteOverride,
+  setNextTurnRouteOverride,
+  releaseStickyRoutePending,
+  setReleaseStickyRoutePending,
+  onSendTurn,
+  editingTurn,
+  setEditingTurn,
+  stashedDraftRef,
+  inputText,
+  setInputText,
+  inputTextRef,
+  activeSlash,
+  setActiveSlash,
+  activeSlashRef,
+  stagedChoices,
+  setStagedChoices,
+  stagedChoicesRef,
+  setActiveChoiceCharId,
+  totalStagedOptionsCount,
+  diceMode,
+  setDiceMode,
+  diceOverride,
+  setDiceOverride,
+  customDirectiveText,
+  setCustomDirectiveText,
+  setActivePopover,
+  setActiveTray,
+  setSlashCursorPos,
+  setSubmitSlashError,
+  setSlashPickerDismissed,
+  setMentionPickerOpen,
+  setMentionQuery,
+  setMentionSelectedIndex,
+  searchCooldownRemaining,
+  effectiveRawInput,
+  cleanEffectiveRawInput,
+  slashAvailabilityContext,
+  decomposedInput,
+  partyCommandState,
+  presentCharacters,
+  coLocatedPartyNpcs,
+  resetMagicWand,
+  openGmTalk,
+}: UseTurnSubmissionParams) {
+  const sendTurnWithRouting = (opts: CampaignTurnSendOptions) => {
+    const routeOverrideRuleId =
+      opts.routeOverrideRuleId ?? nextTurnRouteOverride ?? undefined;
+    const releaseStickyRoute =
+      opts.releaseStickyRoute ?? (releaseStickyRoutePending || undefined);
+    setNextTurnRouteOverride(null);
+    setReleaseStickyRoutePending(false);
+    return onSendTurn({
+      ...opts,
+      ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
+      ...(releaseStickyRoute ? { releaseStickyRoute: true } : {}),
+    });
+  };
+
+  const resetSlashUiFields = (clearPopover = false) => {
+    setActiveSlash(null);
+    setInputText("");
+    setSlashCursorPos(0);
+    setSubmitSlashError(null);
+    setSlashPickerDismissed(false);
+    if (clearPopover) {
+      setMentionPickerOpen(false);
+      setActivePopover("none");
+    }
+    resetMagicWand();
+  };
+
+  const handleInvokeNarrator = (
+    mode: NarrativeMode,
+    directive?: string,
+    durationMinutes?: number,
+    proseGuidance?: string | null
+  ) => {
+    setActivePopover("none");
+    setActiveTray("none");
+
+    if (mode === "custom") {
+      setActiveTray("custom_directive");
+      return;
+    }
+
+    if (mode === "describe") {
+      resetMagicWand();
+      sendTurnWithRouting({
+        userMessage: "[Describe the current scene]",
+        diceMode: "disabled",
+        narrativeMode: "describe",
+        ...(proseGuidance ? { proseGuidance } : {}),
+      });
+    } else if (mode === "advance") {
+      const durMsg = durationMinutes
+        ? `wait for ${durationMinutes} minutes`
+        : directive || "wait for a few moments";
+      resetMagicWand();
+      sendTurnWithRouting({
+        userMessage: `[Advance the story: ${durMsg}]`,
+        diceMode: "disabled",
+        narrativeMode: "advance",
+        narratorDirective: durMsg,
+        durationMinutes: durationMinutes ?? null,
+        ...(proseGuidance ? { proseGuidance } : {}),
+      });
+    } else if (mode === "complication") {
+      resetMagicWand();
+      sendTurnWithRouting({
+        userMessage: directive
+          ? `[Introduce a complication: ${directive}]`
+          : "[Introduce an unexpected complication or external event]",
+        diceMode: "disabled",
+        narrativeMode: "complication",
+        narratorDirective: directive || "An unexpected complication occurs",
+        ...(proseGuidance ? { proseGuidance } : {}),
+      });
+    }
+  };
+
+  const handleInvokeSearch = (focus?: string, proseGuidance?: string | null) => {
+    if (isBusy || Boolean(editingTurn) || searchCooldownRemaining > 0) return;
+    let parsedDice: number | null = null;
+    if (diceMode === "forced" && diceOverride.trim() !== "") {
+      const val = parseInt(diceOverride.trim(), 10);
+      if (isNaN(val) || val < 1 || val > 20) {
+        return;
+      }
+      parsedDice = val;
+    }
+    const cleanFocus = focus?.trim() || "";
+    setActivePopover("none");
+    setActiveTray("none");
+    setMentionPickerOpen(false);
+    setDiceMode("auto");
+    setDiceOverride("");
+    resetSlashUiFields(false);
+    sendTurnWithRouting({
+      userMessage: cleanFocus ? `/search ${cleanFocus}` : "/search",
+      diceMode,
+      manualDiceOverride: diceMode === "forced" ? parsedDice : null,
+      searchAction: true,
+      searchFocus: cleanFocus || null,
+      ...(proseGuidance ? { proseGuidance } : {}),
+    });
+  };
+
+  const handleQuickExit = (nb: NeighborLocationView) => {
+    if (isBusy) return;
+    setActivePopover("none");
+    setActiveTray("none");
+    setStagedChoices({});
+    resetSlashUiFields(false);
+
+    const forcedVal =
+      diceMode === "forced" && diceOverride.trim() !== ""
+        ? parseInt(diceOverride.trim(), 10)
+        : null;
+
+    sendTurnWithRouting({
+      userMessage: formatQuickExitMessage(nb, coLocatedPartyNpcs.length > 0),
+      diceMode:
+        diceMode === "forced"
+          ? "forced"
+          : nb.is_blocked || (nb.obstacles?.length ?? 0) > 0
+            ? "auto"
+            : "disabled",
+      manualDiceOverride:
+        diceMode === "forced" && forcedVal && !isNaN(forcedVal)
+          ? forcedVal
+          : null,
+    });
+  };
+
+  const handleSendCustomDirective = () => {
+    const trimmed = customDirectiveText.trim();
+    if (!trimmed || isBusy) return;
+    resetMagicWand();
+    sendTurnWithRouting({
+      userMessage: trimmed,
+      diceMode: "disabled",
+      narrativeMode: "custom",
+      narratorDirective: trimmed,
+    });
+    setCustomDirectiveText("");
+    setActiveTray("none");
+  };
+
+  const handleSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = effectiveRawInput.trim();
+    if ((!raw && totalStagedOptionsCount === 0) || isBusy) return;
+
+    const extracted = extractClientNarratorGuidance(effectiveRawInput);
+    const cleanRaw = extracted.cleanText.trim();
+    const proseGuidance = extracted.proseGuidance;
+
+    if (
+      extracted.narratorLines.length > 0 &&
+      !cleanRaw &&
+      decomposedInput.whispers.length === 0 &&
+      totalStagedOptionsCount === 0 &&
+      activeSlash === null
+    ) {
+      setSubmitSlashError(
+        "Add an action or dialogue alongside @narrator:, or use /narrate for a Narrator-only turn."
+      );
+      return;
+    }
+
+    const submitErr = validateSlashCommandInput(
+      cleanEffectiveRawInput,
+      activeSlash,
+      slashAvailabilityContext,
+      { isSubmitting: true }
+    );
+    if (submitErr) {
+      setSubmitSlashError(submitErr);
+      return;
+    }
+
+    if (partyCommandState.error) return;
+
+    // Check for slash command shortcuts (excluding /party which submits as a full turn)
+    if (cleanRaw.startsWith("/") && !isPartySlashCommand(cleanRaw)) {
+      const parts = cleanRaw.slice(1).split(/\s+/);
+      const cmdSpec = resolveSlashCommandToken(parts[0] || "");
+      const arg = parts.slice(1).join(" ").trim();
+
+      if (cmdSpec?.id === "gm") {
+        resetSlashUiFields(true);
+        openGmTalk(arg || null);
+        return;
+      }
+      if (cmdSpec?.id === "help") {
+        setActiveTray("slash_help");
+        resetSlashUiFields(true);
+        return;
+      }
+      if (cmdSpec?.id === "choice") {
+        const parsed = parseChoiceSlashCommand(cleanRaw, presentCharacters);
+        if (parsed && parsed.choiceSet.options.length > 0) {
+          const targetId = parsed.choiceSet.character_id;
+          setStagedChoices((prev) => ({
+            ...prev,
+            [targetId]: parsed.choiceSet,
+          }));
+          setActiveChoiceCharId(targetId);
+          setActiveTray("choices");
+          resetSlashUiFields(false);
+          return;
+        } else if (parsed && parsed.matchedCharacter) {
+          setActiveChoiceCharId(parsed.matchedCharacter.id);
+          setActiveTray("choices");
+          resetSlashUiFields(false);
+          return;
+        }
+      }
+      if (cmdSpec?.id === "look") {
+        setDiceMode("auto");
+        setDiceOverride("");
+        resetSlashUiFields(false);
+        handleInvokeNarrator("describe", undefined, undefined, proseGuidance);
+        return;
+      }
+      if (cmdSpec?.id === "search") {
+        handleInvokeSearch(arg || undefined, proseGuidance);
+        return;
+      }
+      if (cmdSpec?.id === "wait") {
+        setDiceMode("auto");
+        setDiceOverride("");
+        resetSlashUiFields(false);
+        handleInvokeNarrator(
+          "advance",
+          arg || "a few moments",
+          parseWaitSlashDurationMinutes(arg),
+          proseGuidance
+        );
+        return;
+      }
+      if (cmdSpec?.id === "event") {
+        setDiceMode("auto");
+        setDiceOverride("");
+        resetSlashUiFields(false);
+        handleInvokeNarrator(
+          "complication",
+          arg || undefined,
+          undefined,
+          proseGuidance
+        );
+        return;
+      }
+      if (cmdSpec?.id === "narrate") {
+        setDiceMode("auto");
+        setDiceOverride("");
+        resetSlashUiFields(false);
+        if (arg) {
+          const targetParentId = editingTurn
+            ? editingTurn.parent_turn_id
+            : undefined;
+          sendTurnWithRouting({
+            userMessage: arg,
+            parentTurnId: targetParentId,
+            diceMode: "disabled",
+            narrativeMode: "custom",
+            narratorDirective: arg,
+            ...(proseGuidance ? { proseGuidance } : {}),
+          });
+          stashedDraftRef.current = null;
+          setEditingTurn(null);
+        } else {
+          setActiveTray("custom_directive");
+        }
+        return;
+      }
+    }
+
+    let parsedDice: number | null = null;
+    if (diceMode === "forced" && diceOverride.trim() !== "") {
+      const val = parseInt(diceOverride.trim(), 10);
+      if (isNaN(val) || val < 1 || val > 20) {
+        return;
+      }
+      parsedDice = val;
+    }
+
+    const effectiveChoices =
+      totalStagedOptionsCount > 0
+        ? cleanStagedChoicesForSend(stagedChoices)
+        : undefined;
+
+    const isEditMode = Boolean(editingTurn && editingTurn.parent_turn_id);
+    const targetParentId = isEditMode ? editingTurn!.parent_turn_id : undefined;
+
+    const narratorOpts =
+      isEditMode && editingTurn
+        ? inferNarratorTurnOptions(editingTurn, cleanRaw)
+        : { isNarrator: false };
+
+    const draftSnapshot = {
+      inputText,
+      activeSlash,
+      diceMode,
+      diceOverride,
+      stagedChoices,
+    };
+
+    const restoreDraftIfEmpty = () => {
+      if (
+        !inputTextRef.current.trim() &&
+        activeSlashRef.current === null &&
+        Object.keys(stagedChoicesRef.current).length === 0
+      ) {
+        setActiveSlash(draftSnapshot.activeSlash);
+        setInputText(draftSnapshot.inputText);
+        setSlashCursorPos(draftSnapshot.inputText.length);
+        setDiceMode(draftSnapshot.diceMode);
+        setDiceOverride(draftSnapshot.diceOverride);
+        setStagedChoices(draftSnapshot.stagedChoices);
+      }
+    };
+
+    const sendPromise = narratorOpts.isNarrator
+      ? sendTurnWithRouting({
+          userMessage: cleanRaw,
+          parentTurnId: targetParentId,
+          diceMode: "disabled",
+          narrativeMode: narratorOpts.narrativeMode,
+          narratorDirective: narratorOpts.narratorDirective || cleanRaw,
+          durationMinutes: narratorOpts.durationMinutes,
+          ...(proseGuidance ? { proseGuidance } : {}),
+        })
+      : sendTurnWithRouting({
+          userMessage: cleanRaw,
+          parentTurnId: targetParentId,
+          diceMode,
+          manualDiceOverride: diceMode === "forced" ? parsedDice : null,
+          characterChoices: effectiveChoices,
+          partyAction:
+            partyCommandState.action ??
+            (isEditMode ? editingTurn?.pre_turn?.party_action ?? null : null),
+          ...(proseGuidance ? { proseGuidance } : {}),
+        });
+
+    void Promise.resolve(sendPromise).then((outcome) => {
+      if (outcome === "aborted" || outcome === "failed_pre_save") {
+        restoreDraftIfEmpty();
+      }
+    });
+
+    stashedDraftRef.current = null;
+    setEditingTurn(null);
+    setDiceMode("auto");
+    setDiceOverride("");
+    setStagedChoices({});
+    setActiveTray("none");
+    setMentionQuery("");
+    setMentionSelectedIndex(0);
+    resetSlashUiFields(true);
+  };
+
+  return {
+    sendTurnWithRouting,
+    handleInvokeNarrator,
+    handleInvokeSearch,
+    handleQuickExit,
+    handleSendCustomDirective,
+    handleSend,
+  };
+}

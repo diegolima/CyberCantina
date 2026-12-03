@@ -1,0 +1,503 @@
+import React from "react";
+import {
+  AlertTriangle,
+  AtSign,
+  ChevronDown,
+  Clock,
+  Compass,
+  Eye,
+  ListChecks,
+  Lock,
+  Search,
+  Send,
+  Signpost,
+  Sparkles,
+  Square,
+} from "lucide-react";
+import {
+  ActiveSlashCommand,
+  CampaignRoutingMode,
+  CharacterRecord,
+  ComposerPopoverId,
+  ComposerTrayId,
+  DiceMode,
+  MechanicsTopicId,
+  ModelRoutingConfig,
+  NarrativeMode,
+  NeighborLocationView,
+  TurnNodeRecord,
+} from "../../../types";
+import { GM_NAME } from "../../../utils/gmMentions";
+import {
+  formatDistanceCompact,
+  formatExitTravelPhrase,
+} from "../../../utils/spatialDistance";
+import type { ChatComposerGmProps } from "./composerHelpers";
+import { ComposerRoutingAndSubmitControls } from "./ComposerRoutingAndSubmitControls";
+
+export interface ComposerFooterControlsProps {
+  isGmActive: boolean;
+  gmMode?: ChatComposerGmProps;
+  narratorBtnRef: React.RefObject<HTMLButtonElement>;
+  exitsBtnRef: React.RefObject<HTMLButtonElement>;
+  activePopover: ComposerPopoverId;
+  setActivePopover: React.Dispatch<React.SetStateAction<ComposerPopoverId>>;
+  activeTray: ComposerTrayId;
+  setActiveTray: React.Dispatch<React.SetStateAction<ComposerTrayId>>;
+  onOpenGmTalk?: () => void;
+  handleInvokeNarrator: (
+    mode: NarrativeMode,
+    customText?: string,
+    elapsedMinutes?: number
+  ) => void;
+  handleInvokeSearch?: (focus?: string) => void;
+  searchCooldownRemaining: number;
+  isGmMode: boolean;
+  isBusy: boolean;
+  editingTurn: TurnNodeRecord | null;
+  neighborLocations: NeighborLocationView[];
+  handleQuickExit: (nb: NeighborLocationView) => void;
+  presentCharacters: CharacterRecord[];
+  totalStagedOptionsCount: number;
+  showRouteControls: boolean;
+  routeMenuOpen: boolean;
+  setRouteMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  campaignRoutingMode: CampaignRoutingMode;
+  pinnedRoutingRuleId?: string | null;
+  nextTurnRouteOverride?: string | null;
+  enabledRoutingRules: ModelRoutingConfig["rules"];
+  onChangeCampaignRoutingMode?: (
+    mode: CampaignRoutingMode,
+    pinnedRuleId?: string | null
+  ) => Promise<void> | void;
+  onNextTurnRouteOverrideChange?: (ruleId: string | null) => void;
+  diceMode: DiceMode;
+  setDiceMode: React.Dispatch<React.SetStateAction<DiceMode>>;
+  diceOverride: string;
+  setDiceOverride: React.Dispatch<React.SetStateAction<string>>;
+  hasActiveGates: boolean;
+  onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  handleCancelEdit: () => void;
+  isStreaming: boolean;
+  isPhase4Running: boolean;
+  onStopTurn?: () => void;
+  slashHardError: string | null;
+  partySlashWarning: string | null;
+  inputText: string;
+  activeSlash: ActiveSlashCommand | null;
+}
+
+export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
+  isGmActive,
+  gmMode,
+  narratorBtnRef,
+  exitsBtnRef,
+  activePopover,
+  setActivePopover,
+  activeTray,
+  setActiveTray,
+  onOpenGmTalk,
+  handleInvokeNarrator,
+  handleInvokeSearch,
+  searchCooldownRemaining,
+  isGmMode,
+  isBusy,
+  editingTurn,
+  neighborLocations,
+  handleQuickExit,
+  presentCharacters,
+  totalStagedOptionsCount,
+  showRouteControls,
+  routeMenuOpen,
+  setRouteMenuOpen,
+  campaignRoutingMode,
+  pinnedRoutingRuleId,
+  nextTurnRouteOverride,
+  enabledRoutingRules,
+  onChangeCampaignRoutingMode,
+  onNextTurnRouteOverrideChange,
+  diceMode,
+  setDiceMode,
+  diceOverride,
+  setDiceOverride,
+  hasActiveGates,
+  onOpenMechanicsHelp,
+  handleCancelEdit,
+  isStreaming,
+  isPhase4Running,
+  onStopTurn,
+  slashHardError,
+  partySlashWarning,
+  inputText,
+  activeSlash,
+}) => {
+  if (isGmActive && gmMode) {
+    return (
+      <div className="composer-footer composer-footer--gm">
+        <div className="composer-footer-left">
+          <button
+            type="button"
+            className="btn composer-action-btn gm-talk-trigger-btn gm-talk-trigger-btn--active"
+            aria-pressed="true"
+            aria-label="Minimize GM Talk"
+            onClick={gmMode.onToggleOpen}
+            title="Minimize GM Talk and return to story composer (Esc)"
+          >
+            <Compass size={12} color="var(--accent-violet)" />
+            <span className="composer-action-label">GM Talk</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn composer-action-btn gm-browse-btn"
+            aria-label="Browse mentions with @"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={gmMode.onInsertAtTrigger}
+            title="Browse Characters, Lore, Locations, Containers, or Turns [@]"
+          >
+            <AtSign size={12} color="var(--accent-violet)" />
+            <span>Browse @</span>
+          </button>
+        </div>
+
+        <div className="composer-footer-right">
+          <button
+            type="button"
+            className="btn composer-action-btn gm-minimize-btn"
+            aria-label="Minimize GM Talk"
+            onClick={gmMode.onMinimize}
+            title="Minimize GM Talk (Esc)"
+          >
+            <ChevronDown size={13} />
+            <span className="composer-action-label">Minimize</span>
+          </button>
+
+          {gmMode.isStreaming ? (
+            <button
+              type="button"
+              className="btn gm-stop-btn"
+              onClick={gmMode.onStop}
+              title="Stop Neuromancer reply"
+            >
+              <Square size={12} />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="btn gm-send-btn"
+              disabled={!gmMode.draftText.trim() || gmMode.isCampaignStreaming}
+              title={`Send OOC question to ${GM_NAME} (Enter)`}
+            >
+              <Send size={13} />
+              <span>Ask GM</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="composer-footer">
+      <div className="composer-footer-left">
+        {/* GM Talk Button (immediately left of Narrator) */}
+        <button
+          type="button"
+          className="btn composer-action-btn gm-talk-trigger-btn"
+          aria-pressed="false"
+          aria-label="GM Talk"
+          onClick={() => {
+            setActivePopover("none");
+            if (gmMode) {
+              gmMode.onToggleOpen();
+            } else {
+              onOpenGmTalk?.();
+            }
+          }}
+          title={
+            gmMode?.isStreaming
+              ? `${GM_NAME} is replying… click to reopen GM Talk [/gm]`
+              : `Talk to ${GM_NAME} (GM) — Discuss world lore, state, and past turns out of character [/gm]`
+          }
+        >
+          <Compass size={12} color="var(--accent-violet)" />
+          <span className="composer-action-label">GM Talk</span>
+          {gmMode?.isStreaming && (
+            <span
+              className="gm-talk-streaming-dot"
+              aria-label="GM reply streaming"
+            />
+          )}
+        </button>
+
+        {/* Narrator Dropdown Trigger & Popover */}
+        <div className="composer-popover-anchor">
+          <button
+            ref={narratorBtnRef}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={activePopover === "narrator"}
+            aria-label="Narrator actions"
+            className={`btn composer-action-btn ${
+              activePopover === "narrator" ? "active" : ""
+            }`}
+            onClick={() =>
+              setActivePopover((prev) =>
+                prev === "narrator" ? "none" : "narrator"
+              )
+            }
+            title="Narrator actions (Look Around, Pass Time, Complication, Custom Directive)"
+          >
+            <Eye size={12} color="var(--accent-cyan)" />
+            <span className="composer-action-label">Narrator</span>
+            <ChevronDown
+              size={11}
+              className="composer-action-caret"
+              style={{ opacity: 0.7 }}
+            />
+          </button>
+
+          {activePopover === "narrator" && (
+            <div className="composer-flyout-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="composer-flyout-item"
+                onClick={() => handleInvokeNarrator("describe")}
+              >
+                <Eye size={13} color="var(--accent-cyan)" />
+                <div className="composer-flyout-item-text">
+                  <strong>Look Around</strong>
+                  <span>Sensory description of current scene [/look]</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="composer-flyout-item"
+                onClick={() => {
+                  setActivePopover("none");
+                  setActiveTray("pass_time");
+                }}
+              >
+                <Clock size={13} color="var(--accent-amber)" />
+                <div className="composer-flyout-item-text">
+                  <strong>Pass Time...</strong>
+                  <span>Advance in-game clock without action [/wait]</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="composer-flyout-item"
+                onClick={() => handleInvokeNarrator("complication")}
+              >
+                <AlertTriangle size={13} color="var(--accent-rose)" />
+                <div className="composer-flyout-item-text">
+                  <strong>Complication</strong>
+                  <span>Introduce unexpected external event [/event]</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="composer-flyout-item"
+                onClick={() => {
+                  setActivePopover("none");
+                  setActiveTray("custom_directive");
+                }}
+              >
+                <Sparkles size={13} color="var(--accent-amber)" />
+                <div className="composer-flyout-item-text">
+                  <strong>Custom Directive...</strong>
+                  <span>Direct narrator with custom guidance [/narrate]</span>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Dedicated Room Search Button */}
+        {handleInvokeSearch && (
+          <button
+            type="button"
+            aria-label="Search Room"
+            className="btn composer-action-btn"
+            disabled={
+              isBusy || Boolean(editingTurn) || searchCooldownRemaining > 0
+            }
+            onClick={() => handleInvokeSearch()}
+            title={
+              searchCooldownRemaining > 0
+                ? `Search on cooldown in this room (${searchCooldownRemaining} turn${
+                    searchCooldownRemaining === 1 ? "" : "s"
+                  } remaining)`
+                : isGmMode
+                ? "Search the current room for hidden props & secrets [/search] (GM Mode bypasses cooldown)"
+                : "Search the current room for hidden props & secrets (DC 12) [/search]"
+            }
+          >
+            <Search size={12} color="var(--accent-amber)" />
+            <span className="composer-action-label">Search</span>
+            {searchCooldownRemaining > 0 && (
+              <span className="composer-count-badge composer-count-badge--muted">
+                {searchCooldownRemaining}t
+              </span>
+            )}
+          </button>
+        )}
+
+        {/* Quick Exits Dropdown Trigger & Popover */}
+        <div className="composer-popover-anchor">
+          <button
+            ref={exitsBtnRef}
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={activePopover === "exits"}
+            aria-label={`Exits (${neighborLocations.length})`}
+            className={`btn composer-action-btn ${
+              activePopover === "exits" ? "active" : ""
+            }`}
+            disabled={neighborLocations.length === 0}
+            onClick={() =>
+              setActivePopover((prev) => (prev === "exits" ? "none" : "exits"))
+            }
+            title="Immediate exits from this location"
+          >
+            <Signpost size={12} color="var(--accent-cyan)" />
+            <span className="composer-action-label">
+              Exits
+              <span className="composer-exits-count">
+                {" "}
+                ({neighborLocations.length})
+              </span>
+            </span>
+            <ChevronDown
+              size={11}
+              className="composer-action-caret"
+              style={{ opacity: 0.7 }}
+            />
+          </button>
+
+          {activePopover === "exits" && neighborLocations.length > 0 && (
+            <div className="composer-flyout-menu exits-menu" role="menu">
+              <div className="composer-flyout-header">
+                <Signpost size={11} />
+                <span>Connected Paths (Click to Travel)</span>
+              </div>
+              {neighborLocations.map((nb) => (
+                <button
+                  key={nb.edge_id}
+                  type="button"
+                  role="menuitem"
+                  className="composer-flyout-item exit-item"
+                  disabled={isBusy}
+                  onClick={() => handleQuickExit(nb)}
+                >
+                  <span className="exit-compass-tag">
+                    {nb.compass_direction || "PATH"}
+                  </span>
+                  <div className="composer-flyout-item-text">
+                    <strong>{nb.destination.name}</strong>
+                    <span>
+                      via {nb.direction_label} •{" "}
+                      {formatDistanceCompact(nb.distance_meters)} (
+                      {formatExitTravelPhrase(
+                        nb.distance_meters,
+                        nb.speed_modifier,
+                        nb.travel_mode
+                      )}
+                      )
+                      {(nb.obstacles?.length ?? 0) > 0 &&
+                        ` • ${nb.obstacles.slice(0, 2).join(", ")}${
+                          nb.obstacles.length > 2 ? "…" : ""
+                        }`}
+                    </span>
+                  </div>
+                  {nb.is_blocked && (
+                    <span
+                      className="badge badge-locked"
+                      title={
+                        (nb.obstacles?.length ?? 0) > 0
+                          ? `Blocked (${nb.obstacles.join(", ")})`
+                          : "Blocked passage"
+                      }
+                    >
+                      <Lock size={10} />
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Director Choices Button */}
+        <button
+          type="button"
+          aria-label="Director Choices"
+          className={`btn composer-action-btn ${
+            activeTray === "choices" ? "active" : ""
+          } ${
+            totalStagedOptionsCount > 0 ? "composer-choices-btn--staged" : ""
+          }`}
+          disabled={presentCharacters.length === 0}
+          onClick={() => {
+            setActivePopover("none");
+            setActiveTray((prev) => (prev === "choices" ? "none" : "choices"));
+          }}
+          title={
+            presentCharacters.length === 0
+              ? "No characters present in this location to guide"
+              : "Present character choices to guide cognition [/choice]"
+          }
+        >
+          <ListChecks
+            size={12}
+            color={
+              totalStagedOptionsCount > 0
+                ? "var(--emerald-fg)"
+                : "var(--accent-emerald)"
+            }
+          />
+          <span className="composer-action-label">Choices</span>
+          {totalStagedOptionsCount > 0 && (
+            <span className="composer-count-badge">
+              {totalStagedOptionsCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      <ComposerRoutingAndSubmitControls
+        showRouteControls={showRouteControls}
+        routeMenuOpen={routeMenuOpen}
+        setRouteMenuOpen={setRouteMenuOpen}
+        isBusy={isBusy}
+        campaignRoutingMode={campaignRoutingMode}
+        pinnedRoutingRuleId={pinnedRoutingRuleId}
+        nextTurnRouteOverride={nextTurnRouteOverride}
+        enabledRoutingRules={enabledRoutingRules}
+        onChangeCampaignRoutingMode={onChangeCampaignRoutingMode}
+        onNextTurnRouteOverrideChange={onNextTurnRouteOverrideChange}
+        diceMode={diceMode}
+        setDiceMode={setDiceMode}
+        diceOverride={diceOverride}
+        setDiceOverride={setDiceOverride}
+        hasActiveGates={hasActiveGates}
+        onOpenMechanicsHelp={onOpenMechanicsHelp}
+        editingTurn={editingTurn}
+        handleCancelEdit={handleCancelEdit}
+        isStreaming={isStreaming}
+        isPhase4Running={isPhase4Running}
+        onStopTurn={onStopTurn}
+        slashHardError={slashHardError}
+        partySlashWarning={partySlashWarning}
+        inputText={inputText}
+        activeSlash={activeSlash}
+        totalStagedOptionsCount={totalStagedOptionsCount}
+      />
+    </div>
+  );
+};

@@ -1,0 +1,186 @@
+import type {
+  ActiveSlashCommand,
+  CampaignRoutingMode,
+  DiceMode,
+  GmMentionCandidate,
+  GmMentionCategory,
+  GmMentionRef,
+  ModelRoutingConfig,
+  TurnNodeRecord,
+} from "../../../types";
+import { GM_NAME, type GmMentionTrigger } from "../../../utils/gmMentions";
+import type { ActiveSlashHint } from "../../../utils/slashCommands";
+
+export interface ChatComposerGmProps {
+  isActive: boolean;
+  isStreaming: boolean;
+  isCampaignStreaming: boolean;
+  draftText: string;
+  pinnedMentions: GmMentionRef[];
+  mentionTrigger: GmMentionTrigger | null;
+  mentionPopoverOpen: boolean;
+  mentionItems: GmMentionCandidate[];
+  mentionLoading: boolean;
+  mentionSelectedIndex: number;
+  onHoverMentionIndex: (idx: number) => void;
+  onDraftChange: (nextText: string, cursorPos: number) => void;
+  onDraftCursorChange: (cursorPos: number) => void;
+  onSelectMentionCategory: (category: GmMentionCategory) => void;
+  onSelectMentionCandidate: (candidate: GmMentionCandidate) => void;
+  onPopCategoryToBrowse: () => boolean;
+  onDismissMentionPopover: () => void;
+  onRemovePinnedMention: (ref: GmMentionRef) => void;
+  onInsertAtTrigger: () => void;
+  onSend: () => void;
+  onStop: () => void;
+  onToggleOpen: () => void;
+  onMinimize: () => void;
+}
+
+export interface PassTimePreset {
+  label: string;
+  elapsedMinutes?: number;
+  customText?: string;
+}
+
+export const PASS_TIME_DURATION_PRESETS: PassTimePreset[] = [
+  { label: "5 min", elapsedMinutes: 5 },
+  { label: "15 min", elapsedMinutes: 15 },
+  { label: "30 min", elapsedMinutes: 30 },
+  { label: "1 hour", elapsedMinutes: 60 },
+  { label: "4 hours", elapsedMinutes: 240 },
+  { label: "Until Morning", customText: "wait until dawn / morning" },
+];
+
+export function isCoarsePointerDevice(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+export function isDiceOverrideInvalid(
+  diceMode: DiceMode,
+  diceOverride: string
+): boolean {
+  if (diceMode !== "forced") return false;
+  const trimmed = diceOverride.trim();
+  if (trimmed === "") return false;
+  const parsed = parseInt(diceOverride, 10);
+  return isNaN(parsed) || parsed < 1 || parsed > 20;
+}
+
+export function cycleNextDiceMode(
+  prev: DiceMode,
+  hasActiveGates: boolean
+): { nextMode: DiceMode; clearOverride: boolean } {
+  if (prev === "auto") {
+    return { nextMode: "forced", clearOverride: false };
+  }
+  if (prev === "forced") {
+    return {
+      nextMode: hasActiveGates ? "auto" : "disabled",
+      clearOverride: true,
+    };
+  }
+  return { nextMode: "auto", clearOverride: false };
+}
+
+export function isComposerSendDisabled({
+  isBusy,
+  slashHardError,
+  partySlashWarning,
+  inputText,
+  activeSlash,
+  totalStagedOptionsCount,
+  diceMode,
+  diceOverride,
+}: {
+  isBusy: boolean;
+  slashHardError?: string | null;
+  partySlashWarning?: string | null;
+  inputText: string;
+  activeSlash: ActiveSlashCommand | null;
+  totalStagedOptionsCount: number;
+  diceMode: DiceMode;
+  diceOverride: string;
+}): boolean {
+  return (
+    isBusy ||
+    Boolean(slashHardError) ||
+    Boolean(partySlashWarning) ||
+    (!inputText.trim() && !activeSlash && totalStagedOptionsCount === 0) ||
+    isDiceOverrideInvalid(diceMode, diceOverride)
+  );
+}
+
+export function getComposerPlaceholder({
+  hasActiveSlashSpec,
+  slashSyntaxHint,
+  editingTurn,
+  totalStagedOptionsCount,
+  presentCharactersCount,
+  activeLocationName,
+  characterName,
+}: {
+  hasActiveSlashSpec: boolean;
+  slashSyntaxHint: ActiveSlashHint | null;
+  editingTurn: TurnNodeRecord | null;
+  totalStagedOptionsCount: number;
+  presentCharactersCount: number;
+  activeLocationName?: string;
+  characterName: string;
+}): string {
+  if (hasActiveSlashSpec) {
+    return slashSyntaxHint?.placeholder || "Press Enter to run...";
+  }
+  if (editingTurn) {
+    return "Edit your action or dialogue... (Modify text, @whispers, dice, or staged choices)";
+  }
+  if (totalStagedOptionsCount > 0) {
+    return "Optional user action / dialogue (Leave blank to let characters act on your staged choices)...";
+  }
+  if (presentCharactersCount === 0) {
+    return `You are alone in ${activeLocationName || "this location"}. Describe your action... (Type / for commands, @ for comms)`;
+  }
+  return `Write your action or dialogue to ${characterName}... (Type / for commands, @ for whispers)`;
+}
+
+export function getEnabledRoutingRules(
+  routingConfig?: ModelRoutingConfig | null
+): ModelRoutingConfig["rules"] {
+  return (routingConfig?.rules ?? []).filter((r) => r.enabled);
+}
+
+export function formatRouteButtonLabel({
+  nextTurnRouteOverride,
+  campaignRoutingMode,
+  pinnedRoutingRuleId,
+  enabledRoutingRules,
+}: {
+  nextTurnRouteOverride?: string | null;
+  campaignRoutingMode: CampaignRoutingMode;
+  pinnedRoutingRuleId?: string | null;
+  enabledRoutingRules: ModelRoutingConfig["rules"];
+}): string {
+  if (nextTurnRouteOverride) {
+    if (nextTurnRouteOverride === "primary") {
+      return "Next: Primary";
+    }
+    const found = enabledRoutingRules.find((r) => r.id === nextTurnRouteOverride);
+    return `Next: ${found?.name ?? "Rule"}`;
+  }
+  if (campaignRoutingMode === "off") {
+    return "Route: Off";
+  }
+  if (campaignRoutingMode === "pinned") {
+    const found = enabledRoutingRules.find((r) => r.id === pinnedRoutingRuleId);
+    return `Pin: ${found?.name ?? "Rule"}`;
+  }
+  return "Route: Auto";
+}
+
+export function formatGmComposerPlaceholder(): string {
+  return `Ask ${GM_NAME} (OOC) — type @ to browse Characters, Lore, Locations, Containers, or Turns...`;
+}

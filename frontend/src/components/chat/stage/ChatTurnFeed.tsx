@@ -1,0 +1,516 @@
+import React from "react";
+import { ArrowDown, GitBranch, RefreshCw, X } from "lucide-react";
+import type {
+  CampaignStateBundle,
+  CampaignStreamError,
+  CampaignTurnSendOptions,
+  CharacterRecord,
+  LiveStreamState,
+  MechanicsTopicId,
+  ModelRoutingConfig,
+  Phase3TurnProgress,
+  Phase4TurnProgress,
+  TurnNodeRecord,
+} from "../../../types";
+import type { useGmTalk } from "../../../hooks/useGmTalk";
+import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
+import {
+  groupBranchTurnsByChapters,
+  isTurnProtectedByChapterBoundary,
+} from "../../story/chapterHelpers";
+import { ChapterCard } from "../ChapterCard";
+import {
+  type ChatStageProps,
+  isTurnFeedScrolledAwayFromBottom,
+  resolveEffectiveTurnError,
+} from "../chatHelpers";
+import type { ContextHealthTab } from "../ContextHealthModal";
+import { GmTalkDrawer } from "../GmTalkDrawer";
+import { LiveStreamingTurnCard } from "../LiveStreamingTurnCard";
+import { TurnCard } from "../TurnCard";
+import { getTurnErrorHeading } from "./chatStageHelpers";
+
+export interface ChatTurnFeedProps {
+  turnFeedRef: React.RefObject<HTMLDivElement>;
+  gmDrawerRef: React.RefObject<HTMLElement>;
+  bundle: CampaignStateBundle;
+  character: CharacterRecord;
+  allCampaignCharacters: CharacterRecord[];
+  presentCharacterIds: string[];
+  siblingsByParent: Record<string, TurnNodeRecord[]>;
+  childCountByParent: Record<string, number>;
+  activeLeafContinuationCount: number;
+  lastBranchTurn: TurnNodeRecord | undefined;
+  lastTurnId: string | undefined;
+  isBusy: boolean;
+  isDeletingTurn: boolean;
+  isMobileLayout: boolean;
+  editingTurn: TurnNodeRecord | null;
+  hasDeleteLastHandler: boolean;
+  highlightedTurnId: string | null;
+  openCognitionIds: Record<string, boolean>;
+  openMemoryIds: Record<string, boolean>;
+  arrivalManualOverrides: Record<string, boolean>;
+  expandedChapterIds: Record<string, boolean>;
+  setExpandedChapterIds: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  phase3Progress: Phase3TurnProgress | null;
+  phase4ProgressByTurn: Record<string, Phase4TurnProgress>;
+  liveStream: LiveStreamState | null;
+  streamError?: CampaignStreamError | string | null;
+  routingConfig: ModelRoutingConfig | null;
+  openTurnPopover: { turnId: string; kind: "model" | "swipe" } | null;
+  setOpenTurnPopover: React.Dispatch<
+    React.SetStateAction<{ turnId: string; kind: "model" | "swipe" } | null>
+  >;
+  showJumpToLatest: boolean;
+  setShowJumpToLatest: React.Dispatch<React.SetStateAction<boolean>>;
+  onToggleArrivalCard: (cardKey: string, currentlyExpanded: boolean) => void;
+  onToggleCognition: (id: string) => void;
+  onToggleMemories: (id: string) => void;
+  onCheckoutTurn: (turnId: string) => Promise<void> | void;
+  onBranchFromTurn: (turn: TurnNodeRecord) => void;
+  onStartEdit: (turn: TurnNodeRecord) => void;
+  onCancelEdit: () => void;
+  onSwipeRegenerate: (turn: TurnNodeRecord) => void;
+  onRetryWithRoute: (turn: TurnNodeRecord, ruleId: string) => void;
+  onDeleteLast: () => void;
+  setActiveAgentModal: React.Dispatch<React.SetStateAction<ActiveAgentModalTarget | null>>;
+  onUpdateTurnBookmark?: ChatStageProps["onUpdateTurnBookmark"];
+  onSummarizeTurnForBookmark?: ChatStageProps["onSummarizeTurnForBookmark"];
+  onOpenContextHealthTurn: (
+    turnId: string,
+    tab?: ContextHealthTab
+  ) => void;
+  onOpenChapterInStory?: (chapterId: string) => void;
+  onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
+  onOpenStoryTimelines?: () => void;
+  onSendTurn: (opts: CampaignTurnSendOptions) => Promise<unknown> | void;
+  onOpenSettings?: () => void;
+  onRetryPhase5?: (turnId: string) => Promise<void> | void;
+  onDismissStreamError?: () => void;
+  gmTalk: ReturnType<typeof useGmTalk>;
+  gmUnlockLore: boolean;
+  onOpenCodex?: () => void;
+  onOpenPartyModal?: () => void;
+  onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+}
+
+export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
+  turnFeedRef,
+  gmDrawerRef,
+  bundle,
+  character,
+  allCampaignCharacters,
+  presentCharacterIds,
+  siblingsByParent,
+  childCountByParent,
+  activeLeafContinuationCount,
+  lastBranchTurn,
+  lastTurnId,
+  isBusy,
+  isDeletingTurn,
+  isMobileLayout,
+  editingTurn,
+  hasDeleteLastHandler,
+  highlightedTurnId,
+  openCognitionIds,
+  openMemoryIds,
+  arrivalManualOverrides,
+  expandedChapterIds,
+  setExpandedChapterIds,
+  phase3Progress,
+  phase4ProgressByTurn,
+  liveStream,
+  streamError,
+  routingConfig,
+  openTurnPopover,
+  setOpenTurnPopover,
+  showJumpToLatest,
+  setShowJumpToLatest,
+  onToggleArrivalCard,
+  onToggleCognition,
+  onToggleMemories,
+  onCheckoutTurn,
+  onBranchFromTurn,
+  onStartEdit,
+  onCancelEdit,
+  onSwipeRegenerate,
+  onRetryWithRoute,
+  onDeleteLast,
+  setActiveAgentModal,
+  onUpdateTurnBookmark,
+  onSummarizeTurnForBookmark,
+  onOpenContextHealthTurn,
+  onOpenChapterInStory,
+  onRequestCloseChapter,
+  onOpenStoryTimelines,
+  onSendTurn,
+  onOpenSettings,
+  onRetryPhase5,
+  onDismissStreamError,
+  gmTalk,
+  gmUnlockLore,
+  onOpenCodex,
+  onOpenPartyModal,
+  onOpenMechanicsHelp,
+}) => {
+  const feedSegments = groupBranchTurnsByChapters(
+    bundle.active_branch_turns,
+    bundle.chapters
+  );
+
+  const renderTurnItem = (
+    turn: TurnNodeRecord,
+    turnIdx: number,
+    insideChapter: boolean
+  ) => {
+    const isRoot = turn.depth_index === 0;
+    const isLastTurn =
+      !isRoot && turnIdx === bundle.active_branch_turns.length - 1;
+    const isEditingThisTurn = isLastTurn && editingTurn?.id === turn.id;
+    const defaultCogOpen =
+      !isMobileLayout &&
+      turn.depth_index === bundle.active_branch_turns.length - 1;
+    const cogOpen = openCognitionIds[turn.id] ?? defaultCogOpen;
+    const memOpen = openMemoryIds[turn.id] ?? false;
+    const siblings = siblingsByParent[turn.parent_turn_id ?? "ROOT"] || [];
+    const hasDescendants = (childCountByParent[turn.id] ?? 0) > 0;
+    const isChapterBoundaryLocked = isTurnProtectedByChapterBoundary(
+      turn.id,
+      bundle.chapters
+    );
+
+    return (
+      <TurnCard
+        key={turn.id}
+        turn={turn}
+        turnIdx={turnIdx}
+        bundle={bundle}
+        character={character}
+        allCampaignCharacters={allCampaignCharacters}
+        presentCharacterIds={presentCharacterIds}
+        siblings={siblings}
+        isBusy={isBusy}
+        isDeletingTurn={isDeletingTurn}
+        isEditingThisTurn={isEditingThisTurn}
+        hasActiveEditingTurn={Boolean(editingTurn)}
+        hasDeleteLastHandler={hasDeleteLastHandler}
+        hasDescendants={hasDescendants}
+        isHighlighted={highlightedTurnId === turn.id}
+        cogOpen={cogOpen}
+        memOpen={memOpen}
+        phase4ProgressByTurn={phase4ProgressByTurn}
+        lastTurnId={lastTurnId}
+        arrivalManualOverrides={arrivalManualOverrides}
+        onToggleArrivalCard={onToggleArrivalCard}
+        onToggleCognition={onToggleCognition}
+        onToggleMemories={onToggleMemories}
+        onCheckoutTurn={(tid) => {
+          setOpenTurnPopover(null);
+          return onCheckoutTurn(tid);
+        }}
+        onBranchFromTurn={onBranchFromTurn}
+        onStartEdit={onStartEdit}
+        onCancelEdit={onCancelEdit}
+        onSwipeRegenerate={onSwipeRegenerate}
+        onRetryWithRoute={onRetryWithRoute}
+        routingConfig={routingConfig}
+        onDeleteLast={onDeleteLast}
+        onOpenAgentModal={setActiveAgentModal}
+        onUpdateTurnBookmark={onUpdateTurnBookmark}
+        onSummarizeTurnForBookmark={onSummarizeTurnForBookmark}
+        childCountByTurnId={childCountByParent}
+        isModelPopoverOpen={
+          openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "model"
+        }
+        onToggleModelPopover={(tid) =>
+          setOpenTurnPopover((prev) =>
+            prev?.turnId === tid && prev.kind === "model"
+              ? null
+              : { turnId: tid, kind: "model" }
+          )
+        }
+        onCloseModelPopover={() =>
+          setOpenTurnPopover((prev) => (prev?.kind === "model" ? null : prev))
+        }
+        isSwipePopoverOpen={
+          openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "swipe"
+        }
+        onToggleSwipePopover={(tid) =>
+          setOpenTurnPopover((prev) =>
+            prev?.turnId === tid && prev.kind === "swipe"
+              ? null
+              : { turnId: tid, kind: "swipe" }
+          )
+        }
+        onCloseSwipePopover={() =>
+          setOpenTurnPopover((prev) => (prev?.kind === "swipe" ? null : prev))
+        }
+        onOpenContextHealthForTurn={(t) => {
+          setOpenTurnPopover(null);
+          onOpenContextHealthTurn(t.id, "telemetry");
+        }}
+        isInsideClosedChapter={insideChapter}
+        isChapterBoundaryLocked={isChapterBoundaryLocked}
+        onRequestCloseChapter={onRequestCloseChapter}
+      />
+    );
+  };
+
+  const { error: normalizedError, isPersistedPending } = resolveEffectiveTurnError(
+    streamError,
+    bundle.active_branch_turns,
+    bundle.campaign.active_leaf_turn_id,
+    isBusy || Boolean(liveStream)
+  );
+
+  return (
+    <div className="chat-stage-feed-region">
+      <div
+        className="turn-feed"
+        ref={turnFeedRef}
+        onScroll={() => {
+          const el = turnFeedRef.current;
+          if (!el) return;
+          const away = isTurnFeedScrolledAwayFromBottom({
+            scrollHeight: el.scrollHeight,
+            scrollTop: el.scrollTop,
+            clientHeight: el.clientHeight,
+          });
+          setShowJumpToLatest((prev) => (prev === away ? prev : away));
+        }}
+      >
+        {feedSegments.map((seg) => {
+          if (seg.kind === "turn") {
+            return renderTurnItem(seg.turn, seg.turnIdx, false);
+          }
+          const isExpanded = Boolean(expandedChapterIds[seg.chapter.id]);
+          return (
+            <ChapterCard
+              key={seg.chapter.id}
+              chapter={seg.chapter}
+              isExpanded={isExpanded}
+              onToggleExpand={(cid) =>
+                setExpandedChapterIds((prev) => ({ ...prev, [cid]: !prev[cid] }))
+              }
+              onOpenInStory={(cid) => onOpenChapterInStory?.(cid)}
+            >
+              {seg.turns.map((item) =>
+                renderTurnItem(item.turn, item.turnIdx, true)
+              )}
+            </ChapterCard>
+          );
+        })}
+
+        {/* In-Stage Rewind Continuity Banner when active leaf has preserved future continuations */}
+        {!liveStream && lastBranchTurn && activeLeafContinuationCount > 0 && (
+          <div className="branch-rewind-banner" role="status">
+            <div className="branch-rewind-banner-text">
+              <GitBranch size={14} color="var(--accent-violet)" />
+              <span>
+                <strong>Branched at Turn #{lastBranchTurn.depth_index}</strong> ·{" "}
+                {activeLeafContinuationCount === 1
+                  ? "Existing continuation preserved"
+                  : `${activeLeafContinuationCount} existing continuations preserved`}{" "}
+                — prompt below to start a new branch.
+              </span>
+            </div>
+            {onOpenStoryTimelines && (
+              <button
+                type="button"
+                className="btn btn-ghost branch-rewind-banner-btn"
+                onClick={onOpenStoryTimelines}
+              >
+                <GitBranch size={12} />
+                <span>Open Branch Graph</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Active Streaming Turn Preview */}
+        {liveStream && (
+          <LiveStreamingTurnCard
+            liveStream={liveStream}
+            bundle={bundle}
+            character={character}
+            allCampaignCharacters={allCampaignCharacters}
+            presentCharacterIds={presentCharacterIds}
+            phase3Progress={phase3Progress}
+          />
+        )}
+
+        {normalizedError && (
+          <div
+            className="turn-card turn-error-card"
+            role="alert"
+            style={{
+              borderColor: "var(--accent-rose)",
+              background: "rgba(244, 63, 94, 0.1)",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ fontSize: "0.82rem", color: "#fda4af", flex: "1 1 220px" }}>
+              <strong>{getTurnErrorHeading(normalizedError.kind)}</strong>{" "}
+              {normalizedError.message}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              {normalizedError.kind === "turn_pre_save" &&
+                normalizedError.retryable &&
+                normalizedError.failedTurnOpts && (
+                  <button
+                    type="button"
+                    className="btn btn-amber"
+                    disabled={isBusy}
+                    onClick={() => {
+                      void onSendTurn(normalizedError.failedTurnOpts!);
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    <span>Retry</span>
+                  </button>
+                )}
+              {normalizedError.kind === "turn_pre_save" && onOpenSettings && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={onOpenSettings}
+                >
+                  Model Settings
+                </button>
+              )}
+              {normalizedError.kind === "turn_post_save" &&
+                normalizedError.retryable &&
+                normalizedError.failedTurnId &&
+                onRetryPhase5 && (
+                  <button
+                    type="button"
+                    className="btn btn-amber"
+                    disabled={isBusy}
+                    onClick={() => {
+                      void onRetryPhase5(normalizedError.failedTurnId!);
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    <span>Retry State Sync</span>
+                  </button>
+                )}
+              {!isPersistedPending && onDismissStreamError && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={onDismissStreamError}
+                  aria-label="Dismiss error"
+                  title="Dismiss error"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {showJumpToLatest && !gmTalk.isOpen && (
+        <button
+          type="button"
+          className="btn turn-feed-jump-btn"
+          aria-label="Jump to latest turn"
+          title="Jump to latest turn"
+          onClick={() => {
+            const el = turnFeedRef.current;
+            if (!el) return;
+            el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+            setShowJumpToLatest(false);
+          }}
+        >
+          <ArrowDown size={14} aria-hidden="true" />
+          <span>Latest</span>
+        </button>
+      )}
+
+      {/* Out-of-Character GM Talk Slide-Out Drawer ("Neuromancer") */}
+      {gmTalk.isOpen && (
+        <GmTalkDrawer
+          drawerRef={gmDrawerRef}
+          campaignTitle={bundle.campaign.name}
+          worldName={bundle.campaign.world_name || "Active World"}
+          unlockLore={gmUnlockLore}
+          isClosing={gmTalk.isClosing}
+          isExpanded={gmTalk.isExpanded}
+          isCampaignStreaming={isBusy}
+          messages={gmTalk.messages}
+          isLoading={gmTalk.isLoading}
+          isStreaming={gmTalk.isStreaming}
+          streamingText={gmTalk.streamingText}
+          streamingSources={gmTalk.streamingSources}
+          toolStatus={gmTalk.toolStatus}
+          toolNotice={gmTalk.toolNotice}
+          error={gmTalk.error}
+          clearConfirm={gmTalk.clearConfirm}
+          isClearing={gmTalk.isClearing}
+          copiedId={gmTalk.copiedId}
+          expandedSources={gmTalk.expandedSources}
+          modelMeta={gmTalk.modelMeta}
+          draftingMessageId={gmTalk.draftingMessageId}
+          savingProposalId={gmTalk.savingProposalId}
+          proposalErrors={gmTalk.proposalErrors}
+          onInsertAtTrigger={gmTalk.insertAtTrigger}
+          onClearChat={() => {
+            void gmTalk.handleClearChat();
+          }}
+          onCopyMessage={gmTalk.copyMessage}
+          onToggleSources={gmTalk.toggleSources}
+          onDraftCodexEntry={(msgId) => {
+            void gmTalk.draftCodexEntry(msgId);
+          }}
+          onConfirmCodexProposal={(msgId, propId, draft, replaceId) => {
+            void gmTalk.confirmCodexProposal(msgId, propId, draft, replaceId);
+          }}
+          onCancelCodexProposal={(msgId, propId) => {
+            void gmTalk.cancelCodexProposal(msgId, propId);
+          }}
+          visibleLocations={bundle.visible_locations}
+          visibleEdges={bundle.visible_edges}
+          revealedEdgeIds={bundle.current_world_snapshot?.revealed_edge_ids ?? []}
+          visitedLocationIds={bundle.current_world_snapshot?.visited_location_ids ?? []}
+          activeLocationId={bundle.active_location?.id ?? null}
+          worldTimestamp={bundle.current_world_snapshot?.world_timestamp ?? null}
+          parties={bundle.current_world_snapshot?.parties ?? []}
+          characterStates={bundle.character_states}
+          onConfirmMovementProposal={(msgId, propId, draft) => {
+            void gmTalk.confirmMovementProposal(msgId, propId, draft);
+          }}
+          onCancelMovementProposal={(msgId, propId) => {
+            void gmTalk.cancelMovementProposal(msgId, propId);
+          }}
+          onOpenCodex={onOpenCodex}
+          onOpenPartyModal={
+            onOpenPartyModal
+              ? () => {
+                  gmTalk.minimize();
+                  onOpenPartyModal();
+                }
+              : undefined
+          }
+          onOpenMechanicsHelp={
+            onOpenMechanicsHelp
+              ? (topicId) => {
+                  gmTalk.minimize();
+                  onOpenMechanicsHelp(topicId);
+                }
+              : undefined
+          }
+          onDismissToolNotice={gmTalk.dismissToolNotice}
+          onDismissError={gmTalk.dismissError}
+          onToggleExpanded={gmTalk.toggleExpanded}
+          onMinimize={gmTalk.minimize}
+        />
+      )}
+    </div>
+  );
+};

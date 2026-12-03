@@ -1,0 +1,223 @@
+import type {
+  ActiveSlashCommand,
+  CampaignStreamError,
+  CharacterChoiceSet,
+  CharacterRecord,
+  DiceMode,
+  NarrativeMode,
+  TurnNodeRecord,
+} from "../../../types";
+import { MAX_CHOICE_LABEL_LENGTH, MAX_CHOICE_OPTIONS } from "../../../types";
+import { isChoiceSlashCommand } from "../../../utils/choiceCommand";
+
+export interface StashedComposerDraft {
+  inputText: string;
+  activeSlash: ActiveSlashCommand | null;
+  diceMode: DiceMode;
+  diceOverride: string;
+  stagedChoices: Record<string, CharacterChoiceSet>;
+}
+
+export function buildPresentCharacters(
+  presentCharacterIds: string[] | undefined,
+  characterRecords: Record<string, CharacterRecord> | undefined,
+  fallbackCharacter: CharacterRecord
+): CharacterRecord[] {
+  const rawIds =
+    presentCharacterIds !== undefined
+      ? presentCharacterIds
+      : [fallbackCharacter.id];
+  const uniqueIds = Array.from(new Set(rawIds));
+  return uniqueIds.map((id) => {
+    const rec = characterRecords?.[id];
+    if (rec) return rec;
+    if (id === fallbackCharacter.id) return fallbackCharacter;
+    return { id, name: "Character" } as CharacterRecord;
+  });
+}
+
+export function buildAllCampaignCharacters(
+  characterRecords: Record<string, CharacterRecord> | undefined,
+  fallbackCharacter: CharacterRecord
+): CharacterRecord[] {
+  const map = new Map<string, CharacterRecord>();
+  if (characterRecords) {
+    Object.values(characterRecords).forEach((c) => {
+      if (c && c.id) map.set(c.id, c);
+    });
+  }
+  if (fallbackCharacter && fallbackCharacter.id) {
+    map.set(fallbackCharacter.id, fallbackCharacter);
+  }
+  return Array.from(map.values());
+}
+
+export function computeChoiceSlashWarning(
+  cleanEffectiveRawInput: string
+): string | null {
+  if (!isChoiceSlashCommand(cleanEffectiveRawInput)) return null;
+  const body = cleanEffectiveRawInput
+    .trim()
+    .replace(/^\/choices?\s*/i, "")
+    .trim();
+  const colonIdx = body.indexOf(":");
+  const optionsPart =
+    colonIdx !== -1
+      ? body.slice(colonIdx + 1).trim()
+      : body.includes("|")
+      ? body
+      : "";
+  if (!optionsPart) return null;
+  const segments = optionsPart.split("|");
+  const overLimit = segments
+    .map((s) =>
+      s
+        .replace(
+          /@(critfail|botch|crit(?:ical)?|success|pass|fail(?:ure)?|any)\b/i,
+          ""
+        )
+        .trim()
+    )
+    .filter((lbl) => lbl.length > MAX_CHOICE_LABEL_LENGTH);
+  if (overLimit.length > 0) {
+    return `Choice label exceeds ${MAX_CHOICE_LABEL_LENGTH} character limit (will be trimmed)`;
+  }
+  return null;
+}
+
+export function cleanStagedChoicesForSend(
+  stagedChoices: Record<string, CharacterChoiceSet>
+): Record<string, CharacterChoiceSet> | undefined {
+  const cleaned: Record<string, CharacterChoiceSet> = {};
+  for (const [cid, cs] of Object.entries(stagedChoices)) {
+    const validOpts = cs.options
+      .filter((o) => o.label.trim().length > 0)
+      .slice(0, MAX_CHOICE_OPTIONS)
+      .map((o) => ({
+        ...o,
+        label: o.label.trim().slice(0, MAX_CHOICE_LABEL_LENGTH),
+      }));
+    if (validOpts.length > 0) {
+      cleaned[cid] = {
+        ...cs,
+        options: validOpts,
+      };
+    }
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined;
+}
+
+export function inferNarratorTurnOptions(
+  turn: TurnNodeRecord,
+  customMessage?: string
+): {
+  isNarrator: boolean;
+  narrativeMode?: NarrativeMode;
+  narratorDirective?: string;
+  durationMinutes?: number;
+} {
+  if (turn.actor_id !== "__narrator__") {
+    return { isNarrator: false };
+  }
+
+  const msg = (customMessage ?? turn.user_message).trim();
+  const lower = msg.toLowerCase();
+
+  if (lower.includes("describe the current scene")) {
+    return { isNarrator: true, narrativeMode: "describe" };
+  }
+
+  if (
+    lower.includes("advance the story") ||
+    lower.includes("wait for") ||
+    lower.includes("minutes elapse")
+  ) {
+    const minMatch = msg.match(/(\d+)\s*minutes?/i);
+    const durationMinutes = minMatch ? parseInt(minMatch[1], 10) : undefined;
+    const directiveMatch = msg.match(/^\[Advance the story:\s*(.*?)\]$/i);
+    const directive = directiveMatch ? directiveMatch[1].trim() : undefined;
+    return {
+      isNarrator: true,
+      narrativeMode: "advance",
+      durationMinutes,
+      narratorDirective: directive,
+    };
+  }
+
+  if (lower.includes("complication")) {
+    const dirMatch = msg.match(/^\[Introduce a complication:\s*(.*?)\]$/i);
+    const directive = dirMatch ? dirMatch[1].trim() : undefined;
+    return {
+      isNarrator: true,
+      narrativeMode: "complication",
+      narratorDirective: directive,
+    };
+  }
+
+  if (lower.includes("perception") || lower.includes("examine the scene")) {
+    const dirMatch = msg.match(/^\[Perception check:\s*(.*?)\]$/i);
+    const directive = dirMatch
+      ? dirMatch[1].trim()
+      : msg.replace(/^\[|\]$/g, "").trim();
+    return {
+      isNarrator: true,
+      narrativeMode: "custom",
+      narratorDirective: directive,
+    };
+  }
+
+  return {
+    isNarrator: true,
+    narrativeMode: "custom",
+    narratorDirective: msg.replace(/^\[|\]$/g, ""),
+  };
+}
+
+export function parseWaitSlashDurationMinutes(arg: string): number | undefined {
+  let dur: number | undefined;
+  if (arg.endsWith("m") || arg.endsWith("min") || arg.endsWith("minutes")) {
+    dur = parseInt(arg, 10);
+  } else if (arg.endsWith("h") || arg.endsWith("hr") || arg.endsWith("hours")) {
+    dur = parseInt(arg, 10) * 60;
+  }
+  return dur !== undefined && !isNaN(dur) ? dur : undefined;
+}
+
+export function computeTurnTreeMeta(
+  allTurnNodes: TurnNodeRecord[],
+  lastBranchTurnId?: string | null
+): {
+  siblingsByParent: Record<string, TurnNodeRecord[]>;
+  childCountByParent: Record<string, number>;
+  activeLeafContinuationCount: number;
+} {
+  const siblingsByParent: Record<string, TurnNodeRecord[]> = {};
+  const childCountByParent: Record<string, number> = {};
+  for (const node of allTurnNodes) {
+    const key = node.parent_turn_id ?? "ROOT";
+    if (!siblingsByParent[key]) siblingsByParent[key] = [];
+    siblingsByParent[key].push(node);
+    if (node.parent_turn_id) {
+      childCountByParent[node.parent_turn_id] =
+        (childCountByParent[node.parent_turn_id] ?? 0) + 1;
+    }
+  }
+  const activeLeafContinuationCount = lastBranchTurnId
+    ? childCountByParent[lastBranchTurnId] ?? 0
+    : 0;
+  return {
+    siblingsByParent,
+    childCountByParent,
+    activeLeafContinuationCount,
+  };
+}
+
+export function formatCollapsedPresenceLabel(presentCount: number): string {
+  return presentCount === 0 ? "Alone" : `${presentCount} here`;
+}
+
+export function getTurnErrorHeading(kind: CampaignStreamError["kind"]): string {
+  if (kind === "action") return "Action Error:";
+  if (kind === "turn_post_save") return "Turn Finalization Error:";
+  return "Turn Error:";
+}

@@ -823,6 +823,7 @@ erDiagram
 | `frontend/src/components/AppModals.tsx` |
 | `frontend/src/components/AppSidebar.tsx` |
 | `frontend/src/components/AuthModals.tsx` |
+| `frontend/src/components/CampaignModalsHost.tsx` |
 | `frontend/src/components/CharacterMentionPicker.tsx` |
 | `frontend/src/components/ChatStage.tsx` |
 | `frontend/src/components/CommaSeparatedInput.tsx` |
@@ -915,9 +916,27 @@ erDiagram
 | `frontend/src/components/chat/arrivalHelpers.ts` |
 | `frontend/src/components/chat/arrivalMediaHelpers.ts` |
 | `frontend/src/components/chat/chatHelpers.tsx` |
+| `frontend/src/components/chat/composer/ComposerDrawers.tsx` |
+| `frontend/src/components/chat/composer/ComposerFooterControls.tsx` |
+| `frontend/src/components/chat/composer/ComposerInputArea.tsx` |
+| `frontend/src/components/chat/composer/ComposerRoutingAndSubmitControls.tsx` |
+| `frontend/src/components/chat/composer/composerHelpers.ts` |
 | `frontend/src/components/chat/contextHealthHelpers.ts` |
+| `frontend/src/components/chat/hooks/useChatStageEffects.ts` |
+| `frontend/src/components/chat/hooks/useComposerSlashAndMentions.ts` |
+| `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
+| `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
+| `frontend/src/components/chat/hooks/useTurnSubmission.ts` |
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
 | `frontend/src/components/chat/routingHelpers.ts` |
+| `frontend/src/components/chat/stage/ChatStageHeader.tsx` |
+| `frontend/src/components/chat/stage/ChatTurnFeed.tsx` |
+| `frontend/src/components/chat/stage/chatStageHelpers.ts` |
+| `frontend/src/components/chat/turnCard/TurnCognitionDrawer.tsx` |
+| `frontend/src/components/chat/turnCard/TurnFooterBar.tsx` |
+| `frontend/src/components/chat/turnCard/TurnPreTurnBadges.tsx` |
+| `frontend/src/components/chat/turnCard/TurnRetryWithRouteMenu.tsx` |
+| `frontend/src/components/chat/turnCard/turnCardHelpers.ts` |
 | `frontend/src/components/chat/worldClockDisplay.ts` |
 
 #### `components/inspector`
@@ -1079,6 +1098,8 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/hooks/useAppAuthAndBootstrap.ts` |
+| `frontend/src/hooks/useCampaignShellModals.ts` |
 | `frontend/src/hooks/useCampaignTurnActions.ts` |
 | `frontend/src/hooks/useDrawerSwipeDismiss.ts` |
 | `frontend/src/hooks/useGmTalk.ts` |
@@ -1087,6 +1108,7 @@ erDiagram
 | `frontend/src/hooks/useOverlayBackHandler.ts` |
 | `frontend/src/hooks/usePwaLifecycle.ts` |
 | `frontend/src/hooks/useResponsiveCampaignLayout.ts` |
+| `frontend/src/hooks/useWorkspaceCatalogAndNotes.ts` |
 
 #### `local`
 
@@ -1121,6 +1143,7 @@ erDiagram
 | :--- |
 | `frontend/src/types/adminMessages.ts` |
 | `frontend/src/types/affective.ts` |
+| `frontend/src/types/appShell.ts` |
 | `frontend/src/types/auth.ts` |
 | `frontend/src/types/chapter.ts` |
 | `frontend/src/types/character.ts` |
@@ -1148,6 +1171,7 @@ erDiagram
 | File |
 | :--- |
 | `frontend/src/utils/adminMessageState.ts` |
+| `frontend/src/utils/appShellHelpers.ts` |
 | `frontend/src/utils/campaignLayout.ts` |
 | `frontend/src/utils/characterWorldFilter.ts` |
 | `frontend/src/utils/choiceCommand.ts` |

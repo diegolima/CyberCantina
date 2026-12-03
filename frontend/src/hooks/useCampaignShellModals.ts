@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  CampaignRecord,
+  CampaignStateBundle,
+  CodexFocusRequest,
+  ContextHealthRequest,
+  MechanicsTopicId,
+  PendingChapterStreamRequest,
+  ScrollTargetTurnRequest,
+  StoryModalTab,
+  WorldRecord,
+  WorldTab,
+} from "../types";
+import type { useNavigationHistory } from "../providers/NavigationHistoryContext";
+import type { useResponsiveCampaignLayout } from "./useResponsiveCampaignLayout";
+import { useOverlayBackHandler } from "./useOverlayBackHandler";
+
+export interface UseCampaignShellModalsParams {
+  bundle: CampaignStateBundle | null;
+  campaignWorld: WorldRecord | null;
+  isStreaming: boolean;
+  setPendingLocationOverrideId: (id: string | null) => void;
+  handleCheckoutTurn: (turnId: string) => Promise<void> | void;
+  showNotesFlyout: boolean;
+  setShowNotesFlyout: React.Dispatch<React.SetStateAction<boolean>>;
+  layout: ReturnType<typeof useResponsiveCampaignLayout>;
+  nav: ReturnType<typeof useNavigationHistory>;
+}
+
+export function useCampaignShellModals({
+  bundle,
+  campaignWorld,
+  isStreaming,
+  setPendingLocationOverrideId,
+  handleCheckoutTurn,
+  showNotesFlyout,
+  setShowNotesFlyout,
+  layout,
+  nav,
+}: UseCampaignShellModalsParams) {
+  const [campaignWorldSheetTab, setCampaignWorldSheetTab] =
+    useState<WorldTab | null>(null);
+  const [codexFocusRequest, setCodexFocusRequest] =
+    useState<CodexFocusRequest | null>(null);
+  const codexFocusNonceRef = useRef(0);
+  const [storyModalTab, setStoryModalTab] = useState<StoryModalTab | null>(null);
+  const [storyInitialChapterId, setStoryInitialChapterId] =
+    useState<string | null>(null);
+  const [contextHealthRequest, setContextHealthRequest] =
+    useState<ContextHealthRequest | null>(null);
+  const [pendingChapterStream, setPendingChapterStream] =
+    useState<PendingChapterStreamRequest | null>(null);
+  const [chapterCreateTargetTurnId, setChapterCreateTargetTurnId] =
+    useState<string | null>(null);
+  const [scrollTargetTurn, setScrollTargetTurn] =
+    useState<ScrollTargetTurnRequest | null>(null);
+  const [focusComposerNonce, setFocusComposerNonce] = useState(0);
+  const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
+  const [isAddCharacterModalOpen, setIsAddCharacterModalOpen] = useState(false);
+  const [exportingCampaign, setExportingCampaign] =
+    useState<CampaignRecord | null>(null);
+
+  // Register campaign-level ephemeral overlays & mobile/tablet drawers with browser Back stack.
+  useOverlayBackHandler({
+    id:
+      layout.activeOverlayDrawer === "left"
+        ? "drawer-sidebar"
+        : "drawer-inspector",
+    isOpen: Boolean(bundle && layout.activeOverlayDrawer !== "none"),
+    onClose: layout.closeOverlays,
+  });
+
+  useOverlayBackHandler({
+    id: "notes-flyout",
+    isOpen: showNotesFlyout,
+    priority: 2,
+    onClose: () => setShowNotesFlyout(false),
+  });
+
+  useOverlayBackHandler({
+    id: "story-modal",
+    isOpen: Boolean(bundle && storyModalTab !== null),
+    onClose: () => setStoryModalTab(null),
+  });
+
+  useOverlayBackHandler({
+    id: "party-modal",
+    isOpen: Boolean(bundle && campaignWorld && isPartyModalOpen),
+    onClose: () => setIsPartyModalOpen(false),
+  });
+
+  useOverlayBackHandler({
+    id: "add-character-modal",
+    isOpen: Boolean(bundle && campaignWorld && isAddCharacterModalOpen),
+    priority: 3,
+    onClose: () => setIsAddCharacterModalOpen(false),
+  });
+
+  useOverlayBackHandler({
+    id: "export-campaign-modal",
+    isOpen: Boolean(exportingCampaign),
+    onClose: () => setExportingCampaign(null),
+  });
+
+  useEffect(() => {
+    nav.setRouteGuard(
+      bundle && isStreaming
+        ? {
+            isBlocked: true,
+            guard: {
+              title: "Leave active campaign?",
+              message:
+                "A turn is currently streaming. Leaving now will return to the Home screen and interrupt the live stream view.",
+              confirmLabel: "Leave Campaign",
+              cancelLabel: "Stay in Campaign",
+            },
+          }
+        : null
+    );
+    return () => nav.setRouteGuard(null);
+  }, [nav, bundle, isStreaming]);
+
+  const handleOpenMechanicsGuide = useCallback(
+    (topicId: MechanicsTopicId) => {
+      layout.closeOverlays();
+      setStoryModalTab(null);
+      setIsPartyModalOpen(false);
+      setCodexFocusRequest({
+        kind: "mechanics",
+        topicId,
+        returnTarget: null,
+        nonce: ++codexFocusNonceRef.current,
+      });
+      setCampaignWorldSheetTab("codex");
+    },
+    [layout.closeOverlays]
+  );
+
+  // Close overlay drawer automatically when NotesFlyout opens on tablet/mobile.
+  useEffect(() => {
+    if (showNotesFlyout && layout.activeOverlayDrawer !== "none") {
+      layout.closeOverlays();
+    }
+  }, [showNotesFlyout, layout.activeOverlayDrawer, layout.closeOverlays]);
+
+  const resetCampaignUiState = useCallback(() => {
+    setPendingLocationOverrideId(null);
+    setCampaignWorldSheetTab(null);
+    setCodexFocusRequest(null);
+    setStoryModalTab(null);
+    setContextHealthRequest(null);
+    setScrollTargetTurn(null);
+    setIsPartyModalOpen(false);
+    setExportingCampaign(null);
+    layout.closeOverlays();
+  }, [layout.closeOverlays, setPendingLocationOverrideId]);
+
+  const handleZoomToStoryTurn = useCallback((turnId: string) => {
+    setStoryModalTab(null);
+    setScrollTargetTurn({ turnId, nonce: Date.now(), highlight: true });
+  }, []);
+
+  const handleSwitchStoryTimeline = useCallback(
+    async (tipTurnId: string) => {
+      await handleCheckoutTurn(tipTurnId);
+      setStoryModalTab(null);
+      setScrollTargetTurn({
+        turnId: tipTurnId,
+        nonce: Date.now(),
+        highlight: false,
+      });
+    },
+    [handleCheckoutTurn]
+  );
+
+  const handleBranchFromStoryTurn = useCallback(
+    async (turnId: string) => {
+      await handleCheckoutTurn(turnId);
+      setStoryModalTab(null);
+      setFocusComposerNonce((n) => n + 1);
+    },
+    [handleCheckoutTurn]
+  );
+
+  const nextCodexFocusNonce = useCallback(
+    () => ++codexFocusNonceRef.current,
+    []
+  );
+
+  return {
+    campaignWorldSheetTab,
+    setCampaignWorldSheetTab,
+    codexFocusRequest,
+    setCodexFocusRequest,
+    nextCodexFocusNonce,
+    storyModalTab,
+    setStoryModalTab,
+    storyInitialChapterId,
+    setStoryInitialChapterId,
+    contextHealthRequest,
+    setContextHealthRequest,
+    pendingChapterStream,
+    setPendingChapterStream,
+    chapterCreateTargetTurnId,
+    setChapterCreateTargetTurnId,
+    scrollTargetTurn,
+    setScrollTargetTurn,
+    focusComposerNonce,
+    setFocusComposerNonce,
+    isPartyModalOpen,
+    setIsPartyModalOpen,
+    isAddCharacterModalOpen,
+    setIsAddCharacterModalOpen,
+    exportingCampaign,
+    setExportingCampaign,
+    resetCampaignUiState,
+    handleOpenMechanicsGuide,
+    handleZoomToStoryTurn,
+    handleSwitchStoryTimeline,
+    handleBranchFromStoryTurn,
+  };
+}
