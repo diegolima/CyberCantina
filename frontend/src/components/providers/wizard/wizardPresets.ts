@@ -361,6 +361,29 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
   "host.docker.internal",
 ]);
 
+function isPrivateIpv4Hostname(hostname: string): boolean {
+  const parts = hostname.split(".");
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+  const [a, b] = nums;
+  if (a === 10 || a === 127) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+export function isLocalOrLanHostname(hostname: string | null): boolean {
+  if (!hostname) return false;
+  const h = hostname.toLowerCase();
+  if (LOOPBACK_HOSTS.has(h)) return true;
+  if (isPrivateIpv4Hostname(h)) return true;
+  if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".internal")) return true;
+  if (!h.includes(".")) return true;
+  return false;
+}
+
 function inferDefaultProtocol(type: ProviderType): "ollama_native" | "openai_compat" {
   return type === "ollama" || type === "browser_ollama" ? "ollama_native" : "openai_compat";
 }
@@ -536,8 +559,18 @@ export function findMatchingExistingLocalProviders(
     if (p.type !== "openai_compat") return false;
     const host = extractHostForMatch(p.base_url);
     if (host && KNOWN_DIRECT_CLOUD_HOSTS.has(host)) return false;
+    const hostname = extractHostnameForMatch(p.base_url);
     const port = extractUrlPort(p.base_url);
     if (daemonId === "vllm") {
+      if (scope === "system") {
+        return (
+          (port !== null &&
+            port !== 80 &&
+            port !== 443 &&
+            !EXPLICIT_LOCAL_OPENAI_PORTS.has(port)) ||
+          (port === null && isLocalOrLanHostname(hostname))
+        );
+      }
       return port === null || !EXPLICIT_LOCAL_OPENAI_PORTS.has(port);
     }
     return port === daemon.defaultPort;
@@ -569,7 +602,7 @@ export function findMatchingExistingCloudProviders(
       const host = extractHostForMatch(p.base_url);
       if (host && KNOWN_DIRECT_CLOUD_HOSTS.has(host)) return false;
       const hostname = extractHostnameForMatch(p.base_url);
-      if (hostname && LOOPBACK_HOSTS.has(hostname)) return false;
+      if (isLocalOrLanHostname(hostname)) return false;
       const port = extractUrlPort(p.base_url);
       if (port !== null && ALL_LOCAL_OPENAI_PORTS.has(port)) return false;
       return true;

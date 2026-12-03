@@ -62,6 +62,7 @@ import {
   getCloudProviderPreset,
   getLocalDaemonPreset,
   getWizardSteps,
+  isAuthRecoveryErrorCode,
   isLocalContextProvider,
   normalizeUrlForMatch,
   pickUniqueProviderName,
@@ -176,6 +177,10 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const [cloudProbe, setCloudProbe] = useState<ProbeBannerState | null>(null);
   const [cloudSnapshot, setCloudSnapshot] = useState<WizardConnectionSnapshot | null>(null);
   const autoProbedKeysRef = useRef<Set<string>>(new Set());
+  const localRecheckReqIdRef = useRef(0);
+  const cloudRecheckReqIdRef = useRef(0);
+  const localTestReqIdRef = useRef(0);
+  const cloudTestReqIdRef = useRef(0);
 
   // Models & Review state
   const [actorModel, setActorModel] = useState("");
@@ -306,6 +311,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     [matchingCloudProviders, selectedExistingCloudId]
   );
 
+  const baseCloudExistingHealth = useMemo(() => {
+    if (!matchingExistingCloud) return null;
+    return evaluateExistingProviderHealth(matchingExistingCloud, store.status, null);
+  }, [matchingExistingCloud, store.status]);
+
   const cloudExistingHealth = useMemo(() => {
     if (!matchingExistingCloud) return null;
     const override =
@@ -314,6 +324,11 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         : null;
     return evaluateExistingProviderHealth(matchingExistingCloud, store.status, override);
   }, [matchingExistingCloud, store.status, reusedCloudProbeOverride]);
+
+  const allowCloudAuthRecovery = Boolean(
+    isAuthRecoveryErrorCode(cloudExistingHealth?.errorCode) ||
+      isAuthRecoveryErrorCode(baseCloudExistingHealth?.errorCode)
+  );
 
   const healthyOllamaProviders = useMemo(
     () => findHealthyOllamaProviders(store.providers, store.status, scope),
@@ -377,8 +392,23 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     setApplyError(null);
   };
 
+  const cancelPendingLocalChecks = () => {
+    localRecheckReqIdRef.current += 1;
+    localTestReqIdRef.current += 1;
+    setRecheckingExistingLocal(false);
+    setTestingLocal(false);
+  };
+
+  const cancelPendingCloudChecks = () => {
+    cloudRecheckReqIdRef.current += 1;
+    cloudTestReqIdRef.current += 1;
+    setRecheckingExistingCloud(false);
+    setTestingCloud(false);
+  };
+
   const handleSelectDaemon = (id: LocalDaemonId) => {
     const preset = getLocalDaemonPreset(id);
+    cancelPendingLocalChecks();
     setDaemonId(id);
     setReuseLocal(true);
     setSelectedExistingLocalId(null);
@@ -392,6 +422,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   };
 
   const handleChangePlacement = (next: LocalPlacement) => {
+    cancelPendingLocalChecks();
     setLocalPlacement(next);
     setReuseLocal(true);
     setSelectedExistingLocalId(null);
@@ -401,6 +432,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   };
 
   const handleRecheckExistingLocal = async (target: LLMProvider) => {
+    const reqId = ++localRecheckReqIdRef.current;
     setRecheckingExistingLocal(true);
     setApplyError(null);
     try {
@@ -408,6 +440,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         relay?.ensureConnected();
         const url = target.base_url || "http://localhost:11434";
         const res = await probeBrowserOllama(url);
+        if (reqId !== localRecheckReqIdRef.current) return;
         const chatModels = res.models.filter((m) => !m.is_embedding).map((m) => m.name);
         setReusedLocalProbeOverride({
           providerId: target.id,
@@ -431,18 +464,37 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             error: res.error,
           })
           .catch(() => {});
+        if (res.reachable && reqId === localRecheckReqIdRef.current) {
+          await store.probe(target.id, { force: true }).catch(() => {});
+        }
         return;
       }
       setReusedLocalProbeOverride((prev) =>
         prev?.providerId === target.id ? null : prev
       );
       await store.probe(target.id, { force: true });
+    } catch (err: any) {
+      if (reqId !== localRecheckReqIdRef.current) return;
+      setReusedLocalProbeOverride({
+        providerId: target.id,
+        probe: {
+          reachable: false,
+          protocol: null,
+          chatModels: [],
+          modelsInfo: [],
+          errorCode: "unknown",
+          error: err?.message || "Connection check failed.",
+        },
+      });
     } finally {
-      setRecheckingExistingLocal(false);
+      if (reqId === localRecheckReqIdRef.current) {
+        setRecheckingExistingLocal(false);
+      }
     }
   };
 
   const handleRecheckExistingCloud = async (target: LLMProvider) => {
+    const reqId = ++cloudRecheckReqIdRef.current;
     setRecheckingExistingCloud(true);
     setApplyError(null);
     try {
@@ -450,8 +502,23 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         prev?.providerId === target.id ? null : prev
       );
       await store.probe(target.id, { force: true });
+    } catch (err: any) {
+      if (reqId !== cloudRecheckReqIdRef.current) return;
+      setReusedCloudProbeOverride({
+        providerId: target.id,
+        probe: {
+          reachable: false,
+          protocol: null,
+          chatModels: [],
+          modelsInfo: [],
+          errorCode: "unknown",
+          error: err?.message || "Connection check failed.",
+        },
+      });
     } finally {
-      setRecheckingExistingCloud(false);
+      if (reqId === cloudRecheckReqIdRef.current) {
+        setRecheckingExistingCloud(false);
+      }
     }
   };
 
@@ -494,7 +561,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
 
   const handleTestLocal = async (): Promise<WizardConnectionSnapshot | null> => {
     const daemon = getLocalDaemonPreset(daemonId);
-    const trimmedUrl = localUrl.trim() || daemon.defaultUrl;
+    const trimmedUrl = localUrl.trim();
+    if (!trimmedUrl) return null;
+    const reqId = ++localTestReqIdRef.current;
     setTestingLocal(true);
     setLocalProbe(null);
     setApplyError(null);
@@ -503,6 +572,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       if (effectiveLocalType === "browser_ollama") {
         relay?.ensureConnected();
         const res = await probeBrowserOllama(trimmedUrl);
+        if (reqId !== localTestReqIdRef.current) return null;
         const chatModels = res.models.filter((m) => !m.is_embedding).map((m) => m.name);
         setLocalProbe({
           reachable: res.reachable,
@@ -544,6 +614,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
             base_url: cand,
             bearer_token: null,
           });
+          if (reqId !== localTestReqIdRef.current) return null;
           const banner: ProbeBannerState = {
             reachable: res.reachable,
             protocol: res.protocol,
@@ -598,6 +669,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
         base_url: trimmedUrl,
         bearer_token: null,
       });
+      if (reqId !== localTestReqIdRef.current) return null;
       setLocalProbe({
         reachable: res.reachable,
         protocol: res.protocol,
@@ -632,6 +704,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       }
       return null;
     } catch (err: any) {
+      if (reqId !== localTestReqIdRef.current) return null;
       setLocalProbe({
         reachable: false,
         protocol: null,
@@ -642,7 +715,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       });
       return null;
     } finally {
-      setTestingLocal(false);
+      if (reqId === localTestReqIdRef.current) {
+        setTestingLocal(false);
+      }
     }
   };
 
@@ -661,13 +736,15 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     const trimmedUrl =
       reused && matchingExistingCloud?.base_url
         ? matchingExistingCloud.base_url
-        : cloudUrl.trim() || cloudPreset.defaultUrl;
+        : cloudUrl.trim();
+    if (!trimmedUrl) return null;
     const useBrowserForProbe =
       reused && matchingExistingCloud
         ? matchingExistingCloud.scope === "user" &&
           matchingExistingCloud.credential_storage === "browser"
         : effectiveCloudStoreInBrowser;
 
+    const reqId = ++cloudTestReqIdRef.current;
     setTestingCloud(true);
     setCloudProbe(null);
     setApplyError(null);
@@ -698,6 +775,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
           bearer_token: cloudToken.trim() || null,
         });
       }
+      if (reqId !== cloudTestReqIdRef.current) return null;
 
       const banner: ProbeBannerState = {
         reachable: res.reachable,
@@ -738,6 +816,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       }
       return null;
     } catch (err: any) {
+      if (reqId !== cloudTestReqIdRef.current) return null;
       const failBanner: ProbeBannerState = {
         reachable: false,
         protocol: null,
@@ -755,7 +834,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       }
       return null;
     } finally {
-      setTestingCloud(false);
+      if (reqId === cloudTestReqIdRef.current) {
+        setTestingCloud(false);
+      }
     }
   };
 
@@ -826,9 +907,6 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   const resolvedReusedLocalSnapshot = useMemo(() => {
     if (localInputBlocked || !reuseLocal || !matchingExistingLocal) return null;
     if (localExistingHealth?.state !== "healthy") return null;
-    if (localSnapshot?.reusedExisting && localSnapshot.providerId === matchingExistingLocal.id) {
-      return localSnapshot;
-    }
     return buildSnapshotFromExistingProvider(matchingExistingLocal, localExistingHealth, {
       presetId: daemonId,
       isLocal: true,
@@ -838,16 +916,12 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     reuseLocal,
     matchingExistingLocal,
     localExistingHealth,
-    localSnapshot,
     daemonId,
   ]);
 
   const resolvedReusedCloudSnapshot = useMemo(() => {
     if (!reuseCloud || !matchingExistingCloud) return null;
     if (cloudExistingHealth?.state !== "healthy") return null;
-    if (cloudSnapshot?.reusedExisting && cloudSnapshot.providerId === matchingExistingCloud.id) {
-      return cloudSnapshot;
-    }
     return buildSnapshotFromExistingProvider(matchingExistingCloud, cloudExistingHealth, {
       presetId: cloudPresetId,
       isLocal: false,
@@ -856,7 +930,6 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
     reuseCloud,
     matchingExistingCloud,
     cloudExistingHealth,
-    cloudSnapshot,
     cloudPresetId,
   ]);
 
@@ -1042,8 +1115,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       } else {
         let verified = localProbe?.reachable ? localSnapshot : null;
         if (!verified) {
+          const expectedReqId = localTestReqIdRef.current + 1;
           verified = await handleTestLocal();
-          if (!verified) return;
+          if (!verified || localTestReqIdRef.current !== expectedReqId) return;
         }
         nextLocalSnap = localSelected && !localSkipped ? verified : null;
       }
@@ -1058,8 +1132,9 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
       } else {
         let verified = cloudProbe?.reachable ? cloudSnapshot : null;
         if (!verified) {
+          const expectedReqId = cloudTestReqIdRef.current + 1;
           verified = await handleTestCloud();
-          if (!verified) return;
+          if (!verified || cloudTestReqIdRef.current !== expectedReqId) return;
         }
         nextCloudSnap = cloudSelected ? verified : null;
       }
@@ -1079,6 +1154,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
   };
 
   const handleBack = () => {
+    cancelPendingLocalChecks();
+    cancelPendingCloudChecks();
     setApplyError(null);
     const idx = steps.findIndex((s) => s.id === step);
     if (idx > 0) {
@@ -1533,6 +1610,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               onToggleLocal={handleToggleLocal}
               onToggleCloud={handleToggleCloud}
               onFallbackAiHorde={() => {
+                cancelPendingLocalChecks();
+                cancelPendingCloudChecks();
                 setZeroInstall(false);
                 setLocalSelected(false);
                 setCloudSelected(true);
@@ -1548,6 +1627,8 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setStep("connect_cloud");
               }}
               onFallbackCloud={() => {
+                cancelPendingLocalChecks();
+                cancelPendingCloudChecks();
                 setZeroInstall(false);
                 setLocalSelected(false);
                 setCloudSelected(true);
@@ -1582,6 +1663,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               onSelectDaemon={handleSelectDaemon}
               onChangePlacement={handleChangePlacement}
               onChangeUrl={(nextUrl) => {
+                cancelPendingLocalChecks();
                 setLocalUrl(nextUrl);
                 setLocalProbe(null);
                 setLocalSnapshot(null);
@@ -1590,6 +1672,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 }
               }}
               onChangeReuseExisting={(reuse) => {
+                cancelPendingLocalChecks();
                 setReuseLocal(reuse);
                 setReusedLocalProbeOverride(null);
                 setLocalProbe(null);
@@ -1608,6 +1691,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 }
               }}
               onSelectExistingProvider={(id) => {
+                cancelPendingLocalChecks();
                 setSelectedExistingLocalId(id);
                 setReusedLocalProbeOverride(null);
                 setLocalProbe(null);
@@ -1639,12 +1723,14 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               matchingExisting={matchingExistingCloud}
               matchingProviders={matchingCloudProviders}
               existingHealth={cloudExistingHealth}
+              allowAuthRecovery={allowCloudAuthRecovery}
               reuseExisting={reuseCloud}
               testing={testingCloud}
               recheckingExisting={recheckingExistingCloud}
               probeResult={cloudProbe}
               onSelectPreset={(id) => {
                 const preset = getCloudProviderPreset(id);
+                cancelPendingCloudChecks();
                 setCloudPresetId(id);
                 setReuseCloud(true);
                 setSelectedExistingCloudId(null);
@@ -1656,23 +1742,27 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 setPromptCacheTtl("off");
               }}
               onChangeUrl={(nextUrl) => {
+                cancelPendingCloudChecks();
                 setCloudUrl(nextUrl);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
                 setPromptCacheTtl("off");
               }}
               onChangeToken={(nextToken) => {
+                cancelPendingCloudChecks();
                 setCloudToken(nextToken);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
               }}
               onChangeStoreInBrowser={(val) => {
+                cancelPendingCloudChecks();
                 userTouchedStoreInBrowserRef.current = true;
                 setCloudStoreInBrowser(val);
                 setCloudProbe(null);
                 setCloudSnapshot(null);
               }}
               onChangeReuseExisting={(reuse) => {
+                cancelPendingCloudChecks();
                 setReuseCloud(reuse);
                 setReusedCloudProbeOverride(null);
                 setCloudProbe(null);
@@ -1690,6 +1780,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                 );
               }}
               onSelectExistingProvider={(id) => {
+                cancelPendingCloudChecks();
                 setSelectedExistingCloudId(id);
                 setReusedCloudProbeOverride(null);
                 setCloudProbe(null);
@@ -1734,6 +1825,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               onChangePromptCacheTtl={setPromptCacheTtl}
               onRecheckLocalModels={(id) => void handleRecheckLocalModels(id)}
               onAddLocalAssistant={() => {
+                cancelPendingLocalChecks();
                 setLocalSelected(true);
                 setLocalSkipped(false);
                 setDaemonId("ollama");
@@ -1823,6 +1915,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
                   type="button"
                   className="wizard-text-link"
                   onClick={() => {
+                    cancelPendingLocalChecks();
                     setLocalSkipped(true);
                     setLocalProbe(null);
                     setLocalSnapshot(null);

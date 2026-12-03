@@ -60,6 +60,7 @@ export interface WizardCloudConnectProps {
   matchingExisting: LLMProvider | null;
   matchingProviders?: readonly LLMProvider[];
   existingHealth?: ExistingProviderHealth | null;
+  allowAuthRecovery?: boolean;
   reuseExisting: boolean;
   testing: boolean;
   recheckingExisting?: boolean;
@@ -552,7 +553,7 @@ export const WizardConnectStep: React.FC<WizardConnectStepProps> = (props) => {
     isReusingExisting &&
       resolvedHealth?.state === "unhealthy" &&
       !props.recheckingExisting &&
-      isAuthRecoveryErrorCode(resolvedHealth.errorCode)
+      (props.allowAuthRecovery ?? isAuthRecoveryErrorCode(resolvedHealth.errorCode))
   );
   const canReuseSavedKey = Boolean(
     props.matchingExisting &&

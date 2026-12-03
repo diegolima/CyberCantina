@@ -1506,4 +1506,158 @@ describe("wizard connect copy & smart reuse/create UX", () => {
     expect(authRecoveryHtml).toContain("Test Connection");
     expect(authRecoveryHtml).not.toContain('id="wizard-cloud-url"');
   });
+
+  it("keeps Local vllm/custom and Cloud custom mutually exclusive across LAN vs public HTTPS endpoints", () => {
+    const lanVllm = makeProvider({
+      id: "prov_lan_vllm",
+      name: "LAN Custom",
+      type: "openai_compat",
+      scope: "system",
+      base_url: "http://192.168.1.50:5000/v1",
+    });
+    const local8000 = makeProvider({
+      id: "prov_local_8000",
+      name: "Local vLLM",
+      type: "openai_compat",
+      scope: "system",
+      base_url: "http://localhost:8000/v1",
+    });
+    const publicTogether = makeProvider({
+      id: "prov_public_together",
+      name: "Together Cloud",
+      type: "openai_compat",
+      scope: "system",
+      base_url: "https://api.together.xyz/v1",
+    });
+
+    const localVllmMatches = findMatchingExistingLocalProviders(
+      [lanVllm, local8000, publicTogether],
+      {},
+      "system",
+      "vllm",
+      "openai_compat"
+    );
+    expect(localVllmMatches.map((p) => p.id).sort()).toEqual(["prov_lan_vllm", "prov_local_8000"]);
+
+    const cloudCustomMatches = findMatchingExistingCloudProviders(
+      [lanVllm, local8000, publicTogether],
+      {},
+      "system",
+      "custom"
+    );
+    expect(cloudCustomMatches.map((p) => p.id)).toEqual(["prov_public_together"]);
+  });
+
+  it("keeps Replace API Key visible under Cloud Reuse when allowAuthRecovery is true during transient timeout", () => {
+    const authFailOr = makeProvider({
+      id: "prov_or_auth",
+      name: "OpenRouter",
+      type: "openrouter",
+      scope: "system",
+      base_url: "https://openrouter.ai/api/v1",
+      last_error_code: "unauthorized",
+    });
+    const html = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="cloud"
+        scope="system"
+        credentialStoreMode="server_only"
+        presetId="openrouter"
+        url="https://openrouter.ai/api/v1"
+        token="sk-retry"
+        storeInBrowser={false}
+        matchingExisting={authFailOr}
+        existingHealth={{
+          state: "unhealthy",
+          chatModels: [],
+          modelsInfo: [],
+          protocol: null,
+          errorCode: "timeout",
+          error: "Request timed out.",
+        }}
+        allowAuthRecovery={true}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectPreset={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeToken={vi.fn()}
+        onChangeStoreInBrowser={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onRecheckExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(html).toContain("Replace API Key");
+    expect(html).toContain('id="wizard-cloud-key"');
+    expect(html).toContain("Request timed out.");
+  });
+
+  it("reflects newly pulled Ollama models from store.status immediately without stale snapshot shadowing", () => {
+    const emptyOllama = makeProvider({
+      id: "prov_ollama_pull",
+      name: "Ollama",
+      type: "ollama",
+      scope: "system",
+      base_url: "http://localhost:11434",
+      last_probed_at: "2026-12-02T00:00:00Z",
+      cached_models: [],
+    });
+
+    const initialHealth = evaluateExistingProviderHealth(emptyOllama, {});
+    expect(initialHealth.state).toBe("healthy");
+    expect(initialHealth.chatModels).toEqual([]);
+
+    const updatedStatus: ProvidersStore["status"] = {
+      prov_ollama_pull: {
+        state: "connected",
+        forVersion: 1,
+        result: {
+          provider_id: "prov_ollama_pull",
+          reachable: true,
+          protocol: "ollama_native",
+          models: [
+            { name: "qwen3:8b", size_mb: 5000, parameter_size: "8B", quantization_level: "Q4", family: "qwen", is_embedding: false },
+          ],
+          chat_models: ["qwen3:8b"],
+          embedding_models: [],
+          error_code: null,
+          error: null,
+          config_version: 1,
+          probed_at: "2026-12-02T01:00:00Z",
+          from_cache: false,
+        },
+      },
+    };
+    const refreshedHealth = evaluateExistingProviderHealth(emptyOllama, updatedStatus);
+    expect(refreshedHealth.state).toBe("healthy");
+    expect(refreshedHealth.chatModels).toEqual(["qwen3:8b"]);
+    const refreshedSnap = buildSnapshotFromExistingProvider(emptyOllama, refreshedHealth, {
+      presetId: "ollama",
+      isLocal: true,
+    });
+    expect(refreshedSnap.chatModels).toEqual(["qwen3:8b"]);
+
+    const stepHtml = renderToStaticMarkup(
+      <WizardConnectStep
+        mode="local"
+        scope="system"
+        daemonId="ollama"
+        placement="server"
+        url="http://localhost:11434"
+        matchingExisting={emptyOllama}
+        existingHealth={refreshedHealth}
+        reuseExisting={true}
+        testing={false}
+        probeResult={null}
+        onSelectDaemon={vi.fn()}
+        onChangePlacement={vi.fn()}
+        onChangeUrl={vi.fn()}
+        onChangeReuseExisting={vi.fn()}
+        onRecheckExisting={vi.fn()}
+        onTestConnection={vi.fn()}
+      />
+    );
+    expect(stepHtml).toContain("Connected — 1 chat model(s) ready.");
+  });
 });
