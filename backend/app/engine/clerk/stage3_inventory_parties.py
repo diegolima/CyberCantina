@@ -1,0 +1,142 @@
+"""Phase 5 clerk Stage 3: inventory arbitration and deterministic party/spatial reconciliation."""
+
+from __future__ import annotations
+
+from app.engine.character_agent import (
+    arbitrate_inventory_disputes_detailed,
+    detect_inventory_disputes,
+    enforce_permanent_item_locks,
+)
+from app.engine.clerk.context import ClerkTurnContext
+from app.engine.parties import resolve_phase5_spatial_and_parties
+from app.schemas.party import MovementPlan, USER_PARTY_MEMBER_ID
+from app.schemas.turn import Phase4ProgressEvent
+
+
+async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> None:
+    """Enforce permanent item locks, arbitrate disputes, and reconcile parties/co-location."""
+    ctx.arbitration_notes = []
+    ctx.arbitration_rulings = []
+    if not ctx.is_narrator_turn and ctx.char_deltas:
+        perm_notes = enforce_permanent_item_locks(
+            scene_characters=ctx.scene_characters,
+            prev_states_by_char=ctx.prev_states_by_char,
+            character_deltas=ctx.char_deltas,
+        )
+        ctx.arbitration_notes.extend(perm_notes)
+
+        disputes = detect_inventory_disputes(
+            scene_characters=ctx.scene_characters,
+            prev_states_by_char=ctx.prev_states_by_char,
+            character_deltas=ctx.char_deltas,
+        )
+        if disputes:
+            contested_keys = list({cid for d in disputes for cid in d.claimant_ids})
+            if "clerk" not in contested_keys:
+                contested_keys.append("clerk")
+            await ctx.emit_progress(
+                Phase4ProgressEvent(
+                    event="phase4_arbitration_start",
+                    turn_id=ctx.completed_turn.id,
+                    contested_agent_keys=contested_keys,
+                )
+            )
+            ctx.char_deltas, arb_notes, rulings = await arbitrate_inventory_disputes_detailed(
+                disputes=disputes,
+                scene_characters=ctx.scene_characters,
+                character_deltas=ctx.char_deltas,
+                completed_turn=ctx.completed_turn,
+                profile=ctx.clerk_prof,
+                prompt_template=ctx.arbitration_prompt_template,
+            )
+            ctx.arbitration_rulings = rulings
+            ctx.arbitration_notes.extend(arb_notes)
+
+    all_char_locations: dict[str, str] = {
+        cid: st.current_location_id
+        for cid, st in (ctx.completed_turn.character_states or {}).items()
+    }
+    for ch in ctx.scene_characters:
+        all_char_locations[ch.id] = ctx.active_location.id
+    for kp in ctx.known_participants:
+        all_char_locations.setdefault(kp.id, ctx.active_location.id)
+    ctx.all_char_locations = all_char_locations
+
+    cogs_for_resolution = dict(ctx.completed_turn.cognitions or {})
+    if (
+        ctx.completed_turn.actor_id not in ("__narrator__", "__arrival__", "__solo__")
+        and ctx.completed_turn.actor_id not in cogs_for_resolution
+    ):
+        cogs_for_resolution[ctx.completed_turn.actor_id] = ctx.completed_turn.cognition
+
+    if ctx.world_rec is None:
+        try:
+            ctx.world_rec = ctx.repo.get_world(
+                ctx.world_id, valid_turn_ids=ctx.valid_turn_ids, campaign_id=ctx.campaign_id
+            )
+        except Exception:
+            ctx.world_rec = None
+
+    prior_char_movement_plans: dict[str, MovementPlan | None] = {
+        cid: st.movement_plan
+        for cid, st in (ctx.completed_turn.character_states or {}).items()
+    }
+    for cid, prev_st in ctx.prev_states_by_char.items():
+        if prior_char_movement_plans.get(cid) is None and prev_st.movement_plan is not None:
+            prior_char_movement_plans[cid] = prev_st.movement_plan
+    ctx.prior_char_movement_plans = prior_char_movement_plans
+    ctx.phase5_char_plans = {}
+
+    ctx.pre_on_scene_party_ids = {
+        p.id
+        for p in (ctx.completed_turn.world_snapshot.parties or ())
+        if USER_PARTY_MEMBER_ID not in p.member_ids
+        and p.location_id == ctx.active_location.id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    }
+    ctx.pre_on_scene_char_ids = {
+        cid
+        for cid, st in (ctx.completed_turn.character_states or {}).items()
+        if st.current_location_id == ctx.active_location.id
+        and not (st.movement_plan is not None and st.movement_plan.in_transit)
+    }
+
+    ctx.excused_departed_party_ids = set()
+    ctx.excused_departed_char_ids = set()
+    ctx.excused_in_transit_char_ids = set()
+    world_rec = ctx.world_rec
+    resolved_parties, resolved_end_locs, party_event_delta = resolve_phase5_spatial_and_parties(
+        prior_parties=list(ctx.completed_turn.world_snapshot.parties or []),
+        start_location_id=ctx.active_location.id,
+        new_player_location_id=ctx.new_location_id,
+        all_character_locations=all_char_locations,
+        cognitions=cogs_for_resolution,
+        char_deltas=ctx.char_deltas,
+        valid_neighbor_ids=ctx.valid_neighbor_ids,
+        is_narrator_turn=ctx.is_narrator_turn,
+        party_action=ctx.completed_turn.pre_turn.party_action,
+        turn_id=ctx.completed_turn.id,
+        name_map=ctx.char_name_map,
+        prior_char_movement_plans=prior_char_movement_plans,
+        updated_char_plans_out=ctx.phase5_char_plans,
+        edges=world_rec.edges if world_rec is not None else (),
+        valid_location_ids={loc.id for loc in world_rec.locations} if world_rec is not None else set(),
+        world_timestamp=ctx.new_timestamp,
+        prev_world_timestamp=ctx.current_timestamp,
+        turn_elapsed_minutes=ctx.turn_elapsed,
+        prev_physical_stances={
+            cid: st.physical_stance for cid, st in ctx.prev_states_by_char.items()
+        },
+        location_names=(
+            {loc.id: loc.name for loc in world_rec.locations}
+            if world_rec is not None
+            else {ctx.active_location.id: ctx.active_location.name}
+        ),
+        excused_departed_party_ids_out=ctx.excused_departed_party_ids,
+        excused_departed_char_ids_out=ctx.excused_departed_char_ids,
+        excused_in_transit_char_ids_out=ctx.excused_in_transit_char_ids,
+        choice_target_ids=set(ctx.completed_turn.pre_turn.choice_resolutions.keys()),
+    )
+    ctx.updated_world_snapshot.parties = resolved_parties
+    ctx.resolved_end_locs = resolved_end_locs
+    ctx.party_event_delta = party_event_delta

@@ -1,0 +1,234 @@
+"""Shared execution context and resolution helpers for the Phase 5 clerk pipeline."""
+
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.config import AgentDispatchMode, ModelProfile
+from app.db.repository import CantinaRepository
+from app.engine.character_agent import run_character_post_turn_agent
+from app.engine.clerk.episodic import summarize_turn_chunk_structured
+from app.engine.mentions import DecomposedUserMessage
+from app.engine.parties import find_member_party
+from app.engine.routine_extractor import extract_party_routine_from_turn
+from app.engine.spatial_geometry import CandidateKnownLocation
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
+from app.schemas.party import MovementPlan, PartyEventDelta, USER_PARTY_MEMBER_ID
+from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.physical import PhysicalStateResetReason
+from app.schemas.turn import (
+    ArbitrationRulingRecord,
+    CharacterAgentDelta,
+    EpisodicChunkLLMOutput,
+    EpisodicChunkRecord,
+    ObjectiveTransitionRecord,
+    PersonaGossipEvent,
+    Phase4ProgressCallback,
+    Phase4ProgressEvent,
+    Phase5ProgressCallback,
+    PropClaim,
+    TurnNodeRecord,
+    WorldPostTurnDelta,
+    WorldStateSnapshot,
+)
+from app.schemas.world import LocationNode, LocationProp, LoreNode, NeighborLocationView
+
+
+def resolve_character_agent_fn():
+    """Resolve `run_character_post_turn_agent` honoring facade monkeypatches."""
+    for mod_name in ("app.engine.phase5_clerk", "app.engine.phase4_clerk"):
+        mod = sys.modules.get(mod_name)
+        fn = getattr(mod, "run_character_post_turn_agent", None) if mod else None
+        if fn is not None and fn is not run_character_post_turn_agent:
+            return fn
+    return run_character_post_turn_agent
+
+
+def resolve_routine_extractor_fn():
+    """Resolve `extract_party_routine_from_turn` honoring clerk.pipeline / facade monkeypatches."""
+    for mod_name in (
+        "app.engine.clerk.pipeline",
+        "app.engine.phase5_clerk",
+        "app.engine.phase4_clerk",
+    ):
+        mod = sys.modules.get(mod_name)
+        fn = getattr(mod, "extract_party_routine_from_turn", None) if mod else None
+        if fn is not None and fn is not extract_party_routine_from_turn:
+            return fn
+    return extract_party_routine_from_turn
+
+
+def resolve_summarize_chunk_structured_fn():
+    """Resolve `summarize_turn_chunk_structured` honoring facade monkeypatches."""
+    for mod_name in (
+        "app.engine.clerk.pipeline",
+        "app.engine.phase5_clerk",
+        "app.engine.phase4_clerk",
+    ):
+        mod = sys.modules.get(mod_name)
+        fn = getattr(mod, "summarize_turn_chunk_structured", None) if mod else None
+        if fn is not None and fn is not summarize_turn_chunk_structured:
+            return fn
+    return summarize_turn_chunk_structured
+
+
+def should_fast_path_passive_bystander(
+    character: CharacterRecord,
+    *,
+    completed_turn: TurnNodeRecord,
+    decomposed_message: DecomposedUserMessage,
+    has_mechanics_roll: bool,
+    player_moved_location: bool,
+) -> bool:
+    """Return True when a co-present bystander was completely unengaged and needs only deterministic CARE math."""
+    if completed_turn.actor_id in ("__narrator__", "__solo__"):
+        return True
+    if character.id == completed_turn.actor_id:
+        return False
+    if completed_turn.pre_turn.party_action is not None:
+        pa = completed_turn.pre_turn.party_action
+        if character.id in (pa.target_character_ids or []):
+            return False
+        char_party = find_member_party(
+            completed_turn.world_snapshot.parties or [], character.id
+        )
+        if char_party is not None and USER_PARTY_MEMBER_ID in char_party.member_ids:
+            return False
+    if character.id in decomposed_message.whispers_by_character_id:
+        return False
+    if has_mechanics_roll or player_moved_location:
+        return False
+    char_cog = (completed_turn.cognitions or {}).get(character.id)
+    if char_cog is not None and not char_cog.skipped:
+        return False
+
+    combined_low = f"{decomposed_message.public_text}\n{completed_turn.raw_prose}".lower()
+    full_name_low = character.name.strip().lower()
+    if full_name_low and full_name_low in combined_low:
+        return False
+    first_tok = full_name_low.split()[0] if full_name_low.split() else ""
+    if len(first_tok) >= 3 and re.search(rf"\b{re.escape(first_tok)}\b", combined_low):
+        return False
+    if character.id.lower() in combined_low:
+        return False
+    return True
+
+
+@dataclass
+class ClerkTurnContext:
+    """Mutable working state threaded sequentially through Phase 5 clerk stages 0-5."""
+
+    # Inputs
+    repo: CantinaRepository
+    campaign_id: str
+    world_id: str
+    character: CharacterRecord
+    completed_turn: TurnNodeRecord
+    active_location: LocationNode
+    neighbors: list[NeighborLocationView]
+    present_characters: list[CharacterRecord] | None = None
+    all_participants: list[CharacterRecord] | None = None
+    profile: ModelProfile | None = None
+    dispatch_mode: AgentDispatchMode | None = None
+    working_memory_turns: int | None = None
+    ephemeral_lifespan_turns: int | None = None
+    max_scene_flags: int | None = None
+    post_turn_prompt_template: str | None = None
+    character_post_turn_prompt_template: str | None = None
+    arbitration_prompt_template: str | None = None
+    summary_prompt_template: str | None = None
+    persona_snapshot: PersonaRecord | None = None
+    current_player_state: PersonaTurnStateSnapshot | None = None
+    newly_discovered_edge_ids: set[str] | None = None
+    on_progress: Phase5ProgressCallback | Phase4ProgressCallback | None = None
+
+    # Stage 0 derived setup & dispatch outputs
+    clerk_prof: ModelProfile = None  # type: ignore[assignment]
+    eff_dispatch: AgentDispatchMode = "parallel"
+    is_narrator_turn: bool = False
+    is_solo_turn: bool = False
+    scene_characters: list[CharacterRecord] = field(default_factory=list)
+    known_participants: list[CharacterRecord] = field(default_factory=list)
+    branch_turns: list[TurnNodeRecord] = field(default_factory=list)
+    valid_turn_ids: set[str] = field(default_factory=set)
+    prior_branch_turns: list[TurnNodeRecord] = field(default_factory=list)
+    prior_elapsed: int = 0
+    eff_persona_name: str | None = None
+    decomposed_msg: DecomposedUserMessage = None  # type: ignore[assignment]
+    player_moved_intent: bool = False
+    prev_states_by_char: dict[str, CharacterStateSnapshot] = field(default_factory=dict)
+    raw_shards_by_char: dict[str, list[MemoryShard]] = field(default_factory=dict)
+    active_shards_by_char: dict[str, list[MemoryShard]] = field(default_factory=dict)
+    current_timestamp: str = ""
+    current_time_str: str = ""
+    prior_revealed_ids: list[str] = field(default_factory=list)
+    prior_revealed_set: set[str] = field(default_factory=set)
+    candidate_secrets: list[LoreNode] = field(default_factory=list)
+    candidate_secret_map: dict[str, LoreNode] = field(default_factory=dict)
+    world_for_secrets: Any = None
+    gm_unlocked_spatial: bool = False
+    auto_extract_enabled: bool = False
+    candidate_known_locations: list[CandidateKnownLocation] = field(default_factory=list)
+    visible_room_props: list[LocationProp] = field(default_factory=list)
+    visible_prop_by_id: dict[str, LocationProp] = field(default_factory=dict)
+    prev_player_stance: str = "unspecified"
+    prev_player_context: str = ""
+    world_system_prompt: str = ""
+    world_user_prompt: str = ""
+    fast_pathed_char_ids: set[str] = field(default_factory=set)
+    existing_chunks: list[EpisodicChunkRecord] = field(default_factory=list)
+    needs_chunk_summary: bool = False
+    chunk_slice: list[TurnNodeRecord] = field(default_factory=list)
+    char_name_map: dict[str, str] = field(default_factory=dict)
+    char_deltas: dict[str, CharacterAgentDelta] = field(default_factory=dict)
+    summary_output: EpisodicChunkLLMOutput | None = None
+    world_delta: WorldPostTurnDelta = None  # type: ignore[assignment]
+
+    # Stage 1 spatial outputs
+    new_location_id: str = ""
+    valid_neighbor_ids: set[str] = field(default_factory=set)
+    moved_neighbor: NeighborLocationView | None = None
+    traversed_location_ids: list[str] = field(default_factory=list)
+    min_travel_minutes: int = 0
+
+    # Stage 2 clock, reveals & props outputs
+    new_timestamp: str = ""
+    turn_elapsed: int = 0
+    new_campaign_elapsed: int = 0
+    is_static_describe: bool = False
+    location_changed: bool = False
+    world_rec: Any = None
+    first_visit_cards: list[Any] = field(default_factory=list)
+    first_visit_media: list[Any] = field(default_factory=list)
+    newly_revealed_ids: list[str] = field(default_factory=list)
+    validated_claimed_props: list[PropClaim] = field(default_factory=list)
+    claimed_props_by_holder: dict[str, list[LocationProp]] = field(default_factory=dict)
+    updated_world_snapshot: WorldStateSnapshot = None  # type: ignore[assignment]
+
+    # Stage 3 arbitration & party reconciliation outputs
+    arbitration_notes: list[str] = field(default_factory=list)
+    arbitration_rulings: list[ArbitrationRulingRecord] = field(default_factory=list)
+    all_char_locations: dict[str, str] = field(default_factory=dict)
+    prior_char_movement_plans: dict[str, MovementPlan | None] = field(default_factory=dict)
+    phase5_char_plans: dict[str, MovementPlan | None] = field(default_factory=dict)
+    pre_on_scene_party_ids: set[str] = field(default_factory=set)
+    pre_on_scene_char_ids: set[str] = field(default_factory=set)
+    excused_departed_party_ids: set[str] = field(default_factory=set)
+    excused_departed_char_ids: set[str] = field(default_factory=set)
+    excused_in_transit_char_ids: set[str] = field(default_factory=set)
+    resolved_end_locs: dict[str, str] = field(default_factory=dict)
+    party_event_delta: PartyEventDelta | None = None
+
+    # Stage 4 character states, movement & gossip outputs
+    updated_states_by_char: dict[str, CharacterStateSnapshot] = field(default_factory=dict)
+    physical_reset_reasons: dict[str, PhysicalStateResetReason] = field(default_factory=dict)
+    objective_transitions: dict[str, ObjectiveTransitionRecord] = field(default_factory=dict)
+    verified_gossip: list[PersonaGossipEvent] = field(default_factory=list)
+
+    async def emit_progress(self, event: Phase4ProgressEvent) -> None:
+        """Emit a Phase 4/5 progress event when an `on_progress` hook is registered."""
+        if self.on_progress is not None:
+            await self.on_progress(event)

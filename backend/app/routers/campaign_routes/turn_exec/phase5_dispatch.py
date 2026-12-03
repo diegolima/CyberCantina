@@ -1,0 +1,445 @@
+"""Campaign turn execution Phase 5: shielded post-turn clerk worker and Phase 5 retry."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import HTTPException
+
+from app.dependencies import (
+    get_effective_agent_dispatch_mode,
+    get_effective_user_model_settings,
+    get_repo,
+    resolve_effective_models,
+)
+from app.engine.llm_client import ContentFilterBlockedError
+from app.engine.model_router import (
+    StrictRoutingUnavailableError,
+    find_rule_by_id,
+    format_strict_routing_user_message,
+    profiles_match,
+    resolve_fallback_rule,
+    resolve_rule_profiles,
+)
+from app.engine.movement import get_in_transit_character_ids
+from app.engine.phase5_clerk import run_phase5_post_turn_clerk
+from app.engine.telemetry import TurnTelemetryCollector, active_turn_telemetry
+from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger
+from app.routers.campaign_routes.turn_exec.types import (
+    TurnExecutionContext,
+    _PhaseQueueItem,
+    _StreamDoneSentinel,
+    _StreamErrorItem,
+    _StreamPacketItem,
+    resolve_turn_attr,
+)
+from app.schemas.auth import UserProfile
+from app.schemas.character import CharacterRecord
+from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.turn import CampaignStateBundle, Phase5ProgressEvent, TurnNodeRecord
+from app.schemas.world import is_edge_revealed
+from app.security.log_sanitize import sanitize_log_value
+
+
+async def run_phase5_and_shield_worker(
+    ctx: TurnExecutionContext,
+) -> AsyncIterator[dict[str, Any]]:
+    """Run shielded Phase 5 clerk worker, restore canonical states on failure, and stream events."""
+    p5_queue: asyncio.Queue[_PhaseQueueItem] = asyncio.Queue()
+
+    async def _phase5_progress_cb(ev: Phase5ProgressEvent) -> None:
+        await p5_queue.put(_StreamPacketItem(event=ev.event, data=ev.model_dump()))
+
+    async def _run_phase5_worker() -> None:
+        assert ctx.route_exec is not None
+        try:
+            p5_kwargs: dict[str, Any] = dict(
+                repo=ctx.repo,
+                campaign_id=ctx.campaign.id,
+                world_id=ctx.world.id,
+                character=ctx.character,
+                completed_turn=ctx.saved_turn,
+                active_location=ctx.active_location,
+                neighbors=ctx.neighbors,
+                present_characters=ctx.present_characters,
+                all_participants=ctx.participants,
+                profile=ctx.eff_clerk,
+                dispatch_mode=ctx.eff_dispatch_mode,
+                working_memory_turns=ctx.eff_wm_turns,
+                max_scene_flags=ctx.eff_max_flags,
+                post_turn_prompt_template=ctx.effective_prompts.get("clerk_post_turn_system"),
+                character_post_turn_prompt_template=ctx.effective_prompts.get(
+                    "character_post_turn_system"
+                ),
+                arbitration_prompt_template=ctx.effective_prompts.get(
+                    "clerk_arbitration_system"
+                ),
+                summary_prompt_template=ctx.effective_prompts.get(
+                    "clerk_episodic_summary_system"
+                ),
+                persona_snapshot=ctx.persona_snapshot,
+                current_player_state=ctx.current_player_state,
+                newly_discovered_edge_ids=ctx.newly_discovered_edge_ids,
+                on_progress=_phase5_progress_cb,
+            )
+            phase5_runner = resolve_turn_attr(
+                "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
+            )
+            try:
+                updated_turn, _chunks = await phase5_runner(**p5_kwargs)
+            except ContentFilterBlockedError:
+                if ctx.route_exec.decision.fallback_triggered:
+                    raise
+                fb_exec = resolve_fallback_rule(
+                    ctx.routing_config,
+                    default_actor=ctx.base_actor,
+                    default_clerk=ctx.base_clerk,
+                    fallback_reason="phase5_content_filter",
+                    force_clerk_swap=True,
+                )
+                if fb_exec is None or profiles_match(fb_exec.clerk_profile, ctx.eff_clerk):
+                    raise
+                p5_kwargs["profile"] = fb_exec.clerk_profile
+                updated_turn, _chunks = await phase5_runner(**p5_kwargs)
+
+            if ctx.telemetry_collector is not None:
+                final_telemetry = ctx.telemetry_collector.build_snapshot(phase5_pending=False)
+                ctx.repo.update_turn_telemetry(ctx.saved_turn.id, final_telemetry)
+                updated_turn = updated_turn.model_copy(update={"telemetry": final_telemetry})
+            state_delta = ctx.repo.get_campaign_turn_delta(ctx.campaign.id)
+            complete_payload = {
+                "turn": state_delta.turn.model_dump(),
+                "state_delta": state_delta.model_dump(),
+            }
+            await p5_queue.put(_StreamPacketItem(event="phase5_complete", data=complete_payload))
+        except BaseException as exc:
+            if not isinstance(exc, asyncio.CancelledError):
+                try:
+                    failed_telemetry = (
+                        ctx.telemetry_collector.build_snapshot(phase5_pending=True)
+                        if ctx.telemetry_collector is not None
+                        else None
+                    )
+                    ctx.repo.restore_turn_canonical_states(
+                        turn_id=ctx.saved_turn.id,
+                        character_states=[ctx.canonical_primary_state, *ctx.canonical_extra_states],
+                        telemetry=failed_telemetry,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to restore canonical states after Phase 5 error on turn '%s'",
+                        sanitize_log_value(ctx.saved_turn.id),
+                    )
+            await p5_queue.put(_StreamErrorItem(exception=exc))
+        finally:
+            await p5_queue.put(_StreamDoneSentinel())
+
+    worker_task = asyncio.create_task(_run_phase5_worker())
+    try:
+        while True:
+            item = await p5_queue.get()
+            if isinstance(item, _StreamDoneSentinel):
+                break
+            if isinstance(item, _StreamErrorItem):
+                raise item.exception
+            yield {"event": item.event, "data": item.data}
+    finally:
+        # Shield worker so client disconnect cannot abort SQLite transaction mid-commit
+        if not worker_task.done():
+            await asyncio.shield(worker_task)
+
+
+def _resolve_retry_participants_and_room(
+    repo: Any,
+    campaign: Any,
+    saved_turn: TurnNodeRecord,
+    parent_turn: TurnNodeRecord | None,
+    valid_turn_ids: set[str],
+) -> dict[str, Any]:
+    world = repo.get_world(
+        campaign.world_id,
+        valid_turn_ids=valid_turn_ids,
+        campaign_id=campaign.id,
+    )
+    primary_character = repo.get_character(
+        campaign.character_id,
+        campaign_id=campaign.id,
+        valid_turn_ids=valid_turn_ids,
+    )
+    retry_state_ids = list(
+        dict.fromkeys(
+            [
+                *(saved_turn.character_states.keys() if saved_turn.character_states else ()),
+                *(
+                    parent_turn.character_states.keys()
+                    if parent_turn is not None and parent_turn.character_states
+                    else ()
+                ),
+            ]
+        )
+    )
+    participant_ids = retry_state_ids or [campaign.character_id]
+    participants: list[CharacterRecord] = []
+    for cid in participant_ids:
+        try:
+            participants.append(
+                repo.get_character(
+                    cid,
+                    campaign_id=campaign.id,
+                    valid_turn_ids=valid_turn_ids,
+                )
+            )
+        except KeyError:
+            continue
+    if not participants:
+        participants = [primary_character]
+    participants_by_id = {c.id: c for c in participants}
+
+    active_location = repo.get_location(
+        saved_turn.world_snapshot.active_location_id,
+        campaign_id=campaign.id,
+    )
+    all_neighbors = repo.get_neighbor_locations(
+        world.id,
+        active_location.id,
+        valid_turn_ids=valid_turn_ids,
+        campaign_id=campaign.id,
+    )
+    revealed_edge_id_set, revealed_edge_pairs = repo._resolve_revealed_edge_state(
+        world.id,
+        list(saved_turn.world_snapshot.revealed_edge_ids or []),
+    )
+    neighbors = [
+        nb
+        for nb in all_neighbors
+        if not nb.is_secret
+        or is_edge_revealed(
+            nb.edge_id,
+            active_location.id,
+            nb.destination.id,
+            revealed_edge_id_set,
+            revealed_edge_pairs,
+        )
+    ]
+    newly_discovered_edge_ids: set[str] = set()
+    if parent_turn is not None:
+        prior_edges = set(parent_turn.world_snapshot.revealed_edge_ids or [])
+        newly_discovered_edge_ids = set(
+            saved_turn.world_snapshot.revealed_edge_ids or []
+        ) - prior_edges
+
+    if saved_turn.actor_id == "__solo__":
+        present_characters: list[CharacterRecord] = []
+    else:
+        retry_in_transit_ids = get_in_transit_character_ids(
+            saved_turn.world_snapshot.parties,
+            saved_turn.character_states,
+        )
+        present_characters = [
+            c
+            for c in participants
+            if c.id not in retry_in_transit_ids
+            and (
+                saved_turn.character_states.get(c.id)
+                or (parent_turn.character_states.get(c.id) if parent_turn else None)
+            )
+            is not None
+            and (
+                saved_turn.character_states.get(c.id)
+                or parent_turn.character_states.get(c.id)
+            ).current_location_id
+            == active_location.id
+        ]
+
+    character = (
+        primary_character
+        if saved_turn.actor_id in ("__narrator__", "__solo__", "__arrival__")
+        else (participants_by_id.get(saved_turn.actor_id) or primary_character)
+    )
+    persona_snapshot: PersonaRecord | None = campaign.persona_snapshot
+    state_source_turn_id = parent_turn.id if parent_turn is not None else saved_turn.id
+    current_player_state: PersonaTurnStateSnapshot | None = repo.get_campaign_persona_turn_state(
+        state_source_turn_id
+    )
+    if current_player_state is None:
+        current_player_state = PersonaTurnStateSnapshot(
+            turn_id=state_source_turn_id,
+            equipped=list(persona_snapshot.equipped) if persona_snapshot is not None else [],
+            inventory=list(persona_snapshot.inventory) if persona_snapshot is not None else [],
+            physical_stance="unspecified",
+            physical_context="",
+        )
+    return dict(
+        world=world,
+        character=character,
+        active_location=active_location,
+        neighbors=neighbors,
+        present_characters=present_characters,
+        participants=participants,
+        persona_snapshot=persona_snapshot,
+        current_player_state=current_player_state,
+        newly_discovered_edge_ids=newly_discovered_edge_ids,
+    )
+
+
+def _resolve_retry_clerk_profile(
+    campaign: Any,
+    saved_turn: TurnNodeRecord,
+    user_id: str,
+) -> tuple[Any, Any, int, int]:
+    _eff_actor, eff_clerk, eff_wm_turns, eff_max_flags = (
+        get_effective_user_model_settings(user_id)
+    )
+    eff_models = resolve_turn_attr("resolve_effective_models", resolve_effective_models)(
+        user_id
+    )
+    if saved_turn.routing and saved_turn.routing.clerk_swapped:
+        routed_rule = (
+            find_rule_by_id(eff_models.model_routing.rules, saved_turn.routing.rule_id)
+            if eff_models.model_routing.enabled
+            else None
+        )
+        if routed_rule is not None and routed_rule.enabled:
+            try:
+                _r_actor, routed_clerk, _swapped, avail_warn = resolve_turn_attr(
+                    "resolve_rule_profiles", resolve_rule_profiles
+                )(
+                    routed_rule,
+                    default_actor=eff_models.actor,
+                    default_clerk=eff_clerk,
+                )
+                if avail_warn is None:
+                    eff_clerk = routed_clerk
+            except StrictRoutingUnavailableError as exc:
+                logger.warning(
+                    "Phase 5 retry strict routing unavailable for campaign '%s' rule '%s' (%s)",
+                    sanitize_log_value(campaign.id),
+                    sanitize_log_value(exc.rule_id),
+                    sanitize_log_value(exc.reason_code),
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail=format_strict_routing_user_message(exc.rule_name, exc.reason_code),
+                ) from exc
+        else:
+            logger.warning(
+                "Phase 5 retry for turn '%s': routing disabled or rule '%s' missing; falling back to Primary Clerk.",
+                sanitize_log_value(saved_turn.id),
+                sanitize_log_value(saved_turn.routing.rule_id or ""),
+            )
+    return eff_models, eff_clerk, eff_wm_turns, eff_max_flags
+
+
+async def execute_retry_turn_phase5(
+    campaign_id: str,
+    turn_id: str,
+    current_user: UserProfile,
+) -> CampaignStateBundle:
+    """Retry Phase 5 post-turn Clerk reconciliation for a saved turn whose finalization failed."""
+    repo = resolve_turn_attr("get_repo", get_repo)()
+    telemetry_tok = active_turn_telemetry.set(TurnTelemetryCollector())
+    try:
+        async with campaign_turn_gate.lock_for(campaign_id):
+            try:
+                campaign = repo.get_campaign(campaign_id, owner_id=current_user.id)
+                saved_turn = repo.get_turn_node(turn_id)
+            except KeyError as exc:
+                raise HTTPException(
+                    status_code=404, detail="Campaign or turn not found."
+                ) from exc
+
+            if saved_turn.campaign_id != campaign.id:
+                raise HTTPException(status_code=404, detail="Turn not found in campaign.")
+            if campaign.active_leaf_turn_id != saved_turn.id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="State Sync can only be retried on the active leaf turn.",
+                )
+
+            is_pending = bool(saved_turn.telemetry and saved_turn.telemetry.phase5_pending)
+            if saved_turn.post_turn is not None and not is_pending:
+                return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+
+            branch_turns = repo.get_branch_turn_chain(saved_turn.id, campaign_id=campaign.id)
+            if not branch_turns:
+                raise HTTPException(status_code=404, detail="Turn branch not found.")
+            valid_turn_ids = {t.id for t in branch_turns}
+            parent_turn = branch_turns[-2] if len(branch_turns) >= 2 else None
+
+            resolved_room = _resolve_retry_participants_and_room(
+                repo, campaign, saved_turn, parent_turn, valid_turn_ids
+            )
+            eff_models, eff_clerk, eff_wm_turns, eff_max_flags = _resolve_retry_clerk_profile(
+                campaign, saved_turn, current_user.id
+            )
+            eff_dispatch_mode = get_effective_agent_dispatch_mode(current_user.id)
+            effective_prompts = repo.resolve_effective_prompts(
+                user_id=current_user.id, campaign_id=campaign.id
+            )
+            p5_retry_kwargs: dict[str, Any] = dict(
+                repo=repo,
+                campaign_id=campaign.id,
+                world_id=resolved_room["world"].id,
+                character=resolved_room["character"],
+                completed_turn=saved_turn,
+                active_location=resolved_room["active_location"],
+                neighbors=resolved_room["neighbors"],
+                present_characters=resolved_room["present_characters"],
+                all_participants=resolved_room["participants"],
+                profile=eff_clerk,
+                dispatch_mode=eff_dispatch_mode,
+                working_memory_turns=eff_wm_turns,
+                max_scene_flags=eff_max_flags,
+                post_turn_prompt_template=effective_prompts.get("clerk_post_turn_system"),
+                character_post_turn_prompt_template=effective_prompts.get(
+                    "character_post_turn_system"
+                ),
+                arbitration_prompt_template=effective_prompts.get("clerk_arbitration_system"),
+                summary_prompt_template=effective_prompts.get(
+                    "clerk_episodic_summary_system"
+                ),
+                persona_snapshot=resolved_room["persona_snapshot"],
+                current_player_state=resolved_room["current_player_state"],
+                newly_discovered_edge_ids=resolved_room["newly_discovered_edge_ids"],
+            )
+            phase5_runner = resolve_turn_attr(
+                "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
+            )
+            try:
+                try:
+                    await phase5_runner(**p5_retry_kwargs)
+                except ContentFilterBlockedError:
+                    fb_exec = resolve_fallback_rule(
+                        eff_models.model_routing,
+                        default_actor=eff_models.actor,
+                        default_clerk=eff_clerk,
+                        fallback_reason="phase5_content_filter",
+                        force_clerk_swap=True,
+                    )
+                    if fb_exec is None or profiles_match(fb_exec.clerk_profile, eff_clerk):
+                        raise
+                    p5_retry_kwargs["profile"] = fb_exec.clerk_profile
+                    await phase5_runner(**p5_retry_kwargs)
+            except Exception as exc:
+                logger.warning(
+                    "Phase 5 retry failed for campaign '%s' turn '%s'",
+                    sanitize_log_value(campaign_id),
+                    sanitize_log_value(turn_id),
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail="Post-turn state finalization failed. Please retry.",
+                ) from exc
+
+            telemetry_collector = active_turn_telemetry.get()
+            if telemetry_collector is not None:
+                final_telemetry = telemetry_collector.merge_retry_into(
+                    saved_turn.telemetry, phase5_pending=False
+                )
+                repo.update_turn_telemetry(saved_turn.id, final_telemetry)
+
+            return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+    finally:
+        active_turn_telemetry.reset(telemetry_tok)

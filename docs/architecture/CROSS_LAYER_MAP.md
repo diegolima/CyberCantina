@@ -465,12 +465,21 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/clerk/__init__.py` | Phase 5 async post-turn clerk & character state package. |
+| `backend/app/engine/clerk/context.py` | Shared execution context and resolution helpers for the Phase 5 clerk pipeline. |
 | `backend/app/engine/clerk/episodic.py` | Episodic chunk witnesses, salience scoring, and structured LLM chunk summarization. |
 | `backend/app/engine/clerk/gossip.py` | Scene-flag merging, prose-verified persona gossip exchange, and persona unlock tracking. |
 | `backend/app/engine/clerk/heuristics.py` | Offline heuristic post-turn world and spatial/inventory delta extraction. |
 | `backend/app/engine/clerk/inventory.py` | Inventory item normalization, removal matching, merging, and heuristic item deltas. |
 | `backend/app/engine/clerk/memories.py` | Heuristic character memory extraction, deduplication, resolution, and compaction. |
+| `backend/app/engine/clerk/objectives.py` | Post-turn character Arc Objective transition guardrails. |
 | `backend/app/engine/clerk/pipeline.py` | Phase 5 async post-turn clerk orchestrator and passive bystander fast-pathing. |
+| `backend/app/engine/clerk/stage0_dispatch.py` | Phase 5 clerk Stage 0: turn setup, prompt assembly, and parallel/sequential LLM dispatch. |
+| `backend/app/engine/clerk/stage1_spatial.py` | Phase 5 clerk Stage 1: spatial transition resolution, duplicate-name guard, and geometry clamping. |
+| `backend/app/engine/clerk/stage2_clock_reveals_props.py` | Phase 5 clerk Stage 2: world clock advancement, scene flags, secret/edge reveals, and prop claims. |
+| `backend/app/engine/clerk/stage3_inventory_parties.py` | Phase 5 clerk Stage 3: inventory arbitration and deterministic party/spatial reconciliation. |
+| `backend/app/engine/clerk/stage4_characters.py` | Phase 5 clerk Stage 4A: CharacterStateSnapshot reconciliation via CARE solver & witness coupling. |
+| `backend/app/engine/clerk/stage4_movement_gossip.py` | Phase 5 clerk Stage 4B: off-screen multi-turn movement, party routine extraction, and gossip. |
+| `backend/app/engine/clerk/stage5_memories_events_indexing.py` | Phase 5 clerk Stage 5: memory extraction/compaction, Major Events, persistence, and vector indexing. |
 
 #### `app.engine.clerk_placement`
 
@@ -697,7 +706,13 @@ erDiagram
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
-| `backend/app/routers/campaign_routes/turn_streaming.py` | Campaign turn execution pipeline, SSE streaming, and synchronous turn submission. |
+| `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
+| `backend/app/routers/campaign_routes/turn_exec/context_setup.py` | Campaign turn execution setup: branch/room loading, slash commands, and message validation. |
+| `backend/app/routers/campaign_routes/turn_exec/phase1_to_3.py` | Campaign turn execution Phases 1-3: routing, pre-analysis, discovery, RAG context, and cognition. |
+| `backend/app/routers/campaign_routes/turn_exec/phase4_stream.py` | Campaign turn execution Phase 4: prose streaming, content-filter fallback, and turn save. |
+| `backend/app/routers/campaign_routes/turn_exec/phase5_dispatch.py` | Campaign turn execution Phase 5: shielded post-turn clerk worker and Phase 5 retry. |
+| `backend/app/routers/campaign_routes/turn_exec/types.py` | Shared execution state, queue sentinels, and facade resolution for campaign turn execution. |
+| `backend/app/routers/campaign_routes/turn_streaming.py` | Campaign turn execution pipeline facade, SSE streaming, and synchronous turn submission. |
 
 #### `app.schemas`
 

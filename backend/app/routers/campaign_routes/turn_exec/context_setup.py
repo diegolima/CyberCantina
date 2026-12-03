@@ -1,0 +1,636 @@
+"""Campaign turn execution setup: branch/room loading, slash commands, and message validation."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import HTTPException
+
+from app.db.provider_store import ProviderStore
+from app.db.repos.turns import resolve_effective_location_props
+from app.dependencies import (
+    get_effective_agent_dispatch_mode,
+    get_effective_persona_disclosure_mode,
+    get_effective_user_model_settings,
+    get_repo,
+    resolve_effective_models,
+)
+from app.engine.choices import DIRECTOR_CONTINUE_MESSAGE, filter_choices_to_present
+from app.engine.mentions import (
+    decompose_user_message,
+    extract_narrator_prose_guidance,
+    merge_prose_guidance,
+)
+from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
+    format_recent_arrivals_cue,
+    get_in_transit_character_ids,
+    mask_movement_events_for_player,
+)
+from app.engine.parties import (
+    is_party_slash_command,
+    parse_party_slash_command,
+    resolve_location_override_movement,
+    synthesize_party_action_message,
+    validate_party_action,
+)
+from app.engine.phase2_context import append_pending_join_arrival_cues
+from app.routers.campaign_routes.turn_exec.types import (
+    TurnExecutionContext,
+    assert_parent_turn_finalized,
+    parse_search_slash_command,
+    resolve_turn_attr,
+)
+from app.schemas.character import CharacterRecord, format_item_names
+from app.schemas.party import PartyActionSpec
+from app.schemas.persona import PersonaTurnStateSnapshot
+from app.schemas.turn import SEARCH_COOLDOWN_TURNS
+from app.schemas.world import is_edge_revealed
+
+
+def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
+    repo = resolve_turn_attr("get_repo", get_repo)()
+    ctx.repo = repo
+    ctx.provider_store = getattr(repo, "providers", None) or (
+        ProviderStore(repo.db_path) if getattr(repo, "db_path", None) else None
+    )
+    campaign = repo.get_campaign(ctx.campaign_id, owner_id=ctx.owner_id)
+    ctx.campaign = campaign
+
+    parent_id = ctx.req.parent_turn_id or campaign.active_leaf_turn_id
+    if not parent_id:
+        raise RuntimeError(f"Campaign '{ctx.campaign_id}' has no parent turn node")
+
+    branch_turns = repo.get_branch_turn_chain(parent_id, campaign_id=campaign.id)
+    if not branch_turns:
+        raise KeyError(f"Turn '{parent_id}' not found in campaign '{ctx.campaign_id}'")
+    valid_turn_ids = {t.id for t in branch_turns}
+    parent_turn = branch_turns[-1]
+    assert_parent_turn_finalized(parent_turn)
+    ctx.branch_turns = branch_turns
+    ctx.valid_turn_ids = valid_turn_ids
+    ctx.parent_turn = parent_turn
+
+    persona_snapshot = campaign.persona_snapshot
+    ctx.persona_snapshot = persona_snapshot
+    current_player_state = repo.get_campaign_persona_turn_state(parent_turn.id)
+    if current_player_state is None:
+        current_player_state = PersonaTurnStateSnapshot(
+            turn_id=parent_turn.id,
+            equipped=list(persona_snapshot.equipped) if persona_snapshot is not None else [],
+            inventory=list(persona_snapshot.inventory) if persona_snapshot is not None else [],
+            physical_stance="unspecified",
+            physical_context="",
+        )
+    ctx.current_player_state = current_player_state
+
+    world = repo.get_world(
+        campaign.world_id,
+        valid_turn_ids=valid_turn_ids,
+        campaign_id=campaign.id,
+    )
+    ctx.world = world
+    primary_character = repo.get_character(
+        campaign.character_id, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids
+    )
+    ctx.primary_character = primary_character
+
+    participant_ids = (
+        list(parent_turn.character_states.keys())
+        if parent_turn.character_states
+        else [campaign.character_id]
+    )
+    participants: list[CharacterRecord] = []
+    for cid in participant_ids:
+        try:
+            participants.append(
+                repo.get_character(
+                    cid, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids
+                )
+            )
+        except KeyError:
+            continue
+    if not participants:
+        participants = [primary_character]
+    ctx.participants = participants
+    ctx.participants_by_id = {c.id: c for c in participants}
+
+    parent_active_loc_id = parent_turn.world_snapshot.active_location_id
+    ctx.parent_active_loc_id = parent_active_loc_id
+    active_parties = list(parent_turn.world_snapshot.parties or [])
+    if ctx.req.override_location_id and ctx.req.override_location_id != parent_active_loc_id:
+        override_loc = repo.get_location(ctx.req.override_location_id, campaign_id=campaign.id)
+        if override_loc.world_id == world.id:
+            active_location = override_loc
+            if active_location.created_at_turn_id:
+                ctx.valid_turn_ids = set(ctx.valid_turn_ids) | {active_location.created_at_turn_id}
+            all_char_locations = {
+                cid: st.current_location_id for cid, st in parent_turn.character_states.items()
+            }
+            updated_override_plans = {}
+            active_parties, updated_char_locs, _moving = resolve_location_override_movement(
+                prior_parties=active_parties,
+                old_loc_id=parent_active_loc_id,
+                target_loc_id=active_location.id,
+                all_char_locations=all_char_locations,
+                move_mode="party",
+                turn_id=parent_turn.id,
+                name_map={c.id: c.name for c in participants},
+                edges=world.edges,
+                valid_location_ids={loc.id for loc in world.locations},
+                prior_char_movement_plans={
+                    cid: st.movement_plan for cid, st in parent_turn.character_states.items()
+                },
+                updated_char_plans_out=updated_override_plans,
+                world_timestamp=parent_turn.world_snapshot.world_timestamp,
+            )
+            parent_turn.world_snapshot.active_location_id = active_location.id
+            parent_turn.world_snapshot.parties = active_parties
+            for cid, st in parent_turn.character_states.items():
+                if cid in updated_char_locs:
+                    st.current_location_id = updated_char_locs[cid]
+                if cid in updated_override_plans:
+                    st.movement_plan = updated_override_plans[cid]
+            p_state = parent_turn.character_state
+            if p_state.character_id in updated_char_locs:
+                p_state.current_location_id = updated_char_locs[p_state.character_id]
+            if p_state.character_id in updated_override_plans:
+                p_state.movement_plan = updated_override_plans[p_state.character_id]
+        else:
+            active_location = repo.get_location(parent_active_loc_id, campaign_id=campaign.id)
+    else:
+        active_location = repo.get_location(parent_active_loc_id, campaign_id=campaign.id)
+
+    ctx.active_parties = active_parties
+    ctx.active_location = active_location
+    ctx.location_changed = active_location.id != parent_active_loc_id
+    if ctx.req.override_location_id and ctx.req.override_location_id != parent_active_loc_id:
+        ctx.origin_location_id = parent_active_loc_id
+    elif len(branch_turns) >= 2:
+        ctx.origin_location_id = branch_turns[-2].world_snapshot.active_location_id
+
+
+def _populate_scene_visibility_and_entities(ctx: TurnExecutionContext) -> None:
+    repo = ctx.repo
+    world = ctx.world
+    parent_turn = ctx.parent_turn
+    active_location = ctx.active_location
+
+    all_neighbors = repo.get_neighbor_locations(
+        world.id,
+        active_location.id,
+        valid_turn_ids=ctx.valid_turn_ids,
+        campaign_id=ctx.campaign.id,
+    )
+    prior_revealed_edge_ids = list(parent_turn.world_snapshot.revealed_edge_ids or [])
+    revealed_edge_id_set, revealed_edge_pairs = repo._resolve_revealed_edge_state(
+        world.id, prior_revealed_edge_ids
+    )
+    ctx.prior_revealed_edge_ids = prior_revealed_edge_ids
+    ctx.revealed_edge_id_set = revealed_edge_id_set
+    ctx.neighbors = [
+        nb
+        for nb in all_neighbors
+        if not nb.is_secret
+        or is_edge_revealed(
+            nb.edge_id,
+            active_location.id,
+            nb.destination.id,
+            revealed_edge_id_set,
+            revealed_edge_pairs,
+        )
+    ]
+    ctx.undiscovered_secret_neighbors = [
+        nb
+        for nb in all_neighbors
+        if nb.is_secret
+        and not is_edge_revealed(
+            nb.edge_id,
+            active_location.id,
+            nb.destination.id,
+            revealed_edge_id_set,
+            revealed_edge_pairs,
+        )
+    ]
+    ctx.episodic_chunks = repo.get_branch_episodic_chunks(ctx.campaign.id, ctx.valid_turn_ids)
+
+    in_transit_ids = get_in_transit_character_ids(
+        ctx.active_parties,
+        parent_turn.character_states,
+    )
+    present_characters = [
+        c
+        for c in ctx.participants
+        if c.id not in in_transit_ids
+        and c.id in parent_turn.character_states
+        and parent_turn.character_states[c.id].current_location_id == active_location.id
+    ]
+    ctx.present_characters = present_characters
+    ctx.present_char_ids = {c.id for c in present_characters}
+
+    parent_ped = parent_turn.post_turn.party_event_delta if parent_turn.post_turn else None
+    raw_arrival_events = list(parent_ped.movement_events) if parent_ped else []
+    start_loc_id = next(
+        (loc.id for loc in world.locations if loc.is_starting_location),
+        world.locations[0].id if world.locations else active_location.id,
+    )
+    reachable_loc_ids = compute_non_secret_reachable_location_ids(
+        world.locations,
+        world.edges,
+        start_location_id=start_loc_id,
+        revealed_edge_ids=revealed_edge_id_set,
+        revealed_edge_pairs=revealed_edge_pairs,
+        visited_location_ids=parent_turn.world_snapshot.visited_location_ids or (),
+        current_location_id=active_location.id,
+    )
+    ctx.reachable_loc_ids = reachable_loc_ids
+    eff_arrival_events = mask_movement_events_for_player(
+        raw_arrival_events,
+        edges=world.edges,
+        revealed_edge_ids=revealed_edge_id_set,
+        revealed_edge_pairs=revealed_edge_pairs,
+        non_secret_reachable_ids=reachable_loc_ids,
+    )
+    present_npc_party_ids = {
+        p.id
+        for p in ctx.active_parties
+        if p.location_id == active_location.id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    }
+    present_arrival_events = [
+        ev
+        for ev in eff_arrival_events
+        if (ev.unit_kind == "solo" and ev.character_id in ctx.present_char_ids)
+        or (ev.unit_kind == "party" and ev.party_id in present_npc_party_ids)
+    ]
+    recent_arrivals_cue = format_recent_arrivals_cue(
+        present_arrival_events,
+        location_names={loc.id: loc.name for loc in world.locations},
+        active_location_id=active_location.id,
+    )
+    ctx.recent_arrivals_cue = append_pending_join_arrival_cues(
+        recent_arrivals_cue,
+        leaf_turn=parent_turn,
+        active_location=active_location,
+        present_characters=present_characters,
+    )
+    _collect_scene_and_world_entities(ctx)
+
+
+def _collect_scene_and_world_entities(ctx: TurnExecutionContext) -> None:
+    world = ctx.world
+    parent_turn = ctx.parent_turn
+    active_location = ctx.active_location
+    present_characters = ctx.present_characters
+
+    active_scene_entities: list[str] = [c.name for c in present_characters]
+    active_scene_entities.append(active_location.name)
+    for loc_lore in active_location.lore_nodes:
+        if loc_lore.category != "secret":
+            active_scene_entities.extend(loc_lore.entity_tags)
+    for visible_prop in resolve_effective_location_props(
+        active_location, parent_turn.world_snapshot, include_hidden=False
+    ):
+        active_scene_entities.append(visible_prop.name)
+    for c in present_characters:
+        c_st = parent_turn.character_states.get(c.id, parent_turn.character_state)
+        if c_st.character_id == c.id:
+            active_scene_entities.extend(format_item_names(c_st.equipped))
+            active_scene_entities.extend(format_item_names(c_st.inventory))
+        else:
+            active_scene_entities.extend(format_item_names(c.equipped))
+            active_scene_entities.extend(format_item_names(c.inventory))
+
+    major_event_entities: list[str] = []
+    other_world_lore_entities: list[str] = []
+    for lore in world.lore_nodes:
+        if lore.category == "secret":
+            continue
+        if lore.category == "history" and getattr(lore, "created_at_turn_id", None):
+            major_event_entities.append(lore.title)
+            major_event_entities.extend(lore.entity_tags)
+        else:
+            other_world_lore_entities.append(lore.title)
+            other_world_lore_entities.extend(lore.entity_tags)
+    active_scene_entities.extend(major_event_entities)
+
+    world_pool_entities: list[str] = []
+    for c in present_characters:
+        for shard in c.memory_shards:
+            world_pool_entities.extend(shard.keywords)
+    for loc in world.locations:
+        world_pool_entities.append(loc.name)
+    world_pool_entities.extend(other_world_lore_entities)
+    for loc in world.locations:
+        if loc.id == active_location.id:
+            continue
+        for loc_lore in loc.lore_nodes:
+            if loc_lore.category != "secret":
+                world_pool_entities.extend(loc_lore.entity_tags)
+    for cont in world.containers:
+        world_pool_entities.append(cont.name)
+        for cont_lore in cont.lore_nodes:
+            if cont_lore.category != "secret":
+                world_pool_entities.extend(cont_lore.entity_tags)
+    for chunk in ctx.episodic_chunks:
+        world_pool_entities.extend(chunk.keywords)
+
+    ctx.active_scene_entities = active_scene_entities
+    ctx.world_pool_entities = world_pool_entities
+
+
+def _detect_auto_narrator_and_search(ctx: TurnExecutionContext) -> bool:
+    eff_actor, eff_clerk, eff_wm_turns, eff_max_flags = get_effective_user_model_settings(
+        ctx.owner_id
+    )
+    eff_models = resolve_turn_attr("resolve_effective_models", resolve_effective_models)(
+        ctx.owner_id
+    )
+    ctx.base_actor = eff_actor
+    ctx.base_clerk = eff_clerk
+    ctx.eff_actor = eff_actor
+    ctx.eff_clerk = eff_clerk
+    ctx.eff_models = eff_models
+    ctx.routing_config = eff_models.model_routing
+    ctx.eff_wm_turns = eff_wm_turns
+    ctx.eff_max_flags = eff_max_flags
+    ctx.eff_dispatch_mode = get_effective_agent_dispatch_mode(ctx.owner_id)
+    ctx.eff_disclosure_mode = get_effective_persona_disclosure_mode(ctx.owner_id)
+    ctx.effective_prompts = ctx.repo.resolve_effective_prompts(
+        user_id=ctx.owner_id, campaign_id=ctx.campaign.id
+    )
+
+    effective_user_message, extracted_prose_guidance, narrator_guidance_lines = (
+        extract_narrator_prose_guidance(ctx.req.user_message)
+    )
+    ctx.effective_prose_guidance = merge_prose_guidance(
+        extracted_prose_guidance, ctx.req.prose_guidance
+    )
+    saw_narrator_line = len(narrator_guidance_lines) > 0
+
+    is_search_action = bool(ctx.req.search_action)
+    search_focus = (
+        ctx.req.search_focus.strip()[:240]
+        if (ctx.req.search_focus and ctx.req.search_focus.strip())
+        else None
+    )
+    is_search_slash, parsed_search_focus = parse_search_slash_command(effective_user_message)
+    if not is_search_action and ctx.req.narrative_mode == "standard" and is_search_slash:
+        is_search_action = True
+        if not search_focus and parsed_search_focus:
+            search_focus = parsed_search_focus
+
+    if ctx.req.narrative_mode == "standard" and effective_user_message:
+        lower_msg = effective_user_message.lower()
+        if lower_msg.startswith("[describe the current scene"):
+            ctx.req.narrative_mode = "describe"
+        elif lower_msg.startswith("[advance the story") or (
+            lower_msg.startswith("[")
+            and ("wait for" in lower_msg or "minutes elapse" in lower_msg)
+        ):
+            ctx.req.narrative_mode = "advance"
+            if not ctx.req.duration_minutes:
+                for m in re.finditer(r"\d+", lower_msg):
+                    if lower_msg[m.end() :].lstrip().startswith("minute"):
+                        ctx.req.duration_minutes = int(m.group(0))
+                        break
+        elif lower_msg.startswith("[introduce a complication") or lower_msg.startswith(
+            "[introduce an unexpected complication"
+        ):
+            ctx.req.narrative_mode = "complication"
+            dir_match = re.search(
+                r"^\[introduce a complication:(.*)\]$", effective_user_message, re.IGNORECASE
+            )
+            if dir_match and not ctx.req.narrator_directive:
+                ctx.req.narrator_directive = dir_match.group(1).strip()
+        elif lower_msg.startswith("[perception check") or lower_msg.startswith("[examine the scene"):
+            ctx.req.narrative_mode = "custom"
+            dir_match = re.search(
+                r"^\[perception check:(.*)\]$", effective_user_message, re.IGNORECASE
+            )
+            if dir_match:
+                ctx.req.narrator_directive = dir_match.group(1).strip()
+            else:
+                ctx.req.narrator_directive = (
+                    effective_user_message.replace("[", "").replace("]", "").strip()
+                )
+        elif ctx.req.parent_turn_id and ctx.campaign.active_leaf_turn_id:
+            try:
+                active_leaf = ctx.repo.get_turn_node(ctx.campaign.active_leaf_turn_id)
+                if (
+                    active_leaf.parent_turn_id == ctx.req.parent_turn_id
+                    and active_leaf.actor_id == "__narrator__"
+                    and active_leaf.user_message.strip() == effective_user_message
+                ):
+                    ctx.req.narrative_mode = "custom"
+                    ctx.req.narrator_directive = effective_user_message
+            except KeyError:
+                pass
+
+    ctx.effective_user_message = effective_user_message
+    ctx.is_search_action = is_search_action
+    ctx.search_focus = search_focus
+    ctx.is_narrator = ctx.req.narrative_mode in ("describe", "advance", "complication", "custom")
+    ctx.is_solo = (not ctx.is_narrator) and (len(ctx.present_characters) == 0)
+    return saw_narrator_line
+
+
+def _validate_and_finalize_user_message(
+    ctx: TurnExecutionContext,
+    *,
+    saw_narrator_line: bool,
+) -> None:
+    effective_user_message = ctx.effective_user_message
+    message_is_synthetic = False
+    effective_party_action: PartyActionSpec | None = ctx.req.party_action
+    if effective_party_action is not None:
+        if ctx.is_narrator:
+            raise HTTPException(
+                status_code=422,
+                detail="Party actions cannot be executed in narrator modes.",
+            )
+        try:
+            effective_party_action = validate_party_action(
+                effective_party_action,
+                all_characters=ctx.participants,
+                present_character_ids=ctx.present_char_ids,
+                active_parties=ctx.active_parties,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid party action for current room and party state.",
+            ) from exc
+        if not effective_user_message or is_party_slash_command(effective_user_message):
+            effective_user_message = synthesize_party_action_message(
+                effective_party_action, {c.id: c.name for c in ctx.participants}
+            )
+            message_is_synthetic = True
+    elif is_party_slash_command(effective_user_message):
+        if ctx.is_narrator:
+            raise HTTPException(
+                status_code=422,
+                detail="Party slash commands cannot be executed in narrator modes.",
+            )
+        loc_names = {loc.id: loc.name for loc in ctx.world.locations}
+        char_locs_map = {
+            cid: st.current_location_id for cid, st in ctx.parent_turn.character_states.items()
+        }
+        parsed_pa, parse_err = parse_party_slash_command(
+            effective_user_message,
+            all_characters=ctx.participants,
+            present_character_ids=ctx.present_char_ids,
+            active_parties=ctx.active_parties,
+            location_name_by_id=loc_names,
+            char_locations=char_locs_map,
+        )
+        if parse_err is not None or parsed_pa is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid /party command for current room and party state.",
+            )
+        try:
+            effective_party_action = validate_party_action(
+                parsed_pa,
+                all_characters=ctx.participants,
+                present_character_ids=ctx.present_char_ids,
+                active_parties=ctx.active_parties,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid /party command for current room and party state.",
+            ) from exc
+        effective_user_message = synthesize_party_action_message(
+            effective_party_action, {c.id: c.name for c in ctx.participants}
+        )
+        message_is_synthetic = True
+        ctx.is_solo = False
+
+    if ctx.is_search_action and (
+        not effective_user_message or parse_search_slash_command(effective_user_message)[0]
+    ):
+        effective_user_message = (
+            f"I carefully search around {ctx.search_focus}."
+            if ctx.search_focus
+            else f"I carefully search {ctx.active_location.name}."
+        )
+        message_is_synthetic = True
+
+    if not effective_user_message:
+        if ctx.applied_choices:
+            effective_user_message = DIRECTOR_CONTINUE_MESSAGE
+            message_is_synthetic = True
+        elif ctx.req.narrative_mode == "describe":
+            effective_user_message = "[Describe the current scene]"
+        elif ctx.req.narrative_mode == "advance":
+            if ctx.req.duration_minutes:
+                effective_user_message = (
+                    f"[Advance the story: wait for {ctx.req.duration_minutes} minutes]"
+                )
+            elif ctx.req.narrator_directive:
+                effective_user_message = f"[Advance the story: {ctx.req.narrator_directive}]"
+            else:
+                effective_user_message = "[Advance the story without player action]"
+        elif ctx.req.narrative_mode == "complication":
+            effective_user_message = (
+                f"[Introduce a complication: {ctx.req.narrator_directive}]"
+                if ctx.req.narrator_directive
+                else "[Introduce an unexpected complication or external event]"
+            )
+        elif ctx.req.narrative_mode == "custom":
+            effective_user_message = ctx.req.narrator_directive or "[Director request]"
+        elif ctx.effective_prose_guidance or saw_narrator_line:
+            raise HTTPException(
+                status_code=422,
+                detail="Add an action or dialogue alongside @narrator:, or use /narrate for a Narrator-only turn.",
+            )
+        else:
+            raise HTTPException(status_code=400, detail="User message cannot be empty")
+
+    ctx.effective_user_message = effective_user_message
+    ctx.message_is_synthetic = message_is_synthetic
+    ctx.effective_party_action = effective_party_action
+
+
+async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[str, Any]]:
+    """Load branch context, validate commands/choices, and yield `choices_adjusted` if filtered."""
+    _load_branch_participants_and_location(ctx)
+    _populate_scene_visibility_and_entities(ctx)
+    saw_narrator_line = _detect_auto_narrator_and_search(ctx)
+
+    if ctx.is_search_action and ctx.is_narrator:
+        raise HTTPException(
+            status_code=422,
+            detail="/search cannot be executed in narrator modes.",
+        )
+    applied_choices = dict(ctx.req.character_choices)
+    if applied_choices and ctx.is_narrator:
+        raise HTTPException(
+            status_code=422,
+            detail="Director choices cannot be applied in narrator modes.",
+        )
+
+    next_depth = ctx.parent_turn.depth_index + 1
+    prior_search_depths = dict(
+        ctx.parent_turn.world_snapshot.location_search_last_turn_depth or {}
+    )
+    ctx.next_depth = next_depth
+    ctx.prior_search_depths = prior_search_depths
+    if ctx.is_search_action and not ctx.campaign.world_settings.unlock_lore:
+        last_search_depth = prior_search_depths.get(ctx.active_location.id)
+        if last_search_depth is not None and (next_depth - last_search_depth) < SEARCH_COOLDOWN_TURNS:
+            remaining_cd = SEARCH_COOLDOWN_TURNS - (next_depth - last_search_depth)
+            raise HTTPException(
+                status_code=409,
+                detail=f"Search is on cooldown in this room ({remaining_cd} turn{'s' if remaining_cd != 1 else ''} remaining).",
+            )
+
+    applied_choices, dropped_ids = filter_choices_to_present(
+        applied_choices, ctx.present_char_ids
+    )
+    ctx.applied_choices = applied_choices
+    if dropped_ids:
+        yield {
+            "event": "choices_adjusted",
+            "data": {"dropped_character_ids": dropped_ids},
+        }
+
+    _validate_and_finalize_user_message(ctx, saw_narrator_line=saw_narrator_line)
+
+    ctx.primary_is_present = ctx.primary_character.id in ctx.present_char_ids
+    campaign_voice = ctx.campaign.world_settings.narrative_voice
+    ctx.effective_narrative_voice = (
+        "storyteller"
+        if (
+            campaign_voice == "first_person"
+            and not ctx.is_narrator
+            and not ctx.is_solo
+            and not ctx.primary_is_present
+        )
+        else campaign_voice
+    )
+    ctx.effective_zone1_template = (
+        ctx.effective_prompts.get("narrator_zone1_system")
+        if (ctx.is_narrator or ctx.is_solo)
+        else (
+            ctx.effective_prompts.get("actor_zone1_storyteller_system")
+            if ctx.effective_narrative_voice == "storyteller"
+            else ctx.effective_prompts.get("actor_zone1_system")
+        )
+    )
+    parent_primary_state = ctx.parent_turn.character_states.get(
+        ctx.primary_character.id, ctx.parent_turn.character_state
+    )
+    ctx.primary_true_loc_id = (
+        parent_primary_state.current_location_id
+        if parent_primary_state.character_id == ctx.primary_character.id
+        else ctx.active_location.id
+    )
+    ctx.decomposed_msg = decompose_user_message(
+        ctx.effective_user_message,
+        campaign_characters=ctx.participants,
+        present_character_ids=ctx.present_char_ids,
+    )
