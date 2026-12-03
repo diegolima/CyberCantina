@@ -62,8 +62,8 @@ def _bucket_backend_path(rel_path: Path) -> str:
         return parts[0]
     if parts[1] == "engine" and len(parts) >= 3:
         return f"app.engine.{parts[2]}"
-    if parts[1] == "db" and len(parts) >= 3 and parts[2] == "repos":
-        return "app.db.repos"
+    if parts[1] == "db" and len(parts) >= 3 and parts[2] in ("repos", "migrations"):
+        return f"app.db.{parts[2]}"
     if parts[1] == "routers" and len(parts) >= 3 and parts[2] == "campaign_routes":
         return "app.routers.campaign_routes"
     if parts[1] == "wizards" and len(parts) >= 3 and parts[2] == "char_gen":
@@ -237,6 +237,7 @@ New domain logic belongs in the decomposed subpackages; root facades remain thin
 | Canonical Subpackage / Directory | Compatibility Facade / Barrel |
 | :--- | :--- |
 | `backend/app/db/repos/` | `backend/app/db/repository.py` |
+| `backend/app/db/migrations/` | `backend/app/db/repos/schema_init.py` |
 | `backend/app/db/vector_math.py` | `backend/app/db/vector_store.py` |
 | `backend/app/engine/affective/` | `backend/app/engine/affective_engine.py` |
 | `backend/app/engine/context/` | `backend/app/engine/phase2_context.py` |
@@ -253,6 +254,7 @@ New domain logic belongs in the decomposed subpackages; root facades remain thin
 
 - Regenerate architecture docs: `backend/.venv/bin/python scripts/generate_arch_docs.py`
 - Verify freshness (non-zero if stale): `backend/.venv/bin/python scripts/generate_arch_docs.py --check`
+- Verify code-size budgets: `backend/.venv/bin/python scripts/check_code_budgets.py --check`
 - Backend lint + architecture boundaries + tests:
   - `cd backend && .venv/bin/ruff check app tests`
   - `cd backend && .venv/bin/tach check`

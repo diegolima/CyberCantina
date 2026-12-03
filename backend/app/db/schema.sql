@@ -674,3 +674,10 @@ CREATE INDEX IF NOT EXISTS idx_campaign_chapters_campaign
     ON campaign_chapters(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_campaign_chapters_end_turn
     ON campaign_chapters(campaign_id, end_turn_id);
+
+-- Versioned SQLite migration registry (append-only numbered migrations under backend/app/db/migrations/versions/)
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+);

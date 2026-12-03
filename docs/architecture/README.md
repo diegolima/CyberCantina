@@ -37,6 +37,7 @@ New domain logic belongs in the decomposed subpackages; root facades remain thin
 | Canonical Subpackage / Directory | Compatibility Facade / Barrel |
 | :--- | :--- |
 | `backend/app/db/repos/` | `backend/app/db/repository.py` |
+| `backend/app/db/migrations/` | `backend/app/db/repos/schema_init.py` |
 | `backend/app/db/vector_math.py` | `backend/app/db/vector_store.py` |
 | `backend/app/engine/affective/` | `backend/app/engine/affective_engine.py` |
 | `backend/app/engine/context/` | `backend/app/engine/phase2_context.py` |
@@ -53,6 +54,7 @@ New domain logic belongs in the decomposed subpackages; root facades remain thin
 
 - Regenerate architecture docs: `backend/.venv/bin/python scripts/generate_arch_docs.py`
 - Verify freshness (non-zero if stale): `backend/.venv/bin/python scripts/generate_arch_docs.py --check`
+- Verify code-size budgets: `backend/.venv/bin/python scripts/check_code_budgets.py --check`
 - Backend lint + architecture boundaries + tests:
   - `cd backend && .venv/bin/ruff check app tests`
   - `cd backend && .venv/bin/tach check`

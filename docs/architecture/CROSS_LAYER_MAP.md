@@ -324,6 +324,7 @@ erDiagram
 | `admin_messages` | — |
 | `gm_chat_messages` | `campaigns`, `turn_nodes` |
 | `campaign_chapters` | `campaigns`, `turn_nodes` |
+| `schema_migrations` | — |
 
 ## 3. Domain Package File Index
 
@@ -361,6 +362,20 @@ erDiagram
 | `backend/app/db/vector_math.py` | Embedding helpers, lexical TF-IDF activations, MMR, and RRF math. |
 | `backend/app/db/vector_store.py` | Hybrid semantic vector store and branch-aware memory retrieval. |
 
+#### `app.db.migrations`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/db/migrations/__init__.py` | SQLite migration registry and legacy schema upgrade helpers. |
+| `backend/app/db/migrations/legacy_backfills.py` | Idempotent legacy row backfills and built-in prompt preset synchronization. |
+| `backend/app/db/migrations/legacy_columns.py` | Declarative idempotent baseline column and index reconciler. |
+| `backend/app/db/migrations/legacy_edges.py` | Legacy `location_edges` schema rebuilds and compass-direction backfills. |
+| `backend/app/db/migrations/legacy_lore.py` | Legacy `lore_nodes` schema rebuild and category/tag sanitization. |
+| `backend/app/db/migrations/legacy_media.py` | Legacy media_assets unification and theme-scope CHECK migrations. |
+| `backend/app/db/migrations/legacy_pre_ddl.py` | Pre-DDL legacy schema upgrades required before executing schema.sql. |
+| `backend/app/db/migrations/registry.py` | Append-only numbered SQLite migration registry and execution engine. |
+| `backend/app/db/migrations/versions/__init__.py` | Append-only numbered SQLite migrations. |
+
 #### `app.db.repos`
 
 | File | Summary |
@@ -383,7 +398,7 @@ erDiagram
 | `backend/app/db/repos/notes.py` | User notes persistence and row mapping. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
 | `backend/app/db/repos/prompt_presets.py` | Prompt preset CRUD and effective prompt resolution. |
-| `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and legacy schema migrations. |
+| `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
 | `backend/app/db/repos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
 | `backend/app/db/repos/turns.py` | Turn tree persistence, episodic chunks, branch checkout, and state bundles. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
