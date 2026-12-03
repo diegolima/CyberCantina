@@ -1,0 +1,109 @@
+---
+epic: codebase-modularization-and-budgets
+status: active
+last_updated: 2026-12-03
+github_project: https://github.com/users/diegolima/projects/2
+github_milestone: https://github.com/diegolima/CyberCantina/milestone/2
+---
+
+# Epic: Codebase Modularization & File-Size Budgets
+
+Living architectural north-star, shared invariants, and incremental refactoring roadmap for decomposing oversized backend and frontend monoliths, preventing regrowth via ratcheted CI budgets, and improving agent readability and regression safety.
+
+---
+
+## 1. Vision & Non-Goals
+
+### Vision
+Keep every subsystem of CyberCantina small enough for a human reviewer or coding agent to read, reason about, and modify safely within a single focused pass:
+- Decompose 1,500–3,500+ LOC files and 900–2,200+ LOC functions into cohesive, single-responsibility modules targeting `<= 800 LOC` per production `.py`/`.ts`/`.tsx` file (fitting a single agent `read_file` chunk), `<= 150 LOC` per production Python function/method, and `<= 1,200 LOC` per production CSS partial.
+- Replace the monolithic inline migration method in `backend/app/db/repos/schema_init.py` with append-only, numbered SQLite migrations so schema changes stop colliding across feature branches.
+- Extract pure logic (state reducers, snapshot transforms, spatial math, and validation) out of React `.tsx` god-shells so it is directly unit-testable in CyberCantina's Node-only Vitest environment.
+- Lock in the gains with a ratcheted CI code-size budget check (`scripts/check_code_budgets.py` + `scripts/code_budget_baseline.json`) across production code and production CSS (exempting tests and static/declarative data catalogs) so legacy files cannot silently regrow and newly refactored modules stay bounded.
+
+### Explicit Non-Goals
+- **Zero intentional behavior or API changes:** No user-facing feature changes, UI redesigns, or wire-API contract changes unless explicitly required to fix an uncovered bug (and even then, isolated and documented).
+- **No ORM / Alembic rewrite:** Keep stdlib `sqlite3` and raw SQL; introduce only a lightweight, zero-dependency SQLite migration registry.
+- **No Vitest DOM migration:** Keep CyberCantina's fast Node-only Vitest runner (no `jsdom` or `@testing-library/react` introduction).
+- **No `.tsx` function-LOC rule:** Keep `.tsx` files bounded at `<= 800 LOC` without imposing a strict per-function LOC cap on React render functions/components.
+- **No big-bang cross-subsystem rewrites:** Every increment ships independently behind verified boundaries without stalling feature delivery.
+- **No broken compatibility facades or test `monkeypatch` seams:** Preserve all existing facade entrypoints and `monkeypatch` targets across `backend/tests` and `frontend/src`.
+
+---
+
+## 2. Shared Architectural Invariants & Contracts
+
+Every child feature under this epic must honor these contracts so earlier increments preserve clean seams and never block parallel work:
+
+1. **Ratcheted CI File, Function & CSS Budgets:**
+   - Default caps for all new or refactored production files:
+     - `<= 800 LOC` per production `.py`, `.ts`, or `.tsx` file.
+     - `<= 150 LOC` per production Python function or method (no strict function-LOC rule on `.tsx`).
+     - `<= 1,200 LOC` per production CSS partial (`frontend/src/styles/*.css`).
+   - **Scope & exemptions:** Enforced on production code (`backend/app`, `frontend/src`) and production CSS (`frontend/src/styles/*.css`). Test suites (`backend/tests/**`, `frontend/src/**/__tests__/**`, `*.test.{ts,tsx}`, `frontend/e2e/**`) and declarative/static data catalogs (`backend/app/prompts/defaults.py`, `backend/app/db/seed.py`, `backend/app/db/seed_updates.py`, `backend/app/reference/*.json`, `frontend/src/components/world/mechanics/mechanicsCatalog.ts`, `frontend/src/components/map/mapIcons.ts`, `frontend/src/components/providers/wizard/wizardPresets.ts`, tracked via an explicit exemption list in `scripts/check_code_budgets.py`) are explicitly exempted.
+   - A checked-in `scripts/code_budget_baseline.json` grandfathers existing non-exempt oversized files and Python functions at their current line counts (ratchet-only: legacy entries may shrink or drop out of the baseline as increments ship, never grow past their recorded ceiling).
+
+2. **Thin Compatibility Facades & Monkeypatch Seam Preservation:**
+   - High-monkeypatch entrypoints (`backend/app/engine/llm_client.py` [116 test hits], `backend/app/routers/campaign_routes/turn_streaming.py` [17 hits], `backend/app/engine/phase5_clerk.py` / `clerk/pipeline.py`, `backend/app/services/import_export_service.py`, `backend/app/db/repository.py`) remain thin (`< 200 LOC`) re-export facades.
+   - Submodules must resolve monkeypatchable callables and module constants dynamically via `sys.modules` / `_resolve_facade_attr` rather than stale direct `from ... import` bindings, preserving all existing test seams.
+
+3. **Strict Layering & Architecture Doc Freshness:**
+   - Every increment must keep `backend/.venv/bin/tach check`, `npm --prefix frontend run arch:check`, `npm --prefix frontend run css:audit`, and `backend/.venv/bin/python scripts/generate_arch_docs.py --check` green.
+   - `backend/app/schemas/` and `frontend/src/types/` remain strict leaf layers free of upward runtime imports (`dependency-cruiser` `no-circular` scoped with `dependencyTypesNot: ["type-only"]`).
+
+4. **Append-Only Numbered SQLite Migrations:**
+   - Move `schema_init.py`'s inline `ALTER TABLE` / `PRAGMA table_info` blocks and specialized table rebuilds into `backend/app/db/migrations/` tracked via `schema_migrations(version TEXT PRIMARY KEY, applied_at TEXT)`.
+   - Preserve idempotent legacy upgrade paths for pre-versioned production databases (`migrations/baseline_legacy.py` / `legacy_*.py`) so existing `cybercantina.db` instances upgrade seamlessly without data loss.
+
+5. **Pure-Helper Extraction for Frontend Testability:**
+   - Pull state reducers, snapshot transforms, and spatial/consistency geometry out of `.tsx` components into pure `.ts` modules so Node-only Vitest unit tests can cover business logic directly alongside `ReactDOMServer.renderToStaticMarkup` checks.
+
+6. **Ordered CSS Manifest Hygiene:**
+   - Split all production CSS partials exceeding the `1,200 LOC` cap (`04-chat-and-turns.css`, `09-providers-and-models.css`, `05-composer-and-slash.css`, `13-parties-and-map-search.css`, `06-inspector-and-lore.css`, `12-world-codex.css`, `14-story-and-bookmarks.css`, `07-modals-and-forms.css`, `11-prompts-and-admin.css`) into numbered partials `<= 1,200 LOC` imported in strict cascade order inside `frontend/src/styles.css`, keeping `15-responsive.css` last, honoring `00-tokens.css` / `02-primitives.css`, and introducing zero `!important` regressions.
+
+7. **Behavior Parity & Verification Gate:**
+   - Every increment must pass the full backend (`ruff`, `tach`, `pytest`) and frontend (`arch:check`, `css:audit`, `build`, `test`) verification suite with zero behavior regressions.
+   - Because this epic performs structural modularization without altering user-facing features, sibling wiki updates (`../cybercantina-wiki`) are skipped unless an increment changes documented developer/setup workflows (explicitly recorded in each child `PLAN.md`).
+
+---
+
+## 3. Settled Decision Log
+
+| Topic | Decision | Rationale |
+|---|---|---|
+| **Budget thresholds** | `<= 800 LOC` per `.py`/`.ts`/`.tsx` file, `<= 150 LOC` per Python function/method (no strict function-LOC rule on `.tsx`), `<= 1,200 LOC` per CSS partial | Aligns `.py`/`.ts`/`.tsx` files with a single agent `read_file` chunk and tightens Python functions while staying pragmatic for React JSX components and CSS domain partials. |
+| **Budget scope & exemptions** | Enforce on production code + production CSS; exempt test suites and declarative/static data catalogs (`defaults.py`, `seed.py`, `seed_updates.py`, `reference/*.json`, `mechanicsCatalog.ts`, `mapIcons.ts`, `wizardPresets.ts`) | Protects runtime maintainability without punishing comprehensive test suites or static lookup tables/catalogs. |
+| **Ratcheted baseline** | Grandfather existing non-exempt oversized files/functions in `scripts/code_budget_baseline.json` (ratchet-only) | Blocks immediate regrowth across active feature work without stalling unrelated PRs until all 8 increments ship. |
+| **SQLite migration mechanism** | Lightweight zero-dependency migration registry in `backend/app/db/migrations/` backed by `schema_migrations` | Preserves raw `sqlite3` simplicity and idempotent legacy DB upgrades without adding Alembic/SQLAlchemy weight. |
+| **Facade-first decomposition** | Keep high-monkeypatch entrypoints (`llm_client.py`, `turn_streaming.py`, `import_export_service.py`, `phase5_clerk.py`) as `< 200 LOC` facades | Lets internals be cleanly split into subpackages without rewriting 150+ existing test `monkeypatch` hooks. |
+| **Frontend state & logic testing** | Extract pure `.ts` reducers and domain helpers before splitting JSX subcomponents | Eliminates `useState` sprawl and makes complex UI logic unit-testable in CyberCantina's Node-only Vitest setup. |
+| **Stylesheet splitting** | Break `> 1,200 LOC` domain CSS files into numbered partials in `styles.css` with `15-responsive.css` last | Aligns with `v0.29.1` CSS architecture; `scripts/audit-css.mjs` already resolves `@import` graphs automatically. |
+| **GitHub mirroring** | Mirror on `diegolima/CyberCantina` via Milestone `#2`, Project `#2` `Epic` option, and 8 child issues (`#5`–`#12`) | Matches `docs/epics/README.md` tracking discipline with automatic `Closes #N` closure on merge. |
+| **8 incremental packages** | Ship as 8 scoped increments prioritized by churn × size rather than one big-bang refactor | Minimizes merge-conflict exposure and isolates regression testing per subsystem. |
+
+---
+
+## 4. Feature Roadmap & Status
+
+### Baseline Snapshot (2026-12-03)
+- **Backend (`backend/app/`):** 182 `.py` files — **28** are `>= 1,000 LOC`, **17** are `>= 1,500 LOC`.
+- **Frontend (`frontend/src/`):** 385 files (`.ts`/`.tsx`/`.css`) — **52** are `>= 1,000 LOC`, **28** are `>= 1,500 LOC`.
+
+| # | Feature | Depends On | Status | GitHub Issue | Feature Package | Summary |
+|---|---|---|---|---|---|---|
+| 1 | Code-Size Budget Ratchet & SQLite Migration Registry | — | `planned` | [#5](https://github.com/diegolima/CyberCantina/issues/5) | TBD | Add `scripts/check_code_budgets.py` + `scripts/code_budget_baseline.json` CI gate (`800 LOC` file / `150 LOC` Python fn / `1,200 LOC` CSS, exempting tests & catalogs); decompose `backend/app/db/repos/schema_init.py` (2,201 LOC, 30 commits) into `backend/app/db/migrations/` registry + legacy upgrade modules |
+| 2 | Turn Pipeline Core Decomposition | #1 | `planned` | [#6](https://github.com/diegolima/CyberCantina/issues/6) | TBD | Split `backend/app/routers/campaign_routes/turn_streaming.py` (2,117 LOC, 1,484-LOC `_execute_turn_stream_events_unlocked`, 28 commits) into `turn_exec/` behind facade, and `backend/app/engine/clerk/pipeline.py` (2,666 LOC, 2,242-LOC `run_phase5_post_turn_clerk`, 22 commits) into `ClerkTurnContext` + `clerk/stage1..6` |
+| 3 | Frontend App Shell & Chat Stage Decomposition | #1 | `planned` | [#7](https://github.com/diegolima/CyberCantina/issues/7) | TBD | Break up `frontend/src/App.tsx` (1,861 LOC, 40 commits, 64 `useState`), `frontend/src/components/ChatStage.tsx` (2,700 LOC, 28 commits, 37 `useState`), `ChatComposer.tsx` (1,686 LOC), and `TurnCard.tsx` (1,615 LOC) into domain hooks and focused subcomponents |
+| 4 | ZCC Import/Export & LLM Transport Decomposition | #1 | `planned` | [#8](https://github.com/diegolima/CyberCantina/issues/8) | TBD | Package `backend/app/services/import_export_service.py` (3,275 LOC) + `zcc_campaign_io.py` (2,225 LOC, 25 commits) into `backend/app/services/zcc/` behind facade; extract `backend/app/engine/llm/` transport adapters (`transport_relay`, `transport_ollama`, `transport_openai`, `telemetry_and_cache`) behind the `llm_client` singleton facade (2,029 LOC) |
+| 5 | Map Topology Editor Decomposition | #1 | `planned` | [#9](https://github.com/diegolima/CyberCantina/issues/9) | TBD | Decompose `SpatialTopologyCanvas.tsx` (3,562 LOC), `MapDetailsDrawer.tsx` (2,879 LOC), `SpatialTopologyView.tsx` (2,751 LOC), `MapDialogs.tsx` (2,374 LOC), `useTopologyMutations.ts` (2,262 LOC), and `spatialConsistency.ts` (2,421 LOC) into layered canvas components, pure snapshot/consistency modules, and per-entity inspector/dialog files |
+| 6 | Movement, Parties & GM Engine Decomposition | #1 | `planned` | [#10](https://github.com/diegolima/CyberCantina/issues/10) | TBD | Split `backend/app/engine/movement.py` (2,726 LOC) into `engine/movement/`, `backend/app/engine/parties.py` (2,571 LOC) into `engine/parties/` (separating prompt rendering from state reconciliation), plus `gm_tools.py` (1,676 LOC, 961-LOC dispatcher), `gm_talk.py` (1,500 LOC), and `phase1_pre.py` (1,485 LOC) |
+| 7 | Repository Mixins & Pydantic Schema Packaging | #1 | `planned` | [#11](https://github.com/diegolima/CyberCantina/issues/11) | TBD | Split `backend/app/db/repos/{worlds.py,turns.py,campaign_spatial.py,campaign_lore_items.py}` into focused mixins composed in `CantinaRepository`, and convert `backend/app/schemas/{world.py,turn.py,character.py}` into re-exporting subpackages |
+| 8 | Complex Modals, Codex & Large Stylesheets | #1 | `planned` | [#12](https://github.com/diegolima/CyberCantina/issues/12) | TBD | Split `NewCampaignModal.tsx` (2,543 LOC), `WorldCodexTab.tsx` (2,419 LOC), `WorldInspectorModal.tsx` (2,219 LOC), `ModelConfigWizardModal.tsx` (1,957 LOC), `BranchGraphCanvas.tsx` (1,987 LOC), `AgentChangesModal.tsx` (1,502 LOC), `PartyManagementModal.tsx` (1,638 LOC), and split all CSS partials exceeding `1,200 LOC` (`04-chat-and-turns.css`, `09-providers-and-models.css`, `05-composer-and-slash.css`, `13-parties-and-map-search.css`, `06-inspector-and-lore.css`, `12-world-codex.css`, `14-story-and-bookmarks.css`, `07-modals-and-forms.css`, `11-prompts-and-admin.css`) into ordered partials `<= 1,200 LOC` |
+
+---
+
+## 5. Worktree & Merge Hygiene
+
+- Every child feature links back via `epic: codebase-modularization-and-budgets` in the YAML frontmatter of its `FRD.md`, `REVIEW.md`, `PLAN.md`, and optional `ARCHITECTURE.md`.
+- Each child feature runs in its own isolated worktree (`scripts/worktree.sh create <slug>`) with its own feature-package approval gate and full verification pass (`ruff`, `tach`, `pytest`, `arch:check`, `css:audit`, `build`, `test`, `generate_arch_docs.py --check`, and `scripts/check_code_budgets.py` once Increment #1 ships).
+- **Merge-time updates only:** To prevent merge conflicts across parallel worktrees, do **not** edit `docs/epics/codebase-modularization-and-budgets.md` inside in-flight feature branches. Update the Feature Roadmap table (`status`, `Feature Package` link) and any newly settled decisions at merge time on the rebased branch, and include `Closes #<N>` in the merge commit message when a GitHub issue is linked.
