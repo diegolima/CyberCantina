@@ -231,6 +231,7 @@ export interface ImprovisedLinkSpec {
 export interface WorldPostTurnDelta {
   elapsed_minutes: number;
   new_world_timestamp?: string | null;
+  entered_location_name?: string | null;
   transition_type: "stay" | "move_existing" | "improvise_new" | "connect_existing";
   target_location_id?: string | null;
   improvised_location?: ImprovisedLocationSpec | null;
@@ -256,6 +257,7 @@ export interface ArbitrationRulingRecord {
 export interface PostTurnStateDelta {
   elapsed_minutes: number;
   new_world_timestamp?: string | null;
+  entered_location_name?: string | null;
   transition_type: "stay" | "move_existing" | "improvise_new" | "connect_existing";
   target_location_id?: string | null;
   improvised_location?: ImprovisedLocationSpec | null;

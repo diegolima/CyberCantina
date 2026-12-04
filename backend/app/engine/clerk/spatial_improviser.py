@@ -180,6 +180,13 @@ def has_location_name_mismatch(entered_name: str, target_name: str) -> bool:
     return not bool(entered_distinctive & target_distinctive)
 
 
+def has_zero_token_overlap(entered_name: str, target_name: str) -> bool:
+    """Return True when normalized non-stop-word tokens of both location names are completely disjoint."""
+    entered_all, _, _ = _normalize_location_tokens(entered_name)
+    target_all, _, _ = _normalize_location_tokens(target_name)
+    return bool(entered_all) and not bool(entered_all & target_all)
+
+
 def _is_retrace_message(ctx: ClerkTurnContext) -> bool:
     msg_low = ctx.completed_turn.user_message.lower()
     return any(kw in msg_low for kw in _RETRACE_KEYWORDS)
@@ -291,6 +298,21 @@ def _build_hydration_messages(
     ]
 
 
+def _build_disambiguation_target_context(
+    target_id: str | None,
+    candidate_by_id: dict[str, CandidateKnownLocation],
+) -> str:
+    if target_id and target_id in candidate_by_id:
+        cand = candidate_by_id[target_id]
+        if cand.geometric_offset is not None:
+            geo = cand.geometric_offset
+            return f"non-adjacent shortcut (~{geo.distance_meters}m {geo.bearing} away)"
+        if cand.shortest_path is not None:
+            return f"non-adjacent shortcut ({cand.shortest_path.hop_count} hops away)"
+        return "non-adjacent known location"
+    return "adjacent Known Exit"
+
+
 def _build_disambiguation_messages(
     ctx: ClerkTurnContext,
     *,
@@ -298,15 +320,24 @@ def _build_disambiguation_messages(
     target_name: str,
     target_summary: str,
     target_id: str,
+    transition_type: str = "move_existing",
+    target_context: str = "adjacent Known Exit",
 ) -> list[dict[str, str]]:
+    pre_intent = ctx.completed_turn.pre_turn.spatial_intent
+    pre_hint = (ctx.completed_turn.pre_turn.target_location_hint or "").strip()
+    pre_hint_suffix = f" (target hint: {pre_hint})" if pre_hint else ""
     user_content = (
         "TASK: DISAMBIGUATE EXISTING EXIT VS. NEW UNMAPPED LOCATION\n"
         "Return ONLY a JSON object matching LocationDisambiguationResult.\n"
         f"Origin Location: {ctx.active_location.name}\n"
         f"Prose Destination Name: {entered_name}\n"
-        f"Selected Existing Location: {target_name} (id='{target_id}'; summary: {target_summary})\n"
-        "Decide whether the characters actually entered that exact existing location under an alias/nickname "
-        "('confirm_existing'), or entered a distinct unmapped room/area ('improvise_new' with full improvised_location).\n\n"
+        f"Pre-Turn Spatial Intent: {pre_intent}{pre_hint_suffix}\n"
+        f"Step 1 Proposal: {transition_type}\n"
+        f"Candidate Existing Location: {target_name} (id='{target_id}'; {target_context}; summary: {target_summary})\n"
+        "First write `reason` comparing the room actually entered in prose against the candidate existing location "
+        "(do NOT treat an unmapped room in another wing or corridor as an alias for a distant non-adjacent location). "
+        "Then emit `decision`: `'improvise_new'` with a complete `improvised_location` if prose entered a distinct unmapped "
+        "room/area, or `'confirm_existing'` with `improvised_location: null` ONLY if prose genuinely entered that exact existing location under an alias.\n\n"
         f"{_build_turn_excerpt(ctx)}"
     )
     return [
@@ -376,6 +407,8 @@ async def _disambiguate_location_mismatch(
     target_name: str,
     target_summary: str,
     target_id: str,
+    transition_type: str = "move_existing",
+    target_context: str = "adjacent Known Exit",
 ) -> WorldPostTurnDelta:
     try:
         with telemetry_phase_scope("phase5_clerk", "Location Disambiguator"):
@@ -387,10 +420,26 @@ async def _disambiguate_location_mismatch(
                     target_name=target_name,
                     target_summary=target_summary,
                     target_id=target_id,
+                    transition_type=transition_type,
+                    target_context=target_context,
                 ),
                 LocationDisambiguationResult,
             )
-        if result.decision == "improvise_new":
+        should_improvise = result.decision == "improvise_new"
+        if (
+            not should_improvise
+            and result.improvised_location is not None
+            and (result.improvised_location.name or "").strip()
+            and has_location_name_mismatch(result.improvised_location.name, target_name)
+        ):
+            logger.info(
+                "Step 2B returned confirm_existing alongside distinct improvised_location '%s' vs '%s'; promoting to improvise_new.",
+                sanitize_log_value(result.improvised_location.name),
+                sanitize_log_value(target_name),
+            )
+            should_improvise = True
+
+        if should_improvise:
             world_delta.transition_type = "improvise_new"
             world_delta.target_location_id = None
             world_delta.improvised_link = None
@@ -503,6 +552,19 @@ async def resolve_spatial_improvisation_step2(
     if not has_location_name_mismatch(entered_name, target_loc.name):
         return world_delta
 
+    if (
+        world_delta.transition_type == "connect_existing"
+        and ctx.completed_turn.pre_turn.spatial_intent == "explore_new"
+        and has_zero_token_overlap(entered_name, target_loc.name)
+    ):
+        logger.info(
+            "Step 2 bypassing Mode B for explore_new connect_existing zero-overlap mismatch: '%s' vs '%s'; hydrating directly.",
+            sanitize_log_value(entered_name),
+            sanitize_log_value(target_loc.name),
+        )
+        return await _hydrate_new_location(ctx, world_delta, entered_name)
+
+    target_context = _build_disambiguation_target_context(target_id, candidate_by_id)
     return await _disambiguate_location_mismatch(
         ctx,
         world_delta,
@@ -510,4 +572,6 @@ async def resolve_spatial_improvisation_step2(
         target_name=target_loc.name,
         target_summary=target_loc.summary,
         target_id=target_loc.id,
+        transition_type=world_delta.transition_type,
+        target_context=target_context,
     )

@@ -15,7 +15,10 @@ from app.db.repository import CantinaRepository
 from app.engine import phase5_clerk
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.clerk.pipeline import run_phase5_post_turn_clerk
-from app.engine.clerk.spatial_improviser import has_location_name_mismatch
+from app.engine.clerk.spatial_improviser import (
+    has_location_name_mismatch,
+    has_zero_token_overlap,
+)
 from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.telemetry import active_telemetry_label, active_telemetry_phase
 from app.prompts import (
@@ -197,6 +200,9 @@ def test_schema_field_order_primary_pruning_and_required_enforcement() -> None:
 
     imp_schema = ImprovisedLocationSpec.model_json_schema()
     assert set(imp_schema["required"]) == set(imp_schema["properties"].keys())
+
+    disambig_fields = list(LocationDisambiguationResult.model_fields.keys())
+    assert disambig_fields.index("reason") < disambig_fields.index("decision")
 
     disambig_schema = LocationDisambiguationResult.model_json_schema()
     assert set(disambig_schema["required"]) == set(disambig_schema["properties"].keys())
@@ -1470,3 +1476,299 @@ async def test_mode_b_connect_existing_link_target_curly_skip_and_candidate_snap
     assert r_ret.post_turn is not None
     assert r_ret.post_turn.transition_type == "move_existing"
     assert r_ret.post_turn.traversed_location_ids == [rose_garden.id, great_hall.id, headmistress.id]
+
+
+def test_zero_token_overlap_predicate() -> None:
+    """Verify has_zero_token_overlap distinguishes disjoint place names from shared tokens/stopwords."""
+    assert has_zero_token_overlap("Student Council Office", "East Wing Dormitories Entrance") is True
+    assert has_zero_token_overlap("The Boiler Room", "The Rose Garden") is True
+    assert has_zero_token_overlap("Student Council Office", "Headmistress’s Office") is False
+    assert has_zero_token_overlap("Mrs. Hargrove's Office", "Headmistress’s Office") is False
+    assert has_zero_token_overlap("   ", "The Great Hall") is False
+
+
+@pytest.mark.asyncio
+async def test_turn39_connect_existing_regression_bypass_prompt_and_reconciliation(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Turn 39 fixes: Mode A bypass on explore_new+zero-overlap, enriched Mode B context, and contradictory output reconciliation."""
+    _user, world, char, camp, by_name = _setup_academy_world(empty_repo)
+    great_hall = by_name["The Great Hall"]
+    headmistress = by_name["Headmistress’s Office"]
+    rose_garden = by_name["The Rose Garden"]
+    root_id = camp.active_leaf_turn_id
+    assert root_id is not None
+
+    # Seed non-adjacent East Wing Dormitories Entrance (2 hops from Headmistress / Rose Garden, or off corridor)
+    east_dorms = empty_repo.add_improvised_location(
+        world_id=world.id,
+        from_location_id=great_hall.id,
+        created_at_turn_id=root_id,
+        spec=ImprovisedLocationSpec(
+            name="East Wing Dormitories Entrance",
+            summary="The more expensive dormitory wing.",
+            description="Polished oak doors leading into the east student dorms.",
+            compass_direction="E",
+            distance_meters=250,
+        ),
+        valid_turn_ids={root_id},
+    )
+    side_corridor = empty_repo.add_improvised_location(
+        world_id=world.id,
+        from_location_id=great_hall.id,
+        created_at_turn_id=root_id,
+        spec=ImprovisedLocationSpec(
+            name="Administrative Wing Side Corridor",
+            summary="Narrow service corridor housing the Student Council Office.",
+            description="Sterile fluorescent hallway.",
+            compass_direction="SW",
+            distance_meters=15,
+        ),
+        valid_turn_ids={root_id},
+    )
+    corridor_nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, side_corridor.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+
+    # 1. Direct Mode A bypass: connect_existing to non-adjacent East Wing Dormitories Entrance
+    # while spatial_intent == "explore_new" and entered_location_name has zero token overlap -> Mode A directly.
+    t_bypass = _make_turn(
+        empty_repo,
+        turn_id="turn_39_bypass",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Which room is the student council office?",
+        raw_prose="Zoe unlocks Room 14B — Student Council Office, overlooking the east courtyard.",
+        active_location_id=side_corridor.id,
+        visited_ids=[great_hall.id, east_dorms.id, side_corridor.id],
+        spatial_intent="explore_new",
+        target_hint="Student Council Office",
+    )
+    seen_bypass: list[type[Any]] = []
+
+    async def _mock_bypass(_msgs, schema_cls, **_kw):
+        seen_bypass.append(schema_cls)
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=5,
+                entered_location_name="Student Council Office",
+                transition_type="connect_existing",
+                target_location_id=east_dorms.id,
+                improvised_link=ImprovisedLinkSpec(
+                    to_location_id=east_dorms.id,
+                    entry_direction_label="East Wing Dormitories Entrance",
+                    return_direction_label="Student Council Office",
+                    compass_direction="E",
+                    distance_meters=261,
+                ),
+            )
+        if schema_cls is ImprovisedLocationSpec:
+            return ImprovisedLocationSpec(
+                name="Student Council Office",
+                summary="Well-appointed council office off the side corridor.",
+                description="Oak desk overlooking the east courtyard.",
+                compass_direction="S",
+                distance_meters=15,
+                is_exterior=False,
+            )
+        raise AssertionError(f"Expected Mode A hydration, got {schema_cls}")
+
+    monkeypatch.setattr(llm_client, "complete_structured", _mock_bypass)
+    r_bypass, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_bypass,
+        active_location=side_corridor,
+        neighbors=corridor_nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert seen_bypass == [WorldPostTurnDelta, ImprovisedLocationSpec]
+    assert r_bypass.post_turn is not None
+    assert r_bypass.post_turn.entered_location_name == "Student Council Office"
+    assert r_bypass.post_turn.transition_type == "improvise_new"
+    assert r_bypass.post_turn.improvised_link is None
+    assert r_bypass.post_turn.improvised_location is not None
+    assert r_bypass.post_turn.improvised_location.name == "Student Council Office"
+    assert r_bypass.world_snapshot.active_location_id not in (side_corridor.id, east_dorms.id)
+
+    # 2. Non-explore_new connect_existing mismatch still invokes Mode B with enriched context
+    rg_nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, rose_garden.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+    t_mode_b_ctx = _make_turn(
+        empty_repo,
+        turn_id="turn_mode_b_ctx",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Cut across to Mrs. Hargrove's study.",
+        raw_prose="You slip through a side gate to Mrs. Hargrove's study.",
+        active_location_id=rose_garden.id,
+        visited_ids=[great_hall.id, headmistress.id, rose_garden.id],
+        spatial_intent="move_known",
+        target_hint="Headmistress's Office",
+    )
+    disambig_prompts: list[str] = []
+
+    async def _mock_ctx_confirm(msgs, schema_cls, **_kw):
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=3,
+                entered_location_name="Mrs. Hargrove's Study",
+                transition_type="connect_existing",
+                target_location_id=headmistress.id,
+            )
+        assert schema_cls is LocationDisambiguationResult
+        disambig_prompts.append(msgs[1]["content"])
+        return LocationDisambiguationResult(
+            reason="Mrs. Hargrove is the Headmistress, so her study is the same office.",
+            decision="confirm_existing",
+            improvised_location=None,
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _mock_ctx_confirm)
+    r_ctx, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_mode_b_ctx,
+        active_location=rose_garden,
+        neighbors=rg_nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert len(disambig_prompts) == 1
+    assert "Pre-Turn Spatial Intent: move_known (target hint: Headmistress's Office)" in disambig_prompts[0]
+    assert "Step 1 Proposal: connect_existing" in disambig_prompts[0]
+    assert "Candidate Existing Location: Headmistress’s Office" in disambig_prompts[0]
+    assert "Selected Existing Location:" not in disambig_prompts[0]
+    assert "non-adjacent shortcut" in disambig_prompts[0]
+    assert r_ctx.world_snapshot.active_location_id == headmistress.id
+    assert r_ctx.post_turn is not None and r_ctx.post_turn.transition_type == "connect_existing"
+
+    # 3. Contradictory Mode B output: decision="confirm_existing" yet populated distinct improvised_location
+    t_contra = _make_turn(
+        empty_repo,
+        turn_id="turn_contra_promote",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Let's step inside that door.",
+        raw_prose="Zoe opens Room 14B — Student Council Office.",
+        active_location_id=side_corridor.id,
+        visited_ids=[great_hall.id, east_dorms.id, side_corridor.id],
+        spatial_intent="stay",
+    )
+    contra_calls: list[type[Any]] = []
+
+    async def _mock_contra(_msgs, schema_cls, **_kw):
+        contra_calls.append(schema_cls)
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=4,
+                entered_location_name="Student Council Office",
+                transition_type="connect_existing",
+                target_location_id=east_dorms.id,
+            )
+        assert schema_cls is LocationDisambiguationResult
+        return LocationDisambiguationResult(
+            reason="Entered the unmapped Student Council Office off the corridor.",
+            decision="confirm_existing",
+            improvised_location=ImprovisedLocationSpec(
+                name="Student Council Office",
+                summary="Council headquarters.",
+                description="Spacious office with oak desk.",
+                compass_direction="S",
+                distance_meters=12,
+            ),
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _mock_contra)
+    r_contra, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_contra,
+        active_location=side_corridor,
+        neighbors=corridor_nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert contra_calls == [WorldPostTurnDelta, LocationDisambiguationResult]
+    assert r_contra.post_turn is not None
+    assert r_contra.post_turn.transition_type == "improvise_new"
+    assert r_contra.post_turn.improvised_link is None
+    assert r_contra.post_turn.improvised_location is not None
+    assert r_contra.post_turn.improvised_location.name == "Student Council Office"
+    assert r_contra.world_snapshot.active_location_id not in (side_corridor.id, east_dorms.id)
+
+    # 4. Negative reconciliation case: decision="confirm_existing" + improvised_location echoing existing target name
+    gh_nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, great_hall.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+    t_echo = _make_turn(
+        empty_repo,
+        turn_id="turn_contra_echo",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Go to Mrs. Hargrove's study.",
+        raw_prose="You enter Mrs. Hargrove's study.",
+        active_location_id=great_hall.id,
+        visited_ids=[great_hall.id],
+        spatial_intent="move_known",
+    )
+
+    async def _mock_echo(_msgs, schema_cls, **_kw):
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=2,
+                entered_location_name="Mrs. Hargrove's Study",
+                transition_type="move_existing",
+                target_location_id=headmistress.id,
+            )
+        assert schema_cls is LocationDisambiguationResult
+        return LocationDisambiguationResult(
+            reason="Same office.",
+            decision="confirm_existing",
+            improvised_location=ImprovisedLocationSpec(
+                name="Headmistress's Office",
+                summary="Existing office.",
+                description="Dark mahogany desk.",
+                compass_direction="NW",
+                distance_meters=30,
+            ),
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _mock_echo)
+    r_echo, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_echo,
+        active_location=great_hall,
+        neighbors=gh_nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert r_echo.world_snapshot.active_location_id == headmistress.id
+    assert r_echo.post_turn is not None
+    assert r_echo.post_turn.transition_type == "move_existing"
+    assert r_echo.post_turn.improvised_location is None

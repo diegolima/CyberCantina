@@ -382,6 +382,10 @@ class PostTurnStateDelta(BaseModel):
             "'they slept until morning', 'three days later'). Overrides elapsed_minutes."
         ),
     )
+    entered_location_name: str | None = Field(
+        default=None,
+        description="Prose destination name reported by the Step 1 World Clerk before spatial resolution, or null.",
+    )
     transition_type: Literal["stay", "move_existing", "improvise_new", "connect_existing"] = "stay"
     target_location_id: str | None = None
     improvised_location: ImprovisedLocationSpec | None = None

@@ -442,6 +442,7 @@ async def persist_and_index_turn_post_clerk(
             if (moved_or_traveled and ctx.turn_elapsed >= ctx.min_travel_minutes)
             else world_delta.new_world_timestamp
         ),
+        entered_location_name=world_delta.entered_location_name,
         transition_type=world_delta.transition_type,
         target_location_id=world_delta.target_location_id,
         improvised_location=world_delta.improvised_location,

@@ -446,15 +446,15 @@ class LocationDisambiguationResult(BaseModel):
         )
     )
 
-    decision: Literal["confirm_existing", "improvise_new"] = Field(
-        description=(
-            "'confirm_existing' ONLY if the prose destination is genuinely the same room/area under "
-            "an alias or nickname; 'improvise_new' if the prose entered a distinct unmapped room/area."
-        ),
-    )
     reason: str = Field(
         default="",
-        description="Brief 1-sentence justification referencing the prose evidence.",
+        description="Brief 1-sentence justification comparing the prose destination against the candidate existing location before deciding.",
+    )
+    decision: Literal["improvise_new", "confirm_existing"] = Field(
+        description=(
+            "'improvise_new' if the prose entered a distinct unmapped room/area; "
+            "'confirm_existing' ONLY if the prose destination is genuinely the same room/area under an alias or nickname."
+        ),
     )
     improvised_location: ImprovisedLocationSpec | None = Field(
         default=None,
