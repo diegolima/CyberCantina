@@ -25,7 +25,8 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.gm_codex` | `app.config`, `app.db`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.gm_talk` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas`, `app.security` |
 | `app.engine.gm_tools` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.engine.movement`, `app.engine.parties`, `app.providers`, `app.schemas`, `app.security` |
-| `app.engine.llm_client` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
+| `app.engine.llm` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
+| `app.engine.llm_client` | `app.config`, `app.engine.llm`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.mentions` | `app.schemas` |
 | `app.engine.model_router` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.movement` | `app.engine.world_clock`, `app.schemas` |
@@ -175,7 +176,13 @@ graph TD
     app.engine.gm_tools --> app.providers
     app.engine.gm_tools --> app.schemas
     app.engine.gm_tools --> app.security
+    app.engine.llm --> app.config
+    app.engine.llm --> app.engine.telemetry
+    app.engine.llm --> app.providers
+    app.engine.llm --> app.schemas
+    app.engine.llm --> app.security
     app.engine.llm_client --> app.config
+    app.engine.llm_client --> app.engine.llm
     app.engine.llm_client --> app.engine.telemetry
     app.engine.llm_client --> app.providers
     app.engine.llm_client --> app.schemas

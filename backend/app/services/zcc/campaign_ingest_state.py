@@ -1,0 +1,525 @@
+"""Campaign runtime snapshot, state, vector, and atomic orchestrator for .zcc import."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import uuid
+from typing import Any
+
+import numpy as np
+
+from app.db.repository import CantinaRepository, utc_now_iso
+from app.db.turn_verbatim import collect_missing_turn_verbatim_rows
+from app.db.vector_math import (
+    combine_entry_text,
+    current_embedding_fingerprint,
+    embed_texts_with_fingerprint_sync,
+)
+from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.security.log_sanitize import sanitize_log_value
+from app.services.zcc.campaign_ingest_structure import (
+    _insert_campaign_header_and_cast,
+    _insert_campaign_lore,
+    _insert_improvised_containers_and_locations,
+    _insert_improvised_edges_and_props,
+    _insert_spatial_supersedures_and_overrides,
+    _insert_turn_nodes,
+    _prepare_campaign_ids,
+)
+from app.services.zcc.campaign_remap_core import (
+    _remap_dict_keys_json,
+    _remap_id,
+    _remap_id_list_json,
+    _remap_items_json,
+    _remap_join_meta_json,
+    _remap_movement_plan_json,
+    _remap_parties_json,
+    _resolve_embedding_blob,
+)
+from app.services.zcc.campaign_remap_turns import (
+    _remap_affective_state_json,
+    _remap_gm_movement_proposals_json,
+    _remap_gm_proposals_json,
+    _remap_gm_refs_json,
+)
+
+logger = logging.getLogger("cybercantina.import_export.campaign")
+
+
+def _insert_world_state_snapshots(
+    conn: sqlite3.Connection,
+    camp: dict[str, Any],
+    id_remap: dict[str, str],
+) -> None:
+    for snap in camp.get("world_state_snapshots") or []:
+        if not isinstance(snap, dict):
+            continue
+        mapped_tid = id_remap.get(str(snap.get("turn_id") or ""))
+        mapped_loc = id_remap.get(str(snap.get("active_location_id") or ""))
+        if not mapped_tid or not mapped_loc:
+            continue
+        remapped_spawned_props: list[dict[str, Any]] = []
+        try:
+            raw_sp_list = json.loads(snap.get("spawned_props_json") or "[]")
+            if isinstance(raw_sp_list, list):
+                for sp in raw_sp_list:
+                    if not isinstance(sp, dict):
+                        continue
+                    sp_copy = dict(sp)
+                    old_sp_id = str(sp_copy.get("id") or "")
+                    if old_sp_id:
+                        if old_sp_id not in id_remap:
+                            id_remap[old_sp_id] = f"prop_{uuid.uuid4().hex[:10]}"
+                        sp_copy["id"] = id_remap[old_sp_id]
+                    sp_copy["location_id"] = _remap_id(sp_copy.get("location_id"), id_remap)
+                    if sp_copy.get("lore_id"):
+                        sp_copy["lore_id"] = id_remap.get(str(sp_copy["lore_id"]))
+                    remapped_spawned_props.append(sp_copy)
+        except Exception:
+            remapped_spawned_props = []
+
+        remapped_search_depths: dict[str, int] = {}
+        try:
+            raw_sd_map = json.loads(snap.get("location_search_last_turn_depth_json") or "{}")
+            if isinstance(raw_sd_map, dict):
+                for k, v in raw_sd_map.items():
+                    remapped_search_depths[str(_remap_id(str(k), id_remap))] = int(v)
+        except Exception:
+            remapped_search_depths = {}
+
+        conn.execute(
+            """
+            INSERT INTO world_state_snapshots (
+                turn_id, world_timestamp, active_location_id, scene_flags_json,
+                campaign_elapsed_minutes, visited_location_ids_json,
+                visited_container_ids_json, revealed_lore_ids_json,
+                revealed_edge_ids_json, revealed_prop_ids_json,
+                claimed_prop_ids_json, spawned_props_json,
+                location_search_last_turn_depth_json, auto_spawned_prop_location_ids_json,
+                parties_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                mapped_tid,
+                str(snap.get("world_timestamp") or ""),
+                mapped_loc,
+                str(snap.get("scene_flags_json") or "[]"),
+                int(snap.get("campaign_elapsed_minutes") or 0),
+                _remap_id_list_json(snap.get("visited_location_ids_json"), id_remap),
+                _remap_id_list_json(snap.get("visited_container_ids_json"), id_remap),
+                _remap_id_list_json(snap.get("revealed_lore_ids_json") or "[]", id_remap),
+                _remap_id_list_json(snap.get("revealed_edge_ids_json") or "[]", id_remap),
+                _remap_id_list_json(snap.get("revealed_prop_ids_json") or "[]", id_remap),
+                _remap_id_list_json(snap.get("claimed_prop_ids_json") or "[]", id_remap),
+                json.dumps(remapped_spawned_props),
+                json.dumps(remapped_search_depths),
+                _remap_id_list_json(snap.get("auto_spawned_prop_location_ids_json") or "[]", id_remap),
+                _remap_parties_json(snap.get("parties_json"), id_remap),
+            ),
+        )
+
+
+def _insert_character_and_persona_states(
+    conn: sqlite3.Connection,
+    camp: dict[str, Any],
+    id_remap: dict[str, str],
+) -> None:
+    for cs in camp.get("character_states") or []:
+        if not isinstance(cs, dict):
+            continue
+        mapped_tid = id_remap.get(str(cs.get("turn_id") or ""))
+        mapped_cid = id_remap.get(str(cs.get("character_id") or ""))
+        mapped_loc = id_remap.get(str(cs.get("current_location_id") or ""))
+        if not mapped_tid or not mapped_cid or not mapped_loc:
+            continue
+        conn.execute(
+            """
+            INSERT INTO character_states (
+                turn_id, character_id, current_location_id, mood_label,
+                valence, arousal, active_want, active_plan,
+                relationship_notes_json, equipped_json, inventory_json,
+                unlocked_persona_keys_json, persona_knowledge_provenance_json,
+                affective_state_json, physical_stance, physical_context,
+                arc_objective_json, movement_plan_json, join_meta_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                mapped_tid,
+                mapped_cid,
+                mapped_loc,
+                str(cs.get("mood_label") or "Neutral"),
+                float(cs.get("valence") or 0.0),
+                float(cs.get("arousal") or 0.4),
+                str(cs.get("active_want") or ""),
+                str(cs.get("active_plan") or ""),
+                _remap_dict_keys_json(cs.get("relationship_notes_json"), id_remap),
+                _remap_items_json(cs.get("equipped_json"), id_remap),
+                _remap_items_json(cs.get("inventory_json"), id_remap),
+                str(cs.get("unlocked_persona_keys_json") or "[]"),
+                str(cs.get("persona_knowledge_provenance_json") or "{}"),
+                _remap_affective_state_json(cs.get("affective_state_json"), id_remap),
+                normalize_physical_stance(cs.get("physical_stance")),
+                sanitize_physical_context(cs.get("physical_context")),
+                cs.get("arc_objective_json"),
+                _remap_movement_plan_json(cs.get("movement_plan_json"), id_remap),
+                _remap_join_meta_json(cs.get("join_meta_json"), id_remap),
+            ),
+        )
+
+    for pts in camp.get("persona_turn_states") or []:
+        if not isinstance(pts, dict):
+            continue
+        mapped_tid = id_remap.get(str(pts.get("turn_id") or ""))
+        if not mapped_tid:
+            continue
+        conn.execute(
+            """
+            INSERT INTO persona_turn_states (
+                turn_id, equipped_json, inventory_json, physical_stance, physical_context
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                mapped_tid,
+                _remap_items_json(pts.get("equipped_json"), id_remap),
+                _remap_items_json(pts.get("inventory_json"), id_remap),
+                normalize_physical_stance(pts.get("physical_stance")),
+                sanitize_physical_context(pts.get("physical_context")),
+            ),
+        )
+
+
+def _insert_episodic_and_chapters(
+    conn: sqlite3.Connection,
+    new_camp_id: str,
+    camp: dict[str, Any],
+    raw_chunks: list[dict[str, Any]],
+    id_remap: dict[str, str],
+    now: str,
+) -> None:
+    for ch in raw_chunks:
+        new_ch_id = id_remap[str(ch["id"])]
+        mapped_leaf = id_remap.get(str(ch.get("leaf_turn_id") or ""))
+        if not mapped_leaf:
+            continue
+        conn.execute(
+            """
+            INSERT INTO episodic_chunks (
+                id, campaign_id, start_turn_depth, end_turn_depth, leaf_turn_id,
+                title, synopsis_text, summary_text, keywords_json,
+                witness_character_ids_json, salience_score, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_ch_id,
+                new_camp_id,
+                int(ch.get("start_turn_depth") or 0),
+                int(ch.get("end_turn_depth") or 0),
+                mapped_leaf,
+                str(ch.get("title") or ""),
+                str(ch.get("synopsis_text") or ""),
+                str(ch.get("summary_text") or ""),
+                str(ch.get("keywords_json") or "[]"),
+                _remap_id_list_json(ch.get("witness_character_ids_json"), id_remap),
+                int(ch.get("salience_score") or 5),
+                str(ch.get("created_at") or now),
+            ),
+        )
+
+    for chap in camp.get("campaign_chapters") or []:
+        if not isinstance(chap, dict):
+            continue
+        mapped_start = id_remap.get(str(chap.get("start_turn_id") or ""))
+        mapped_end = id_remap.get(str(chap.get("end_turn_id") or ""))
+        if not mapped_start or not mapped_end:
+            continue
+        raw_status = str(chap.get("status") or "draft")
+        chap_status = (
+            "draft"
+            if raw_status == "generating"
+            else (raw_status if raw_status in ("draft", "ready", "error") else "draft")
+        )
+        raw_pov = str(chap.get("pov_mode") or "third_person")
+        chap_pov = raw_pov if raw_pov in ("third_person", "first_person", "second_person") else "third_person"
+        raw_len = str(chap.get("length_preset") or "standard")
+        chap_len = raw_len if raw_len in ("concise", "standard", "detailed") else "standard"
+        conn.execute(
+            """
+            INSERT INTO campaign_chapters (
+                id, campaign_id, start_turn_id, end_turn_id, title, summary,
+                novel_prose, status, error_message, user_edited, pov_mode,
+                length_preset, steering_note, prose_model_name, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"chap_{uuid.uuid4().hex[:12]}",
+                new_camp_id,
+                mapped_start,
+                mapped_end,
+                str(chap.get("title") or ""),
+                str(chap.get("summary") or ""),
+                str(chap.get("novel_prose") or ""),
+                chap_status,
+                chap.get("error_message"),
+                1 if chap.get("user_edited") else 0,
+                chap_pov,
+                chap_len,
+                str(chap.get("steering_note") or ""),
+                chap.get("prose_model_name"),
+                str(chap.get("created_at") or now),
+                str(chap.get("updated_at") or now),
+            ),
+        )
+
+
+def _insert_vector_entries_and_turn_verbatim(
+    conn: sqlite3.Connection,
+    new_camp_id: str,
+    camp: dict[str, Any],
+    id_remap: dict[str, str],
+    current_fp: str,
+) -> None:
+    for ve in camp.get("vector_entries") or []:
+        if not isinstance(ve, dict):
+            continue
+        new_ve_id = f"vec_{uuid.uuid4().hex[:12]}"
+        old_wid = ve.get("world_id")
+        old_lid = ve.get("location_id")
+        old_cont = ve.get("container_id")
+        old_cid = ve.get("character_id")
+        old_anchor = ve.get("anchor_turn_id")
+        old_sup = ve.get("superseded_at_turn_id")
+        raw_sup_ids = ve.get("superseded_at_turn_ids_json")
+        remapped_sup_ids: list[str] = []
+        sup_source: Any = raw_sup_ids
+        if isinstance(raw_sup_ids, str) and raw_sup_ids.strip():
+            try:
+                sup_source = json.loads(raw_sup_ids)
+            except Exception:
+                sup_source = []
+        if isinstance(sup_source, list):
+            for tid in sup_source:
+                if isinstance(tid, str) and tid.strip():
+                    mapped_tid = id_remap.get(tid.strip())
+                    if mapped_tid and mapped_tid not in remapped_sup_ids:
+                        remapped_sup_ids.append(mapped_tid)
+        title = str(ve.get("title") or "")
+        content = str(ve.get("content") or "")
+        keywords_json = str(ve.get("keywords_json") or "[]")
+        emb_blob, emb_fp = _resolve_embedding_blob(
+            title=title,
+            content=content,
+            keywords_json=keywords_json,
+            embedding_blob_b64=ve.get("embedding_blob_b64"),
+            embedding_fingerprint=ve.get("embedding_fingerprint"),
+            current_fp=current_fp,
+        )
+        conn.execute(
+            """
+            INSERT INTO vector_entries (
+                id, source_type, world_id, location_id, container_id, character_id,
+                campaign_id, anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
+                title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                emotional_weight
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_ve_id,
+                str(ve.get("source_type") or "episodic_chunk"),
+                id_remap.get(str(old_wid)) if old_wid else None,
+                id_remap.get(str(old_lid)) if old_lid else None,
+                id_remap.get(str(old_cont)) if old_cont else None,
+                id_remap.get(str(old_cid)) if old_cid else None,
+                new_camp_id,
+                id_remap.get(str(old_anchor)) if old_anchor else None,
+                id_remap.get(str(old_sup)) if old_sup else None,
+                json.dumps(remapped_sup_ids) if remapped_sup_ids else None,
+                title,
+                content,
+                keywords_json,
+                emb_blob,
+                emb_fp,
+                ve.get("emotional_weight"),
+            ),
+        )
+
+    missing_tv = collect_missing_turn_verbatim_rows(conn, campaign_id=new_camp_id)
+    if missing_tv:
+        tv_texts = [
+            combine_entry_text(spec.title, spec.content, spec.keywords)
+            for _cid, _wid, spec in missing_tv
+        ]
+        tv_vecs, tv_fp = embed_texts_with_fingerprint_sync(tv_texts, is_query=False)
+        for (tv_cid, tv_wid, spec), tv_vec in zip(missing_tv, tv_vecs, strict=True):
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO vector_entries (
+                    id, source_type, world_id, character_id, campaign_id,
+                    anchor_turn_id, title, content, keywords_json,
+                    embedding_blob, embedding_fingerprint
+                )
+                VALUES (?, 'turn_verbatim', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    spec.entry_id,
+                    tv_wid,
+                    spec.character_id,
+                    tv_cid,
+                    spec.anchor_turn_id,
+                    spec.title,
+                    spec.content,
+                    json.dumps(spec.keywords),
+                    np.asarray(tv_vec, dtype=np.float32).tobytes(),
+                    tv_fp,
+                ),
+            )
+
+
+def _insert_gm_chat_messages(
+    conn: sqlite3.Connection,
+    new_camp_id: str,
+    camp: dict[str, Any],
+    id_remap: dict[str, str],
+    now: str,
+) -> None:
+    for gm_row in camp.get("gm_chat_messages") or []:
+        if not isinstance(gm_row, dict):
+            continue
+        old_anchor = gm_row.get("anchor_turn_id")
+        mapped_anchor: str | None = None
+        if old_anchor:
+            mapped_anchor = id_remap.get(str(old_anchor))
+            if not mapped_anchor:
+                continue
+        gm_role = str(gm_row.get("role") or "")
+        if gm_role not in ("user", "assistant"):
+            continue
+        conn.execute(
+            """
+            INSERT INTO gm_chat_messages (
+                id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"gm_{uuid.uuid4().hex[:12]}",
+                new_camp_id,
+                mapped_anchor,
+                gm_role,
+                str(gm_row.get("content") or ""),
+                _remap_gm_refs_json(gm_row.get("mentions_json"), id_remap),
+                _remap_gm_refs_json(gm_row.get("sources_json"), id_remap),
+                _remap_gm_proposals_json(gm_row.get("proposals_json"), id_remap),
+                _remap_gm_movement_proposals_json(gm_row.get("movement_proposals_json"), id_remap),
+                str(gm_row.get("created_at") or now),
+            ),
+        )
+
+
+def _cleanup_failed_campaign_private_entities(
+    repo: CantinaRepository,
+    user_id: str,
+    campaign_private_world_ids: set[str],
+    campaign_private_char_ids: set[str],
+) -> None:
+    for pc_id in campaign_private_char_ids:
+        try:
+            repo.mark_character_pending_deletion(pc_id, owner_id=user_id)
+        except Exception:
+            pass
+    for pw_id in campaign_private_world_ids:
+        try:
+            repo.mark_world_pending_deletion(pw_id, owner_id=user_id)
+        except Exception:
+            pass
+    try:
+        repo.prune_pending_deletion_characters()
+        repo.prune_pending_deletion_worlds()
+    except Exception:
+        pass
+
+
+def ingest_campaigns_atomic(
+    repo: CantinaRepository,
+    *,
+    campaigns_data: list[dict[str, Any]],
+    user_id: str,
+    id_remap: dict[str, str],
+    import_as_standalone: bool,
+    campaign_private_world_ids: set[str],
+    campaign_private_char_ids: set[str],
+) -> tuple[list[str], list[str]]:
+    """Atomically insert imported campaigns, turn trees, states, vectors, and pending_deletion flags."""
+    imported_campaigns: list[str] = []
+    errors: list[str] = []
+    current_fp = current_embedding_fingerprint()
+    now = utc_now_iso()
+    existing_camp_names = {
+        c.name.strip().lower() for c in repo.list_campaigns(owner_id=user_id)
+    }
+
+    conn = repo._connect()
+    try:
+        for camp in campaigns_data:
+            if not isinstance(camp, dict):
+                continue
+            ctx = _prepare_campaign_ids(
+                repo, camp, user_id, id_remap, existing_camp_names, import_as_standalone
+            )
+            new_camp_id = ctx["new_camp_id"]
+            new_world_id = ctx["new_world_id"]
+            _insert_campaign_header_and_cast(conn, camp, ctx, user_id, id_remap, now)
+            _insert_turn_nodes(
+                conn, ctx["raw_turns"], new_camp_id, ctx["new_char_id"], id_remap, now
+            )
+            _insert_improvised_containers_and_locations(
+                conn, new_world_id, ctx["imp_containers"], ctx["imp_locations"], id_remap, now
+            )
+            _insert_improvised_edges_and_props(
+                conn, new_world_id, new_camp_id, ctx["spatial_deltas"], ctx["imp_props"], id_remap
+            )
+            _insert_spatial_supersedures_and_overrides(conn, new_camp_id, ctx["spatial_deltas"], id_remap)
+            _insert_campaign_lore(
+                conn,
+                new_world_id,
+                new_camp_id,
+                ctx["lore_deltas"],
+                ctx["camp_lore_nodes"],
+                id_remap,
+                now,
+            )
+            _insert_world_state_snapshots(conn, camp, id_remap)
+            _insert_character_and_persona_states(conn, camp, id_remap)
+            _insert_episodic_and_chapters(
+                conn, new_camp_id, camp, ctx["raw_chunks"], id_remap, now
+            )
+            _insert_vector_entries_and_turn_verbatim(
+                conn, new_camp_id, camp, id_remap, current_fp
+            )
+            _insert_gm_chat_messages(conn, new_camp_id, camp, id_remap, now)
+            imported_campaigns.append(ctx["final_name"])
+
+        for pw_id in campaign_private_world_ids:
+            conn.execute("UPDATE worlds SET pending_deletion = 1 WHERE id = ?", (pw_id,))
+        for pc_id in campaign_private_char_ids:
+            conn.execute("UPDATE characters SET pending_deletion = 1 WHERE id = ?", (pc_id,))
+
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        logger.exception("Failed importing campaigns: %s", sanitize_log_value(exc))
+        errors.append(f"Campaign import failed: {exc}")
+        _cleanup_failed_campaign_private_entities(
+            repo, user_id, campaign_private_world_ids, campaign_private_char_ids
+        )
+    finally:
+        conn.close()
+
+    return imported_campaigns, errors

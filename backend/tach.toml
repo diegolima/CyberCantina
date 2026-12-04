@@ -128,9 +128,20 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.llm"
+depends_on = [
+    "app.config",
+    "app.engine.telemetry",
+    "app.providers",
+    "app.schemas",
+    "app.security",
+]
+
+[[modules]]
 path = "app.engine.llm_client"
 depends_on = [
     "app.config",
+    "app.engine.llm",
     "app.engine.telemetry",
     "app.providers",
     "app.schemas",

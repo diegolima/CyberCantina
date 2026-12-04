@@ -531,11 +531,24 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/gm_tools.py` | Spoiler-gated read-only campaign tools, World Codex proposal tool, and bounded GM tool loop. |
 
+#### `app.engine.llm`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/llm/__init__.py` | Modular LLM client helpers, transports, telemetry, and discovery subpackage. |
+| `backend/app/engine/llm/discovery_and_target.py` | Call target resolution, URL normalization, and Ollama discovery/auto-config. |
+| `backend/app/engine/llm/errors_and_tools.py` | Error types, safety/tool predicates, tool formatting, and JSON helpers for LLM calls. |
+| `backend/app/engine/llm/facade_lookup.py` | Dynamic facade lookup and HTTP client protocol for ``app.engine.llm_client``. |
+| `backend/app/engine/llm/telemetry_and_cache.py` | Prompt-cache breakpoint/usage helpers and turn telemetry recording for LLM calls. |
+| `backend/app/engine/llm/transport_ollama.py` | Native Ollama (/api/chat) transport helpers with OpenAI-compatible fallthrough. |
+| `backend/app/engine/llm/transport_openai.py` | OpenAI-compatible (/chat/completions) non-streaming, tool, and SSE streaming helpers. |
+| `backend/app/engine/llm/transport_relay.py` | Browser Ollama / WebGPU local relay transport helpers for LLMClient. |
+
 #### `app.engine.llm_client`
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/llm_client.py` | Ollama-first & OpenAI-compatible LLM client with model discovery and grammar-constrained JSON. |
+| `backend/app/engine/llm_client.py` | Ollama-first & OpenAI-compatible LLM client facade preserving monkeypatch seams. |
 
 #### `app.engine.mentions`
 
@@ -762,9 +775,24 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/services/__init__.py` | Application-layer services orchestrating domain workflows (`import_export_service`). |
-| `backend/app/services/import_export_service.py` | Service for packaging, inspecting, and ingesting CyberCantina archives (.zcc). |
+| `backend/app/services/import_export_service.py` | Facade for packaging, inspecting, and ingesting CyberCantina archives (.zcc). |
 | `backend/app/services/video_processor.py` | Streaming upload staging, ffprobe container/codec validation, and ffmpeg first-frame extraction. |
-| `backend/app/services/zcc_campaign_io.py` | Campaign export extraction, active-timeline pruning, and atomic import for .zcc v2 archives. |
+| `backend/app/services/zcc/__init__.py` | Modular CyberCantina (.zcc) import, export, staging, and campaign I/O subpackage. |
+| `backend/app/services/zcc/campaign_export.py` | Campaign bundle extraction helpers for .zcc v2 archive export. |
+| `backend/app/services/zcc/campaign_ingest_state.py` | Campaign runtime snapshot, state, vector, and atomic orchestrator for .zcc import. |
+| `backend/app/services/zcc/campaign_ingest_structure.py` | Campaign header, cast, turn tree, improvised spatial, and lore ingestion helpers. |
+| `backend/app/services/zcc/campaign_remap_core.py` | Turn graph helpers, entity/spatial ID remappers, and embedding resolution for .zcc campaigns. |
+| `backend/app/services/zcc/campaign_remap_turns.py` | Turn JSON, GM proposal, affective state, and cognition ID remappers for .zcc campaigns. |
+| `backend/app/services/zcc/exporter.py` | Archive (.zcc) bundle assembly and encryption export helpers. |
+| `backend/app/services/zcc/importer.py` | Orchestrator for transactional commit_staged_import of staged .zcc archives. |
+| `backend/app/services/zcc/ingest_media_prep.py` | Pre-rendering, quota preflight, and theme media preparation for commit_staged_import. |
+| `backend/app/services/zcc/ingest_personas_characters.py` | Persona and character ingestion (conflict handling, CoW fields, and media commits). |
+| `backend/app/services/zcc/ingest_themes.py` | Locked UI theme ingestion with quota budgeting, asset refcounting, and fallback colors. |
+| `backend/app/services/zcc/ingest_worlds.py` | World, container, location, prop, edge, lore, and media ingestion helpers. |
+| `backend/app/services/zcc/inspector.py` | Upload inspection, archive validation, conflict detection, and unlock helpers. |
+| `backend/app/services/zcc/media_and_serialization.py` | Media staging, unsupported-field handling, and entity/theme ZCC serializers. |
+| `backend/app/services/zcc/staging.py` | Archive ZIP safety guards, upload staging registry, and video staging helpers. |
+| `backend/app/services/zcc_campaign_io.py` | Campaign export extraction, active-timeline pruning, and atomic import facade for .zcc v2 archives. |
 
 #### `app.wizards`
 

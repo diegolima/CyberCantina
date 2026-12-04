@@ -1,0 +1,543 @@
+"""Persona and character ingestion (conflict handling, CoW fields, and media commits)."""
+
+from __future__ import annotations
+
+import logging
+import os
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import HTTPException
+
+from app.db.repos.media_assets import build_asset_url
+from app.db.repository import CantinaRepository, utc_now_iso
+from app.dependencies import (
+    enforce_quota_and_commit_staged_files,
+    enforce_quota_and_write_webp,
+    render_webp_bytes,
+    safe_resolve_asset_path,
+)
+from app.schemas.auth import UserProfile
+from app.schemas.character import VALID_EMOTIONS, CharacterWizardDraft, GalleryImage
+from app.schemas.import_export import ImportCommitRequest
+from app.schemas.persona import PersonaCreatePayload
+from app.security.log_sanitize import sanitize_log_value
+from app.services.zcc.ingest_media_prep import PreparedImportMedia, _resolve_conflict_strategy
+from app.services.zcc.media_and_serialization import (
+    _extract_character_unsupported_fields,
+    _extract_persona_unsupported_fields,
+)
+from app.services.zcc.staging import _resolve_zip_member
+
+logger = logging.getLogger("cybercantina.import_export")
+
+
+def _write_portrait_asset(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile,
+    *,
+    user_id: str,
+    actor_user: UserProfile | None,
+    entity_scope: str,
+    zip_member: str,
+    pre_bytes: bytes | None,
+    written_files: list[Path],
+    registered_asset_ids: list[str],
+) -> str:
+    p_asset_id = f"por_{uuid.uuid4().hex[:10]}"
+    filename = f"{p_asset_id}.webp"
+    target_path = safe_resolve_asset_path("images", filename, media_dir=repo.media_dir)
+    webp_bytes = (
+        pre_bytes
+        if pre_bytes is not None
+        else render_webp_bytes(zf.read(zip_member), square_crop=True, max_size=512)
+    )
+    if actor_user is not None:
+        enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path)
+    else:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_bytes(webp_bytes)
+    written_files.append(target_path)
+    repo.register_media_asset(
+        asset_id=p_asset_id,
+        owner_id=user_id,
+        entity_scope=entity_scope,
+        media_type="image",
+        role="portrait",
+        filename=filename,
+        mime_type="image/webp",
+        byte_size=len(webp_bytes),
+    )
+    registered_asset_ids.append(p_asset_id)
+    return build_asset_url(p_asset_id)
+
+
+def _write_gallery_asset_and_video(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile,
+    *,
+    user_id: str,
+    actor_user: UserProfile | None,
+    entity_scope: str,
+    entity_idx: int,
+    g_idx: int,
+    g_item: dict[str, Any],
+    zip_member: str,
+    prep: PreparedImportMedia,
+    pre_map: dict[tuple[int, str, str], bytes],
+    written_files: list[Path],
+    registered_asset_ids: list[str],
+) -> GalleryImage:
+    g_id = f"img_{uuid.uuid4().hex[:10]}"
+    filename = f"{g_id}.webp"
+    target_path = safe_resolve_asset_path("images", filename, media_dir=repo.media_dir)
+    pre = pre_map.get((entity_idx, "gallery", str(g_idx)))
+    webp_bytes = (
+        pre
+        if pre is not None
+        else render_webp_bytes(zf.read(zip_member), square_crop=False, max_size=1920)
+    )
+    if actor_user is not None:
+        enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path)
+    else:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        target_path.write_bytes(webp_bytes)
+    written_files.append(target_path)
+    caption_str = str(g_item.get("caption") or "")
+    repo.register_media_asset(
+        asset_id=g_id,
+        owner_id=user_id,
+        entity_scope=entity_scope,
+        media_type="image",
+        role="album",
+        filename=filename,
+        mime_type="image/webp",
+        byte_size=len(webp_bytes),
+        label=caption_str,
+    )
+    registered_asset_ids.append(g_id)
+    staged_v = prep.staged_videos.get((entity_scope, entity_idx, g_idx))
+    if staged_v is not None:
+        v_src, v_probe = staged_v
+        vid_id = f"vid_{uuid.uuid4().hex[:10]}"
+        vid_fname = f"{vid_id}{v_probe.extension}"
+        vid_dst = safe_resolve_asset_path("videos", vid_fname, media_dir=repo.media_dir)
+        if actor_user is not None:
+            enforce_quota_and_commit_staged_files(repo, actor_user, [(v_src, vid_dst)])
+        else:
+            vid_dst.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(v_src, vid_dst)
+        written_files.append(vid_dst)
+        repo.attach_or_replace_linked_video(
+            g_id,
+            video_id=vid_id,
+            owner_id=user_id,
+            entity_scope=entity_scope,
+            filename=vid_fname,
+            mime_type=v_probe.mime_type,
+            byte_size=v_probe.byte_size,
+            duration_ms=v_probe.duration_ms,
+            width=v_probe.width,
+            height=v_probe.height,
+            label=caption_str,
+        )
+    return GalleryImage(
+        id=g_id,
+        url=build_asset_url(g_id),
+        caption=caption_str,
+        created_at=str(g_item.get("created_at") or utc_now_iso()),
+    )
+
+
+def _ingest_single_persona(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile,
+    p: dict[str, Any],
+    p_idx: int,
+    *,
+    user_id: str,
+    actor_user: UserProfile | None,
+    strategy: str,
+    eff_images: bool,
+    prep: PreparedImportMedia,
+    zip_names: set[str],
+    id_remap: dict[str, str],
+    written_files: list[Path],
+    registered_asset_ids: list[str],
+) -> str:
+    old_p_id = str(p.get("id") or "")
+    p_name = str(p.get("name") or "Unnamed Persona").strip()
+    new_p_id = f"persona_{uuid.uuid4().hex[:10]}"
+    id_remap[old_p_id] = new_p_id
+    final_name = p_name
+    if strategy == "copy":
+        existing = [
+            ep for ep in repo.list_personas(owner_id=user_id) if ep.name.strip().lower() == p_name.lower()
+        ]
+        if existing:
+            final_name = f"{p_name} (Imported)"
+
+    try:
+        persona_unsupported = _extract_persona_unsupported_fields(p, strict=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    new_portrait_url: str | None = None
+    new_persona_gallery: list[GalleryImage] = []
+    if eff_images:
+        raw_portrait = p.get("portrait_url")
+        if isinstance(raw_portrait, str) and raw_portrait.strip():
+            zip_member = _resolve_zip_member(raw_portrait, zip_names)
+            if zip_member:
+                new_portrait_url = _write_portrait_asset(
+                    repo,
+                    zf,
+                    user_id=user_id,
+                    actor_user=actor_user,
+                    entity_scope="persona",
+                    zip_member=zip_member,
+                    pre_bytes=prep.pre_rendered_persona_media.get((p_idx, "portrait", "default")),
+                    written_files=written_files,
+                    registered_asset_ids=registered_asset_ids,
+                )
+            elif raw_portrait.strip().startswith(("http://", "https://")):
+                new_portrait_url = raw_portrait.strip()
+
+        for g_idx, g_item in enumerate(p.get("gallery") or []):
+            if not isinstance(g_item, dict):
+                continue
+            rel_path = str(g_item.get("url") or "").strip()
+            zip_member = _resolve_zip_member(rel_path, zip_names)
+            if zip_member:
+                new_persona_gallery.append(
+                    _write_gallery_asset_and_video(
+                        repo,
+                        zf,
+                        user_id=user_id,
+                        actor_user=actor_user,
+                        entity_scope="persona",
+                        entity_idx=p_idx,
+                        g_idx=g_idx,
+                        g_item=g_item,
+                        zip_member=zip_member,
+                        prep=prep,
+                        pre_map=prep.pre_rendered_persona_media,
+                        written_files=written_files,
+                        registered_asset_ids=registered_asset_ids,
+                    )
+                )
+            elif rel_path.startswith(("http://", "https://")):
+                new_persona_gallery.append(GalleryImage.model_validate(g_item))
+
+    raw_age = p.get("age")
+    persona_payload = PersonaCreatePayload(
+        name=final_name,
+        tagline=str(p.get("tagline") or ""),
+        species=p.get("species") or "Human",
+        age=str(raw_age) if raw_age is not None else None,
+        age_is_secret=True if p.get("age_is_secret") is None else bool(p.get("age_is_secret")),
+        sex=p.get("sex") or "",
+        pronouns=p.get("pronouns") or "",
+        persona_bio=p.get("persona_bio") or "",
+        tags=p.get("tags") or [],
+        build_and_height=p.get("build_and_height") or "",
+        distinctive_features=p.get("distinctive_features") or [],
+        physical_appearance="",
+        equipped=p.get("equipped") or [],
+        inventory=p.get("inventory") or [],
+        lore_entries=p.get("lore_entries") or [],
+        portrait_url=new_portrait_url,
+        gallery=new_persona_gallery,
+        unsupported_fields=persona_unsupported,
+    )
+    repo.create_persona(persona_payload, owner_id=user_id, persona_id=new_p_id)
+    return final_name
+
+
+def ingest_personas(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile,
+    req: ImportCommitRequest,
+    prep: PreparedImportMedia,
+    *,
+    personas_data: list[dict[str, Any]],
+    user_id: str,
+    actor_user: UserProfile | None,
+    has_campaigns: bool,
+    standalone_campaign_assets: bool,
+    campaign_persona_ids: set[str],
+    eff_images: bool,
+    zip_names: set[str],
+    id_remap: dict[str, str],
+    imported_personas: list[str],
+    skipped_entities: list[str],
+    errors: list[str],
+) -> None:
+    """Ingest user personas and their portrait/gallery media assets."""
+    for p_idx, p in enumerate(personas_data):
+        old_p_id = str(p.get("id") or "")
+        p_name = str(p.get("name") or "Unnamed Persona").strip()
+        if has_campaigns and old_p_id in campaign_persona_ids and not standalone_campaign_assets:
+            continue
+        strategy = _resolve_conflict_strategy(req, old_p_id, p_name)
+        if strategy == "skip":
+            skipped_entities.append(f"Persona: {p_name}")
+            continue
+
+        registered_asset_ids: list[str] = []
+        written_files: list[Path] = []
+        try:
+            final_name = _ingest_single_persona(
+                repo,
+                zf,
+                p,
+                p_idx,
+                user_id=user_id,
+                actor_user=actor_user,
+                strategy=strategy,
+                eff_images=eff_images,
+                prep=prep,
+                zip_names=zip_names,
+                id_remap=id_remap,
+                written_files=written_files,
+                registered_asset_ids=registered_asset_ids,
+            )
+            imported_personas.append(final_name)
+        except HTTPException:
+            for aid in registered_asset_ids:
+                repo.delete_media_asset(aid)
+            for pf in written_files:
+                pf.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            for aid in registered_asset_ids:
+                repo.delete_media_asset(aid)
+            for pf in written_files:
+                pf.unlink(missing_ok=True)
+            logger.exception(
+                "Failed importing persona '%s': %s",
+                sanitize_log_value(p_name),
+                sanitize_log_value(exc),
+            )
+            errors.append(f"Persona '{p_name}': {exc}")
+
+
+def _ingest_single_character(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile,
+    c: dict[str, Any],
+    c_idx: int,
+    *,
+    user_id: str,
+    actor_user: UserProfile | None,
+    strategy: str,
+    is_campaign_private_char: bool,
+    eff_images: bool,
+    prep: PreparedImportMedia,
+    zip_names: set[str],
+    id_remap: dict[str, str],
+    written_files: list[Path],
+    registered_asset_ids: list[str],
+) -> tuple[str, str]:
+    old_c_id = str(c.get("id") or "")
+    c_name = str(c.get("name") or "Unnamed Character").strip()
+    new_c_id = f"char_{uuid.uuid4().hex[:10]}"
+    id_remap[old_c_id] = new_c_id
+    final_name = c_name
+    if not is_campaign_private_char and strategy == "copy":
+        existing = [
+            ec
+            for ec in repo.list_characters(include_pending_deletion=False, owner_id=user_id)
+            if ec.name.strip().lower() == c_name.lower()
+        ]
+        if existing:
+            final_name = f"{c_name} (Imported)"
+
+    raw_world_id = c.get("world_id")
+    new_world_id = id_remap.get(raw_world_id) if raw_world_id else None
+
+    new_portraits: dict[str, str] = {}
+    new_gallery: list[GalleryImage] = []
+    if eff_images:
+        for emotion, rel_path in (c.get("portraits") or {}).items():
+            clean_emotion = str(emotion).strip().lower()
+            zip_member = _resolve_zip_member(rel_path, zip_names)
+            if zip_member and clean_emotion in VALID_EMOTIONS:
+                new_portraits[clean_emotion] = _write_portrait_asset(
+                    repo,
+                    zf,
+                    user_id=user_id,
+                    actor_user=actor_user,
+                    entity_scope="character",
+                    zip_member=zip_member,
+                    pre_bytes=prep.pre_rendered_media.get((c_idx, "portrait", clean_emotion)),
+                    written_files=written_files,
+                    registered_asset_ids=registered_asset_ids,
+                )
+            elif isinstance(rel_path, str) and rel_path.startswith(("http://", "https://")):
+                new_portraits[clean_emotion] = rel_path
+
+        for g_idx, g_item in enumerate(c.get("gallery") or []):
+            if not isinstance(g_item, dict):
+                continue
+            rel_path = str(g_item.get("url") or "").strip()
+            zip_member = _resolve_zip_member(rel_path, zip_names)
+            if zip_member:
+                new_gallery.append(
+                    _write_gallery_asset_and_video(
+                        repo,
+                        zf,
+                        user_id=user_id,
+                        actor_user=actor_user,
+                        entity_scope="character",
+                        entity_idx=c_idx,
+                        g_idx=g_idx,
+                        g_item=g_item,
+                        zip_member=zip_member,
+                        prep=prep,
+                        pre_map=prep.pre_rendered_media,
+                        written_files=written_files,
+                        registered_asset_ids=registered_asset_ids,
+                    )
+                )
+            elif rel_path.startswith(("http://", "https://")):
+                new_gallery.append(GalleryImage.model_validate(g_item))
+
+    clean_equipped = []
+    for it in c.get("equipped", []):
+        it_copy = dict(it) if isinstance(it, dict) else {"name": str(it)}
+        if it_copy.get("lore_id"):
+            it_copy["lore_id"] = id_remap.get(it_copy["lore_id"])
+        clean_equipped.append(it_copy)
+
+    clean_inventory = []
+    for it in c.get("inventory", []):
+        it_copy = dict(it) if isinstance(it, dict) else {"name": str(it)}
+        if it_copy.get("lore_id"):
+            it_copy["lore_id"] = id_remap.get(it_copy["lore_id"])
+        clean_inventory.append(it_copy)
+
+    try:
+        unsupported_fields = _extract_character_unsupported_fields(c, strict=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    raw_char_age = c.get("age")
+    draft = CharacterWizardDraft(
+        name=final_name,
+        tagline=c.get("tagline") or "",
+        character_bio=c.get("character_bio") or "",
+        physical_appearance="",
+        species=c.get("species") or "Human",
+        sex=c.get("sex") or "",
+        pronouns=c.get("pronouns") or "",
+        age=str(raw_char_age) if raw_char_age is not None else "",
+        build_and_height=c.get("build_and_height") or "",
+        distinctive_features=c.get("distinctive_features") or [],
+        posture=c.get("posture") or "",
+        mannerisms=c.get("mannerisms") or [],
+        modifications=[],
+        visual_aesthetic=c.get("visual_aesthetic") or "",
+        personality_traits=c.get("personality_traits") or [],
+        core_persona=c.get("core_persona") or "",
+        moral_code=c.get("moral_code") or [],
+        quirks_flaws=c.get("quirks_flaws") or [],
+        communication_style=c.get("communication_style") or [],
+        initial_message=c.get("initial_message") or "",
+        equipped=clean_equipped,
+        inventory=clean_inventory,
+        voice_anchors=c.get("voice_anchors") or [],
+        baseline_psyche=c.get("baseline_psyche") or {},
+        memory_shards=c.get("memory_shards") or [],
+        tags=c.get("tags") or [],
+        creator=c.get("creator") or "",
+        creator_notes=c.get("creator_notes") or "",
+        portraits=new_portraits,
+        gallery=new_gallery,
+        unsupported_fields=unsupported_fields,
+    )
+    repo.create_character_from_draft(
+        draft=draft, world_id=new_world_id, character_id=new_c_id, owner_id=user_id
+    )
+    return new_c_id, final_name
+
+
+def ingest_characters(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile,
+    req: ImportCommitRequest,
+    prep: PreparedImportMedia,
+    *,
+    characters_data: list[dict[str, Any]],
+    user_id: str,
+    actor_user: UserProfile | None,
+    has_campaigns: bool,
+    standalone_campaign_assets: bool,
+    campaign_char_ids: set[str],
+    eff_images: bool,
+    zip_names: set[str],
+    id_remap: dict[str, str],
+    imported_characters: list[str],
+    campaign_private_char_ids: set[str],
+    skipped_entities: list[str],
+    errors: list[str],
+) -> None:
+    """Ingest characters, CoW unsupported fields, portraits, galleries, and videos."""
+    for c_idx, c in enumerate(characters_data):
+        old_c_id = str(c.get("id") or "")
+        c_name = str(c.get("name") or "Unnamed Character").strip()
+        strategy = _resolve_conflict_strategy(req, old_c_id, c_name)
+
+        is_camp_char = has_campaigns and old_c_id in campaign_char_ids
+        is_campaign_private_char = False
+        if is_camp_char and not standalone_campaign_assets:
+            is_campaign_private_char = True
+        elif strategy == "skip":
+            skipped_entities.append(f"Character: {c_name}")
+            if is_camp_char:
+                is_campaign_private_char = True
+            else:
+                continue
+
+        registered_asset_ids: list[str] = []
+        written_files: list[Path] = []
+        try:
+            new_c_id, final_name = _ingest_single_character(
+                repo,
+                zf,
+                c,
+                c_idx,
+                user_id=user_id,
+                actor_user=actor_user,
+                strategy=strategy,
+                is_campaign_private_char=is_campaign_private_char,
+                eff_images=eff_images,
+                prep=prep,
+                zip_names=zip_names,
+                id_remap=id_remap,
+                written_files=written_files,
+                registered_asset_ids=registered_asset_ids,
+            )
+            if is_campaign_private_char:
+                campaign_private_char_ids.add(new_c_id)
+            else:
+                imported_characters.append(final_name)
+        except HTTPException:
+            for aid in registered_asset_ids:
+                repo.delete_media_asset(aid)
+            for cf in written_files:
+                cf.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            for aid in registered_asset_ids:
+                repo.delete_media_asset(aid)
+            for cf in written_files:
+                cf.unlink(missing_ok=True)
+            logger.exception(
+                "Failed importing character '%s': %s",
+                sanitize_log_value(c_name),
+                sanitize_log_value(exc),
+            )
+            errors.append(f"Character '{c_name}': {exc}")

@@ -1,0 +1,387 @@
+"""Turn graph helpers, entity/spatial ID remappers, and embedding resolution for .zcc campaigns."""
+
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from app.db.vector_math import combine_entry_text, embed_text_sync
+
+SPECIAL_ACTOR_IDS = frozenset({"__solo__", "__narrator__", "__arrival__", "user"})
+
+
+@dataclass
+class ExtractedCampaignBundle:
+    """Self-contained campaign payload plus referenced base entity IDs for .zcc v2 packaging."""
+
+    campaign_payload: dict[str, Any]
+    world_id: str
+    character_ids: list[str]
+    persona_id: str | None
+
+
+def _compute_active_turn_chain(
+    turn_rows: list[dict[str, Any]],
+    active_leaf_turn_id: str | None,
+) -> set[str]:
+    """Walk parent_turn_id from active_leaf_turn_id back to Turn #0."""
+    by_id = {str(r["id"]): r for r in turn_rows}
+    if not active_leaf_turn_id or active_leaf_turn_id not in by_id:
+        if not turn_rows:
+            return set()
+        deepest = max(
+            turn_rows,
+            key=lambda r: (int(r.get("depth_index") or 0), str(r.get("created_at") or "")),
+        )
+        active_leaf_turn_id = str(deepest["id"])
+
+    chain: set[str] = set()
+    curr: str | None = active_leaf_turn_id
+    while curr and curr in by_id and curr not in chain:
+        chain.add(curr)
+        parent = by_id[curr].get("parent_turn_id")
+        curr = str(parent) if parent else None
+    return chain
+
+
+def _topological_sort_turns(turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Order turn rows so every parent_turn_id appears before its children."""
+    by_id = {str(t["id"]): t for t in turns}
+    ordered: list[dict[str, Any]] = []
+    visited: set[str] = set()
+
+    def visit(tid: str) -> None:
+        if tid in visited:
+            return
+        row = by_id.get(tid)
+        if row is None:
+            return
+        parent = row.get("parent_turn_id")
+        if parent and str(parent) in by_id and str(parent) != tid:
+            visit(str(parent))
+        if tid not in visited:
+            visited.add(tid)
+            ordered.append(row)
+
+    for t in sorted(
+        turns,
+        key=lambda r: (
+            int(r.get("depth_index") or 0),
+            str(r.get("created_at") or ""),
+            str(r.get("id") or ""),
+        ),
+    ):
+        visit(str(t["id"]))
+    return ordered
+
+
+def _remap_id(val: Any, id_remap: dict[str, str]) -> Any:
+    if not isinstance(val, str) or not val:
+        return val
+    if val in SPECIAL_ACTOR_IDS:
+        return val
+    return id_remap.get(val, val)
+
+
+def _remap_movement_plan_dict(
+    plan: dict[str, Any], id_remap: dict[str, str]
+) -> dict[str, Any] | None:
+    mp_copy = dict(plan)
+    if isinstance(mp_copy.get("target_location_ids"), list):
+        mp_copy["target_location_ids"] = [
+            _remap_id(str(loc_id), id_remap) for loc_id in mp_copy["target_location_ids"]
+        ]
+    dropped_active_stop = False
+    if mp_copy.get("mode") == "routine" and isinstance(mp_copy.get("routine_entries"), list):
+        remapped_entries: list[Any] = []
+        index_map: dict[int, int] = {}
+        for orig_idx, entry in enumerate(mp_copy["routine_entries"]):
+            if not isinstance(entry, dict):
+                continue
+            raw_loc = str(entry.get("location_id") or "").strip()
+            if not raw_loc or raw_loc not in id_remap:
+                continue
+            index_map[orig_idx] = len(remapped_entries)
+            e_copy = dict(entry)
+            e_copy["location_id"] = id_remap[raw_loc]
+            remapped_entries.append(e_copy)
+        if not remapped_entries:
+            return None
+        mp_copy["routine_entries"] = remapped_entries
+        try:
+            raw_target_idx = int(mp_copy.get("target_index", 0) or 0)
+        except (TypeError, ValueError):
+            raw_target_idx = 0
+        if raw_target_idx in index_map:
+            mp_copy["target_index"] = index_map[raw_target_idx]
+        else:
+            dropped_active_stop = True
+            mp_copy["target_index"] = 0
+            mp_copy["scheduled_arrival_at"] = None
+            mp_copy["scheduled_departure_at"] = None
+            mp_copy["in_transit"] = False
+            mp_copy["leg_elapsed_minutes"] = 0.0
+            mp_copy["waypoints"] = []
+    if mp_copy.get("delayed_target_location_id"):
+        raw_delayed = str(mp_copy["delayed_target_location_id"]).strip()
+        if raw_delayed in id_remap:
+            mp_copy["delayed_target_location_id"] = id_remap[raw_delayed]
+        else:
+            mp_copy["delayed_target_location_id"] = None
+            mp_copy["delayed_target_time"] = None
+            mp_copy["delayed_label"] = None
+            mp_copy["intended_departure_time"] = None
+            mp_copy["late_by_minutes"] = 0
+    if not dropped_active_stop and isinstance(mp_copy.get("waypoints"), list):
+        raw_wps = [str(wp_id) for wp_id in mp_copy["waypoints"]]
+        mapped_wps = [id_remap[wp] for wp in raw_wps if wp in id_remap]
+        mp_copy["waypoints"] = mapped_wps
+        if len(mapped_wps) < len(raw_wps):
+            mp_copy["in_transit"] = False
+            mp_copy["leg_elapsed_minutes"] = 0.0
+    for ov_key in ("known_secret_links", "bypass_blocked_links"):
+        if isinstance(mp_copy.get(ov_key), list):
+            new_ov_list: list[Any] = []
+            for ov in mp_copy[ov_key]:
+                if isinstance(ov, dict):
+                    raw_from = str(ov.get("from_location_id") or "").strip()
+                    raw_to = str(ov.get("to_location_id") or "").strip()
+                    if raw_from not in id_remap or raw_to not in id_remap:
+                        continue
+                    mapped_from = id_remap[raw_from]
+                    mapped_to = id_remap[raw_to]
+                    if mapped_from == mapped_to:
+                        continue
+                    ov_c = dict(ov)
+                    ov_c["from_location_id"] = mapped_from
+                    ov_c["to_location_id"] = mapped_to
+                    new_ov_list.append(ov_c)
+            mp_copy[ov_key] = new_ov_list
+    return mp_copy
+
+
+def _remap_movement_plan_json(raw_json: Any, id_remap: dict[str, str]) -> str | None:
+    if not raw_json or not isinstance(raw_json, str):
+        return None
+    stripped = raw_json.strip()
+    if not stripped or stripped in ("null", "None", "{}"):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except Exception:
+        return raw_json
+    if not isinstance(parsed, dict):
+        return raw_json
+    remapped = _remap_movement_plan_dict(parsed, id_remap)
+    return json.dumps(remapped) if remapped is not None else None
+
+
+def _remap_join_meta_json(raw_json: Any, id_remap: dict[str, str]) -> str | None:
+    if not raw_json or not isinstance(raw_json, str):
+        return None
+    stripped = raw_json.strip()
+    if not stripped or stripped in ("null", "None", "{}"):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    out = dict(parsed)
+    for key in ("joined_at_turn_id", "join_location_id", "witness_from_turn_id"):
+        if isinstance(out.get(key), str) and out[key]:
+            out[key] = _remap_id(out[key], id_remap)
+    return json.dumps(out)
+
+
+def _remap_party_dict(party: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any]:
+    p_copy = dict(party)
+    if isinstance(p_copy.get("member_ids"), list):
+        p_copy["member_ids"] = [_remap_id(mid, id_remap) for mid in p_copy["member_ids"]]
+    if isinstance(p_copy.get("leader_id"), str):
+        p_copy["leader_id"] = _remap_id(p_copy["leader_id"], id_remap)
+    if isinstance(p_copy.get("location_id"), str):
+        p_copy["location_id"] = _remap_id(p_copy["location_id"], id_remap)
+    if isinstance(p_copy.get("formed_at_turn_id"), str) and p_copy["formed_at_turn_id"]:
+        p_copy["formed_at_turn_id"] = _remap_id(p_copy["formed_at_turn_id"], id_remap)
+    if isinstance(p_copy.get("movement_plan"), dict):
+        p_copy["movement_plan"] = _remap_movement_plan_dict(p_copy["movement_plan"], id_remap)
+    return p_copy
+
+
+def _remap_memory_shards_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "[]"
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return "[]"
+
+    remapped: list[Any] = []
+    for shard in parsed:
+        if not isinstance(shard, dict):
+            continue
+        shard_copy = dict(shard)
+        anchor = shard_copy.get("anchor_turn_id")
+        if isinstance(anchor, str) and anchor.strip():
+            mapped_anchor = id_remap.get(anchor.strip())
+            if not mapped_anchor:
+                continue
+            shard_copy["anchor_turn_id"] = mapped_anchor
+        sup = shard_copy.get("superseded_at_turn_id")
+        if isinstance(sup, str) and sup.strip():
+            shard_copy["superseded_at_turn_id"] = id_remap.get(sup.strip())
+        sup_list = shard_copy.get("superseded_at_turn_ids")
+        if isinstance(sup_list, list):
+            remapped_sups: list[str] = []
+            for tid in sup_list:
+                if isinstance(tid, str) and tid.strip():
+                    mapped_tid = id_remap.get(tid.strip())
+                    if mapped_tid and mapped_tid not in remapped_sups:
+                        remapped_sups.append(mapped_tid)
+            shard_copy["superseded_at_turn_ids"] = remapped_sups
+        remapped.append(shard_copy)
+    return json.dumps(remapped)
+
+
+def _remap_list_items_field(
+    items: list[Any], field: str, id_remap: dict[str, str]
+) -> list[Any]:
+    out: list[Any] = []
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get(field), str) and item[field]:
+            item_copy = dict(item)
+            item_copy[field] = _remap_id(item_copy[field], id_remap)
+            out.append(item_copy)
+        else:
+            out.append(item)
+    return out
+
+
+def _remap_keyed_dict_and_field(
+    mapping: dict[str, Any], field: str, id_remap: dict[str, str]
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, val in mapping.items():
+        mapped_k = str(_remap_id(key, id_remap))
+        if isinstance(val, dict) and isinstance(val.get(field), str) and val[field]:
+            val_copy = dict(val)
+            val_copy[field] = _remap_id(val_copy[field], id_remap)
+            out[mapped_k] = val_copy
+        else:
+            out[mapped_k] = val
+    return out
+
+
+def _remap_id_list_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return raw_json
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return json.dumps(parsed)
+    remapped = [_remap_id(item, id_remap) for item in parsed]
+    return json.dumps(remapped)
+
+
+def _remap_parties_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return raw_json
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return json.dumps(parsed)
+    out = [
+        _remap_party_dict(party, id_remap) if isinstance(party, dict) else party
+        for party in parsed
+    ]
+    return json.dumps(out)
+
+
+def _remap_items_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return raw_json
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return json.dumps(parsed)
+    out: list[Any] = []
+    for item in parsed:
+        if isinstance(item, dict):
+            it_copy = dict(item)
+            if it_copy.get("lore_id"):
+                it_copy["lore_id"] = id_remap.get(str(it_copy["lore_id"]), it_copy["lore_id"])
+            out.append(it_copy)
+        else:
+            out.append(item)
+    return json.dumps(out)
+
+
+def _remap_dict_keys_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return raw_json
+    elif isinstance(raw_json, dict):
+        parsed = raw_json
+    else:
+        return "{}"
+    if not isinstance(parsed, dict):
+        return json.dumps(parsed)
+    remapped = {str(_remap_id(k, id_remap)): v for k, v in parsed.items()}
+    return json.dumps(remapped)
+
+
+def _resolve_embedding_blob(
+    *,
+    title: str,
+    content: str,
+    keywords_json: str,
+    embedding_blob_b64: str | None,
+    embedding_fingerprint: str | None,
+    current_fp: str,
+) -> tuple[bytes, str]:
+    """Reuse embedding_blob when fingerprint matches; otherwise re-embed with current embedder."""
+    if embedding_blob_b64 and embedding_fingerprint == current_fp:
+        try:
+            decoded = base64.b64decode(embedding_blob_b64.encode("ascii"), validate=True)
+            if decoded and len(decoded) % 4 == 0:
+                return decoded, current_fp
+        except Exception:
+            pass
+
+    try:
+        kws = json.loads(keywords_json) if isinstance(keywords_json, str) else []
+        if not isinstance(kws, list):
+            kws = []
+    except Exception:
+        kws = []
+    combined = combine_entry_text(title, content, [str(k) for k in kws])
+    vec = embed_text_sync(combined)
+    return np.asarray(vec, dtype=np.float32).tobytes(), current_fp
