@@ -1,7 +1,12 @@
-import fs from "node:fs";
-import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import agentChangesModalRaw from "../inspector/AgentChangesModal.tsx?raw";
+import newCampaignModalRaw from "../NewCampaignModal.tsx?raw";
+import partyManagementModalRaw from "../party/PartyManagementModal.tsx?raw";
+import modelConfigWizardModalRaw from "../providers/wizard/ModelConfigWizardModal.tsx?raw";
+import branchGraphCanvasRaw from "../story/BranchGraphCanvas.tsx?raw";
+import worldCodexTabRaw from "../world/WorldCodexTab.tsx?raw";
+import worldInspectorModalRaw from "../world/WorldInspectorModal.tsx?raw";
 import type {
   AppSettings,
   CampaignStateBundle,
@@ -427,12 +432,13 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
     expect(newCampHtml).toContain("Launch Campaign");
   });
 
-  it("verifies styles.css imports all 21 split partials in order, removes legacy monoliths, keeps every partial <= 1200 LOC, and keeps 15-responsive.css last", () => {
-    const frontendSrcDir = path.resolve(__dirname, "../..");
-    const manifestPath = path.join(frontendSrcDir, "styles.css");
-    const stylesDir = path.join(frontendSrcDir, "styles");
-    const manifest = fs.readFileSync(manifestPath, "utf-8");
-
+  it("verifies styles.css imports all 21 split partials in order, removes legacy monoliths, keeps every partial <= 1200 LOC, and keeps 15-responsive.css last", async () => {
+    const nodeFsSpecifier = "node:fs";
+    const fs = (await import(/* @vite-ignore */ nodeFsSpecifier)) as {
+      readFileSync: (fileUrl: URL, encoding: "utf-8") => string;
+      readdirSync: (dirUrl: URL) => string[];
+    };
+    const manifest = fs.readFileSync(new URL("../../styles.css", import.meta.url), "utf-8");
     const imports = Array.from(manifest.matchAll(/@import\s+"\.\/styles\/([^"]+)";/g)).map(
       (m) => m[1]
     );
@@ -480,13 +486,17 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       "13-parties-and-map-search.css",
       "14-story-and-bookmarks.css",
     ];
-    const filesOnDisk = fs.readdirSync(stylesDir).filter((f) => f.endsWith(".css"));
+    const filesOnDisk = fs
+      .readdirSync(new URL("../../styles/", import.meta.url))
+      .filter((f) => f.endsWith(".css"));
     for (const legacy of removedLegacy) {
       expect(filesOnDisk).not.toContain(legacy);
     }
     for (const partial of expectedOrder) {
       expect(filesOnDisk).toContain(partial);
-      const loc = fs.readFileSync(path.join(stylesDir, partial), "utf-8").split("\n").length;
+      const loc = fs
+        .readFileSync(new URL(`../../styles/${partial}`, import.meta.url), "utf-8")
+        .split("\n").length;
       expect(loc).toBeLessThanOrEqual(1200);
     }
   });
@@ -501,18 +511,17 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
   });
 
   it("keeps all 7 decomposed shell components within their FRD LOC caps", () => {
-    const frontendSrcDir = path.resolve(__dirname, "../..");
-    const shellCaps: Array<[string, number]> = [
-      ["components/inspector/AgentChangesModal.tsx", 180],
-      ["components/party/PartyManagementModal.tsx", 350],
-      ["components/providers/wizard/ModelConfigWizardModal.tsx", 480],
-      ["components/story/BranchGraphCanvas.tsx", 350],
-      ["components/world/WorldCodexTab.tsx", 350],
-      ["components/world/WorldInspectorModal.tsx", 450],
-      ["components/NewCampaignModal.tsx", 400],
+    const shellCaps: Array<[string, string, number]> = [
+      ["components/inspector/AgentChangesModal.tsx", agentChangesModalRaw, 180],
+      ["components/party/PartyManagementModal.tsx", partyManagementModalRaw, 350],
+      ["components/providers/wizard/ModelConfigWizardModal.tsx", modelConfigWizardModalRaw, 480],
+      ["components/story/BranchGraphCanvas.tsx", branchGraphCanvasRaw, 350],
+      ["components/world/WorldCodexTab.tsx", worldCodexTabRaw, 350],
+      ["components/world/WorldInspectorModal.tsx", worldInspectorModalRaw, 450],
+      ["components/NewCampaignModal.tsx", newCampaignModalRaw, 400],
     ];
-    for (const [relPath, maxLoc] of shellCaps) {
-      const loc = fs.readFileSync(path.join(frontendSrcDir, relPath), "utf-8").split("\n").length;
+    for (const [relPath, sourceRaw, maxLoc] of shellCaps) {
+      const loc = sourceRaw.split("\n").length;
       expect(loc, `${relPath} exceeded FRD cap (${loc} > ${maxLoc})`).toBeLessThanOrEqual(maxLoc);
     }
   });
