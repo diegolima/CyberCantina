@@ -82,7 +82,8 @@ export const CanvasMovementOverlay: React.FC<CanvasMovementOverlayProps> = ({
   const renderedEdgeByPairKey = new Map<string, RenderedEdgeModel>();
   for (const re of renderedEdges) {
     const key = canonicalLocationPairKey(re.edge.sourceNodeId, re.edge.targetNodeId);
-    if (!renderedEdgeByPairKey.has(key)) {
+    const existing = renderedEdgeByPairKey.get(key);
+    if (!existing || (!existing.showLabel && re.showLabel)) {
       renderedEdgeByPairKey.set(key, re);
     }
   }

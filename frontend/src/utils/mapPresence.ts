@@ -12,7 +12,6 @@ import {
 import {
   buildRevealedEdgeSetAndPairs,
   computeNonSecretReachableLocationIds,
-  getCharacterEffectiveMovementPlan,
   isCharacterInTransit,
   isMovementEdgeRevealed,
 } from "./movementHelpers";
@@ -85,25 +84,17 @@ export function canonicalLocationPairKey(a: string, b: string): string {
   return a <= b ? `${a}|${b}` : `${b}|${a}`;
 }
 
-function buildPartyLookup(parties: readonly PartyRecord[]): {
-  partyByMemberId: Map<string, PartyRecord>;
-  npcPartyMemberIds: Set<string>;
-} {
+function buildPartyLookup(parties: readonly PartyRecord[]): Map<string, PartyRecord> {
   const partyByMemberId = new Map<string, PartyRecord>();
-  const npcPartyMemberIds = new Set<string>();
   for (const p of parties) {
-    const isPlayerParty = p.member_ids.includes(USER_PARTY_MEMBER_ID);
     for (const mid of p.member_ids) {
       if (mid === USER_PARTY_MEMBER_ID) continue;
       if (!partyByMemberId.has(mid)) {
         partyByMemberId.set(mid, p);
       }
-      if (!isPlayerParty) {
-        npcPartyMemberIds.add(mid);
-      }
     }
   }
-  return { partyByMemberId, npcPartyMemberIds };
+  return partyByMemberId;
 }
 
 function findVisibleTransitEdge(
@@ -289,7 +280,8 @@ export function computeVisibleMapPresence(params: {
     return playerReachableIds ? playerReachableIds.has(locId) : false;
   };
 
-  const { partyByMemberId, npcPartyMemberIds } = buildPartyLookup(parties);
+  const partyByMemberId = buildPartyLookup(parties);
+  const handledPartyTransitMemberIds = new Set<string>();
   const hiddenCharacterIds = new Set<string>();
   const visibleStationaryLocationByCharId: Record<string, string> = {};
   const stationaryByLocationId: Record<string, MapOccupantItem[]> = {};
@@ -307,6 +299,7 @@ export function computeVisibleMapPresence(params: {
   for (const p of parties) {
     if (p.member_ids.includes(USER_PARTY_MEMBER_ID) || !p.movement_plan?.in_transit) continue;
     const memberIds = p.member_ids.filter((m) => m !== USER_PARTY_MEMBER_ID);
+    for (const mid of memberIds) handledPartyTransitMemberIds.add(mid);
     const unit = tryBuildVisibleTransitUnit({
       unitKind: "party",
       unitId: p.id,
@@ -335,7 +328,7 @@ export function computeVisibleMapPresence(params: {
     const inTransit = isCharacterInTransit(cid, partiesArr, characterStates);
 
     if (inTransit) {
-      if (npcPartyMemberIds.has(cid)) continue;
+      if (handledPartyTransitMemberIds.has(cid)) continue;
       const unit = st.movement_plan
         ? tryBuildVisibleTransitUnit({
             unitKind: "solo",
@@ -391,16 +384,38 @@ export function computeVisibleMapPresence(params: {
   };
 }
 
+export function resolveActiveCampaignCharacterStates(
+  bundle: CampaignStateBundle,
+  primaryCharacterId?: string
+): Record<string, CharacterStateSnapshot> {
+  const primaryId = primaryCharacterId ?? bundle.campaign.character_id;
+  const allStates = bundle.character_states ?? {};
+  const withPrimary =
+    allStates[primaryId] || !bundle.current_character_state
+      ? allStates
+      : { ...allStates, [primaryId]: bundle.current_character_state };
+  const participantIds = bundle.campaign.participant_character_ids;
+  if (!participantIds || participantIds.length === 0) return withPrimary;
+  const allowed = new Set(participantIds);
+  const filtered: Record<string, CharacterStateSnapshot> = {};
+  for (const [cid, st] of Object.entries(withPrimary)) {
+    if (cid === primaryId || allowed.has(cid)) {
+      filtered[cid] = st;
+    }
+  }
+  return filtered;
+}
+
 export function computeBundleMapPresence(
   bundle: CampaignStateBundle,
-  effectiveStates: Record<string, CharacterStateSnapshot>,
+  effectiveStates?: Record<string, CharacterStateSnapshot>,
   extraRecords?: Record<string, CharacterRecord>
 ): VisibleMapPresenceModel {
   return computeVisibleMapPresence({
     locations: bundle.visible_locations ?? [],
     edges: bundle.visible_edges ?? [],
     parties: bundle.current_world_snapshot.parties ?? [],
-    characterStates: effectiveStates,
+    characterStates: effectiveStates ?? resolveActiveCampaignCharacterStates(bundle),
     characterRecords: { ...(extraRecords ?? {}), ...(bundle.character_records ?? {}) },
     activeLocationId: bundle.active_location.id,
     unlockLore: Boolean(bundle.campaign.world_settings?.unlock_lore),
@@ -444,29 +459,6 @@ export function resolveCharacterMapVisibility(params: {
   if (isInTransit) {
     const unit = presence.visibleTransitByCharId[characterId];
     if (!unit) {
-      const plan = getCharacterEffectiveMovementPlan(
-        characterId,
-        [...parties],
-        characterStates
-      );
-      if (
-        plan &&
-        plan.waypoints.length >= 2 &&
-        (!presence.playerReachableIds ||
-          (presence.playerReachableIds.has(plan.waypoints[0]) &&
-            presence.playerReachableIds.has(plan.waypoints[1])))
-      ) {
-        return {
-          isVisibleOnMap: true,
-          isInTransit: true,
-          safeElsewhereLocationName: undefined,
-          mapFocusTarget: {
-            kind: "transit",
-            fromLocationId: plan.waypoints[0],
-            toLocationId: plan.waypoints[1],
-          },
-        };
-      }
       return {
         isVisibleOnMap: false,
         isInTransit: true,

@@ -19,6 +19,8 @@ import {
 } from "../../utils/mapPresence";
 import { InspectorLocationCard } from "../inspector/InspectorLocationCard";
 import { MapDetailsDrawer } from "../map/MapDetailsDrawer";
+import { CanvasMovementOverlay } from "../map/canvas/CanvasMovementOverlay";
+import type { RenderedEdgeModel } from "../map/canvas/canvasTypes";
 import { SpatialTopologyView } from "../SpatialTopologyView";
 import {
   CONTAINER_DEPTH_LABELS,
@@ -340,6 +342,11 @@ describe("off-screen character visibility UI & Codex focus (v0.41)", () => {
       `data-minimap-transit="${canonicalLocationPairKey(locHub.id, locMarket.id)}"`
     );
     expect(htmlWithRouteHover).toContain(`data-minimap-route-to="${locMarket.id}"`);
+    // Regression check: route-to ray endpoints are trimmed inward away from tile centers (165, 118) -> (165, 46)
+    expect(htmlWithRouteHover).not.toContain(
+      'x1="165" y1="118" x2="165" y2="46" class="minimap-hover-route-ray"'
+    );
+    expect(htmlWithRouteHover).toContain('x1="165" y1="105" x2="165" y2="57" class="minimap-hover-route-ray"');
     expect(htmlWithRouteHover).toContain("minimap-selected-occupants");
     expect(htmlWithRouteHover).toContain("Lyra");
 
@@ -370,7 +377,122 @@ describe("off-screen character visibility UI & Codex focus (v0.41)", () => {
       />
     );
     expect(htmlWithRayHover).toContain("minimap-hover-highlight-ray");
+    expect(htmlWithRayHover).not.toContain(
+      'x1="165" y1="118" x2="165" y2="46" class="minimap-hover-highlight-ray"'
+    );
+    expect(htmlWithRayHover).toContain(
+      'x1="165" y1="105" x2="165" y2="57" class="minimap-hover-highlight-ray"'
+    );
     expect(htmlWithRayHover).toContain("Orin, Soren");
+  });
+
+  it("prefers showLabel=true rendered edge when positioning bidirectional mid-link transit badges", () => {
+    const presence = computeVisibleMapPresence({
+      locations: [locHub, locMarket],
+      edges: [eHubMarket, eMarketHub],
+      parties: [],
+      characterStates: {
+        [runner.id]: characterStates[runner.id],
+      },
+      characterRecords: charRecords,
+      activeLocationId: locHub.id,
+      unlockLore: false,
+    });
+    const projected = projectTopologyForDepth(null, [], [locHub, locMarket], [eHubMarket, eMarketHub], locHub.id, {});
+    const projectedPresence = projectFullMapPresence(presence, {
+      visibleLocationIds: new Set([locHub.id, locMarket.id]),
+      ghostLocationIds: new Set(),
+      supernodes: [],
+      locationVisibleNodeId: { [locHub.id]: locHub.id, [locMarket.id]: locMarket.id },
+    });
+
+    const commonEdgeFields: Omit<RenderedEdgeModel, "edge" | "showLabel"> = {
+      clipped: { x1: 0, y1: 0, x2: 200, y2: 0, midX: 100, midY: 0, collapsed: false },
+      isDirect: true,
+      isSelected: false,
+      blockedCue: false,
+      secretCue: false,
+      hasLockedCue: false,
+      hasNonEuclideanCue: false,
+      hasVerticalCue: false,
+      edgeDiag: null,
+      reconcileAdj: null,
+      extraIconW: 0,
+      labelText: "80m",
+      isTimePreview: false,
+      hoverTitle: "80m",
+      passagePairCount: 1,
+      badgeWidth: 40,
+      pairKey: canonicalLocationPairKey(locHub.id, locMarket.id),
+      isGhost: false,
+      hitWidth: 16,
+    };
+
+    const falseFirstEdges: RenderedEdgeModel[] = [
+      {
+        ...commonEdgeFields,
+        showLabel: false,
+        edge: {
+          id: eMarketHub.id,
+          sourceNodeId: locMarket.id,
+          targetNodeId: locHub.id,
+          direction_label: "south",
+          distance_meters: 80,
+          speed_modifier: 1,
+          obstacles: [],
+          is_blocked: false,
+          is_secret: false,
+          isAggregated: false,
+          isUndiscoveredSecret: false,
+          containsBlockedEdge: false,
+          containsUndiscoveredSecretEdge: false,
+          containsObstacles: false,
+          rawEdge: eMarketHub,
+        },
+      },
+      {
+        ...commonEdgeFields,
+        showLabel: true,
+        edge: {
+          id: eHubMarket.id,
+          sourceNodeId: locHub.id,
+          targetNodeId: locMarket.id,
+          direction_label: "north",
+          distance_meters: 80,
+          speed_modifier: 1,
+          obstacles: [],
+          is_blocked: false,
+          is_secret: false,
+          isAggregated: false,
+          isUndiscoveredSecret: false,
+          containsBlockedEdge: false,
+          containsUndiscoveredSecretEdge: false,
+          containsObstacles: false,
+          rawEdge: eHubMarket,
+        },
+      },
+    ];
+
+    const overlayHtml = renderToStaticMarkup(
+      <svg>
+        <CanvasMovementOverlay
+          mode="campaign"
+          unlockLore={false}
+          parties={[]}
+          characterStates={{ [runner.id]: characterStates[runner.id] }}
+          characterRecords={charRecords}
+          workingEdges={[eHubMarket, eMarketHub]}
+          projectedTopology={projected}
+          fullMapCoords={{ [locHub.id]: { x: 0, y: 0 }, [locMarket.id]: { x: 200, y: 0 } }}
+          ghostCoords={{}}
+          projectedPresence={projectedPresence}
+          renderedEdges={falseFirstEdges}
+        />
+      </svg>
+    );
+    // Offset for showLabel=true is 17 (cy="-17"), rather than 11
+    expect(overlayHtml).toContain('cx="100" cy="-17"');
+    expect(overlayHtml).not.toContain('cx="100" cy="-11"');
   });
 
   it("renders full-map badges, supernode/ghost occupants, external focus rings, and drawer occupants", () => {

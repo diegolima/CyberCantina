@@ -470,7 +470,9 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     projectedTopology: proj.projectedTopology, fullMapCoords: proj.fullMapCoords,
     currentContainerId, workingContainers, workingLocations, mode, propContainers,
     propLocations, locationMap: proj.locationMap, containerMap: proj.containerMap,
-    setSelectedContainerId, setSelectedLocId, setSelectedGhostLocId,
+    setSelectedContainerId: handleUserSelectContainerId,
+    setSelectedLocId: handleUserSelectLocId,
+    setSelectedGhostLocId: handleUserSelectGhostLocId,
     onMoveGhostNode: vp.handleMoveGhostNode, setStatusNotice, setGroupModal,
     setEmptyCanvasModal, executeImmediateContainerMove: mut.executeImmediateContainerMove,
     patchLocation: mut.patchLocation, patchContainer: mut.patchContainer,
@@ -663,8 +665,9 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             promotionPrompt={promotionPrompt} setPromotionPrompt={setPromotionPrompt}
             iconBrowserTarget={iconBrowserTarget} setIconBrowserTarget={setIconBrowserTarget}
             usedMapIconKeys={usedMapIconKeys} setSelectedEdgeState={setSelectedEdgeState}
-            setSelectedContainerId={setSelectedContainerId} setSelectedGhostLocId={setSelectedGhostLocId}
-            setSelectedLocId={setSelectedLocId} setInlineEdgeEdit={setInlineEdgeEdit}
+            setSelectedContainerId={handleUserSelectContainerId}
+            setSelectedGhostLocId={handleUserSelectGhostLocId}
+            setSelectedLocId={handleUserSelectLocId} setInlineEdgeEdit={setInlineEdgeEdit}
             canDeleteContainer={mut.canDeleteContainer} canDeleteLocation={mut.canDeleteLocation}
             canConvertLocation={mut.canConvertLocation} canMoveOutToParent={mut.canMoveOutToParent}
             drillIntoContainer={vp.drillIntoContainer} handleSetStartingLocation={mut.handleSetStartingLocation}

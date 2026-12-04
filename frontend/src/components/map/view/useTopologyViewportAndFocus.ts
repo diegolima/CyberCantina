@@ -509,6 +509,7 @@ export function useTopologyViewportAndFocus({
 
   const handleJumpToContainer = useCallback(
     (targetContainerId: string | null, focusLocId?: string) => {
+      setExternalFocusHighlight?.(null);
       setAutoLayoutPreview(null);
       setReconcilePreview(null);
       setIsConsistencyPanelOpen(false);
@@ -556,11 +557,12 @@ export function useTopologyViewportAndFocus({
         });
       }
     },
-    [currentContainerId, fullMapCoords, locationMap]
+    [currentContainerId, fullMapCoords, locationMap, setExternalFocusHighlight]
   );
 
   const handleFocusSearchResult = useCallback(
     (match: MapSearchMatch) => {
+      setExternalFocusHighlight?.(null);
       if (match.kind === "container") {
         if (!containerMap.has(match.id)) return;
         setSelectedLocId(null);
@@ -575,7 +577,13 @@ export function useTopologyViewportAndFocus({
           : null;
       handleJumpToContainer(targetScopeId, targetLoc.id);
     },
-    [containerMap, locationMap, drillIntoContainer, handleJumpToContainer]
+    [
+      containerMap,
+      locationMap,
+      drillIntoContainer,
+      handleJumpToContainer,
+      setExternalFocusHighlight,
+    ]
   );
 
   const handleCenter = useCallback(() => {
@@ -633,6 +641,7 @@ export function useTopologyViewportAndFocus({
     if (!firstId) return;
     const loc = locationMap.get(firstId);
     if (!loc) return;
+    setExternalFocusHighlight?.(null);
     if ((loc.container_id ?? null) !== currentContainerId) {
       setCurrentContainerId(loc.container_id ?? null);
     }
@@ -640,7 +649,12 @@ export function useTopologyViewportAndFocus({
     setSelectedGhostLocId(null);
     setSelectedEdgeState(null);
     setSelectedLocId(loc.id);
-  }, [reachabilityReport.unreachableIds, locationMap, currentContainerId]);
+  }, [
+    reachabilityReport.unreachableIds,
+    locationMap,
+    currentContainerId,
+    setExternalFocusHighlight,
+  ]);
 
   const lastExternalFocusNonceRef = useRef<number | null>(null);
   useEffect(() => {

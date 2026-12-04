@@ -33,6 +33,7 @@ import {
 import {
   computeMinimapHoverHighlight,
   computeVisibleMapPresence,
+  resolveActiveCampaignCharacterStates,
 } from "../utils/mapPresence";
 import { USER_PARTY_MEMBER_ID } from "../types";
 import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
@@ -222,12 +223,10 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     [characterRows]
   );
 
-  const effectiveCharacterStates = useMemo(() => {
-    const allStates = bundle.character_states ?? {};
-    return allStates[character.id] || !bundle.current_character_state
-      ? allStates
-      : { ...allStates, [character.id]: bundle.current_character_state };
-  }, [bundle.character_states, bundle.current_character_state, character.id]);
+  const effectiveCharacterStates = useMemo(
+    () => resolveActiveCampaignCharacterStates(bundle, character.id),
+    [bundle, character.id]
+  );
 
   const effectiveCharacterRecords = useMemo(() => {
     const map: Record<string, CharacterRecord> = {};

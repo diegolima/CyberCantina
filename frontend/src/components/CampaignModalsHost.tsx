@@ -18,6 +18,7 @@ import {
 } from "../utils/appShellHelpers";
 import { formatPartyActionTurnMessage } from "../utils/partyCommand";
 import { getActiveParties } from "../utils/partyHelpers";
+import { resolveActiveCampaignCharacterStates } from "../utils/mapPresence";
 import { AppModals } from "./AppModals";
 import { ExportCampaignModal } from "./ExportCampaignModal";
 import { AddCampaignCharacterModal } from "./inspector/AddCampaignCharacterModal";
@@ -213,7 +214,10 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               bundle.current_world_snapshot.revealed_prop_ids ?? []
             }
             parties={getActiveParties(bundle)}
-            characterStates={bundle.character_states ?? {}}
+            characterStates={resolveActiveCampaignCharacterStates(
+              bundle,
+              campaignCharacter.id
+            )}
             characterRecords={{
               ...Object.fromEntries(campaignParticipants.map((p) => [p.id, p])),
               ...(bundle.character_records ?? {}),

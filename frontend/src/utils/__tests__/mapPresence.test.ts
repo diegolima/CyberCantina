@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   USER_PARTY_MEMBER_ID,
+  type CampaignStateBundle,
   type CharacterRecord,
   type CharacterStateSnapshot,
   type LocationContainer,
@@ -17,6 +18,8 @@ import {
   computeMinimapTransitBadgePoint,
   computeVisibleMapPresence,
   projectFullMapPresence,
+  resolveActiveCampaignCharacterStates,
+  resolveCharacterMapVisibility,
 } from "../mapPresence";
 import { resolveExternalFocusAction } from "../../components/map/view/useTopologyViewportAndFocus";
 
@@ -573,5 +576,124 @@ describe("mapPresence visibility, projection, hover routing, and focus", () => {
       pairKey: canonicalLocationPairKey(childC.id, rootA.id),
       characterId: "npc_t3",
     });
+  });
+
+  it("masks secret-shortcut transit between two reachable rooms and keeps stationary-party NPCs consistent", () => {
+    const locA = makeLoc("loc_a", "Square", { is_starting_location: true, is_visited: true });
+    const locC = makeLoc("loc_c", "Bridge", { is_visited: true });
+    const locB = makeLoc("loc_b", "Harbor", { is_visited: true });
+    const eAC = makeEdge("e_ac", locA.id, locC.id);
+    const eCB = makeEdge("e_cb", locC.id, locB.id);
+    const secretShortcutAB = makeEdge("e_ab_secret", locA.id, locB.id, {
+      is_secret: true,
+    });
+
+    const stationaryParty: PartyRecord = {
+      id: "party_stat",
+      name: "Harbor Crew",
+      leader_id: "npc_solo",
+      location_id: locA.id,
+      member_ids: ["npc_solo", "npc_party_a"],
+      movement_plan: null,
+    };
+
+    const secretTransitParty: PartyRecord = {
+      id: "party_secret_transit",
+      name: "Night Runners",
+      leader_id: "npc_party_b",
+      location_id: locA.id,
+      member_ids: ["npc_party_b"],
+      movement_plan: makeTransitPlan([locA.id, locB.id]),
+    };
+
+    const states: Record<string, CharacterStateSnapshot> = {
+      // Both locA & locB are reachable via locC, yet direct leg [locA, locB] only has an unrevealed secret edge
+      npc_transit: makeCharState("npc_transit", locA.id, {
+        movement_plan: makeTransitPlan([locA.id, locB.id]),
+      }),
+      // Stationary NPC party member with stale solo movement_plan obeys party plan (stationary at locA)
+      npc_solo: makeCharState("npc_solo", locA.id, {
+        movement_plan: makeTransitPlan([locA.id, locB.id]),
+      }),
+      npc_party_a: makeCharState("npc_party_a", locA.id),
+      npc_party_b: makeCharState("npc_party_b", locA.id),
+    };
+
+    const partiesList = [stationaryParty, secretTransitParty];
+    const presence = computeVisibleMapPresence({
+      locations: [locA, locC, locB],
+      edges: [eAC, eCB, secretShortcutAB],
+      parties: partiesList,
+      characterStates: states,
+      characterRecords: charRecords,
+      activeLocationId: locA.id,
+      unlockLore: false,
+      revealedEdgeIds: [],
+    });
+
+    expect(presence.hiddenCharacterIds.has("npc_transit")).toBe(true);
+    expect(presence.hiddenCharacterIds.has("npc_party_b")).toBe(true);
+    expect(presence.hiddenCharacterIds.has("npc_solo")).toBe(false);
+    expect(presence.visibleStationaryLocationByCharId.npc_solo).toBe(locA.id);
+    expect(Object.keys(presence.transitBucketsByPairKey)).toHaveLength(0);
+
+    const locNames = new Map([
+      [locA.id, locA.name],
+      [locC.id, locC.name],
+      [locB.id, locB.name],
+    ]);
+    for (const cid of ["npc_transit", "npc_party_b"]) {
+      const vis = resolveCharacterMapVisibility({
+        characterId: cid,
+        currentLocationId: locA.id,
+        parties: partiesList,
+        characterStates: states,
+        presence,
+        locationNameById: locNames,
+      });
+      expect(vis).toEqual({
+        isVisibleOnMap: false,
+        isInTransit: true,
+        safeElsewhereLocationName: undefined,
+        mapFocusTarget: null,
+      });
+    }
+  });
+
+  it("filters stale non-participant character_states while keeping primary character fallback", () => {
+    const bundle = {
+      campaign: {
+        id: "camp_filter",
+        name: "Filter Test",
+        world_id: "w1",
+        character_id: "npc_primary",
+        participant_character_ids: ["npc_primary", "npc_solo"],
+        active_leaf_turn_id: "t1",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      active_branch_turns: [],
+      all_turn_nodes: [],
+      current_world_snapshot: {
+        turn_id: "t1",
+        world_timestamp: "Day 1",
+        campaign_elapsed_minutes: 0,
+        active_location_id: hub.id,
+        scene_flags: [],
+      },
+      current_character_state: makeCharState("npc_primary", hub.id),
+      character_states: {
+        npc_solo: makeCharState("npc_solo", plaza.id),
+        stale_removed: makeCharState("stale_removed", plaza.id),
+      },
+      active_location: hub,
+      neighbor_locations: [],
+      visible_locations: [hub, plaza],
+      visible_edges: [eHubPlaza],
+      episodic_chunks: [],
+    } as CampaignStateBundle;
+
+    const filtered = resolveActiveCampaignCharacterStates(bundle, "npc_primary");
+    expect(Object.keys(filtered).sort()).toEqual(["npc_primary", "npc_solo"]);
+    expect(filtered.stale_removed).toBeUndefined();
   });
 });

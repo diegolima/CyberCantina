@@ -63,29 +63,54 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
     ? miniMapCoords[transitRayNeighbor.destination.id]
     : undefined;
 
+  const trimRaySegment = (
+    p1: { x: number; y: number },
+    p2: { x: number; y: number }
+  ) => {
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 26) {
+      return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, dx, dy, dist };
+    }
+    const ux = dx / dist;
+    const uy = dy / dist;
+    return {
+      x1: +(p1.x + ux * 13).toFixed(2),
+      y1: +(p1.y + uy * 13).toFixed(2),
+      x2: +(p2.x - ux * 11).toFixed(2),
+      y2: +(p2.y - uy * 11).toFixed(2),
+      dx,
+      dy,
+      dist,
+    };
+  };
+
   return (
     <g data-layer="minimap-presence">
       {/* Hover Highlight: 1-hop Transit Ray */}
-      {transitRayPt && (
-        <line
-          x1={miniMapCenter.x}
-          y1={miniMapCenter.y}
-          x2={transitRayPt.x}
-          y2={transitRayPt.y}
-          className="minimap-hover-highlight-ray"
-          stroke="var(--accent-emerald)"
-          strokeWidth={4}
-          strokeOpacity={0.6}
-          strokeLinecap="round"
-          pointerEvents="none"
-        />
-      )}
+      {transitRayPt && (() => {
+        const seg = trimRaySegment(miniMapCenter, transitRayPt);
+        return (
+          <line
+            x1={seg.x1}
+            y1={seg.y1}
+            x2={seg.x2}
+            y2={seg.y2}
+            className="minimap-hover-highlight-ray"
+            stroke="var(--accent-emerald)"
+            strokeWidth={4}
+            strokeOpacity={0.6}
+            strokeLinecap="round"
+            pointerEvents="none"
+          />
+        );
+      })()}
 
       {/* Hover Highlight: 2+ Hop Route-To First Exit */}
       {routeToNeighbor && routeToPt && hoverHighlight?.kind === "route-to" && (() => {
-        const dx = routeToPt.x - miniMapCenter.x;
-        const dy = routeToPt.y - miniMapCenter.y;
-        const dist = Math.hypot(dx, dy);
+        const seg = trimRaySegment(miniMapCenter, routeToPt);
+        const { dx, dy, dist } = seg;
         const beaconDist = dist > 26 ? dist - 18 : dist * 0.7;
         const bx = dist > 1e-3 ? miniMapCenter.x + (dx / dist) * beaconDist : routeToPt.x;
         const by = dist > 1e-3 ? miniMapCenter.y + (dy / dist) * beaconDist : routeToPt.y;
@@ -99,10 +124,10 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
             pointerEvents="none"
           >
             <line
-              x1={miniMapCenter.x}
-              y1={miniMapCenter.y}
-              x2={routeToPt.x}
-              y2={routeToPt.y}
+              x1={seg.x1}
+              y1={seg.y1}
+              x2={seg.x2}
+              y2={seg.y2}
               className="minimap-hover-route-ray"
               stroke="var(--accent-emerald)"
               strokeWidth={3.2}
