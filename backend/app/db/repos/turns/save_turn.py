@@ -1,0 +1,373 @@
+"""Turn node and initial snapshot persistence mixin."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from app.db.repos.base import (
+    _dump_arc_objective_json,
+    _dump_care_state_json,
+    _dump_join_meta_json,
+    _dump_movement_plan_json,
+    _dump_provenance_json,
+    utc_now_iso,
+)
+from app.db.repos.turns.props_and_hydration import (
+    _merge_spawned_props,
+    _row_to_character_snapshot,
+)
+from app.schemas.character import (
+    CharacterStateSnapshot,
+    CognitionBlock,
+    dump_items_json,
+)
+from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.routing import TurnRoutingDecision
+from app.schemas.telemetry import TurnTelemetry
+from app.schemas.turn import (
+    CharacterWhisper,
+    PostTurnStateDelta,
+    PreTurnAnalysis,
+    RecalledMemoryItem,
+    SpawnedLocationProp,
+    TurnNodeRecord,
+    WorldStateSnapshot,
+)
+
+
+class TurnsSaveMixin:
+    """Persist new turn nodes, world snapshots, and inherited character/persona states."""
+
+    @staticmethod
+    def _merge_unique_str_list(current: list[str] | None, parent_raw_json: str | None) -> list[str]:
+        base = list(dict.fromkeys(current or []))
+        if current or not parent_raw_json:
+            return base
+        try:
+            parent_vals = json.loads(parent_raw_json or "[]")
+        except Exception:
+            parent_vals = []
+        return list(dict.fromkeys([*parent_vals, *base]))
+
+    @classmethod
+    def _build_turn_world_snapshot_row_conn(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        parent_turn_id: str | None,
+        world_snapshot: WorldStateSnapshot,
+    ) -> None:
+        """Inherit missing parent world-snapshot tracking sets and insert world_state_snapshots."""
+        visited_ids = list(
+            dict.fromkeys(
+                [
+                    *(world_snapshot.visited_location_ids or []),
+                    *([world_snapshot.active_location_id] if world_snapshot.active_location_id else []),
+                ]
+            )
+        )
+        visited_container_ids = list(dict.fromkeys(world_snapshot.visited_container_ids or []))
+        revealed_lore_ids = list(dict.fromkeys(world_snapshot.revealed_lore_ids or []))
+        revealed_edge_ids = list(dict.fromkeys(world_snapshot.revealed_edge_ids or []))
+        revealed_prop_ids = list(dict.fromkeys(world_snapshot.revealed_prop_ids or []))
+        claimed_prop_ids = list(dict.fromkeys(world_snapshot.claimed_prop_ids or []))
+        spawned_props = list(world_snapshot.spawned_props or [])
+        search_depths = dict(world_snapshot.location_search_last_turn_depth or {})
+        auto_spawned_locs = list(dict.fromkeys(world_snapshot.auto_spawned_prop_location_ids or []))
+
+        if parent_turn_id is not None and (
+            not world_snapshot.visited_location_ids
+            or not world_snapshot.visited_container_ids
+            or not world_snapshot.revealed_lore_ids
+            or not world_snapshot.revealed_edge_ids
+            or not world_snapshot.revealed_prop_ids
+            or not world_snapshot.claimed_prop_ids
+            or not world_snapshot.spawned_props
+            or not world_snapshot.location_search_last_turn_depth
+            or not world_snapshot.auto_spawned_prop_location_ids
+        ):
+            parent_ws = conn.execute(
+                """
+                SELECT visited_location_ids_json, visited_container_ids_json,
+                       revealed_lore_ids_json, revealed_edge_ids_json,
+                       revealed_prop_ids_json, claimed_prop_ids_json,
+                       spawned_props_json, location_search_last_turn_depth_json,
+                       auto_spawned_prop_location_ids_json
+                FROM world_state_snapshots WHERE turn_id = ?
+                """,
+                (parent_turn_id,),
+            ).fetchone()
+            if parent_ws:
+                p_keys = parent_ws.keys()
+                if not world_snapshot.visited_location_ids and parent_ws["visited_location_ids_json"]:
+                    visited_ids = cls._merge_unique_str_list(
+                        None, parent_ws["visited_location_ids_json"]
+                    )
+                    if world_snapshot.active_location_id and world_snapshot.active_location_id not in visited_ids:
+                        visited_ids.append(world_snapshot.active_location_id)
+
+                visited_container_ids = cls._merge_unique_str_list(
+                    world_snapshot.visited_container_ids, parent_ws["visited_container_ids_json"]
+                )
+                if not world_snapshot.revealed_lore_ids and "revealed_lore_ids_json" in p_keys:
+                    revealed_lore_ids = cls._merge_unique_str_list(None, parent_ws["revealed_lore_ids_json"])
+                if not world_snapshot.revealed_edge_ids and "revealed_edge_ids_json" in p_keys:
+                    revealed_edge_ids = cls._merge_unique_str_list(None, parent_ws["revealed_edge_ids_json"])
+                if not world_snapshot.revealed_prop_ids and "revealed_prop_ids_json" in p_keys:
+                    revealed_prop_ids = cls._merge_unique_str_list(None, parent_ws["revealed_prop_ids_json"])
+                if not world_snapshot.claimed_prop_ids and "claimed_prop_ids_json" in p_keys:
+                    claimed_prop_ids = cls._merge_unique_str_list(None, parent_ws["claimed_prop_ids_json"])
+                if not world_snapshot.spawned_props and "spawned_props_json" in p_keys and parent_ws["spawned_props_json"]:
+                    try:
+                        parent_spawned = [
+                            SpawnedLocationProp.model_validate(sp)
+                            for sp in json.loads(parent_ws["spawned_props_json"] or "[]")
+                        ]
+                    except Exception:
+                        parent_spawned = []
+                    spawned_props = _merge_spawned_props(parent_spawned, spawned_props)
+                if (
+                    not world_snapshot.location_search_last_turn_depth
+                    and "location_search_last_turn_depth_json" in p_keys
+                    and parent_ws["location_search_last_turn_depth_json"]
+                ):
+                    try:
+                        raw_sd = json.loads(parent_ws["location_search_last_turn_depth_json"] or "{}")
+                        if isinstance(raw_sd, dict):
+                            search_depths = {**{str(k): int(v) for k, v in raw_sd.items()}, **search_depths}
+                    except Exception:
+                        pass
+                if not world_snapshot.auto_spawned_prop_location_ids and "auto_spawned_prop_location_ids_json" in p_keys:
+                    auto_spawned_locs = cls._merge_unique_str_list(
+                        None, parent_ws["auto_spawned_prop_location_ids_json"]
+                    )
+
+        conn.execute(
+            """
+            INSERT INTO world_state_snapshots (
+                turn_id, world_timestamp, active_location_id, scene_flags_json,
+                campaign_elapsed_minutes, visited_location_ids_json, visited_container_ids_json,
+                revealed_lore_ids_json, revealed_edge_ids_json,
+                revealed_prop_ids_json, claimed_prop_ids_json, spawned_props_json,
+                location_search_last_turn_depth_json, auto_spawned_prop_location_ids_json,
+                parties_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                turn_id,
+                world_snapshot.world_timestamp,
+                world_snapshot.active_location_id,
+                json.dumps(world_snapshot.scene_flags),
+                int(world_snapshot.campaign_elapsed_minutes),
+                json.dumps(visited_ids),
+                json.dumps(visited_container_ids),
+                json.dumps(revealed_lore_ids),
+                json.dumps(revealed_edge_ids),
+                json.dumps(revealed_prop_ids),
+                json.dumps(claimed_prop_ids),
+                json.dumps([sp.model_dump() for sp in spawned_props]),
+                json.dumps(search_depths),
+                json.dumps(auto_spawned_locs),
+                json.dumps([p.model_dump() for p in world_snapshot.parties]),
+            ),
+        )
+
+    @staticmethod
+    def _persist_turn_persona_and_character_states_conn(
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        campaign_id: str,
+        parent_turn_id: str | None,
+        character_state: CharacterStateSnapshot,
+        extra_character_states: list[CharacterStateSnapshot] | None,
+        now: str,
+    ) -> None:
+        """Carry forward parent persona/character states and persist all character_states rows."""
+        states_by_char: dict[str, CharacterStateSnapshot] = {character_state.character_id: character_state}
+        for st in extra_character_states or []:
+            states_by_char[st.character_id] = st
+        if parent_turn_id is not None:
+            for cid, st in list(states_by_char.items()):
+                if st.join_meta is not None and st.join_meta.arrival_cue_pending:
+                    states_by_char[cid] = st.model_copy(
+                        update={"join_meta": st.join_meta.without_pending_arrival_cue()}
+                    )
+
+            parent_pts = conn.execute(
+                """
+                SELECT equipped_json, inventory_json, physical_stance, physical_context
+                FROM persona_turn_states WHERE turn_id = ?
+                """,
+                (parent_turn_id,),
+            ).fetchone()
+            if parent_pts:
+                pts_keys = parent_pts.keys()
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO persona_turn_states (
+                        turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        turn_id,
+                        parent_pts["equipped_json"],
+                        parent_pts["inventory_json"],
+                        normalize_physical_stance(
+                            parent_pts["physical_stance"] if "physical_stance" in pts_keys else "unspecified"
+                        ),
+                        sanitize_physical_context(
+                            parent_pts["physical_context"] if "physical_context" in pts_keys else ""
+                        ),
+                    ),
+                )
+
+            parent_cs_rows = conn.execute(
+                "SELECT * FROM character_states WHERE turn_id = ?", (parent_turn_id,)
+            ).fetchall()
+            for pcs in parent_cs_rows:
+                cid = pcs["character_id"]
+                if cid not in states_by_char:
+                    states_by_char[cid] = _row_to_character_snapshot(
+                        pcs, turn_id=turn_id, character_id=cid, clear_pending_arrival_cue=True
+                    )
+
+        for st in states_by_char.values():
+            conn.execute(
+                """
+                INSERT INTO character_states (
+                    turn_id, character_id, current_location_id, mood_label,
+                    valence, arousal, active_want, active_plan, relationship_notes_json,
+                    equipped_json, inventory_json, unlocked_persona_keys_json,
+                    persona_knowledge_provenance_json, affective_state_json,
+                    physical_stance, physical_context, arc_objective_json,
+                    movement_plan_json, join_meta_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    turn_id,
+                    st.character_id,
+                    st.current_location_id,
+                    st.mood_label,
+                    st.valence,
+                    st.arousal,
+                    st.active_want,
+                    st.active_plan,
+                    json.dumps(st.relationship_notes),
+                    dump_items_json(st.equipped),
+                    dump_items_json(st.inventory),
+                    json.dumps(st.unlocked_persona_keys),
+                    _dump_provenance_json(st.persona_knowledge_provenance),
+                    _dump_care_state_json(st.care_state),
+                    normalize_physical_stance(st.physical_stance),
+                    sanitize_physical_context(st.physical_context),
+                    _dump_arc_objective_json(st.arc_objective),
+                    _dump_movement_plan_json(st.movement_plan),
+                    _dump_join_meta_json(st.join_meta),
+                ),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO campaign_characters (
+                    campaign_id, character_id, joined_at_turn_id, created_at
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (campaign_id, st.character_id, turn_id, now),
+            )
+
+    def save_turn_node(
+        self,
+        *,
+        turn_id: str,
+        campaign_id: str,
+        parent_turn_id: str | None,
+        depth_index: int,
+        user_message: str,
+        actor_id: str,
+        raw_prose: str,
+        cognition: CognitionBlock,
+        cognitions: dict[str, CognitionBlock] | None = None,
+        cognition_character_names: dict[str, str] | None = None,
+        whispers: list[CharacterWhisper] | None = None,
+        pre_turn: PreTurnAnalysis,
+        world_snapshot: WorldStateSnapshot,
+        character_state: CharacterStateSnapshot,
+        recalled_items: list[RecalledMemoryItem],
+        post_turn: PostTurnStateDelta | None = None,
+        extra_character_states: list[CharacterStateSnapshot] | None = None,
+        telemetry: TurnTelemetry | None = None,
+        routing: TurnRoutingDecision | None = None,
+    ) -> TurnNodeRecord:
+        """Persist a new turn node + snapshots and advance campaign active_leaf_turn_id."""
+        now = utc_now_iso()
+        eff_cognitions = (
+            cognitions
+            if cognitions is not None
+            else (
+                {actor_id: cognition}
+                if actor_id not in ("__narrator__", "__arrival__", "__solo__") and not cognition.skipped
+                else {}
+            )
+        )
+        cognitions_payload = {
+            "cognitions": {cid: c.model_dump() for cid, c in eff_cognitions.items()},
+            "character_names": cognition_character_names or {},
+        }
+        whispers_payload = json.dumps([w.model_dump() for w in whispers]) if whispers else None
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO turn_nodes (
+                    id, campaign_id, parent_turn_id, depth_index, user_message,
+                    actor_id, raw_prose, cognition_json, cognitions_json, whispers_json, pre_turn_json,
+                    post_turn_json, recalled_items_json, telemetry_json, routing_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    turn_id,
+                    campaign_id,
+                    parent_turn_id,
+                    depth_index,
+                    user_message,
+                    actor_id,
+                    raw_prose,
+                    cognition.model_dump_json(),
+                    json.dumps(cognitions_payload),
+                    whispers_payload,
+                    pre_turn.model_dump_json(),
+                    post_turn.model_dump_json() if post_turn else None,
+                    json.dumps([item.model_dump() for item in recalled_items]),
+                    telemetry.model_dump_json() if telemetry else None,
+                    routing.model_dump_json() if routing else None,
+                    now,
+                ),
+            )
+            self._build_turn_world_snapshot_row_conn(
+                conn, turn_id=turn_id, parent_turn_id=parent_turn_id, world_snapshot=world_snapshot
+            )
+            self._persist_turn_persona_and_character_states_conn(
+                conn,
+                turn_id=turn_id,
+                campaign_id=campaign_id,
+                parent_turn_id=parent_turn_id,
+                character_state=character_state,
+                extra_character_states=extra_character_states,
+                now=now,
+            )
+            conn.execute(
+                "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
+                (turn_id, campaign_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        return self.get_turn_node(turn_id)

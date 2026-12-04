@@ -385,9 +385,17 @@ erDiagram
 | `backend/app/db/repos/arrival_descriptions.py` | Pure helpers for resolving cosmetic first-visit arrival description cards. |
 | `backend/app/db/repos/auth_users.py` | Users, passkeys, sessions, and per-user model settings persistence. |
 | `backend/app/db/repos/base.py` | Core SQLite connection, media helpers, and vector/provider bindings. |
-| `backend/app/db/repos/campaign_lore_items.py` | Campaign item equip toggles and location/container lore overrides. |
+| `backend/app/db/repos/campaign_lore_items/__init__.py` | Campaign item, lore, and location prop repository mixins compatibility facade. |
+| `backend/app/db/repos/campaign_lore_items/items.py` | Campaign character/persona inventory item equip/add/update/remove mixin. |
+| `backend/app/db/repos/campaign_lore_items/lore.py` | Campaign scoped world/location/container lore update mixins. |
+| `backend/app/db/repos/campaign_lore_items/lore_entries.py` | Campaign single-lore entry upserts, reveal toggles, and major-event CRUD. |
+| `backend/app/db/repos/campaign_lore_items/props.py` | Campaign location prop overrides, reveal toggles, and inventory transfers. |
 | `backend/app/db/repos/campaign_map_update.py` | Campaign full map bulk update and spatial synchronization. |
-| `backend/app/db/repos/campaign_spatial.py` | Campaign location overrides, edges, spatial projections, and row mappers. |
+| `backend/app/db/repos/campaign_spatial/__init__.py` | Campaign spatial repository mixins compatibility facade. |
+| `backend/app/db/repos/campaign_spatial/edges.py` | Campaign linked-location creation and branch-safe edge CRUD mixin. |
+| `backend/app/db/repos/campaign_spatial/hydration.py` | Campaign spatial overrides, Clerk location mutations, and SQLite row mappers. |
+| `backend/app/db/repos/campaign_spatial/overrides.py` | Campaign location, character relocation, physical state, and objective overrides. |
+| `backend/app/db/repos/campaign_spatial/parties_and_plans.py` | NPC party creation/disbanding and campaign movement plan mutations. |
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
 | `backend/app/db/repos/chapters.py` | Branch-aware SQLite persistence for user-defined campaign chapters. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
@@ -400,9 +408,19 @@ erDiagram
 | `backend/app/db/repos/prompt_presets.py` | Prompt preset CRUD and effective prompt resolution. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
 | `backend/app/db/repos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
-| `backend/app/db/repos/turns.py` | Turn tree persistence, episodic chunks, branch checkout, and state bundles. |
+| `backend/app/db/repos/turns/__init__.py` | Turn repository mixins compatibility facade. |
+| `backend/app/db/repos/turns/bundles.py` | Active branch state bundle assembly, turn deltas, and secret masking filters. |
+| `backend/app/db/repos/turns/episodes_and_rollback.py` | Episodic chunk vector persistence, last-turn deletion, and branch rollback. |
+| `backend/app/db/repos/turns/post_clerk.py` | Phase 5 post-clerk turn snapshot and character-state commit mixin. |
+| `backend/app/db/repos/turns/props_and_hydration.py` | Location prop resolution and turn/character snapshot hydration. |
+| `backend/app/db/repos/turns/save_turn.py` | Turn node and initial snapshot persistence mixin. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
-| `backend/app/db/repos/worlds.py` | World CRUD, scoped lore helpers, and pending-deletion pruning. |
+| `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
+| `backend/app/db/repos/worlds/create.py` | World draft persistence and async pre-embedding creation mixin. |
+| `backend/app/db/repos/worlds/media.py` | World media attachment CRUD, hydration, ownership, and delete-impact queries. |
+| `backend/app/db/repos/worlds/read.py` | World read queries, scoped lore/prop hydration, and payload diff helpers. |
+| `backend/app/db/repos/worlds/update.py` | World CoW update orchestrators and pending-deletion lifecycle operations. |
+| `backend/app/db/repos/worlds/update_graph.py` | Connection-scoped world graph and lore replacement helpers for update_world. |
 
 #### `app.dependencies`
 
@@ -761,7 +779,11 @@ erDiagram
 | `backend/app/schemas/affective.py` | Core Pydantic schemas, enums, and archetype presets for the CARE psychology engine. |
 | `backend/app/schemas/auth.py` | Pydantic schemas for Multi-User Authentication, WebAuthn Passkeys, Profile, and Admin. |
 | `backend/app/schemas/chapter.py` | Leaf schemas for user-defined campaign chapters and novelization. |
-| `backend/app/schemas/character.py` | Character, psyche, memory shard, and cognition schemas. |
+| `backend/app/schemas/character/__init__.py` | Character, psyche, memory shard, and cognition schemas. |
+| `backend/app/schemas/character/items_and_markup.py` | Character inventory items, mood presets, and markup sanitization schemas. |
+| `backend/app/schemas/character/records.py` | Canonical character records, objectives, memory shards, and update payloads. |
+| `backend/app/schemas/character/runtime.py` | Runtime character cognition blocks, join metadata, and snapshot contracts. |
+| `backend/app/schemas/character/wizard.py` | Character wizard pass outputs, extraction DTOs, and seed conversion. |
 | `backend/app/schemas/enrich.py` | Pydantic schemas for the AI Magic Wand text enrichment endpoint. |
 | `backend/app/schemas/gm.py` | Leaf Pydantic v2 schemas for GM Talk ('Neuromancer') out-of-character chat. |
 | `backend/app/schemas/housekeeping.py` | Pydantic v2 schemas for Chloromancer housekeeping scheduler and purge previews. |
@@ -778,9 +800,19 @@ erDiagram
 | `backend/app/schemas/seed.py` | Leaf schemas for showcase/seed update inspection, confirmation, and dismissal. |
 | `backend/app/schemas/telemetry.py` | Leaf Pydantic v2 schemas for per-turn LLM token usage and Context Health telemetry. |
 | `backend/app/schemas/theme.py` | Leaf Pydantic schemas and built-in presets for customizable UI themes. |
-| `backend/app/schemas/turn.py` | Turn pipeline, mechanics/RNG, state snapshot, and campaign tree schemas. |
+| `backend/app/schemas/turn/__init__.py` | Turn pipeline, mechanics/RNG, state snapshot, and campaign tree schemas. |
+| `backend/app/schemas/turn/post_turn_deltas.py` | Character post-turn deltas, arbitration rulings, and consolidated state deltas. |
+| `backend/app/schemas/turn/post_turn_world.py` | Post-turn improvised topology, extracted memories, and world delta schemas. |
+| `backend/app/schemas/turn/pre_turn.py` | Pre-turn analysis, whispers, dice/choice specs, and snapshot preamble schemas. |
+| `backend/app/schemas/turn/progress_and_episodes.py` | Turn pipeline SSE progress events and episodic chunk schemas. |
+| `backend/app/schemas/turn/records_and_requests.py` | Turn node records, campaign bundles, deltas, and turn submit payloads. |
 | `backend/app/schemas/unsupported.py` | Shared bounded validation helpers for entity unsupported_fields extension containers. |
-| `backend/app/schemas/world.py` | World settings, spatial topology graph, and lore schemas. |
+| `backend/app/schemas/world/__init__.py` | World settings, spatial topology graph, and lore schemas. |
+| `backend/app/schemas/world/drafts.py` | World wizard seed, LLM output, and topology draft schemas. |
+| `backend/app/schemas/world/edges_and_directions.py` | Edge distance, speed, compass direction, and lore-category normalizers. |
+| `backend/app/schemas/world/entities.py` | Core persisted world topology, lore, prop, container, and edge entities. |
+| `backend/app/schemas/world/records.py` | Top-level world records, commit payloads, and campaign lore/prop update DTOs. |
+| `backend/app/schemas/world/validation_and_unsupported.py` | Spatial hierarchy validators, reachability checks, and unsupported-field cleaners. |
 
 #### `app.security`
 

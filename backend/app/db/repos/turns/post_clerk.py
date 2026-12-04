@@ -1,0 +1,330 @@
+"""Phase 5 post-clerk turn snapshot and character-state commit mixin."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any
+
+from app.db.repos.base import (
+    _dump_arc_objective_json,
+    _dump_care_state_json,
+    _dump_join_meta_json,
+    _dump_movement_plan_json,
+    _dump_provenance_json,
+    _merge_live_clerk_state_items,
+    _parse_care_state_json,
+    _parse_join_meta_json,
+)
+from app.db.repos.turns.props_and_hydration import _merge_spawned_props
+from app.schemas.character import CharacterStateSnapshot, coerce_item_list, dump_items_json
+from app.schemas.persona import PersonaTurnStateSnapshot
+from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.turn import PostTurnStateDelta, SpawnedLocationProp, TurnNodeRecord, WorldStateSnapshot
+
+
+class TurnsPostClerkMixin:
+    """Commit Phase 4/5 post-turn clerk deltas atomically."""
+
+    @staticmethod
+    def _parse_existing_json_list(existing_ws: sqlite3.Row | None, col: str) -> list[Any]:
+        if not existing_ws or col not in existing_ws.keys() or not existing_ws[col]:
+            return []
+        try:
+            return list(json.loads(existing_ws[col] or "[]"))
+        except Exception:
+            return []
+
+    @classmethod
+    def _merge_and_update_post_clerk_world_snapshot_conn(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        updated_world_snapshot: WorldStateSnapshot,
+    ) -> None:
+        """Merge existing snapshot discovery/prop/depth sets and update world_state_snapshots."""
+        existing_ws = conn.execute(
+            """
+            SELECT visited_location_ids_json, visited_container_ids_json,
+                   revealed_lore_ids_json, revealed_edge_ids_json,
+                   revealed_prop_ids_json, claimed_prop_ids_json,
+                   spawned_props_json, location_search_last_turn_depth_json,
+                   auto_spawned_prop_location_ids_json
+            FROM world_state_snapshots WHERE turn_id = ?
+            """,
+            (turn_id,),
+        ).fetchone()
+        ex_keys = existing_ws.keys() if existing_ws else ()
+
+        existing_spawned: list[SpawnedLocationProp] = []
+        if existing_ws and "spawned_props_json" in ex_keys and existing_ws["spawned_props_json"]:
+            try:
+                existing_spawned = [
+                    SpawnedLocationProp.model_validate(sp)
+                    for sp in json.loads(existing_ws["spawned_props_json"] or "[]")
+                ]
+            except Exception:
+                existing_spawned = []
+
+        existing_search_depths: dict[str, int] = {}
+        if (
+            existing_ws
+            and "location_search_last_turn_depth_json" in ex_keys
+            and existing_ws["location_search_last_turn_depth_json"]
+        ):
+            try:
+                raw_sd = json.loads(existing_ws["location_search_last_turn_depth_json"] or "{}")
+                if isinstance(raw_sd, dict):
+                    existing_search_depths = {str(k): int(v) for k, v in raw_sd.items()}
+            except Exception:
+                existing_search_depths = {}
+
+        merged_visited = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "visited_location_ids_json"),
+                    *(updated_world_snapshot.visited_location_ids or []),
+                    *(
+                        [updated_world_snapshot.active_location_id]
+                        if updated_world_snapshot.active_location_id
+                        else []
+                    ),
+                ]
+            )
+        )
+        merged_visited_containers = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "visited_container_ids_json"),
+                    *(updated_world_snapshot.visited_container_ids or []),
+                ]
+            )
+        )
+        merged_revealed_lore = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "revealed_lore_ids_json"),
+                    *(updated_world_snapshot.revealed_lore_ids or []),
+                ]
+            )
+        )
+        merged_revealed_edges = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "revealed_edge_ids_json"),
+                    *(updated_world_snapshot.revealed_edge_ids or []),
+                ]
+            )
+        )
+        merged_revealed_props = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "revealed_prop_ids_json"),
+                    *(updated_world_snapshot.revealed_prop_ids or []),
+                ]
+            )
+        )
+        merged_claimed_props = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "claimed_prop_ids_json"),
+                    *(updated_world_snapshot.claimed_prop_ids or []),
+                ]
+            )
+        )
+        merged_spawned_props = _merge_spawned_props(
+            existing_spawned, list(updated_world_snapshot.spawned_props or [])
+        )
+        merged_search_depths = {
+            **existing_search_depths,
+            **(updated_world_snapshot.location_search_last_turn_depth or {}),
+        }
+        merged_auto_spawned_locs = list(
+            dict.fromkeys(
+                [
+                    *cls._parse_existing_json_list(existing_ws, "auto_spawned_prop_location_ids_json"),
+                    *(updated_world_snapshot.auto_spawned_prop_location_ids or []),
+                ]
+            )
+        )
+
+        conn.execute(
+            """
+            UPDATE world_state_snapshots
+            SET world_timestamp = ?, active_location_id = ?, scene_flags_json = ?,
+                campaign_elapsed_minutes = ?, visited_location_ids_json = ?,
+                visited_container_ids_json = ?, revealed_lore_ids_json = ?,
+                revealed_edge_ids_json = ?, revealed_prop_ids_json = ?,
+                claimed_prop_ids_json = ?, spawned_props_json = ?,
+                location_search_last_turn_depth_json = ?,
+                auto_spawned_prop_location_ids_json = ?, parties_json = ?
+            WHERE turn_id = ?
+            """,
+            (
+                updated_world_snapshot.world_timestamp,
+                updated_world_snapshot.active_location_id,
+                json.dumps(updated_world_snapshot.scene_flags),
+                int(updated_world_snapshot.campaign_elapsed_minutes),
+                json.dumps(merged_visited),
+                json.dumps(merged_visited_containers),
+                json.dumps(merged_revealed_lore),
+                json.dumps(merged_revealed_edges),
+                json.dumps(merged_revealed_props),
+                json.dumps(merged_claimed_props),
+                json.dumps([sp.model_dump() for sp in merged_spawned_props]),
+                json.dumps(merged_search_depths),
+                json.dumps(merged_auto_spawned_locs),
+                json.dumps([p.model_dump() for p in updated_world_snapshot.parties]),
+                turn_id,
+            ),
+        )
+
+    @staticmethod
+    def _upsert_post_clerk_persona_and_characters_conn(
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        updated_character_state: CharacterStateSnapshot,
+        extra_character_states: list[CharacterStateSnapshot] | None,
+        updated_persona_turn_state: PersonaTurnStateSnapshot | None,
+    ) -> None:
+        """Upsert updated persona_turn_states and live-merged character_states rows."""
+        if updated_persona_turn_state is not None:
+            conn.execute(
+                """
+                INSERT INTO persona_turn_states (
+                    turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(turn_id) DO UPDATE SET
+                    equipped_json = excluded.equipped_json,
+                    inventory_json = excluded.inventory_json,
+                    physical_stance = excluded.physical_stance,
+                    physical_context = excluded.physical_context
+                """,
+                (
+                    turn_id,
+                    json.dumps([it.model_dump() for it in updated_persona_turn_state.equipped]),
+                    json.dumps([it.model_dump() for it in updated_persona_turn_state.inventory]),
+                    normalize_physical_stance(updated_persona_turn_state.physical_stance),
+                    sanitize_physical_context(updated_persona_turn_state.physical_context),
+                ),
+            )
+
+        for st in [updated_character_state, *(extra_character_states or [])]:
+            live_row = conn.execute(
+                "SELECT equipped_json, inventory_json, affective_state_json, join_meta_json FROM character_states WHERE turn_id = ? AND character_id = ?",
+                (turn_id, st.character_id),
+            ).fetchone()
+            eff_care = st.care_state
+            eff_join_meta = st.join_meta
+            if live_row:
+                live_eq = coerce_item_list(json.loads(live_row["equipped_json"] or "[]"))
+                live_inv = coerce_item_list(json.loads(live_row["inventory_json"] or "[]"))
+                merged_eq, merged_inv = _merge_live_clerk_state_items(
+                    st.equipped, st.inventory, live_eq, live_inv
+                )
+                if eff_care is None and "affective_state_json" in live_row.keys():
+                    eff_care = _parse_care_state_json(live_row["affective_state_json"])
+                if eff_join_meta is None and "join_meta_json" in live_row.keys():
+                    eff_join_meta = _parse_join_meta_json(live_row["join_meta_json"])
+            else:
+                merged_eq, merged_inv = list(st.equipped), list(st.inventory)
+            if eff_join_meta is not None and eff_join_meta.arrival_cue_pending:
+                eff_join_meta = eff_join_meta.without_pending_arrival_cue()
+
+            conn.execute(
+                """
+                INSERT INTO character_states (
+                    turn_id, character_id, current_location_id, mood_label,
+                    valence, arousal, active_want, active_plan,
+                    relationship_notes_json, equipped_json, inventory_json,
+                    unlocked_persona_keys_json, persona_knowledge_provenance_json,
+                    affective_state_json, physical_stance, physical_context,
+                    arc_objective_json, movement_plan_json, join_meta_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(turn_id, character_id) DO UPDATE SET
+                    current_location_id = excluded.current_location_id,
+                    mood_label = excluded.mood_label,
+                    valence = excluded.valence,
+                    arousal = excluded.arousal,
+                    active_want = excluded.active_want,
+                    active_plan = excluded.active_plan,
+                    relationship_notes_json = excluded.relationship_notes_json,
+                    equipped_json = excluded.equipped_json,
+                    inventory_json = excluded.inventory_json,
+                    unlocked_persona_keys_json = excluded.unlocked_persona_keys_json,
+                    persona_knowledge_provenance_json = excluded.persona_knowledge_provenance_json,
+                    affective_state_json = excluded.affective_state_json,
+                    physical_stance = excluded.physical_stance,
+                    physical_context = excluded.physical_context,
+                    arc_objective_json = excluded.arc_objective_json,
+                    movement_plan_json = excluded.movement_plan_json,
+                    join_meta_json = excluded.join_meta_json
+                """,
+                (
+                    turn_id,
+                    st.character_id,
+                    st.current_location_id,
+                    st.mood_label,
+                    st.valence,
+                    st.arousal,
+                    st.active_want,
+                    st.active_plan,
+                    json.dumps(st.relationship_notes),
+                    dump_items_json(merged_eq),
+                    dump_items_json(merged_inv),
+                    json.dumps(st.unlocked_persona_keys),
+                    _dump_provenance_json(st.persona_knowledge_provenance),
+                    _dump_care_state_json(eff_care),
+                    normalize_physical_stance(st.physical_stance),
+                    sanitize_physical_context(st.physical_context),
+                    _dump_arc_objective_json(st.arc_objective),
+                    _dump_movement_plan_json(st.movement_plan),
+                    _dump_join_meta_json(eff_join_meta),
+                ),
+            )
+
+    def update_turn_post_clerk(
+        self,
+        *,
+        turn_id: str,
+        post_turn: PostTurnStateDelta,
+        updated_world_snapshot: WorldStateSnapshot,
+        updated_character_state: CharacterStateSnapshot,
+        extra_character_states: list[CharacterStateSnapshot] | None = None,
+        updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
+    ) -> TurnNodeRecord:
+        """Commit Phase 4 Post-Turn Clerk mutations (clock advance, spatial move, affect notes)."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            parent_exists = conn.execute(
+                "SELECT 1 FROM turn_nodes WHERE id = ?", (turn_id,)
+            ).fetchone()
+            if not parent_exists:
+                conn.rollback()
+                raise KeyError(
+                    f"Turn node '{turn_id}' was deleted before Phase 5 Clerk commit"
+                )
+            conn.execute(
+                "UPDATE turn_nodes SET post_turn_json = ? WHERE id = ?",
+                (post_turn.model_dump_json(), turn_id),
+            )
+            self._merge_and_update_post_clerk_world_snapshot_conn(
+                conn, turn_id=turn_id, updated_world_snapshot=updated_world_snapshot
+            )
+            self._upsert_post_clerk_persona_and_characters_conn(
+                conn,
+                turn_id=turn_id,
+                updated_character_state=updated_character_state,
+                extra_character_states=extra_character_states,
+                updated_persona_turn_state=updated_persona_turn_state,
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        return self.get_turn_node(turn_id)

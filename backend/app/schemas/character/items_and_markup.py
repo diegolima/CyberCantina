@@ -1,0 +1,461 @@
+"""Character inventory items, mood presets, and markup sanitization schemas."""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+from collections.abc import Sequence
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+
+MemoryOrigin = Literal[
+    "backstory", "clerk_ephemeral", "clerk_promoted", "compacted"
+]
+
+
+MemorySignificance = Literal[
+    "trauma", "bonding", "betrayal", "revelation", "vow", "commitment", "consolidated"
+]
+
+
+ItemFlag = Literal["permanent", "artifact"]
+
+
+VALID_ITEM_FLAGS: tuple[ItemFlag, ...] = ("permanent", "artifact")
+
+
+CanonicalOutcomeTier = Literal[
+    "Critical Failure",
+    "Failure with Consequences",
+    "Simple Failure",
+    "Clean Success",
+    "Critical Success",
+]
+
+
+_ITEM_PREFIX_RE = re.compile(
+    r"^\[(?:worn|carried|equipped|held|stashed|clothing|item|object)\]\s*",
+    flags=re.IGNORECASE,
+)
+
+
+_ITEM_SUFFIX_RE = re.compile(
+    r"\((?:worn|carried|equipped|held|stashed|clothing|item|object)\)$",
+    flags=re.IGNORECASE,
+)
+
+
+def strip_item_location_affixes(raw: str) -> str:
+    """Collapse whitespace and strip trailing/leading equipment location tags such as [worn] or (carried)."""
+    s = re.sub(r"\s+", " ", (raw or "").strip())
+    s = _ITEM_PREFIX_RE.sub("", s).strip()
+    return _ITEM_SUFFIX_RE.sub("", s).strip()
+
+
+def normalize_item_key(raw: str) -> str:
+    """Normalize an item name for deterministic legacy ID hashing and matching."""
+    s = strip_item_location_affixes((raw or "").lower())
+    return s or re.sub(r"\s+", " ", (raw or "").strip().lower())
+
+
+def deterministic_item_id(name: str) -> str:
+    """Derive a stable deterministic item ID from normalized item name."""
+    norm = normalize_item_key(name)
+    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:10]
+    return f"item_{digest}"
+
+
+class ItemInstance(BaseModel):
+    """Structured inventory/equipment item with deterministic legacy-string coercion."""
+
+    id: str = Field(
+        default="",
+        description="Stable item identifier (deterministic hash when coerced from legacy str).",
+    )
+    name: str = Field(..., min_length=1, max_length=160)
+    note: str = Field(
+        default="",
+        max_length=300,
+        description="Brief player note or mini-lore attached to this item.",
+    )
+    flags: list[ItemFlag] = Field(default_factory=list)
+    lore_id: str | None = Field(
+        default=None,
+        description="Linked World LoreNode ID if flagged as a world artifact.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_raw_input(cls, data: Any) -> Any:
+        if isinstance(data, cls):
+            return data
+        if isinstance(data, str):
+            clean = re.sub(r"\s+", " ", data.strip())[:160]
+            if not clean:
+                raise ValueError("Item name cannot be empty.")
+            return {
+                "id": deterministic_item_id(clean),
+                "name": clean,
+                "note": "",
+                "flags": [],
+                "lore_id": None,
+            }
+        if isinstance(data, dict):
+            raw_name = str(data.get("name") or "").strip()
+            clean_name = re.sub(r"\s+", " ", raw_name)[:160]
+            raw_id = str(data.get("id") or "").strip() or (
+                deterministic_item_id(clean_name) if clean_name else ""
+            )
+            raw_note = str(data.get("note") or "").strip()[:300]
+            raw_lore = str(data.get("lore_id") or "").strip() or None
+            raw_flags = data.get("flags") if isinstance(data.get("flags"), list) else []
+            dedup_flags: list[str] = []
+            for flag in raw_flags:
+                if isinstance(flag, str):
+                    fc = flag.strip().lower()
+                    if fc in VALID_ITEM_FLAGS and fc not in dedup_flags:
+                        dedup_flags.append(fc)
+            return {
+                **data,
+                "id": raw_id,
+                "name": clean_name,
+                "note": raw_note,
+                "flags": dedup_flags,
+                "lore_id": raw_lore,
+            }
+        return data
+
+    @model_validator(mode="after")
+    def _normalize_flag_invariants(self) -> "ItemInstance":
+        if not self.id or not self.id.strip():
+            self.id = deterministic_item_id(self.name)
+        self.lore_id = (self.lore_id or "").strip() or None
+        dedup: list[ItemFlag] = []
+        for f in self.flags:
+            if f in VALID_ITEM_FLAGS and f not in dedup:
+                dedup.append(f)
+        if self.lore_id and "artifact" not in dedup:
+            dedup.append("artifact")
+        elif not self.lore_id and "artifact" in dedup:
+            dedup = [f for f in dedup if f != "artifact"]
+        self.flags = dedup
+        return self
+
+    @classmethod
+    def from_raw(
+        cls,
+        raw: Any,
+        *,
+        strict_artifact_link: bool = False,
+    ) -> "ItemInstance | None":
+        """Coerce str | dict | ItemInstance safely, returning None on blank strings."""
+        if raw is None:
+            return None
+        if isinstance(raw, cls):
+            return raw
+        if isinstance(raw, str):
+            clean = re.sub(r"\s+", " ", raw.strip())[:160]
+            if not clean:
+                return None
+            return cls(id=deterministic_item_id(clean), name=clean)
+        if isinstance(raw, dict):
+            raw_name = str(raw.get("name") or "").strip()
+            if not raw_name:
+                return None
+            if strict_artifact_link:
+                raw_flags = raw.get("flags") if isinstance(raw.get("flags"), list) else []
+                has_art_flag = any(
+                    isinstance(f, str) and f.strip().lower() == "artifact"
+                    for f in raw_flags
+                )
+                raw_lore = str(raw.get("lore_id") or "").strip() or None
+                if has_art_flag and not raw_lore:
+                    raise ValueError(
+                        "Flag 'artifact' requires linking a valid world artifact lore_id."
+                    )
+            return cls.model_validate(raw)
+        raise ValueError(f"Unsupported item format: {type(raw)}")
+
+    def __str__(self) -> str:
+        return self.name
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, str):
+            return self.name == other
+        if isinstance(other, ItemInstance):
+            return super().__eq__(other)
+        return NotImplemented
+
+    def lower(self) -> str:
+        return self.name.lower()
+
+    def strip(self, chars: str | None = None) -> str:
+        return self.name.strip(chars)
+
+    def startswith(self, prefix: str | tuple[str, ...]) -> bool:
+        return self.name.startswith(prefix)
+
+    def endswith(self, suffix: str | tuple[str, ...]) -> bool:
+        return self.name.endswith(suffix)
+
+
+def coerce_item_list(
+    val: Any,
+    *,
+    strict_artifact_link: bool = False,
+) -> list[ItemInstance]:
+    """Coerce heterogeneous list[str | dict | ItemInstance] with intra-list ID disambiguation."""
+    if not isinstance(val, list):
+        return []
+    result: list[ItemInstance] = []
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(val):
+        parsed = ItemInstance.from_raw(entry, strict_artifact_link=strict_artifact_link)
+        if parsed is None:
+            continue
+        if parsed.id in seen_ids:
+            parsed = parsed.model_copy(update={"id": f"{parsed.id}_{idx}"})
+        seen_ids.add(parsed.id)
+        result.append(parsed)
+    return result
+
+
+def format_item_names(items: Sequence[ItemInstance | str]) -> list[str]:
+    """Extract clean display names for prompt formatting and ', '.join(...) call sites."""
+    names: list[str] = []
+    for it in items:
+        label = it.name if isinstance(it, ItemInstance) else str(it).strip()
+        if label:
+            names.append(label)
+    return names
+
+
+def dump_items_json(items: Sequence[ItemInstance | str]) -> str:
+    """Serialize item list to canonical JSON array of ItemInstance dicts for SQLite."""
+    coerced = coerce_item_list(list(items))
+    return json.dumps([it.model_dump() for it in coerced])
+
+
+VALID_EMOTIONS = (
+    "default",
+    "happy",
+    "sad",
+    "afraid",
+    "angry",
+    "disgusted",
+    "surprised",
+    "contempt",
+)
+
+
+BASELINE_MOOD_PRESETS: dict[str, tuple[float, float]] = {
+    "Calm & Composed": (0.2, 0.2),
+    "Wary & Guarded": (-0.2, 0.4),
+    "Melancholy & Subdued": (-0.5, 0.2),
+    "Hostile & Tense": (-0.7, 0.8),
+    "Uneasy & On-Edge": (-0.4, 0.6),
+    "Warm & Receptive": (0.6, 0.3),
+    "Elated & Triumphant": (0.8, 0.7),
+}
+
+
+def normalize_starting_mood(
+    raw_mood: str | None,
+    valence: float | None = None,
+    arousal: float | None = None,
+) -> tuple[str, float, float]:
+    """Snap any raw mood string or coords to one of the 7 canonical baseline presets."""
+    if raw_mood and raw_mood in BASELINE_MOOD_PRESETS:
+        preset_v, preset_a = BASELINE_MOOD_PRESETS[raw_mood]
+        v = valence if valence is not None else preset_v
+        a = arousal if arousal is not None else preset_a
+        return raw_mood, v, a
+
+    clean = (raw_mood or "").strip().lower()
+    if any(k in clean for k in ("wary", "guard", "suspicio", "skeptic", "cautio", "defens")):
+        label = "Wary & Guarded"
+    elif any(k in clean for k in ("calm", "compos", "steady", "serene", "poised", "relax")):
+        label = "Calm & Composed"
+    elif any(k in clean for k in ("melanchol", "subdue", "sad", "gloom", "depress", "weary", "sorrow")):
+        label = "Melancholy & Subdued"
+    elif any(k in clean for k in ("hostil", "tense", "angr", "furious", "aggres", "fuming")):
+        label = "Hostile & Tense"
+    elif any(k in clean for k in ("uneas", "edge", "nervous", "anxious", "restless", "fear", "alarm")):
+        label = "Uneasy & On-Edge"
+    elif any(k in clean for k in ("warm", "receptiv", "friend", "kind", "open", "welcom")):
+        label = "Warm & Receptive"
+    elif any(k in clean for k in ("elat", "triumphant", "joy", "excite", "cheer", "proud")):
+        label = "Elated & Triumphant"
+    elif valence is not None and arousal is not None:
+        best_label = "Calm & Composed"
+        best_dist = float("inf")
+        for p_label, (pv, pa) in BASELINE_MOOD_PRESETS.items():
+            dist = ((valence - pv) ** 2 + (arousal - pa) ** 2) ** 0.5
+            if dist < best_dist:
+                best_dist = dist
+                best_label = p_label
+        label = best_label
+    else:
+        label = "Calm & Composed"
+
+    v, a = BASELINE_MOOD_PRESETS[label]
+    return label, v, a
+
+
+def _split_plan_steps(raw: Any) -> list[str]:
+    """Split a string or sequence of tactical plan items into clean standalone step strings."""
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        items: list[str] = []
+        for entry in raw:
+            items.extend(_split_plan_steps(str(entry)))
+        return items
+
+    text = sanitize_character_markup(str(raw))
+    if not text:
+        return []
+    items = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        # Split inline merged bullets such as '. - Next step', ' * Next', or ' - Step'
+        parts = re.split(
+            r"(?<=[.!?;:])\s+-\s+|\s+[•*]\s+|\s+-\s+(?=[A-Z])|\s+(?=\d+[.)]\s+[A-Z])",
+            line,
+        )
+        for part in parts:
+            p = part.strip()
+            if p:
+                items.append(p)
+    cleaned: list[str] = []
+    for item in items:
+        step = re.sub(r"^(?:[-*•]+|\d+[.)])\s*", "", item).strip()
+        if step:
+            cleaned.append(step)
+    return cleaned
+
+
+def normalize_bullet_plan(plan: str | Sequence[str] | None) -> str:
+    """Normalize an action plan into newline-separated '- ' markdown bullet points."""
+    steps = _split_plan_steps(plan)
+    if not steps:
+        return ""
+    return "\n".join(f"- {step}" for step in steps)
+
+
+def _strip_html_comments(text: str) -> str:
+    """Remove closed <!-- ... --> HTML comments in linear time without regex backtracking."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = text.find("<!--", pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        end = text.find("-->", start + 4)
+        if end == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:start])
+        pos = end + 3
+    return "".join(out)
+
+
+_REASONING_BLOCK_RE = re.compile(
+    r"<(?P<tag>think|thought|reasoning|scratchpad)\b[^>]*>[\s\S]*?</(?P=tag)\s*>",
+    re.IGNORECASE,
+)
+
+
+_ITALIC_TAG_RE = re.compile(
+    r"<(?P<tag>i|em)\b[^>]*>([\s\S]*?)</(?P=tag)\s*>",
+    re.IGNORECASE,
+)
+
+
+_PARAGRAPH_BOUNDARY_RE = re.compile(r"</p\s*>\s*<p\b[^>]*>", re.IGNORECASE)
+
+
+_PARAGRAPH_TAG_RE = re.compile(r"</?p\b[^>]*>", re.IGNORECASE)
+
+
+_BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+
+
+_LIST_ITEM_OPEN_RE = re.compile(r"<li\b[^>]*>", re.IGNORECASE)
+
+
+_LIST_ITEM_CLOSE_RE = re.compile(r"</li\s*>", re.IGNORECASE)
+
+
+_ANY_MARKUP_TAG_RE = re.compile(r"</?[a-zA-Z][a-zA-Z0-9_:-]*(?:\s[^<>]*)?/?>")
+
+
+def _italic_match_to_markdown(match: re.Match[str]) -> str:
+    """Convert an HTML <i>/<em> match into paragraph-safe Markdown *italics*."""
+    raw_inner = match.group(2)
+    if not raw_inner or not raw_inner.strip():
+        return ""
+    lead_ws_match = re.match(r"^\s*", raw_inner)
+    trail_ws_match = re.search(r"\s*$", raw_inner)
+    lead_ws = lead_ws_match.group(0) if lead_ws_match else ""
+    trail_ws = trail_ws_match.group(0) if trail_ws_match else ""
+    core = raw_inner.strip()
+
+    paragraphs = re.split(r"\n{2,}", core)
+    wrapped_paras: list[str] = []
+    for para in paragraphs:
+        p = para.strip()
+        if not p:
+            continue
+        if p.startswith("*") and p.endswith("*") and len(p) > 2:
+            wrapped_paras.append(p)
+        else:
+            p_clean = p.replace("*", "")
+            if p_clean:
+                wrapped_paras.append(f"*{p_clean}*")
+    if not wrapped_paras:
+        return ""
+    return f"{lead_ws}" + "\n\n".join(wrapped_paras) + f"{trail_ws}"
+
+
+def sanitize_character_markup(
+    text: str,
+    *,
+    preserve_italics: bool = False,
+    single_line: bool = False,
+) -> str:
+    """Strip LLM-generated HTML/XML tags & entities while preserving prose *italics* when requested."""
+    if not text:
+        return ""
+    cleaned = _strip_html_comments(text)
+    cleaned = _REASONING_BLOCK_RE.sub("", cleaned)
+
+    cleaned = _PARAGRAPH_BOUNDARY_RE.sub("\n\n", cleaned)
+    cleaned = _PARAGRAPH_TAG_RE.sub("\n\n", cleaned)
+    cleaned = _BR_TAG_RE.sub(" " if single_line else "\n", cleaned)
+    cleaned = _LIST_ITEM_OPEN_RE.sub("- ", cleaned)
+    cleaned = _LIST_ITEM_CLOSE_RE.sub("\n", cleaned)
+
+    if preserve_italics:
+        prev = None
+        while prev != cleaned:
+            prev = cleaned
+            cleaned = _ITALIC_TAG_RE.sub(_italic_match_to_markdown, cleaned)
+
+    cleaned = _ANY_MARKUP_TAG_RE.sub("", cleaned)
+    cleaned = html.unescape(cleaned).replace("\xa0", " ")
+
+    if single_line:
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    lines = [ln.rstrip() for ln in cleaned.splitlines()]
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()

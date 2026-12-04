@@ -1,0 +1,341 @@
+"""Runtime character cognition blocks, join metadata, and snapshot contracts."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.schemas.affective import (
+    AffectiveCareState,
+    AgencyLevel,
+    CategoricalFeelingImpulse,
+    CopingLevel,
+    FeelingTone,
+    INTENSITY_TO_AROUSAL,
+    IntensityLevel,
+    TONE_TO_VALENCE,
+    ThreatLevel,
+    coerce_agency_level,
+    coerce_coping_level,
+    coerce_feeling_tone,
+    coerce_intensity_level,
+    coerce_threat_level,
+    impulse_from_legacy_floats,
+)
+from app.schemas.character.items_and_markup import (
+    CanonicalOutcomeTier,
+    ItemInstance,
+    coerce_item_list,
+)
+from app.schemas.character.records import CharacterObjective
+from app.schemas.party import (
+    MovementPlan,
+    PartyInviteDecision,
+    TravelIntent,
+)
+from app.schemas.physical import (
+    PhysicalStance as PhysicalStance,
+    normalize_physical_stance,
+    sanitize_physical_context,
+)
+
+
+class CognitionBlock(BaseModel):
+    """Structured multi-step thinking emitted in Phase 3 before narrative prose."""
+
+    recall: str = Field(
+        default="",
+        description="Up to 2-3 concise bullet points recalling immediate trigger, key backstory, or secret relevant right now (strictly under 12 words per bullet; never pad with filler).",
+    )
+    feeling: str = Field(
+        default="",
+        description="1 concise evocative sentence (under 20 words) capturing internal emotional state right now, anchored to <internal_affective_state>.",
+    )
+    feeling_tone: FeelingTone = Field(
+        default="neutral",
+        description="Primary affective tone right now.",
+    )
+    feeling_intensity: IntensityLevel = Field(
+        default="moderate",
+        description="Emotional activation/intensity level right now.",
+    )
+    feeling_agency: AgencyLevel = Field(
+        default="steady",
+        description="Sense of personal control, leverage, or dominance right now.",
+    )
+    scene_threat: ThreatLevel = Field(
+        default="none",
+        description="Immediate physical or social danger perceived in the scene.",
+    )
+    scene_coping: CopingLevel = Field(
+        default="adequate",
+        description="Assessed tactical ability to handle the situation.",
+    )
+    valence: float = Field(default=0.0, ge=-1.0, le=1.0)
+    arousal: float = Field(default=0.5, ge=0.0, le=1.0)
+    feeling_impulse: CategoricalFeelingImpulse | None = Field(
+        default=None,
+        description="Parsed categorical affective appraisal from Phase 3.",
+    )
+    want: str = Field(
+        default="",
+        description="1 singular sentence (under 20 words) defining immediate scene objective.",
+    )
+    selected_choice: str | None = Field(
+        default=None,
+        description="The choice selected from the Director options, or null if none.",
+    )
+    choice_compliance: Literal["complied", "coerced"] | None = Field(
+        default=None,
+        description="Compliance state of character choice execution.",
+    )
+    choice_compliance_note: str | None = Field(
+        default=None,
+        description="Human-readable reason for choice coercion, if any.",
+    )
+    plan: str = Field(
+        default="",
+        description="2-3 brief sequential bullet points (under 15 words each) outlining immediate physical action and dialogue, adhering strictly to the Object Interaction Hierarchy and roll outcome.",
+    )
+    skipped: bool = Field(
+        default=False,
+        description="True if the model omitted the <cognition> block and streamed prose directly.",
+    )
+    roll_outcome_tier: CanonicalOutcomeTier | None = Field(
+        default=None,
+        description="Mechanical check outcome tier resolved for this character this turn.",
+    )
+    travel_intent: TravelIntent = Field(
+        default="default",
+        description="Spatial movement intent when travel or overdue schedule pressure occurs ('default', 'stay_behind', 'follow_player', or 'excuse_self').",
+    )
+    party_invite_decision: PartyInviteDecision | None = Field(
+        default=None,
+        description="Authentic party invitation response ('accept' or 'refuse') when invited to join a party this turn.",
+    )
+
+    @field_validator("travel_intent", mode="before")
+    @classmethod
+    def _coerce_travel_intent(cls, v: Any) -> TravelIntent:
+        if isinstance(v, str):
+            low = v.strip().lower()
+            if low in ("default", "stay_behind", "follow_player", "excuse_self"):
+                return low  # type: ignore[return-value]
+        return "default"
+
+    @field_validator("party_invite_decision", mode="before")
+    @classmethod
+    def _coerce_party_invite_decision(cls, v: Any) -> PartyInviteDecision | None:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            low = v.strip().lower()
+            if low in ("accept", "refuse"):
+                return low  # type: ignore[return-value]
+        return None
+
+    @field_validator("roll_outcome_tier", mode="before")
+    @classmethod
+    def _coerce_roll_outcome(cls, v: Any) -> CanonicalOutcomeTier | None:
+        if not v:
+            return None
+        s = str(v).strip().lower()
+        mapping: dict[str, CanonicalOutcomeTier] = {
+            "critical failure": "Critical Failure",
+            "failure with consequences": "Failure with Consequences",
+            "simple failure": "Simple Failure",
+            "clean success": "Clean Success",
+            "critical success": "Critical Success",
+        }
+        return mapping.get(s)
+
+    @field_validator("feeling_tone", mode="before")
+    @classmethod
+    def _coerce_tone(cls, v: Any) -> FeelingTone:
+        return coerce_feeling_tone(v)
+
+    @field_validator("feeling_intensity", mode="before")
+    @classmethod
+    def _coerce_intensity(cls, v: Any) -> IntensityLevel:
+        return coerce_intensity_level(v)
+
+    @field_validator("feeling_agency", mode="before")
+    @classmethod
+    def _coerce_agency(cls, v: Any) -> AgencyLevel:
+        return coerce_agency_level(v)
+
+    @field_validator("scene_threat", mode="before")
+    @classmethod
+    def _coerce_threat(cls, v: Any) -> ThreatLevel:
+        return coerce_threat_level(v)
+
+    @field_validator("scene_coping", mode="before")
+    @classmethod
+    def _coerce_coping(cls, v: Any) -> CopingLevel:
+        return coerce_coping_level(v)
+
+    @model_validator(mode="after")
+    def _sync_affective_cognition(self) -> "CognitionBlock":
+        categorical_keys = {
+            "feeling_tone",
+            "feeling_intensity",
+            "feeling_agency",
+            "scene_threat",
+            "scene_coping",
+        }
+        has_cat_set = bool(self.model_fields_set & categorical_keys)
+        has_legacy_float_set = bool(self.model_fields_set & {"valence", "arousal"})
+
+        if self.feeling_impulse is not None:
+            if "valence" not in self.model_fields_set:
+                self.valence = round(
+                    self.feeling_impulse.legacy_valence
+                    if (
+                        self.feeling_impulse.used_legacy_float_fallback
+                        and self.feeling_impulse.legacy_valence is not None
+                    )
+                    else TONE_TO_VALENCE[self.feeling_impulse.tone],
+                    2,
+                )
+            if "arousal" not in self.model_fields_set:
+                self.arousal = round(
+                    self.feeling_impulse.legacy_arousal
+                    if (
+                        self.feeling_impulse.used_legacy_float_fallback
+                        and self.feeling_impulse.legacy_arousal is not None
+                    )
+                    else INTENSITY_TO_AROUSAL[self.feeling_impulse.intensity],
+                    2,
+                )
+            if not has_cat_set:
+                self.feeling_tone = self.feeling_impulse.tone
+                self.feeling_intensity = self.feeling_impulse.intensity
+                self.feeling_agency = self.feeling_impulse.agency
+                self.scene_threat = self.feeling_impulse.threat
+                self.scene_coping = self.feeling_impulse.coping
+        elif has_cat_set and not has_legacy_float_set:
+            self.valence = round(TONE_TO_VALENCE[self.feeling_tone], 2)
+            self.arousal = round(INTENSITY_TO_AROUSAL[self.feeling_intensity], 2)
+            if not self.skipped:
+                self.feeling_impulse = CategoricalFeelingImpulse(
+                    tone=self.feeling_tone,
+                    intensity=self.feeling_intensity,
+                    agency=self.feeling_agency,
+                    threat=self.scene_threat,
+                    coping=self.scene_coping,
+                )
+        elif has_legacy_float_set and not has_cat_set:
+            imp = impulse_from_legacy_floats(self.valence, self.arousal)
+            self.feeling_tone = imp.tone
+            self.feeling_intensity = imp.intensity
+            self.feeling_agency = imp.agency
+            self.scene_threat = imp.threat
+            self.scene_coping = imp.coping
+            if not self.skipped:
+                self.feeling_impulse = imp
+        elif has_cat_set and has_legacy_float_set:
+            if not self.skipped:
+                self.feeling_impulse = CategoricalFeelingImpulse(
+                    tone=self.feeling_tone,
+                    intensity=self.feeling_intensity,
+                    agency=self.feeling_agency,
+                    threat=self.scene_threat,
+                    coping=self.scene_coping,
+                )
+        return self
+
+    def to_feeling_impulse(self) -> CategoricalFeelingImpulse:
+        """Return validated CategoricalFeelingImpulse for provisional previews and Phase 5 fusion."""
+        if self.feeling_impulse is not None:
+            return self.feeling_impulse
+        return CategoricalFeelingImpulse(
+            tone=self.feeling_tone,
+            intensity=self.feeling_intensity,
+            agency=self.feeling_agency,
+            threat=self.scene_threat,
+            coping=self.scene_coping,
+        )
+
+
+CharacterJoinEntryMode = Literal["arrived", "present_for_stay"]
+
+
+class CharacterJoinMetadata(BaseModel):
+    """Branch-scoped mid-campaign join provenance and epistemic witness cutoff."""
+
+    joined_at_turn_id: str
+    joined_at_depth: int = Field(ge=0)
+    join_location_id: str
+    entry_mode: CharacterJoinEntryMode = "arrived"
+    witness_from_turn_id: str | None = None
+    witness_from_depth: int | None = Field(default=None, ge=0)
+    arrival_cue_pending: bool = False
+
+    def without_pending_arrival_cue(self) -> CharacterJoinMetadata:
+        """Return a copy with arrival_cue_pending cleared once consumed on a child turn."""
+        if not self.arrival_cue_pending:
+            return self
+        return self.model_copy(update={"arrival_cue_pending": False})
+
+
+class CharacterStateSnapshot(BaseModel):
+    """Turn-indexed affective, spatial, inventory, and motivational state of a character."""
+
+    turn_id: str
+    character_id: str
+    current_location_id: str
+    mood_label: str
+    valence: float = Field(default=0.0, ge=-1.0, le=1.0)
+    arousal: float = Field(default=0.4, ge=0.0, le=1.0)
+    active_want: str
+    active_plan: str
+    arc_objective: CharacterObjective | None = Field(
+        default=None,
+        description="Active multi-scene arc objective persisted per turn snapshot.",
+    )
+    movement_plan: MovementPlan | None = Field(
+        default=None,
+        description="Solo NPC off-screen navigation plan & transit state (null when inactive or party-bound).",
+    )
+    join_meta: CharacterJoinMetadata | None = Field(
+        default=None,
+        description="Branch-scoped mid-campaign join metadata & epistemic witness cutoff.",
+    )
+    relationship_notes: dict[str, str] = Field(default_factory=dict)
+    equipped: list[ItemInstance] = Field(default_factory=list)
+    inventory: list[ItemInstance] = Field(default_factory=list)
+    unlocked_persona_keys: list[str] = Field(default_factory=list)
+    persona_knowledge_provenance: dict[str, Any] = Field(default_factory=dict)
+    care_state: AffectiveCareState | None = Field(
+        default=None,
+        description="Self-contained 4-layer CARE affective and relational snapshot.",
+    )
+    physical_stance: PhysicalStance = Field(
+        default="unspecified",
+        description="Current bodily stance at the end of this turn.",
+    )
+    physical_context: str = Field(
+        default="",
+        description="Concise micro-spatial/body context (orientation, cover, hands/contact).",
+    )
+
+    @field_validator("equipped", "inventory", mode="before")
+    @classmethod
+    def _coerce_state_items(cls, val: Any) -> list[ItemInstance]:
+        return coerce_item_list(val)
+
+    @field_validator("physical_stance", mode="before")
+    @classmethod
+    def _coerce_physical_stance(cls, val: Any) -> PhysicalStance:
+        return normalize_physical_stance(val)
+
+    @field_validator("physical_context", mode="before")
+    @classmethod
+    def _coerce_physical_context(cls, val: Any) -> str:
+        return sanitize_physical_context(val)
+
+    @field_validator("arc_objective", mode="before")
+    @classmethod
+    def _coerce_arc_objective(cls, val: Any) -> CharacterObjective | None:
+        return CharacterObjective.from_raw(val)

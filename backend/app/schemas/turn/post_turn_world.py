@@ -1,0 +1,419 @@
+"""Post-turn improvised topology, extracted memories, and world delta schemas."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
+from app.schemas.physical import (
+    PhysicalStance,
+    normalize_physical_stance,
+    sanitize_physical_context,
+)
+from app.schemas.turn.pre_turn import PropClaim
+from app.schemas.world import (
+    CompassDirection,
+    DEFAULT_EDGE_SPEED_MODIFIER,
+    DEFAULT_EXTERIOR_DISTANCE_METERS,
+    DEFAULT_INTERIOR_DISTANCE_METERS,
+    EdgeDistanceMode,
+    MAX_EDGE_DISTANCE_METERS,
+    MAX_EDGE_SPEED_MODIFIER,
+    MAX_EDGE_TRAVEL_MODE_LENGTH,
+    MIN_EDGE_SPEED_MODIFIER,
+    normalize_compass_direction,
+    normalize_edge_distance_mode,
+    normalize_edge_is_vertical,
+    normalize_edge_speed_modifier,
+    normalize_edge_travel_mode,
+    resolve_legacy_edge_distance_meters,
+    resolve_legacy_edge_flags,
+)
+
+
+class ImprovisedLocationSpec(BaseModel):
+    """New location node dynamically created when characters explore an unmapped room/area."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=list(schema.get("properties", {}).keys())
+        )
+    )
+
+    name: str
+    summary: str
+    description: str
+    environmental_tags: list[str] = Field(default_factory=list)
+    entry_direction_label: str = "Doorway"
+    return_direction_label: str = "Back the way you came"
+    compass_direction: CompassDirection = "N"
+    distance_meters: int = Field(
+        default=DEFAULT_INTERIOR_DISTANCE_METERS,
+        ge=1,
+        le=MAX_EDGE_DISTANCE_METERS,
+        description=(
+            "Physical distance in meters along the passage "
+            "(10-60 for interior rooms, 80-500 for nearby exterior streets/courtyards)."
+        ),
+    )
+    is_exterior: bool = Field(
+        default=False,
+        description="True if the newly explored location is outside the current building/compound; False if exploring deeper inside.",
+    )
+    distance_mode: EdgeDistanceMode = Field(
+        default="flexible",
+        description="Distance rule: 'flexible' (default), 'locked', or 'non_euclidean' (strictly for magic portals/teleport/folded space).",
+    )
+    is_vertical: bool = Field(
+        default=False,
+        description="True if the link is primarily a vertical climb/descent (ladder, stairs, shaft, hatch, elevator).",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_legacy_distance(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        is_ext = bool(data.get("is_exterior"))
+        fallback = (
+            DEFAULT_EXTERIOR_DISTANCE_METERS if is_ext else DEFAULT_INTERIOR_DISTANCE_METERS
+        )
+        resolved = resolve_legacy_edge_distance_meters(data, fallback=fallback)
+        resolved = resolve_legacy_edge_flags(resolved)
+        if isinstance(resolved, dict) and "distance_meters" not in resolved:
+            resolved["distance_meters"] = fallback
+        return resolved
+
+    @field_validator("compass_direction", mode="before")
+    @classmethod
+    def _coerce_compass_direction(cls, v: Any) -> CompassDirection:
+        if v is None:
+            return "N"
+        return normalize_compass_direction(str(v))
+
+    @field_validator("distance_mode", mode="before")
+    @classmethod
+    def _coerce_distance_mode(cls, v: Any) -> EdgeDistanceMode:
+        return normalize_edge_distance_mode(v)
+
+    @field_validator("is_vertical", mode="before")
+    @classmethod
+    def _coerce_is_vertical(cls, v: Any) -> bool:
+        return normalize_edge_is_vertical(v)
+
+
+class ImprovisedLinkSpec(BaseModel):
+    """Bidirectional link connecting the active location to an existing non-adjacent known location."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=[
+                k
+                for k in schema.get("properties", {}).keys()
+                if k != "clamped_from_meters"
+            ]
+        )
+    )
+
+    to_location_id: str = Field(
+        default="",
+        description="Exact location ID of the existing non-adjacent destination.",
+    )
+    entry_direction_label: str = Field(
+        default="Direct route",
+        description="Short outgoing passage label from the current location toward the target.",
+    )
+    return_direction_label: str = Field(
+        default="Back the way you came",
+        description="Short return passage label from the target back to the current location.",
+    )
+    compass_direction: CompassDirection = "N"
+    distance_meters: int = Field(
+        default=DEFAULT_EXTERIOR_DISTANCE_METERS,
+        ge=1,
+        le=MAX_EDGE_DISTANCE_METERS,
+        description="Physical length of the newly opened direct route in meters.",
+    )
+    speed_modifier: float = Field(
+        default=DEFAULT_EDGE_SPEED_MODIFIER,
+        ge=MIN_EDGE_SPEED_MODIFIER,
+        le=MAX_EDGE_SPEED_MODIFIER,
+        description="Pace multiplier along this passage (1.0 normal walking, 2.0 sprint/jog, 3.0 bike/mount, 10.0 vehicle).",
+    )
+    travel_mode: str | None = Field(
+        default=None,
+        max_length=MAX_EDGE_TRAVEL_MODE_LENGTH,
+        description="Optional short travel mode label (e.g. 'Alleyway', 'Sprint', 'Portal'), or null.",
+    )
+    distance_mode: EdgeDistanceMode = Field(
+        default="flexible",
+        description="'flexible' (default) or 'non_euclidean' strictly for magic portals/teleport/folded space.",
+    )
+    is_vertical: bool = Field(
+        default=False,
+        description="True if this route is a vertical transition (stairs, ladder, hatch, elevator).",
+    )
+    clamped_from_meters: int | None = Field(
+        default=None,
+        description="Original un-clamped meters before 2D geometry clamping adjusted the improvised link.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_legacy_fields(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        resolved = resolve_legacy_edge_distance_meters(
+            data, fallback=DEFAULT_EXTERIOR_DISTANCE_METERS
+        )
+        resolved = resolve_legacy_edge_flags(resolved)
+        if isinstance(resolved, dict) and "distance_meters" not in resolved:
+            resolved["distance_meters"] = DEFAULT_EXTERIOR_DISTANCE_METERS
+        return resolved
+
+    @field_validator("compass_direction", mode="before")
+    @classmethod
+    def _coerce_link_compass(cls, v: Any) -> CompassDirection:
+        if v is None:
+            return "N"
+        return normalize_compass_direction(str(v))
+
+    @field_validator("speed_modifier", mode="before")
+    @classmethod
+    def _coerce_link_speed(cls, v: Any) -> float:
+        return normalize_edge_speed_modifier(v)
+
+    @field_validator("travel_mode", mode="before")
+    @classmethod
+    def _coerce_link_travel_mode(cls, v: Any) -> str | None:
+        return normalize_edge_travel_mode(v)
+
+    @field_validator("distance_mode", mode="before")
+    @classmethod
+    def _coerce_link_distance_mode(cls, v: Any) -> EdgeDistanceMode:
+        return normalize_edge_distance_mode(v)
+
+    @field_validator("is_vertical", mode="before")
+    @classmethod
+    def _coerce_link_is_vertical(cls, v: Any) -> bool:
+        return normalize_edge_is_vertical(v)
+
+
+class ExtractedCharacterMemory(BaseModel):
+    """Per-character high-salience personal memory extracted by the Phase 4 Clerk."""
+
+    character_id: str = Field(
+        default="",
+        description="ID (or name) of the present character who experienced this personal memory.",
+    )
+    title: str = Field(
+        description="Short 3-6 word evocative title for the memory."
+    )
+    content: str = Field(
+        description=(
+            "Strictly 1-2 synthesized sentences capturing the specific event/catalyst and "
+            "the character's personal/emotional takeaway."
+        )
+    )
+    significance: Literal["trauma", "bonding", "betrayal", "revelation", "vow", "commitment"] = Field(
+        default="revelation",
+        description="Category of personal significance: 'trauma', 'bonding', 'betrayal', 'revelation', 'vow', or 'commitment'.",
+    )
+    keywords: list[str] = Field(
+        default_factory=list,
+        description="2-5 entity names or trigger keywords for semantic recall.",
+    )
+    emotional_weight: float = Field(
+        default=0.85,
+        ge=0.0,
+        le=1.0,
+        description="Emotional intensity weight (0.75-1.0 for transformative moments).",
+    )
+    supersedes_memory_id: str | None = Field(
+        default=None,
+        description=(
+            "If this refines or updates an existing ephemeral memory from the ongoing scene, "
+            "set to that memory's ID instead of creating a duplicate."
+        ),
+    )
+
+    @field_validator("significance", mode="before")
+    @classmethod
+    def _coerce_significance(
+        cls, v: Any
+    ) -> Literal["trauma", "bonding", "betrayal", "revelation", "vow", "commitment"]:
+        if isinstance(v, str):
+            low = v.strip().lower()
+            if low in {"trauma", "bonding", "betrayal", "revelation", "vow", "commitment"}:
+                return low  # type: ignore[return-value]
+            if "traum" in low or "fear" in low or "scar" in low:
+                return "trauma"
+            if "bond" in low or "trust" in low or "friend" in low:
+                return "bonding"
+            if "betray" in low or "decei" in low or "lie" in low:
+                return "betrayal"
+            if "commit" in low or "deal" in low or "contract" in low or "rendezvous" in low or "deadline" in low:
+                return "commitment"
+            if "vow" in low or "promis" in low or "oath" in low or "swear" in low:
+                return "vow"
+        return "revelation"
+
+
+class MajorEventSpec(BaseModel):
+    """Structured permanent world-changing or location-changing milestone emitted by the Phase 5 World Clerk."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=list(schema.get("properties", {}).keys())
+        )
+    )
+
+    scope: Literal["world", "location"] = Field(
+        description=(
+            "'world' for permanent realm/region/faction-wide historical events; "
+            "'location' for permanent physical or regime changes to the current location."
+        )
+    )
+    evocative_title: str = Field(
+        min_length=1,
+        max_length=100,
+        description="Concise 1-sentence evocative title WITHOUT date prefix.",
+    )
+    summary: str = Field(
+        min_length=1,
+        max_length=1500,
+        description=(
+            "Brief objective summary explicitly naming involved character(s)/persona(s) and, "
+            "for world events, referencing the location where it occurred."
+        ),
+    )
+    keywords: list[str] = Field(
+        default_factory=list,
+        description="Relevant entity, character, faction, and location trigger keywords.",
+    )
+    location_description_update: str | None = Field(
+        default=None,
+        description=(
+            "For scope=='location' only: targeted revision of the current location's description "
+            "preserving unchanged layout/details while updating what permanently changed. Null for scope=='world'."
+        ),
+    )
+    environmental_tags_added: list[str] = Field(
+        default_factory=list,
+        description="For scope=='location' only: new permanent environmental tags to add.",
+    )
+    environmental_tags_removed: list[str] = Field(
+        default_factory=list,
+        description="For scope=='location' only: obsolete environmental tags to remove.",
+    )
+
+
+class MajorEventRecord(BaseModel):
+    """Persisted branch-safe Major Event chronicle record stored on PostTurnStateDelta."""
+
+    id: str
+    turn_id: str
+    scope: Literal["world", "location"]
+    date_label: str = ""
+    title: str
+    summary: str
+    keywords: list[str] = Field(default_factory=list)
+    lore_node_id: str | None = None
+    location_id: str | None = None
+    location_name: str | None = None
+    previous_description: str | None = None
+    updated_description: str | None = None
+    tags_added: list[str] = Field(default_factory=list)
+    tags_removed: list[str] = Field(default_factory=list)
+    deleted: bool = False
+
+
+class WorldPostTurnDelta(BaseModel):
+    """Global world-state output produced by the Post-Turn World Clerk (clock, space, flags, macro events)."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=list(schema.get("properties", {}).keys())
+        )
+    )
+
+    elapsed_minutes: int = Field(
+        default=2,
+        ge=0,
+        le=MAX_TURN_ELAPSED_MINUTES_SANITY,
+        description="Narrative time elapsed during this turn in minutes.",
+    )
+    new_world_timestamp: str | None = Field(
+        default=None,
+        description=(
+            "Absolute in-world time ('YYYY-MM-DD HH:MM') at the END of this turn, set only when the "
+            "turn states or clearly implies a specific time or a time skip (e.g. 'it's 5am', "
+            "'they slept until morning', 'three days later'). Overrides elapsed_minutes."
+        ),
+    )
+    transition_type: Literal["stay", "move_existing", "improvise_new", "connect_existing"] = "stay"
+    target_location_id: str | None = None
+    improvised_location: ImprovisedLocationSpec | None = None
+    improvised_link: ImprovisedLinkSpec | None = None
+    notable_event_summary: str | None = Field(
+        default=None,
+        description="1-sentence objective summary if a significant macro plot or world-state event transpired.",
+    )
+    scene_flags_updated: list[str] = Field(default_factory=list)
+    scene_flags_removed: list[str] = Field(default_factory=list)
+    revealed_secret_lore_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Exact IDs from the candidate unrevealed location/container secrets whose substance was "
+            "actually disclosed, discovered, or witnessed in public turn prose. Empty list otherwise."
+        ),
+    )
+    claimed_props: list[PropClaim] = Field(
+        default_factory=list,
+        description=(
+            "Explicit room prop pickups matching visible, unclaimed props at the active location "
+            "with holder_id set to 'player' or a co-present character_id. Empty list if none picked up."
+        ),
+    )
+    major_event: MajorEventSpec | None = Field(
+        default=None,
+        description=(
+            "Emit ONLY when a permanent world-changing or location-changing event occurred this turn "
+            "(null on ~90%+ of routine turns)."
+        ),
+    )
+    player_physical_stance: PhysicalStance = Field(
+        default="unspecified",
+        description=(
+            "Player's bodily stance at the END of this turn: 'unspecified', 'standing', 'sitting', "
+            "'leaning', 'crouching', 'kneeling', 'lying_down', 'moving', 'restrained', or 'incapacitated'. "
+            "Carry forward the starting stance verbatim unless the turn depicts an explicit physical change."
+        ),
+    )
+    player_physical_context: str = Field(
+        default="",
+        description=(
+            "Concise <=15-word anchor for the player's orientation (on stomach/back/side), micro-location, "
+            "and hands/contact at the end of this turn. Carry forward verbatim when unchanged; empty string if none."
+        ),
+    )
+
+    @field_validator("elapsed_minutes", mode="before")
+    @classmethod
+    def _clamp_elapsed_minutes(cls, v: Any) -> int:
+        try:
+            return max(0, min(MAX_TURN_ELAPSED_MINUTES_SANITY, int(round(float(v)))))
+        except (TypeError, ValueError):
+            return 2
+
+    @field_validator("player_physical_stance", mode="before")
+    @classmethod
+    def _coerce_player_physical_stance(cls, v: Any) -> PhysicalStance:
+        return normalize_physical_stance(v)
+
+    @field_validator("player_physical_context", mode="before")
+    @classmethod
+    def _coerce_player_physical_context(cls, v: Any) -> str:
+        return sanitize_physical_context(v)
