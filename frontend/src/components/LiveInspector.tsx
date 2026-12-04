@@ -30,6 +30,10 @@ import {
   getCharacterParty,
   getCoLocatedPlayerPartyNpcs,
 } from "../utils/partyHelpers";
+import {
+  computeMinimapHoverHighlight,
+  computeVisibleMapPresence,
+} from "../utils/mapPresence";
 import { USER_PARTY_MEMBER_ID } from "../types";
 import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
 import { getEntityPrimaryImage } from "../utils/entityImages";
@@ -165,6 +169,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   const fullMapFocusNonceRef = useRef(0);
   const [fullMapFocusNonce, setFullMapFocusNonce] = useState(0);
   const [isOverriding, setIsOverriding] = useState(false);
+  const [hoveredCharacterId, setHoveredCharacterId] = useState<string | null>(null);
   const [showExits, setShowExits] = usePersistentState<boolean>("map.exits", false);
 
   const closeFullMap = () => {
@@ -217,13 +222,19 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     [characterRows]
   );
 
-  const presentCharacterLocations = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const row of characterRows) {
-      map[row.record.id] = row.state.current_location_id || activeLoc.id;
-    }
-    return map;
-  }, [characterRows, activeLoc.id]);
+  const effectiveCharacterStates = useMemo(() => {
+    const allStates = bundle.character_states ?? {};
+    return allStates[character.id] || !bundle.current_character_state
+      ? allStates
+      : { ...allStates, [character.id]: bundle.current_character_state };
+  }, [bundle.character_states, bundle.current_character_state, character.id]);
+
+  const effectiveCharacterRecords = useMemo(() => {
+    const map: Record<string, CharacterRecord> = {};
+    for (const p of participants ?? []) map[p.id] = p;
+    map[character.id] = character;
+    return { ...map, ...(bundle.character_records ?? {}) };
+  }, [participants, character, bundle.character_records]);
 
   const worldArtifactLore = useMemo(
     () =>
@@ -267,6 +278,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
 
   useEffect(() => {
     setSelectedLocId(activeLoc.id);
+    setHoveredCharacterId(null);
   }, [activeLoc.id, bundle.campaign.id]);
 
   // 1. Deduplicate immediate 1-hop neighbors (capped at 8 compass slots) for the centered mini-map
@@ -323,6 +335,45 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   );
 
   const activeParties = getActiveParties(bundle);
+  const mapPresence = useMemo(
+    () =>
+      computeVisibleMapPresence({
+        locations: bundle.visible_locations ?? [],
+        edges: activeEdges,
+        parties: activeParties,
+        characterStates: effectiveCharacterStates,
+        characterRecords: effectiveCharacterRecords,
+        activeLocationId: activeLoc.id,
+        unlockLore: Boolean(bundle.campaign.world_settings?.unlock_lore),
+        revealedEdgeIds: bundle.current_world_snapshot.revealed_edge_ids ?? [],
+        visitedLocationIds: bundle.current_world_snapshot.visited_location_ids ?? [],
+      }),
+    [
+      bundle.visible_locations,
+      activeEdges,
+      activeParties,
+      effectiveCharacterStates,
+      effectiveCharacterRecords,
+      activeLoc.id,
+      bundle.campaign.world_settings?.unlock_lore,
+      bundle.current_world_snapshot.revealed_edge_ids,
+      bundle.current_world_snapshot.visited_location_ids,
+    ]
+  );
+
+  const presentCharacterLocations = mapPresence.visibleStationaryLocationByCharId;
+
+  const minimapHoverHighlight = useMemo(
+    () =>
+      computeMinimapHoverHighlight({
+        hoveredCharacterId,
+        activeLocationId: activeLoc.id,
+        neighborIds: immediateNeighbors.map((n) => n.destination.id),
+        presence: mapPresence,
+      }),
+    [hoveredCharacterId, activeLoc.id, immediateNeighbors, mapPresence]
+  );
+
   const coLocatedPartyNpcs = useMemo(() => {
     const npcIds = getCoLocatedPlayerPartyNpcs(activeParties, activeLoc.id);
     return npcIds.map((cid) => ({
@@ -414,7 +465,15 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         transitStatusLabel={row.transitStatusLabel}
         schedulePill={row.schedulePill}
         showPresenceLabel={showPresenceLabel}
-        onOpenInCodex={onOpenCharacterInCodex}
+        onOpenInCodex={
+          onOpenCharacterInCodex
+            ? (cid) => {
+                setHoveredCharacterId(null);
+                onOpenCharacterInCodex(cid);
+              }
+            : undefined
+        }
+        onHoverCharacter={setHoveredCharacterId}
         canUndoRemove={canUndoLeafAddedCharacter(
           row.record.id,
           row.state,
@@ -467,6 +526,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         panelId={id}
         mode={mode}
         onClose={onClose}
+        mapPresence={mapPresence}
+        hoverHighlight={minimapHoverHighlight}
       />
 
       {/* Full Zoomable Map Modal (portaled to document.body to escape .inspector--overlay stacking context) */}

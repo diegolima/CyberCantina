@@ -21,6 +21,10 @@ import type {
 } from "../topologyProjection";
 import type { ConsistencyReport } from "../spatialConsistency";
 import type { EdgePairPatch } from "../useTopologyMutations";
+import type {
+  ProjectedMapPresenceModel,
+  VisibleMapPresenceModel,
+} from "../../../utils/mapPresence";
 
 export type { WorldPromptContext };
 
@@ -152,5 +156,7 @@ export interface MapDetailsDrawerProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   consistencyReport?: ConsistencyReport | null;
   worldTimestamp?: string | null;
+  mapPresence?: VisibleMapPresenceModel;
+  projectedPresence?: ProjectedMapPresenceModel;
 }
 

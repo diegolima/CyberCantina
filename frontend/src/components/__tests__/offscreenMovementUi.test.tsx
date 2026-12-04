@@ -527,12 +527,16 @@ describe("Off-Screen Movement Engine UI & Helpers", () => {
       <SpatialTopologyCanvas {...commonCanvasProps} unlockLore={false} />
     );
     expect(playerCanvasHtml).not.toContain('data-layer="gm-movement-overlays"');
+    expect(playerCanvasHtml).not.toContain("map-movement-route-line");
+    expect(playerCanvasHtml).toContain('data-layer="map-transit-badges"');
+    expect(playerCanvasHtml).toContain("map-transit-pin");
 
     const gmCanvasHtml = renderToStaticMarkup(
       <SpatialTopologyCanvas {...commonCanvasProps} unlockLore />
     );
     expect(gmCanvasHtml).toContain('data-layer="gm-movement-overlays"');
     expect(gmCanvasHtml).toContain("map-movement-route-line");
+    expect(gmCanvasHtml).toContain('data-layer="map-transit-badges"');
     expect(gmCanvasHtml).toContain("map-transit-pin");
   });
 

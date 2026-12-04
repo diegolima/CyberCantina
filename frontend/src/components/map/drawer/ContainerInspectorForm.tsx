@@ -22,6 +22,8 @@ import { MapLoreSection } from "../MapLoreSection";
 import type { ContainerSupernodeStats } from "./drawerTypes";
 import { MapEntityImageSection } from "./MapEntityImageSection";
 import { MapIconPicker } from "./MapIconPickerPopover";
+import { MapOccupantsSection } from "./MapOccupantsSection";
+import type { MapOccupantItem } from "../../../utils/mapPresence";
 
 export interface ContainerInspectorFormProps {
   mode: "editor" | "campaign";
@@ -72,6 +74,7 @@ export interface ContainerInspectorFormProps {
     videoUrl?: string | null;
     videoMimeType?: string | null;
   }) => void;
+  occupants?: readonly MapOccupantItem[];
 }
 
 export const ContainerInspectorForm: React.FC<ContainerInspectorFormProps> = ({
@@ -104,6 +107,7 @@ export const ContainerInspectorForm: React.FC<ContainerInspectorFormProps> = ({
   onMoveOutToParent,
   onDeleteContainer,
   onOpenLightbox,
+  occupants = [],
 }) => {
     const ContIcon = resolveMapIconComponent(
       selectedContainer.icon,
@@ -173,6 +177,8 @@ export const ContainerInspectorForm: React.FC<ContainerInspectorFormProps> = ({
           <LogIn size={13} />
           Enter Container ➔
         </button>
+
+        {mode === "campaign" && <MapOccupantsSection occupants={occupants} showLocationNames />}
 
         {/* Cosmetic Icon & Coords (Always editable unless turn busy) */}
         <div className="field-group" style={{ gap: 4 }}>

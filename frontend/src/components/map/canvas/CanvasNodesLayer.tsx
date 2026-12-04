@@ -1,10 +1,16 @@
 import type React from "react";
 import type {
   CompassDirection,
+  ExternalMapFocusHighlight,
   LocationContainer,
   LocationEdge,
   LocationNode,
 } from "../../../types";
+import {
+  formatOccupantsSummaryText,
+  type ProjectedMapPresenceModel,
+} from "../../../utils/mapPresence";
+import { CanvasPresenceBadge } from "./CanvasPresenceBadge";
 import type { MapContextMenuState } from "../MapDialogs";
 import { resolveMapIconComponent } from "../mapIcons";
 import {
@@ -83,6 +89,8 @@ export interface CanvasNodesLayerProps {
   onJumpToContainer?: (containerId: string | null, focusLocId?: string) => void;
   onSelectEdgePair?: (edgeId: string) => void;
   onReassignEdgeSlot?: (edgeId: string, nextSlot: CompassDirection) => boolean | void;
+  projectedPresence?: ProjectedMapPresenceModel;
+  externalFocusHighlight?: ExternalMapFocusHighlight | null;
 }
 
 export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
@@ -114,6 +122,8 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
     drillIntoContainer,
     onJumpToContainer,
     onSelectEdgePair,
+    projectedPresence,
+    externalFocusHighlight,
   } = props;
 
   return (
@@ -151,6 +161,12 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                   hoveredNodeKey === `cont:${sn.container.id}` ||
                   isSelected ||
                   Boolean(linkDrag);
+                const snOccupants =
+                  projectedPresence?.supernodeOccupantsById[sn.container.id] ?? [];
+                const isSnFocusHighlighted =
+                  externalFocusHighlight?.kind === "location" &&
+                  projectedTopology.locationVisibleNodeId?.[externalFocusHighlight.id] ===
+                    sn.container.id;
 
                 return (
                   <g
@@ -316,6 +332,31 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                         {sn.descendantLocationCount} locations ·{" "}
                         {sn.externalPortalsCount} portals
                       </text>
+                      {isSnFocusHighlighted && (
+                        <rect
+                          x={pt.x - cardW / 2 - 4}
+                          y={pt.y - cardH / 2 - 4}
+                          width={cardW + 8}
+                          height={cardH + 8}
+                          rx={CONTAINER_CARD_RX + 2}
+                          fill="none"
+                          stroke="var(--accent-emerald)"
+                          strokeWidth={2}
+                          className="map-focus-highlight-ring"
+                          pointerEvents="none"
+                        />
+                      )}
+                      {props.mode === "campaign" && snOccupants.length > 0 && (
+                        <CanvasPresenceBadge
+                          x={pt.x + cardW / 2 - 16}
+                          y={pt.y + cardH / 2}
+                          count={snOccupants.length}
+                          variant="pill"
+                          tooltip={`Occupants (${snOccupants.length}): ${formatOccupantsSummaryText(snOccupants)}`}
+                          isHighlighted={isSnFocusHighlighted}
+                          dataTestAttr={{ "data-supernode-occupants": sn.container.id }}
+                        />
+                      )}
                     </g>
 
                     {/* Compass link ports on container perimeter */}
@@ -407,6 +448,8 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
         handleSvgContextMenu={handleSvgContextMenu}
         onReassignEdgeSlot={props.onReassignEdgeSlot}
         onSelectEdgePair={onSelectEdgePair}
+        locationOccupantsById={projectedPresence?.locationOccupantsById}
+        externalFocusHighlight={externalFocusHighlight}
       />
 
               {/* Shared External Ghost Nodes (Cross-Boundary Portal Destinations) */}
@@ -429,6 +472,11 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                   ghost.destinationContainerName.length > 18
                     ? `${ghost.destinationContainerName.slice(0, 17)}…`
                     : ghost.destinationContainerName;
+                const ghostOccupants =
+                  projectedPresence?.ghostOccupantsById[ghost.destination.id] ?? [];
+                const isGhostFocusHighlighted =
+                  externalFocusHighlight?.kind === "location" &&
+                  externalFocusHighlight.id === ghost.destination.id;
 
                 return (
                   <g
@@ -539,6 +587,30 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                     >
                       ↗ {truncatedCont}
                     </text>
+                    {isGhostFocusHighlighted && (
+                      <rect
+                        x={pt.x - GHOST_CARD_W / 2 - 4}
+                        y={pt.y - GHOST_CARD_H / 2 - 4}
+                        width={GHOST_CARD_W + 8}
+                        height={GHOST_CARD_H + 8}
+                        rx={GHOST_CARD_RX + 2}
+                        fill="none"
+                        stroke="var(--accent-emerald)"
+                        strokeWidth={2}
+                        className="map-focus-highlight-ring"
+                        pointerEvents="none"
+                      />
+                    )}
+                    {props.mode === "campaign" && ghostOccupants.length > 0 && (
+                      <CanvasPresenceBadge
+                        x={pt.x + GHOST_CARD_W / 2 - 4}
+                        y={pt.y - GHOST_CARD_H / 2 + 4}
+                        count={ghostOccupants.length}
+                        tooltip={`${ghostOccupants.length === 1 ? "Present" : `Occupants (${ghostOccupants.length})`}: ${formatOccupantsSummaryText(ghostOccupants)}`}
+                        isHighlighted={isGhostFocusHighlighted}
+                        dataTestAttr={{ "data-ghost-occupants": ghost.destination.id }}
+                      />
+                    )}
                   </g>
                 );
               })}

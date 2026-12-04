@@ -15,7 +15,10 @@ import type {
   TurnNodeRecord,
   WorldPromptContext,
 } from "../../../types";
-import type { CodexFocusRequest } from "../../../types/appShell";
+import type {
+  CodexFocusRequest,
+  MapExternalFocusIntent,
+} from "../../../types/appShell";
 import {
   CODEX_SECTIONS,
   buildCodexLocationTree,
@@ -74,6 +77,7 @@ export interface WorldCodexTabProps {
   ) => void;
   onMarkDirty: () => void;
   onOpenOnMap: (kind: "location" | "container", id: string) => void;
+  onFocusCharacterOnMap?: (req: MapExternalFocusIntent) => void;
   onSaveCampaignLocationLore?: (
     locationId: string,
     drafts: LocationLoreNodeDraft[]

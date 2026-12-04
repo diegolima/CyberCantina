@@ -82,28 +82,16 @@ export interface MapLinkInspectorSectionProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   consistencyDiagnostic?: EdgeConsistencyDiagnostic | null;
   reconciliationAdjustment?: ReconciliationAdjustment | null;
+  occupantsSection?: React.ReactNode;
 }
 
 export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = ({
-  mode,
-  unlockLore = false,
-  isMutatingLocked = false,
-  selectedEdgePair = null,
-  selectedEdgeBundle = null,
-  allLocations,
-  allEdges = [],
-  revealedEdgeIds = [],
-  isEdgeSavedSecretInDb = false,
-  onClose,
-  onPatchEdgePair,
-  onToggleEdgeReveal,
-  onSelectEdgePair,
-  onBackToBundle,
-  onDeleteEdge,
-  canDeleteEdge,
-  onOpenMechanicsHelp,
-  consistencyDiagnostic = null,
-  reconciliationAdjustment = null,
+  mode, unlockLore = false, isMutatingLocked = false,
+  selectedEdgePair = null, selectedEdgeBundle = null,
+  allLocations, allEdges = [], revealedEdgeIds = [], isEdgeSavedSecretInDb = false,
+  onClose, onPatchEdgePair, onToggleEdgeReveal, onSelectEdgePair, onBackToBundle,
+  onDeleteEdge, canDeleteEdge, onOpenMechanicsHelp,
+  consistencyDiagnostic = null, reconciliationAdjustment = null, occupantsSection = null,
 }) => {
   const locationNodeMap = useMemo(
     () => new Map(allLocations.map((loc) => [loc.id, loc])),
@@ -320,6 +308,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
             );
           })}
         </div>
+        {occupantsSection}
       </div>
     );
   }
@@ -681,6 +670,8 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
           )}
         </div>
       )}
+
+      {occupantsSection}
 
       {/* Distance Rule & Vertical Transition */}
       <div className="link-inspector-card" data-testid="link-distance-rule-card">
@@ -1204,15 +1195,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
           className="btn"
           disabled={!delCheck.allowed}
           title={delCheck.allowed ? "Delete this link pair" : delCheck.reason}
-          style={{
-            marginTop: 4,
-            justifyContent: "center",
-            gap: 6,
-            fontSize: "0.74rem",
-            color: "#fda4af",
-            borderColor: "rgba(244, 63, 94, 0.4)",
-            background: "rgba(244, 63, 94, 0.08)",
-          }}
+          style={{ marginTop: 4, justifyContent: "center", gap: 6, fontSize: "0.74rem", color: "#fda4af", borderColor: "rgba(244, 63, 94, 0.4)", background: "rgba(244, 63, 94, 0.08)" }}
           onClick={() => onDeleteEdge(primary.id)}
         >
           <Trash2 size={13} /> Delete Link

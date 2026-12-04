@@ -21,6 +21,12 @@ import type {
   NeighborLocationView,
 } from "../../types";
 import { LocationOverrideButton } from "./LocationOverrideButton";
+import { MiniMapPresenceLayer } from "./MiniMapPresenceLayer";
+import { MiniMapSelectedOccupants } from "./MiniMapSelectedOccupants";
+import type {
+  MinimapHoverHighlight,
+  VisibleMapPresenceModel,
+} from "../../utils/mapPresence";
 import { resolveMapIconComponent } from "../map/mapIcons";
 import {
   formatDistanceCompact,
@@ -92,33 +98,17 @@ export interface InspectorLocationCardProps {
   panelId?: string;
   mode?: RightPanelMode;
   onClose?: () => void;
+  mapPresence?: VisibleMapPresenceModel;
+  hoverHighlight?: MinimapHoverHighlight | null;
 }
 
 export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
-  bundle,
-  activeLoc,
-  pendingLocationOverrideId,
-  selectedLocId,
-  setSelectedLocId,
-  selectedLocation,
-  selectedNeighbor,
-  immediateNeighbors,
-  miniMapCenter,
-  miniMapCoords,
-  miniDynamicPortalIds,
-  containerMap,
-  activeBreadcrumbChain,
-  showExits,
-  setShowExits,
-  isOverriding,
-  coLocatedPartyNpcs = [],
-  onOverrideLocation,
-  handleOverrideClick,
-  handleOpenFullMap,
-  onOpenWorldSheet,
-  panelId,
-  mode = "expanded",
-  onClose,
+  bundle, activeLoc, pendingLocationOverrideId, selectedLocId, setSelectedLocId,
+  selectedLocation, selectedNeighbor, immediateNeighbors, miniMapCenter, miniMapCoords,
+  miniDynamicPortalIds, containerMap, activeBreadcrumbChain, showExits, setShowExits,
+  isOverriding, coLocatedPartyNpcs = [], onOverrideLocation, handleOverrideClick,
+  handleOpenFullMap, onOpenWorldSheet, panelId, mode = "expanded", onClose,
+  mapPresence, hoverHighlight = null,
 }) => {
   const maskUid = useId().replace(/:/g, "");
   const fillMaskId = `minimap-env-fill-${maskUid}`;
@@ -675,14 +665,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                     {shortName}
                   </text>
                   {externalLabel && (
-                    <text
-                      x={pt.x}
-                      y={pt.y + 27}
-                      textAnchor="middle"
-                      fill={isSameCont ? "#fde68a" : "#67e8f9"}
-                      fontSize="7"
-                      style={HALO_TEXT_STYLE}
-                    >
+                    <text x={pt.x} y={pt.y + 27} textAnchor="middle" fill={isSameCont ? "#fde68a" : "#67e8f9"} fontSize="7" style={HALO_TEXT_STYLE}>
                       {externalLabel}
                     </text>
                   )}
@@ -690,6 +673,16 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
               );
             }
           )}
+
+          <MiniMapPresenceLayer
+            activeLoc={activeLoc}
+            immediateNeighbors={immediateNeighbors}
+            miniMapCenter={miniMapCenter}
+            miniMapCoords={miniMapCoords}
+            mapPresence={mapPresence}
+            hoverHighlight={hoverHighlight}
+            onSelectLoc={setSelectedLocId}
+          />
         </svg>
 
         {pendingLocationOverrideId === activeLoc.id && (
@@ -849,16 +842,10 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
               </button>
             </div>
           </div>
-          <div
-            style={{
-              fontSize: "0.75rem",
-              color: "var(--text-secondary)",
-              marginTop: 4,
-              lineHeight: 1.45,
-            }}
-          >
+          <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)", marginTop: 4, lineHeight: 1.45 }}>
             {selectedLocation.description}
           </div>
+          <MiniMapSelectedOccupants occupants={mapPresence?.stationaryByLocationId[selectedLocation.id] ?? []} />
           {selectedNeighbor && (
             <div className="selected-exit-meta">
               <span>[{selectedNeighbor.slot}]</span>

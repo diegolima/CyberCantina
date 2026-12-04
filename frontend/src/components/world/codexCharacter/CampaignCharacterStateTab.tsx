@@ -14,10 +14,12 @@ import {
   Users,
 } from "lucide-react";
 import {
+  CharacterMapFocusTarget,
   CharacterObjectiveOverridePayload,
   CharacterRecord,
   CharacterStateSnapshot,
   LocationNode,
+  MapExternalFocusIntent,
   MechanicsTopicId,
   PersonaRecord,
   PhysicalStateOverridePayload,
@@ -25,6 +27,7 @@ import {
 } from "../../../types";
 import { MechanicsHelpButton } from "../../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../../shared/PhysicalStateControl";
+import { CharacterLocationPill } from "./CharacterLocationPill";
 import { RelationalBondChart } from "./RelationalBondChart";
 import { extractBondHistorySeries } from "./relationalHistory";
 
@@ -32,7 +35,11 @@ export interface CampaignCharacterStateTabProps {
   character: CharacterRecord;
   state: CharacterStateSnapshot;
   isPresent: boolean;
+  isInTransit?: boolean;
   elsewhereLocationName?: string;
+  mapFocusTarget?: CharacterMapFocusTarget | null;
+  isCampaignMode?: boolean;
+  onOpenOnMap?: (req: MapExternalFocusIntent) => void;
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
   transitStatusLabel?: string | null;
@@ -59,26 +66,13 @@ export interface CampaignCharacterStateTabProps {
 }
 
 export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps> = ({
-  character,
-  state,
-  isPresent,
-  elsewhereLocationName,
-  partyRole = null,
-  partyName = null,
-  transitStatusLabel = null,
-  schedulePill = null,
-  routineScheduleSummary = null,
-  locations = [],
-  isMutatingLocked = false,
-  onRelocateCharacter,
-  onOverridePhysicalState,
-  onOverrideObjective,
-  characterNameMap,
-  personaSnapshot = null,
-  activeBranchTurns = [],
-  initialExpandedBondTargets,
-  onOpenMechanicsHelp,
-  isActive,
+  character, state, isPresent, isInTransit = false, elsewhereLocationName,
+  mapFocusTarget = null, isCampaignMode = true, onOpenOnMap,
+  partyRole = null, partyName = null, transitStatusLabel = null,
+  schedulePill = null, routineScheduleSummary = null, locations = [],
+  isMutatingLocked = false, onRelocateCharacter, onOverridePhysicalState,
+  onOverrideObjective, characterNameMap, personaSnapshot = null,
+  activeBranchTurns = [], initialExpandedBondTargets, onOpenMechanicsHelp, isActive,
 }) => {
   const [targetLocId, setTargetLocId] = useState(state.current_location_id);
   const [isRelocating, setIsRelocating] = useState(false);
@@ -155,26 +149,17 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span
-              className="badge"
-              style={{
-                background: isPresent
-                  ? "rgba(16, 185, 129, 0.15)"
-                  : "rgba(168, 85, 247, 0.15)",
-                borderColor: isPresent
-                  ? "rgba(16, 185, 129, 0.4)"
-                  : "rgba(168, 85, 247, 0.4)",
-                color: isPresent ? "#6ee7b7" : "#c084fc",
-              }}
-            >
-              <MapPin size={11} style={{ marginRight: 4 }} />
-              {isPresent
-                ? "Present in Active Scene"
-                : state.movement_plan?.in_transit ||
-                    (transitStatusLabel && transitStatusLabel.startsWith("In transit"))
-                  ? "In Transit"
-                  : `Elsewhere: ${elsewhereLocationName || "Unknown"}`}
-            </span>
+            <CharacterLocationPill
+              characterId={character.id}
+              characterName={character.name}
+              isPresent={isPresent}
+              isInTransit={isInTransit || Boolean(state.movement_plan?.in_transit || (transitStatusLabel && transitStatusLabel.startsWith("In transit")))}
+              elsewhereLocationName={elsewhereLocationName}
+              mapFocusTarget={mapFocusTarget}
+              variant="state"
+              isCampaignMode={isCampaignMode}
+              onOpenOnMap={onOpenOnMap}
+            />
             <span
               className="badge"
               style={{

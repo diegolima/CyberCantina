@@ -13,7 +13,11 @@ import type {
   WorldMediaItem,
   WorldRecord,
 } from "../../../types";
-import type { CodexFocusRequest, WorldTab } from "../../../types/appShell";
+import type {
+  CodexFocusRequest,
+  MapExternalFocusRequest,
+  WorldTab,
+} from "../../../types/appShell";
 import {
   appendLegacyText,
   buildWorldUnsupportedFieldsState,
@@ -163,11 +167,8 @@ export function useWorldInspectorState({
     () => Object.fromEntries(campaignCharacters.map((c) => [c.record.id, c.record.name])),
     [campaignCharacters]
   );
-  const [externalMapFocus, setExternalMapFocus] = useState<{
-    kind: "location" | "container";
-    id: string;
-    nonce: number;
-  } | null>(null);
+  const [externalMapFocus, setExternalMapFocus] =
+    useState<MapExternalFocusRequest | null>(null);
 
   const effectiveContainers = isCampaignMode ? world.containers ?? [] : containers;
   const effectiveLocations = isCampaignMode ? world.locations : locations;

@@ -2,10 +2,16 @@ import type React from "react";
 import { Anchor, DoorOpen, UserCheck } from "lucide-react";
 import type {
   CompassDirection,
+  ExternalMapFocusHighlight,
   LocationContainer,
   LocationEdge,
   LocationNode,
 } from "../../../types";
+import {
+  formatOccupantsSummaryText,
+  type MapOccupantItem,
+} from "../../../utils/mapPresence";
+import { CanvasPresenceBadge } from "./CanvasPresenceBadge";
 import type { MapContextMenuState } from "../MapDialogs";
 import { resolveMapIconComponent } from "../mapIcons";
 import {
@@ -76,47 +82,19 @@ export interface CanvasLocationNodesProps {
   ) => void;
   onReassignEdgeSlot?: (edgeId: string, nextSlot: CompassDirection) => boolean | void;
   onSelectEdgePair?: (edgeId: string) => void;
+  locationOccupantsById?: Record<string, MapOccupantItem[]>;
+  externalFocusHighlight?: ExternalMapFocusHighlight | null;
 }
 
 export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
-  projectedTopology,
-  fullMapCoords,
-  effectiveLocationMap,
-  activeLoc,
-  activeNeighborIds,
-  selectedLocation,
-  selectedContainer,
-  nodeDrag,
-  linkDrag,
-  portReassignDrag,
-  hoveredNodeKey,
-  setHoveredNodeKey,
-  activePortPreview,
-  unreachableSet,
-  mode,
-  unlockLore,
-  isPanning,
-  isMutatingLocked,
-  occupiedSlotsByLocId,
-  outgoingEdgeByLocSlot,
-  armedTouchPort,
-  setArmedTouchPort,
-  hoveredPort,
-  setHoveredPort,
-  isMobileViewport,
-  portHitCircleRadius,
-  pendingTapTargetRef,
-  setNodeDrag,
-  setLinkDrag,
-  setPortReassignDrag,
-  svgRef,
-  viewportGroupRef,
-  pan,
-  zoom,
-  viewBox,
-  handleSvgContextMenu,
-  onReassignEdgeSlot,
-  onSelectEdgePair,
+  projectedTopology, fullMapCoords, effectiveLocationMap, activeLoc, activeNeighborIds,
+  selectedLocation, selectedContainer, nodeDrag, linkDrag, portReassignDrag,
+  hoveredNodeKey, setHoveredNodeKey, activePortPreview, unreachableSet, mode, unlockLore,
+  isPanning, isMutatingLocked, occupiedSlotsByLocId, outgoingEdgeByLocSlot,
+  armedTouchPort, setArmedTouchPort, hoveredPort, setHoveredPort, isMobileViewport,
+  portHitCircleRadius, pendingTapTargetRef, setNodeDrag, setLinkDrag, setPortReassignDrag,
+  svgRef, viewportGroupRef, pan, zoom, viewBox, handleSvgContextMenu,
+  onReassignEdgeSlot, onSelectEdgePair, locationOccupantsById, externalFocusHighlight,
 }) => (
   <>
               {/* Visible Level 0 Location & Passage Hub Nodes */}
@@ -195,6 +173,10 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
 
                 const extExits =
                   projectedTopology.externalPortalsByLocationId[loc.id] ?? [];
+                const locOccupants = locationOccupantsById?.[loc.id] ?? [];
+                const isFocusHighlighted =
+                  externalFocusHighlight?.kind === "location" &&
+                  externalFocusHighlight.id === loc.id;
 
                 // Regular octagon points for Passage Hub
                 const hubPoints = Array.from({ length: 8 }, (_, k) => {
@@ -284,6 +266,18 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                         handleSvgContextMenu(e, { kind: "location", id: loc.id })
                       }
                     >
+                      {isFocusHighlighted && (
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={loc.is_hub ? 25 : 27}
+                          fill="none"
+                          stroke="var(--accent-emerald)"
+                          strokeWidth={2.2}
+                          className="map-focus-highlight-ring"
+                          pointerEvents="none"
+                        />
+                      )}
                       {/* Selection, Unreachable, or Opposite-Port Preview Ring */}
                       {(isSelected || isUnreachable || isPortPreviewTarget) && (
                         <circle
@@ -388,28 +382,27 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                         </g>
                       )}
 
-                      {/* Character Starting Location Badge (World Editor & GM Mode only) */}
+                      {/* Character Starting Location Badge (World Editor only) */}
                       {Boolean(loc.is_character_starting_location) &&
                         !loc.is_starting_location &&
-                        (mode === "editor" || unlockLore) && (
+                        mode === "editor" && (
                         <g data-badge="character-spawn">
                           <title>Character Starting Location</title>
-                          <circle
-                            cx={pt.x + 17}
-                            cy={pt.y + 14}
-                            r={6.5}
-                            fill="#064e3b"
-                            stroke="#10b981"
-                            strokeWidth={1.2}
-                          />
-                          <UserCheck
-                            x={pt.x + 13.5}
-                            y={pt.y + 10.5}
-                            width={7}
-                            height={7}
-                            stroke="#6ee7b7"
-                          />
+                          <circle cx={pt.x + 17} cy={pt.y + 14} r={6.5} fill="#064e3b" stroke="#10b981" strokeWidth={1.2} />
+                          <UserCheck x={pt.x + 13.5} y={pt.y + 10.5} width={7} height={7} stroke="#6ee7b7" />
                         </g>
+                      )}
+
+                      {/* Live Stationary Occupant Badge (Campaign Mode) */}
+                      {mode === "campaign" && locOccupants.length > 0 && (
+                        <CanvasPresenceBadge
+                          x={pt.x - 17}
+                          y={isUnreachable ? pt.y - 3 : pt.y - 17}
+                          count={locOccupants.length}
+                          tooltip={`${locOccupants.length === 1 ? "Present" : `Occupants (${locOccupants.length})`}: ${formatOccupantsSummaryText(locOccupants)}`}
+                          isHighlighted={isFocusHighlighted}
+                          dataTestAttr={{ "data-map-occupants": loc.id }}
+                        />
                       )}
 
                       {/* Unlinked / Unreachable warning dot */}

@@ -1,6 +1,10 @@
 import React, { useMemo } from "react";
 import { PORT_HIT_RADIUS, PORT_TOUCH_HIT_RADIUS, clampZoom, resolveCanvasCursor } from "./mapGeometry";
 import {
+  computeVisibleMapPresence,
+  projectFullMapPresence,
+} from "../../utils/mapPresence";
+import {
   buildRenderedEdgeModels,
   computeInlineEdgeOverlayState,
   deriveCanvasLookupState,
@@ -84,6 +88,8 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
   parties = [],
   characterStates = {},
   characterRecords = {},
+  projectedPresence,
+  externalFocusHighlight = null,
   reconcilePreview = null,
   onApplyReconcilePreview,
   onCancelReconcilePreview,
@@ -210,6 +216,57 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
       reconcilePreview,
     ]
   );
+
+  const fallbackProjectedPresence = useMemo(() => {
+    if (projectedPresence || mode !== "campaign") return projectedPresence;
+    if (parties.length === 0 && Object.keys(characterStates).length === 0) {
+      return undefined;
+    }
+    const allLocs = [
+      ...projectedTopology.visibleLocations,
+      ...projectedTopology.ghostExternalNodes.map((g) => g.destination),
+    ];
+    const presence = computeVisibleMapPresence({
+      locations: allLocs,
+      edges: workingEdges,
+      parties,
+      characterStates,
+      characterRecords,
+      activeLocationId: activeLoc?.id ?? "",
+      unlockLore,
+    });
+    const visibleLocationIds = new Set(projectedTopology.visibleLocations.map((l) => l.id));
+    const ghostLocationIds = new Set(projectedTopology.ghostExternalNodes.map((g) => g.destination.id));
+    const locVisibleNodeId = projectedTopology.locationVisibleNodeId ?? {};
+    const locIdsByContainer = new Map<string, string[]>();
+    for (const [locId, visNodeId] of Object.entries(locVisibleNodeId)) {
+      if (visNodeId === locId) continue;
+      const list = locIdsByContainer.get(visNodeId);
+      if (list) list.push(locId);
+      else locIdsByContainer.set(visNodeId, [locId]);
+    }
+    return projectFullMapPresence(presence, {
+      visibleLocationIds,
+      ghostLocationIds,
+      supernodes: projectedTopology.visibleSupernodes.map((sn) => ({
+        containerId: sn.container.id,
+        descendantLocationIds: locIdsByContainer.get(sn.container.id) ?? [],
+      })),
+      locationVisibleNodeId: locVisibleNodeId,
+      locationNameById: new Map(allLocs.map((l) => [l.id, l.name])),
+    });
+  }, [
+    projectedPresence,
+    mode,
+    parties,
+    characterStates,
+    characterRecords,
+    projectedTopology,
+    workingEdges,
+    activeLoc?.id,
+    unlockLore,
+  ]);
+  const effectiveProjectedPresence = projectedPresence ?? fallbackProjectedPresence;
 
   const isEditorQuickDeleteEnabled =
     mode === "editor" &&
@@ -348,6 +405,8 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
             onJumpToContainer={onJumpToContainer}
             onSelectEdgePair={onSelectEdgePair}
             onReassignEdgeSlot={onReassignEdgeSlot}
+            projectedPresence={effectiveProjectedPresence}
+            externalFocusHighlight={externalFocusHighlight}
           />
 
           <CanvasEdgeQuickDeleteLayer
@@ -372,6 +431,9 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
             projectedTopology={projectedTopology}
             fullMapCoords={fullMapCoords}
             ghostCoords={ghostCoords}
+            projectedPresence={effectiveProjectedPresence}
+            renderedEdges={renderedEdges}
+            externalFocusHighlight={externalFocusHighlight}
           />
         </g>
       </svg>

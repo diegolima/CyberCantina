@@ -33,6 +33,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
     activeBranchTurns = [],
     onUpdatePendingTagDrafts,
     onOpenOnMap,
+    onFocusCharacterOnMap,
     onSaveCampaignLocationLore,
     onSaveCampaignContainerLore,
     onToggleLoreReveal,
@@ -283,6 +284,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             onDeleteLore={s.handleDeleteLore}
             onJumpToLoreId={s.handleJumpToLoreId}
             onOpenOnMap={onOpenOnMap}
+            onFocusCharacterOnMap={onFocusCharacterOnMap}
             onEnlargeImage={(img) => s.setLightboxImage(img)}
             onSaveCampaignLocationLore={onSaveCampaignLocationLore}
             onSaveCampaignContainerLore={onSaveCampaignContainerLore}

@@ -1,11 +1,18 @@
 import type React from "react";
 import { useEffect, useMemo } from "react";
 import type {
+  CharacterRecord,
+  CharacterStateSnapshot,
   CompassDirection,
   LocationContainer,
   LocationEdge,
   LocationNode,
+  PartyRecord,
 } from "../../../types";
+import {
+  computeVisibleMapPresence,
+  projectFullMapPresence,
+} from "../../../utils/mapPresence";
 import { CONTAINER_CARD_HALF_H, CONTAINER_CARD_HALF_W } from "../mapGeometry";
 import {
   computeUnreachableLocationIds,
@@ -75,6 +82,9 @@ export interface UseTopologyViewProjectionsParams {
   canInspectConsistency: boolean;
   unlockLore: boolean;
   revealedEdgeIds: readonly string[];
+  parties?: readonly PartyRecord[];
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  characterRecords?: Record<string, CharacterRecord>;
 }
 
 export function useTopologyViewProjections({
@@ -97,6 +107,9 @@ export function useTopologyViewProjections({
   canInspectConsistency,
   unlockLore,
   revealedEdgeIds,
+  parties = [],
+  characterStates = {},
+  characterRecords = {},
 }: UseTopologyViewProjectionsParams) {
   const activeLoc = useMemo(
     () =>
@@ -426,6 +439,63 @@ export function useTopologyViewProjections({
       ? `${reachabilityReport.unreachableIds.length} unlinked location(s) cannot reach/return from Starting Location`
       : null);
 
+  const mapPresence = useMemo(
+    () =>
+      computeVisibleMapPresence({
+        locations: workingLocations,
+        edges: workingEdges,
+        parties,
+        characterStates,
+        characterRecords,
+        activeLocationId: activeLoc?.id ?? activeLocationId,
+        unlockLore: mode === "editor" ? true : unlockLore,
+        revealedEdgeIds,
+      }),
+    [
+      workingLocations,
+      workingEdges,
+      parties,
+      characterStates,
+      characterRecords,
+      activeLoc?.id,
+      activeLocationId,
+      mode,
+      unlockLore,
+      revealedEdgeIds,
+    ]
+  );
+
+  const projectedPresence = useMemo(() => {
+    const visibleLocationIds = new Set(
+      projectedTopology.visibleLocations.map((l) => l.id)
+    );
+    const ghostLocationIds = new Set(
+      projectedTopology.ghostExternalNodes.map((g) => g.destination.id)
+    );
+    const locVisibleNodeId = projectedTopology.locationVisibleNodeId ?? {};
+    const locIdsByContainer = new Map<string, string[]>();
+    for (const [locId, visNodeId] of Object.entries(locVisibleNodeId)) {
+      if (visNodeId === locId) continue;
+      const list = locIdsByContainer.get(visNodeId);
+      if (list) list.push(locId);
+      else locIdsByContainer.set(visNodeId, [locId]);
+    }
+    const supernodes = projectedTopology.visibleSupernodes.map((sn) => ({
+      containerId: sn.container.id,
+      descendantLocationIds: locIdsByContainer.get(sn.container.id) ?? [],
+    }));
+    const locationNameById = new Map(
+      workingLocations.map((l) => [l.id, l.name])
+    );
+    return projectFullMapPresence(mapPresence, {
+      visibleLocationIds,
+      ghostLocationIds,
+      supernodes,
+      locationVisibleNodeId: locVisibleNodeId,
+      locationNameById,
+    });
+  }, [mapPresence, projectedTopology, workingLocations]);
+
   return {
     activeLoc,
     selectedLocation,
@@ -435,6 +505,8 @@ export function useTopologyViewProjections({
     locationMap,
     selectedContainer,
     projectedTopology,
+    mapPresence,
+    projectedPresence,
     selectedGhost,
     selectedGhostEdges,
     reachabilityReport,

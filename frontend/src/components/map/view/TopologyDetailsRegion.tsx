@@ -20,6 +20,10 @@ import { MapDetailsDrawer, type WorldPromptContext } from "../MapDetailsDrawer";
 import { resolveMapIconComponent } from "../mapIcons";
 import type { PropTransferTarget } from "../MapPropsSection";
 import type { ConsistencyReport } from "../spatialConsistency";
+import type {
+  ProjectedMapPresenceModel,
+  VisibleMapPresenceModel,
+} from "../../../utils/mapPresence";
 import {
   CONTAINER_DEPTH_LABELS,
   isEdgeRevealed,
@@ -122,6 +126,8 @@ export interface TopologyDetailsRegionProps {
   handleConvertLocationToContainer: (locId: string) => void;
   handleMoveOutToParent: (kind: "location" | "container", id: string) => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  mapPresence?: VisibleMapPresenceModel;
+  projectedPresence?: ProjectedMapPresenceModel;
 }
 
 export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
@@ -197,6 +203,8 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
   handleConvertLocationToContainer,
   handleMoveOutToParent,
   onOpenMechanicsHelp,
+  mapPresence,
+  projectedPresence,
 }) => {
   const selectedExternalPortals = useMemo(() => {
     if (!selectedLocation) return [];
@@ -368,6 +376,8 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
               onMoveOutToParent={handleMoveOutToParent}
               onOpenMechanicsHelp={onOpenMechanicsHelp}
               consistencyReport={consistencyReport}
+              mapPresence={mapPresence}
+              projectedPresence={projectedPresence}
             />
           ) : null;
 

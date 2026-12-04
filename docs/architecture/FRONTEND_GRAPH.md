@@ -173,8 +173,8 @@ flowchart TD
 | `components/auth` | 18 | `api`, `components (root)`, `components/chat`, `components/models`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/chat` | 45 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
-| `components/inspector` | 12 | `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
-| `components/map` | 58 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/inspector` | 14 | `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/map` | 60 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |
 | `components/newCampaign` | 6 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/party` | 8 | `components/shared`, `hooks`, `types`, `utils` |
@@ -183,11 +183,11 @@ flowchart TD
 | `components/shared` | 17 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 14 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
-| `components/world` | 29 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/world` | 30 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 11 | `api`, `providers`, `types`, `utils` |
 | `local` | 8 | `types` |
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 24 | *(leaf)* |
-| `utils` | 28 | `local`, `types` |
+| `utils` | 29 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

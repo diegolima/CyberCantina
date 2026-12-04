@@ -3,6 +3,7 @@ import { AlertCircle } from "lucide-react";
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
+  ExternalMapFocusHighlight,
   LocationContainer,
   LocationEdge,
   LocationLoreNodeDraft,
@@ -10,6 +11,7 @@ import type {
   LocationOverrideOptions,
   LocationProp,
   LoreNode,
+  MapExternalFocusRequest,
   MechanicsTopicId,
   PartyRecord,
   WorldMediaItem,
@@ -66,6 +68,7 @@ import {
 import {
   TopologyDetailsRegion,
   TopologyDialogsHost,
+  resolveExternalFocusAction,
   useTopologyPreviewsAndPersistence,
   useTopologyViewProjections,
   useTopologyViewportAndFocus,
@@ -73,6 +76,7 @@ import {
   type IconBrowserTargetState,
   type PendingSaveSelectionSnapshot,
   type ReconcilePreviewState,
+  type ResolvedExternalFocusAction,
 } from "./map/view";
 
 export type { SelectedEdgeState };
@@ -151,11 +155,7 @@ export interface SpatialTopologyViewProps {
   ) => Promise<void> | void;
   isMutatingLocked?: boolean;
   initialContainerFocus?: "active" | "root";
-  externalFocusRequest?: {
-    kind: "location" | "container";
-    id: string;
-    nonce: number;
-  } | null;
+  externalFocusRequest?: MapExternalFocusRequest | null;
   worldMedia?: WorldMediaItem[];
   visitedContainerIds?: string[];
   parties?: PartyRecord[];
@@ -276,17 +276,43 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
       ? { currentContainerId: null, focalLocationId: null, pan: { x: 0, y: 0 } }
       : resolveInitialMapFocus(propContainers, propLocations, activeLocationId)
   );
+  const [initialFocusAction] = useState<ResolvedExternalFocusAction | null>(() => {
+    if (!props.externalFocusRequest) return null;
+    return resolveExternalFocusAction(props.externalFocusRequest, {
+      locationMap: new Map(propLocations.map((l) => [l.id, l])),
+      containerMap: new Map(propContainers.map((c) => [c.id, c])),
+      workingEdges: propEdges,
+      currentContainerId: initialFocus.currentContainerId,
+      fullMapCoords: {},
+      ghostCoords: {},
+    });
+  });
 
   const [selectedLocId, setSelectedLocId] = useState<string | null>(() =>
-    defaultSelectedLocationId === null
+    props.externalFocusRequest?.kind === "transit"
+      ? null
+      : initialFocusAction?.selectedLocId !== undefined
+      ? initialFocusAction.selectedLocId
+      : defaultSelectedLocationId === null
       ? null
       : defaultSelectedLocationId || activeLocationId || propLocations[0]?.id || null
   );
-  const [selectedContainerId, setSelectedContainerId] = useState<string | null>(null);
-  const [selectedGhostLocId, setSelectedGhostLocId] = useState<string | null>(null);
-  const [selectedEdgeState, setSelectedEdgeState] = useState<SelectedEdgeState | null>(null);
+  const [selectedContainerId, setSelectedContainerId] = useState<string | null>(
+    () => initialFocusAction?.selectedContainerId ?? null
+  );
+  const [selectedGhostLocId, setSelectedGhostLocId] = useState<string | null>(
+    () => initialFocusAction?.selectedGhostLocId ?? null
+  );
+  const [selectedEdgeState, setSelectedEdgeState] = useState<SelectedEdgeState | null>(
+    () => initialFocusAction?.selectedEdgeState ?? null
+  );
+  const [externalFocusHighlight, setExternalFocusHighlight] =
+    useState<ExternalMapFocusHighlight | null>(
+      () => initialFocusAction?.highlight ?? null
+    );
 
   const selectEdgePair = useCallback((edgeId: string, returnBundleEdgeIds?: string[]) => {
+    setExternalFocusHighlight(null);
     setSelectedLocId(null);
     setSelectedContainerId(null);
     setSelectedGhostLocId(null);
@@ -297,6 +323,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
 
   const selectEdgeBundle = useCallback(
     (edgeIds: string[]) => {
+      setExternalFocusHighlight(null);
       setSelectedLocId(null);
       setSelectedContainerId(null);
       setSelectedGhostLocId(null);
@@ -313,13 +340,19 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
   );
 
   const clearAllSelection = useCallback(() => {
+    setExternalFocusHighlight(null);
     setSelectedLocId(null);
     setSelectedContainerId(null);
     setSelectedGhostLocId(null);
     setSelectedEdgeState(null);
   }, []);
 
-  const [currentContainerId, setCurrentContainerId] = useState<string | null>(initialFocus.currentContainerId);
+  const [currentContainerId, setCurrentContainerId] = useState<string | null>(
+    () =>
+      initialFocusAction
+        ? initialFocusAction.targetContainerId
+        : initialFocus.currentContainerId
+  );
   const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>(initialFocus.pan);
@@ -356,6 +389,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     activeLocationId, presentCharacterLocations, currentContainerId, selectedLocId,
     selectedContainerId, selectedGhostLocId, setSelectedGhostLocId, selectedEdgeState,
     autoLayoutPreview, nodeDrag, canInspectConsistency, unlockLore, revealedEdgeIds,
+    parties: props.parties, characterStates: props.characterStates, characterRecords: props.characterRecords,
   });
 
   // Step 2: Topology graph mutations
@@ -388,6 +422,28 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     unlockLore, revealedEdgeIds,
   });
 
+  const handleUserSelectLocId = useCallback(
+    (next: React.SetStateAction<string | null>) => {
+      setExternalFocusHighlight(null);
+      setSelectedLocId(next);
+    },
+    []
+  );
+  const handleUserSelectContainerId = useCallback(
+    (next: React.SetStateAction<string | null>) => {
+      setExternalFocusHighlight(null);
+      setSelectedContainerId(next);
+    },
+    []
+  );
+  const handleUserSelectGhostLocId = useCallback(
+    (next: React.SetStateAction<string | null>) => {
+      setExternalFocusHighlight(null);
+      setSelectedGhostLocId(next);
+    },
+    []
+  );
+
   // Step 3: Viewport navigation, focus, selection sync, and ghost positioning
   const vp = useTopologyViewportAndFocus({
     mode, workingContainers, workingLocations, workingEdges, currentContainerId,
@@ -399,7 +455,10 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     containerMap: proj.containerMap, locationMap: proj.locationMap,
     selectedContainer: proj.selectedContainer, selectedLocation: proj.selectedLocation,
     activeLoc: proj.activeLoc, reachabilityReport: proj.reachabilityReport,
-    externalFocusRequest: props.externalFocusRequest ?? null, effectiveMutatingLocked, zoom, setZoom, setPan,
+    externalFocusRequest: props.externalFocusRequest ?? null,
+    projectedLocationVisibleNodeId: proj.projectedTopology.locationVisibleNodeId,
+    setExternalFocusHighlight,
+    effectiveMutatingLocked, zoom, setZoom, setPan,
     pendingSaveSelectionRef, patchContainer: mut.patchContainer,
   });
 
@@ -562,10 +621,13 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             occupiedSlotsByLocId={proj.occupiedSlotsByLocId} isMutatingLocked={effectiveMutatingLocked}
             inlineEdgeEdit={inlineEdgeEdit} setInlineEdgeEdit={setInlineEdgeEdit}
             statusNotice={statusNotice} setStatusNotice={setStatusNotice}
-            setSelectedLocId={setSelectedLocId} setSelectedContainerId={setSelectedContainerId}
-            setSelectedGhostLocId={setSelectedGhostLocId} selectedEdgeState={selectedEdgeState}
+            setSelectedLocId={handleUserSelectLocId} setSelectedContainerId={handleUserSelectContainerId}
+            setSelectedGhostLocId={handleUserSelectGhostLocId} selectedEdgeState={selectedEdgeState}
             onSelectEdgePair={(edgeId) => selectEdgePair(edgeId)} onSelectEdgeBundle={selectEdgeBundle}
-            onClearEdgeSelection={() => setSelectedEdgeState(null)} setContextMenu={setContextMenu}
+            onClearEdgeSelection={() => {
+              setExternalFocusHighlight(null);
+              setSelectedEdgeState(null);
+            }} setContextMenu={setContextMenu}
             openContextMenuAt={actions.openContextMenuAt} handleUpdateEdgeDistance={mut.handleUpdateEdgeDistance}
             handleDeleteEdge={mut.handleDeleteEdge} handleDeleteEdgeGroup={mut.handleDeleteEdgeGroup}
             onReassignEdgeSlot={mut.handleReassignEdgeSlot} drillIntoContainer={vp.drillIntoContainer}
@@ -579,6 +641,8 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             parties={props.parties ?? EMPTY_PARTIES}
             characterStates={props.characterStates ?? EMPTY_CHAR_STATES}
             characterRecords={props.characterRecords ?? EMPTY_CHAR_RECORDS}
+            projectedPresence={proj.projectedPresence}
+            externalFocusHighlight={externalFocusHighlight}
             reconcilePreview={reconcilePreview}
             onApplyReconcilePreview={actions.handleApplyReconcilePreview}
             onCancelReconcilePreview={actions.handleCancelReconcilePreview}
@@ -665,6 +729,8 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
           handleConvertLocationToContainer={mut.handleConvertLocationToContainer}
           handleMoveOutToParent={actions.handleMoveOutToParent}
           onOpenMechanicsHelp={props.onOpenMechanicsHelp}
+          mapPresence={proj.mapPresence}
+          projectedPresence={proj.projectedPresence}
         />
       </div>
     </div>

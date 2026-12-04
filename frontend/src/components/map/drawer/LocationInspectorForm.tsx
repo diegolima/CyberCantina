@@ -29,6 +29,8 @@ import {
 } from "../spatialConsistency";
 import { MapEntityImageSection } from "./MapEntityImageSection";
 import { MapIconPicker } from "./MapIconPickerPopover";
+import { MapOccupantsSection } from "./MapOccupantsSection";
+import type { MapOccupantItem } from "../../../utils/mapPresence";
 
 export interface LocationInspectorFormProps {
   mode: "editor" | "campaign";
@@ -75,6 +77,7 @@ export interface LocationInspectorFormProps {
     videoUrl?: string | null;
     videoMimeType?: string | null;
   }) => void;
+  occupants?: readonly MapOccupantItem[];
   footer: React.ReactNode;
 }
 
@@ -107,6 +110,7 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
   onOverrideLocation,
   onOpenIconBrowser,
   onOpenLightbox,
+  occupants = [],
   footer,
 }) => {
   const [nameDraft, setNameDraft] = useState(selectedLocation.name);
@@ -252,6 +256,8 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
           onOverride={onOverrideLocation}
         />
       )}
+
+      {mode === "campaign" && <MapOccupantsSection occupants={occupants} />}
 
       {mode === "campaign" && selectedLocation.is_visited && (
         <div

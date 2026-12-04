@@ -4,6 +4,8 @@ import type { LocationNode } from "../../../types";
 import { formatDistanceCompact, formatTravelDuration } from "../../../utils/spatialDistance";
 import { resolveMapIconComponent } from "../mapIcons";
 import type { ProjectedGhostEdge, ProjectedGhostExternalNode } from "../topologyProjection";
+import { MapOccupantsSection } from "./MapOccupantsSection";
+import type { MapOccupantItem } from "../../../utils/mapPresence";
 
 export interface GhostPortalInspectorProps {
   mode: "editor" | "campaign";
@@ -17,6 +19,7 @@ export interface GhostPortalInspectorProps {
   onInspectEdgePair?: (edgeId: string, groupedEdgeIds?: string[]) => void;
   onJumpToContainer?: (containerId: string | null, focusLocId?: string) => void;
   onDeleteEdge?: (edgeId: string) => void;
+  occupants?: readonly MapOccupantItem[];
 }
 
 export const GhostPortalInspector: React.FC<GhostPortalInspectorProps> = ({
@@ -31,6 +34,7 @@ export const GhostPortalInspector: React.FC<GhostPortalInspectorProps> = ({
   onInspectEdgePair,
   onJumpToContainer,
   onDeleteEdge,
+  occupants = [],
 }) => {
     const dest = selectedGhost.destination;
     const GhostIcon = resolveMapIconComponent(
@@ -122,6 +126,8 @@ export const GhostPortalInspector: React.FC<GhostPortalInspectorProps> = ({
         >
           Home Scope: <strong style={{ color: "#67e8f9" }}>{selectedGhost.destinationContainerName}</strong>
         </div>
+
+        {mode === "campaign" && <MapOccupantsSection occupants={occupants} />}
 
         {dest.summary && (
           <div

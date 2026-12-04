@@ -236,6 +236,13 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
               });
               s.setActiveTab("map");
             }}
+            onFocusCharacterOnMap={(req) => {
+              s.setExternalMapFocus({
+                ...req,
+                nonce: ++s.focusNonceRef.current,
+              });
+              s.setActiveTab("map");
+            }}
           />
 
           <WorldInspectorSettingsTab

@@ -1035,6 +1035,8 @@ erDiagram
 | `frontend/src/components/inspector/InspectorPrimitives.tsx` |
 | `frontend/src/components/inspector/LocationOverrideButton.tsx` |
 | `frontend/src/components/inspector/LoreIndexModal.tsx` |
+| `frontend/src/components/inspector/MiniMapPresenceLayer.tsx` |
+| `frontend/src/components/inspector/MiniMapSelectedOccupants.tsx` |
 | `frontend/src/components/inspector/agentChanges/CharacterChangesModalView.tsx` |
 | `frontend/src/components/inspector/agentChanges/CharacterInventoryAndMemoryCards.tsx` |
 | `frontend/src/components/inspector/agentChanges/ClerkChangesModalView.tsx` |
@@ -1061,6 +1063,7 @@ erDiagram
 | `frontend/src/components/map/canvas/CanvasLocationNodes.tsx` |
 | `frontend/src/components/map/canvas/CanvasMovementOverlay.tsx` |
 | `frontend/src/components/map/canvas/CanvasNodesLayer.tsx` |
+| `frontend/src/components/map/canvas/CanvasPresenceBadge.tsx` |
 | `frontend/src/components/map/canvas/canvasTypes.ts` |
 | `frontend/src/components/map/canvas/useCanvasPointerGestures.ts` |
 | `frontend/src/components/map/consistency/basisAndReconciler.ts` |
@@ -1081,6 +1084,7 @@ erDiagram
 | `frontend/src/components/map/drawer/LocationInspectorForm.tsx` |
 | `frontend/src/components/map/drawer/MapEntityImageSection.tsx` |
 | `frontend/src/components/map/drawer/MapIconPickerPopover.tsx` |
+| `frontend/src/components/map/drawer/MapOccupantsSection.tsx` |
 | `frontend/src/components/map/drawer/drawerTypes.ts` |
 | `frontend/src/components/map/drawer/useDrawerMagicWands.ts` |
 | `frontend/src/components/map/mapAutoLayout.ts` |
@@ -1246,6 +1250,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMemoriesTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterStateTab.tsx` |
+| `frontend/src/components/world/codexCharacter/CharacterLocationPill.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |
@@ -1346,6 +1351,7 @@ erDiagram
 | `frontend/src/utils/gmMarkdown.ts` |
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
+| `frontend/src/utils/mapPresence.ts` |
 | `frontend/src/utils/mentions.ts` |
 | `frontend/src/utils/midCampaignCharacter.ts` |
 | `frontend/src/utils/movementHelpers.ts` |

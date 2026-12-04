@@ -3,11 +3,13 @@ import type {
   CharacterRecord,
   CharacterStateSnapshot,
   CompassDirection,
+  ExternalMapFocusHighlight,
   LocationContainer,
   LocationEdge,
   LocationNode,
   PartyRecord,
 } from "../../../types";
+import type { ProjectedMapPresenceModel } from "../../../utils/mapPresence";
 import type { MapContextMenuState } from "../MapDialogs";
 import type { PaletteItemKind } from "../MapPaletteBar";
 import type {
@@ -119,6 +121,8 @@ export interface SpatialTopologyCanvasProps {
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
   characterRecords?: Record<string, CharacterRecord>;
+  projectedPresence?: ProjectedMapPresenceModel;
+  externalFocusHighlight?: ExternalMapFocusHighlight | null;
   reconcilePreview?: {
     containerId: string | null;
     adjustments: ReconciliationAdjustment[];

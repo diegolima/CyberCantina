@@ -18,7 +18,10 @@ import type {
   WorldPromptContext,
 } from "../../../types";
 import type { MechanicsArticle } from "../mechanics/mechanicsCatalog";
-import type { CodexCharacterSubtab } from "../../../types/appShell";
+import type {
+  CodexCharacterSubtab,
+  MapExternalFocusIntent,
+} from "../../../types/appShell";
 import { canUndoLeafAddedCharacter } from "../../../utils/midCampaignCharacter";
 import { CodexCharacterDetail } from "../CodexCharacterDetail";
 import { CodexLocationDetail } from "../CodexLocationDetail";
@@ -99,6 +102,7 @@ export interface CodexDetailPaneProps {
   onDeleteLore: (target: LoreNode) => void;
   onJumpToLoreId: (loreId: string) => void;
   onOpenOnMap: (kind: "location" | "container", id: string) => void;
+  onFocusCharacterOnMap?: (req: MapExternalFocusIntent) => void;
   onEnlargeImage: (img: CodexLightboxImageState) => void;
   onSaveCampaignLocationLore?: (
     locationId: string,
@@ -179,6 +183,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onDeleteLore,
     onJumpToLoreId,
     onOpenOnMap,
+    onFocusCharacterOnMap,
     onEnlargeImage,
     onSaveCampaignLocationLore,
     onSaveCampaignContainerLore,
@@ -191,6 +196,12 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onOverridePlayerPhysicalState,
     onRemoveLeafAddedCharacter,
   } = props;
+
+  const handleFocusCharacterMap =
+    onFocusCharacterOnMap ??
+    ((req: MapExternalFocusIntent) => {
+      if (req.kind !== "transit") onOpenOnMap(req.kind, req.id);
+    });
 
   const renderContent = () => {
     if (isGlobalSearchMode) {
@@ -342,6 +353,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
               effectiveLeafTurn
             )}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
+            isCampaignMode={isCampaignMode}
+            onOpenOnMap={handleFocusCharacterMap}
           />
         );
       }
@@ -503,6 +516,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
               : false
           }
           onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
+          isCampaignMode={isCampaignMode}
+          onOpenOnMap={handleFocusCharacterMap}
         />
       );
     }

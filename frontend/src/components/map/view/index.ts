@@ -10,4 +10,8 @@ export {
   type PendingSaveSelectionSnapshot,
   type ReconcilePreviewState,
 } from "./useTopologyViewProjections";
-export { useTopologyViewportAndFocus } from "./useTopologyViewportAndFocus";
+export {
+  resolveExternalFocusAction,
+  useTopologyViewportAndFocus,
+  type ResolvedExternalFocusAction,
+} from "./useTopologyViewportAndFocus";

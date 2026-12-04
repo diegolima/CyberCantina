@@ -311,7 +311,7 @@ describe("Starting Locations & Spoiler Gating UI contracts", () => {
     };
 
     expect(renderCanvas("editor", false)).toContain('data-badge="character-spawn"');
-    expect(renderCanvas("campaign", true)).toContain('data-badge="character-spawn"');
+    expect(renderCanvas("campaign", true)).not.toContain('data-badge="character-spawn"');
     expect(renderCanvas("campaign", false)).not.toContain('data-badge="character-spawn"');
   });
 

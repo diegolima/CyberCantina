@@ -1,11 +1,14 @@
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  ExternalMapFocusHighlight,
   LocationContainer,
   LocationEdge,
   LocationNode,
+  MapExternalFocusRequest,
 } from "../../../types";
 import { getViewportTier } from "../../../utils/campaignLayout";
+import { canonicalLocationPairKey } from "../../../utils/mapPresence";
 import type { MapSearchMatch } from "../mapSearch";
 import type { MapContextMenuState } from "../MapDialogs";
 import {
@@ -54,17 +57,251 @@ export interface UseTopologyViewportAndFocusParams {
   selectedLocation: LocationNode | null;
   activeLoc: LocationNode | undefined;
   reachabilityReport: { unreachableIds: string[] };
-  externalFocusRequest: {
-    kind: "location" | "container";
-    id: string;
-    nonce: number;
-  } | null;
+  externalFocusRequest: MapExternalFocusRequest | null;
+  projectedLocationVisibleNodeId?: Record<string, string>;
+  setExternalFocusHighlight?: React.Dispatch<
+    React.SetStateAction<ExternalMapFocusHighlight | null>
+  >;
   effectiveMutatingLocked: boolean;
   zoom: number;
   setZoom: React.Dispatch<React.SetStateAction<number>>;
   setPan: React.Dispatch<React.SetStateAction<{ x: number; y: number }>>;
   pendingSaveSelectionRef: React.MutableRefObject<PendingSaveSelectionSnapshot | null>;
   patchContainer: (contId: string, patch: Partial<LocationContainer>, pushUndo?: boolean) => void;
+}
+
+export type PendingCenterTarget =
+  | { kind: "node"; id: string; nonce: number }
+  | { kind: "midpoint"; fromId: string; toId: string; nonce: number };
+
+export interface ResolvedExternalFocusAction {
+  targetContainerId: string | null;
+  selectedLocId: string | null;
+  selectedContainerId: string | null;
+  selectedGhostLocId: string | null;
+  selectedEdgeState: SelectedEdgeState | null;
+  immediatePan: { x: number; y: number } | null;
+  pendingCenter:
+    | { kind: "node"; id: string }
+    | { kind: "midpoint"; fromId: string; toId: string }
+    | null;
+  highlight: ExternalMapFocusHighlight | null;
+}
+
+function resolveChildContainerUnderScope(
+  containerId: string | null | undefined,
+  scopeContainerId: string | null,
+  containerMap: ReadonlyMap<string, LocationContainer>
+): string | null {
+  if (!containerId || !containerMap.has(containerId)) return null;
+  const seen = new Set<string>();
+  let curr: string | null | undefined = containerId;
+  while (curr && containerMap.has(curr) && !seen.has(curr)) {
+    seen.add(curr);
+    const parent: string | null =
+      containerMap.get(curr)?.parent_container_id ?? null;
+    if (parent === scopeContainerId) return curr;
+    curr = parent;
+  }
+  return null;
+}
+
+export function resolveExternalFocusAction(
+  request: MapExternalFocusRequest,
+  ctx: {
+    locationMap: ReadonlyMap<string, LocationNode>;
+    containerMap: ReadonlyMap<string, LocationContainer>;
+    workingEdges: readonly LocationEdge[];
+    currentContainerId: string | null;
+    fullMapCoords: Record<string, { x: number; y: number }>;
+    ghostCoords: Record<string, { x: number; y: number }>;
+    projectedLocationVisibleNodeId?: Record<string, string>;
+  }
+): ResolvedExternalFocusAction | null {
+  const {
+    locationMap,
+    containerMap,
+    workingEdges,
+    currentContainerId,
+    fullMapCoords,
+    ghostCoords,
+    projectedLocationVisibleNodeId,
+  } = ctx;
+
+  if (request.kind === "location") {
+    const targetLoc = locationMap.get(request.id);
+    if (!targetLoc) return null;
+    const targetScopeId =
+      targetLoc.container_id && containerMap.has(targetLoc.container_id)
+        ? targetLoc.container_id
+        : null;
+    const highlight: ExternalMapFocusHighlight | null =
+      request.highlightCharacterId
+        ? {
+            kind: "location",
+            id: targetLoc.id,
+            characterId: request.highlightCharacterId,
+          }
+        : null;
+    let immediatePan: { x: number; y: number } | null = null;
+    let pendingCenter: { kind: "node"; id: string } | null = null;
+    if (targetScopeId === currentContainerId && fullMapCoords[targetLoc.id]) {
+      const pt = fullMapCoords[targetLoc.id];
+      immediatePan = { x: pt.x === 0 ? 0 : -pt.x, y: pt.y === 0 ? 0 : -pt.y };
+    } else if (
+      typeof targetLoc.ui_x === "number" &&
+      Number.isFinite(targetLoc.ui_x) &&
+      typeof targetLoc.ui_y === "number" &&
+      Number.isFinite(targetLoc.ui_y)
+    ) {
+      immediatePan = {
+        x: targetLoc.ui_x === 0 ? 0 : -targetLoc.ui_x,
+        y: targetLoc.ui_y === 0 ? 0 : -targetLoc.ui_y,
+      };
+    } else {
+      pendingCenter = { kind: "node", id: targetLoc.id };
+    }
+    return {
+      targetContainerId: targetScopeId,
+      selectedLocId: targetLoc.id,
+      selectedContainerId: null,
+      selectedGhostLocId: null,
+      selectedEdgeState: null,
+      immediatePan,
+      pendingCenter,
+      highlight,
+    };
+  }
+
+  if (request.kind === "container") {
+    const targetCont = containerMap.get(request.id);
+    if (!targetCont) return null;
+    const targetScopeId =
+      targetCont.parent_container_id &&
+      containerMap.has(targetCont.parent_container_id)
+        ? targetCont.parent_container_id
+        : null;
+    let immediatePan: { x: number; y: number } | null = null;
+    let pendingCenter: { kind: "node"; id: string } | null = null;
+    if (
+      typeof targetCont.ui_x === "number" &&
+      Number.isFinite(targetCont.ui_x) &&
+      typeof targetCont.ui_y === "number" &&
+      Number.isFinite(targetCont.ui_y)
+    ) {
+      immediatePan = {
+        x: targetCont.ui_x === 0 ? 0 : -targetCont.ui_x,
+        y: targetCont.ui_y === 0 ? 0 : -targetCont.ui_y,
+      };
+    } else {
+      pendingCenter = { kind: "node", id: targetCont.id };
+    }
+    return {
+      targetContainerId: targetScopeId,
+      selectedLocId: null,
+      selectedContainerId: targetCont.id,
+      selectedGhostLocId: null,
+      selectedEdgeState: null,
+      immediatePan,
+      pendingCenter,
+      highlight: null,
+    };
+  }
+
+  // request.kind === "transit"
+  const fromLoc = locationMap.get(request.fromLocationId);
+  const toLoc = locationMap.get(request.toLocationId);
+  if (!fromLoc && !toLoc) return null;
+  const targetScopeId =
+    fromLoc?.container_id && containerMap.has(fromLoc.container_id)
+      ? fromLoc.container_id
+      : null;
+
+  const matchingEdge =
+    (request.edgeId
+      ? workingEdges.find((e) => e.id === request.edgeId)
+      : undefined) ??
+    workingEdges.find(
+      (e) =>
+        e.from_location_id === request.fromLocationId &&
+        e.to_location_id === request.toLocationId
+    ) ??
+    workingEdges.find(
+      (e) =>
+        e.from_location_id === request.toLocationId &&
+        e.to_location_id === request.fromLocationId
+    );
+
+  // Resolve projected visible target endpoint inside `targetScopeId`
+  const toContId =
+    toLoc?.container_id && containerMap.has(toLoc.container_id)
+      ? toLoc.container_id
+      : null;
+  let projectedToNodeId = request.toLocationId;
+  if (targetScopeId === currentContainerId && projectedLocationVisibleNodeId?.[request.toLocationId]) {
+    projectedToNodeId = projectedLocationVisibleNodeId[request.toLocationId];
+  } else if (toContId !== targetScopeId) {
+    const childSup = resolveChildContainerUnderScope(
+      toContId,
+      targetScopeId,
+      containerMap
+    );
+    if (childSup) {
+      projectedToNodeId = childSup;
+    }
+  }
+  const pairKey = canonicalLocationPairKey(
+    request.fromLocationId,
+    projectedToNodeId
+  );
+
+  let immediatePan: { x: number; y: number } | null = null;
+  let pendingCenter: { kind: "midpoint"; fromId: string; toId: string } | null =
+    null;
+
+  if (targetScopeId === currentContainerId) {
+    const p1 =
+      fullMapCoords[request.fromLocationId] ??
+      ghostCoords[request.fromLocationId];
+    const p2 =
+      fullMapCoords[projectedToNodeId] ??
+      fullMapCoords[request.toLocationId] ??
+      ghostCoords[request.toLocationId];
+    if (p1 && p2) {
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2;
+      immediatePan = { x: mx === 0 ? 0 : -mx, y: my === 0 ? 0 : -my };
+    } else {
+      pendingCenter = {
+        kind: "midpoint",
+        fromId: request.fromLocationId,
+        toId: request.toLocationId,
+      };
+    }
+  } else {
+    pendingCenter = {
+      kind: "midpoint",
+      fromId: request.fromLocationId,
+      toId: request.toLocationId,
+    };
+  }
+
+  return {
+    targetContainerId: targetScopeId,
+    selectedLocId: null,
+    selectedContainerId: null,
+    selectedGhostLocId: null,
+    selectedEdgeState: matchingEdge
+      ? { kind: "pair", edgeId: matchingEdge.id }
+      : null,
+    immediatePan,
+    pendingCenter,
+    highlight: {
+      kind: "transit",
+      pairKey,
+      characterId: request.highlightCharacterId,
+    },
+  };
 }
 
 export function useTopologyViewportAndFocus({
@@ -96,6 +333,8 @@ export function useTopologyViewportAndFocus({
   activeLoc,
   reachabilityReport,
   externalFocusRequest,
+  projectedLocationVisibleNodeId,
+  setExternalFocusHighlight,
   effectiveMutatingLocked,
   zoom,
   setZoom,
@@ -218,24 +457,42 @@ export function useTopologyViewportAndFocus({
     }
   }, [workingEdges, selectedEdgeState]);
 
-  const [pendingCenterTarget, setPendingCenterTarget] = useState<{
-    id: string;
-    nonce: number;
-  } | null>(null);
+  const [pendingCenterTarget, setPendingCenterTarget] =
+    useState<PendingCenterTarget | null>(null);
   const centerNonceRef = useRef(0);
 
   useEffect(() => {
     if (!pendingCenterTarget) return;
-    const pt = fullMapCoords[pendingCenterTarget.id];
-    if (!pt) return;
+    if (pendingCenterTarget.kind === "node") {
+      const pt = fullMapCoords[pendingCenterTarget.id];
+      if (!pt) return;
+      setPan({
+        x: pt.x === 0 ? 0 : -pt.x,
+        y: pt.y === 0 ? 0 : -pt.y,
+      });
+      setPendingCenterTarget(null);
+      return;
+    }
+    const resolvePt = (id: string) => {
+      if (fullMapCoords[id]) return fullMapCoords[id];
+      if (ghostCoords[id]) return ghostCoords[id];
+      const vis = projectedLocationVisibleNodeId?.[id];
+      return vis ? fullMapCoords[vis] : undefined;
+    };
+    const p1 = resolvePt(pendingCenterTarget.fromId);
+    const p2 = resolvePt(pendingCenterTarget.toId);
+    if (!p1 || !p2) return;
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
     setPan({
-      x: pt.x === 0 ? 0 : -pt.x,
-      y: pt.y === 0 ? 0 : -pt.y,
+      x: mx === 0 ? 0 : -mx,
+      y: my === 0 ? 0 : -my,
     });
     setPendingCenterTarget(null);
-  }, [pendingCenterTarget, fullMapCoords]);
+  }, [pendingCenterTarget, fullMapCoords, ghostCoords, projectedLocationVisibleNodeId]);
 
   const drillIntoContainer = useCallback((contId: string | null) => {
+    setExternalFocusHighlight?.(null);
     setAutoLayoutPreview(null);
     setReconcilePreview(null);
     setIsConsistencyPanelOpen(false);
@@ -293,6 +550,7 @@ export function useTopologyViewportAndFocus({
       } else {
         setPan({ x: 0, y: 0 });
         setPendingCenterTarget({
+          kind: "node",
           id: focusLocId,
           nonce: ++centerNonceRef.current,
         });
@@ -390,41 +648,50 @@ export function useTopologyViewportAndFocus({
     if (lastExternalFocusNonceRef.current === externalFocusRequest.nonce) return;
     lastExternalFocusNonceRef.current = externalFocusRequest.nonce;
 
-    if (externalFocusRequest.kind === "location") {
-      const targetLoc = locationMap.get(externalFocusRequest.id);
-      if (!targetLoc) return;
-      handleJumpToContainer(targetLoc.container_id ?? null, targetLoc.id);
-      return;
-    }
+    const action = resolveExternalFocusAction(externalFocusRequest, {
+      locationMap,
+      containerMap,
+      workingEdges,
+      currentContainerId,
+      fullMapCoords,
+      ghostCoords,
+      projectedLocationVisibleNodeId,
+    });
+    if (!action) return;
 
-    const targetCont = containerMap.get(externalFocusRequest.id);
-    if (!targetCont) return;
-    setCurrentContainerId(targetCont.parent_container_id ?? null);
-    setSelectedLocId(null);
-    setSelectedGhostLocId(null);
-    setSelectedEdgeState(null);
-    setSelectedContainerId(targetCont.id);
+    setAutoLayoutPreview(null);
+    setReconcilePreview(null);
+    setIsConsistencyPanelOpen(false);
     setContextMenu(null);
     setInlineEdgeEdit(null);
     setZoom(1);
-    if (
-      typeof targetCont.ui_x === "number" &&
-      Number.isFinite(targetCont.ui_x) &&
-      typeof targetCont.ui_y === "number" &&
-      Number.isFinite(targetCont.ui_y)
-    ) {
-      setPan({
-        x: targetCont.ui_x === 0 ? 0 : -targetCont.ui_x,
-        y: targetCont.ui_y === 0 ? 0 : -targetCont.ui_y,
-      });
-    } else {
+    setCurrentContainerId(action.targetContainerId);
+    setSelectedLocId(action.selectedLocId);
+    setSelectedContainerId(action.selectedContainerId);
+    setSelectedGhostLocId(action.selectedGhostLocId);
+    setSelectedEdgeState(action.selectedEdgeState);
+    setExternalFocusHighlight?.(action.highlight);
+    if (action.immediatePan) {
+      setPendingCenterTarget(null);
+      setPan(action.immediatePan);
+    } else if (action.pendingCenter) {
       setPan({ x: 0, y: 0 });
       setPendingCenterTarget({
-        id: targetCont.id,
+        ...action.pendingCenter,
         nonce: ++centerNonceRef.current,
       });
     }
-  }, [externalFocusRequest, locationMap, containerMap, handleJumpToContainer]);
+  }, [
+    externalFocusRequest,
+    locationMap,
+    containerMap,
+    workingEdges,
+    currentContainerId,
+    fullMapCoords,
+    ghostCoords,
+    projectedLocationVisibleNodeId,
+    setExternalFocusHighlight,
+  ]);
 
   const handleMoveGhostNode = useCallback(
     (externalLocId: string, x: number, y: number) => {

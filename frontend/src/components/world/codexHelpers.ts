@@ -2,6 +2,7 @@ import {
   USER_PARTY_MEMBER_ID,
   type AnyLoreCategory,
   type CampaignStateBundle,
+  type CharacterMapFocusTarget,
   type CharacterRecord,
   type CharacterStateSnapshot,
   type LocationContainer,
@@ -12,11 +13,13 @@ import {
 } from "../../types";
 import { getActiveParties, getCharacterParty } from "../../utils/partyHelpers";
 import {
-  computeNonSecretReachableLocationIds,
+  computeBundleMapPresence,
+  resolveCharacterMapVisibility,
+} from "../../utils/mapPresence";
+import {
   evaluateRoutinePlanDisplay,
   formatTransitStatusLabel,
   getCharacterEffectiveMovementPlan,
-  isCharacterInTransit,
   type SchedulePillInfo,
 } from "../../utils/movementHelpers";
 import type { MovementPlan } from "../../types";
@@ -148,7 +151,9 @@ export interface CodexCampaignCharacterEntry {
   record: CharacterRecord;
   state?: CharacterStateSnapshot;
   isPresent?: boolean;
+  isInTransit?: boolean;
   elsewhereLocationName?: string;
+  mapFocusTarget?: CharacterMapFocusTarget | null;
   isPrimary?: boolean;
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
@@ -968,33 +973,24 @@ export function buildCampaignCharacterEntries(
   const activeParties = getActiveParties(bundle);
 
   const locNameRecord = Object.fromEntries(locNames);
-  const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
-  const playerReachableIds = unlockLore
-    ? undefined
-    : computeNonSecretReachableLocationIds(
-        bundle.visible_locations ?? [],
-        bundle.visible_edges ?? [],
-        {
-          startLocationId:
-            (bundle.visible_locations ?? []).find((l) => l.is_starting_location)?.id ??
-            bundle.visible_locations?.[0]?.id ??
-            activeLocId,
-          revealedEdgeIds: bundle.current_world_snapshot.revealed_edge_ids ?? [],
-          visitedLocationIds: bundle.current_world_snapshot.visited_location_ids ?? [],
-          currentLocationId: activeLocId,
-        }
-      );
+  const presence = computeBundleMapPresence(bundle, effectiveStates, Object.fromEntries(byId));
+  const playerReachableIds = presence.playerReachableIds ?? undefined;
 
   return orderedIds.flatMap((id) => {
     const record = bundle.character_records?.[id] ?? byId.get(id);
-    const state =
-      effectiveStates[id] ??
-      (id === primaryCharacter.id ? bundle.current_character_state : undefined);
+    const state = effectiveStates[id] ?? (id === primaryCharacter.id ? bundle.current_character_state : undefined);
     if (!record || !state) return [];
-    const inTransit = isCharacterInTransit(record.id, activeParties, effectiveStates);
+    const vis = resolveCharacterMapVisibility({
+      characterId: record.id,
+      currentLocationId: state.current_location_id,
+      parties: activeParties,
+      characterStates: effectiveStates,
+      presence,
+      locationNameById: locNames,
+    });
     const isPresent = hasExplicitPresentIds
-      ? presentIds.has(id) && !inTransit
-      : state.current_location_id === activeLocId && !inTransit;
+      ? presentIds.has(id) && !vis.isInTransit
+      : state.current_location_id === activeLocId && !vis.isInTransit;
     const cParty = getCharacterParty(activeParties, record.id);
     const movementPlan = getCharacterEffectiveMovementPlan(
       record.id,
@@ -1037,7 +1033,9 @@ export function buildCampaignCharacterEntries(
         record,
         state,
         isPresent,
-        elsewhereLocationName: locNames.get(state.current_location_id),
+        isInTransit: vis.isInTransit,
+        elsewhereLocationName: vis.safeElsewhereLocationName,
+        mapFocusTarget: vis.mapFocusTarget,
         isPrimary: record.id === primaryCharacter.id,
         partyRole,
         partyName: cParty?.name ?? null,

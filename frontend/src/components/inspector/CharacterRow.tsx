@@ -35,6 +35,8 @@ interface CharacterRowProps {
   onUndoRemove?: (characterId: string) => void;
   /** Lock mutating actions during turn streaming or phase 4 updates. */
   isMutatingLocked?: boolean;
+  /** Desktop hover / keyboard focus callback for minimap highlighting. */
+  onHoverCharacter?: (characterId: string | null) => void;
 }
 
 /** Compact clickable character card in the right pane that opens the unified Codex dossier. */
@@ -53,6 +55,7 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
   canUndoRemove = false,
   onUndoRemove,
   isMutatingLocked = false,
+  onHoverCharacter,
 }) => {
   const care = state.care_state ?? null;
   const composureValue = care ? care.composure : 0.82;
@@ -72,6 +75,10 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
         type="button"
         className="char-row-header char-row-card"
         onClick={() => onOpenInCodex?.(character.id)}
+        onMouseEnter={() => onHoverCharacter?.(character.id)}
+        onMouseLeave={() => onHoverCharacter?.(null)}
+        onFocus={() => onHoverCharacter?.(character.id)}
+        onBlur={() => onHoverCharacter?.(null)}
         aria-label={`Open ${character.name} in Codex`}
         title={`Open ${character.name} in Codex`}
       >

@@ -11,7 +11,13 @@ import {
 import { GhostPortalInspector } from "./drawer/GhostPortalInspector";
 import { LocationInspectorFooterSections } from "./drawer/LocationInspectorFooterSections";
 import { LocationInspectorForm } from "./drawer/LocationInspectorForm";
+import { MapOccupantsSection } from "./drawer/MapOccupantsSection";
 import { useDrawerMagicWands } from "./drawer/useDrawerMagicWands";
+import {
+  canonicalLocationPairKey,
+  computeVisibleMapPresence,
+  type MapTransitUnit,
+} from "../../utils/mapPresence";
 
 export type {
   ContainerSupernodeStats,
@@ -90,6 +96,8 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   onOpenMechanicsHelp,
   consistencyReport = null,
   worldTimestamp = null,
+  mapPresence,
+  projectedPresence,
 }) => {
   const [lightboxImage, setLightboxImage] = useState<{
     url: string;
@@ -124,10 +132,52 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
     onPatchContainer,
   });
 
+  const effectivePresence =
+    mode === "campaign"
+      ? mapPresence ??
+        (parties.length > 0 || Object.keys(characterStates).length > 0
+          ? computeVisibleMapPresence({
+              locations: allLocations,
+              edges: allEdges,
+              parties,
+              characterStates,
+              characterRecords,
+              activeLocationId: activeLocId ?? "",
+              unlockLore,
+              revealedEdgeIds,
+            })
+          : undefined)
+      : undefined;
+
   if (
     (selectedEdgeBundle && selectedEdgeBundle.length > 0) ||
     selectedEdgePair
   ) {
+    const activePairs =
+      selectedEdgeBundle && selectedEdgeBundle.length > 0
+        ? selectedEdgeBundle
+        : selectedEdgePair
+        ? [selectedEdgePair]
+        : [];
+    const seenTransit = new Set<string>();
+    const linkTransitUnits: MapTransitUnit[] = [];
+    if (effectivePresence) {
+      for (const pair of activePairs) {
+        const pairKey = canonicalLocationPairKey(
+          pair.primary.from_location_id,
+          pair.primary.to_location_id
+        );
+        const bucket = effectivePresence.transitBucketsByPairKey[pairKey];
+        if (!bucket) continue;
+        for (const u of bucket.units) {
+          const uk = `${u.unitKind}:${u.unitId}`;
+          if (!seenTransit.has(uk)) {
+            seenTransit.add(uk);
+            linkTransitUnits.push(u);
+          }
+        }
+      }
+    }
     return (
       <MapLinkInspectorSection
         mode={mode}
@@ -147,6 +197,14 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         onDeleteEdge={onDeleteEdge}
         canDeleteEdge={canDeleteEdge}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
+        occupantsSection={
+          mode === "campaign" && linkTransitUnits.length > 0 ? (
+            <MapOccupantsSection
+              title="In Transit Here"
+              transitUnits={linkTransitUnits}
+            />
+          ) : undefined
+        }
         consistencyDiagnostic={
           selectedEdgePair && consistencyReport
             ? consistencyReport.diagnosticsByEdgeId[selectedEdgePair.primary.id] ?? null
@@ -177,6 +235,12 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   ) : null;
 
   if (selectedGhost) {
+    const ghostOccupants =
+      mode === "campaign"
+        ? projectedPresence?.ghostOccupantsById[selectedGhost.destination.id] ??
+          effectivePresence?.stationaryByLocationId[selectedGhost.destination.id] ??
+          []
+        : [];
     return (
       <GhostPortalInspector
         mode={mode}
@@ -190,11 +254,16 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         onInspectEdgePair={onInspectEdgePair}
         onJumpToContainer={onJumpToContainer}
         onDeleteEdge={onDeleteEdge}
+        occupants={ghostOccupants}
       />
     );
   }
 
   if (selectedContainer) {
+    const containerOccupants =
+      mode === "campaign"
+        ? projectedPresence?.supernodeOccupantsById[selectedContainer.id] ?? []
+        : [];
     return (
       <>
         <ContainerInspectorForm
@@ -227,6 +296,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
           onMoveOutToParent={onMoveOutToParent}
           onDeleteContainer={onDeleteContainer}
           onOpenLightbox={setLightboxImage}
+          occupants={containerOccupants}
         />
         {lightboxEl}
       </>
@@ -234,6 +304,10 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   }
 
   if (!selectedLocation) return null;
+  const locationOccupants =
+    mode === "campaign"
+      ? effectivePresence?.stationaryByLocationId[selectedLocation.id] ?? []
+      : [];
 
   return (
     <>
@@ -266,6 +340,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         onOverrideLocation={onOverrideLocation}
         onOpenIconBrowser={onOpenIconBrowser}
         onOpenLightbox={setLightboxImage}
+        occupants={locationOccupants}
         footer={
           <LocationInspectorFooterSections
             mode={mode}

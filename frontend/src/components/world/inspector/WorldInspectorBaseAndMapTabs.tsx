@@ -16,7 +16,7 @@ import type {
   WorldGlobalRules,
   WorldMediaItem,
 } from "../../../types";
-import type { WorldTab } from "../../../types/appShell";
+import type { MapExternalFocusRequest, WorldTab } from "../../../types/appShell";
 import { SpatialTopologyView } from "../../SpatialTopologyView";
 import { ClickToEditField } from "../../shared/ClickToEditField";
 import type { CodexCampaignCharacterEntry } from "../codexHelpers";
@@ -158,11 +158,7 @@ export interface WorldInspectorMapTabProps {
   campaignCharacters: CodexCampaignCharacterEntry[];
   visitedContainerIds: string[];
   media: WorldMediaItem[];
-  externalMapFocus: {
-    kind: "location" | "container";
-    id: string;
-    nonce: number;
-  } | null;
+  externalMapFocus: MapExternalFocusRequest | null;
   isDirty: boolean;
   saving: boolean;
   onCreateStarterLocation: (loc: LocationNode) => void;

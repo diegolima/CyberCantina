@@ -1139,10 +1139,13 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "In the Party Management modal, use the Sparkles Magic Wand ('Suggest Route/Routine') to ask Clerk for a room-grounded route or daily routine, or ask Neuromancer in GM Talk to propose an interactive confirmable movement plan card; an opt-in World Settings toggle can also auto-extract routines when new NPC parties form.",
       "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret departure destinations, transit waypoints, and secret routine stop labels in Player Mode.",
       "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically and re-anchors active routes cleanly.",
+      "Off-screen character visibility: emerald map badges mark stationary occupants (User icon for 1, Users icon for 2+ or parties) on visible minimap nodes, full-map locations, container supernodes (with numeric count rollups including intra-container transit), and ghost portals; mid-link emerald pins mark active visible in-transit characters and NPC parties in both Player and GM modes.",
+      "Hovering or focusing a character in Here or Elsewhere highlights their 1-hop minimap node/transit ray or shows a cyan dashed route-to exit cue toward reachable distant characters; clicking Present, Elsewhere, or In Transit pills in the World Codex character detail jumps straight to the Full Map centered on that location or transit leg.",
     ],
     effectOnPlay: [
       "Non-party NPCs stay behind in their current room when you depart rather than teleporting silently with you.",
       "Party membership and movement plans are snapshotted per turn node, so branching, swiping, or deleting restores exact group lineups and schedules.",
+      "Selecting any minimap node, full-map location, container, ghost portal, or link drawer lists its visible stationary or in-transit occupants while Player Mode hides anyone in unrevealed secret rooms or secret transit legs.",
     ],
     underTheHood: {
       summary:
@@ -1265,6 +1268,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Containerized Level 0 locations can pin an External Spatial Anchor so upper/outer container distances constrain underground/interior links; open Consistency in the map toolbar to inspect diagnostics, Preview Reconciliation, or enable Auto-Sync Unlocked Links.",
       "During live play, improvising a new room aligns stated walk duration/distance to 70 m/min and enforces the travel-time clock floor, retracing known rooms steps along existing visible routes without spawning duplicates, and improvising a direct shortcut back to a known location clamps to 2D geometry unless described as a vertical shaft or Non-Euclidean portal.",
       "In play, succeeding on a discovery roll or searching when dice are Disabled reveals both directions of a Secret Link on the active timeline branch.",
+      "Visible non-secret passages display mid-link emerald in-transit pins for traveling solo NPCs and NPC parties during live campaigns (without exposing GM-only route lines), while unrevealed secret passages and secret-only rooms omit occupant badges, Elsewhere names, and Codex map-jump targets until discovered or unlocked in GM Mode.",
     ],
     effectOnPlay: [
       "Travel time derived from a link prevents instant cross-city teleports from passing 0 minutes—long transit visibly advances the clock and decays CARE states.",

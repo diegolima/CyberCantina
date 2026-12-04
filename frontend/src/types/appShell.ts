@@ -100,6 +100,38 @@ export type ProfileInitialSubTab =
   | "models"
   | "providers";
 
+export type CharacterMapFocusTarget =
+  | { kind: "location"; id: string }
+  | {
+      kind: "transit";
+      fromLocationId: string;
+      toLocationId: string;
+      edgeId?: string;
+    };
+
+export type MapExternalFocusIntent =
+  | {
+      kind: "location";
+      id: string;
+      highlightCharacterId?: string;
+    }
+  | { kind: "container"; id: string }
+  | {
+      kind: "transit";
+      fromLocationId: string;
+      toLocationId: string;
+      edgeId?: string;
+      highlightCharacterId?: string;
+    };
+
+export type MapExternalFocusRequest = MapExternalFocusIntent & {
+  nonce: number;
+};
+
+export type ExternalMapFocusHighlight =
+  | { kind: "location"; id: string; characterId?: string }
+  | { kind: "transit"; pairKey: string; characterId?: string };
+
 export interface ScrollTargetTurnRequest {
   turnId: string;
   nonce: number;

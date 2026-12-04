@@ -982,7 +982,20 @@ describe("World Codex Helpers & Components (v0.20.0)", () => {
       neighbor_locations: [],
       containers: [],
       visible_locations: locations,
-      visible_edges: [],
+      visible_edges: [
+        {
+          id: "edge_codex_1",
+          world_id: locations[0].world_id,
+          from_location_id: locations[0].id,
+          to_location_id: locations[1].id,
+          direction_label: "north",
+          distance_meters: 50,
+          speed_modifier: 1,
+          obstacles: [],
+          is_blocked: false,
+          is_secret: false,
+        },
+      ],
       episodic_chunks: [],
     };
 

@@ -10,7 +10,6 @@ import {
   Film,
   Image as ImageIcon,
   Lock,
-  MapPin,
   MessageSquare,
   Package,
   ScrollText,
@@ -27,6 +26,7 @@ import {
   ItemEquipActionPayload,
   LocationNode,
   LoreNode,
+  MapExternalFocusIntent,
   MechanicsTopicId,
   MemoryShard,
   PersonaRecord,
@@ -44,6 +44,7 @@ import { CampaignCharacterInventoryTab } from "./codexCharacter/CampaignCharacte
 import { CampaignCharacterMediaTab } from "./codexCharacter/CampaignCharacterMediaTab";
 import { CampaignCharacterMemoriesTab } from "./codexCharacter/CampaignCharacterMemoriesTab";
 import { CampaignCharacterStateTab } from "./codexCharacter/CampaignCharacterStateTab";
+import { CharacterLocationPill } from "./codexCharacter/CharacterLocationPill";
 import type { CodexCampaignCharacterEntry } from "./codexHelpers";
 
 export type CodexCharacterSubtab =
@@ -99,6 +100,8 @@ interface CodexCharacterDetailProps {
   ) => void;
   canUndoRemove?: boolean;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
+  isCampaignMode?: boolean;
+  onOpenOnMap?: (req: MapExternalFocusIntent) => void;
 }
 
 function resolveCharacterInitialTab(
@@ -111,30 +114,14 @@ function resolveCharacterInitialTab(
 }
 
 export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
-  kind,
-  persona,
-  personaTurnState,
-  characterEntry,
-  loreNodes,
-  onJumpToLore,
-  initialSubtab,
-  initialPersonaSubtab,
-  focusNonce = 0,
-  locations = [],
-  activeWorldName,
-  characterNameMap = {},
-  activeBranchTurns = [],
-  isMutatingLocked = false,
-  onItemAction,
-  onSaveMemories,
-  onRelocateCharacter,
-  onOverrideCharacterPhysicalState,
-  onOverrideCharacterObjective,
-  unlockLore = false,
-  onOverridePlayerPhysicalState,
-  onOpenMechanicsHelp,
-  canUndoRemove = false,
-  onRemoveLeafAddedCharacter,
+  kind, persona, personaTurnState, characterEntry, loreNodes, onJumpToLore,
+  initialSubtab, initialPersonaSubtab, focusNonce = 0, locations = [],
+  activeWorldName, characterNameMap = {}, activeBranchTurns = [],
+  isMutatingLocked = false, onItemAction, onSaveMemories, onRelocateCharacter,
+  onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
+  onOverridePlayerPhysicalState, onOpenMechanicsHelp,
+  canUndoRemove = false, onRemoveLeafAddedCharacter,
+  isCampaignMode = true, onOpenOnMap,
 }) => {
   const hasState = Boolean(characterEntry?.state);
   const [activeCharTab, setActiveCharTab] = useState<CodexCharacterSubtab>(() =>
@@ -609,7 +596,9 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
       record,
       state,
       isPresent,
+      isInTransit = false,
       elsewhereLocationName,
+      mapFocusTarget = null,
       isPrimary,
       partyRole = null,
       partyName = null,
@@ -691,16 +680,17 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                   {isPrimary ? "Primary Character" : "Campaign Character"}
                 </span>
                 {typeof isPresent === "boolean" && (
-                  <span
-                    className={`badge ${
-                      isPresent ? "codex-badge--emerald" : "codex-badge--violet"
-                    }`}
-                  >
-                    <MapPin size={10} />{" "}
-                    {isPresent
-                      ? "Present"
-                      : `Elsewhere${elsewhereLocationName ? `: ${elsewhereLocationName}` : ""}`}
-                  </span>
+                  <CharacterLocationPill
+                    characterId={record.id}
+                    characterName={record.name}
+                    isPresent={isPresent}
+                    isInTransit={isInTransit}
+                    elsewhereLocationName={elsewhereLocationName}
+                    mapFocusTarget={mapFocusTarget}
+                    variant="header"
+                    isCampaignMode={isCampaignMode}
+                    onOpenOnMap={onOpenOnMap}
+                  />
                 )}
                 {partyRole === "player_party" && (
                   <span className="party-pill party-pill--player">
@@ -1149,7 +1139,11 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               character={record}
               state={state}
               isPresent={Boolean(isPresent)}
+              isInTransit={isInTransit}
               elsewhereLocationName={elsewhereLocationName}
+              mapFocusTarget={mapFocusTarget}
+              isCampaignMode={isCampaignMode}
+              onOpenOnMap={onOpenOnMap}
               partyRole={partyRole}
               partyName={partyName}
               transitStatusLabel={transitStatusLabel}

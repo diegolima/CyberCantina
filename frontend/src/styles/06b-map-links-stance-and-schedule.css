@@ -663,3 +663,78 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Minimap & Full-Map Presence Occupants, Transit & Focus Highlights */
+.minimap-selected-occupants {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--emerald-bg-subtle);
+  border: 1px solid var(--emerald-border);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.minimap-selected-occupants-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--emerald-fg);
+}
+
+.minimap-selected-occupants-names {
+  color: var(--text-soft);
+}
+
+.map-occupants-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--emerald-bg-subtle);
+  border: 1px solid var(--emerald-border);
+}
+
+.map-occupants-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--emerald-fg);
+}
+
+.map-occupants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.map-occupants-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.72rem;
+}
+
+.map-occupants-name {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.map-occupants-meta {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
+.minimap-hover-highlight-ring,
+.map-focus-highlight-ring {
+  filter: drop-shadow(0 0 4px var(--accent-emerald));
+}
