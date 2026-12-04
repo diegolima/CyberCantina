@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Activity,
@@ -24,9 +24,8 @@ import type {
   CampaignStateBundle,
   ChapterLengthPreset,
   ChapterPovMode,
-  ChapterRoutingMode,
   ModelRoutingConfig,
-  TurnRoutingDecision,
+  PendingChapterStreamRequest,
 } from "../../types";
 import { renderFormattedProse } from "../chat/chatHelpers";
 import {
@@ -40,17 +39,9 @@ import {
   getEligibleSplitAfterTurns,
   getOpenChapterTurnSpan,
 } from "./chapterHelpers";
+import { useChapterGenerationStream } from "./useChapterGenerationStream";
 
-export interface PendingChapterStreamRequest {
-  chapterId: string;
-  povMode: ChapterPovMode;
-  lengthPreset: ChapterLengthPreset;
-  steeringNote: string;
-  keepExistingTitle: boolean;
-  overwriteUserEdits: boolean;
-  routingMode?: ChapterRoutingMode;
-  routingRuleId?: string | null;
-}
+export type { PendingChapterStreamRequest } from "../../types";
 
 export interface StoryChaptersTabProps {
   bundle: CampaignStateBundle;
@@ -97,16 +88,6 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   );
   const episodicChunkCount = bundle.episodic_chunks.length;
 
-  // Live SSE streaming state
-  const streamAbortRef = useRef<AbortController | null>(null);
-  const [streamingChapterId, setStreamingChapterId] = useState<string | null>(null);
-  const [streamPhaseText, setStreamPhaseText] = useState<string>("");
-  const [streamProse, setStreamProse] = useState<string>("");
-  const [streamTitle, setStreamTitle] = useState<string>("");
-  const [streamSummary, setStreamSummary] = useState<string>("");
-  const [streamRouting, setStreamRouting] =
-    useState<TurnRoutingDecision | null>(null);
-
   // Edit mode state
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
@@ -131,11 +112,30 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   const [busyAction, setBusyAction] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    return () => {
-      streamAbortRef.current?.abort();
-    };
+  const handleBeforeStreamStart = useCallback(() => {
+    setErrorMsg(null);
+    setShowRegenPanel(false);
+    setIsEditing(false);
   }, []);
+
+  const {
+    streamingChapterId,
+    streamPhaseText,
+    streamProse,
+    streamTitle,
+    streamSummary,
+    streamRouting,
+    startGenerationStream,
+    handleStopStream,
+  } = useChapterGenerationStream({
+    campaignId: bundle.campaign.id,
+    pendingStreamRequest,
+    onSelectChapterId,
+    onCampaignBundleChange,
+    onClearPendingStreamRequest,
+    onBeforeStreamStart: handleBeforeStreamStart,
+    onStreamError: setErrorMsg,
+  });
 
   useEffect(() => {
     if (!selectedChapter) return;
@@ -154,90 +154,6 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     );
     setSplitAfterTurnId(splitOpts[0]?.id ?? "");
   }, [selectedChapter?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const startGenerationStream = async (req: PendingChapterStreamRequest) => {
-    streamAbortRef.current?.abort();
-    const ctrl = new AbortController();
-    streamAbortRef.current = ctrl;
-    setStreamingChapterId(req.chapterId);
-    setStreamPhaseText("Preparing chapter transcript...");
-    setStreamProse("");
-    setStreamTitle("");
-    setStreamSummary("");
-    setStreamRouting(null);
-    setErrorMsg(null);
-    setShowRegenPanel(false);
-    setIsEditing(false);
-
-    try {
-      await api.streamCampaignChapterGeneration(
-        bundle.campaign.id,
-        req.chapterId,
-        {
-          pov_mode: req.povMode,
-          length_preset: req.lengthPreset,
-          steering_note: req.steeringNote,
-          keep_existing_title: req.keepExistingTitle,
-          overwrite_user_edits: req.overwriteUserEdits,
-          routing_mode: req.routingMode ?? "auto",
-          routing_rule_id: req.routingRuleId ?? null,
-        },
-        {
-          onPhase: (p) => {
-            if (p.detail) setStreamPhaseText(p.detail);
-          },
-          onRouting: (decision) => {
-            setStreamRouting(decision);
-          },
-          onToken: (delta) => {
-            setStreamProse((prev) => prev + delta);
-          },
-          onMetadata: (meta) => {
-            if (meta.title) setStreamTitle(meta.title);
-            if (meta.summary) setStreamSummary(meta.summary);
-          },
-          onDone: (data) => {
-            onCampaignBundleChange?.(data.bundle);
-            onSelectChapterId(data.chapter_id);
-            setStreamingChapterId(null);
-          },
-          onError: (detail) => {
-            setErrorMsg(detail);
-            setStreamingChapterId(null);
-          },
-        },
-        ctrl.signal
-      );
-    } catch (err) {
-      if ((err as Error)?.name === "AbortError") {
-        // Refresh campaign bundle so cancelled draft state syncs cleanly
-        try {
-          const fresh = await api.getCampaignState(bundle.campaign.id);
-          onCampaignBundleChange?.(fresh);
-        } catch {
-          // ignore refresh failure after abort
-        }
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-      }
-      setStreamingChapterId(null);
-    } finally {
-      if (streamAbortRef.current === ctrl) {
-        streamAbortRef.current = null;
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (!pendingStreamRequest) return;
-    onClearPendingStreamRequest?.();
-    onSelectChapterId(pendingStreamRequest.chapterId);
-    void startGenerationStream(pendingStreamRequest);
-  }, [pendingStreamRequest]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleStopStream = () => {
-    streamAbortRef.current?.abort();
-  };
 
   const handleExportMarkdown = () => {
     if (!chapters.length) return;
@@ -497,7 +413,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                   </div>
                   {(isStreamingThis || ch.status !== "ready") && (
                     <div className="story-chapter-nav-status">
-                      {isStreamingThis
+                      {isStreamingThis || ch.status === "generating"
                         ? "Writing…"
                         : ch.status === "error"
                         ? "Error"

@@ -105,6 +105,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           onClose={() => {
             shellModals.setStoryModalTab(null);
             shellModals.setStoryInitialChapterId(null);
+            shellModals.setPendingChapterStream(null);
           }}
           bundle={bundle}
           isMutatingLocked={turnActions.isStreaming || turnActions.isPhase4Running}
@@ -117,6 +118,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           onOpenEpisodicMemory={() => {
             shellModals.setStoryModalTab(null);
             shellModals.setStoryInitialChapterId(null);
+            shellModals.setPendingChapterStream(null);
             shellModals.setContextHealthRequest({
               tab: "episodic_memory",
               nonce: Date.now(),

@@ -70,6 +70,13 @@ class ChapterCreateResponse(BaseModel):
     bundle: CampaignStateBundle
 
 
+_CHAPTER_SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+
+
 def _sse_packet(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
@@ -500,7 +507,7 @@ async def stream_campaign_chapter_generation(
             relay_tab_context.reset(tab_tok)
             relay_user_context.reset(user_tok)
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_CHAPTER_SSE_HEADERS)
 
 
 @router.patch("/api/campaigns/{campaign_id}/chapters/{chapter_id}", response_model=CampaignStateBundle)

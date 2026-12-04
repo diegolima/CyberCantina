@@ -1223,6 +1223,7 @@ erDiagram
 | `frontend/src/components/story/chapterHelpers.ts` |
 | `frontend/src/components/story/storyBookmarks.ts` |
 | `frontend/src/components/story/storyMajorEvents.ts` |
+| `frontend/src/components/story/useChapterGenerationStream.ts` |
 
 #### `components/wizard`
 

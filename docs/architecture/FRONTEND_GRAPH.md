@@ -181,7 +181,7 @@ flowchart TD
 | `components/prompts` | 3 | *(leaf)* |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/shared` | 17 | `hooks`, `providers`, `types`, `utils` |
-| `components/story` | 14 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types` |
+| `components/story` | 15 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 30 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 11 | `api`, `providers`, `types`, `utils` |

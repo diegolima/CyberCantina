@@ -434,6 +434,8 @@ def test_transcript_hygiene_sse_streaming_multichunk_and_zcc_roundtrip(
         json={"pov_mode": "third_person", "length_preset": "standard"},
     ) as stream_resp:
         assert stream_resp.status_code == 200
+        assert stream_resp.headers.get("cache-control") == "no-cache"
+        assert stream_resp.headers.get("x-accel-buffering") == "no"
         raw_sse = stream_resp.read().decode("utf-8")
 
     events = _parse_sse_events(raw_sse)

@@ -14,6 +14,10 @@ import { TurnCard } from "../chat/TurnCard";
 import { ChapterCreateModal } from "../story/ChapterCreateModal";
 import { StoryModal } from "../story/StoryModal";
 import {
+  createChapterStreamRunner,
+  schedulePendingChapterStream,
+} from "../story/useChapterGenerationStream";
+import {
   findChapterForTurnId,
   formatCampaignStoryMarkdown,
   getEligibleBoundaryEndTurns,
@@ -403,5 +407,219 @@ describe("Campaign Chapters helpers & SSR components", () => {
     expect(emptyChaptersHtml).toContain("4 open turns");
     expect(emptyChaptersHtml).toContain("New Chapter");
     expect(emptyChaptersHtml).toContain("Inspect AI Episodic Memory");
+  });
+
+  it("renders immediate streaming banner, Stop button, and placeholder when opened with pendingChapterStream", () => {
+    const generatingChapter: CampaignChapterRecord = {
+      ...CHAPTER_1,
+      id: "chap-gen",
+      title: "",
+      summary: "",
+      novel_prose: "",
+      status: "generating",
+      prose_model_name: null,
+    };
+    const html = renderToStaticMarkup(
+      <StoryModal
+        isOpen={true}
+        initialTab="chapters"
+        initialChapterId={generatingChapter.id}
+        pendingChapterStream={{
+          chapterId: generatingChapter.id,
+          povMode: "third_person",
+          lengthPreset: "standard",
+          steeringNote: "",
+          keepExistingTitle: false,
+          overwriteUserEdits: true,
+        }}
+        onClose={vi.fn()}
+        bundle={makeBundle([generatingChapter])}
+        onZoomToTurn={vi.fn()}
+        onSwitchTimeline={vi.fn()}
+        onBranchFromTurn={vi.fn()}
+      />
+    );
+    expect(html).toContain("Preparing chapter transcript...");
+    expect(html).toContain("Writing…");
+    expect(html).toContain("Streaming chapter prose…");
+    expect(html).toContain("Stop");
+    expect(html).not.toContain("No novel prose written yet");
+  });
+
+  it("ignores stale AbortError from superseded stream and delivers active stream events", async () => {
+    const events: string[] = [];
+    const phases: string[] = [];
+    const tokens: string[] = [];
+    const metadataCalls: Array<{ title: string; summary: string }> = [];
+    const doneIds: string[] = [];
+    const errors: string[] = [];
+    const refreshedBundles: CampaignStateBundle[] = [];
+    let finishedCount = 0;
+
+    const firstStreamControl: { rejectAbort: (() => void) | null } = {
+      rejectAbort: null,
+    };
+    let callIdx = 0;
+    const bundleAfter = makeBundle([CHAPTER_1]);
+
+    const runner = createChapterStreamRunner({
+      streamCampaignChapterGeneration: async (
+        _campaignId,
+        chapterId,
+        _payload,
+        callbacks,
+        signal
+      ) => {
+        callIdx += 1;
+        const idx = callIdx;
+        if (idx === 1) {
+          await new Promise<void>((_resolve, reject) => {
+            firstStreamControl.rejectAbort = () => {
+              const abortErr = new Error("Aborted");
+              abortErr.name = "AbortError";
+              reject(abortErr);
+            };
+          });
+          return;
+        }
+        expect(signal?.aborted).toBe(false);
+        callbacks.onPhase?.({ detail: "Writing novel chapter..." });
+        callbacks.onToken?.("Rain fell ");
+        callbacks.onToken?.("across the lock.");
+        callbacks.onMetadata?.({
+          title: "Rain at the Sluice",
+          summary: "Kira holds the lock.",
+        });
+        callbacks.onDone?.({ chapter_id: chapterId, bundle: bundleAfter });
+      },
+      getCampaignState: async () => bundleAfter,
+      isMounted: () => true,
+      onStart: (id) => events.push(`start:${id}`),
+      onPhase: (p) => {
+        if (p.detail) phases.push(p.detail);
+      },
+      onRouting: () => {},
+      onToken: (delta) => tokens.push(delta),
+      onMetadata: (meta) => metadataCalls.push(meta),
+      onDone: (data) => doneIds.push(data.chapter_id),
+      onError: (detail) => errors.push(detail),
+      onBundleRefresh: (b) => refreshedBundles.push(b),
+      onStreamFinished: () => {
+        finishedCount += 1;
+      },
+    });
+
+    const req = {
+      chapterId: "chap-1",
+      povMode: "third_person" as const,
+      lengthPreset: "standard" as const,
+      steeringNote: "",
+      keepExistingTitle: false,
+      overwriteUserEdits: true,
+    };
+
+    const firstPromise = runner.start("camp-1", req);
+    const secondPromise = runner.start("camp-1", req);
+    // Reject the superseded stream AFTER stream 2 is active
+    firstStreamControl.rejectAbort?.();
+    await Promise.all([firstPromise, secondPromise]);
+
+    expect(events).toEqual(["start:chap-1", "start:chap-1"]);
+    expect(refreshedBundles).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(phases).toEqual(["Writing novel chapter..."]);
+    expect(tokens.join("")).toBe("Rain fell across the lock.");
+    expect(metadataCalls).toEqual([
+      { title: "Rain at the Sluice", summary: "Kira holds the lock." },
+    ]);
+    expect(doneIds).toEqual(["chap-1"]);
+    expect(finishedCount).toBe(1);
+  });
+
+  it("refreshes bundle on user-initiated stop and cleans up on unexpected EOF", async () => {
+    const refreshedBundles: CampaignStateBundle[] = [];
+    const errors: string[] = [];
+    let finishedCount = 0;
+    const bundleFresh = makeBundle([CHAPTER_1]);
+
+    let mode: "abort" | "eof" = "abort";
+    const runner = createChapterStreamRunner({
+      streamCampaignChapterGeneration: async (
+        _campaignId,
+        _chapterId,
+        _payload,
+        _callbacks,
+        signal
+      ) => {
+        if (mode === "eof") return;
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            const abortErr = new Error("User aborted");
+            abortErr.name = "AbortError";
+            reject(abortErr);
+          });
+        });
+      },
+      getCampaignState: async () => bundleFresh,
+      isMounted: () => true,
+      onStart: () => {},
+      onPhase: () => {},
+      onRouting: () => {},
+      onToken: () => {},
+      onMetadata: () => {},
+      onDone: () => {},
+      onError: (detail) => errors.push(detail),
+      onBundleRefresh: (b) => refreshedBundles.push(b),
+      onStreamFinished: () => {
+        finishedCount += 1;
+      },
+    });
+
+    const req = {
+      chapterId: "chap-1",
+      povMode: "third_person" as const,
+      lengthPreset: "standard" as const,
+      steeringNote: "",
+      keepExistingTitle: false,
+      overwriteUserEdits: true,
+    };
+
+    const stopPromise = runner.start("camp-1", req);
+    runner.stop();
+    await stopPromise;
+    expect(refreshedBundles).toHaveLength(1);
+    expect(errors).toEqual([]);
+    expect(finishedCount).toBe(1);
+
+    mode = "eof";
+    await runner.start("camp-1", req);
+    expect(finishedCount).toBe(2);
+  });
+
+  it("cancels scheduled pending stream when cleaned up before macrotask fires (StrictMode cycle)", async () => {
+    const fired: string[] = [];
+    const req = {
+      chapterId: "chap-1",
+      povMode: "third_person" as const,
+      lengthPreset: "standard" as const,
+      steeringNote: "",
+      keepExistingTitle: false,
+      overwriteUserEdits: true,
+    };
+
+    const cancelFirst = schedulePendingChapterStream(req, (r) =>
+      fired.push(`first:${r.chapterId}`)
+    );
+    cancelFirst();
+    const cancelSecond = schedulePendingChapterStream(req, (r) =>
+      fired.push(`second:${r.chapterId}`)
+    );
+
+    await new Promise<void>((resolve) => {
+      globalThis.setTimeout(resolve, 15);
+    });
+    cancelSecond();
+
+    expect(fired).toEqual(["second:chap-1"]);
   });
 });

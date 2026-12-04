@@ -81,7 +81,11 @@ export function useCampaignShellModals({
   useOverlayBackHandler({
     id: "story-modal",
     isOpen: Boolean(bundle && storyModalTab !== null),
-    onClose: () => setStoryModalTab(null),
+    onClose: () => {
+      setStoryModalTab(null);
+      setStoryInitialChapterId(null);
+      setPendingChapterStream(null);
+    },
   });
 
   useOverlayBackHandler({
@@ -146,6 +150,9 @@ export function useCampaignShellModals({
     setCampaignWorldSheetTab(null);
     setCodexFocusRequest(null);
     setStoryModalTab(null);
+    setStoryInitialChapterId(null);
+    setPendingChapterStream(null);
+    setChapterCreateTargetTurnId(null);
     setContextHealthRequest(null);
     setScrollTargetTurn(null);
     setIsPartyModalOpen(false);
