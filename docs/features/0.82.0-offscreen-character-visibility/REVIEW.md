@@ -1,8 +1,8 @@
 ---
 feature: offscreen-character-visibility
-target_version: TBD
+target_version: 0.82.0
 document_type: review
-status: under_review
+status: completed
 last_updated: 2026-12-04
 ---
 
