@@ -2,9 +2,9 @@
 feature: modals-codex-and-stylesheets-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 12
-target_version: TBD
+target_version: 0.81.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 
