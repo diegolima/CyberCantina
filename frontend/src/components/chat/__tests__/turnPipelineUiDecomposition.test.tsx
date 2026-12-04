@@ -8,7 +8,13 @@ import type {
   UserProfile,
   WorldRecord,
 } from "../../../types";
-import { buildWorldInspectorModalKey, computeEffectiveActorModel, resolveCampaignActiveCharacterIds, resolveLiveAssetFallback } from "../../../utils/appShellHelpers";
+import {
+  buildMechanicsGuideFocusRequest,
+  buildWorldInspectorModalKey,
+  computeCampaignActiveCharacterIds,
+  computeEffectiveActorModel,
+  resolveLiveAssetFallback,
+} from "../../../utils/appShellHelpers";
 import { CampaignModalsHost } from "../../CampaignModalsHost";
 import { ChatStage } from "../../ChatStage";
 import { ChatComposer } from "../ChatComposer";
@@ -376,11 +382,17 @@ describe("Increment #3 UI & App Shell Decomposition Helpers", () => {
     expect(meta.siblingsByParent["ROOT"]).toHaveLength(1);
   });
 
-  it("appShellHelpers build modal keys, resolve active characters, and pick live fallback assets", () => {
+  it("appShellHelpers build modal keys, mechanics requests, active characters, and live fallback assets", () => {
     expect(buildWorldInspectorModalKey("camp-1", "codex")).toBe("camp-1:codex");
+    expect(buildMechanicsGuideFocusRequest("dice-modes", 7)).toEqual({
+      kind: "mechanics",
+      topicId: "dice-modes",
+      returnTarget: null,
+      nonce: 7,
+    });
     const t1 = makeTurn();
     const bundle = makeBundle([t1]);
-    const activeIds = resolveCampaignActiveCharacterIds(bundle, [CHAR], CHAR);
+    const activeIds = computeCampaignActiveCharacterIds(bundle, [CHAR], CHAR);
     expect(activeIds.has(CHAR.id)).toBe(true);
 
     const pendingChar = { ...CHAR, pending_deletion: true };
@@ -690,5 +702,266 @@ describe("Increment #3 SSR Parity Checks", () => {
       />
     );
     expect(modalsHtml).toContain("Airlock Sweep");
+
+    const composerGmHtml = ReactDOMServer.renderToStaticMarkup(
+      <ChatComposer
+        composerBarRef={ref()}
+        narratorBtnRef={ref()}
+        exitsBtnRef={ref()}
+        textareaRef={ref()}
+        character={CHAR}
+        editingTurn={null}
+        activeTray="none"
+        setActiveTray={vi.fn()}
+        activePopover="none"
+        setActivePopover={vi.fn()}
+        customDirectiveText=""
+        setCustomDirectiveText={vi.fn()}
+        presentCharacters={[CHAR]}
+        allCampaignCharacters={[CHAR]}
+        presentCharacterIds={[CHAR.id]}
+        stagedChoices={{}}
+        activeChoiceCharId={CHAR.id}
+        setActiveChoiceCharId={vi.fn()}
+        activeCharRecord={CHAR}
+        totalStagedOptionsCount={0}
+        diceMode="auto"
+        setDiceMode={vi.fn()}
+        diceOverride=""
+        setDiceOverride={vi.fn()}
+        hasActiveGates={false}
+        choicePreview={null}
+        choiceSlashWarning={null}
+        decomposedInput={{
+          raw_message: "",
+          public_text: "",
+          whispers: [],
+          whispers_by_character_id: {},
+          remote_whispers: [],
+          prose_guidance: null,
+          narrator_lines: [],
+        }}
+        mentionPickerOpen={false}
+        setMentionPickerOpen={vi.fn()}
+        mentionQuery=""
+        mentionSelectedIndex={0}
+        setMentionSelectedIndex={vi.fn()}
+        filteredMentionCharacters={[]}
+        inputText=""
+        setInputText={vi.fn()}
+        isBusy={false}
+        magicWand={magicWandStub}
+        neighborLocations={[]}
+        handleSelectMention={vi.fn()}
+        handleRemoveMentionChip={vi.fn()}
+        checkAndTriggerMention={vi.fn()}
+        handleInvokeNarrator={vi.fn()}
+        handleQuickExit={vi.fn()}
+        handleSendCustomDirective={vi.fn()}
+        handleClearAllChoices={vi.fn()}
+        handleClearCharChoices={vi.fn()}
+        handleSetDC={vi.fn()}
+        handleAddOption={vi.fn()}
+        handleUpdateOption={vi.fn()}
+        handleRemoveOption={vi.fn()}
+        handleCancelEdit={vi.fn()}
+        handleSend={vi.fn()}
+        gmMode={{
+          isActive: true,
+          isStreaming: false,
+          isCampaignStreaming: false,
+          draftText: "Where is the spare seal?",
+          pinnedMentions: [],
+          mentionTrigger: null,
+          mentionPopoverOpen: false,
+          mentionItems: [],
+          mentionLoading: false,
+          mentionSelectedIndex: 0,
+          onHoverMentionIndex: vi.fn(),
+          onDraftChange: vi.fn(),
+          onDraftCursorChange: vi.fn(),
+          onSelectMentionCategory: vi.fn(),
+          onSelectMentionCandidate: vi.fn(),
+          onPopCategoryToBrowse: () => false,
+          onDismissMentionPopover: vi.fn(),
+          onRemovePinnedMention: vi.fn(),
+          onInsertAtTrigger: vi.fn(),
+          onSend: vi.fn(),
+          onStop: vi.fn(),
+          onToggleOpen: vi.fn(),
+          onMinimize: vi.fn(),
+        }}
+      />
+    );
+    expect(composerGmHtml).toContain("composer-bar--gm");
+    expect(composerGmHtml).toContain("Ask GM");
+    expect(composerGmHtml).toContain("Browse @");
+
+    const codexModalsHtml = ReactDOMServer.renderToStaticMarkup(
+      <CampaignModalsHost
+        bundle={bundle}
+        setBundle={vi.fn()}
+        campaignWorld={WORLD}
+        setCampaignWorld={vi.fn()}
+        campaignCharacter={CHAR}
+        setCampaignCharacter={vi.fn()}
+        campaignParticipants={[CHAR]}
+        activeLeafTurn={turn}
+        isCampaignMutatingLocked={false}
+        catalog={{
+          campaigns: [bundle.campaign],
+          worlds: [WORLD],
+          characters: [CHAR],
+          personas: [],
+          notes: [],
+          activeWorld: WORLD,
+          activeCharacter: CHAR,
+          activePersona: null,
+          inspectingCharacter: null,
+          inspectingWorld: null,
+          noteContextTags: [],
+          deleteTarget: null,
+          isDeleting: false,
+          showCharWizard: false,
+          wizardInitialDraft: null,
+          wizardInitialPreassignedId: null,
+          wizardInitialWorldDraft: null,
+          wizardInitialMediaWarning: null,
+          showWorldWizard: false,
+          showNotesModal: false,
+          notesModalInitialId: undefined,
+          showPersonaModal: false,
+          editingPersona: null,
+          showNewCampaignModal: false,
+          seedUpdateTarget: null,
+          seedUpdateBusy: false,
+          seedUpdateError: null,
+          seedUpdateRevision: 0,
+          setWorlds: vi.fn(),
+          setCharacters: vi.fn(),
+          setPersonas: vi.fn(),
+          setCampaigns: vi.fn(),
+          setActiveWorld: vi.fn(),
+          setActiveCharacter: vi.fn(),
+          setActivePersona: vi.fn(),
+          setInspectingCharacter: vi.fn(),
+          setInspectingWorld: vi.fn(),
+          setDeleteTarget: vi.fn(),
+          handleConfirmDelete: noopAsync,
+          setShowCharWizard: vi.fn(),
+          setWizardInitialDraft: vi.fn(),
+          setWizardInitialPreassignedId: vi.fn(),
+          setWizardInitialWorldDraft: vi.fn(),
+          setWizardInitialMediaWarning: vi.fn(),
+          setShowWorldWizard: vi.fn(),
+          setShowNotesModal: vi.fn(),
+          setNotesModalInitialId: vi.fn(),
+          setShowPersonaModal: vi.fn(),
+          setEditingPersona: vi.fn(),
+          setShowNewCampaignModal: vi.fn(),
+          setSeedUpdateTarget: vi.fn(),
+          handleConfirmSeedUpdate: noopAsync,
+          handleDismissSeedUpdate: noopAsync,
+          handleSaveNote: vi.fn(async () => ({} as any)),
+          handleDeleteNote: noopAsync,
+          handleToggleNoteStar: noopAsync,
+          handleSetDefaultPersona: vi.fn(),
+          handleAddCampaignCharacter: noopAsync,
+          handleRemoveLeafAddedCharacter: noopAsync,
+        } as any}
+        auth={{
+          currentUser: USER,
+          setCurrentUser: vi.fn(),
+          singleUserMode: false,
+          showProfileModal: false,
+          setShowProfileModal: vi.fn(),
+          profileInitialTab: "preferences",
+          profileInitialSubTab: undefined,
+          setProfileInitialSubTab: vi.fn(),
+          profileInitialOpenWizard: false,
+          setProfileInitialOpenWizard: vi.fn(),
+          setProfileModels: vi.fn(),
+          showAdminModal: false,
+          setShowAdminModal: vi.fn(),
+          adminInitialTab: "users",
+          setAdminInitialTab: vi.fn(),
+          adminInitialOpenWizard: false,
+          setAdminInitialOpenWizard: vi.fn(),
+          inactiveUserPurgeDays: null,
+          appSettings: null,
+          setAppSettings: vi.fn(),
+          refreshAuthStatus: noopAsync,
+          refreshHomeMessages: noopAsync,
+          loadWorkspaceData: noopAsync,
+          launchCreatedCampaign: vi.fn(),
+          handleAccountDeleted: noopAsync,
+        } as any}
+        shellModals={{
+          campaignWorldSheetTab: "codex",
+          setCampaignWorldSheetTab: vi.fn(),
+          codexFocusRequest: buildMechanicsGuideFocusRequest("dice-modes", 1),
+          setCodexFocusRequest: vi.fn(),
+          storyModalTab: null,
+          setStoryModalTab: vi.fn(),
+          storyInitialChapterId: null,
+          setStoryInitialChapterId: vi.fn(),
+          pendingChapterStream: null,
+          setPendingChapterStream: vi.fn(),
+          chapterCreateTargetTurnId: null,
+          setChapterCreateTargetTurnId: vi.fn(),
+          isPartyModalOpen: false,
+          setIsPartyModalOpen: vi.fn(),
+          isAddCharacterModalOpen: false,
+          setIsAddCharacterModalOpen: vi.fn(),
+          exportingCampaign: null,
+          setExportingCampaign: vi.fn(),
+          handleZoomToStoryTurn: vi.fn(),
+          handleSwitchStoryTimeline: noopAsync,
+          handleBranchFromStoryTurn: noopAsync,
+          handleOpenMechanicsGuide: vi.fn(),
+          setContextHealthRequest: vi.fn(),
+        } as any}
+        turnActions={{
+          isStreaming: false,
+          isPhase4Running: false,
+          handleSendTurn: noopAsync,
+          handleUpdateCampaignMajorEvent: noopAsync,
+          handleDeleteCampaignMajorEvent: noopAsync,
+          handleUpdateCampaignWorldSettings: noopAsync,
+          handleSaveCampaignWorldLore: noopAsync,
+          handleSaveCampaignLocationLore: noopAsync,
+          handleSaveCampaignContainerLore: noopAsync,
+          handleToggleCampaignLoreReveal: noopAsync,
+          handleToggleCampaignEdgeReveal: noopAsync,
+          handleSaveCampaignLocationProps: noopAsync,
+          handleToggleCampaignPropReveal: noopAsync,
+          handleTransferCampaignProp: noopAsync,
+          handleSaveCampaignMap: noopAsync,
+          handleToggleItemEquip: noopAsync,
+          handleUpdateCampaignMemories: noopAsync,
+          handleOverrideCharacterLocation: noopAsync,
+          handleOverrideCharacterPhysicalState: noopAsync,
+          handleOverrideCharacterObjective: noopAsync,
+          handleOverridePlayerPhysicalState: noopAsync,
+          handleCreateNpcParty: noopAsync,
+          handleDisbandParty: noopAsync,
+          handlePatchPartyMovementPlan: noopAsync,
+          handlePatchCharacterMovementPlan: noopAsync,
+        } as any}
+        nav={{
+          guardPrompt: null,
+          confirmGuard: vi.fn(),
+          cancelGuard: vi.fn(),
+        } as any}
+        pwa={{
+          needRefresh: false,
+          isUpdating: false,
+          applyUpdate: vi.fn(),
+          dismissUpdate: vi.fn(),
+        } as any}
+      />
+    );
+    expect(codexModalsHtml).toContain("Station Nine");
+    expect(codexModalsHtml).toContain("d20");
   });
 });

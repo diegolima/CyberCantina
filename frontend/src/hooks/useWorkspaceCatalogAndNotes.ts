@@ -30,8 +30,6 @@ export interface UseWorkspaceCatalogAndNotesParams {
   campaignLoadSeqRef: React.MutableRefObject<number>;
   resetCampaignUiState: () => void;
   setIsAddCharacterModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  showNotesFlyout: boolean;
-  setShowNotesFlyout: React.Dispatch<React.SetStateAction<boolean>>;
   isStreaming: boolean;
   isCampaignMutatingLocked: boolean;
   setStreamError: React.Dispatch<
@@ -50,8 +48,6 @@ export function useWorkspaceCatalogAndNotes({
   campaignLoadSeqRef,
   resetCampaignUiState,
   setIsAddCharacterModalOpen,
-  showNotesFlyout,
-  setShowNotesFlyout,
   isStreaming,
   isCampaignMutatingLocked,
   setStreamError,
@@ -491,8 +487,6 @@ export function useWorkspaceCatalogAndNotes({
     setWizardInitialMediaWarning,
     notes,
     setNotes,
-    showNotesFlyout,
-    setShowNotesFlyout,
     showNotesModal,
     setShowNotesModal,
     notesModalInitialId,

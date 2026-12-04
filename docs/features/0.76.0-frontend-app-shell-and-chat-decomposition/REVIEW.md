@@ -2,10 +2,10 @@
 feature: frontend-app-shell-and-chat-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 7
-target_version: TBD
+target_version: 0.76.0
 document_type: review
-status: draft
-last_updated: 2026-12-03
+status: completed
+last_updated: 2026-12-04
 ---
 
 # Pre-Implementation Review — Frontend App Shell & Chat Stage Decomposition

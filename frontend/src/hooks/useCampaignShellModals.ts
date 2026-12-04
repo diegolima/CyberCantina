@@ -12,6 +12,7 @@ import type {
   WorldTab,
 } from "../types";
 import type { useNavigationHistory } from "../providers/NavigationHistoryContext";
+import { buildMechanicsGuideFocusRequest } from "../utils/appShellHelpers";
 import type { useResponsiveCampaignLayout } from "./useResponsiveCampaignLayout";
 import { useOverlayBackHandler } from "./useOverlayBackHandler";
 
@@ -125,12 +126,9 @@ export function useCampaignShellModals({
       layout.closeOverlays();
       setStoryModalTab(null);
       setIsPartyModalOpen(false);
-      setCodexFocusRequest({
-        kind: "mechanics",
-        topicId,
-        returnTarget: null,
-        nonce: ++codexFocusNonceRef.current,
-      });
+      setCodexFocusRequest(
+        buildMechanicsGuideFocusRequest(topicId, ++codexFocusNonceRef.current)
+      );
       setCampaignWorldSheetTab("codex");
     },
     [layout.closeOverlays]

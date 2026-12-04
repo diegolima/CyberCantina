@@ -28,7 +28,7 @@ import type {
   WorldRecord,
 } from "./types";
 import {
-  resolveCampaignActiveCharacterIds,
+  computeCampaignActiveCharacterIds,
 } from "./utils/appShellHelpers";
 import { getShellClassNames } from "./utils/campaignLayout";
 import { getActiveParties } from "./utils/partyHelpers";
@@ -92,8 +92,6 @@ const AppShell: React.FC = () => {
     campaignLoadSeqRef,
     resetCampaignUiState: shellModals.resetCampaignUiState,
     setIsAddCharacterModalOpen: shellModals.setIsAddCharacterModalOpen,
-    showNotesFlyout,
-    setShowNotesFlyout,
     isStreaming: turnActions.isStreaming,
     isCampaignMutatingLocked,
     setStreamError: turnActions.setStreamError,
@@ -140,7 +138,7 @@ const AppShell: React.FC = () => {
 
   const campaignActiveCharacterIds = useMemo(
     () =>
-      resolveCampaignActiveCharacterIds(
+      computeCampaignActiveCharacterIds(
         bundle,
         catalog.characters,
         campaignCharacter

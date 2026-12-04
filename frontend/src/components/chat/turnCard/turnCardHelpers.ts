@@ -6,13 +6,13 @@ import type {
   Phase4TurnProgress,
   TurnNodeRecord,
 } from "../../../types";
-
-export type TurnAgentPillStatus = Phase4TurnProgress["agents"][string]["status"];
 import {
   computeNonSecretReachableLocationIds,
   getExcusedDepartureEventsFromTurn,
   isSecretRoutineLocationId,
 } from "../../../utils/movementHelpers";
+
+export type TurnAgentPillStatus = Phase4TurnProgress["agents"][string]["status"];
 
 export interface AgentPillViewSpec {
   agentKey: string;

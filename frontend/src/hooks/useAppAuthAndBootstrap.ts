@@ -264,7 +264,12 @@ export function useAppAuthAndBootstrap({
     setProfileModels(profModels);
     setNotes(userNotes);
     setPersonas(personaList);
-    const storedPersonaId = localStorage.getItem(DEFAULT_PERSONA_STORAGE_KEY);
+    let storedPersonaId: string | null = null;
+    try {
+      storedPersonaId = localStorage.getItem(DEFAULT_PERSONA_STORAGE_KEY);
+    } catch {
+      storedPersonaId = null;
+    }
     const matchedDefault = storedPersonaId
       ? personaList.find((p) => p.id === storedPersonaId)
       : null;
@@ -421,7 +426,6 @@ export function useAppAuthAndBootstrap({
     setNotes([]);
     setRouteNotice(null);
     nav.replaceRoute({ kind: "home" });
-    setNotes([]);
     try {
       await api.logout();
     } catch {

@@ -2,6 +2,8 @@ import type {
   AppSettings,
   CampaignStateBundle,
   CharacterRecord,
+  CodexFocusRequest,
+  MechanicsTopicId,
   ProfileModelSettingsResponse,
   WorldRecord,
   WorldTab,
@@ -15,6 +17,18 @@ export function buildWorldInspectorModalKey(
   tab: WorldTab
 ): string {
   return `${campaignId}:${tab}`;
+}
+
+export function buildMechanicsGuideFocusRequest(
+  topicId: MechanicsTopicId,
+  nonce: number
+): CodexFocusRequest {
+  return {
+    kind: "mechanics",
+    topicId,
+    returnTarget: null,
+    nonce,
+  };
 }
 
 export function computeNoteContextTags({
@@ -45,7 +59,7 @@ export function computeNoteContextTags({
   return Array.from(new Set(tags.filter(Boolean)));
 }
 
-export function resolveCampaignActiveCharacterIds(
+export function computeCampaignActiveCharacterIds(
   bundle: CampaignStateBundle | null,
   characters: CharacterRecord[],
   campaignCharacter: CharacterRecord | null
