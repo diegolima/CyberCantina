@@ -108,7 +108,8 @@ export function applyInlineMarkdownFormat(
   if (
     start >= len &&
     value.slice(start - len, start) === marker &&
-    value.slice(end, end + len) === marker
+    value.slice(end, end + len) === marker &&
+    !selected.includes(marker)
   ) {
     const nextValue =
       value.slice(0, start - len) + selected + value.slice(end + len);
@@ -256,6 +257,20 @@ export function insertSceneBreak(
   };
 }
 
+function isThematicBreakLine(line: string): boolean {
+  let firstChar = "";
+  let count = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === " " || ch === "\t" || ch === "\r") continue;
+    if (ch !== "*" && ch !== "-" && ch !== "_") return false;
+    if (!firstChar) firstChar = ch;
+    else if (ch !== firstChar) return false;
+    count += 1;
+  }
+  return count >= 3;
+}
+
 /**
  * Compute reader/editor word count and reading time (~200 wpm) from Markdown prose,
  * excluding standalone scene-break dividers and formatting punctuation tokens.
@@ -265,7 +280,9 @@ export function computeProseStats(markdown: string): ProseStats {
     return { wordCount: 0, readingMinutes: 0 };
   }
   const withoutDividers = markdown
-    .replace(/^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})\s*$/gm, " ")
+    .split("\n")
+    .map((line) => (isThematicBreakLine(line) ? " " : line))
+    .join("\n")
     .replace(/^\s*#{1,6}\s+/gm, " ")
     .replace(/^\s*(?:>\s*)+/gm, " ")
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, " ")
@@ -280,6 +297,32 @@ export function computeProseStats(markdown: string): ProseStats {
   const readingMinutes =
     wordCount > 0 ? Math.max(1, Math.ceil(wordCount / READING_WORDS_PER_MINUTE)) : 0;
   return { wordCount, readingMinutes };
+}
+
+/**
+ * Shared chapter dirty-exit evaluation helper.
+ * When `invokeOnClean` is false (used by `leaveGuardRef` when the caller invokes `onProceed`),
+ * clean exits clear editing state without double-invoking `onProceed`.
+ */
+export function evaluateChapterLeaveGuard(opts: {
+  isEditing: boolean;
+  isDirty: boolean;
+  onProceed: () => void;
+  onDeferExit: (action: () => void) => void;
+  onCleanExitEdit: () => void;
+  invokeOnClean?: boolean;
+}): boolean {
+  if (opts.isEditing && opts.isDirty) {
+    opts.onDeferExit(opts.onProceed);
+    return true;
+  }
+  if (opts.isEditing) {
+    opts.onCleanExitEdit();
+  }
+  if (opts.invokeOnClean ?? true) {
+    opts.onProceed();
+  }
+  return false;
 }
 
 export function loadStoredMarkdownEditorMode(

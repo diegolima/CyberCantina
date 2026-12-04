@@ -1,8 +1,8 @@
 ---
 feature: chapter-markdown-editor
-target_version: TBD
+target_version: 0.84.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 

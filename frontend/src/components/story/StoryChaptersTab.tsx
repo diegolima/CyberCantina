@@ -22,7 +22,10 @@ import type {
   ModelRoutingConfig,
   PendingChapterStreamRequest,
 } from "../../types";
-import { computeProseStats } from "../../utils/markdownEditor";
+import {
+  computeProseStats,
+  evaluateChapterLeaveGuard,
+} from "../../utils/markdownEditor";
 import { ChapterEditWorkspace } from "./ChapterEditWorkspace";
 import { ChapterMarkdown } from "./ChapterMarkdown";
 import { ChapterBoundaryPanel, ChapterRegenPanel } from "./ChapterSubpanels";
@@ -161,7 +164,14 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
 
   const prevChapterIdRef = useRef<string | null>(selectedChapter?.id ?? null);
   useEffect(() => {
-    if (!selectedChapter) return;
+    if (!selectedChapter) {
+      prevChapterIdRef.current = null;
+      setIsEditing(false);
+      setShowMetaFields(false);
+      setSavedJustNow(false);
+      setPendingExitAction(null);
+      return;
+    }
     if (prevChapterIdRef.current !== selectedChapter.id) {
       prevChapterIdRef.current = selectedChapter.id;
       setIsEditing(false);
@@ -264,38 +274,53 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     ]
   );
 
+  const clearCleanEditState = useCallback(() => {
+    setIsEditing(false);
+    setSavedJustNow(false);
+    setPendingExitAction(null);
+  }, []);
+
   const requestGuardedAction = useCallback(
-    (action: () => void): boolean => {
-      if (isEditing && isDirty) {
-        setPendingExitAction(() => action);
-        return true;
-      }
-      if (isEditing) {
-        setIsEditing(false);
-        setSavedJustNow(false);
-        setPendingExitAction(null);
-      }
-      action();
-      return false;
-    },
-    [isEditing, isDirty]
+    (action: () => void): boolean =>
+      evaluateChapterLeaveGuard({
+        isEditing,
+        isDirty,
+        onProceed: action,
+        onDeferExit: (deferred) => setPendingExitAction(() => deferred),
+        onCleanExitEdit: clearCleanEditState,
+        invokeOnClean: true,
+      }),
+    [isEditing, isDirty, clearCleanEditState]
   );
 
   useEffect(() => {
     if (!leaveGuardRef) return;
-    leaveGuardRef.current = (onProceed) => requestGuardedAction(onProceed);
+    leaveGuardRef.current = (onProceed) =>
+      evaluateChapterLeaveGuard({
+        isEditing,
+        isDirty,
+        onProceed,
+        onDeferExit: (deferred) => setPendingExitAction(() => deferred),
+        onCleanExitEdit: clearCleanEditState,
+        invokeOnClean: false,
+      });
     return () => {
       leaveGuardRef.current = null;
     };
-  }, [leaveGuardRef, requestGuardedAction]);
+  }, [leaveGuardRef, isEditing, isDirty, clearCleanEditState]);
 
   useOverlayBackHandler({
     id: "story-chapter-editor",
     isOpen: isEditing,
     priority: 1,
-    onClose: () => {
-      requestGuardedAction(() => {});
+    isDirty,
+    guard: {
+      title: "Discard chapter edits?",
+      message: "You have unsaved changes to this chapter.",
+      confirmLabel: "Discard Changes",
+      cancelLabel: "Keep Editing",
     },
+    onClose: clearCleanEditState,
   });
 
   useEffect(() => {
@@ -654,16 +679,20 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                     )}
                   </div>
                   <h3 className="story-chapter-reader-title">
-                    {isSelectedStreaming && streamTitle
-                      ? streamTitle
-                      : selectedChapter.title.trim() ||
-                        `Chapter ${selectedChapter.chapter_number}`}
+                    {isEditing
+                      ? editTitle.trim() ||
+                        `Chapter ${selectedChapter.chapter_number}`
+                      : isSelectedStreaming && streamTitle
+                        ? streamTitle
+                        : selectedChapter.title.trim() ||
+                          `Chapter ${selectedChapter.chapter_number}`}
                   </h3>
-                  {(isSelectedStreaming ? streamSummary : selectedChapter.summary) && (
-                    <p className="story-chapter-reader-summary">
-                      {isSelectedStreaming ? streamSummary : selectedChapter.summary}
-                    </p>
-                  )}
+                  {!isEditing &&
+                    (isSelectedStreaming ? streamSummary : selectedChapter.summary) && (
+                      <p className="story-chapter-reader-summary">
+                        {isSelectedStreaming ? streamSummary : selectedChapter.summary}
+                      </p>
+                    )}
                 </div>
 
                 <div className="story-chapter-reader-actions">

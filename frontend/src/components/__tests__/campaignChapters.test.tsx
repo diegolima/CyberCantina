@@ -642,7 +642,9 @@ describe("Campaign Chapters helpers & SSR components", () => {
       "| --- | --- |",
       "| North | Open |",
       "",
-      "See [manifest](https://evil.example/track) and ![map](https://evil.example/pixel.png).",
+      "See [manifest](https://evil.example/track), [xss](javascript:alert(1)), ![map](https://evil.example/pixel.png), and ![](https://evil.example/blank.png).",
+      "",
+      "Age < 30 outside <world> tag.",
       "",
       "<script>alert(1)</script>",
     ].join("\n");
@@ -661,9 +663,17 @@ describe("Campaign Chapters helpers & SSR components", () => {
     expect(html).toContain('type="checkbox"');
     expect(html).toContain("disabled");
     expect(html).toContain("[Image: map]");
+    expect(html).toContain("[Image]");
+    expect(html).toContain("Age &lt; 30");
     expect(html).not.toContain("<a ");
+    expect(html).not.toContain("javascript:");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<script>");
+
+    const previewHtml = renderToStaticMarkup(
+      <ChapterMarkdown content="Preview paragraph." variant="preview" />
+    );
+    expect(previewHtml).toContain("chapter-markdown chapter-markdown--preview");
   });
 
   it("renders MarkdownEditor toolbar, view modes, word stats, and status indicators", () => {
@@ -726,9 +736,28 @@ describe("Campaign Chapters helpers & SSR components", () => {
     expect(editHtml).toContain("story-chapters-reader--editing");
     expect(editHtml).not.toContain('aria-label="Chapter list"');
     expect(editHtml).toContain("Title &amp; Card Summary");
+    // Non-empty chapter title collapses metadata strip by default and disables clean Save buttons
+    expect(editHtml).toContain('class="story-chapter-meta-toggle" aria-expanded="false"');
+    expect(editHtml).not.toContain('id="story-chapter-edit-title"');
     expect(editHtml).toContain("md-editor-toolbar");
-    expect(editHtml).toContain("Save &amp; Close");
-    expect(editHtml).toContain("Finish or cancel chapter editing first");
+    expect(editHtml).toMatch(/disabled=""[^>]*title="No unsaved changes"[^>]*>.*Save<\/span>/);
+    expect(editHtml).toMatch(/disabled=""[^>]*title="No unsaved changes"[^>]*>.*Save &amp; Close<\/span>/);
+    expect(editHtml).toMatch(/disabled=""[^>]*title="Finish or cancel chapter editing first"[^>]*>.*Export Story \(\.md\)/);
+    expect(editHtml).toMatch(/disabled=""[^>]*title="Finish or cancel chapter editing first"[^>]*>.*New Chapter/);
+    expect(editHtml).toMatch(/disabled=""[^>]*title="Finish or cancel chapter editing first"[^>]*>.*Boundaries/);
+
+    // Empty chapter title auto-expands Title & Card Summary strip on edit entry
+    const untitledChapter: CampaignChapterRecord = { ...CHAPTER_1, title: "" };
+    const untitledEditHtml = renderToStaticMarkup(
+      <StoryChaptersTab
+        bundle={makeBundle([untitledChapter])}
+        selectedChapterId={untitledChapter.id}
+        onSelectChapterId={vi.fn()}
+        initialIsEditing={true}
+      />
+    );
+    expect(untitledEditHtml).toContain('class="story-chapter-meta-toggle" aria-expanded="true"');
+    expect(untitledEditHtml).toContain('id="story-chapter-edit-title"');
 
     const unsavedHtml = renderToStaticMarkup(
       <StoryChaptersTab

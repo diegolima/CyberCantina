@@ -1,8 +1,8 @@
 ---
 feature: chapter-markdown-editor
-target_version: TBD
+target_version: 0.84.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 
@@ -62,7 +62,7 @@ last_updated: 2026-12-04
 
 ## Step 7: In-App Game Mechanics Sync & Planned Wiki Updates
 - [x] Update `timelines-chapters` in `frontend/src/components/world/mechanics/mechanicsCatalog.ts` and regenerate `backend/app/reference/game_mechanics_catalog.json` via `npm --prefix frontend run mechanics:export`
-- [ ] Planned sibling wiki updates (to apply in `../cybercantina-wiki` at merge time, keeping parallel worktrees conflict-free):
+- [x] Planned sibling wiki updates (to apply in `../cybercantina-wiki` at merge time, keeping parallel worktrees conflict-free):
   - `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` — document the Chapter Markdown reader typography/word-count stats and the literary Markdown editor (`Write` / `Preview` / `Split` modes, formatting toolbar & `Ctrl/Cmd+B`/`I`/`S` shortcuts, collapsible Title/Summary strip, and unsaved-changes guard)
   - `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md` — briefly mention the Markdown chapter reader/editor in the Story → Chapters bullet
 
