@@ -1,8 +1,8 @@
 ---
 feature: two-step-clerk-location-improvisation
-target_version: TBD
+target_version: 0.83.0
 document_type: review
-status: under_review
+status: completed
 last_updated: 2026-12-04
 ---
 
