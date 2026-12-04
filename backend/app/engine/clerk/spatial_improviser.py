@@ -494,6 +494,10 @@ async def resolve_spatial_improvisation_step2(
     if norm_entered == norm_active:
         return world_delta
     if target_loc is None:
+        if target_id and ctx.world_for_secrets is not None:
+            world_loc_ids = {loc.id for loc in ctx.world_for_secrets.locations}
+            if target_id in world_loc_ids:
+                return world_delta
         return await _hydrate_new_location(ctx, world_delta, entered_name)
 
     if not has_location_name_mismatch(entered_name, target_loc.name):

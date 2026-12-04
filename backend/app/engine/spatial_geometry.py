@@ -141,7 +141,8 @@ class CandidateKnownLocation:
 
 def normalize_location_name_key(name: str) -> str:
     """Normalize a location name for strict duplicate-name detection."""
-    cleaned = " ".join((name or "").strip().lower().split())
+    raw = (name or "").replace("\u2019", "'").replace("\u2018", "'")
+    cleaned = " ".join(raw.strip().lower().split())
     for prefix in ("the ", "a ", "an "):
         if cleaned.startswith(prefix) and len(cleaned) > len(prefix):
             cleaned = cleaned[len(prefix):]

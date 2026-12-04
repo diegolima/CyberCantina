@@ -17,6 +17,7 @@ from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.clerk.pipeline import run_phase5_post_turn_clerk
 from app.engine.clerk.spatial_improviser import has_location_name_mismatch
 from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.telemetry import active_telemetry_label, active_telemetry_phase
 from app.prompts import (
     ALL_PROMPT_KEYS,
     BUILTIN_PRESETS,
@@ -33,6 +34,7 @@ from app.routers.campaign_routes.turn_exec.phase5_dispatch import (
 )
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.turn import (
+    ImprovisedLinkSpec,
     ImprovisedLocationSpec,
     LocationDisambiguationResult,
     MechanicsTrigger,
@@ -199,6 +201,12 @@ def test_schema_field_order_primary_pruning_and_required_enforcement() -> None:
     disambig_schema = LocationDisambiguationResult.model_json_schema()
     assert set(disambig_schema["required"]) == set(disambig_schema["properties"].keys())
 
+    for blank_val in ("", "   ", "null", "None", "N/A"):
+        assert WorldPostTurnDelta(entered_location_name=blank_val).entered_location_name is None
+    long_name = "X" * 210
+    sanitized = WorldPostTurnDelta(entered_location_name=f"  {long_name}  ").entered_location_name
+    assert sanitized is not None and len(sanitized) == 160
+
 
 def test_four_case_mismatch_predicate_cases() -> None:
     """Verify unit-code conflict, generic shorthand skip, unrelated generic noun, and distinctive modifier checks."""
@@ -308,6 +316,7 @@ async def test_mode_a_exact_match_coerces_without_step2_llm_call(
     """If Step 1 emits improvise_new for an existing active/neighbor/candidate name, coerce with 0 extra calls."""
     _user, world, char, camp, by_name = _setup_academy_world(empty_repo)
     great_hall = by_name["The Great Hall"]
+    headmistress = by_name["Headmistress’s Office"]
     rose_garden = by_name["The Rose Garden"]
     bell_tower = by_name["The Bell Tower"]
     root_id = camp.active_leaf_turn_id
@@ -339,7 +348,20 @@ async def test_mode_a_exact_match_coerces_without_step2_llm_call(
         active_location_id=great_hall.id,
         visited_ids=[great_hall.id],
     )
-    # 3. Exact match to candidate behind unrevealed secret edge -> blocked by stage1_spatial guard
+    # 3. Curly vs ASCII apostrophe exact match to neighbor -> move_existing
+    t_curly = _make_turn(
+        empty_repo,
+        turn_id="turn_dup_curly",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Enter the headmistress's office.",
+        raw_prose="You step into the Headmistress's Office.",
+        active_location_id=great_hall.id,
+        visited_ids=[great_hall.id],
+    )
+    # 4. Exact match to candidate behind unrevealed secret edge -> blocked by stage1_spatial guard
     t_cand_secret = _make_turn(
         empty_repo,
         turn_id="turn_dup_secret",
@@ -353,10 +375,11 @@ async def test_mode_a_exact_match_coerces_without_step2_llm_call(
         visited_ids=[great_hall.id, rose_garden.id, bell_tower.id],
     )
 
-    for turn_obj, entered_label, start_loc in (
-        (t_active, "The Great Hall", great_hall),
-        (t_nb, "Rose Garden", great_hall),
-        (t_cand_secret, "The Bell Tower", rose_garden),
+    for turn_obj, entered_label, start_loc, expected_loc_id, expected_type in (
+        (t_active, "The Great Hall", great_hall, great_hall.id, "stay"),
+        (t_nb, "Rose Garden", great_hall, rose_garden.id, "move_existing"),
+        (t_curly, "Headmistress's Office", great_hall, headmistress.id, "move_existing"),
+        (t_cand_secret, "The Bell Tower", rose_garden, rose_garden.id, "stay"),
     ):
         call_count = 0
 
@@ -386,38 +409,8 @@ async def test_mode_a_exact_match_coerces_without_step2_llm_call(
         assert call_count == 1
         assert res.post_turn is not None
         assert res.post_turn.improvised_location is None
-        if turn_obj is t_cand_secret:
-            assert res.world_snapshot.active_location_id == rose_garden.id
-            assert res.post_turn.transition_type == "stay"
-
-    # Check specific coerced results on the final assertions
-    call_count_nb = 0
-
-    async def _mock_nb(_msgs, schema_cls, **_kwargs):
-        nonlocal call_count_nb
-        call_count_nb += 1
-        return WorldPostTurnDelta(
-            elapsed_minutes=2,
-            entered_location_name="The Rose Garden",
-            transition_type="improvise_new",
-        )
-
-    monkeypatch.setattr(llm_client, "complete_structured", _mock_nb)
-    nbs_gh = empty_repo.get_neighbor_locations(world.id, great_hall.id, valid_turn_ids={root_id})
-    res_nb, _ = await run_phase5_post_turn_clerk(
-        repo=empty_repo,
-        campaign_id=camp.id,
-        world_id=world.id,
-        character=char,
-        completed_turn=t_nb,
-        active_location=great_hall,
-        neighbors=[n for n in nbs_gh if not n.is_secret],
-        present_characters=[],
-        dispatch_mode="sequential",
-    )
-    assert call_count_nb == 1
-    assert res_nb.world_snapshot.active_location_id == rose_garden.id
-    assert res_nb.post_turn is not None and res_nb.post_turn.transition_type == "move_existing"
+        assert res.world_snapshot.active_location_id == expected_loc_id
+        assert res.post_turn.transition_type == expected_type
 
 
 @pytest.mark.asyncio
@@ -1084,3 +1077,396 @@ def test_retry_phase5_forwards_improvise_location_prompt_template(
         captured_kwargs.get("improvise_location_prompt_template")
         == FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_CLERK_IMPROVISE_LOCATION]
     )
+
+
+
+@pytest.mark.asyncio
+async def test_mode_b_unvisited_secret_target_blocked_without_hydration(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mode B targeting an unvisited hidden secret room not in neighbors/candidates must NOT hydrate a duplicate."""
+    _user, world, char, camp, by_name = _setup_academy_world(empty_repo)
+    great_hall = by_name["The Great Hall"]
+    rose_garden = by_name["The Rose Garden"]
+    bell_tower = by_name["The Bell Tower"]
+    root_id = camp.active_leaf_turn_id
+    assert root_id is not None
+
+    # Bell Tower is unvisited and reachable only via a secret edge from Rose Garden -> hidden from candidates
+    turn = _make_turn(
+        empty_repo,
+        turn_id="turn_secret_leak_guard",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Slip up to The Bell Tower.",
+        raw_prose="You look for a hidden way toward The Bell Tower.",
+        active_location_id=rose_garden.id,
+        visited_ids=[great_hall.id, rose_garden.id],
+    )
+    calls = 0
+
+    async def _mock_secret_target(_msgs, schema_cls, **_kw):
+        nonlocal calls
+        calls += 1
+        assert schema_cls is WorldPostTurnDelta
+        return WorldPostTurnDelta(
+            elapsed_minutes=2,
+            entered_location_name="The Bell Tower",
+            transition_type="connect_existing",
+            target_location_id=bell_tower.id,
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _mock_secret_target)
+    nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, rose_garden.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+    res, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=turn,
+        active_location=rose_garden,
+        neighbors=nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert calls == 1
+    assert res.world_snapshot.active_location_id == rose_garden.id
+    assert res.post_turn is not None
+    assert res.post_turn.improvised_location is None
+    world_after = empty_repo.get_world(world.id, valid_turn_ids={root_id, res.id})
+    assert sum(1 for loc in world_after.locations if "bell tower" in loc.name.lower()) == 1
+
+
+@pytest.mark.asyncio
+async def test_narrow_complete_structured_signature_compatibility(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stubs accepting only (messages, schema_cls, *, profile=None) without **kwargs must work for Step 1 & Step 2."""
+    _user, world, char, camp, by_name = _setup_academy_world(empty_repo)
+    great_hall = by_name["The Great Hall"]
+    headmistress = by_name["Headmistress’s Office"]
+    root_id = camp.active_leaf_turn_id
+    assert root_id is not None
+    nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, great_hall.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+
+    async def _narrow_mode_a(messages, schema_cls, *, profile=None):
+        assert profile is not None
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=2,
+                entered_location_name="West Study",
+                transition_type="improvise_new",
+            )
+        assert schema_cls is ImprovisedLocationSpec
+        return ImprovisedLocationSpec(
+            name="West Study",
+            summary="Small study.",
+            description="Quiet oak study.",
+            compass_direction="W",
+            distance_meters=25,
+        )
+
+    t_a = _make_turn(
+        empty_repo,
+        turn_id="turn_narrow_a",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Enter the West Study.",
+        raw_prose="You open the West Study.",
+        active_location_id=great_hall.id,
+        visited_ids=[great_hall.id],
+    )
+    monkeypatch.setattr(llm_client, "complete_structured", _narrow_mode_a)
+    res_a, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_a,
+        active_location=great_hall,
+        neighbors=nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert res_a.post_turn is not None
+    assert res_a.post_turn.improvised_location is not None
+    assert res_a.post_turn.improvised_location.name == "West Study"
+
+    async def _narrow_mode_b(messages, schema_cls, *, profile=None):
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=3,
+                entered_location_name="Student Council Office",
+                transition_type="move_existing",
+                target_location_id=headmistress.id,
+            )
+        assert schema_cls is LocationDisambiguationResult
+        return LocationDisambiguationResult(
+            decision="improvise_new",
+            reason="Distinct office.",
+            improvised_location=ImprovisedLocationSpec(
+                name="Student Council Office",
+                summary="Council room.",
+                description="Oak table and banners.",
+                compass_direction="NW",
+                distance_meters=30,
+            ),
+        )
+
+    t_b = _make_turn(
+        empty_repo,
+        turn_id="turn_narrow_b",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Visit Student Council Office.",
+        raw_prose="Zoe unlocks the Student Council Office.",
+        active_location_id=great_hall.id,
+        visited_ids=[great_hall.id],
+    )
+    monkeypatch.setattr(llm_client, "complete_structured", _narrow_mode_b)
+    res_b, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_b,
+        active_location=great_hall,
+        neighbors=nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert res_b.post_turn is not None
+    assert res_b.post_turn.transition_type == "improvise_new"
+    assert res_b.post_turn.improvised_location is not None
+    assert res_b.post_turn.improvised_location.name == "Student Council Office"
+
+
+@pytest.mark.asyncio
+async def test_custom_prompt_telemetry_scope_and_progress_event_hydrated_payload(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify custom improvise_location_prompt_template, telemetry scopes, and hydrated phase4_agent_complete."""
+    _user, world, char, camp, by_name = _setup_academy_world(empty_repo)
+    great_hall = by_name["The Great Hall"]
+    headmistress = by_name["Headmistress’s Office"]
+    root_id = camp.active_leaf_turn_id
+    assert root_id is not None
+    nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, great_hall.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+    custom_prompt = "CUSTOM IMPROVISE SYSTEM PROMPT FOR TEST"
+
+    for mode_key, expected_label in (
+        ("mode_a", "Location Improviser"),
+        ("mode_b", "Location Disambiguator"),
+    ):
+        scopes_seen: list[tuple[str | None, str | None]] = []
+        sys_prompts_seen: list[str] = []
+        progress_events: list[Any] = []
+
+        async def _capture_progress(ev, _events=progress_events):
+            _events.append(ev)
+
+        async def _mock_llm(messages, schema_cls, _mode=mode_key, _scopes=scopes_seen, _prompts=sys_prompts_seen, **_kw):
+            _scopes.append((active_telemetry_phase.get(), active_telemetry_label.get()))
+            if schema_cls is WorldPostTurnDelta:
+                if _mode == "mode_a":
+                    return WorldPostTurnDelta(
+                        elapsed_minutes=2,
+                        entered_location_name="Chapel Loft",
+                        transition_type="improvise_new",
+                    )
+                return WorldPostTurnDelta(
+                    elapsed_minutes=3,
+                    entered_location_name="Student Council Office",
+                    transition_type="move_existing",
+                    target_location_id=headmistress.id,
+                )
+            _prompts.append(messages[0]["content"])
+            if schema_cls is ImprovisedLocationSpec:
+                return ImprovisedLocationSpec(
+                    name="Chapel Loft",
+                    summary="Dusty loft.",
+                    description="Wooden rafters above the nave.",
+                    compass_direction="N",
+                    distance_meters=20,
+                    is_vertical=True,
+                )
+            return LocationDisambiguationResult(
+                decision="improvise_new",
+                reason="Distinct office.",
+                improvised_location=ImprovisedLocationSpec(
+                    name="Student Council Office",
+                    summary="Council room.",
+                    description="Fluorescent office.",
+                    compass_direction="NW",
+                    distance_meters=30,
+                ),
+            )
+
+        turn = _make_turn(
+            empty_repo,
+            turn_id=f"turn_tel_{mode_key}",
+            campaign_id=camp.id,
+            parent_turn_id=root_id,
+            depth_index=1,
+            actor_id=char.id,
+            user_message="Move onward.",
+            raw_prose="You enter the next room.",
+            active_location_id=great_hall.id,
+            visited_ids=[great_hall.id],
+        )
+        monkeypatch.setattr(llm_client, "complete_structured", _mock_llm)
+        await run_phase5_post_turn_clerk(
+            repo=empty_repo,
+            campaign_id=camp.id,
+            world_id=world.id,
+            character=char,
+            completed_turn=turn,
+            active_location=great_hall,
+            neighbors=nbs,
+            present_characters=[],
+            dispatch_mode="sequential",
+            improvise_location_prompt_template=custom_prompt,
+            on_progress=_capture_progress,
+        )
+        assert scopes_seen == [
+            ("phase5_clerk", "World Clerk"),
+            ("phase5_clerk", expected_label),
+        ]
+        assert sys_prompts_seen == [custom_prompt]
+        clerk_complete = next(
+            ev
+            for ev in progress_events
+            if ev.event == "phase4_agent_complete" and ev.agent_key == "clerk"
+        )
+        assert clerk_complete.world_delta is not None
+        assert clerk_complete.world_delta.transition_type == "improvise_new"
+        assert clerk_complete.world_delta.improvised_location is not None
+
+
+@pytest.mark.asyncio
+async def test_mode_b_connect_existing_link_target_curly_skip_and_candidate_snapping(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Mode B improvised_link.to_location_id lookup, curly-apostrophe skip, and candidate retrace vs shortcut."""
+    _user, world, char, camp, by_name = _setup_academy_world(empty_repo)
+    great_hall = by_name["The Great Hall"]
+    headmistress = by_name["Headmistress’s Office"]
+    rose_garden = by_name["The Rose Garden"]
+    root_id = camp.active_leaf_turn_id
+    assert root_id is not None
+
+    # 1. Curly-vs-ASCII apostrophe exact match via connect_existing + improvised_link.to_location_id -> 0 extra calls
+    t_link_curly = _make_turn(
+        empty_repo,
+        turn_id="turn_link_curly",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Cut across to Headmistress's Office.",
+        raw_prose="You reach Headmistress's Office.",
+        active_location_id=rose_garden.id,
+        visited_ids=[great_hall.id, headmistress.id, rose_garden.id],
+    )
+    calls_1 = 0
+
+    async def _m_link_curly(_msgs, schema_cls, **_kw):
+        nonlocal calls_1
+        calls_1 += 1
+        assert schema_cls is WorldPostTurnDelta
+        return WorldPostTurnDelta(
+            elapsed_minutes=3,
+            entered_location_name="Headmistress's Office",
+            transition_type="connect_existing",
+            target_location_id=None,
+            improvised_link=ImprovisedLinkSpec(
+                to_location_id=headmistress.id,
+                entry_direction_label="Garden path",
+                return_direction_label="Back to garden",
+                compass_direction="NW",
+                distance_meters=140,
+            ),
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _m_link_curly)
+    rg_nbs = [
+        n
+        for n in empty_repo.get_neighbor_locations(world.id, rose_garden.id, valid_turn_ids={root_id})
+        if not n.is_secret
+    ]
+    r_curly, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_link_curly,
+        active_location=rose_garden,
+        neighbors=rg_nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert calls_1 == 1
+    assert r_curly.world_snapshot.active_location_id == headmistress.id
+    assert r_curly.post_turn is not None and r_curly.post_turn.transition_type == "connect_existing"
+
+    # 2. Candidate retrace snap ("back through" -> move_existing) vs shortcut snap (connect_existing) with 0 extra calls
+    t_retrace = _make_turn(
+        empty_repo,
+        turn_id="turn_cand_retrace",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Walk back through the Great Hall to Headmistress's Office.",
+        raw_prose="You retrace your path through the hall into Headmistress's Office.",
+        active_location_id=rose_garden.id,
+        visited_ids=[great_hall.id, headmistress.id, rose_garden.id],
+    )
+    calls_2 = 0
+
+    async def _m_retrace(_msgs, schema_cls, **_kw):
+        nonlocal calls_2
+        calls_2 += 1
+        assert schema_cls is WorldPostTurnDelta
+        return WorldPostTurnDelta(
+            elapsed_minutes=3,
+            entered_location_name="Headmistress's Office",
+            transition_type="move_existing",
+            target_location_id=great_hall.id,
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", _m_retrace)
+    r_ret, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=char,
+        completed_turn=t_retrace,
+        active_location=rose_garden,
+        neighbors=rg_nbs,
+        present_characters=[],
+        dispatch_mode="sequential",
+    )
+    assert calls_2 == 1
+    assert r_ret.world_snapshot.active_location_id == headmistress.id
+    assert r_ret.post_turn is not None
+    assert r_ret.post_turn.transition_type == "move_existing"
+    assert r_ret.post_turn.traversed_location_ids == [rose_garden.id, great_hall.id, headmistress.id]
