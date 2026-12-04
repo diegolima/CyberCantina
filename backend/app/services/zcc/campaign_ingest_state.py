@@ -515,7 +515,7 @@ def ingest_campaigns_atomic(
     except Exception as exc:
         conn.rollback()
         logger.exception("Failed importing campaigns: %s", sanitize_log_value(exc))
-        errors.append(f"Campaign import failed: {exc}")
+        errors.append("Campaign import failed; all campaign changes were rolled back.")
         _cleanup_failed_campaign_private_entities(
             repo, user_id, campaign_private_world_ids, campaign_private_char_ids
         )

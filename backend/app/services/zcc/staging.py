@@ -163,8 +163,7 @@ def clear_staged_imports() -> None:
         entries = list(_staged_imports.values())
         _staged_imports.clear()
     for entry in entries:
-        if entry.staged_file_path:
-            cleanup_staging_paths(entry.staged_file_path)
+        _cleanup_staged_entry_paths(entry)
 
 
 def _open_safe_zip(source: bytes | Path) -> zipfile.ZipFile:

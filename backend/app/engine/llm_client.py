@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from typing import Any, TypeVar
-
 import httpx
 from pydantic import BaseModel
 
@@ -49,6 +49,7 @@ from app.providers.openrouter_catalog import openrouter_catalog_service  # noqa:
 from app.providers.probe import probe_service  # noqa: F401
 from app.providers.resolver import ProviderUnavailableError  # noqa: F401
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult, LlmToolDefinition  # noqa: F401
+from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.llm")
 
@@ -147,7 +148,7 @@ class LLMClient:
         except Exception as first_exc:
             logger.warning(
                 "Structured JSON schema call for %s failed (%s); retrying with json_mode.",
-                schema_cls.__name__, first_exc,
+                schema_cls.__name__, sanitize_log_value(first_exc),
             )
             raw_retry = await self.complete_text(
                 [*messages, build_structured_retry_message(effective_schema)],
@@ -218,32 +219,30 @@ class LLMClient:
         target = await build_call_target(active_profile)
 
         if target.provider_type in ("browser_ollama", "webgpu") or target.credential_storage == "browser":
-            async for delta in stream_chat_relay(
+            async with aclosing(stream_chat_relay(
                 messages=messages, active_profile=active_profile, target=target,
-                disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints,
-                started_at=started_at,
-            ):
-                yield delta
+                disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints, started_at=started_at,
+            )) as stream:
+                async for delta in stream:
+                    yield delta
             return
-
         client = await self.get_http_client(timeout=active_profile.timeout_seconds)
-
         if not is_openai_compat_provider(target.provider_type):
             stream_state = {"entered_http_200": False}
-            async for delta in try_stream_chat_ollama(
+            async with aclosing(try_stream_chat_ollama(
                 client=client, messages=messages, active_profile=active_profile, target=target,
                 started_at=started_at, stream_state=stream_state,
-            ):
-                yield delta
+            )) as stream:
+                async for delta in stream:
+                    yield delta
             if stream_state["entered_http_200"]:
                 return
-
-        async for delta in stream_chat_openai(
+        async with aclosing(stream_chat_openai(
             client=client, messages=messages, active_profile=active_profile, target=target,
-            disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints,
-            started_at=started_at,
-        ):
-            yield delta
+            disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints, started_at=started_at,
+        )) as stream:
+            async for delta in stream:
+                yield delta
 
 
 llm_client = LLMClient()

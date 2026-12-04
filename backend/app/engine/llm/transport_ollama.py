@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -424,15 +425,18 @@ async def try_stream_chat_ollama(
         ) as resp:
             if resp.status_code == 200:
                 stream_state["entered_http_200"] = True
-                async for delta in _consume_ollama_ndjson_stream(
-                    resp=resp,
-                    messages=messages,
-                    active_profile=active_profile,
-                    target=target,
-                    started_at=started_at,
-                    retries=0,
-                ):
-                    yield delta
+                async with aclosing(
+                    _consume_ollama_ndjson_stream(
+                        resp=resp,
+                        messages=messages,
+                        active_profile=active_profile,
+                        target=target,
+                        started_at=started_at,
+                        retries=0,
+                    )
+                ) as stream:
+                    async for delta in stream:
+                        yield delta
                 return
             if resp.status_code in (400, 403, 404):
                 err_text = (await resp.aread()).decode("utf-8", errors="ignore")
@@ -462,15 +466,18 @@ async def try_stream_chat_ollama(
             ) as resp:
                 if resp.status_code == 200:
                     stream_state["entered_http_200"] = True
-                    async for delta in _consume_ollama_ndjson_stream(
-                        resp=resp,
-                        messages=messages,
-                        active_profile=active_profile,
-                        target=target,
-                        started_at=started_at,
-                        retries=1,
-                    ):
-                        yield delta
+                    async with aclosing(
+                        _consume_ollama_ndjson_stream(
+                            resp=resp,
+                            messages=messages,
+                            active_profile=active_profile,
+                            target=target,
+                            started_at=started_at,
+                            retries=1,
+                        )
+                    ) as stream:
+                        async for delta in stream:
+                            yield delta
                     return
     except RuntimeError:
         raise

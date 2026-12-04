@@ -82,10 +82,16 @@ def _parse_archive_json_members(
         if member not in names:
             return []
         try:
-            return json.loads(zf.read(member).decode("utf-8"))
+            loaded = json.loads(zf.read(member).decode("utf-8"))
         except Exception as exc:
             logger.warning("%s parse failure: %s", member, sanitize_log_value(exc))
             return []
+        if not isinstance(loaded, list):
+            logger.warning("%s has non-list root payload (%s)", member, type(loaded).__name__)
+            return []
+        if member == "themes.json":
+            return loaded
+        return [item for item in loaded if isinstance(item, dict)]
 
     characters_raw = _load_list("characters.json")
     worlds_raw = _load_list("worlds.json")
@@ -477,10 +483,13 @@ def _inspect_zcc_archive(
         else:
             with _staged_imports_lock:
                 existing = _staged_imports.get(staged_token)
-                if existing is not None:
-                    existing.requires_password = False
-                    existing.decrypted_file_path = source if isinstance(source, Path) else None
-                    existing.parsed_payload = parsed_payload
+                if existing is None:
+                    raise HTTPException(
+                        status_code=404, detail="Staged import session expired or not found."
+                    )
+                existing.requires_password = False
+                existing.decrypted_file_path = source if isinstance(source, Path) else None
+                existing.parsed_payload = parsed_payload
 
         return ImportInspectResponse(
             is_native=True,
@@ -620,7 +629,10 @@ def unlock_staged_import(
             ) from None
         except ZccCryptoFormatError as exc:
             cleanup_staging_paths(decrypted_path)
-            raise HTTPException(status_code=400, detail=str(exc)) from None
+            logger.warning("Encrypted archive format error: %s", sanitize_log_value(type(exc).__name__))
+            raise HTTPException(
+                status_code=400, detail="Invalid or unsupported encrypted archive format."
+            ) from None
 
         try:
             return _inspect_zcc_archive(

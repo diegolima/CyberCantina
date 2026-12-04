@@ -2,16 +2,16 @@
 feature: zcc-and-llm-transport-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 8
-target_version: TBD
+target_version: 0.77.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 
 # Feature Requirements Document (FRD)
 ## ZCC Import/Export & LLM Transport Decomposition
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.77.0`)  
 **Epic:** [Codebase Modularization & File-Size Budgets](../../epics/codebase-modularization-and-budgets.md)  
 **GitHub Issue:** [#8](https://github.com/diegolima/CyberCantina/issues/8)  
 **Depends On:** Feature #1 ([`0.74.0-code-budgets-and-sqlite-migrations`](../0.74.0-code-budgets-and-sqlite-migrations/FRD.md))

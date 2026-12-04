@@ -16,6 +16,7 @@ from app.providers.models import parse_aihorde_models, parse_ollama_tags
 from app.providers.openai_compat import OPENAI_COMPAT_PROVIDER_TYPES, get_openai_compat_provider
 from app.providers.probe import bearer_headers
 from app.providers.resolver import ProviderUnavailableError, resolve_system_profile
+from app.security.log_sanitize import sanitize_log_value
 from app.security.url_policy import UrlBlockedError, assert_url_allowed, normalize_base_url
 
 logger = logging.getLogger("cybercantina.llm")
@@ -37,7 +38,7 @@ async def _get_aihorde_fallback_model(
                 if m.name != exclude_model:
                     return m.name
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to fetch AI Horde fallback models: %s", exc)
+        logger.warning("Failed to fetch AI Horde fallback models: %s", sanitize_log_value(exc))
     return None
 
 
@@ -240,10 +241,15 @@ async def query_ollama_status(
         resp.raise_for_status()
         payload = resp.json()
     except Exception as exc:
+        logger.warning(
+            "Ollama status probe failed for %s: %s",
+            sanitize_log_value(root_url),
+            sanitize_log_value(exc),
+        )
         return OllamaStatusResponse(
             reachable=False,
             ollama_root_url=root_url,
-            error=str(exc),
+            error=f"Ollama request failed ({type(exc).__name__}).",
             active_actor_model=active_settings.actor_profile.model,
             active_clerk_model=active_settings.clerk_profile.model,
         )
@@ -267,7 +273,11 @@ async def _status_for_profile(profile: ModelProfile, role: str) -> OllamaStatusR
     try:
         endpoint = resolve_system_profile(profile, role) if profile.provider_id else None
     except ProviderUnavailableError as exc:
-        logger.warning("Skipping model auto-configuration for %s: %s", role, exc)
+        logger.warning(
+            "Skipping model auto-configuration for %s: %s",
+            sanitize_log_value(role),
+            sanitize_log_value(exc),
+        )
         return None
     if endpoint is not None:
         if endpoint.type != "ollama":
@@ -314,8 +324,8 @@ async def auto_configure_ollama_models() -> OllamaStatusResponse:
             if status is not None:
                 logger.warning(
                     "Ollama not reachable at %s (%s). Configure the provider in Admin > Providers or start `ollama serve`.",
-                    status.ollama_root_url,
-                    status.error,
+                    sanitize_log_value(status.ollama_root_url),
+                    sanitize_log_value(status.error),
                 )
             continue
         if not status.chat_models:
@@ -325,9 +335,9 @@ async def auto_configure_ollama_models() -> OllamaStatusResponse:
             profile.model = status.chat_models[0]
             logger.info(
                 "Auto-selected installed Ollama model '%s' for %s (previous '%s' was not installed).",
-                profile.model,
-                role,
-                old,
+                sanitize_log_value(profile.model),
+                sanitize_log_value(role),
+                sanitize_log_value(old),
             )
             changed = True
 
@@ -351,7 +361,7 @@ async def auto_configure_ollama_models() -> OllamaStatusResponse:
             logger.warning(
                 "Embedding model auto-selected as '%s'; existing memories embedded with another model "
                 "will be ignored until reindexed (Admin > Models).",
-                embedding.model,
+                sanitize_log_value(embedding.model),
             )
             changed = True
 
@@ -359,7 +369,7 @@ async def auto_configure_ollama_models() -> OllamaStatusResponse:
         try:
             persist_fn(active_settings)
         except OSError as exc:
-            logger.error("Could not persist auto-configured models: %s", exc)
+            logger.error("Could not persist auto-configured models: %s", sanitize_log_value(exc))
         actor_status.active_actor_model = active_settings.actor_profile.model
         actor_status.active_clerk_model = active_settings.clerk_profile.model
 

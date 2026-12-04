@@ -512,7 +512,14 @@ def _ingest_single_world(
     try:
         world_unsupported = extract_world_unsupported_fields(w, strict=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning(
+            "World '%s' unsupported_fields rejected: %s",
+            sanitize_log_value(w_name),
+            sanitize_log_value(exc),
+        )
+        raise HTTPException(
+            status_code=400, detail="World unsupported fields failed validation bounds."
+        ) from exc
     canonical_rules = WorldGlobalRules.model_validate(w.get("global_rules") or {})
     now = utc_now_iso()
     imported_world_media_rows, imported_world_videos = _write_world_media_and_videos(
@@ -671,4 +678,4 @@ def ingest_worlds(
                 sanitize_log_value(w_name),
                 sanitize_log_value(exc),
             )
-            errors.append(f"World '{w_name}': {exc}")
+            errors.append(f"World '{w_name}': failed to import.")

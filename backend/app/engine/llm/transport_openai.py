@@ -7,6 +7,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -538,16 +539,19 @@ async def stream_chat_openai(
                     if should_retry:
                         continue
                     stream_ok = True
-                    async for delta in _consume_openai_sse_response(
-                        resp=resp,
-                        messages=messages,
-                        active_profile=active_profile,
-                        target=target,
-                        current_model=current_model,
-                        started_at=started_at,
-                        bad_request_attempt=bad_request_attempt,
-                    ):
-                        yield delta
+                    async with aclosing(
+                        _consume_openai_sse_response(
+                            resp=resp,
+                            messages=messages,
+                            active_profile=active_profile,
+                            target=target,
+                            current_model=current_model,
+                            started_at=started_at,
+                            bad_request_attempt=bad_request_attempt,
+                        )
+                    ) as stream:
+                        async for delta in stream:
+                            yield delta
                 if stream_ok:
                     break
             except ContentFilterBlockedError:

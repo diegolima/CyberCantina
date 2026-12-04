@@ -182,7 +182,14 @@ def _ingest_single_persona(
     try:
         persona_unsupported = _extract_persona_unsupported_fields(p, strict=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning(
+            "Persona '%s' unsupported_fields rejected: %s",
+            sanitize_log_value(p_name),
+            sanitize_log_value(exc),
+        )
+        raise HTTPException(
+            status_code=400, detail="Persona unsupported fields failed validation bounds."
+        ) from exc
 
     new_portrait_url: str | None = None
     new_persona_gallery: list[GalleryImage] = []
@@ -321,7 +328,7 @@ def ingest_personas(
                 sanitize_log_value(p_name),
                 sanitize_log_value(exc),
             )
-            errors.append(f"Persona '{p_name}': {exc}")
+            errors.append(f"Persona '{p_name}': failed to import.")
 
 
 def _ingest_single_character(
@@ -422,7 +429,14 @@ def _ingest_single_character(
     try:
         unsupported_fields = _extract_character_unsupported_fields(c, strict=True)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning(
+            "Character '%s' unsupported_fields rejected: %s",
+            sanitize_log_value(c_name),
+            sanitize_log_value(exc),
+        )
+        raise HTTPException(
+            status_code=400, detail="Character unsupported fields failed validation bounds."
+        ) from exc
 
     raw_char_age = c.get("age")
     draft = CharacterWizardDraft(
@@ -540,4 +554,4 @@ def ingest_characters(
                 sanitize_log_value(c_name),
                 sanitize_log_value(exc),
             )
-            errors.append(f"Character '{c_name}': {exc}")
+            errors.append(f"Character '{c_name}': failed to import.")

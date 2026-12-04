@@ -158,7 +158,7 @@ def _extract_fenced_json_block(cleaned: str) -> str | None:
         if fence_start == -1:
             return None
         cursor = fence_start + 3
-        if cleaned.startswith("json", cursor):
+        if cleaned[cursor : cursor + 4].lower() == "json":
             cursor += 4
         while cursor < len(cleaned) and cleaned[cursor].isspace():
             cursor += 1

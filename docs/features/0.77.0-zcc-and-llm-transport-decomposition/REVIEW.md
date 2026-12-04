@@ -2,9 +2,9 @@
 feature: zcc-and-llm-transport-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 8
-target_version: TBD
+target_version: 0.77.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 

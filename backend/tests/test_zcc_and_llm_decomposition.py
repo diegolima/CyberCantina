@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import time
+import zipfile
+from contextlib import aclosing
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,6 +17,7 @@ from fastapi import HTTPException
 
 from app.config import ModelProfile
 from app.engine import llm_client as llm_facade
+from app.engine.telemetry import TurnTelemetryCollector, active_turn_telemetry, telemetry_phase_scope
 from app.engine.llm_client import (
     CallTarget,
     ContentFilterBlockedError,
@@ -114,6 +119,9 @@ def test_extract_json_object_linear_think_and_fence_handling() -> None:
     # Many repeated fences without JSON before the real fenced block do not stall linearly
     adversarial = ("```json no-brace\n" * 2000) + '```json\n{"fast": true}\n```'
     assert extract_json_object(adversarial) == {"fast": True}
+
+    # Case-insensitive JSON fence tag
+    assert extract_json_object('```JSON\n{"upper": 2}\n```') == {"upper": 2}
 
     with pytest.raises(ValueError, match="empty response"):
         extract_json_object("<think>only reasoning</think>")
@@ -406,3 +414,126 @@ def test_import_export_facade_limits_and_campaign_remap_guards(
     assert pruned_plan is None
     assert callable(build_call_target)
     assert isinstance(SimpleNamespace(ok=True), SimpleNamespace)
+
+
+def test_clear_staged_imports_unlinks_both_staged_and_decrypted_files(tmp_path: Path) -> None:
+    """clear_staged_imports removes both staged_file_path and decrypted_file_path."""
+    import_export_service.clear_staged_imports()
+    staged_file = tmp_path / "encrypted.zcc"
+    decrypted_file = tmp_path / "unlocked.zcc"
+    staged_file.write_bytes(b"enc")
+    decrypted_file.write_bytes(b"zip")
+    try:
+        staging._register_staged_import(
+            import_export_service.StagedImport(
+                token="tok_both",
+                user_id="u1",
+                format_type="zcc",
+                is_native=True,
+                data_bytes=None,
+                staged_file_path=staged_file,
+                decrypted_file_path=decrypted_file,
+                created_at_epoch=time.time(),
+                parsed_payload={},
+            )
+        )
+        import_export_service.clear_staged_imports()
+        assert not staged_file.exists()
+        assert not decrypted_file.exists()
+    finally:
+        import_export_service.clear_staged_imports()
+
+
+def test_inspect_malformed_json_members_and_expired_unlock_race(empty_repo) -> None:
+    """Malformed non-list JSON members never 500, and expired unlock raises HTTP 404."""
+    user = empty_repo.create_user(username="zcc_audit_u1", display_name="Audit U1", password_hash="x")
+    buf_bad = io.BytesIO()
+    with zipfile.ZipFile(buf_bad, "w") as zf:
+        zf.writestr("characters.json", json.dumps({"not": "a list"}))
+    with pytest.raises(HTTPException) as exc_bad:
+        import_export_service.inspect_uploaded_file(empty_repo, buf_bad.getvalue(), "bad.zcc", user.id)
+    assert exc_bad.value.status_code == 400
+
+    buf_manifest = io.BytesIO()
+    with zipfile.ZipFile(buf_manifest, "w") as zf:
+        zf.writestr(
+            "manifest.json",
+            json.dumps({"format_version": 1, "exported_at": "2026-12-04T00:00:00Z"}),
+        )
+        zf.writestr("characters.json", json.dumps({"not": "a list"}))
+        zf.writestr("worlds.json", json.dumps(["not-a-dict", {"id": "w1", "name": "Valid World"}]))
+    try:
+        res = import_export_service.inspect_uploaded_file(
+            empty_repo, buf_manifest.getvalue(), "partial.zcc", user.id
+        )
+        assert res.characters == []
+        assert len(res.worlds) == 1
+        assert res.worlds[0].name == "Valid World"
+
+        with pytest.raises(HTTPException) as exc_expired:
+            import_export_service._inspect_zcc_archive(
+                empty_repo,
+                source=buf_manifest.getvalue(),
+                user_id=user.id,
+                staged_token="missing_expired_tok",
+                register_entry=False,
+            )
+        assert exc_expired.value.status_code == 404
+    finally:
+        import_export_service.clear_staged_imports()
+
+
+async def test_stream_chat_aclosing_and_ollama_status_safe_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Early break with aclosing finalizes telemetry, and query_ollama_status sanitizes error text."""
+    # 1. query_ollama_status returns client-safe error type without internal exception details
+    async def err_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("secret internal socket /var/run/ollama.sock", request=request)
+
+    err_http = httpx.AsyncClient(transport=httpx.MockTransport(err_handler))
+    monkeypatch.setattr(llm_client, "get_http_client", AsyncMock(return_value=err_http))
+    try:
+        status = await query_ollama_status("http://localhost:11434")
+        assert status.reachable is False
+        assert status.error == "Ollama request failed (ConnectError)."
+        assert "/var/run/ollama.sock" not in (status.error or "")
+    finally:
+        await err_http.aclose()
+
+    # 2. Early break from stream_chat inside aclosing records telemetry immediately
+    target = CallTarget(
+        root_url="https://api.example.com",
+        native_headers={},
+        openai_headers={"Authorization": "Bearer test"},
+        provider_type="openrouter",
+    )
+    monkeypatch.setattr(llm_facade, "build_call_target", AsyncMock(return_value=target))
+    monkeypatch.setattr(llm_facade, "is_openai_compat_provider", lambda _pt: True)
+
+    async def sse_handler(request: httpx.Request) -> httpx.Response:
+        sse = (
+            b'data: {"choices":[{"delta":{"content":"first"}}]}\n\n'
+            b'data: {"choices":[{"delta":{"content":"second"}}]}\n\n'
+            b"data: [DONE]\n\n"
+        )
+        return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+
+    client = LLMClient()
+    http_sse = httpx.AsyncClient(transport=httpx.MockTransport(sse_handler))
+    monkeypatch.setattr(client, "_client", http_sse)
+    collector = TurnTelemetryCollector()
+    tok = active_turn_telemetry.set(collector)
+    try:
+        with telemetry_phase_scope("phase4_prose", "test_stream"):
+            async with aclosing(
+                client.stream_chat([{"role": "user", "content": "hi"}], profile=ModelProfile(model="test"))
+            ) as stream:
+                async for delta in stream:
+                    assert delta == "first"
+                    break
+        snap = collector.build_snapshot()
+        assert snap.phases["phase4_prose"].call_count == 1
+    finally:
+        active_turn_telemetry.reset(tok)
+        await http_sse.aclose()
