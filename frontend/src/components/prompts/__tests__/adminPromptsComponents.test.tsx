@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import type { PromptDefaultsResponse, SystemPromptsAdminResponse } from "../../../types";
 import { PromptPresetsManager } from "../../PromptPresetsManager";
 import { AdminPromptPolicyBar } from "../AdminPromptPolicyBar";
+import { AdminPromptsTab } from "../AdminPromptsTab";
 import { AdminSystemPromptsPanel } from "../AdminSystemPromptsPanel";
+import { PromptTemplateCard } from "../PromptTemplateCard";
 
 describe("Prompt Governance UI SSR rendering", () => {
   it("renders inactive-by-server-policy badge and locked categories for non-admins", () => {
@@ -130,5 +132,49 @@ describe("Prompt Governance UI SSR rendering", () => {
     expect(html).toContain("Read-Only");
     expect(html).toContain("Unlock Editing");
     expect(html).toContain("Global Post-Turn World Clerk");
+  });
+
+  it("renders AdminPromptsTab sub-tabs and expanded PromptTemplateCard warnings/View Factory Default", () => {
+    const tabHtml = ReactDOMServer.renderToStaticMarkup(
+      React.createElement(AdminPromptsTab, {
+        appSettingsForm: null,
+        setAppSettingsForm: () => undefined,
+        savingSettings: false,
+        handleSaveSettings: () => undefined,
+        singleUserMode: false,
+      })
+    );
+    expect(tabHtml).toContain("Presets &amp; Permissions");
+    expect(tabHtml).toContain("System Prompts (Advanced)");
+
+    const cardHtml = ReactDOMServer.renderToStaticMarkup(
+      React.createElement(PromptTemplateCard, {
+        meta: {
+          key: "clerk_memory_compaction_system",
+          scope: "system",
+          category: "spatial_and_memory",
+          title: "Memory Compaction",
+          description: "Compacts memories",
+          available_variables: [{ name: "character_name", description: "NPC name" }],
+          required_tags: ["SharedMemory"],
+        },
+        value: "Stripped prompt without tags or vars",
+        defaultValue: "Default <SharedMemory> for {character_name}",
+        isExpanded: true,
+        onToggleExpand: () => undefined,
+        readOnly: false,
+        isModified: true,
+        showViewDefaultToggle: true,
+        warnings: {
+          missingTags: ["SharedMemory"],
+          missingVariables: ["character_name"],
+        },
+      })
+    );
+    expect(cardHtml).toContain("Missing required token");
+    expect(cardHtml).toContain("Warning: Missing recommended token(s):");
+    expect(cardHtml).toContain("Warning: Missing expected template placeholder(s):");
+    expect(cardHtml).toContain("View Factory Default");
+    expect(cardHtml).toContain("Modified");
   });
 });

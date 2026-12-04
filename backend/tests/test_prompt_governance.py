@@ -31,6 +31,9 @@ from app.prompts import (
     PROMPT_KEY_PROP_SPAWN,
     PROMPT_KEY_ROUTINE_EXTRACTOR,
     PROMPT_KEY_WIZARD_CHARACTER,
+    PROMPT_KEY_WIZARD_CHARACTER_PASS1,
+    PROMPT_KEY_WIZARD_CHARACTER_PASS2,
+    PROMPT_KEY_WIZARD_CHARACTER_PASS3,
     PROMPT_KEY_WIZARD_WORLD,
     PROMPTS_METADATA,
     SYSTEM_PROMPTS_METADATA,
@@ -491,30 +494,44 @@ async def test_newly_surfaced_engine_prompts_and_wizard_override_gating(
     monkeypatch.setattr(draft_pipeline, "llm_client", _FakeWizardLLM())
     seed = CharacterWizardSeed(name="Vera", archetype="Scout", role_in_story="Ally")
 
-    # Without monolithic override -> runs 3-pass using custom pass1/2/3 templates
+    # Without monolithic override -> resolve_character_wizard_prompt_kwargs keeps prompt_template=None so 3-pass runs
+    assert repo.has_system_prompt_override(PROMPT_KEY_WIZARD_CHARACTER) is False
+    kwargs_no_legacy = draft_pipeline.resolve_character_wizard_prompt_kwargs(repo, user.id)
+    assert kwargs_no_legacy["prompt_template"] is None
+    assert kwargs_no_legacy["pass1_prompt_template"] == FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_WIZARD_CHARACTER_PASS1]
+    assert kwargs_no_legacy["pass2_prompt_template"] == FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_WIZARD_CHARACTER_PASS2]
+    assert kwargs_no_legacy["pass3_prompt_template"] == FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_WIZARD_CHARACTER_PASS3]
+
+    # Saving exact factory default for wizard_character_system prunes override and stays on 3-pass
+    repo.upsert_system_prompt_override(
+        PROMPT_KEY_WIZARD_CHARACTER,
+        FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_WIZARD_CHARACTER],
+    )
+    assert repo.has_system_prompt_override(PROMPT_KEY_WIZARD_CHARACTER) is False
+    kwargs_pruned_legacy = draft_pipeline.resolve_character_wizard_prompt_kwargs(repo, user.id)
+    assert kwargs_pruned_legacy["prompt_template"] is None
+
     draft = await draft_pipeline.generate_character_draft(
         seed,
         world=world,
-        prompt_template=None,
+        prompt_template=kwargs_pruned_legacy["prompt_template"],
         pass1_prompt_template="PASS1 CUSTOM",
         pass2_prompt_template="PASS2 CUSTOM",
         pass3_prompt_template="PASS3 CUSTOM",
     )
     assert isinstance(draft, CharacterWizardDraft)
     assert pass_systems == ["PASS1 CUSTOM", "PASS2 CUSTOM", "PASS3 CUSTOM"]
-    assert repo.has_system_prompt_override(PROMPT_KEY_WIZARD_CHARACTER) is False
 
-    # With explicit wizard_character_system override -> routes to monolithic legacy fallback
+    # With explicit wizard_character_system override -> resolve_character_wizard_prompt_kwargs routes to monolithic legacy fallback
     repo.upsert_system_prompt_override(PROMPT_KEY_WIZARD_CHARACTER, "LEGACY OVERRIDE")
     assert repo.has_system_prompt_override(PROMPT_KEY_WIZARD_CHARACTER) is True
+    kwargs_with_legacy = draft_pipeline.resolve_character_wizard_prompt_kwargs(repo, user.id)
+    assert kwargs_with_legacy["prompt_template"] == "LEGACY OVERRIDE"
     pass_systems.clear()
     await draft_pipeline.generate_character_draft(
         seed,
         world=world,
-        prompt_template=repo.resolve_effective_prompts(user_id=user.id)[PROMPT_KEY_WIZARD_CHARACTER],
-        pass1_prompt_template="PASS1 CUSTOM",
-        pass2_prompt_template="PASS2 CUSTOM",
-        pass3_prompt_template="PASS3 CUSTOM",
+        **kwargs_with_legacy,
     )
     assert pass_systems == ["LEGACY OVERRIDE"]
 
@@ -552,3 +569,215 @@ def test_phase5_optional_prompt_kwargs_signature_guard() -> None:
         "memory_compaction_prompt_template": "MEM",
         "routine_extractor_prompt_template": "ROU",
     }
+
+
+def test_clone_filtering_preset_inspection_and_fail_closed_resolution(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover clone stripping for built-in & custom presets, GET preset inactive_keys, 404 DELETE, enabled toggles, and unknown user fail-closed resolution."""
+    client, repo, _ = api_env
+    admin_h, _admin_id, _ = api_user_factory("adm2", role="admin")
+    user_h, user_id, _ = api_user_factory("usr2", role="user")
+
+    monkeypatch.setattr(settings, "allow_user_prompt_storytelling", True)
+    monkeypatch.setattr(settings, "allow_user_prompt_cognition", False)
+    monkeypatch.setattr(settings, "allow_user_prompt_wizards", False)
+
+    # 1. DELETE /api/admin/system-prompts/unknown -> 404
+    assert (
+        client.delete("/api/admin/system-prompts/unknown_prompt_key", headers=admin_h).status_code
+        == 404
+    )
+
+    # 2. Admin enables Cognition + Wizards, disables Storytelling -> non-admin cloning custom OR built-in strips storytelling
+    adm_custom = client.post(
+        "/api/prompts/presets",
+        json={
+            "name": "Mixed Source",
+            "prompts": {
+                PROMPT_KEY_ACTOR_ZONE1: "Story Override <cognition></cognition>",
+                PROMPT_KEY_CHARACTER_COGNITION: "Cog Override",
+            },
+        },
+        headers=admin_h,
+    ).json()
+
+    cur_s = client.get("/api/settings", headers=admin_h).json()
+    cur_s["allow_user_prompt_storytelling"] = False
+    cur_s["allow_user_prompt_cognition"] = True
+    cur_s["allow_user_prompt_wizards"] = True
+    assert client.put("/api/settings", json=cur_s, headers=admin_h).status_code == 200
+
+    # Non-admin clones builtin-novelistic (which has storytelling overrides) -> storytelling stripped!
+    cloned_builtin = client.post(
+        "/api/prompts/presets",
+        json={"name": "User Clone Of Builtin", "base_preset_id": "builtin-novelistic"},
+        headers=user_h,
+    )
+    assert cloned_builtin.status_code == 200
+    assert cloned_builtin.json()["overridden_keys"] == []
+    assert cloned_builtin.json()["inactive_keys"] == []
+
+    # Non-admin can write Cognition & Wizard overrides now that toggles are enabled, and they resolve at runtime
+    upd_user = client.put(
+        f"/api/prompts/presets/{cloned_builtin.json()['id']}",
+        json={
+            "prompts": {
+                PROMPT_KEY_CHARACTER_COGNITION: "User Allowed Cog",
+                PROMPT_KEY_WIZARD_WORLD: "User Allowed World <WorldWizardDraft>",
+            }
+        },
+        headers=user_h,
+    )
+    assert upd_user.status_code == 200
+    assert set(upd_user.json()["overridden_keys"]) == {
+        PROMPT_KEY_CHARACTER_COGNITION,
+        PROMPT_KEY_WIZARD_WORLD,
+    }
+    client.put(
+        "/api/prompts/active",
+        json={"preset_id": cloned_builtin.json()["id"]},
+        headers=user_h,
+    )
+    resolved_user = repo.resolve_effective_prompts(user_id=user_id)
+    assert resolved_user[PROMPT_KEY_CHARACTER_COGNITION] == "User Allowed Cog"
+    assert resolved_user[PROMPT_KEY_WIZARD_WORLD] == "User Allowed World <WorldWizardDraft>"
+
+    # Re-disable Cognition & Wizards and re-enable Storytelling, then verify GET /api/prompts/presets & /{id} report inactive_keys
+    cur_s["allow_user_prompt_storytelling"] = True
+    cur_s["allow_user_prompt_cognition"] = False
+    cur_s["allow_user_prompt_wizards"] = False
+    assert client.put("/api/settings", json=cur_s, headers=admin_h).status_code == 200
+
+    list_res = client.get("/api/prompts/presets", headers=user_h)
+    assert list_res.status_code == 200
+    listed_item = next(p for p in list_res.json() if p["id"] == cloned_builtin.json()["id"])
+    assert set(listed_item["inactive_keys"]) == {
+        PROMPT_KEY_CHARACTER_COGNITION,
+        PROMPT_KEY_WIZARD_WORLD,
+    }
+
+    get_res = client.get(f"/api/prompts/presets/{cloned_builtin.json()['id']}", headers=user_h)
+    assert get_res.status_code == 200
+    assert set(get_res.json()["inactive_keys"]) == {
+        PROMPT_KEY_CHARACTER_COGNITION,
+        PROMPT_KEY_WIZARD_WORLD,
+    }
+
+    # Non-admin cloning a custom preset with disabled categories strips those categories cleanly
+    cur_s["allow_user_prompt_storytelling"] = False
+    cur_s["allow_user_prompt_cognition"] = True
+    assert client.put("/api/settings", json=cur_s, headers=admin_h).status_code == 200
+    # Make adm_custom owned by user_id? No, user cannot clone another user's custom preset; test user's own preset instead:
+    client.put("/api/settings", json={**cur_s, "allow_user_prompt_storytelling": True, "allow_user_prompt_cognition": True}, headers=admin_h)
+    user_mixed = client.post(
+        "/api/prompts/presets",
+        json={
+            "name": "User Mixed",
+            "prompts": {
+                PROMPT_KEY_ACTOR_ZONE1: "Story A <cognition></cognition>",
+                PROMPT_KEY_CHARACTER_COGNITION: "Cog A",
+            },
+        },
+        headers=user_h,
+    ).json()
+    client.put("/api/settings", json={**cur_s, "allow_user_prompt_storytelling": False, "allow_user_prompt_cognition": True}, headers=admin_h)
+    cloned_custom = client.post(
+        "/api/prompts/presets",
+        json={"name": "Filtered Custom Clone", "base_preset_id": user_mixed["id"]},
+        headers=user_h,
+    )
+    assert cloned_custom.status_code == 200
+    assert cloned_custom.json()["overridden_keys"] == [PROMPT_KEY_CHARACTER_COGNITION]
+    assert adm_custom["id"]  # silence unused warning
+
+    # Unknown user_id must fail-closed to non-admin permissions in _resolve_is_admin
+    assert repo._resolve_is_admin("nonexistent_user_id", None) is False
+    assert repo._resolve_is_admin(None, None) is True
+
+
+@pytest.mark.asyncio
+async def test_clerk_prepare_context_fallback_and_narrow_routine_extractor_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify prepare_clerk_context loads system prompt overrides and narrow extract_fn avoids TypeError."""
+    from app.engine.clerk import stage4_movement_gossip
+    from app.engine.clerk.context import ClerkTurnContext
+    from app.engine.clerk.stage0_dispatch import prepare_clerk_context
+    from app.schemas.party import PartyEventDelta, PartyRecord
+    from tests.factories import seed_minimal_scenario
+
+    repo = CantinaRepository(str(tmp_path / "clerk_fallback.db"))
+    repo.init_db()
+    bundle = seed_minimal_scenario(repo)
+    loc_a, loc_b, _loc_c = bundle.locations
+    char = bundle.character
+    char2 = seed_character(repo, name="Patrol Mate", owner_id=bundle.user.id, world_id=bundle.world.id)
+
+    repo.upsert_system_prompt_override(PROMPT_KEY_CLERK_MEMORY_COMPACTION, "SYS COMPACT OVERRIDE")
+    repo.upsert_system_prompt_override(PROMPT_KEY_ROUTINE_EXTRACTOR, "SYS ROUTINE OVERRIDE")
+
+    turns = repo.list_campaign_turn_nodes(bundle.campaign.id)
+    assert turns
+    turn = turns[-1]
+
+    ctx = ClerkTurnContext(
+        repo=repo,
+        campaign_id=bundle.campaign.id,
+        world_id=bundle.world.id,
+        character=char,
+        completed_turn=turn,
+        active_location=loc_a,
+        neighbors=[],
+        present_characters=[char, char2],
+        all_participants=[char, char2],
+    )
+    await prepare_clerk_context(ctx)
+    assert ctx.memory_compaction_prompt_template == "SYS COMPACT OVERRIDE"
+    assert ctx.routine_extractor_prompt_template == "SYS ROUTINE OVERRIDE"
+
+    # Narrow monkeypatched extract_fn (no prompt_template param or **kwargs) must not raise TypeError
+    called: list[str] = []
+
+    async def _narrow_extract_fn(
+        party_name: str,
+        member_names: list[str],
+        party_location_id: str,
+        shared_goal: str,
+        user_message: str,
+        turn_prose: str,
+        allowed_locations: list[Any],
+        edges: list[Any],
+        world_timestamp: str,
+        clerk_profile: Any = None,
+    ) -> SimpleNamespace:
+        called.append(party_name)
+        return SimpleNamespace(has_routine=False)
+
+    monkeypatch.setattr(stage4_movement_gossip, "resolve_routine_extractor_fn", lambda: _narrow_extract_fn)
+    party = PartyRecord(
+        id="p1",
+        name="Watch",
+        member_ids=[char.id, char2.id],
+        location_id=loc_a.id,
+        shared_goal="Patrol",
+    )
+    ctx.world_rec = bundle.world
+    ctx.auto_extract_enabled = True
+    ctx.new_location_id = loc_a.id
+    ctx.new_timestamp = "2094-11-14 23:20"
+    ctx.char_name_map = {char.id: char.name, char2.id: char2.name}
+    ctx.party_event_delta = PartyEventDelta(formed_party_ids=[party.id])
+    ctx.updated_world_snapshot = turn.world_snapshot.model_copy(
+        update={
+            "active_location_id": loc_a.id,
+            "visited_location_ids": [loc_a.id, loc_b.id],
+            "revealed_edge_ids": [e.id for e in bundle.world.edges],
+            "parties": [party],
+        }
+    )
+    await stage4_movement_gossip._extract_auto_routines_for_new_parties(ctx, [])
+    assert called == ["Watch"]

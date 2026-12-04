@@ -226,7 +226,7 @@ def create_prompt_preset(
         for key in base.overridden_keys:
             if key not in base.prompts:
                 continue
-            if not is_admin and not base.is_builtin:
+            if not is_admin:
                 cat = get_prompt_category(key) or ""
                 if cat in disallowed:
                     continue

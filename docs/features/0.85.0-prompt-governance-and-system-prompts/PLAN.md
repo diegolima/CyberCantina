@@ -1,8 +1,8 @@
 ---
 feature: prompt-governance-and-system-prompts
-target_version: TBD
+target_version: 0.85.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 
@@ -130,7 +130,7 @@ last_updated: 2026-12-04
 - [x] Budgets & Docs: `backend/.venv/bin/python scripts/check_code_budgets.py --check` and `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
 
 ## Step 11: Planned Wiki Updates (Deferred Until Merge Time)
-- [ ] Update `../cybercantina-wiki/Prompt-Customization-and-Presets.md`:
+- [x] Update `../cybercantina-wiki/Prompt-Customization-and-Presets.md`:
   - Document the 3 Prompt & Preset categories (`Storytelling`, `Cognition`, `Wizards`), newly surfaced `chapter_novelizer_system` and 3-pass character wizard prompts, server policy lock/inactive badges, and the new Admin → Prompts → **System Prompts (Advanced)** section (read-only lock, ephemeral Unlock warning, `Modified` badges, View Default, Reset to Default / Reset All).
-- [ ] Update `../cybercantina-wiki/Authentication-Multi-User-and-Security.md`:
+- [x] Update `../cybercantina-wiki/Authentication-Multi-User-and-Security.md`:
   - Document the 3 Admin Prompt Editing Policy toggles (`allow_user_prompt_storytelling`, `allow_user_prompt_cognition`, `allow_user_prompt_wizards`) in the multi-user governance section.

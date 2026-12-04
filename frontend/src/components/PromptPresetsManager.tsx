@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -66,8 +66,13 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
   const [newPresetDesc, setNewPresetDesc] = useState("");
+  const syncedPresetIdRef = useRef<string | null>(
+    initialData
+      ? initialData.active_preset_id || initialData.presets[0]?.id || "builtin-default"
+      : null
+  );
 
-  const loadData = async () => {
+  const loadData = async (preferredSelectedId?: string) => {
     setLoading(true);
     try {
       const resp = await api.getPromptDefaults();
@@ -78,14 +83,17 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
       setCurrentActivePresetId(effectiveActive);
 
       const initialId =
-        effectiveActive && resp.presets.some((p) => p.id === effectiveActive)
-          ? effectiveActive
-          : resp.presets[0]?.id || "builtin-default";
+        preferredSelectedId && resp.presets.some((p) => p.id === preferredSelectedId)
+          ? preferredSelectedId
+          : effectiveActive && resp.presets.some((p) => p.id === effectiveActive)
+            ? effectiveActive
+            : resp.presets[0]?.id || "builtin-default";
       setSelectedId(initialId);
 
       const sel = resp.presets.find((p) => p.id === initialId) || resp.presets[0];
       if (sel) {
         setEditingPrompts({ ...sel.prompts });
+        syncedPresetIdRef.current = sel.id;
       }
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to load prompt presets");
@@ -107,8 +115,9 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
   useEffect(() => {
     if (data) {
       const sel = data.presets.find((p) => p.id === selectedId);
-      if (sel) {
+      if (sel && syncedPresetIdRef.current !== sel.id) {
         setEditingPrompts({ ...sel.prompts });
+        syncedPresetIdRef.current = sel.id;
       }
     }
   }, [selectedId, data]);
@@ -194,10 +203,21 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
     setSavingKeys((prev) => ({ ...prev, [key]: true }));
     setErrorMsg("");
     try {
-      await api.updatePromptPreset(selectedId, {
+      const updated = await api.updatePromptPreset(selectedId, {
         prompts: { [key]: templateVal },
       });
-      await loadData();
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              presets: prev.presets.map((p) => (p.id === updated.id ? updated : p)),
+            }
+          : prev
+      );
+      setEditingPrompts((prev) => ({
+        ...prev,
+        [key]: updated.prompts[key] ?? data?.defaults[key] ?? "",
+      }));
       setSavedNoticeKeys((prev) => ({ ...prev, [key]: true }));
       setTimeout(() => {
         setSavedNoticeKeys((prev) => ({ ...prev, [key]: false }));
@@ -223,8 +243,7 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
     setErrorMsg("");
     try {
       await api.deletePromptPreset(selectedId);
-      await loadData();
-      setSelectedId("builtin-default");
+      await loadData("builtin-default");
       setStatusMsg("Preset deleted.");
       setTimeout(() => setStatusMsg(""), 3500);
     } catch (err: any) {
@@ -248,8 +267,7 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
       setShowCreateModal(false);
       setNewPresetName("");
       setNewPresetDesc("");
-      await loadData();
-      setSelectedId(created.id);
+      await loadData(created.id);
       setStatusMsg(`Preset "${created.name}" created.`);
       setTimeout(() => setStatusMsg(""), 3500);
     } catch (err: any) {

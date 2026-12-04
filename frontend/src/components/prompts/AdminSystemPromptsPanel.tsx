@@ -68,12 +68,19 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
+  const pendingWarningSaving = pendingWarningSave
+    ? Boolean(savingKeys[pendingWarningSave.key])
+    : false;
+
   const anyModalOpen = Boolean(
     showUnlockModal || showResetAllModal || pendingWarningSave
   );
 
   useEffect(() => {
     onOverlayOpenChange?.(anyModalOpen);
+    return () => {
+      onOverlayOpenChange?.(false);
+    };
   }, [anyModalOpen, onOverlayOpenChange]);
 
   useOverlayBackHandler({
@@ -96,12 +103,25 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
     id: "admin-system-prompts-warning-save",
     isOpen: Boolean(pendingWarningSave),
     priority: 15,
-    onClose: () => setPendingWarningSave(null),
+    onClose: () => {
+      if (!pendingWarningSaving) setPendingWarningSave(null);
+    },
   });
 
-  const applyServerState = (resp: SystemPromptsAdminResponse) => {
+  const applyFullServerState = (resp: SystemPromptsAdminResponse) => {
     setData(resp);
     setDrafts({ ...resp.effective });
+  };
+
+  const applySingleKeyServerState = (
+    resp: SystemPromptsAdminResponse,
+    key: string
+  ) => {
+    setData(resp);
+    setDrafts((prev) => ({
+      ...prev,
+      [key]: resp.effective[key] ?? resp.defaults[key] ?? "",
+    }));
   };
 
   const loadSystemPrompts = async () => {
@@ -109,7 +129,7 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
     setErrorMsg("");
     try {
       const resp = await api.getAdminSystemPrompts();
-      applyServerState(resp);
+      applyFullServerState(resp);
     } catch (err: any) {
       setErrorMsg(err?.message || "Failed to load system prompts.");
     } finally {
@@ -141,6 +161,9 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
 
   useEffect(() => {
     onDirtyChange?.(unlocked && hasDirtyDrafts);
+    return () => {
+      onDirtyChange?.(false);
+    };
   }, [unlocked, hasDirtyDrafts, onDirtyChange]);
 
   const groupedMeta = useMemo(() => {
@@ -163,7 +186,7 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
     setStatusMsg("");
     try {
       const resp = await api.updateAdminSystemPrompt(key, nextVal);
-      applyServerState(resp);
+      applySingleKeyServerState(resp, key);
       setPendingWarningSave(null);
       setSavedKeys((prev) => ({ ...prev, [key]: true }));
       setTimeout(() => {
@@ -199,7 +222,7 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
     setStatusMsg("");
     try {
       const resp = await api.resetAdminSystemPrompt(key);
-      applyServerState(resp);
+      applySingleKeyServerState(resp, key);
       setStatusMsg(`Reset "${key}" to Factory Default.`);
     } catch (err: any) {
       setErrorMsg(err?.message || `Failed to reset "${key}".`);
@@ -215,7 +238,7 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
     setStatusMsg("");
     try {
       const resp = await api.resetAllAdminSystemPrompts();
-      applyServerState(resp);
+      applyFullServerState(resp);
       setShowResetAllModal(false);
       setStatusMsg("All system prompts restored to Factory Defaults.");
     } catch (err: any) {
@@ -478,6 +501,7 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
               <button
                 type="button"
                 className="btn btn-ghost"
+                disabled={pendingWarningSaving}
                 onClick={() => setPendingWarningSave(null)}
               >
                 Back to Editor
@@ -485,9 +509,10 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
               <button
                 type="button"
                 className="btn btn-amber"
+                disabled={pendingWarningSaving}
                 onClick={() => void executeSave(pendingWarningSave.key)}
               >
-                Save Override Anyway
+                {pendingWarningSaving ? "Saving..." : "Save Override Anyway"}
               </button>
             </div>
           </div>

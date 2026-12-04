@@ -360,7 +360,7 @@ class PromptPresetsMixin:
                 "SELECT role FROM users WHERE id = ?", (user_id,)
             ).fetchone()
             if not row:
-                return True
+                return False
             return row["role"] == "admin"
         finally:
             conn.close()

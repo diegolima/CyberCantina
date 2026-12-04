@@ -1,8 +1,8 @@
 ---
 feature: prompt-governance-and-system-prompts
-target_version: TBD
+target_version: 0.85.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 
