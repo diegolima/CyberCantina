@@ -1,0 +1,511 @@
+/* Campaign Chapters (Chat Cards, Create Modal, Story Chapters Tab) */
+.chapter-card {
+  background: var(--bg-card);
+  border: 1px solid var(--amber-border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chapter-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chapter-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.chapter-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chapter-number-badge {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-fg);
+}
+
+.chapter-card-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.chapter-span-badge {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+}
+
+.chapter-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+}
+
+.chapter-status-pill--generating {
+  color: var(--cyan-fg);
+  background: var(--cyan-bg-subtle);
+  border-color: var(--cyan-border-subtle);
+}
+
+.chapter-status-pill--draft {
+  color: var(--text-secondary);
+  background: var(--surface-glass-2);
+}
+
+.chapter-status-pill--error {
+  color: var(--rose-fg);
+  background: var(--rose-bg-subtle);
+  border-color: var(--rose-border);
+}
+
+.chapter-status-pill--edited {
+  color: var(--violet-fg);
+  background: var(--violet-bg-subtle);
+  border-color: var(--violet-border-subtle);
+}
+
+.chapter-card-summary {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chapter-card-btn {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.chapter-card-btn--story {
+  border-color: var(--amber-border-subtle);
+}
+
+.chapter-card-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chapter-create-modal {
+  width: min(560px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.chapter-create-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px;
+  overflow-y: auto;
+}
+
+.chapter-create-range-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.chapter-create-range-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.chapter-create-range-sub {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.chapter-estimate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--cyan-bg-subtle);
+  border: 1px solid var(--cyan-border-subtle);
+  color: var(--cyan-fg);
+  white-space: nowrap;
+}
+
+.chapter-create-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.chapter-create-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.field-optional {
+  font-weight: 400;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.story-chapters-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+}
+
+.story-chapters-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.story-chapters-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.story-chapters-layout {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 360px;
+}
+
+.story-chapters-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.story-chapter-nav-item {
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 9px 11px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.story-chapter-nav-item:hover {
+  background: var(--bg-card-hover);
+}
+
+.story-chapter-nav-item.active {
+  border-color: var(--amber-border);
+  background: var(--amber-bg-subtle);
+}
+
+.story-chapter-nav-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.story-chapter-nav-num {
+  font-weight: 700;
+  color: var(--amber-fg);
+}
+
+.story-chapter-nav-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-chapter-nav-status {
+  font-size: 0.68rem;
+  color: var(--cyan-fg);
+}
+
+.story-chapters-reader {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.story-chapter-reader-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.story-chapter-reader-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.story-chapter-reader-title {
+  margin: 4px 0 2px;
+  font-size: 1.15rem;
+  color: var(--text-primary);
+}
+
+.story-chapter-reader-summary {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.story-chapter-reader-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.story-chapter-stream-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: var(--radius-md);
+  background: var(--cyan-bg-subtle);
+  border: 1px solid var(--cyan-border-subtle);
+  color: var(--cyan-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.story-chapter-subpanel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.story-chapter-boundary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.story-chapter-boundary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.story-chapter-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.story-chapter-prose-textarea {
+  font-family: inherit;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.story-chapter-prose-body {
+  font-size: 0.92rem;
+  line-height: 1.72;
+  color: var(--text-bright);
+  white-space: pre-wrap;
+}
+
+.story-chapter-prose-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  padding: 18px 0;
+}
+
+.story-inline-link {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--cyan-fg);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.story-inline-link:hover {
+  color: var(--cyan-fg-bright);
+}
+
+.story-chapters-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  text-align: left;
+}
+
+.story-chapters-empty-text {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.story-chapters-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.story-chapter-open-footer {
+  margin-top: 4px;
+  text-align: left;
+  background: var(--bg-panel);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.story-chapter-open-footer:hover:not(:disabled) {
+  border-color: var(--cyan-border-subtle);
+  background: var(--cyan-bg-subtle);
+}
+
+.story-chapter-open-footer:disabled,
+.story-chapter-open-footer.is-static {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.story-chapter-open-label {
+  font-weight: 700;
+  color: var(--cyan-fg);
+}
+
+.story-chapter-open-sub {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Chapter Modal Situational Routing Badge & Selector                 */
+/* ------------------------------------------------------------------ */
+
+.chapter-routing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--violet-border-subtle);
+  background: var(--violet-bg-subtle);
+}
+
+.chapter-routing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.77rem;
+  color: var(--violet-fg);
+  font-weight: 600;
+}
+
+.chapter-routing-select {
+  width: auto;
+  min-width: 200px;
+  font-size: 0.78rem;
+}
+
+.chapter-routing-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--violet-fg);
+}

@@ -1,0 +1,443 @@
+/* ------------------------------------------------------------------ */
+/* Situational Model Routing Panel, Rules & Dry-Run Sandbox           */
+/* ------------------------------------------------------------------ */
+
+.routing-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.routing-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.routing-panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.routing-panel-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.routing-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.routing-inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.routing-global-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.routing-control-box {
+  background: var(--surface-dark-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.routing-control-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.routing-rules-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.routing-rules-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.routing-rules-count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.routing-add-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.routing-template-anchor {
+  position: relative;
+}
+
+.routing-template-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 280px;
+  max-width: 90vw;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-glass-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  z-index: 40;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.routing-template-item {
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.routing-template-item:hover {
+  background: var(--violet-bg-subtle);
+  border-color: var(--violet-border-subtle);
+}
+
+.routing-template-item strong {
+  font-size: 0.82rem;
+}
+
+.routing-template-item span {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+}
+
+.routing-empty-state {
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-subtle);
+  background: var(--surface-glass-1);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.routing-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.routing-rule-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--surface-dark-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.routing-rule-card--disabled {
+  opacity: 0.65;
+}
+
+.routing-rule-priority {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.routing-rule-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.routing-rule-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.routing-rule-name {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.routing-badge {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--violet-border-subtle);
+  background: var(--violet-bg-subtle);
+  color: var(--violet-fg);
+}
+
+.routing-badge--muted {
+  border-color: var(--border-subtle);
+  background: var(--surface-glass-2);
+  color: var(--text-secondary);
+}
+
+.routing-badge--strict {
+  border-color: var(--amber-border-subtle);
+  background: var(--amber-bg-subtle);
+  color: var(--amber-fg);
+}
+
+.routing-rule-condition {
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.routing-rule-keywords {
+  font-size: 0.72rem;
+  color: var(--cyan-fg);
+}
+
+.routing-rule-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.routing-sandbox {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-glass-1);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.routing-sandbox-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.routing-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.routing-threshold-cooldown-row {
+  align-items: start;
+}
+
+.routing-sandbox-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.routing-test-error {
+  font-size: 0.78rem;
+  color: var(--rose-fg);
+  background: var(--rose-bg-subtle);
+  border: 1px solid var(--rose-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.routing-test-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.routing-test-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+.routing-test-warning {
+  font-size: 0.76rem;
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.routing-score-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.routing-score-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.routing-score-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.76rem;
+}
+
+.routing-score-val {
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.routing-score-val--pass {
+  color: var(--emerald-fg);
+}
+
+.routing-score-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-glass-3);
+  overflow: hidden;
+}
+
+.routing-score-bar-fill {
+  height: 100%;
+  background: var(--slate-border-muted);
+  border-radius: 999px;
+}
+
+.routing-score-bar-fill--pass {
+  background: var(--accent-violet);
+}
+
+.routing-score-reason {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.routing-rule-backdrop {
+  z-index: 120;
+}
+
+.routing-rule-modal {
+  max-width: 720px;
+  width: 94vw;
+}
+
+.routing-rule-modal .nsf-header .form-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.routing-rule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.routing-rule-top-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.routing-rule-name-group {
+  flex: 1;
+}
+
+.routing-rule-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.routing-context-ceiling-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.routing-mode-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.routing-profile-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--surface-dark-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.routing-profile-box-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.routing-clerk-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.routing-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  padding: 4px 10px;
+}
+

@@ -1035,6 +1035,10 @@ erDiagram
 | `frontend/src/components/inspector/InspectorPrimitives.tsx` |
 | `frontend/src/components/inspector/LocationOverrideButton.tsx` |
 | `frontend/src/components/inspector/LoreIndexModal.tsx` |
+| `frontend/src/components/inspector/agentChanges/CharacterChangesModalView.tsx` |
+| `frontend/src/components/inspector/agentChanges/CharacterInventoryAndMemoryCards.tsx` |
+| `frontend/src/components/inspector/agentChanges/ClerkChangesModalView.tsx` |
+| `frontend/src/components/inspector/agentChanges/agentChangesShared.tsx` |
 | `frontend/src/components/inspector/miniMapGeometry.ts` |
 
 #### `components/map`
@@ -1117,13 +1121,29 @@ erDiagram
 | `frontend/src/components/models/modelPickerLogic.ts` |
 | `frontend/src/components/models/sliderMath.ts` |
 
+#### `components/newCampaign`
+
+| File |
+| :--- |
+| `frontend/src/components/newCampaign/NewCampaignNpcPartyBuilder.tsx` |
+| `frontend/src/components/newCampaign/NewCampaignPartiesStep.tsx` |
+| `frontend/src/components/newCampaign/NewCampaignReviewStep.tsx` |
+| `frontend/src/components/newCampaign/NewCampaignSetupSteps.tsx` |
+| `frontend/src/components/newCampaign/newCampaignInitializers.ts` |
+| `frontend/src/components/newCampaign/useNewCampaignState.ts` |
+
 #### `components/party`
 
 | File |
 | :--- |
 | `frontend/src/components/party/MovementPlanEditor.tsx` |
+| `frontend/src/components/party/NpcPartiesSection.tsx` |
 | `frontend/src/components/party/PartyManagementModal.tsx` |
+| `frontend/src/components/party/PartyPlanSummary.tsx` |
+| `frontend/src/components/party/PlayerPartySection.tsx` |
 | `frontend/src/components/party/RoutineStopsEditor.tsx` |
+| `frontend/src/components/party/SoloCharactersSection.tsx` |
+| `frontend/src/components/party/usePartyManagementState.ts` |
 
 #### `components/prompts`
 
@@ -1150,7 +1170,12 @@ erDiagram
 | `frontend/src/components/providers/wizard/WizardModelsStep.tsx` |
 | `frontend/src/components/providers/wizard/WizardReviewStep.tsx` |
 | `frontend/src/components/providers/wizard/curatedModelSuggestions.ts` |
+| `frontend/src/components/providers/wizard/useModelConfigWizard.ts` |
+| `frontend/src/components/providers/wizard/useWizardProviderMatches.ts` |
+| `frontend/src/components/providers/wizard/wizardApplyActions.ts` |
+| `frontend/src/components/providers/wizard/wizardConnectionActions.ts` |
 | `frontend/src/components/providers/wizard/wizardPresets.ts` |
+| `frontend/src/components/providers/wizard/wizardStepHelpers.ts` |
 | `frontend/src/components/providers/wizard/wizardTypes.ts` |
 
 #### `components/shared`
@@ -1183,6 +1208,12 @@ erDiagram
 | `frontend/src/components/story/ChapterCreateModal.tsx` |
 | `frontend/src/components/story/StoryChaptersTab.tsx` |
 | `frontend/src/components/story/StoryModal.tsx` |
+| `frontend/src/components/story/branchGraph/BranchGraphEpisodeNodes.tsx` |
+| `frontend/src/components/story/branchGraph/BranchGraphOverlays.tsx` |
+| `frontend/src/components/story/branchGraph/BranchGraphSvgStage.tsx` |
+| `frontend/src/components/story/branchGraph/BranchGraphTurnNodes.tsx` |
+| `frontend/src/components/story/branchGraph/branchGraphTextHelpers.ts` |
+| `frontend/src/components/story/branchGraph/useBranchGraphViewport.ts` |
 | `frontend/src/components/story/branchGraphLayout.ts` |
 | `frontend/src/components/story/chapterHelpers.ts` |
 | `frontend/src/components/story/storyBookmarks.ts` |
@@ -1205,6 +1236,11 @@ erDiagram
 | `frontend/src/components/world/WorldCodexTab.tsx` |
 | `frontend/src/components/world/WorldInspectorModal.tsx` |
 | `frontend/src/components/world/WorldMediaTab.tsx` |
+| `frontend/src/components/world/codex/CodexDetailPane.tsx` |
+| `frontend/src/components/world/codex/CodexHubView.tsx` |
+| `frontend/src/components/world/codex/CodexMasterPane.tsx` |
+| `frontend/src/components/world/codex/useWorldCodexData.ts` |
+| `frontend/src/components/world/codex/useWorldCodexState.ts` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMemoriesTab.tsx` |
@@ -1212,6 +1248,11 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |
+| `frontend/src/components/world/inspector/WorldInspectorBaseAndMapTabs.tsx` |
+| `frontend/src/components/world/inspector/WorldInspectorSettingsTab.tsx` |
+| `frontend/src/components/world/inspector/WorldInspectorSubModals.tsx` |
+| `frontend/src/components/world/inspector/useWorldInspectorState.ts` |
+| `frontend/src/components/world/inspector/worldInspectorActions.ts` |
 | `frontend/src/components/world/mechanics/CodexMechanicsDetail.tsx` |
 | `frontend/src/components/world/mechanics/mechanicsCatalog.ts` |
 | `frontend/src/components/world/mechanics/mechanicsHelpers.ts` |

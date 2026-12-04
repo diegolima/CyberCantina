@@ -1,0 +1,408 @@
+/* GM Codex Proposal Actions & Inline Confirmation Card */
+.gm-message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-draft-codex-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-glass-subtle);
+  background: var(--surface-glass-1);
+  color: var(--text-secondary);
+  font-size: 0.71rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.gm-draft-codex-btn:hover:not(:disabled) {
+  background: var(--amber-bg-subtle);
+  border-color: var(--amber-border-subtle);
+  color: var(--amber-fg);
+}
+
+.gm-draft-codex-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gm-codex-proposals-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gm-codex-proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-dark-soft);
+  border: 1px solid var(--amber-border-subtle);
+}
+
+.gm-codex-proposal-card--confirmed {
+  border-color: var(--emerald-border);
+  background: var(--emerald-bg-subtle);
+  padding: 8px 12px;
+}
+
+.gm-codex-proposal-card--cancelled {
+  border-color: var(--border-glass-subtle);
+  background: var(--surface-glass-1);
+  color: var(--text-muted);
+  padding: 7px 12px;
+}
+
+.gm-codex-proposal-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.79rem;
+}
+
+.gm-codex-proposal-status-text {
+  color: var(--text-soft);
+}
+
+.gm-codex-open-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 0.73rem;
+}
+
+.gm-codex-proposal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gm-codex-proposal-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.81rem;
+  color: var(--amber-fg-soft);
+}
+
+.gm-codex-provenance-pill {
+  font-size: 0.69rem;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-glass-subtle);
+  color: var(--text-muted);
+}
+
+.gm-codex-proposal-dupes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
+  font-size: 0.76rem;
+}
+
+.gm-codex-dupes-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--amber-fg);
+  font-weight: 600;
+}
+
+.gm-codex-dupes-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gm-codex-dupe-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.gm-codex-dupe-option.is-disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.gm-codex-proposal-grid {
+  display: grid;
+  grid-template-columns: 1fr 170px;
+  gap: 8px;
+}
+
+.gm-codex-proposal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.gm-codex-proposal-field input[type="text"],
+.gm-codex-proposal-field select,
+.gm-codex-proposal-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.81rem;
+  padding: 6px 8px;
+}
+
+.gm-codex-proposal-field textarea {
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.45;
+}
+
+.gm-codex-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gm-codex-char-count {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.gm-codex-proposal-error {
+  padding: 6px 9px;
+  border-radius: var(--radius-md);
+  background: var(--rose-bg);
+  border: 1px solid var(--rose-border);
+  color: var(--rose-fg-soft);
+  font-size: 0.75rem;
+}
+
+.gm-codex-proposal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.gm-codex-cancel-btn,
+.gm-codex-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  padding: 5px 11px;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Composer Sticky Route Status Pill & Route Mode Selector            */
+/* ------------------------------------------------------------------ */
+
+.composer-sticky-route-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--violet-border-subtle);
+  background: var(--violet-bg-subtle);
+  color: var(--violet-fg);
+  font-size: 0.77rem;
+}
+
+.composer-sticky-route-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composer-sticky-route-btn {
+  padding: 3px 9px;
+  font-size: 0.73rem;
+  border-color: var(--violet-border);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.composer-route-btn--active {
+  border-color: var(--violet-border);
+  background: var(--violet-bg);
+  color: var(--violet-fg);
+}
+
+.composer-route-btn--off {
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.composer-route-menu {
+  right: 0;
+  left: auto;
+  min-width: 245px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+/* ------------------------------------------------------------------ */
+/* GM Talk Movement Plan Proposal Cards                               */
+/* ------------------------------------------------------------------ */
+
+.gm-movement-proposal-card {
+  gap: 8px;
+}
+
+.gm-movement-unit-pill {
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber-bg);
+  border: 1px solid var(--amber-border-subtle);
+  color: var(--amber-fg);
+}
+
+.gm-movement-proposal-rationale {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.gm-movement-proposal-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  background: var(--status-warning-bg-subtle);
+  border: 1px solid var(--status-warning-border-subtle);
+  color: var(--status-warning-fg-soft);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.gm-movement-clear-summary {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.gm-movement-waypoints-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-movement-waypoints-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gm-movement-waypoint-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-glass-1);
+  border: 1px solid var(--border-glass-subtle);
+  font-size: 0.77rem;
+}
+
+.gm-movement-waypoint-row--redacted {
+  border-color: var(--status-warning-border-subtle);
+  background: var(--status-warning-bg-subtle);
+}
+
+.gm-movement-waypoint-idx {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-movement-waypoint-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.gm-movement-waypoint-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gm-movement-icon-btn {
+  padding: 3px 5px;
+}
+
+.gm-movement-empty-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.gm-movement-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-movement-add-row select {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.76rem;
+  padding: 5px 8px;
+}
+
+.gm-movement-route-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.gm-movement-checkbox-label,
+.gm-movement-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.gm-movement-inline-field input {
+  width: 66px;
+  font-size: 0.74rem;
+  padding: 3px 6px;
+}

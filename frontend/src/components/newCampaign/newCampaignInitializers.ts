@@ -1,0 +1,207 @@
+import type {
+  CharacterRecord,
+  CreateCampaignPayload,
+  LocationNode,
+  NarrativeVoice,
+  PersonaRecord,
+  WorldRecord,
+} from "../../types";
+import {
+  resolveCharacterEffectiveLocations,
+  sanitizeDraftNpcParties,
+  toCharacterRoutinesPayload,
+  toStartingNpcPartyPayload,
+  type DraftStartingNpcParty,
+  type DraftStartingRoutine,
+} from "../newCampaignHelpers";
+
+export type CampaignWizardStep = 1 | 2 | 3 | 4;
+
+export const CAMPAIGN_PREFIXES: readonly string[] = [
+  "Chronicles of",
+  "Adventures in",
+  "Tales from",
+  "Shadows of",
+  "Echoes of",
+  "Journey through",
+  "Legends of",
+  "Secrets of",
+  "The Fall of",
+  "Whispers of",
+] as const;
+
+export function clampRoutineSpeed(raw: string): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 1.0;
+  return Math.max(0.25, Math.min(10, parsed));
+}
+
+export function getRandomPrefix(): string {
+  const idx = Math.floor(Math.random() * CAMPAIGN_PREFIXES.length);
+  return CAMPAIGN_PREFIXES[idx];
+}
+
+export function resolveInitialWorldId(
+  worlds: readonly WorldRecord[],
+  initialWorldId?: string
+): string {
+  const selectable = worlds.filter((w) => !w.pending_deletion);
+  if (initialWorldId && selectable.some((w) => w.id === initialWorldId)) {
+    return initialWorldId;
+  }
+  return selectable[0]?.id ?? "";
+}
+
+export function resolveInitialPersonaId(
+  personas: readonly PersonaRecord[],
+  initialPersonaId?: string
+): string {
+  if (initialPersonaId && personas.some((p) => p.id === initialPersonaId)) {
+    return initialPersonaId;
+  }
+  return personas[0]?.id ?? "";
+}
+
+export function resolveInitialCharacterIds(
+  characters: readonly CharacterRecord[],
+  initialCharacterId?: string
+): string[] {
+  const selectable = characters.filter((c) => !c.pending_deletion);
+  if (initialCharacterId && selectable.some((c) => c.id === initialCharacterId)) {
+    return [initialCharacterId];
+  }
+  return selectable.length > 0 ? [selectable[0].id] : [];
+}
+
+export function resolveDefaultNarrativeVoice(
+  charCount: number,
+  startFocus: "world" | "character"
+): NarrativeVoice {
+  return charCount === 1 && startFocus === "character"
+    ? "first_person"
+    : "storyteller";
+}
+
+export function omitRecordKey<T>(
+  prev: Record<string, T>,
+  key: string
+): Record<string, T> {
+  if (!(key in prev)) return prev;
+  const copy = { ...prev };
+  delete copy[key];
+  return copy;
+}
+
+export function buildCreateCampaignPayload(params: {
+  worldId: string;
+  worldName: string;
+  activePrefix: string;
+  campaignName: string;
+  selectableCharacters: readonly CharacterRecord[];
+  selectedCharIds: readonly string[];
+  startInPartyIds: readonly string[];
+  draftNpcParties: readonly DraftStartingNpcParty[];
+  availableSpawnLocations: readonly LocationNode[];
+  startLocId: string;
+  charLocationMap: Record<string, string>;
+  charRoutines: Record<string, DraftStartingRoutine>;
+  startFocus: "world" | "character";
+  focusCharId: string;
+  selectedPersonaId?: string;
+  canConfigureStartingRoutines: boolean;
+  effectiveNarrativeVoice: NarrativeVoice;
+}): CreateCampaignPayload | { error: string } {
+  const {
+    worldId,
+    worldName,
+    activePrefix,
+    campaignName,
+    selectableCharacters,
+    selectedCharIds,
+    startInPartyIds,
+    draftNpcParties,
+    availableSpawnLocations,
+    startLocId,
+    charLocationMap,
+    charRoutines,
+    startFocus,
+    focusCharId,
+    selectedPersonaId,
+    canConfigureStartingRoutines,
+    effectiveNarrativeVoice,
+  } = params;
+
+  if (!worldId) return { error: "Please select a world." };
+  const effectiveCharIds = selectedCharIds.filter((cid) =>
+    selectableCharacters.some((c) => c.id === cid)
+  );
+  if (effectiveCharIds.length === 0) {
+    return { error: "Please select at least one character in Step 2." };
+  }
+
+  const finalName = campaignName.trim() || `${activePrefix} ${worldName}`;
+  const effectiveStartInPartyIds = startInPartyIds.filter((cid) =>
+    effectiveCharIds.includes(cid)
+  );
+  const sanitizedNpcParties = sanitizeDraftNpcParties({
+    draftNpcParties: [...draftNpcParties],
+    validCharIds: new Set(effectiveCharIds),
+    excludedCharIds: new Set(effectiveStartInPartyIds),
+    allowedLocIds: new Set(availableSpawnLocations.map((l) => l.id)),
+    fallbackLocId: startLocId,
+  });
+  const effectiveLocationsPayload = resolveCharacterEffectiveLocations({
+    selectedCharIds: effectiveCharIds,
+    startLocId,
+    startInPartyIds: effectiveStartInPartyIds,
+    draftNpcParties: sanitizedNpcParties,
+    charLocationMap,
+  });
+  const coLocatedIds = new Set(
+    effectiveCharIds.filter(
+      (cid) => (effectiveLocationsPayload[cid] || startLocId) === startLocId
+    )
+  );
+  const effectiveFocus: "world" | "character" =
+    startFocus === "character" && coLocatedIds.size > 0 ? "character" : "world";
+  const effectiveFocusCharId =
+    effectiveFocus === "character" && coLocatedIds.has(focusCharId)
+      ? focusCharId
+      : effectiveFocus === "character"
+        ? effectiveCharIds.find((cid) => coLocatedIds.has(cid)) ?? effectiveCharIds[0]
+        : effectiveCharIds[0];
+
+  const allowedSpawnLocIds = new Set(availableSpawnLocations.map((l) => l.id));
+  const claimedPartyMembers = new Set<string>(effectiveStartInPartyIds);
+  for (const p of sanitizedNpcParties) {
+    for (const mid of p.member_ids) claimedPartyMembers.add(mid);
+  }
+  const soloParticipantIds = new Set(
+    effectiveCharIds.filter((cid) => !claimedPartyMembers.has(cid))
+  );
+  const characterRoutinesPayload = toCharacterRoutinesPayload({
+    charRoutines,
+    soloCharIds: soloParticipantIds,
+    allowedLocIds: allowedSpawnLocIds,
+    routinesSupported: canConfigureStartingRoutines,
+  });
+
+  return {
+    name: finalName,
+    world_id: worldId,
+    character_id: effectiveFocusCharId,
+    character_ids: effectiveCharIds,
+    start_focus: effectiveFocus,
+    focus_character_id: effectiveFocusCharId,
+    persona_id: selectedPersonaId,
+    character_locations: effectiveLocationsPayload,
+    start_in_party_character_ids: effectiveStartInPartyIds,
+    starting_npc_parties: toStartingNpcPartyPayload(
+      sanitizedNpcParties,
+      allowedSpawnLocIds,
+      canConfigureStartingRoutines
+    ),
+    character_routines: characterRoutinesPayload,
+    narrative_voice: effectiveNarrativeVoice,
+  };
+}
