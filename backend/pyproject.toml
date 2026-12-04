@@ -15,6 +15,7 @@ classifiers = [
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.110.0",
+    "opentelemetry-api>=1.44.0,<1.46.0",  # fastapi 0.165.x NativeTelemetry breaks on 1.46.0 _logs.get_logger()
     "uvicorn[standard]>=0.29.0",
     "pydantic>=2.7.0",
     "pydantic-settings>=2.2.0",
