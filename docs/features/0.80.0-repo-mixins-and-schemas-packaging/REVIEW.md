@@ -2,9 +2,9 @@
 feature: repo-mixins-and-schemas-packaging
 epic: codebase-modularization-and-budgets
 github_issue: 11
-target_version: TBD
+target_version: 0.80.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 

@@ -19,6 +19,7 @@ from app.schemas.physical import normalize_physical_stance, sanitize_physical_co
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.turn import (
+    CharacterWhisper,
     PostTurnStateDelta,
     PreTurnAnalysis,
     RecalledMemoryItem,
@@ -583,7 +584,6 @@ class TurnsHydrationMixin:
         whispers_list = []
         if "whispers_json" in keys and r["whispers_json"]:
             try:
-                from app.schemas.turn import CharacterWhisper
                 whispers_list = [CharacterWhisper.model_validate(w) for w in json.loads(r["whispers_json"])]
             except Exception:
                 whispers_list = []

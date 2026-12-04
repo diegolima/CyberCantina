@@ -2,16 +2,16 @@
 feature: repo-mixins-and-schemas-packaging
 epic: codebase-modularization-and-budgets
 github_issue: 11
-target_version: TBD
+target_version: 0.80.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-04
 ---
 
 # Feature Requirements Document (FRD)
 ## Repository Mixins & Pydantic Schema Packaging
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`v0.80.0`)  
 **Epic:** [Codebase Modularization & File-Size Budgets](../../epics/codebase-modularization-and-budgets.md)  
 **GitHub Issue:** [#11](https://github.com/diegolima/CyberCantina/issues/11)  
 **Depends On:** Feature #1 ([`0.74.0-code-budgets-and-sqlite-migrations`](../0.74.0-code-budgets-and-sqlite-migrations/FRD.md))

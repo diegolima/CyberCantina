@@ -16,9 +16,10 @@ from app.schemas.world import WorldGlobalRules
 BACKEND_APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
 
-def _top_level_imported_submodules(tree: ast.Module, package_prefix: str) -> set[str]:
+def _top_level_imported_submodules(tree: ast.Module, package_prefix: str, *, file_label: str) -> set[str]:
     """Return runtime intra-package imports excluding if TYPE_CHECKING blocks."""
     deps: set[str] = set()
+    dotted_prefix = f"{package_prefix}."
     for node in tree.body:
         if (
             isinstance(node, ast.If)
@@ -27,8 +28,30 @@ def _top_level_imported_submodules(tree: ast.Module, package_prefix: str) -> set
         ):
             continue
         for sub in ast.walk(node):
-            if isinstance(sub, ast.ImportFrom) and sub.module and sub.module.startswith(package_prefix):
-                deps.add(sub.module)
+            if isinstance(sub, ast.Import):
+                for alias in sub.names:
+                    assert alias.name != package_prefix, (
+                        f"Submodule {file_label} performs runtime package-root import: import {alias.name}"
+                    )
+                    if alias.name.startswith(dotted_prefix):
+                        deps.add(alias.name)
+            elif isinstance(sub, ast.ImportFrom):
+                if sub.level > 0:
+                    if sub.level == 1:
+                        assert sub.module is not None, (
+                            f"Submodule {file_label} performs package-root relative import: from . import ..."
+                        )
+                        deps.add(f"{package_prefix}.{sub.module}")
+                    else:
+                        raise AssertionError(
+                            f"Submodule {file_label} uses multi-level relative import (level={sub.level})"
+                        )
+                elif sub.module == package_prefix:
+                    raise AssertionError(
+                        f"Submodule {file_label} performs runtime package-root import: from {sub.module} import ..."
+                    )
+                elif sub.module and sub.module.startswith(dotted_prefix):
+                    deps.add(sub.module)
     return deps
 
 
@@ -131,7 +154,7 @@ def test_repo_subpackages_preserve_all_exports_and_compat_composites() -> None:
 
 
 def test_cantina_repository_mro_is_linear_and_collision_free() -> None:
-    """CantinaRepository has unique MRO bases without composite wrappers or colliding mixin methods."""
+    """CantinaRepository has all 18 focused mixins, unique MRO bases, and zero colliding methods."""
     import app.db.repos as repos_mod
 
     mro = CantinaRepository.__mro__
@@ -144,6 +167,55 @@ def test_cantina_repository_mro_is_linear_and_collision_free() -> None:
     ):
         assert composite not in mro
     assert mro.count(repos_mod.CampaignMapUpdateMixin) == 1
+
+    focused_mixins = (
+        repos_mod.WorldsReadMixin,
+        repos_mod.WorldsCreateMixin,
+        repos_mod.WorldsUpdateGraphMixin,
+        repos_mod.WorldsUpdateMixin,
+        repos_mod.WorldsMediaMixin,
+        repos_mod.TurnsHydrationMixin,
+        repos_mod.TurnsSaveMixin,
+        repos_mod.TurnsPostClerkMixin,
+        repos_mod.TurnsEpisodesRollbackMixin,
+        repos_mod.TurnsBundlesMixin,
+        repos_mod.CampaignOverridesMixin,
+        repos_mod.CampaignPartiesMixin,
+        repos_mod.CampaignEdgesMixin,
+        repos_mod.CampaignSpatialHydrationMixin,
+        repos_mod.CampaignItemsMixin,
+        repos_mod.CampaignLoreMixin,
+        repos_mod.CampaignLoreEntriesMixin,
+        repos_mod.CampaignPropsMixin,
+    )
+    for mixin in focused_mixins:
+        assert mixin in mro, f"CantinaRepository.__mro__ missing focused mixin {mixin.__name__}"
+        assert mro.count(mixin) == 1, f"Duplicate MRO entry for {mixin.__name__}"
+
+    representative_methods = (
+        "get_world",
+        "create_world_from_draft",
+        "update_world",
+        "add_world_media",
+        "get_turn_node",
+        "save_turn_node",
+        "update_turn_post_clerk",
+        "asave_episodic_chunk",
+        "get_campaign_state_bundle",
+        "override_campaign_location",
+        "create_npc_party",
+        "connect_campaign_locations",
+        "apply_clerk_location_mutation",
+        "update_campaign_map",
+        "toggle_campaign_item_equip",
+        "aupdate_campaign_world_lore",
+        "aupdate_campaign_major_event",
+        "update_campaign_location_props",
+    )
+    for method_name in representative_methods:
+        assert callable(getattr(CantinaRepository, method_name, None)), (
+            f"CantinaRepository missing callable {method_name}"
+        )
 
     # Zero method-name shadowing across concrete mixin modules (excluding __init__ compatibility files)
     seen_methods: dict[str, list[str]] = defaultdict(list)
@@ -170,7 +242,7 @@ def _assert_acyclic_package(pkg_prefix: str, pkg_dir: Path) -> None:
             continue
         mod_name = f"{pkg_prefix}.{py_file.stem}"
         tree = ast.parse(py_file.read_text(encoding="utf-8"))
-        graph[mod_name] = _top_level_imported_submodules(tree, pkg_prefix + ".")
+        graph[mod_name] = _top_level_imported_submodules(tree, pkg_prefix, file_label=mod_name)
 
     color: dict[str, int] = {m: 0 for m in graph}
 
@@ -396,7 +468,8 @@ async def test_async_world_create_and_update_embed_text_monkeypatch(
     empty_repo: CantinaRepository,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """acreate_world_from_draft and aupdate_world route uncached lore embeddings via repository.embed_text."""
+    """Async world and campaign lore ops route uncached embeddings via repository.embed_text."""
+    from app.schemas.character import BaselinePsyche, CharacterWizardDraft
     from app.schemas.world import LocationNodeDraft, LoreNode, WorldLoreNodeDraft, WorldUpdatePayload, WorldWizardDraft
 
     calls: list[str] = []
@@ -457,3 +530,51 @@ async def test_async_world_create_and_update_embed_text_monkeypatch(
     assert updated.name == "Async World v2"
     assert len(calls) == 1
     assert "Harbor Curfew" in calls[0]
+
+    char_rec = empty_repo.create_character_from_draft(
+        CharacterWizardDraft(
+            name="Vesper",
+            tagline="Harbor chronicler",
+            core_persona="Observant and cautious.",
+            baseline_psyche=BaselinePsyche(
+                core_drive="Record truth",
+                core_fear="Censorship",
+                default_want="Track harbor decrees",
+                default_plan="Listen at Pier 1",
+            ),
+            bio="Records decrees.",
+            appearance="Inked coat.",
+        ),
+        world_id=updated.id,
+    )
+    camp = empty_repo.create_campaign(
+        name="Async Lore Camp",
+        world_id=updated.id,
+        character_id=char_rec.id,
+    )
+    calls.clear()
+    bundle = await empty_repo.aupdate_campaign_world_lore(
+        camp.id,
+        [
+            *[
+                WorldLoreNodeDraft(
+                    id=ln.id,
+                    title=ln.title,
+                    category=ln.category,
+                    content=ln.content,
+                    entity_tags=list(ln.entity_tags),
+                )
+                for ln in updated.lore_nodes
+            ],
+            WorldLoreNodeDraft(
+                title="Dockworkers Pact",
+                category="history",
+                content="Night shift solidarity oath.",
+                entity_tags=["dockworkers"],
+            ),
+        ],
+        enforce_unlock=False,
+    )
+    assert any(ln.title == "Dockworkers Pact" for ln in bundle.world_lore_nodes)
+    assert len(calls) == 1
+    assert "Dockworkers Pact" in calls[0]
