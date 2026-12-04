@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.affective import (
     AgencyLevel,
@@ -202,6 +202,41 @@ class CharacterAgentDelta(BaseModel):
             "at the end of this turn. Carry forward verbatim when unchanged; empty string if none."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _salvage_misplaced_physical_fields_from_stance_updates(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        raw_stances = data.get("stance_updates")
+        if not isinstance(raw_stances, dict):
+            return data
+        if not any(
+            str(k).strip().lower() in ("physical_stance", "physical_context")
+            for k in raw_stances
+        ):
+            return data
+        updated = dict(data)
+        cleaned_stances: dict[str, Any] = {}
+        for raw_key, raw_val in raw_stances.items():
+            key_low = str(raw_key).strip().lower()
+            if key_low == "physical_stance":
+                existing_stance = str(updated.get("physical_stance") or "").strip().lower()
+                salvaged_stance = str(raw_val).strip(" \t\r\n.,;:") if raw_val is not None else ""
+                if (
+                    (not existing_stance or existing_stance == "unspecified")
+                    and salvaged_stance
+                ):
+                    updated["physical_stance"] = salvaged_stance
+                continue
+            if key_low == "physical_context":
+                existing_ctx = str(updated.get("physical_context") or "").strip()
+                if not existing_ctx and raw_val is not None and str(raw_val).strip():
+                    updated["physical_context"] = raw_val
+                continue
+            cleaned_stances[raw_key] = raw_val
+        updated["stance_updates"] = cleaned_stances
+        return updated
 
     @field_validator("objective_action", mode="before")
     @classmethod

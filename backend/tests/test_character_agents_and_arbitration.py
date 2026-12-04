@@ -1626,3 +1626,205 @@ def test_heuristic_character_agent_delta_inventory_verbs_and_spatial_follow(
     )
     assert delta2.location_transition == "stay_here"
 
+
+@pytest.mark.asyncio
+async def test_stance_updates_strict_allowlist_salvage_and_self_healing_carry_forward(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enforce strict campaign allow-list on stance_updates, salvage misplaced physical posture, and self-heal carry-forward."""
+    from app.engine.phase5_clerk import run_phase5_post_turn_clerk
+
+    scenario = seed_minimal_scenario(empty_repo, character_name="Kira Vance", with_shards=True)
+    kira = scenario.character
+    viktor, nyx = _create_extra_characters(empty_repo, scenario.world.id)
+    max_char = empty_repo.create_character_from_draft(
+        CharacterWizardDraft(
+            name="Max Sterling",
+            tagline="Deckrunner.",
+            physical_appearance="Lean wire-jacked courier.",
+            core_persona="Quick-witted fixer.",
+            baseline_psyche=BaselinePsyche(
+                default_want="Stay ahead of the syndicate.",
+                default_plan="Watch every exit.",
+                core_drive="Survive on his own terms.",
+                core_fear="Getting cornered without an uplink.",
+            ),
+        ),
+        world_id=scenario.world.id,
+    )
+
+    # 1. Strict allow-list in normalize_stance_updates
+    norm = normalize_stance_updates(
+        {
+            "physical_stance": "standing.",
+            "physical_context": "Behind the desk.",
+            "mood_label": "Warmly calculating.",
+            "Student Council": "Controls hallway access.",
+            "Random Barista": "Pours decent espresso.",
+            "East Wing": "Suspicious corridor.",
+            "max_tokens": "Should NOT token-match Max Sterling.",
+            "__narrator__": "Ignored narrator.",
+            "Kira": "Ignored self short name.",
+            "Jake": "Persona alias maps to user.",
+            "Viktor Kroll": "Respects his grit.",
+            nyx.id: "Trusts her calm.",
+            "Max": "Token-bounded first name matches Max Sterling.",
+        },
+        self_id=kira.id,
+        self_name=kira.name,
+        persona_name="Jake Hale",
+        known_characters=[kira, viktor, nyx, max_char],
+    )
+    assert set(norm.keys()) == {"user", viktor.id, nyx.id, max_char.id}
+    assert "physical_stance" not in norm
+    assert "physical_context" not in norm
+    assert "max_tokens" not in norm
+    assert "Random Barista" not in norm
+    assert "Kira" not in norm
+
+    # 2. CharacterAgentDelta salvages misplaced physical_stance/physical_context when top-level posture is unset
+    salvaged = CharacterAgentDelta.model_validate(
+        {
+            "mood_label": "Poised guard",
+            "stance_updates": {
+                "physical_stance": "standing.",
+                "physical_context": "Behind the oak desk, hands folded",
+                "user": "Measured curiosity.",
+            },
+        }
+    )
+    assert salvaged.physical_stance == "standing"
+    assert salvaged.physical_context == "Behind the oak desk, hands folded"
+    assert salvaged.stance_updates == {"user": "Measured curiosity."}
+
+    # Does NOT overwrite already-populated top-level posture
+    preserved = CharacterAgentDelta.model_validate(
+        {
+            "mood_label": "Poised guard",
+            "physical_stance": "sitting",
+            "physical_context": "leaning back in leather chair",
+            "stance_updates": {
+                "physical_stance": "standing.",
+                "physical_context": "Behind the oak desk",
+                "user": "Watching closely.",
+            },
+        }
+    )
+    assert preserved.physical_stance == "sitting"
+    assert preserved.physical_context == "leaning back in leather chair"
+    assert preserved.stance_updates == {"user": "Watching closely."}
+
+    # 3. End-to-end Phase 5 self-healing carry-forward: polluted prev_state.relationship_notes + polluted LLM output
+    bundle0 = empty_repo.get_campaign_state_bundle(scenario.campaign.id)
+    root_turn = bundle0.active_branch_turns[-1]
+    start_loc = scenario.locations[0]
+    neighbors = empty_repo.get_neighbor_locations(scenario.world.id, start_loc.id)
+
+    polluted_prev_state = bundle0.current_character_state.model_copy(
+        update={
+            "relationship_notes": {
+                "user": "Trusted ally.",
+                "physical_stance": "standing.",
+                "physical_context": "Behind the desk",
+                "Unindexed Stranger": "Never seen before.",
+            }
+        }
+    )
+    polluted_prior_turn = empty_repo.save_turn_node(
+        turn_id="turn_rel_polluted_prior",
+        campaign_id=scenario.campaign.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        user_message="Let's step into the room.",
+        actor_id=kira.id,
+        raw_prose="Kira enters and stands behind the desk.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(spatial_intent="stay"),
+        world_snapshot=bundle0.current_world_snapshot,
+        character_state=polluted_prev_state,
+        recalled_items=[],
+    )
+    turn1 = empty_repo.save_turn_node(
+        turn_id="turn_rel_heal",
+        campaign_id=scenario.campaign.id,
+        parent_turn_id=polluted_prior_turn.id,
+        depth_index=2,
+        user_message="Kira, what do you make of this?",
+        actor_id=kira.id,
+        raw_prose="Kira leans over the desk and watches Jake closely.",
+        cognition=CognitionBlock(
+            recall="Prior discussion.",
+            feeling="Measured focus.",
+            want="Test Jake's intentions.",
+            plan="Keep eye contact.",
+        ),
+        pre_turn=PreTurnAnalysis(spatial_intent="stay"),
+        world_snapshot=bundle0.current_world_snapshot,
+        character_state=polluted_prev_state,
+        recalled_items=[],
+    )
+
+    async def _mock_phase5_llm(_messages, schema_cls, **_kwargs):
+        if schema_cls is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=2, transition_type="stay")
+        if schema_cls is CharacterAgentDelta:
+            # Emulate validator + agent path with polluted stance_updates (even bypassing model_validate)
+            return CharacterAgentDelta.model_construct(
+                mood_label="Measured focus",
+                affect_tone="warm",
+                affect_intensity="low",
+                affect_agency="steady",
+                scene_threat="none",
+                scene_coping="adequate",
+                goal_congruence="mild_pos",
+                scene_surprise="calm",
+                relational_events=[],
+                valence_delta=0.0,
+                arousal_delta=0.0,
+                updated_want="Assess Jake.",
+                objective_action="keep",
+                objective_summary=None,
+                objective_deadline_cue=None,
+                stance_updates={
+                    "physical_stance": "leaning.",
+                    "physical_context": "Over the desk.",
+                    "user": "Cautiously receptive.",
+                    "Hallucinated Ghost": "Should be dropped.",
+                },
+                items_equipped=[],
+                items_unequipped=[],
+                items_obtained=[],
+                items_removed=[],
+                location_transition="stay_here",
+                target_location_id=None,
+                new_memories=[],
+                persona_secrets_disclosed_to={},
+                physical_stance="leaning",
+                physical_context="over the desk",
+            )
+        raise AssertionError(f"Unexpected schema {schema_cls}")
+
+    monkeypatch.setattr(llm_client, "complete_structured", _mock_phase5_llm)
+    updated_turn, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=scenario.campaign.id,
+        world_id=scenario.world.id,
+        character=kira,
+        completed_turn=turn1,
+        active_location=start_loc,
+        neighbors=neighbors,
+        present_characters=[kira],
+        all_participants=[kira],
+        dispatch_mode="sequential",
+    )
+    rel_notes = updated_turn.character_state.relationship_notes
+    assert set(rel_notes.keys()) == {"user"}
+    assert "Cautiously receptive." in rel_notes["user"]
+    assert "physical_stance" not in rel_notes
+    assert "physical_context" not in rel_notes
+    assert "Unindexed Stranger" not in rel_notes
+    assert "Hallucinated Ghost" not in rel_notes
+    assert updated_turn.character_state.care_state is not None
+    assert set(updated_turn.character_state.care_state.relations.keys()) == {"user"}
+
+

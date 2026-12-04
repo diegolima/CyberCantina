@@ -29,13 +29,19 @@ from app.schemas.character import CharacterRecord, CharacterStateSnapshot, norma
 from app.schemas.physical import resolve_post_turn_physical_state
 
 
+def _allowed_rel_targets(ctx: ClerkTurnContext, char_id: str) -> set[str]:
+    return {"user", *(p.id for p in ctx.known_participants if p.id != char_id)}
+
+
 def _reconcile_narrator_characters(ctx: ClerkTurnContext) -> None:
     for ch in ctx.scene_characters:
         prev_st = ctx.prev_states_by_char[ch.id]
+        allowed_targets = _allowed_rel_targets(ctx, ch.id)
         prior_care = ensure_snapshot_care_state(
             prev_st,
             ch.baseline_psyche,
             elapsed_minutes=ctx.prior_elapsed,
+            allowed_target_ids=allowed_targets,
         )
         projected_care = project_care_to_minute(
             prior_care,
@@ -73,7 +79,9 @@ def _reconcile_narrator_characters(ctx: ClerkTurnContext) -> None:
             active_plan=prev_st.active_plan,
             arc_objective=prev_st.arc_objective,
             movement_plan=prev_st.movement_plan,
-            relationship_notes=dict(prev_st.relationship_notes),
+            relationship_notes={
+                k: v for k, v in prev_st.relationship_notes.items() if k in allowed_targets
+            },
             equipped=list(prev_st.equipped),
             inventory=list(prev_st.inventory),
             unlocked_persona_keys=list(prev_st.unlocked_persona_keys),
@@ -133,7 +141,12 @@ def _prepare_single_char_snapshot(
         if (char_cog and char_cog.plan and not char_cog.skipped)
         else prev_st.active_plan
     )
-    merged_rel = {**prev_st.relationship_notes, **c_delta.stance_updates}
+    allowed_rel_targets = _allowed_rel_targets(ctx, ch.id)
+    merged_rel = {
+        k: v
+        for k, v in {**prev_st.relationship_notes, **c_delta.stance_updates}.items()
+        if k in allowed_rel_targets
+    }
     new_equipped, new_inventory = apply_character_inventory_delta(
         existing_equipped=prev_st.equipped,
         existing_inventory=prev_st.inventory,
@@ -154,6 +167,7 @@ def _prepare_single_char_snapshot(
         prev_st,
         ch.baseline_psyche,
         elapsed_minutes=ctx.prior_elapsed,
+        allowed_target_ids=allowed_rel_targets,
     )
     char_idle_elapsed = max(
         ctx.turn_elapsed,
@@ -267,6 +281,7 @@ def _reconcile_single_scene_character(
         prev_st,
         ch.baseline_psyche,
         elapsed_minutes=ctx.prior_elapsed,
+        allowed_target_ids=_allowed_rel_targets(ctx, ch.id),
     )
     post_care, witness_evs = resolve_post_turn_care_state(
         prior_care,
@@ -316,10 +331,12 @@ def _apply_remote_whisper_care_updates(ctx: ClerkTurnContext) -> None:
                 "target_location_id": None,
             }
         )
+        rem_allowed = _allowed_rel_targets(ctx, rem_char.id)
         rem_prior_care = ensure_snapshot_care_state(
             rem_prev,
             rem_char.baseline_psyche,
             elapsed_minutes=ctx.prior_elapsed,
+            allowed_target_ids=rem_allowed,
         )
         rem_post_care, _ = resolve_post_turn_care_state(
             rem_prior_care,
@@ -335,7 +352,16 @@ def _apply_remote_whisper_care_updates(ctx: ClerkTurnContext) -> None:
             allowed_target_ids={"user"},
             character_name_map=ctx.char_name_map,
         )
-        rem_snap = rem_prev.model_copy(update={"turn_id": ctx.completed_turn.id})
+        rem_snap = rem_prev.model_copy(
+            update={
+                "turn_id": ctx.completed_turn.id,
+                "relationship_notes": {
+                    k: v
+                    for k, v in rem_prev.relationship_notes.items()
+                    if k in rem_allowed
+                },
+            }
+        )
         ctx.updated_states_by_char[rem_char.id] = materialize_snapshot_with_care(
             rem_snap, rem_post_care
         )

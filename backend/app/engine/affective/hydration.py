@@ -12,7 +12,7 @@ from app.schemas.character import (
     BaselinePsyche,
     CharacterStateSnapshot,
 )
-from collections.abc import Mapping
+from collections.abc import Mapping, Set as AbstractSet
 
 from app.engine.affective.lexical import (
     _edge_compact_summary,
@@ -155,6 +155,7 @@ def hydrate_legacy_care_state(
     relationship_notes: Mapping[str, str],
     psyche: BaselinePsyche,
     elapsed_minutes: int = 0,
+    allowed_target_ids: AbstractSet[str] | None = None,
 ) -> AffectiveCareState:
     """Deterministically upgrade a pre-CARE SQLite row (affective_state_json == '{}')."""
     seeded = seed_initial_care_state(
@@ -167,6 +168,8 @@ def hydrate_legacy_care_state(
             continue
         canon_key = "user" if key.lower() in _USER_ALIASES else key
         if canon_key.lower() in _NARRATOR_ALIASES:
+            continue
+        if allowed_target_ids is not None and canon_key not in allowed_target_ids:
             continue
         relations[canon_key] = _infer_edge_from_legacy_note(
             canon_key, str(raw_note or "").strip(), seeded.active_worldview
@@ -187,14 +190,19 @@ def ensure_snapshot_care_state(
     psyche: BaselinePsyche,
     *,
     elapsed_minutes: int = 0,
+    allowed_target_ids: AbstractSet[str] | None = None,
 ) -> AffectiveCareState:
     """Return snapshot.care_state if present (syncing any newly injected relationship_notes), else hydrate."""
     if snapshot.care_state is not None:
         care = snapshot.care_state
-        raw_notes = snapshot.relationship_notes or {}
-        if not raw_notes:
-            return care
         updated_rels: dict[str, RelationalEdge] | None = None
+        if allowed_target_ids is not None and any(
+            k not in allowed_target_ids for k in care.relations
+        ):
+            updated_rels = {
+                k: v for k, v in care.relations.items() if k in allowed_target_ids
+            }
+        raw_notes = snapshot.relationship_notes or {}
         for raw_key, raw_note in raw_notes.items():
             key = str(raw_key or "").strip()
             if not key:
@@ -202,8 +210,11 @@ def ensure_snapshot_care_state(
             canon_key = "user" if key.lower() in _USER_ALIASES else key
             if canon_key.lower() in _NARRATOR_ALIASES:
                 continue
+            if allowed_target_ids is not None and canon_key not in allowed_target_ids:
+                continue
             note_str = str(raw_note or "").strip()
-            existing = care.relations.get(canon_key)
+            active_rels = updated_rels if updated_rels is not None else care.relations
+            existing = active_rels.get(canon_key)
             if existing is None:
                 if updated_rels is None:
                     updated_rels = dict(care.relations)
@@ -235,6 +246,7 @@ def ensure_snapshot_care_state(
         relationship_notes=snapshot.relationship_notes,
         psyche=psyche,
         elapsed_minutes=elapsed_minutes,
+        allowed_target_ids=allowed_target_ids,
     )
 
 

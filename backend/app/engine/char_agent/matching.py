@@ -299,7 +299,7 @@ def normalize_stance_updates(
     persona_name: str | None = None,
     known_characters: list[CharacterRecord] | None = None,
 ) -> dict[str, str]:
-    """Resolve raw target labels in stance_updates to canonical 'user' or character.id keys."""
+    """Enforce strict allow-list of 'user' and known campaign character IDs (excluding self) on stance_updates."""
     if not raw_stances:
         return {}
     chars = known_characters or []
@@ -334,23 +334,22 @@ def normalize_stance_updates(
                     canonical_key = ch.id
                     break
             if canonical_key is None:
+                target_tokens = set(re.findall(r"[a-z0-9]+", t_low))
                 matches = [
                     ch
                     for ch in chars
-                    if len(ch.name.split()[0]) >= 3
+                    if ch.name.strip()
+                    and len(ch.name.split()[0]) >= 3
                     and (
                         ch.name.split()[0].lower() == t_low
-                        or ch.name.split()[0].lower() in t_low
+                        or ch.name.split()[0].lower() in target_tokens
                     )
                 ]
                 if len(matches) == 1:
                     canonical_key = matches[0].id
 
         if canonical_key is None:
-            # Allow minor unindexed NPC names in clean Title Case, avoiding self
-            if self_name and self_name.split()[0].lower() == t_low:
-                continue
-            canonical_key = target_clean
+            continue
 
         if canonical_key != self_id:
             normalized[canonical_key] = note_clean
