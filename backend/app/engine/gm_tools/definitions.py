@@ -1,0 +1,319 @@
+"""GM Talk tool schemas, prompt addenda, budgets, and status formatting."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any
+
+from app.schemas.gm import GmSourceRef
+from app.schemas.llm_tools import LlmToolDefinition
+from app.schemas.world import WORLD_LORE_CATEGORIES
+
+MAX_GM_TOOL_ROUNDS = 4
+MAX_GM_TOOL_CALLS_PER_TURN = 6
+MAX_GM_PROPOSALS_PER_TURN = 3
+
+
+def _facade_attr(name: str, default: Any) -> Any:
+    """Resolve monkeypatchable attributes from `app.engine.gm_tools` facade if loaded."""
+    facade = sys.modules.get("app.engine.gm_tools")
+    if facade is not None and hasattr(facade, name):
+        return getattr(facade, name)
+    return default
+
+
+GM_TOOLS_SYSTEM_ADDENDUM = (
+    "=== AGENTIC TOOLS POLICY ===\n"
+    "- You have read-only lookup tools (`search_world_codex`, `get_world_codex_entry`, `search_campaign_turns`, "
+    "`get_campaign_turns`, `get_campaign_entity`, `get_movement_plans`) to inspect earlier turns, Codex entries, off-screen routes/routines, or entities not shown in recent context.\n"
+    "- You also have `propose_world_lore_entry` and `propose_movement_plan`, which present editable confirmation cards to the player (neither saves automatically).\n"
+    "- Call `search_world_codex` before proposing a new Codex entry so you avoid duplicates; call `get_movement_plans` before proposing a movement/routine change so you see valid location IDs and current plans.\n"
+    "- ONLY call `propose_world_lore_entry` when the player explicitly asks to add, save, create, draft, or update a World Codex entry. "
+    "ONLY call `propose_movement_plan` when the player explicitly asks to create, set, adjust, or clear an NPC or party route/routine. "
+    "Do NOT call either proposal tool for purely exploratory questions.\n"
+    "- Never write OOC turn numbers inside `content` (use `source_turns` instead). After calling a proposal tool, "
+    "tell the player the draft card is ready for review and confirmation—never claim it is already saved."
+)
+
+GM_TOOLS_MECHANICS_ADDENDUM = (
+    "- You ALSO have `lookup_game_rules(query)` for CyberCantina application and simulation mechanics "
+    "(CARE emotions/bonds/half-lives, d20 modes & tiers, `/choice`, whispers/privacy, parties, map links & travel math, "
+    "3-tier memory & Context Health, timelines/bookmarks, GM Mode & Neuromancer).\n"
+    "- Use `lookup_game_rules` ONLY for CyberCantina game/engine rules—NEVER for in-world story canon or faction rules, "
+    "and NEVER pass game mechanics into `propose_world_lore_entry`."
+)
+
+GM_MECHANICS_TOOL_DEFINITION = LlmToolDefinition(
+    name="lookup_game_rules",
+    description=(
+        "Look up CyberCantina app and simulation rules (CARE emotions/bonds/half-lives, d20 modes & outcome tiers, "
+        "/choice, whispers & privacy, parties, map links & travel math, 3-tier memory & Context Health, "
+        "timelines/bookmarks, GM Mode & Neuromancer). Do NOT use for in-world story lore or faction rules. "
+        "Returns matched article summaries, scales, and Under the Hood constants in one call."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Game mechanic topic, command, or keyword (e.g., 'composure half-life', 'd20 critical failure', '/choice gates', 'travel speed modifier').",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3,
+                "default": 2,
+                "description": "Maximum number of matched mechanic articles to return (1-3).",
+            },
+        },
+        "required": ["query"],
+    },
+)
+
+GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
+    LlmToolDefinition(
+        name="search_world_codex",
+        description=(
+            "Search active-branch World Codex entries by keyword, tag, or category. "
+            "Use this to check existing canon and avoid duplicate Codex proposals."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords, entity name, or topic to search."},
+                "category": {
+                    "type": "string",
+                    "enum": list(WORLD_LORE_CATEGORIES),
+                    "description": "Optional World Codex category filter.",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 12, "default": 8},
+            },
+            "required": ["query"],
+        },
+    ),
+    LlmToolDefinition(
+        name="get_world_codex_entry",
+        description="Read the full text and tags of a single World Codex entry by ID or title.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "lore_id": {"type": "string", "description": "Exact LoreNode ID if known."},
+                "title": {"type": "string", "description": "Exact or partial World Codex entry title."},
+            },
+        },
+    ),
+    LlmToolDefinition(
+        name="search_campaign_turns",
+        description=(
+            "Search earlier turns along the active timeline branch by keywords. "
+            "Useful when looking up past encounters or details older than working memory."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords or names to find in past turns."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 8, "default": 5},
+            },
+            "required": ["query"],
+        },
+    ),
+    LlmToolDefinition(
+        name="get_campaign_turns",
+        description="Read verbatim active-branch turn records across an inclusive turn-number range (max 6 turns per call).",
+        parameters={
+            "type": "object",
+            "properties": {
+                "start_turn": {"type": "integer", "minimum": 0, "description": "Starting branch turn number."},
+                "end_turn": {"type": "integer", "minimum": 0, "description": "Ending branch turn number (inclusive)."},
+            },
+            "required": ["start_turn", "end_turn"],
+        },
+    ),
+    LlmToolDefinition(
+        name="get_campaign_entity",
+        description="Look up permitted details of a campaign character, player persona, visited location, or visited container.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["character", "persona", "location", "container"],
+                    "description": "Entity kind to inspect.",
+                },
+                "query": {"type": "string", "description": "Entity name or ID."},
+            },
+            "required": ["kind", "query"],
+        },
+    ),
+    LlmToolDefinition(
+        name="propose_world_lore_entry",
+        description=(
+            "Present a tentative World Codex entry card for the player to edit, confirm, or cancel. "
+            "Call ONLY on explicit player request to add/save/create/draft/update a Codex entry."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": list(WORLD_LORE_CATEGORIES),
+                    "description": "World Codex category (enemies/hazards -> 'threat', notable NPCs -> 'figure', devices/items -> 'artifact').",
+                },
+                "title": {"type": "string", "description": "Concise in-universe Codex title (<= 120 chars)."},
+                "entity_tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "3 to 8 concise retrieval keywords.",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Concise in-universe encyclopedia prose (<= 2000 chars). Do NOT include OOC turn citations.",
+                },
+                "source_turns": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Optional supporting turn numbers for UI provenance only.",
+                },
+                "replace_lore_id": {
+                    "type": "string",
+                    "description": "Optional existing World Codex entry ID when updating an existing entry.",
+                },
+            },
+            "required": ["category", "title", "entity_tags", "content"],
+        },
+    ),
+    LlmToolDefinition(
+        name="get_movement_plans",
+        description=(
+            "Inspect active NPC-party and solo-character movement plans, live Mode 2 schedule status/lateness, "
+            "clock parseability, and permitted routable locations on the current branch."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "unit_query": {
+                    "type": "string",
+                    "description": "Optional character or NPC party name/ID filter.",
+                },
+                "include_routable_locations": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Include allowed routable location IDs and names.",
+                },
+            },
+            "required": [],
+        },
+    ),
+    LlmToolDefinition(
+        name="propose_movement_plan",
+        description=(
+            "Present a tentative confirmation card to set, update, or clear a Mode 1 ('manual') route or "
+            "Mode 2 ('routine') daily clock schedule for a solo NPC or NPC party. Never mutates campaign state until confirmed."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "unit_kind": {
+                    "type": "string",
+                    "enum": ["party", "character"],
+                    "description": "Target unit type ('party' for an NPC-only group, 'character' for a solo NPC).",
+                },
+                "unit_id_or_name": {
+                    "type": "string",
+                    "description": "Exact ID or name of the NPC party or solo character.",
+                },
+                "action": {
+                    "type": "string",
+                    "enum": ["set", "clear"],
+                    "default": "set",
+                    "description": "'set' to create/replace a route or routine; 'clear' to remove it.",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["routine", "manual"],
+                    "default": "routine",
+                    "description": "'routine' (Mode 2 HH:MM daily schedule) or 'manual' (Mode 1 waypoints).",
+                },
+                "routine_entries": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "target_time": {"type": "string", "description": "HH:MM 24-hour time."},
+                            "location_id": {"type": "string", "description": "Permitted destination location ID."},
+                            "label": {"type": "string", "description": "Optional short activity label."},
+                        },
+                        "required": ["target_time", "location_id"],
+                    },
+                    "description": "Chronological stops when action == 'set' and mode == 'routine'.",
+                },
+                "target_location_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ordered waypoint location IDs when action == 'set' and mode == 'manual'.",
+                },
+                "loop": {"type": "boolean", "default": False},
+                "dwell_minutes": {"type": "integer", "minimum": 0, "maximum": 10080, "default": 0},
+                "unit_speed_modifier": {"type": "number", "minimum": 0.25, "maximum": 10.0, "default": 1.0},
+                "rationale": {"type": "string", "description": "Concise 1-sentence note explaining this route proposal."},
+            },
+            "required": ["unit_kind", "unit_id_or_name", "action"],
+        },
+    ),
+]
+
+
+def describe_gm_tool_status(tool_name: str, args: dict[str, Any] | None = None) -> str:
+    """Return a concise, human-readable status label for SSE `tool_status` events."""
+    a = args or {}
+    if tool_name == "search_world_codex":
+        return "Searching World Codex…"
+    if tool_name == "get_world_codex_entry":
+        return "Reading Codex entry…"
+    if tool_name == "search_campaign_turns":
+        return "Searching campaign turns…"
+    if tool_name == "get_campaign_turns":
+        try:
+            lo = int(a.get("start_turn", 0))
+            hi = int(a.get("end_turn", lo))
+            if hi < lo:
+                lo, hi = hi, lo
+            return f"Checking Turn {lo}…" if lo == hi else f"Checking Turns {lo}–{hi}…"
+        except (TypeError, ValueError):
+            return "Checking campaign turns…"
+    if tool_name == "get_campaign_entity":
+        return "Inspecting campaign records…"
+    if tool_name == "propose_world_lore_entry":
+        return "Preparing World Codex proposal…"
+    if tool_name == "get_movement_plans":
+        return "Inspecting movement routes & routines…"
+    if tool_name == "propose_movement_plan":
+        return "Preparing movement plan proposal…"
+    if tool_name == "lookup_game_rules":
+        return "Checking CyberCantina game rules…"
+    return "Running GM lookup…"
+
+
+def _dedupe_sources(sources: list[GmSourceRef]) -> list[GmSourceRef]:
+    seen: set[tuple[str, str]] = set()
+    out: list[GmSourceRef] = []
+    for s in sources:
+        key = (s.kind, s.id)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    return out
+
+
+def _is_base_world_node(
+    lore_id: str,
+    campaign_id: str | None,
+    origin_lore_id: str | None,
+    base_ids: set[str],
+) -> bool:
+    return (
+        campaign_id is None
+        or lore_id in base_ids
+        or (origin_lore_id is not None and origin_lore_id in base_ids)
+    )

@@ -1,0 +1,578 @@
+"""Codex, campaign turn, entity, game rules, and Codex proposal tool handlers."""
+
+from __future__ import annotations
+
+from typing import Any
+import uuid
+
+from app.db.repos.base import utc_now_iso
+from app.db.repos.turns import resolve_effective_location_props
+from app.db.repository import CantinaRepository
+from app.engine.game_mechanics import (
+    format_mechanics_tool_result,
+    get_subcategory_map,
+    load_mechanics_catalog,
+    search_mechanics_articles,
+)
+from app.engine.gm_codex import find_world_codex_duplicates
+from app.engine.gm_talk import (
+    _BranchVisibility,
+    _collapse_inline,
+    _container_breadcrumb,
+    _format_character_detail,
+    _format_turn_prose_snippet,
+    _is_lore_visible,
+    _visible_location_exits_for_gm,
+)
+from app.engine.gm_tools.definitions import (
+    MAX_GM_PROPOSALS_PER_TURN,
+    _facade_attr,
+    _is_base_world_node,
+)
+from app.engine.movement import mask_movement_plan_for_player
+from app.schemas.gm import (
+    GmCodexProposal,
+    GmMovementProposal,
+    GmSourceRef,
+    GmWorldLoreDraftLLMOutput,
+)
+from app.schemas.turn import CampaignStateBundle
+from app.schemas.world import LoreNode, WorldLoreNodeDraft
+
+ToolResult = tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | GmMovementProposal | None]
+
+
+async def _tool_search_world_codex(
+    repo: CantinaRepository,
+    *,
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+    base_world_ids: set[str],
+    visible_world_nodes: list[LoreNode],
+    args: dict[str, Any],
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    query = str(args.get("query") or "").strip()
+    cat_filter = str(args.get("category") or "").strip().lower() or None
+    try:
+        limit = max(1, min(12, int(args.get("limit") or 8)))
+    except (TypeError, ValueError):
+        limit = 8
+
+    q_tokens = [tok for tok in query.lower().split() if len(tok) >= 2]
+    world_nodes_by_id = {ln.id: ln for ln in visible_world_nodes}
+    scored: dict[str, tuple[int, Any]] = {}
+
+    for ln in visible_world_nodes:
+        if cat_filter and ln.category != cat_filter:
+            continue
+        title_low = ln.title.lower()
+        tags_low = " ".join(ln.entity_tags).lower()
+        content_low = ln.content.lower()
+        score = 0
+        if query and query.lower() in title_low:
+            score += 10
+        for tok in q_tokens:
+            if tok in title_low:
+                score += 4
+            if tok in tags_low:
+                score += 3
+            if tok in content_low:
+                score += 1
+        if not query or score > 0:
+            scored[ln.id] = (score, ln)
+
+    if query:
+        try:
+            vec_hits = await repo.vector_store.search_memories(
+                queries=[query],
+                mentioned_entities=q_tokens[:5],
+                world_id=bundle.campaign.world_id,
+                character_id="__gm_talk__",
+                campaign_id=bundle.campaign.id,
+                valid_branch_turn_ids=vis.valid_turn_ids,
+                top_k=limit,
+            )
+            for hit in vec_hits:
+                if hit.source_type != "lore" or hit.id not in world_nodes_by_id:
+                    continue
+                ln = world_nodes_by_id[hit.id]
+                if cat_filter and ln.category != cat_filter:
+                    continue
+                prev_score = scored.get(ln.id, (0, ln))[0]
+                scored[ln.id] = (prev_score + 5, ln)
+        except Exception:
+            pass
+
+    ranked = sorted(scored.values(), key=lambda item: (-item[0], item[1].title.lower()))[:limit]
+    results = []
+    for _, ln in ranked:
+        is_base = _is_base_world_node(ln.id, ln.campaign_id, ln.origin_lore_id, base_world_ids)
+        results.append(
+            {
+                "id": ln.id,
+                "title": ln.title,
+                "category": ln.category,
+                "entity_tags": list(ln.entity_tags),
+                "snippet": _collapse_inline(ln.content, 220),
+                "is_base_world": is_base,
+            }
+        )
+        sources.append(GmSourceRef(kind="lore", id=ln.id, label=ln.title))
+    return {"entries": results, "total_world_codex": len(visible_world_nodes)}, sources, None
+
+
+def _tool_get_world_codex_entry(
+    *,
+    base_world_ids: set[str],
+    visible_world_nodes: list[LoreNode],
+    args: dict[str, Any],
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    lore_id = str(args.get("lore_id") or "").strip()
+    title = str(args.get("title") or "").strip()
+    target = None
+    if lore_id:
+        target = next((ln for ln in visible_world_nodes if ln.id == lore_id), None)
+    if target is None and title:
+        title_low = title.lower()
+        target = next((ln for ln in visible_world_nodes if ln.title.lower() == title_low), None)
+        if target is None:
+            target = next((ln for ln in visible_world_nodes if title_low in ln.title.lower()), None)
+    if target is None:
+        return {"error": "World Codex entry not found."}, sources, None
+    sources.append(GmSourceRef(kind="lore", id=target.id, label=target.title))
+    return (
+        {
+            "id": target.id,
+            "title": target.title,
+            "category": target.category,
+            "entity_tags": list(target.entity_tags),
+            "content": target.content,
+            "is_base_world": _is_base_world_node(
+                target.id, target.campaign_id, target.origin_lore_id, base_world_ids
+            ),
+        },
+        sources,
+        None,
+    )
+
+
+def _tool_search_campaign_turns(
+    *,
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+    args: dict[str, Any],
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    query = str(args.get("query") or "").strip()
+    try:
+        limit = max(1, min(8, int(args.get("limit") or 5)))
+    except (TypeError, ValueError):
+        limit = 5
+    q_tokens = [tok for tok in query.lower().split() if len(tok) >= 2]
+    matches: list[tuple[int, Any]] = []
+    for turn in bundle.active_branch_turns:
+        parts = [turn.user_message or "", turn.raw_prose or "", turn.user_note or ""]
+        if vis.unlock_lore:
+            if turn.cognitions:
+                parts.extend(f"{c.want} {c.feeling} {c.recall}" for c in turn.cognitions.values())
+            elif turn.cognition:
+                parts.append(f"{turn.cognition.want} {turn.cognition.feeling} {turn.cognition.recall}")
+        hay = " ".join(parts).lower()
+        score = sum(1 for tok in q_tokens if tok in hay)
+        if query and query.lower() in hay:
+            score += 4
+        if not query or score > 0:
+            matches.append((score, turn))
+    matches.sort(key=lambda item: (-item[0], -item[1].depth_index))
+    turns_out = []
+    for _, turn in matches[:limit]:
+        loc_obj = vis.loc_by_id.get(turn.world_snapshot.active_location_id)
+        loc_name = loc_obj.name if loc_obj else turn.world_snapshot.active_location_id
+        turns_out.append(
+            {
+                "turn_number": turn.depth_index,
+                "turn_id": turn.id,
+                "timestamp": turn.world_snapshot.world_timestamp,
+                "location": loc_name,
+                "snippet": _format_turn_prose_snippet(turn, include_cognition=vis.unlock_lore, max_chars=550),
+            }
+        )
+        sources.append(GmSourceRef(kind="turn", id=turn.id, label=f"Turn {turn.depth_index}"))
+    return {"turns": turns_out}, sources, None
+
+
+def _tool_get_campaign_turns(
+    *,
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+    args: dict[str, Any],
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    try:
+        start_t = int(args.get("start_turn", 0))
+        end_t = int(args.get("end_turn", start_t))
+    except (TypeError, ValueError):
+        return {"error": "Invalid turn range."}, sources, None
+    if end_t < start_t:
+        start_t, end_t = end_t, start_t
+    if end_t - start_t > 5:
+        end_t = start_t + 5
+    turns_out = []
+    for turn in bundle.active_branch_turns:
+        if start_t <= turn.depth_index <= end_t:
+            turns_out.append(
+                {
+                    "turn_number": turn.depth_index,
+                    "turn_id": turn.id,
+                    "detail": _format_turn_prose_snippet(
+                        turn, include_cognition=vis.unlock_lore, max_chars=1400
+                    ),
+                }
+            )
+            sources.append(GmSourceRef(kind="turn", id=turn.id, label=f"Turn {turn.depth_index}"))
+    return {"turns": turns_out}, sources, None
+
+
+def _lookup_entity_persona(bundle: CampaignStateBundle, query: str) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    persona = bundle.campaign.persona_snapshot
+    player_turn_state = bundle.current_persona_turn_state
+    stance = player_turn_state.physical_stance if player_turn_state is not None else "unspecified"
+    ctx = player_turn_state.physical_context if player_turn_state is not None else ""
+    if persona and (query in persona.name.lower() or query == persona.id.lower() or query in ("player", "you")):
+        sources.append(GmSourceRef(kind="persona", id=persona.id, label=persona.name))
+        eq_list = player_turn_state.equipped if player_turn_state is not None else persona.equipped
+        inv_list = player_turn_state.inventory if player_turn_state is not None else persona.inventory
+        return (
+            {
+                "kind": "persona",
+                "id": persona.id,
+                "name": persona.name,
+                "tagline": persona.tagline,
+                "bio": persona.persona_bio,
+                "equipped": [it.name for it in eq_list],
+                "inventory": [it.name for it in inv_list],
+                "physical_stance": stance,
+                "physical_context": ctx,
+            },
+            sources,
+            None,
+        )
+    if persona is None and query in ("player", "you"):
+        return (
+            {
+                "kind": "persona",
+                "id": "user",
+                "name": "Player",
+                "tagline": "",
+                "bio": "",
+                "equipped": [it.name for it in (player_turn_state.equipped if player_turn_state else [])],
+                "inventory": [it.name for it in (player_turn_state.inventory if player_turn_state else [])],
+                "physical_stance": stance,
+                "physical_context": ctx,
+            },
+            sources,
+            None,
+        )
+    return {"error": "Persona not found."}, sources, None
+
+
+def _lookup_entity_character(
+    repo: CantinaRepository,
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+    query: str,
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    matches = [
+        c
+        for c in bundle.character_records.values()
+        if query == c.id.lower() or query in c.name.lower()
+    ]
+    if not matches:
+        return {"error": "Character not found."}, sources, None
+    char = matches[0]
+    state = bundle.character_states.get(char.id)
+    serialized_mp: dict[str, Any] | None = None
+    if state is not None and state.movement_plan is not None:
+        if vis.unlock_lore:
+            serialized_mp = state.movement_plan.model_dump()
+        else:
+            try:
+                world_edges = repo.get_world(
+                    bundle.campaign.world_id,
+                    owner_id=bundle.campaign.owner_id,
+                    valid_turn_ids={t.id for t in bundle.active_branch_turns},
+                    campaign_id=bundle.campaign.id,
+                ).edges
+            except Exception:
+                world_edges = bundle.visible_edges
+            masked_mp = mask_movement_plan_for_player(
+                state.movement_plan,
+                edges=world_edges,
+                revealed_edge_ids=vis.revealed_edge_ids,
+                revealed_edge_pairs=vis.revealed_edge_pairs,
+                non_secret_reachable_ids=vis.non_secret_reachable_ids,
+            )
+            serialized_mp = masked_mp.model_dump() if masked_mp is not None else None
+    sources.append(GmSourceRef(kind="character", id=char.id, label=char.name))
+    return (
+        {
+            "kind": "character",
+            "id": char.id,
+            "name": char.name,
+            "physical_stance": state.physical_stance if state is not None else "unspecified",
+            "physical_context": state.physical_context if state is not None else "",
+            "arc_objective": (
+                state.arc_objective.model_dump()
+                if state is not None and state.arc_objective is not None
+                else None
+            ),
+            "movement_plan": serialized_mp,
+            "summary": _format_character_detail(char, state, vis=vis, detailed=True),
+        },
+        sources,
+        None,
+    )
+
+
+def _tool_get_campaign_entity(
+    repo: CantinaRepository,
+    *,
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+    args: dict[str, Any],
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    kind = str(args.get("kind") or "").strip().lower()
+    query = str(args.get("query") or "").strip().lower()
+    if not query:
+        return {"error": "Entity query is required."}, sources, None
+    if kind == "persona":
+        return _lookup_entity_persona(bundle, query)
+    if kind == "character":
+        return _lookup_entity_character(repo, bundle, vis, query)
+    if kind == "location":
+        for loc in vis.loc_by_id.values():
+            if not vis.unlock_lore and loc.id not in vis.visited_location_ids:
+                continue
+            if query == loc.id.lower() or query in loc.name.lower():
+                sources.append(GmSourceRef(kind="location", id=loc.id, label=loc.name))
+                permitted_lore = [
+                    {"title": ln.title, "category": ln.category, "content": ln.content}
+                    for ln in loc.lore_nodes
+                    if _is_lore_visible(ln, vis, owner_location_id=loc.id)
+                ]
+                permitted_props = [
+                    {
+                        "id": p.id,
+                        "name": p.name,
+                        "note": p.note,
+                        "is_hidden": p.is_hidden,
+                        "auto_spawned": p.auto_spawned,
+                    }
+                    for p in resolve_effective_location_props(
+                        loc,
+                        vis.bundle.current_world_snapshot,
+                        include_hidden=vis.unlock_lore,
+                    )
+                ]
+                return (
+                    {
+                        "kind": "location",
+                        "id": loc.id,
+                        "name": loc.name,
+                        "summary": loc.summary,
+                        "description": loc.description,
+                        "environmental_tags": list(loc.environmental_tags),
+                        "connections": _visible_location_exits_for_gm(loc.id, vis),
+                        "local_lore": permitted_lore,
+                        "props": permitted_props,
+                    },
+                    sources,
+                    None,
+                )
+        return {"error": "Location not found or not yet visited."}, sources, None
+    if kind == "container":
+        for cont in vis.cont_by_id.values():
+            if not vis.unlock_lore and cont.id not in vis.visited_container_ids:
+                continue
+            if query == cont.id.lower() or query in cont.name.lower():
+                sources.append(GmSourceRef(kind="container", id=cont.id, label=cont.name))
+                permitted_lore = [
+                    {"title": ln.title, "category": ln.category, "content": ln.content}
+                    for ln in cont.lore_nodes
+                    if _is_lore_visible(ln, vis, owner_container_id=cont.id)
+                ]
+                return (
+                    {
+                        "kind": "container",
+                        "id": cont.id,
+                        "name": cont.name,
+                        "breadcrumb": _container_breadcrumb(cont.id, vis.cont_by_id),
+                        "depth": cont.depth,
+                        "description": cont.description,
+                        "local_lore": permitted_lore,
+                    },
+                    sources,
+                    None,
+                )
+        return {"error": "Container not found or not yet visited."}, sources, None
+    return {"error": f"Unsupported entity kind '{kind}'."}, sources, None
+
+
+def _tool_propose_world_lore_entry(
+    *,
+    vis: _BranchVisibility,
+    base_world_ids: set[str],
+    visible_world_nodes: list[LoreNode],
+    args: dict[str, Any],
+    emitted_proposals: list[GmCodexProposal | GmMovementProposal],
+) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    max_props = int(_facade_attr("MAX_GM_PROPOSALS_PER_TURN", MAX_GM_PROPOSALS_PER_TURN))
+    if len(emitted_proposals) >= max_props:
+        return (
+            {
+                "status": "limit_reached",
+                "error": f"Maximum of {max_props} Codex proposals per turn reached.",
+            },
+            sources,
+            None,
+        )
+
+    try:
+        llm_out = GmWorldLoreDraftLLMOutput.model_validate(args)
+        draft = WorldLoreNodeDraft(
+            title=llm_out.title,
+            category=llm_out.category,
+            content=llm_out.content,
+            entity_tags=list(llm_out.entity_tags),
+        )
+    except Exception as exc:
+        return (
+            {"status": "validation_error", "error": f"Invalid Codex entry arguments: {type(exc).__name__}"},
+            sources,
+            None,
+        )
+
+    dupes = find_world_codex_duplicates(
+        draft,
+        visible_world_nodes,
+        base_world_ids=base_world_ids,
+    )
+
+    raw_replace_id = str(args.get("replace_lore_id") or "").strip() or None
+    validated_replace_id: str | None = None
+    requires_gm_mode_for_replace = False
+    if raw_replace_id:
+        target_existing = next(
+            (ln for ln in visible_world_nodes if ln.id == raw_replace_id), None
+        )
+        if target_existing is not None:
+            is_base = _is_base_world_node(
+                target_existing.id,
+                target_existing.campaign_id,
+                target_existing.origin_lore_id,
+                base_world_ids,
+            )
+            if is_base and not vis.unlock_lore:
+                requires_gm_mode_for_replace = True
+            else:
+                validated_replace_id = target_existing.id
+
+    proposal = GmCodexProposal(
+        id=f"prop_{uuid.uuid4().hex[:12]}",
+        status="pending",
+        draft=draft,
+        source_turns=list(llm_out.source_turns),
+        duplicate_matches=dupes,
+        replace_lore_id=validated_replace_id,
+        saved_lore_id=None,
+        created_at=utc_now_iso(),
+    )
+    return (
+        {
+            "status": "proposal_presented",
+            "proposal_id": proposal.id,
+            "title": draft.title,
+            "category": draft.category,
+            "duplicate_matches": [
+                {"id": d.id, "title": d.title, "is_base_world": d.is_base_world}
+                for d in dupes
+            ],
+            "requires_gm_mode_for_replace": requires_gm_mode_for_replace,
+            "note": "Proposal confirmation card presented to the player. Do not claim it is saved yet.",
+        },
+        sources,
+        proposal,
+    )
+
+
+def _tool_lookup_game_rules(*, args: dict[str, Any]) -> ToolResult:
+    sources: list[GmSourceRef] = []
+    query = str(args.get("query") or "").strip()
+    try:
+        limit = max(1, min(3, int(args.get("limit") or 2)))
+    except (TypeError, ValueError):
+        limit = 2
+
+    catalog = load_mechanics_catalog()
+    subcat_map = get_subcategory_map()
+    if not query:
+        topics = [
+            {
+                "id": art.id,
+                "title": art.title,
+                "subcategory": (
+                    subcat_map[art.subcategory_id].short_label
+                    if art.subcategory_id in subcat_map
+                    else art.subcategory_id
+                ),
+            }
+            for art in catalog.articles
+        ]
+        return (
+            {
+                "articles": [],
+                "available_topics": topics,
+                "total_mechanics_articles": len(catalog.articles),
+            },
+            sources,
+            None,
+        )
+
+    hits = search_mechanics_articles(query, limit=limit, min_score=1)
+    if not hits:
+        topics = [
+            {
+                "id": art.id,
+                "title": art.title,
+                "subcategory": (
+                    subcat_map[art.subcategory_id].short_label
+                    if art.subcategory_id in subcat_map
+                    else art.subcategory_id
+                ),
+            }
+            for art in catalog.articles
+        ]
+        return (
+            {
+                "articles": [],
+                "available_topics": topics,
+                "note": "No direct match; retry with a topic title or keyword from available_topics.",
+            },
+            sources,
+            None,
+        )
+
+    matched_articles = [art for _, art in hits]
+    for art in matched_articles:
+        sources.append(GmSourceRef(kind="mechanic", id=art.id, label=art.title))
+    return (
+        format_mechanics_tool_result(matched_articles, subcat_map, len(catalog.articles)),
+        sources,
+        None,
+    )

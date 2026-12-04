@@ -1,0 +1,55 @@
+"""Deterministic off-screen shortest-path routing, multi-turn movement stepping, and spoiler masking."""
+
+from __future__ import annotations
+
+from app.engine.movement.advancement import advance_movement_plan
+from app.engine.movement.masking import (
+    format_recent_arrivals_cue,
+    mask_movement_events_for_player,
+    mask_movement_plan_for_player,
+)
+from app.engine.movement.orchestration import (
+    advance_all_offscreen_movements,
+    execute_excused_departure_step,
+    get_in_transit_character_ids,
+)
+from app.engine.movement.plan_builder import (
+    build_movement_plan,
+    reroute_movement_plan_after_relocation,
+)
+from app.engine.movement.routine_advancement import advance_routine_movement_plan
+from app.engine.movement.routines import (
+    RoutineCueState,
+    evaluate_routine_schedule_state,
+)
+from app.engine.movement.routing import (
+    MAX_TICK_STEPS,
+    MIN_EFFECTIVE_LEG_MINUTES,
+    UPCOMING_ROUTINE_WINDOW_MINUTES,
+    compute_non_secret_reachable_location_ids,
+    compute_shortest_path,
+    is_world_clock_parseable,
+    parse_routine_world_timestamp,
+)
+
+__all__ = [
+    "MAX_TICK_STEPS",
+    "MIN_EFFECTIVE_LEG_MINUTES",
+    "RoutineCueState",
+    "UPCOMING_ROUTINE_WINDOW_MINUTES",
+    "advance_all_offscreen_movements",
+    "advance_movement_plan",
+    "advance_routine_movement_plan",
+    "build_movement_plan",
+    "compute_non_secret_reachable_location_ids",
+    "compute_shortest_path",
+    "evaluate_routine_schedule_state",
+    "execute_excused_departure_step",
+    "format_recent_arrivals_cue",
+    "get_in_transit_character_ids",
+    "is_world_clock_parseable",
+    "mask_movement_events_for_player",
+    "mask_movement_plan_for_player",
+    "parse_routine_world_timestamp",
+    "reroute_movement_plan_after_relocation",
+]

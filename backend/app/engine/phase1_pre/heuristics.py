@@ -1,0 +1,458 @@
+"""Offline deterministic heuristic analyzer and entity keyword prioritization for Phase 1."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+import random
+import re
+
+from app.engine.mentions import DecomposedUserMessage, MentionTargetScope
+from app.engine.parties import build_party_invite_roll_directives
+from app.engine.phase1_pre.disclosures_and_dice import (
+    detect_persona_disclosures_token_matching,
+    resolve_character_dice_checks,
+    select_speaker_order,
+)
+from app.engine.spatial_geometry import CandidateKnownLocation, normalize_location_name_key
+from app.schemas.character import CharacterRecord
+from app.schemas.party import PartyActionSpec
+from app.schemas.persona import PersonaItemInstance, PersonaRecord
+from app.schemas.turn import (
+    CharacterCheckSpec,
+    DiceMode,
+    DiceRollResult,
+    MechanicsTrigger,
+    PreTurnAnalysis,
+    PreTurnLLMOutput,
+)
+from app.schemas.world import LocationNode, NeighborLocationView
+
+_RISKY_ACTION_PATTERNS: list[tuple[re.Pattern[str], str, int]] = [
+    (
+        re.compile(r"\b(hack|decrypt|slice|bypass|crack|override|jack in)\b", re.I),
+        "Tech / Intrusion",
+        14,
+    ),
+    (
+        re.compile(r"\b(picklock|pick the lock|jimmy|force open|pry open|kick open|breach)\b", re.I),
+        "Infiltration / Force",
+        13,
+    ),
+    (
+        re.compile(r"\b(sneak|slip past|hide|conceal|palm|pickpocket|steal)\b", re.I),
+        "Stealth / Sleight of Hand",
+        13,
+    ),
+    (
+        re.compile(
+            r"\b(bluff|lie|deceive|intimidate|threaten|convince|persuade|bribe)\b",
+            re.I,
+        ),
+        "Social / Leverage",
+        12,
+    ),
+    (
+        re.compile(r"\b(shoot|fire|stab|strike|disarm|grapple|dodge|draw my gun)\b", re.I),
+        "Combat Reflexes",
+        14,
+    ),
+]
+
+_HOSTILE_WORDS = {"gun", "weapon", "shut up", "lie", "lying", "betray", "kill", "syndicate", "threat"}
+_VULNERABLE_WORDS = {"bleeding", "hurt", "help", "scared", "dying", "wound", "sorry", "please", "trust"}
+_SARCASTIC_WORDS = {"sure", "right", "whatever", "charming", "relax", "calm down"}
+
+PHASE1_KNOWN_ENTITIES_LIMIT = 60
+
+_ENTITY_MATCH_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the", "and", "for", "from", "with", "into", "over", "under", "this", "that",
+        "these", "those", "about", "after", "before", "room", "area", "zone", "old",
+        "new", "dark", "light", "small", "large", "item", "note", "key",
+    }
+)
+_ENTITY_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+_GENERIC_DIR_STOPWORDS = {
+    "back", "from", "into", "onto", "toward", "towards", "door", "doorway",
+    "passage", "route", "path", "return", "came", "west", "east", "north", "south",
+}
+_MOVE_VERBS = (
+    "go to", "head to", "walk to", "walk into", "walk back", "go back",
+    "head back", "return to", "step into", "enter", "head out", "go through",
+    "up the", "down to", "follow me to", "walk ", "head ", "sprint ", "run ",
+    "climb ", "descend ", "ascend ", "crawl ", "backroom", "clinic", "alley",
+    "mezzanine", "tunnels", "hatch",
+)
+
+
+def _infer_heuristic_sentiment(
+    msg_lower: str,
+    decomposed_message: DecomposedUserMessage | None,
+) -> tuple[str, str]:
+    if any(w in msg_lower for w in _VULNERABLE_WORDS):
+        sentiment = "urgent, strained, showing vulnerability"
+        subtext = "Seeking immediate aid or testing whether they are safe here."
+    elif any(w in msg_lower for w in _HOSTILE_WORDS):
+        sentiment = "tense, confrontational, guarded"
+        subtext = "Applying pressure or bracing for a confrontation."
+    elif any(w in msg_lower for w in _SARCASTIC_WORDS):
+        sentiment = "dry, deflecting, guardedly casual"
+        subtext = "Using humor or deflection to mask underlying tension."
+    else:
+        sentiment = "focused, observant, direct"
+        subtext = "Engaging directly with the situation and gauging reaction."
+
+    if decomposed_message and decomposed_message.remote_whispers:
+        rem_names = ", ".join(w.character_name for w in decomposed_message.remote_whispers)
+        subtext += f" Comms transmission directed off-site to {rem_names}."
+    return sentiment, subtext
+
+
+def _infer_heuristic_spatial_intent(
+    user_message: str,
+    msg_lower: str,
+    neighbors: list[NeighborLocationView],
+    party_action: PartyActionSpec | None,
+    other_known_locations: list[CandidateKnownLocation] | None,
+) -> tuple[str, str | None]:
+    if party_action is not None or not any(v in msg_lower for v in _MOVE_VERBS):
+        return "stay", None
+
+    for nb in neighbors:
+        dest_words = [w.lower() for w in nb.destination.name.split() if len(w) > 3]
+        if nb.destination.name.lower() in msg_lower or any(
+            re.search(rf"\b{re.escape(w)}\b", msg_lower) for w in dest_words
+        ):
+            return "move_known", nb.destination.name
+
+    if other_known_locations:
+        is_retrace = any(
+            kw in msg_lower for kw in ("back through", "retrace", "return along", "via the")
+        )
+        for cand in other_known_locations:
+            norm_cand = normalize_location_name_key(cand.location.name)
+            if cand.location.name.lower() in msg_lower or (
+                len(norm_cand) >= 3 and re.search(rf"\b{re.escape(norm_cand)}\b", msg_lower)
+            ):
+                intent = "move_known" if (is_retrace and cand.shortest_path is not None) else "connect_existing"
+                return intent, cand.location.name
+
+    for nb in neighbors:
+        dir_words = [
+            w.lower()
+            for w in nb.direction_label.split()
+            if len(w) > 3 and w.lower() not in _GENERIC_DIR_STOPWORDS
+        ]
+        if any(w in msg_lower for w in dir_words):
+            return "move_known", nb.destination.name
+
+    if re.search(
+        r"\b(kick open|step into the|head into the|open the door to|explore the|"
+        r"(?:walk|head|run|sprint|step|climb|descend|ascend|crawl)[^.\n]{0,40}\binto\s+(?:the|an?))\b",
+        msg_lower,
+    ):
+        return "explore_new", user_message[:80]
+
+    return "stay", None
+
+
+def _build_heuristic_character_checks(
+    msg_lower: str,
+    room_chars: list[CharacterRecord],
+    party_action: PartyActionSpec | None,
+    decomposed_message: DecomposedUserMessage | None,
+) -> list[CharacterCheckSpec]:
+    char_checks: list[CharacterCheckSpec] = []
+    if party_action and party_action.kind == "invite":
+        room_by_id = {c.id: c for c in room_chars}
+        persuasive_pitch = bool(
+            re.search(
+                r"\b(please|convince|persuade|trust|promise|pay|share|need you|with me|cover my|watch my|backup)\b",
+                msg_lower,
+            )
+        )
+        if persuasive_pitch:
+            target_ids = party_action.target_character_ids or [c.id for c in room_chars]
+            for tid in target_ids:
+                if tid in room_by_id:
+                    t_name = room_by_id[tid].name
+                    char_checks.append(
+                        CharacterCheckSpec(
+                            character_id=tid,
+                            requires_roll=True,
+                            check_role="active_attempt",
+                            action_description=f"Player persuading {t_name} to join the party",
+                            skill_or_approach="Social / Persuasion",
+                            difficulty_class=12,
+                            relevant_modifier=1,
+                        )
+                    )
+    if decomposed_message:
+        for w in decomposed_message.whispers:
+            if w.target_scope == MentionTargetScope.LOCAL and w.sensory_parts:
+                sensory_text = " ".join(w.sensory_parts).lower()
+                if any(
+                    k in sensory_text
+                    for k in ("shadow", "click", "noise", "sound", "threat", "wire", "hear", "see", "spot")
+                ):
+                    char_checks.append(
+                        CharacterCheckSpec(
+                            character_id=w.character_id,
+                            requires_roll=True,
+                            check_role="active_attempt",
+                            action_description=f"Perceiving sensory cue: {w.sensory_parts[0][:50]}",
+                            skill_or_approach="Perception",
+                            difficulty_class=12,
+                            relevant_modifier=1,
+                        )
+                    )
+    return char_checks
+
+
+def _build_heuristic_llm_output(
+    user_message: str,
+    active_location: LocationNode,
+    neighbors: list[NeighborLocationView],
+    known_entities: list[str],
+    present_characters: list[CharacterRecord] | None = None,
+    previous_speaker_id: str | None = None,
+    persona_snapshot: PersonaRecord | None = None,
+    current_player_items: list[PersonaItemInstance] | None = None,
+    already_unlocked_keys: set[str] | None = None,
+    decomposed_message: DecomposedUserMessage | None = None,
+    party_action: PartyActionSpec | None = None,
+    other_known_locations: list[CandidateKnownLocation] | None = None,
+) -> PreTurnLLMOutput:
+    """Deterministic extractor producing structured PreTurnLLMOutput without invoking RNG."""
+    _ = active_location
+    msg_lower = user_message.lower()
+    sentiment, subtext = _infer_heuristic_sentiment(msg_lower, decomposed_message)
+
+    mentioned: list[str] = []
+    for ent in known_entities:
+        if ent.lower() in msg_lower and ent not in mentioned:
+            mentioned.append(ent)
+
+    spatial_intent, target_hint = _infer_heuristic_spatial_intent(
+        user_message, msg_lower, neighbors, party_action, other_known_locations
+    )
+
+    mechanics = MechanicsTrigger(requires_roll=False)
+    for pattern, skill, dc in _RISKY_ACTION_PATTERNS:
+        match = pattern.search(user_message)
+        if match:
+            mechanics = MechanicsTrigger(
+                requires_roll=True,
+                action_description=f"Attempting '{match.group(0)}' ({user_message[:70].strip()})",
+                skill_or_approach=skill,
+                difficulty_class=dc,
+                relevant_modifier=1,
+            )
+            break
+
+    queries = [user_message.strip()]
+    if mentioned:
+        queries.append(" ".join(mentioned))
+
+    room_chars = present_characters or []
+    speaker_order = select_speaker_order(
+        user_message,
+        room_chars,
+        previous_speaker_id=previous_speaker_id,
+        decomposed_message=decomposed_message,
+    )
+    if party_action and party_action.target_character_ids:
+        room_id_set = {c.id for c in room_chars}
+        prioritized = [cid for cid in party_action.target_character_ids if cid in room_id_set]
+        if prioritized:
+            speaker_order = prioritized + [cid for cid in speaker_order if cid not in prioritized]
+    active_speaker_id = speaker_order[0] if speaker_order else None
+
+    char_checks = _build_heuristic_character_checks(
+        msg_lower, room_chars, party_action, decomposed_message
+    )
+
+    revealed_keys: list[str] = []
+    if persona_snapshot is not None and len(room_chars) > 0:
+        revealed_keys = detect_persona_disclosures_token_matching(
+            user_message=user_message,
+            persona_snapshot=persona_snapshot,
+            current_player_items=current_player_items,
+            already_unlocked_keys=already_unlocked_keys,
+        )
+
+    return PreTurnLLMOutput(
+        user_sentiment=sentiment,
+        subtext_interpretation=subtext,
+        mentioned_entities=mentioned,
+        memory_search_queries=queries[:2],
+        spatial_intent=spatial_intent,  # type: ignore[arg-type]
+        target_location_hint=target_hint,
+        active_speaker_id=active_speaker_id,
+        speaker_order=speaker_order,
+        mechanics_check=mechanics,
+        character_checks=char_checks,
+        revealed_persona_keys=revealed_keys,
+    )
+
+
+def _normalize_party_invite_rolls(
+    character_rolls: dict[str, DiceRollResult],
+    *,
+    party_action: PartyActionSpec | None,
+    persona_snapshot: PersonaRecord | None = None,
+) -> None:
+    """Force unambiguous player-sided weighted-persuasion polarity on party-invite rolls."""
+    if party_action is None or party_action.kind != "invite" or not character_rolls:
+        return
+    target_ids = (
+        set(party_action.target_character_ids)
+        if party_action.target_character_ids
+        else set(character_rolls.keys())
+    )
+    player_label = (
+        persona_snapshot.name.strip()
+        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
+        else "Player"
+    )
+    for cid, roll in character_rolls.items():
+        if cid not in target_ids or getattr(roll, "is_choice_gate", False):
+            continue
+        char_label = roll.character_name or cid
+        roll.check_role = "active_attempt"
+        roll.skill_or_approach = "Social / Persuasion"
+        roll.action_description = f"{player_label} persuading {char_label} to join the party"
+        plan_dir, narr_dir = build_party_invite_roll_directives(
+            roll.outcome_tier,
+            character_name=char_label,
+            player_name=player_label,
+        )
+        roll.plan_directive = plan_dir
+        roll.narrative_directive = narr_dir
+
+
+def heuristic_pre_turn_analysis(
+    user_message: str,
+    active_location: LocationNode,
+    neighbors: list[NeighborLocationView],
+    known_entities: list[str],
+    present_characters: list[CharacterRecord] | None = None,
+    previous_speaker_id: str | None = None,
+    dice_mode: DiceMode = "auto",
+    manual_dice_override: int | None = None,
+    rng: random.Random | None = None,
+    persona_snapshot: PersonaRecord | None = None,
+    current_player_items: list[PersonaItemInstance] | None = None,
+    already_unlocked_keys: set[str] | None = None,
+    party_action: PartyActionSpec | None = None,
+) -> PreTurnAnalysis:
+    """Fast deterministic analyzer used as fallback when no auxiliary LLM server is reachable."""
+    room_chars = present_characters or []
+    raw_llm = _build_heuristic_llm_output(
+        user_message=user_message,
+        active_location=active_location,
+        neighbors=neighbors,
+        known_entities=known_entities,
+        present_characters=room_chars,
+        previous_speaker_id=previous_speaker_id,
+        persona_snapshot=persona_snapshot,
+        current_player_items=current_player_items,
+        already_unlocked_keys=already_unlocked_keys,
+        party_action=party_action,
+    )
+
+    character_rolls = resolve_character_dice_checks(
+        room_chars,
+        character_checks=raw_llm.character_checks,
+        fallback_trigger=raw_llm.mechanics_check,
+        user_message=user_message,
+        dice_mode=dice_mode,
+        manual_override=manual_dice_override,
+        active_speaker_id=raw_llm.active_speaker_id,
+        rng=rng,
+    )
+    _normalize_party_invite_rolls(
+        character_rolls,
+        party_action=party_action,
+        persona_snapshot=persona_snapshot,
+    )
+
+    return PreTurnAnalysis(
+        **raw_llm.model_dump(),
+        dice_mode=dice_mode,
+        manual_dice_value=manual_dice_override if dice_mode == "forced" else None,
+        character_rolls=character_rolls,
+        party_action=party_action,
+    )
+
+
+def _entity_matches_signal(entity: str, signal_lower: str, signal_tokens: set[str]) -> bool:
+    clean = entity.strip().lower()
+    if len(clean) < 2 or not signal_lower:
+        return False
+    if re.search(rf"(?<![a-z0-9]){re.escape(clean)}(?![a-z0-9])", signal_lower):
+        return True
+    for tok in _ENTITY_TOKEN_RE.findall(clean):
+        if len(tok) >= 3 and tok not in _ENTITY_MATCH_STOPWORDS and tok in signal_tokens:
+            return True
+    return False
+
+
+def select_prioritized_known_entities(
+    *,
+    user_message: str,
+    recent_turn_texts: Sequence[str] = (),
+    active_scene_entities: Sequence[str] = (),
+    world_pool_entities: Sequence[str] = (),
+) -> list[str]:
+    """Deduplicate and prioritize Phase 1 entity keywords in 4 tiers (query -> recency -> active scene -> world pool)."""
+    seen_lower: set[str] = set()
+    active_dedup: list[str] = []
+    world_dedup: list[str] = []
+
+    for ent in active_scene_entities:
+        clean = ent.strip()
+        if clean and clean.lower() not in seen_lower:
+            seen_lower.add(clean.lower())
+            active_dedup.append(clean)
+
+    for ent in world_pool_entities:
+        clean = ent.strip()
+        if clean and clean.lower() not in seen_lower:
+            seen_lower.add(clean.lower())
+            world_dedup.append(clean)
+
+    all_candidates = [*active_dedup, *world_dedup]
+    if not all_candidates:
+        return []
+
+    msg_lower = (user_message or "").strip().lower()
+    msg_tokens = set(_ENTITY_TOKEN_RE.findall(msg_lower)) if msg_lower else set()
+    recent_lower = "\n".join(t for t in recent_turn_texts if t).strip().lower()
+    recent_tokens = set(_ENTITY_TOKEN_RE.findall(recent_lower)) if recent_lower else set()
+
+    tier1_query: list[str] = []
+    tier2_recent: list[str] = []
+    picked_lower: set[str] = set()
+
+    if msg_lower:
+        for ent in all_candidates:
+            if _entity_matches_signal(ent, msg_lower, msg_tokens):
+                tier1_query.append(ent)
+                picked_lower.add(ent.lower())
+
+    if recent_lower:
+        for ent in all_candidates:
+            low = ent.lower()
+            if low in picked_lower:
+                continue
+            if _entity_matches_signal(ent, recent_lower, recent_tokens):
+                tier2_recent.append(ent)
+                picked_lower.add(low)
+
+    tier3_scene = [ent for ent in active_dedup if ent.lower() not in picked_lower]
+    picked_lower.update(ent.lower() for ent in tier3_scene)
+    tier4_world = [ent for ent in world_dedup if ent.lower() not in picked_lower]
+
+    return [*tier1_query, *tier2_recent, *tier3_scene, *tier4_world]

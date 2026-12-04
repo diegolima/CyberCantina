@@ -523,13 +523,22 @@ erDiagram
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/gm_talk.py` | Out-of-character Neuromancer GM Talk engine: mention search, 3-layer spoiler gating, and hybrid RAG. |
+| `backend/app/engine/gm_talk/__init__.py` | Out-of-character Neuromancer GM Talk engine: mention search, 3-layer spoiler gating, and hybrid RAG. |
+| `backend/app/engine/gm_talk/context_builder.py` | Hybrid RAG + prompt assembly and offline fallback for GM Talk. |
+| `backend/app/engine/gm_talk/filtering_and_visibility.py` | Linear reasoning-tag filtering and 3-layer active-branch / unlock_lore visibility gating. |
+| `backend/app/engine/gm_talk/mentions.py` | Spoiler-gated `@` mention candidate search for GM Talk. |
+| `backend/app/engine/gm_talk/serialization.py` | Spoiler-gated formatting and serialization for GM Talk entities, props, and @ pins. |
 
 #### `app.engine.gm_tools`
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/gm_tools.py` | Spoiler-gated read-only campaign tools, World Codex proposal tool, and bounded GM tool loop. |
+| `backend/app/engine/gm_tools/__init__.py` | Spoiler-gated read-only campaign tools, World Codex proposal tool, and bounded GM tool loop. |
+| `backend/app/engine/gm_tools/definitions.py` | GM Talk tool schemas, prompt addenda, budgets, and status formatting. |
+| `backend/app/engine/gm_tools/loop.py` | Tool dispatch execution and bounded multi-round GM Talk tool orchestration loop. |
+| `backend/app/engine/gm_tools/movement_proposals.py` | Validation and draft generation for the `propose_movement_plan` GM tool. |
+| `backend/app/engine/gm_tools/movement_queries.py` | Spoiler-gated movement inspection, proposal player-masking, and unmasked leaf loading. |
+| `backend/app/engine/gm_tools/world_and_turns.py` | Codex, campaign turn, entity, game rules, and Codex proposal tool handlers. |
 
 #### `app.engine.llm`
 
@@ -566,19 +575,35 @@ erDiagram
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/movement.py` | Deterministic off-screen shortest-path routing, multi-turn movement stepping, and spoiler masking. |
+| `backend/app/engine/movement/__init__.py` | Deterministic off-screen shortest-path routing, multi-turn movement stepping, and spoiler masking. |
+| `backend/app/engine/movement/advancement.py` | Mode 1 manual/patrol single-unit advancement and Mode 2 dispatch wrapper. |
+| `backend/app/engine/movement/masking.py` | Player-mode spoiler masking for movement plans, events, and recent arrivals. |
+| `backend/app/engine/movement/orchestration.py` | Batch off-screen unit movement advancement, excused departures, and in-transit queries. |
+| `backend/app/engine/movement/plan_builder.py` | MovementPlan construction and relocation rerouting. |
+| `backend/app/engine/movement/routine_advancement.py` | Mode 2 daily clock routine single-unit advancement. |
+| `backend/app/engine/movement/routines.py` | Mode 2 daily clock routine schedule evaluation and occurrence rolling. |
+| `backend/app/engine/movement/routing.py` | Leaf graph routing primitives, traversability rules, and unit representations. |
 
 #### `app.engine.parties`
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/parties.py` | Pure deterministic engine helpers for parties, /party slash parsing, co-location, and prompt directives. |
+| `backend/app/engine/parties/__init__.py` | Pure deterministic engine helpers for parties, /party slash parsing, co-location, and prompt directives. |
+| `backend/app/engine/parties/cognition_prompts.py` | Phase 3 character cognition party, schedule-cue, invite, and travel-intent prompt rendering. |
+| `backend/app/engine/parties/commands.py` | Parsing and validation for `/party` slash commands and PartyActionSpec requests. |
+| `backend/app/engine/parties/lifecycle.py` | Core party queries, co-location strictness reconciliation, and membership lifecycle mutations. |
+| `backend/app/engine/parties/overrides.py` | Manual location override resolvers for player and individual NPC relocation. |
+| `backend/app/engine/parties/reconciliation.py` | Phase 5 spatial destination resolution, party action commit, and movement rerouting. |
+| `backend/app/engine/parties/zone4_prompts.py` | Zone 4 prose-stage party, schedule-pressure, excused-departure, and movement-resolution rendering. |
 
 #### `app.engine.phase1_pre`
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/phase1_pre.py` | Phase 1: Auxiliary Pre-Turn Analyzer & Native RNG/Dice Mechanics Resolver. |
+| `backend/app/engine/phase1_pre/__init__.py` | Phase 1: Auxiliary Pre-Turn Analyzer & Native RNG/Dice Mechanics Resolver. |
+| `backend/app/engine/phase1_pre/analysis.py` | Async LLM Phase 1 Pre-Turn Analysis orchestration, speaker normalization, and choice resolution. |
+| `backend/app/engine/phase1_pre/disclosures_and_dice.py` | Persona secret disclosure detection, native d20 tier classification/rolling, and speaker ordering. |
+| `backend/app/engine/phase1_pre/heuristics.py` | Offline deterministic heuristic analyzer and entity keyword prioritization for Phase 1. |
 
 #### `app.engine.phase2_context`
 

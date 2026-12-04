@@ -1,0 +1,34 @@
+"""Spoiler-gated read-only campaign tools, World Codex proposal tool, and bounded GM tool loop."""
+
+from __future__ import annotations
+
+from app.engine.gm_tools.definitions import (
+    GM_MECHANICS_TOOL_DEFINITION,
+    GM_TOOLS_MECHANICS_ADDENDUM,
+    GM_TOOLS_SYSTEM_ADDENDUM,
+    GM_TOOL_DEFINITIONS,
+    MAX_GM_PROPOSALS_PER_TURN,
+    MAX_GM_TOOL_CALLS_PER_TURN,
+    MAX_GM_TOOL_ROUNDS,
+    describe_gm_tool_status,
+)
+from app.engine.gm_tools.loop import execute_gm_tool, run_gm_tool_loop
+from app.engine.gm_tools.movement_queries import mask_gm_movement_proposals_for_player
+from app.engine.llm_client import llm_client
+from app.schemas.llm_tools import LlmToolCall
+
+__all__ = [
+    "GM_MECHANICS_TOOL_DEFINITION",
+    "GM_TOOLS_MECHANICS_ADDENDUM",
+    "GM_TOOLS_SYSTEM_ADDENDUM",
+    "GM_TOOL_DEFINITIONS",
+    "LlmToolCall",
+    "MAX_GM_PROPOSALS_PER_TURN",
+    "MAX_GM_TOOL_CALLS_PER_TURN",
+    "MAX_GM_TOOL_ROUNDS",
+    "describe_gm_tool_status",
+    "execute_gm_tool",
+    "llm_client",
+    "mask_gm_movement_proposals_for_player",
+    "run_gm_tool_loop",
+]
