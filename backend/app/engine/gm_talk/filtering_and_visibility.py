@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 from typing import Any
 
 from app.engine.movement import compute_non_secret_reachable_location_ids
@@ -16,6 +17,8 @@ from app.schemas.world import (
     is_edge_revealed,
     resolve_revealed_edge_pairs,
 )
+
+logger = logging.getLogger("cybercantina.engine.gm_talk")
 
 _REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad")
 

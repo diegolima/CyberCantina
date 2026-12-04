@@ -254,7 +254,8 @@ async def run_gm_tool_loop(
             total_tool_calls += 1
             label = describe_gm_tool_status(tc.name, tc.arguments)
             yield ("tool_status", {"tool_name": tc.name, "label": label, "phase": "running"})
-            tool_out, tool_sources, maybe_prop = await execute_gm_tool(
+            active_exec = _facade_attr("execute_gm_tool", execute_gm_tool)
+            tool_out, tool_sources, maybe_prop = await active_exec(
                 repo,
                 bundle=bundle,
                 vis=vis,

@@ -233,6 +233,74 @@ def _resolve_active_direct_edge(
     return "ready", active_edge
 
 
+def _complete_direct_leg(
+    state: _DirectTickState,
+    plan: MovementPlan,
+    u: str,
+    v: str,
+    goal: str,
+    needed: float,
+    location_names: Mapping[str, str],
+    new_player_location_id: str | None,
+) -> bool:
+    """Complete edge u -> v for Mode 1 unit; return True to keep stepping."""
+    state.remaining = max(0.0, state.remaining - needed)
+    state.leg_elapsed = 0.0
+    state.in_transit = False
+    state.loc = v
+    state.waypoints = state.waypoints[1:] if len(state.waypoints) > 1 else [state.loc]
+    state.status_reason = None
+
+    if new_player_location_id and state.loc == new_player_location_id:
+        state.status = "paused_on_scene"
+        state.dwell_remaining = 0.0
+        if state.loc == goal and not (not state.eff_loop and state.target_index >= len(state.targets) - 1):
+            state.target_index = (
+                (state.target_index + 1) % len(state.targets)
+                if state.eff_loop
+                else state.target_index + 1
+            )
+        room_name = location_names.get(state.loc, state.loc)
+        _emit_direct_event(
+            state,
+            "arrived_at_player_location",
+            from_loc=u,
+            to_loc=state.loc,
+            note=f"{state.unit_name} arrived at {room_name}.",
+        )
+        return False
+
+    if state.loc == goal:
+        dest_name = location_names.get(state.loc, state.loc)
+        if not state.eff_loop and state.target_index >= len(state.targets) - 1:
+            state.status = "arrived"
+            state.waypoints = [state.loc]
+            state.dwell_remaining = 0.0
+            _emit_direct_event(
+                state,
+                "arrived_destination",
+                from_loc=u,
+                to_loc=state.loc,
+                note=f"{state.unit_name} arrived at {dest_name}.",
+            )
+            return False
+        state.target_index = (
+            (state.target_index + 1) % len(state.targets)
+            if state.eff_loop
+            else state.target_index + 1
+        )
+        state.waypoints = [state.loc]
+        if plan.dwell_minutes > 0:
+            state.status = "dwelling"
+            state.dwell_remaining = float(plan.dwell_minutes)
+        else:
+            state.status = "moving"
+        return True
+
+    state.status = "moving"
+    return True
+
+
 def _step_direct_tick(
     state: _DirectTickState,
     plan: MovementPlan,
@@ -328,61 +396,9 @@ def _step_direct_tick(
         )
         return False
 
-    state.remaining = max(0.0, state.remaining - needed)
-    state.leg_elapsed = 0.0
-    state.in_transit = False
-    state.loc = v
-    state.waypoints = state.waypoints[1:] if len(state.waypoints) > 1 else [state.loc]
-    state.status_reason = None
-
-    if new_player_location_id and state.loc == new_player_location_id:
-        state.status = "paused_on_scene"
-        state.dwell_remaining = 0.0
-        if state.loc == goal and not (not state.eff_loop and state.target_index >= len(state.targets) - 1):
-            state.target_index = (
-                (state.target_index + 1) % len(state.targets)
-                if state.eff_loop
-                else state.target_index + 1
-            )
-        room_name = location_names.get(state.loc, state.loc)
-        _emit_direct_event(
-            state,
-            "arrived_at_player_location",
-            from_loc=u,
-            to_loc=state.loc,
-            note=f"{state.unit_name} arrived at {room_name}.",
-        )
-        return False
-
-    if state.loc == goal:
-        dest_name = location_names.get(state.loc, state.loc)
-        if not state.eff_loop and state.target_index >= len(state.targets) - 1:
-            state.status = "arrived"
-            state.waypoints = [state.loc]
-            state.dwell_remaining = 0.0
-            _emit_direct_event(
-                state,
-                "arrived_destination",
-                from_loc=u,
-                to_loc=state.loc,
-                note=f"{state.unit_name} arrived at {dest_name}.",
-            )
-            return False
-        state.target_index = (
-            (state.target_index + 1) % len(state.targets)
-            if state.eff_loop
-            else state.target_index + 1
-        )
-        state.waypoints = [state.loc]
-        if plan.dwell_minutes > 0:
-            state.status = "dwelling"
-            state.dwell_remaining = float(plan.dwell_minutes)
-        else:
-            state.status = "moving"
-        return True
-
-    state.status = "moving"
-    return True
+    return _complete_direct_leg(
+        state, plan, u, v, goal, needed, location_names, new_player_location_id
+    )
 
 
 def advance_movement_plan(

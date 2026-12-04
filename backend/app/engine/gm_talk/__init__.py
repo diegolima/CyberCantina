@@ -18,6 +18,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _estimate_tokens,
     _is_lore_visible,
     _visible_location_exits_for_gm,
+    logger,
     strip_reasoning_blocks,
 )
 from app.engine.gm_talk.mentions import search_gm_mentions
@@ -44,6 +45,7 @@ __all__ = [
     "build_gm_context_and_messages",
     "build_offline_gm_reply",
     "is_offline_fallback_enabled",
+    "logger",
     "search_gm_mentions",
     "strip_reasoning_blocks",
 ]

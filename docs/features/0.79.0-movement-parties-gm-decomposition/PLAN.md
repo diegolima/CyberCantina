@@ -2,9 +2,9 @@
 feature: movement-parties-gm-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 10
-target_version: TBD
+target_version: 0.79.0
 document_type: plan
-status: proposed
+status: completed
 last_updated: 2026-12-04
 ---
 

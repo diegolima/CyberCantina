@@ -21,6 +21,7 @@ from app.schemas.gm import (
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID,
+    MovementPlan,
     PartyRecord,
     RoutineEntry,
     SECRET_ROUTINE_LOCATION_SENTINEL,
@@ -73,12 +74,15 @@ def test_movement_facade_exports() -> None:
         "advance_movement_plan",
         "advance_routine_movement_plan",
         "build_movement_plan",
+        "compute_edge_routing_weight",
+        "compute_leg_duration_minutes",
         "compute_non_secret_reachable_location_ids",
         "compute_shortest_path",
         "evaluate_routine_schedule_state",
         "execute_excused_departure_step",
         "format_recent_arrivals_cue",
         "get_in_transit_character_ids",
+        "is_edge_traversable",
         "is_world_clock_parseable",
         "mask_movement_events_for_player",
         "mask_movement_plan_for_player",
@@ -139,6 +143,7 @@ def test_gm_talk_facade_exports() -> None:
         "build_gm_context_and_messages",
         "build_offline_gm_reply",
         "is_offline_fallback_enabled",
+        "logger",
         "search_gm_mentions",
         "strip_reasoning_blocks",
     )
@@ -159,6 +164,7 @@ def test_gm_tools_facade_exports() -> None:
         "describe_gm_tool_status",
         "execute_gm_tool",
         "llm_client",
+        "logger",
         "mask_gm_movement_proposals_for_player",
         "run_gm_tool_loop",
     )
@@ -328,6 +334,129 @@ async def test_gm_tools_dynamic_facade_caps_and_llm_client(monkeypatch: pytest.M
 
     assert fake_llm.calls == 1
     assert events[-1][0] == "fallback_stream"
+
+
+@pytest.mark.asyncio
+async def test_gm_tools_loop_execute_gm_tool_monkeypatch_seam(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeLlm:
+        async def complete_with_tools(self, *_args: Any, **_kwargs: Any) -> LlmToolCompletionResult:
+            return LlmToolCompletionResult(
+                content="",
+                tool_calls=[LlmToolCall(id="tc_1", name="search_world_codex", arguments={"query": "x"})],
+            )
+
+    intercepted: list[str] = []
+
+    async def _fake_exec(*_args: Any, call: LlmToolCall, **_kwargs: Any) -> tuple[dict[str, Any], list[Any], None]:
+        intercepted.append(call.name)
+        return {"intercepted": True}, [], None
+
+    monkeypatch.setattr("app.engine.gm_tools.MAX_GM_TOOL_ROUNDS", 1)
+    monkeypatch.setattr("app.engine.gm_tools.llm_client", _FakeLlm())
+    monkeypatch.setattr("app.engine.gm_tools.execute_gm_tool", _fake_exec)
+
+    prep = gm_talk.GmPreparedContext(
+        messages=[{"role": "system", "content": "SYS"}, {"role": "user", "content": "Hi"}],
+        unlock_lore=False,
+    )
+    fake_bundle = SimpleNamespace(
+        campaign=SimpleNamespace(id="camp1", world_id="w1", world_settings=SimpleNamespace(unlock_lore=False)),
+        active_branch_turns=[],
+        current_world_snapshot=SimpleNamespace(
+            revealed_lore_ids=[],
+            revealed_edge_ids=[],
+            visited_location_ids=[],
+            visited_container_ids=[],
+        ),
+        visible_edges=[],
+        visible_locations=[_loc("loc_1", is_start=True)],
+        active_location=_loc("loc_1", is_start=True),
+        containers=[],
+        world_lore_nodes=[],
+    )
+    fake_repo = SimpleNamespace(get_base_world_lore_ids=lambda _wid: set())
+
+    async for _ev in gm_tools.run_gm_tool_loop(
+        fake_repo,  # type: ignore[arg-type]
+        bundle=fake_bundle,  # type: ignore[arg-type]
+        prep=prep,
+        gm_profile=ModelProfile(provider="local", model="test"),
+    ):
+        pass
+
+    assert intercepted == ["search_world_codex"]
+
+
+def test_resolve_location_override_movement_empty_routine_clear_parity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty_routine = MovementPlan.model_construct(
+        mode="routine",
+        status="paused_on_scene",
+        routine_entries=[],
+        target_location_ids=[],
+        target_index=0,
+        loop=False,
+        dwell_minutes=0,
+        unit_speed_modifier=1.0,
+        known_secret_links=[],
+        bypass_blocked_links=[],
+        waypoints=["loc_old"],
+        leg_elapsed_minutes=0.0,
+        dwell_remaining_minutes=0.0,
+        in_transit=False,
+    )
+    unrelated_manual = MovementPlan(
+        mode="manual",
+        status="paused_on_scene",
+        target_location_ids=["loc_a"],
+    )
+    valid_routine = MovementPlan(
+        mode="routine",
+        status="paused_on_scene",
+        routine_entries=[RoutineEntry(target_time="11:00", location_id="loc_new", label="Shift")],
+    )
+    npc_party = PartyRecord(
+        id="p_npc",
+        name="Guards",
+        member_ids=["c1", "c2"],
+        leader_id="c1",
+        location_id="loc_old",
+        movement_plan=valid_routine,
+    )
+    updated_plans: dict[str, MovementPlan | None] = {}
+    orig_reroute = parties.overrides.reroute_movement_plan_after_relocation
+
+    def _reroute_returning_none_for_valid(plan: MovementPlan | None, *args: Any, **kwargs: Any) -> MovementPlan | None:
+        if plan is valid_routine:
+            return None
+        return orig_reroute(plan, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "app.engine.parties.overrides.reroute_movement_plan_after_relocation",
+        _reroute_returning_none_for_valid,
+    )
+
+    reconciled, _end_locs, _moving = parties.resolve_location_override_movement(
+        prior_parties=[npc_party],
+        old_loc_id="loc_old",
+        target_loc_id="loc_new",
+        all_char_locations={"c1": "loc_old", "c2": "loc_old", "c_solo": "loc_old", "c_keep": "loc_new"},
+        move_mode="alone",
+        edges=[_edge("e1", "loc_old", "loc_new")],
+        valid_location_ids={"loc_old", "loc_new"},
+        prior_char_movement_plans={
+            "c_solo": empty_routine,
+            "c_keep": unrelated_manual,
+        },
+        updated_char_plans_out=updated_plans,
+        world_timestamp="2026-01-01 10:00",
+    )
+    assert reconciled[0].movement_plan is None
+    assert "c_solo" in updated_plans and updated_plans["c_solo"] is None
+    assert "c_keep" not in updated_plans
 
 
 def test_choices_and_phase1_pre_import_cleanly_in_both_orders() -> None:

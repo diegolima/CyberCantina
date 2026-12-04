@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import logging
 import re
 
 from app.config import settings
@@ -28,6 +27,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _container_breadcrumb,
     _estimate_tokens,
     _lore_badge,
+    logger,
 )
 from app.engine.gm_talk.serialization import (
     _format_character_detail,
@@ -43,8 +43,6 @@ from app.schemas.gm import GmChatMessage, GmMentionRef, GmSourceRef
 from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import LoreNode, WorldRecord
 from app.security.log_sanitize import sanitize_log_value
-
-logger = logging.getLogger("cybercantina.engine.gm_talk")
 
 
 @dataclass

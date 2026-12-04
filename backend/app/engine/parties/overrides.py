@@ -26,25 +26,31 @@ def _sync_relocated_non_transit_plan(
     edges: Sequence[LocationEdge],
     valid_location_ids: set[str],
     world_timestamp: str | None,
-) -> MovementPlan | None:
-    """Recompute paused/resumed/rerouted status for a stationary unit after manual relocation."""
+) -> tuple[bool, MovementPlan | None]:
+    """Recompute paused/resumed/rerouted status for a stationary unit after manual relocation.
+
+    Returns (matched, updated_plan) so callers distinguish an explicit None clear from no-op.
+    """
     if unit_location_id == target_player_location_id and plan.status in (
         "moving",
         "dwelling",
         "paused_on_scene",
     ):
         if plan.mode == "routine" and world_timestamp:
-            return reroute_movement_plan_after_relocation(
-                plan,
-                unit_location_id,
-                edges,
-                valid_location_ids=valid_location_ids,
-                player_location_id=target_player_location_id,
-                world_timestamp=world_timestamp,
+            return (
+                True,
+                reroute_movement_plan_after_relocation(
+                    plan,
+                    unit_location_id,
+                    edges,
+                    valid_location_ids=valid_location_ids,
+                    player_location_id=target_player_location_id,
+                    world_timestamp=world_timestamp,
+                ),
             )
         if plan.status in ("moving", "dwelling"):
-            return plan.model_copy(update={"status": "paused_on_scene"})
-        return plan
+            return True, plan.model_copy(update={"status": "paused_on_scene"})
+        return False, None
 
     if (
         old_player_location_id != target_player_location_id
@@ -53,23 +59,29 @@ def _sync_relocated_non_transit_plan(
     ):
         if plan.mode == "routine":
             if world_timestamp:
-                return reroute_movement_plan_after_relocation(
-                    plan,
-                    unit_location_id,
-                    edges,
-                    valid_location_ids=valid_location_ids,
-                    player_location_id=target_player_location_id,
-                    world_timestamp=world_timestamp,
+                return (
+                    True,
+                    reroute_movement_plan_after_relocation(
+                        plan,
+                        unit_location_id,
+                        edges,
+                        valid_location_ids=valid_location_ids,
+                        player_location_id=target_player_location_id,
+                        world_timestamp=world_timestamp,
+                    ),
                 )
-            return plan.model_copy(
-                update={
-                    "status": "dwelling",
-                    "delayed_target_location_id": None,
-                    "delayed_target_time": None,
-                    "delayed_label": None,
-                    "intended_departure_time": None,
-                    "late_by_minutes": 0,
-                }
+            return (
+                True,
+                plan.model_copy(
+                    update={
+                        "status": "dwelling",
+                        "delayed_target_location_id": None,
+                        "delayed_target_time": None,
+                        "delayed_label": None,
+                        "intended_departure_time": None,
+                        "late_by_minutes": 0,
+                    }
+                ),
             )
         cur_goal = (
             plan.target_location_ids[plan.target_index]
@@ -79,19 +91,25 @@ def _sync_relocated_non_transit_plan(
         if edges and plan.dwell_remaining_minutes <= 1e-9 and (
             len(plan.waypoints) < 2 or unit_location_id == cur_goal
         ):
-            return reroute_movement_plan_after_relocation(
-                plan,
-                unit_location_id,
-                edges,
-                valid_location_ids=valid_location_ids,
-                player_location_id=target_player_location_id,
-                world_timestamp=world_timestamp,
+            return (
+                True,
+                reroute_movement_plan_after_relocation(
+                    plan,
+                    unit_location_id,
+                    edges,
+                    valid_location_ids=valid_location_ids,
+                    player_location_id=target_player_location_id,
+                    world_timestamp=world_timestamp,
+                ),
             )
-        return plan.model_copy(
-            update={"status": "dwelling" if plan.dwell_remaining_minutes > 1e-9 else "moving"}
+        return (
+            True,
+            plan.model_copy(
+                update={"status": "dwelling" if plan.dwell_remaining_minutes > 1e-9 else "moving"}
+            ),
         )
 
-    return None
+    return False, None
 
 
 def resolve_location_override_movement(
@@ -172,7 +190,7 @@ def resolve_location_override_movement(
         npc_party_member_ids.update(rp.member_ids)
         p_plan = rp.movement_plan
         if p_plan is not None and not p_plan.in_transit:
-            synced_p_plan = _sync_relocated_non_transit_plan(
+            matched_p, synced_p_plan = _sync_relocated_non_transit_plan(
                 p_plan,
                 unit_location_id=rp.location_id,
                 old_player_location_id=old_loc_id,
@@ -181,12 +199,7 @@ def resolve_location_override_movement(
                 valid_location_ids=eff_valid,
                 world_timestamp=world_timestamp,
             )
-            if synced_p_plan is not None or (
-                rp.location_id == target_loc_id
-                and p_plan.status in ("moving", "dwelling", "paused_on_scene")
-                and p_plan.mode == "routine"
-                and world_timestamp
-            ):
+            if matched_p:
                 p_plan = synced_p_plan
         reconciled.append(rp.model_copy(update={"movement_plan": p_plan}))
         reconciled_member_ids.update(rp.member_ids)
@@ -225,7 +238,7 @@ def resolve_location_override_movement(
                     world_timestamp=world_timestamp,
                 )
             elif not prior_plan.in_transit:
-                synced_solo_plan = _sync_relocated_non_transit_plan(
+                matched_s, synced_solo_plan = _sync_relocated_non_transit_plan(
                     prior_plan,
                     unit_location_id=c_loc,
                     old_player_location_id=old_loc_id,
@@ -234,7 +247,7 @@ def resolve_location_override_movement(
                     valid_location_ids=eff_valid,
                     world_timestamp=world_timestamp,
                 )
-                if synced_solo_plan is not None and synced_solo_plan != prior_plan:
+                if matched_s:
                     updated_char_plans_out[cid] = synced_solo_plan
 
     return reconciled, end_locs, moving_npcs

@@ -118,88 +118,71 @@ def _is_excuse_suppressed(state: _Phase5ResolutionState, cid: str) -> bool:
 
 
 def _resolve_narrator_phase5(
-    *,
     prior_parties: Sequence[PartyRecord],
-    start_location_id: str,
-    new_player_location_id: str,
-    all_character_locations: Mapping[str, str],
-    turn_id: str,
-    names: Mapping[str, str],
-    rng: random.Random | None,
-    edges: Sequence[LocationEdge] | None,
+    state: _Phase5ResolutionState,
+    *,
     valid_location_ids: set[str] | None,
     updated_char_plans_out: dict[str, MovementPlan | None] | None,
-    world_timestamp: str | None,
-    end_locs: dict[str, str],
 ) -> tuple[list[PartyRecord], dict[str, str], PartyEventDelta | None]:
     split_transfers: dict[str, MovementPlan] = {}
-    if new_player_location_id != start_location_id:
+    if state.player_moved:
         player_party = get_player_party(prior_parties)
         co_located_party_npcs = (
             set(player_party.member_ids) - {USER_PARTY_MEMBER_ID}
-            if player_party is not None and player_party.location_id == start_location_id
+            if player_party is not None and player_party.location_id == state.start_location_id
             else set()
         )
         for cid in co_located_party_npcs:
-            if all_character_locations.get(cid, start_location_id) == start_location_id:
-                end_locs[cid] = new_player_location_id
-    member_locs = {**end_locs, USER_PARTY_MEMBER_ID: new_player_location_id}
+            if state.all_character_locations.get(cid, state.start_location_id) == state.start_location_id:
+                state.end_locs[cid] = state.new_player_location_id
+    member_locs = {**state.end_locs, USER_PARTY_MEMBER_ID: state.new_player_location_id}
     reconciled = reconcile_parties_strict_colocation(
         prior_parties,
         member_locs,
-        turn_id=turn_id,
-        name_map=names,
-        rng=rng,
+        turn_id=state.turn_id,
+        name_map=state.names,
+        rng=state.rng,
         split_plan_transfers_out=split_transfers,
     )
     if updated_char_plans_out is not None and split_transfers:
-        eff_valid = valid_location_ids if valid_location_ids is not None else set(end_locs.values())
+        eff_valid = valid_location_ids if valid_location_ids is not None else set(state.end_locs.values())
         for cid, t_plan in split_transfers.items():
             updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
                 t_plan,
-                end_locs.get(cid, start_location_id),
-                edges or (),
+                state.end_locs.get(cid, state.start_location_id),
+                state.eff_edges,
                 valid_location_ids=eff_valid,
-                player_location_id=new_player_location_id,
+                player_location_id=state.new_player_location_id,
                 force_resume=True,
-                world_timestamp=world_timestamp,
+                world_timestamp=state.world_timestamp,
             )
-    return reconciled, end_locs, None
+    return reconciled, state.end_locs, None
 
 
 def _apply_phase5_party_action(
     working_parties: list[PartyRecord],
-    *,
-    party_action: PartyActionSpec | None,
-    start_location_id: str,
-    all_character_locations: Mapping[str, str],
-    in_transit_ids: set[str],
-    cognitions: Mapping[str, CognitionBlock],
-    turn_id: str,
-    names: Mapping[str, str],
-    rng: random.Random | None,
+    state: _Phase5ResolutionState,
     split_transfers: dict[str, MovementPlan],
 ) -> tuple[list[PartyRecord], PartyEventDelta | None]:
+    party_action = state.party_action
     if party_action is None:
         return working_parties, None
     if party_action.kind == "invite":
         current_player_party = get_player_party(working_parties)
         already_in_party = set(current_player_party.member_ids) if current_player_party else set()
-        target_ids = list(party_action.target_character_ids)
-        if not target_ids:
-            target_ids = [
-                cid
-                for cid, loc_id in all_character_locations.items()
-                if loc_id == start_location_id
-                and cid not in already_in_party
-                and cid not in in_transit_ids
-            ]
+        target_ids = list(party_action.target_character_ids) or [
+            cid
+            for cid, loc_id in state.all_character_locations.items()
+            if loc_id == state.start_location_id
+            and cid not in already_in_party
+            and cid not in state.in_transit_ids
+        ]
         outcomes: list[PartyInviteOutcome] = []
         accepted_ids: list[str] = []
         for tid in target_ids:
-            if tid in already_in_party or tid in in_transit_ids:
+            if tid in already_in_party or tid in state.in_transit_ids:
                 continue
-            cog = cognitions.get(tid)
+            cog = state.cognitions.get(tid)
             decision: PartyInviteDecision = (
                 "accept"
                 if cog is not None and not cog.skipped and cog.party_invite_decision == "accept"
@@ -209,7 +192,7 @@ def _apply_phase5_party_action(
             outcomes.append(
                 PartyInviteOutcome(
                     character_id=tid,
-                    character_name=names.get(tid, tid),
+                    character_name=state.names.get(tid, tid),
                     decision=decision,
                     reason=reason,
                 )
@@ -220,30 +203,56 @@ def _apply_phase5_party_action(
             working_parties,
             accepted_ids=accepted_ids,
             outcomes=outcomes,
-            active_location_id=start_location_id,
-            turn_id=turn_id,
-            name_map=names,
-            rng=rng,
+            active_location_id=state.start_location_id,
+            turn_id=state.turn_id,
+            name_map=state.names,
+            rng=state.rng,
             split_plan_transfers_out=split_transfers,
         )
     if party_action.kind == "leave":
         return apply_party_leave(
             working_parties,
-            active_location_id=start_location_id,
-            turn_id=turn_id,
-            name_map=names,
-            rng=rng,
+            active_location_id=state.start_location_id,
+            turn_id=state.turn_id,
+            name_map=state.names,
+            rng=state.rng,
         )
     if party_action.kind == "kick":
         return apply_party_kick(
-            working_parties,
-            party_action.target_character_ids,
-            name_map=names,
+            working_parties, party_action.target_character_ids, name_map=state.names
         )
     player_party = get_player_party(working_parties)
     if player_party is not None:
         return apply_party_disband(working_parties, player_party.id)
     return working_parties, PartyEventDelta(action_kind="disband")
+
+
+def _run_excused_departure(
+    state: _Phase5ResolutionState,
+    *,
+    unit_kind: Literal["party", "solo"],
+    unit_id: str,
+    unit_name: str,
+    party_id: str | None,
+    character_id: str | None,
+    plan: MovementPlan,
+) -> tuple[str, MovementPlan, list[MovementEvent]]:
+    return execute_excused_departure_step(
+        unit_kind=unit_kind,
+        unit_id=unit_id,
+        unit_name=unit_name,
+        party_id=party_id,
+        character_id=character_id,
+        current_location_id=state.start_location_id,
+        plan=plan,
+        edges=state.eff_edges,
+        valid_location_ids=state.eff_valid,
+        location_names=state.loc_names,
+        turn_elapsed_minutes=state.turn_elapsed_minutes,
+        player_location_id=state.new_player_location_id,
+        prev_world_timestamp=state.excuse_anchor_ts,
+        new_world_timestamp=state.world_timestamp or state.excuse_anchor_ts,
+    )
 
 
 def _try_excused_npc_party_departure(
@@ -291,21 +300,14 @@ def _try_excused_npc_party_departure(
         if is_multi
         else state.names.get(lid, lid)
     )
-    stepped_loc, stepped_plan, step_events = execute_excused_departure_step(
+    stepped_loc, stepped_plan, step_events = _run_excused_departure(
+        state,
         unit_kind=depart_unit_kind,
         unit_id=depart_unit_id,
         unit_name=depart_unit_name,
         party_id=npc_party.id if is_multi else None,
         character_id=None if is_multi else lid,
-        current_location_id=state.start_location_id,
         plan=npc_party.movement_plan,
-        edges=state.eff_edges,
-        valid_location_ids=state.eff_valid,
-        location_names=state.loc_names,
-        turn_elapsed_minutes=state.turn_elapsed_minutes,
-        player_location_id=state.new_player_location_id,
-        prev_world_timestamp=state.excuse_anchor_ts,
-        new_world_timestamp=state.world_timestamp or state.excuse_anchor_ts,
     )
     if stepped_loc == state.start_location_id and not stepped_plan.in_transit:
         return False
@@ -439,21 +441,14 @@ def _resolve_co_located_character_destinations(
                     valid_location_ids=state.eff_valid,
                 )
                 if eligible and prior_c_plan is not None:
-                    stepped_loc, stepped_plan, step_events = execute_excused_departure_step(
+                    stepped_loc, stepped_plan, step_events = _run_excused_departure(
+                        state,
                         unit_kind="solo",
                         unit_id=cid,
                         unit_name=state.names.get(cid, cid),
                         party_id=None,
                         character_id=cid,
-                        current_location_id=state.start_location_id,
                         plan=prior_c_plan,
-                        edges=state.eff_edges,
-                        valid_location_ids=state.eff_valid,
-                        location_names=state.loc_names,
-                        turn_elapsed_minutes=state.turn_elapsed_minutes,
-                        player_location_id=state.new_player_location_id,
-                        prev_world_timestamp=state.excuse_anchor_ts,
-                        new_world_timestamp=state.world_timestamp or state.excuse_anchor_ts,
                     )
                     if stepped_loc != state.start_location_id or stepped_plan.in_transit:
                         state.end_locs[cid] = stepped_loc
@@ -470,6 +465,24 @@ def _resolve_co_located_character_destinations(
                 state.end_locs[cid] = state.start_location_id
 
 
+def _reroute_plan(
+    plan: MovementPlan,
+    location_id: str,
+    state: _Phase5ResolutionState,
+    *,
+    force_resume: bool = False,
+) -> MovementPlan | None:
+    return reroute_movement_plan_after_relocation(
+        plan,
+        location_id,
+        state.eff_edges,
+        valid_location_ids=state.eff_valid,
+        player_location_id=state.new_player_location_id,
+        force_resume=force_resume,
+        world_timestamp=state.world_timestamp,
+    )
+
+
 def _reroute_phase5_movement_plans(
     reconciled: list[PartyRecord],
     state: _Phase5ResolutionState,
@@ -479,7 +492,6 @@ def _reroute_phase5_movement_plans(
     prior_char_movement_plans: Mapping[str, MovementPlan | None] | None,
     updated_char_plans_out: dict[str, MovementPlan | None] | None,
 ) -> list[PartyRecord]:
-    eff_valid = state.eff_valid
     if state.eff_edges:
         rerouted_parties: list[PartyRecord] = []
         for rp in reconciled:
@@ -491,14 +503,7 @@ def _reroute_phase5_movement_plans(
                 and prev_rp is not None
                 and rp.location_id != prev_rp.location_id
             ):
-                next_plan = reroute_movement_plan_after_relocation(
-                    rp.movement_plan,
-                    rp.location_id,
-                    state.eff_edges,
-                    valid_location_ids=eff_valid,
-                    player_location_id=state.new_player_location_id,
-                    world_timestamp=state.world_timestamp,
-                )
+                next_plan = _reroute_plan(rp.movement_plan, rp.location_id, state)
                 rerouted_parties.append(rp.model_copy(update={"movement_plan": next_plan}))
             else:
                 rerouted_parties.append(rp)
@@ -507,12 +512,9 @@ def _reroute_phase5_movement_plans(
     if updated_char_plans_out is not None and (
         prior_char_movement_plans is not None or split_transfers or state.excused_solo_updates
     ):
-        reconciled_by_member: dict[str, PartyRecord] = {}
-        for rp in reconciled:
-            for mid in rp.member_ids:
-                if mid != USER_PARTY_MEMBER_ID:
-                    reconciled_by_member[mid] = rp
-
+        reconciled_by_member = {
+            mid: rp for rp in reconciled for mid in rp.member_ids if mid != USER_PARTY_MEMBER_ID
+        }
         all_cids = (
             set(prior_char_movement_plans or {})
             | set(split_transfers)
@@ -531,24 +533,18 @@ def _reroute_phase5_movement_plans(
                 elif prior_plan is not None:
                     updated_char_plans_out[cid] = None
             elif cid in split_transfers:
-                updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                updated_char_plans_out[cid] = _reroute_plan(
                     split_transfers[cid],
                     state.end_locs.get(cid, state.new_player_location_id),
-                    state.eff_edges,
-                    valid_location_ids=eff_valid,
-                    player_location_id=state.new_player_location_id,
+                    state,
                     force_resume=True,
-                    world_timestamp=state.world_timestamp,
                 )
             elif prior_plan is not None and prior_plan.status == "paused_in_player_party":
-                updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                updated_char_plans_out[cid] = _reroute_plan(
                     prior_plan,
                     state.end_locs.get(cid, state.start_location_id),
-                    state.eff_edges,
-                    valid_location_ids=eff_valid,
-                    player_location_id=state.new_player_location_id,
+                    state,
                     force_resume=True,
-                    world_timestamp=state.world_timestamp,
                 )
             elif (
                 prior_plan is not None
@@ -556,13 +552,8 @@ def _reroute_phase5_movement_plans(
                 and cid in state.end_locs
                 and state.end_locs[cid] != state.all_character_locations.get(cid, state.start_location_id)
             ):
-                updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
-                    prior_plan,
-                    state.end_locs[cid],
-                    state.eff_edges,
-                    valid_location_ids=eff_valid,
-                    player_location_id=state.new_player_location_id,
-                    world_timestamp=state.world_timestamp,
+                updated_char_plans_out[cid] = _reroute_plan(
+                    prior_plan, state.end_locs[cid], state
                 )
     return reconciled
 
@@ -693,36 +684,6 @@ def resolve_phase5_spatial_and_parties(
         if c_plan is not None and c_plan.in_transit:
             in_transit_ids.add(cid)
 
-    if is_narrator_turn:
-        return _resolve_narrator_phase5(
-            prior_parties=prior_parties,
-            start_location_id=start_location_id,
-            new_player_location_id=new_player_location_id,
-            all_character_locations=all_character_locations,
-            turn_id=turn_id,
-            names=names,
-            rng=rng,
-            edges=edges,
-            valid_location_ids=valid_location_ids,
-            updated_char_plans_out=updated_char_plans_out,
-            world_timestamp=world_timestamp,
-            end_locs=end_locs,
-        )
-
-    split_transfers: dict[str, MovementPlan] = {}
-    working_parties, event_delta = _apply_phase5_party_action(
-        list(prior_parties),
-        party_action=party_action,
-        start_location_id=start_location_id,
-        all_character_locations=all_character_locations,
-        in_transit_ids=in_transit_ids,
-        cognitions=cognitions,
-        turn_id=turn_id,
-        names=names,
-        rng=rng,
-        split_transfers=split_transfers,
-    )
-
     eff_valid_pre = (
         valid_location_ids
         if valid_location_ids is not None
@@ -750,6 +711,19 @@ def resolve_phase5_spatial_and_parties(
         choice_targets=choice_target_ids or set(),
         in_transit_ids=in_transit_ids,
         end_locs=end_locs,
+    )
+
+    if is_narrator_turn:
+        return _resolve_narrator_phase5(
+            prior_parties,
+            state,
+            valid_location_ids=valid_location_ids,
+            updated_char_plans_out=updated_char_plans_out,
+        )
+
+    split_transfers: dict[str, MovementPlan] = {}
+    working_parties, event_delta = _apply_phase5_party_action(
+        list(prior_parties), state, split_transfers
     )
 
     working_parties, npc_leader_dest, pre_partition_working_ids = _resolve_npc_parties_at_start(
