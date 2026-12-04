@@ -2,16 +2,16 @@
 feature: map-topology-editor-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 9
-target_version: TBD
+target_version: 0.78.0
 document_type: frd
-status: proposed
+status: completed
 last_updated: 2026-12-04
 ---
 
 # Feature Requirements Document (FRD)
 ## Map Topology Editor Decomposition
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.78.0`)  
 **Epic:** [Codebase Modularization & File-Size Budgets](../../epics/codebase-modularization-and-budgets.md)  
 **GitHub Issue:** [#9](https://github.com/diegolima/CyberCantina/issues/9)  
 **Depends On:** Feature #1 ([`0.74.0-code-budgets-and-sqlite-migrations`](../0.74.0-code-budgets-and-sqlite-migrations/FRD.md))

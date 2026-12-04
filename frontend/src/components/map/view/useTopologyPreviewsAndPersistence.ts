@@ -121,7 +121,9 @@ export interface UseTopologyPreviewsAndPersistenceParams {
     draggedId: string,
     targetContainerId: string | null
   ) => void;
-  applyReconciliationAdjustments: (adjustments: readonly ReconciliationAdjustment[]) => void;
+  applyReconciliationAdjustments: (
+    adjustments: readonly ReconciliationAdjustment[]
+  ) => number | void;
   handlePatchEdgePair: (edgeId: string, patch: EdgePairPatch) => void;
   canDeleteEdge: (edgeId: string) => { allowed: boolean; reason?: string };
   canDeleteContainer: (contId: string) => { allowed: boolean; reason?: string };
@@ -621,6 +623,8 @@ export function useTopologyPreviewsAndPersistence({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     effectiveMutatingLocked,
+    isConsistencyPanelOpen,
+    reconcilePreview,
     isPreviewingAutoLayout,
     handleResetAutoLayoutPreview,
     effectiveSaving,

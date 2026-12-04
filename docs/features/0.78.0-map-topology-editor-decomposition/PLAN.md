@@ -2,9 +2,9 @@
 feature: map-topology-editor-decomposition
 epic: codebase-modularization-and-budgets
 github_issue: 9
-target_version: TBD
+target_version: 0.78.0
 document_type: plan
-status: proposed
+status: completed
 last_updated: 2026-12-04
 ---
 

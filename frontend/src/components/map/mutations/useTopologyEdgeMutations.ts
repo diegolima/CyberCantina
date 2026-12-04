@@ -114,12 +114,12 @@ export function useTopologyEdgeMutations({
   );
 
   const handleReassignEdgeSlot = useCallback(
-    (edgeId: string, nextSlot: CompassDirection) => {
-      if (isMutatingLocked) return;
+    (edgeId: string, nextSlot: CompassDirection): boolean => {
+      if (isMutatingLocked) return false;
       const res = reassignEdgeCompassSlot(workingEdges, edgeId, nextSlot);
       if (!res.changed) {
         if (res.reason) setStatusNotice(res.reason);
-        return;
+        return false;
       }
       commitGraphWithConsistencyAutoSync(
         {
@@ -130,7 +130,7 @@ export function useTopologyEdgeMutations({
         true,
         [edgeId]
       );
-      setStatusNotice(`Moved link port to ${nextSlot} (Undo to revert).`);
+      return true;
     },
     [
       isMutatingLocked,
@@ -144,15 +144,12 @@ export function useTopologyEdgeMutations({
 
   const applyReconciliationAdjustments = useCallback(
     (adjustments: readonly ReconciliationAdjustment[]) => {
-      if (isMutatingLocked || adjustments.length === 0) return;
+      if (isMutatingLocked || adjustments.length === 0) return 0;
       const { edges: nextEdges, adjustedPairs } = applyAdjustmentsToEdges(
         workingEdges,
         adjustments
       );
-      if (adjustedPairs === 0) {
-        setStatusNotice("Links are already within tolerance.");
-        return;
-      }
+      if (adjustedPairs === 0) return 0;
       commitNextGraph(
         {
           containers: workingContainers,
@@ -162,8 +159,9 @@ export function useTopologyEdgeMutations({
         true
       );
       setStatusNotice(
-        `Applied ${adjustedPairs} consistent distance adjustment${adjustedPairs === 1 ? "" : "s"} — Undo to revert.`
+        `Reconciled ${adjustedPairs} link distance${adjustedPairs === 1 ? "" : "s"} — Undo to revert.`
       );
+      return adjustedPairs;
     },
     [
       isMutatingLocked,
