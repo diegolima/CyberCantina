@@ -934,8 +934,10 @@ def test_heuristics_and_prompt_presets_and_dispatch_kwarg_guard(
     assert PROMPT_KEY_CLERK_IMPROVISE_LOCATION in ALL_PROMPT_KEYS
     assert PROMPT_KEY_CLERK_IMPROVISE_LOCATION in FACTORY_DEFAULT_PROMPTS
     assert any(m["key"] == PROMPT_KEY_CLERK_IMPROVISE_LOCATION for m in PROMPTS_METADATA)
+    from app.prompts import SYSTEM_PROMPT_KEYS
+    assert PROMPT_KEY_CLERK_IMPROVISE_LOCATION in SYSTEM_PROMPT_KEYS
     for preset in BUILTIN_PRESETS:
-        assert PROMPT_KEY_CLERK_IMPROVISE_LOCATION in preset["prompts"]
+        assert PROMPT_KEY_CLERK_IMPROVISE_LOCATION not in preset["prompts"]
     assert validate_prompt_template(
         PROMPT_KEY_CLERK_PRE_TURN, FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_CLERK_PRE_TURN]
     ) == []
@@ -950,7 +952,7 @@ def test_heuristics_and_prompt_presets_and_dispatch_kwarg_guard(
         owner_id=user.id,
         name="Legacy Custom",
         description="Simulates older preset missing new key.",
-        prompts={PROMPT_KEY_CLERK_POST_TURN: "Legacy WorldPostTurnDelta prompt"},
+        prompts={"clerk_episodic_summary_system": "Legacy summary prompt"},
     )
     repo.set_campaign_prompt_preset(camp.id, legacy_preset.id, owner_id=user.id)
     resolved = repo.resolve_effective_prompts(user_id=user.id, campaign_id=camp.id)

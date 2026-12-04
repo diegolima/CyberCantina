@@ -428,6 +428,7 @@ async def compact_character_memories(
     aged_shards: list[MemoryShard],
     character: CharacterRecord,
     profile: ModelProfile | None = None,
+    prompt_template: str | None = None,
 ) -> CompactedMemorySpec:
     """Consolidate aged unpromoted ephemeral memories into a single permanent memory shard."""
     merged_keywords = list(
@@ -446,7 +447,7 @@ async def compact_character_memories(
 
     clerk_prof = profile or settings.clerk_profile
     system_prompt = render_template(
-        DEFAULT_CLERK_MEMORY_COMPACTION_SYSTEM,
+        prompt_template or DEFAULT_CLERK_MEMORY_COMPACTION_SYSTEM,
         character_name=character.name,
     )
     shards_input = "\n".join(

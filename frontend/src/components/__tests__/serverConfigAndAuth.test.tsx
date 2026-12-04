@@ -269,6 +269,12 @@ describe("Server Configuration, Self-Registration Toggle, Quotas & Activity UI",
       defaults: {
         actor_zone1_system: "Default actor prompt",
       },
+      edit_permissions: {
+        storytelling: true,
+        cognition: false,
+        wizard: false,
+        can_manage_custom_presets: true,
+      },
       presets: [
         {
           id: "builtin-default",
@@ -279,6 +285,8 @@ describe("Server Configuration, Self-Registration Toggle, Quotas & Activity UI",
           prompts: {
             actor_zone1_system: "Default actor prompt",
           },
+          overridden_keys: [],
+          inactive_keys: [],
           created_at: "2026-10-01T00:00:00Z",
           updated_at: "2026-10-01T00:00:00Z",
         },
@@ -286,6 +294,8 @@ describe("Server Configuration, Self-Registration Toggle, Quotas & Activity UI",
       metadata: [
         {
           key: "actor_zone1_system",
+          scope: "preset",
+          category: "storytelling",
           title: "Primary Actor System Prompt",
           description: "Guides character voice and prose generation in Phase 3.",
           available_variables: [],

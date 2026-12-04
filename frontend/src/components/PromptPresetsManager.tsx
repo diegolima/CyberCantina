@@ -2,25 +2,30 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  ChevronDown,
-  ChevronUp,
-  FileText,
+  Lock,
   Plus,
-  RotateCcw,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { api } from "../api";
 import {
   PromptDefaultsResponse,
+  PromptEditPermissions,
   PromptPresetRecord,
 } from "../types";
 import {
+  findMissingStructuralTokens,
+  isCategoryEditable,
+  isPromptOverrideInactive,
+} from "../utils/promptGovernance";
+import {
   PROMPT_ROLES,
   PromptRoleId,
-  getRoleForPromptKey,
+  getPromptsForRole,
+  getRoleForPromptMeta,
 } from "./prompts/promptRoleDefinitions";
 import { PromptRoleDeck, RoleStats } from "./prompts/PromptRoleDeck";
+import { PromptTemplateCard } from "./prompts/PromptTemplateCard";
 import { InfoTooltip } from "./shared/InfoTooltip";
 
 interface PromptPresetsManagerProps {
@@ -28,6 +33,13 @@ interface PromptPresetsManagerProps {
   onActivePresetChanged?: (presetId: string | null) => Promise<void>;
   initialData?: PromptDefaultsResponse;
 }
+
+const DEFAULT_EDIT_PERMISSIONS: PromptEditPermissions = {
+  storytelling: true,
+  cognition: false,
+  wizard: false,
+  can_manage_custom_presets: true,
+};
 
 export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
   activePresetId,
@@ -44,7 +56,6 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
     activePresetId ?? null
   );
   const [selectedRoleId, setSelectedRoleId] = useState<PromptRoleId>("storytelling");
-  // Default to all collapsed
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [editingPrompts, setEditingPrompts] = useState<Record<string, string>>({});
   const [savingKeys, setSavingKeys] = useState<Record<string, boolean>>({});
@@ -52,7 +63,6 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Clone / Create modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
   const [newPresetDesc, setNewPresetDesc] = useState("");
@@ -63,12 +73,10 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
       const resp = await api.getPromptDefaults();
       setData(resp);
 
-      // Determine active preset id from prop or backend response
       const effectiveActive =
         activePresetId !== undefined ? activePresetId : (resp.active_preset_id ?? null);
       setCurrentActivePresetId(effectiveActive);
 
-      // Initial selected preset: active preset if valid, else first preset
       const initialId =
         effectiveActive && resp.presets.some((p) => p.id === effectiveActive)
           ? effectiveActive
@@ -90,7 +98,6 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
     loadData();
   }, []);
 
-  // Sync if parent updates activePresetId prop
   useEffect(() => {
     if (activePresetId !== undefined) {
       setCurrentActivePresetId(activePresetId);
@@ -112,6 +119,8 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
   const isBuiltin = currentPreset?.is_builtin ?? false;
   const effectiveActiveId = currentActivePresetId || "builtin-default";
   const isActive = effectiveActiveId === selectedId;
+  const permissions = data?.edit_permissions ?? DEFAULT_EDIT_PERMISSIONS;
+  const canManageCustom = permissions.can_manage_custom_presets;
 
   const toggleExpand = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -121,54 +130,63 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
     setEditingPrompts((prev) => ({ ...prev, [key]: val }));
   };
 
-  // Compute aggregate stats per role
   const roleStats: Record<PromptRoleId, RoleStats> = useMemo(() => {
     const initial: Record<PromptRoleId, RoleStats> = {
       storytelling: { promptCount: 0, missingTokenCount: 0, unsavedCount: 0 },
       cognition: { promptCount: 0, missingTokenCount: 0, unsavedCount: 0 },
-      auxiliary: { promptCount: 0, missingTokenCount: 0, unsavedCount: 0 },
       wizard: { promptCount: 0, missingTokenCount: 0, unsavedCount: 0 },
     };
 
     if (!data) return initial;
 
     for (const meta of data.metadata) {
-      const roleId = getRoleForPromptKey(meta.key);
-      const templateVal =
-        editingPrompts[meta.key] ?? currentPreset?.prompts[meta.key] ?? data.defaults[meta.key] ?? "";
-      const savedVal = currentPreset?.prompts[meta.key] ?? data.defaults[meta.key] ?? "";
-      const hasMissingTag = meta.required_tags.some((t) => !templateVal.includes(t));
-      const isDirty = !isBuiltin && (templateVal !== savedVal);
+      if (meta.scope && meta.scope !== "preset") continue;
+      const roleId = getRoleForPromptMeta(meta);
+      const defaultVal = data.defaults[meta.key] ?? "";
+      const isInactive = isPromptOverrideInactive(meta.key, currentPreset);
+      const savedVal = isInactive
+        ? defaultVal
+        : (currentPreset?.prompts[meta.key] ?? defaultVal);
+      const templateVal = isInactive
+        ? defaultVal
+        : (editingPrompts[meta.key] ?? savedVal);
+      const warnings = findMissingStructuralTokens(templateVal, defaultVal, meta);
+      const hasWarning =
+        warnings.missingTags.length > 0 || warnings.missingVariables.length > 0;
+      const categoryAllowed = isCategoryEditable(roleId, permissions);
+      const isDirty = !isBuiltin && categoryAllowed && templateVal !== savedVal;
 
-      if (initial[roleId]) {
-        initial[roleId].promptCount += 1;
-        if (hasMissingTag) {
-          initial[roleId].missingTokenCount += 1;
-        }
-        if (isDirty) {
-          initial[roleId].unsavedCount += 1;
-        }
+      initial[roleId].promptCount += 1;
+      if (hasWarning) {
+        initial[roleId].missingTokenCount += 1;
+      }
+      if (isDirty) {
+        initial[roleId].unsavedCount += 1;
       }
     }
 
     return initial;
-  }, [data, editingPrompts, currentPreset, isBuiltin]);
+  }, [data, editingPrompts, currentPreset, isBuiltin, permissions]);
 
-  // Active Role and Filtered Prompts
-  const activeRole = useMemo(() => {
-    return PROMPT_ROLES.find((r) => r.id === selectedRoleId) || PROMPT_ROLES[0];
-  }, [selectedRoleId]);
+  const lockedRoles: Partial<Record<PromptRoleId, boolean>> = useMemo(
+    () => ({
+      storytelling: !permissions.storytelling,
+      cognition: !permissions.cognition,
+      wizard: !permissions.wizard,
+    }),
+    [permissions]
+  );
+
+  const activeRole = useMemo(
+    () => PROMPT_ROLES.find((r) => r.id === selectedRoleId) || PROMPT_ROLES[0],
+    [selectedRoleId]
+  );
 
   const filteredPrompts = useMemo(() => {
     if (!data) return [];
-    return data.metadata.filter((meta) => activeRole.promptKeys.includes(meta.key));
+    return getPromptsForRole(data.metadata, activeRole.id);
   }, [data, activeRole]);
 
-  const handleSelectRole = (roleId: PromptRoleId) => {
-    setSelectedRoleId(roleId);
-  };
-
-  // Per-prompt save & discard handlers
   const handleSavePrompt = async (key: string) => {
     if (!currentPreset || currentPreset.is_builtin) return;
     const templateVal =
@@ -218,7 +236,7 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
 
   const handleCreatePreset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPresetName.trim()) return;
+    if (!newPresetName.trim() || !canManageCustom) return;
     setSavingPreset(true);
     setErrorMsg("");
     try {
@@ -271,7 +289,6 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* Alert Messages */}
       {statusMsg && (
         <div className="auth-alert auth-alert-success" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Check size={16} />
@@ -285,26 +302,26 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
         </div>
       )}
 
+      {!canManageCustom && (
+        <div className="prompt-policy-notice">
+          <Lock size={14} />
+          <span>
+            Server policy currently restricts custom prompt editing to administrators.
+            You can still browse templates and switch between built-in presets.
+          </span>
+        </div>
+      )}
+
       {/* Preset Toolbar */}
-      <div
-        style={{
-          background: "var(--bg-card)",
-          border: "1px solid var(--border-subtle)",
-          borderRadius: 10,
-          padding: 16,
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+      <div className="prompt-preset-toolbar">
+        <div className="prompt-preset-toolbar-top">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Sparkles size={18} style={{ color: "var(--accent-amber)" }} />
             <span style={{ fontWeight: 600, fontSize: "0.95rem" }}>Prompt Presets Store</span>
             <InfoTooltip
               placement="bottom"
               align="left"
-              text="Built-in presets are read-only templates. Clone any preset to customize system prompts for storytelling, cognition, clerk tasks, or creation wizards."
+              text="Built-in presets are read-only templates. Clone any preset to customize system prompts for storytelling, cognition, or creation wizards."
             />
           </div>
 
@@ -313,6 +330,12 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
               type="button"
               className="btn btn-ghost"
               style={{ padding: "6px 12px", fontSize: "0.82rem", display: "flex", alignItems: "center", gap: 6 }}
+              disabled={!canManageCustom || savingPreset}
+              title={
+                !canManageCustom
+                  ? "Custom preset creation is restricted by server policy"
+                  : undefined
+              }
               onClick={() => {
                 setNewPresetName(`Copy of ${currentPreset?.name || "Preset"}`);
                 setNewPresetDesc(currentPreset?.description || "");
@@ -325,7 +348,6 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
           </div>
         </div>
 
-        {/* Preset Selector & Action Badges */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 10, alignItems: "center" }}>
           <div>
             <label style={{ display: "block", fontSize: "0.78rem", color: "var(--text-secondary)", marginBottom: 4 }}>
@@ -379,23 +401,12 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
           </div>
         </div>
 
-        {/* Preset Description & Tag */}
         {currentPreset && (
           <div style={{ fontSize: "0.82rem", color: "var(--text-secondary)", marginTop: 2 }}>
             <span style={{ fontWeight: 500, color: "var(--text-primary)" }}>{currentPreset.name}:</span>{" "}
             {currentPreset.description || "No description provided."}
             {isBuiltin && (
-              <span
-                style={{
-                  marginLeft: 8,
-                  padding: "2px 8px",
-                  borderRadius: 4,
-                  fontSize: "0.72rem",
-                  background: "rgba(6, 182, 212, 0.15)",
-                  color: "var(--accent-cyan)",
-                  border: "1px solid rgba(6, 182, 212, 0.3)",
-                }}
-              >
+              <span className="prompt-builtin-badge">
                 Read-Only Built-in (Clone to Edit)
               </span>
             )}
@@ -403,255 +414,68 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
         )}
       </div>
 
-      {/* Role Deck (Card Selector) with Descriptions in Hover Tooltips */}
+      {/* Role Deck (3 Categories) */}
       <PromptRoleDeck
         selectedRoleId={selectedRoleId}
-        onSelectRole={handleSelectRole}
+        onSelectRole={setSelectedRoleId}
         stats={roleStats}
+        lockedRoles={lockedRoles}
       />
 
-      {/* Filtered Prompts Accordion List (Flows Directly Under Deck) */}
+      {/* Category Lock Notice */}
+      {!isBuiltin && !isCategoryEditable(activeRole.id, permissions) && (
+        <div className="prompt-policy-notice">
+          <Lock size={14} />
+          <span>
+            Editing <strong>{activeRole.title}</strong> prompts is currently restricted to
+            administrators. These templates are shown read-only.
+          </span>
+        </div>
+      )}
+
+      {/* Filtered Prompts Accordion List */}
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {filteredPrompts.map((meta) => {
-          const isExpanded = !!expandedKeys[meta.key];
-          const templateVal =
-            editingPrompts[meta.key] ?? currentPreset?.prompts[meta.key] ?? data?.defaults[meta.key] ?? "";
-          const savedVal = currentPreset?.prompts[meta.key] ?? data?.defaults[meta.key] ?? "";
-          const missingTags = meta.required_tags.filter((t) => !templateVal.includes(t));
-          const hasMissingTag = missingTags.length > 0;
-          const isDirty = !isBuiltin && (templateVal !== savedVal);
-          const isSavingThis = !!savingKeys[meta.key];
-          const justSavedThis = !!savedNoticeKeys[meta.key];
+          const defaultVal = data?.defaults[meta.key] ?? "";
+          const isInactive = isPromptOverrideInactive(meta.key, currentPreset);
+          const storedVal = currentPreset?.prompts[meta.key] ?? defaultVal;
+          const savedVal = isInactive ? defaultVal : storedVal;
+          const templateVal = isInactive
+            ? defaultVal
+            : (editingPrompts[meta.key] ?? savedVal);
+          const categoryEditable = isCategoryEditable(meta.category, permissions);
+          const readOnly = isBuiltin || !categoryEditable;
+          const warnings = findMissingStructuralTokens(templateVal, defaultVal, meta);
+          const isDirty = !readOnly && templateVal !== savedVal;
 
           return (
-            <div
+            <PromptTemplateCard
               key={meta.key}
-              style={{
-                background: "var(--bg-card)",
-                border: "1px solid var(--border-subtle)",
-                borderRadius: 8,
-                overflow: "visible",
-                transition: "border-color 0.2s ease",
-              }}
-            >
-              {/* Accordion Header */}
-              <div
-                onClick={() => toggleExpand(meta.key)}
-                style={{
-                  padding: "12px 16px",
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  background: isExpanded ? "rgba(255, 255, 255, 0.02)" : "transparent",
-                  borderRadius: isExpanded ? "8px 8px 0 0" : 8,
-                  userSelect: "none",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <FileText size={16} style={{ color: "var(--text-secondary)" }} />
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: "0.88rem", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <span>{meta.title}</span>
-                      {meta.description && (
-                        <InfoTooltip
-                          align="left"
-                          text={meta.description}
-                        />
-                      )}
-
-                      {/* Dirty State / Unsaved Edits Badge */}
-                      {isDirty && (
-                        <span className="ui-pill ui-pill--xs ui-pill--square ui-pill--amber" title="This prompt has unsaved changes">
-                          Unsaved edits
-                        </span>
-                      )}
-
-                      {/* Just Saved Success Indicator */}
-                      {justSavedThis && (
-                        <span className="ui-pill ui-pill--xs ui-pill--square ui-pill--emerald ui-pill--fade" title="Changes saved successfully">
-                          <Check size={12} /> Saved
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
-                      Key: <code>{meta.key}</code>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  {hasMissingTag && (
-                    <span
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 4,
-                        fontSize: "0.72rem",
-                        padding: "2px 8px",
-                        background: "rgba(244, 63, 94, 0.15)",
-                        color: "var(--accent-rose)",
-                        borderRadius: 4,
-                      }}
-                    >
-                      <AlertTriangle size={12} />
-                      Missing required token
-                    </span>
-                  )}
-                  {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                </div>
-              </div>
-
-              {/* Accordion Body */}
-              {isExpanded && (
-                <div
-                  style={{
-                    padding: "12px 16px 16px",
-                    borderTop: "1px solid var(--border-subtle)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                  }}
-                >
-                  {/* Available Placeholders */}
-                  {meta.available_variables.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <span style={{ fontSize: "0.74rem", fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase" }}>
-                        Available Placeholders:
-                      </span>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                        {meta.available_variables.map((v) => (
-                          <span
-                            key={v.name}
-                            title={v.description}
-                            style={{
-                              fontSize: "0.75rem",
-                              fontFamily: "monospace",
-                              padding: "2px 6px",
-                              borderRadius: 4,
-                              background: "rgba(255, 255, 255, 0.05)",
-                              border: "1px solid var(--border-subtle)",
-                              color: "var(--accent-amber)",
-                            }}
-                          >
-                            {"{" + v.name + "}"}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Warning if missing token */}
-                  {hasMissingTag && (
-                    <div
-                      style={{
-                        padding: "8px 12px",
-                        borderRadius: 6,
-                        background: "rgba(244, 63, 94, 0.1)",
-                        border: "1px solid rgba(244, 63, 94, 0.25)",
-                        fontSize: "0.78rem",
-                        color: "var(--accent-rose)",
-                      }}
-                    >
-                      Warning: Missing recommended token(s):{" "}
-                      <code>{missingTags.join(", ")}</code>. The output parser expects these XML or schema markers.
-                    </div>
-                  )}
-
-                  {/* Prompt Textarea */}
-                  <textarea
-                    value={templateVal}
-                    onChange={(e) => handlePromptChange(meta.key, e.target.value)}
-                    disabled={isBuiltin || isSavingThis}
-                    rows={8}
-                    style={{
-                      width: "100%",
-                      fontFamily: "monospace",
-                      fontSize: "0.82rem",
-                      background: isBuiltin ? "rgba(0, 0, 0, 0.25)" : "var(--bg-panel)",
-                      border: "1px solid var(--border-subtle)",
-                      borderRadius: 6,
-                      padding: 10,
-                      color: "var(--text-primary)",
-                      resize: "vertical",
-                      lineHeight: 1.45,
-                      opacity: isBuiltin ? 0.85 : 1,
-                    }}
-                  />
-
-                  {/* Inline Per-Prompt Action Micro-Bar for Custom Presets */}
-                  {!isBuiltin && isDirty && (
-                    <div className="prompt-editor-actions">
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        onClick={() => handleDiscardPrompt(meta.key)}
-                        disabled={isSavingThis}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 6,
-                          fontSize: "0.80rem",
-                          padding: "6px 12px",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <RotateCcw size={13} />
-                        <span>Discard</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-amber"
-                        onClick={() => handleSavePrompt(meta.key)}
-                        disabled={isSavingThis}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 6,
-                          fontSize: "0.80rem",
-                          padding: "6px 14px",
-                        }}
-                      >
-                        <Check size={13} />
-                        <span>{isSavingThis ? "Saving..." : "Save changes"}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+              meta={meta}
+              value={templateVal}
+              defaultValue={defaultVal}
+              isExpanded={!!expandedKeys[meta.key]}
+              onToggleExpand={() => toggleExpand(meta.key)}
+              readOnly={readOnly}
+              isSaving={!!savingKeys[meta.key]}
+              isDirty={isDirty}
+              justSaved={!!savedNoticeKeys[meta.key]}
+              isLockedByPolicy={!isBuiltin && !categoryEditable}
+              isInactiveOverride={isInactive}
+              storedInactiveValue={isInactive ? storedVal : undefined}
+              warnings={warnings}
+              onChange={(val) => handlePromptChange(meta.key, val)}
+              onSave={() => handleSavePrompt(meta.key)}
+              onDiscard={() => handleDiscardPrompt(meta.key)}
+            />
           );
         })}
       </div>
 
       {/* Create / Clone Modal */}
       {showCreateModal && (
-        <div
-          className="modal-overlay"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0, 0, 0, 0.7)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9999,
-          }}
-        >
-          <div
-            className="modal-card"
-            style={{
-              background: "var(--bg-panel)",
-              border: "1px solid var(--border-subtle)",
-              borderRadius: 10,
-              padding: 24,
-              width: "100%",
-              maxWidth: 480,
-              display: "flex",
-              flexDirection: "column",
-              gap: 16,
-            }}
-          >
+        <div className="modal-overlay" style={{ zIndex: 9999 }}>
+          <div className="modal-card prompt-create-modal-card">
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <h3 style={{ fontSize: "1.1rem", fontWeight: 700 }}>Clone / New Prompt Preset</h3>
               <button

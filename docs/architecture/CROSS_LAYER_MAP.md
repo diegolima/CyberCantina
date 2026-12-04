@@ -16,6 +16,10 @@
 | `PUT` | `/api/admin/messages/reorder` | `app.routers.admin_messages.admin_reorder_messages` | `list` | `frontend/src/api/adminMessages.ts` |
 | `DELETE` | `/api/admin/messages/{message_id}` | `app.routers.admin_messages.admin_delete_message` | `dict` | `frontend/src/api/adminMessages.ts` |
 | `PUT` | `/api/admin/messages/{message_id}` | `app.routers.admin_messages.admin_update_message` | `AdminMessageRecord` | `frontend/src/api/adminMessages.ts` |
+| `GET` | `/api/admin/system-prompts` | `app.routers.prompts.get_admin_system_prompts` | `SystemPromptsAdminResponse` | `frontend/src/api/prompts.ts` |
+| `POST` | `/api/admin/system-prompts/reset-all` | `app.routers.prompts.reset_all_admin_system_prompts` | `SystemPromptsAdminResponse` | `frontend/src/api/prompts.ts` |
+| `DELETE` | `/api/admin/system-prompts/{prompt_key}` | `app.routers.prompts.reset_admin_system_prompt` | `SystemPromptsAdminResponse` | `frontend/src/api/prompts.ts` |
+| `PUT` | `/api/admin/system-prompts/{prompt_key}` | `app.routers.prompts.update_admin_system_prompt` | `SystemPromptsAdminResponse` | `frontend/src/api/prompts.ts` |
 | `GET` | `/api/admin/users` | `app.routers.auth.admin_list_users` | `list` | `frontend/src/api/auth.ts` |
 | `POST` | `/api/admin/users` | `app.routers.auth.admin_create_user` | `UserProfile` | `frontend/src/api/auth.ts` |
 | `DELETE` | `/api/admin/users/{user_id}` | `app.routers.auth.admin_delete_user` | `dict` | `frontend/src/api/auth.ts` |
@@ -267,6 +271,7 @@ erDiagram
     users ||--o{ prompt_presets : references
     users ||--o{ providers : references
     users ||--o{ staged_character_ownership : references
+    users ||--o{ system_prompt_overrides : references
     campaigns ||--o{ turn_nodes : references
     turn_nodes ||--o{ turn_nodes : references
     prompt_presets ||--o{ user_model_settings : references
@@ -290,6 +295,7 @@ erDiagram
 | `user_passkeys` | `users` |
 | `user_sessions` | `users` |
 | `prompt_presets` | `users` |
+| `system_prompt_overrides` | `users` |
 | `user_model_settings` | `prompt_presets`, `users` |
 | `worlds` | `users` |
 | `media_assets` | `media_assets`, `users` |
@@ -375,6 +381,7 @@ erDiagram
 | `backend/app/db/migrations/legacy_pre_ddl.py` | Pre-DDL legacy schema upgrades required before executing schema.sql. |
 | `backend/app/db/migrations/registry.py` | Append-only numbered SQLite migration registry and execution engine. |
 | `backend/app/db/migrations/versions/__init__.py` | Append-only numbered SQLite migrations. |
+| `backend/app/db/migrations/versions/m0001_prompt_governance_and_system_prompts.py` | Add server-global system_prompt_overrides table and compact custom presets to sparse diffs. |
 
 #### `app.db.repos`
 
@@ -405,8 +412,9 @@ erDiagram
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
 | `backend/app/db/repos/notes.py` | User notes persistence and row mapping. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
-| `backend/app/db/repos/prompt_presets.py` | Prompt preset CRUD and effective prompt resolution. |
+| `backend/app/db/repos/prompt_presets.py` | Prompt preset CRUD (sparse preset overrides) and policy-aware effective prompt resolution. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
+| `backend/app/db/repos/system_prompts.py` | Server-global Admin System Prompt sparse overrides persistence. |
 | `backend/app/db/repos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
 | `backend/app/db/repos/turns/__init__.py` | Turn repository mixins compatibility facade. |
 | `backend/app/db/repos/turns/bundles.py` | Active branch state bundle assembly, turn deltas, and secret masking filters. |
@@ -711,7 +719,9 @@ erDiagram
 | :--- | :--- |
 | `backend/app/prompts/__init__.py` | Prompt presets and templating package for CyberCantina. |
 | `backend/app/prompts/defaults.py` | Factory default prompt templates, preset definitions, and metadata for CyberCantina. |
+| `backend/app/prompts/metadata.py` | Authoritative prompt scope, category taxonomy, and documentation metadata. |
 | `backend/app/prompts/renderer.py` | Template rendering and validation engine for prompts. |
+| `backend/app/prompts/system_defaults.py` | Factory default templates for newly surfaced server-global system prompts. |
 
 #### `app.providers`
 
@@ -747,7 +757,7 @@ erDiagram
 | `backend/app/routers/media.py` | Unified media asset serving, shared video upload staging helpers, and admin media purge routes. |
 | `backend/app/routers/notes.py` | Private user notes router. |
 | `backend/app/routers/personas.py` | User personas REST router. |
-| `backend/app/routers/prompts.py` | Prompt presets and template customization router. |
+| `backend/app/routers/prompts.py` | Prompt presets, governance policy, and admin system prompt customization router. |
 | `backend/app/routers/providers.py` | Provider fleet API: tenant-scoped CRUD, probing, and policy enforcement. |
 | `backend/app/routers/settings.py` | Health, Ollama status, runtime settings, and user model overrides router. |
 | `backend/app/routers/themes.py` | Router for user UI theme library management, activation, and background media uploads. |
@@ -795,7 +805,7 @@ erDiagram
 | `backend/app/schemas/party.py` | Leaf schemas for traveling parties, cognitive invite/travel intents, and party events. |
 | `backend/app/schemas/persona.py` | User persona, knowledge visibility, and dynamic state schemas. |
 | `backend/app/schemas/physical.py` | Leaf physical stance & motion continuity schemas, normalization, and staleness resolution. |
-| `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, and Documentation. |
+| `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, Governance, and Documentation. |
 | `backend/app/schemas/provider.py` | Pydantic schemas and domain records for LLM providers. |
 | `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
 | `backend/app/schemas/seed.py` | Leaf schemas for showcase/seed update inspection, confirmation, and dismissal. |
@@ -1154,8 +1164,12 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/prompts/AdminPromptPolicyBar.tsx` |
+| `frontend/src/components/prompts/AdminPromptsTab.tsx` |
+| `frontend/src/components/prompts/AdminSystemPromptsPanel.tsx` |
 | `frontend/src/components/prompts/PromptRoleCard.tsx` |
 | `frontend/src/components/prompts/PromptRoleDeck.tsx` |
+| `frontend/src/components/prompts/PromptTemplateCard.tsx` |
 | `frontend/src/components/prompts/promptRoleDefinitions.ts` |
 
 #### `components/providers`
@@ -1368,6 +1382,7 @@ erDiagram
 | `frontend/src/utils/partyCommand.ts` |
 | `frontend/src/utils/partyHelpers.ts` |
 | `frontend/src/utils/profilePreferences.ts` |
+| `frontend/src/utils/promptGovernance.ts` |
 | `frontend/src/utils/pwa.ts` |
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |

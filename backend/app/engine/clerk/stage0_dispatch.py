@@ -277,6 +277,15 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     """Populate derived branch history, scene roster, secrets, props, and clerk prompts."""
     ctx.clerk_prof = ctx.profile or settings.clerk_profile
     ctx.eff_dispatch = ctx.dispatch_mode or settings.agent_dispatch_mode
+    if hasattr(ctx.repo, "get_system_prompt_override"):
+        if ctx.memory_compaction_prompt_template is None:
+            mc_ov = ctx.repo.get_system_prompt_override("clerk_memory_compaction_system")
+            if mc_ov is not None:
+                ctx.memory_compaction_prompt_template = mc_ov.template
+        if ctx.routine_extractor_prompt_template is None:
+            re_ov = ctx.repo.get_system_prompt_override("routine_extractor_system")
+            if re_ov is not None:
+                ctx.routine_extractor_prompt_template = re_ov.template
     _resolve_scene_and_participants(ctx)
 
     roster = [Phase4RosterEntry(agent_key="clerk", kind="world_clerk", label="clerk")]

@@ -35,8 +35,11 @@ def test_fresh_init_stamps_baseline_once_and_creates_legacy_indexes(tmp_path: Pa
     repo.init_db()
 
     with sqlite3.connect(repo.db_path) as conn:
-        rows = conn.execute("SELECT version, name FROM schema_migrations").fetchall()
-        assert rows == [(BASELINE_VERSION, "legacy_baseline")]
+        rows = conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall()
+        expected = [(BASELINE_VERSION, "legacy_baseline")] + [
+            (m.version, m.name) for m in discover_migrations()
+        ]
+        assert rows == expected
 
         indexes = {
             r[0]
@@ -116,7 +119,10 @@ def test_apply_pending_migrations_orders_runs_once_and_rolls_back_on_error(
             r["version"]
             for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
         ]
-        assert versions == [BASELINE_VERSION, "0001_create", "0002_rebuild"]
+        expected_versions = sorted(
+            [BASELINE_VERSION, *(m.version for m in discover_migrations()), "0001_create", "0002_rebuild"]
+        )
+        assert versions == expected_versions
         note_ids = [r["id"] for r in conn.execute("SELECT id FROM custom_notes").fetchall()]
         assert note_ids == ["n1"]
     finally:
@@ -293,6 +299,7 @@ def test_apply_pending_migrations_works_without_row_factory_and_rejects_reserved
                 migrations=[MigrationSpec(version="   ", name="blank", up=lambda _c: None)],
             )
 
+        expected_count = str(1 + len(discover_migrations()))
         ran: list[str] = []
         applied = apply_pending_migrations(
             ctx,
@@ -305,7 +312,7 @@ def test_apply_pending_migrations_works_without_row_factory_and_rejects_reserved
             ],
         )
         assert applied == ["0001_plain_conn"]
-        assert ran == ["1"]
+        assert ran == [expected_count]
         # Second call skips already applied version using tuple rows
         assert (
             apply_pending_migrations(
@@ -314,7 +321,7 @@ def test_apply_pending_migrations_works_without_row_factory_and_rejects_reserved
             )
             == []
         )
-        assert ran == ["1"]
+        assert ran == [expected_count]
     finally:
         raw_conn.close()
 

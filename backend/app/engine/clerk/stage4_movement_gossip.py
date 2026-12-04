@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 from app.engine.affective_engine import (
     ensure_snapshot_care_state,
     materialize_snapshot_with_care,
@@ -82,7 +84,7 @@ async def _extract_auto_routines_for_new_parties(
             and p.location_id in ext_valid_loc_ids
             and len(ext_allowed_locs) >= 2
         ):
-            extracted = await extract_fn(
+            routine_kwargs: dict[str, object] = dict(
                 party_name=p.name or "Group",
                 member_names=[ctx.char_name_map.get(m, m) for m in p.member_ids],
                 party_location_id=p.location_id,
@@ -94,6 +96,20 @@ async def _extract_auto_routines_for_new_parties(
                 world_timestamp=ctx.new_timestamp,
                 clerk_profile=ctx.clerk_prof,
             )
+            if ctx.routine_extractor_prompt_template is not None:
+                try:
+                    sig = inspect.signature(extract_fn)
+                    has_varkw = any(
+                        param.kind == inspect.Parameter.VAR_KEYWORD
+                        for param in sig.parameters.values()
+                    )
+                    if has_varkw or "prompt_template" in sig.parameters:
+                        routine_kwargs["prompt_template"] = (
+                            ctx.routine_extractor_prompt_template
+                        )
+                except (TypeError, ValueError):
+                    pass
+            extracted = await extract_fn(**routine_kwargs)
             if extracted.has_routine:
                 try:
                     built_plan = build_movement_plan(

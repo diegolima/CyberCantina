@@ -20,6 +20,11 @@ from app.engine.llm_client import (
 )
 from app.engine.movement import is_world_clock_parseable, parse_routine_world_timestamp
 from app.engine.telemetry import telemetry_phase_scope
+from app.prompts import (
+    DEFAULT_MOVEMENT_PLAN_SUGGEST_SYSTEM,
+    DEFAULT_ROUTINE_EXTRACTOR_SYSTEM,
+    render_template,
+)
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.schemas.character import sanitize_character_markup
 from app.schemas.party import (
@@ -410,6 +415,7 @@ async def suggest_unit_movement_plan(
     user_hint: str | None = None,
     clerk_profile: ModelProfile | None = None,
     llm_client_override: Any | None = None,
+    prompt_template: str | None = None,
 ) -> ExtractedRoutineResult:
     """Generate a constrained Mode 1 or Mode 2 route suggestion via the Clerk model without mutating state."""
     if not allowed_locations:
@@ -443,13 +449,9 @@ async def suggest_unit_movement_plan(
         else "Produce a realistic 2-4 stop Mode 1 patrol/route (`mode='manual'`) in `waypoint_location_ids`, setting `loop=true` if cyclical."
     )
 
-    system_prompt = (
-        "You are CyberCantina's spatial planner drafting a grounded movement route or daily schedule for review.\n"
-        "RULES:\n"
-        "- NEVER invent location IDs. Every `location_id` or waypoint MUST match one of the exact Allowed Locations IDs.\n"
-        "- Never mention secret or unlisted places.\n"
-        f"- For solo characters, frame `rationale` personally (never call a solo character a 'party').\n"
-        f"- {mode_instruction}"
+    system_prompt = render_template(
+        prompt_template or DEFAULT_MOVEMENT_PLAN_SUGGEST_SYSTEM,
+        mode_instruction=mode_instruction,
     )
     user_prompt = (
         f"Unit: {unit_descriptor}\n"
@@ -517,6 +519,7 @@ async def extract_party_routine_from_turn(
     world_timestamp: str | None,
     clerk_profile: ModelProfile | None = None,
     llm_client_override: Any | None = None,
+    prompt_template: str | None = None,
 ) -> ExtractedRoutineResult:
     """Opt-in Phase 5 extraction for newly formed/split NPC parties when prose implies cyclical movement."""
     if len(allowed_locations) < 2:
@@ -532,18 +535,14 @@ async def extract_party_routine_from_turn(
     goal_text = _clean_text(shared_goal, max_len=240)
     members_text = ", ".join(_clean_text(m, max_len=80) for m in member_names if m)
 
-    system_prompt = (
-        "You are CyberCantina's post-turn Clerk checking whether a newly formed or split NPC group "
-        "just expressed a clear cyclical patrol, watch rotation, errand circuit, or timed daily schedule.\n"
-        "RULES:\n"
-        "- Set `has_routine=false` unless the turn prose or group's shared goal clearly implies "
-        "ongoing patrols, rounds, shifts, or timed travel across known places.\n"
-        "- NEVER invent location IDs. Every stop MUST match an exact Allowed Locations ID.\n"
-        + (
-            "- Clock is parseable: when `has_routine=true`, emit `mode='routine'` with 2-5 chronological HH:MM stops."
-            if clock_parseable
-            else "- Clock is custom/unparseable: when `has_routine=true`, emit `mode='manual'` with `loop=true` waypoints."
-        )
+    mode_instruction = (
+        "- Clock is parseable: when `has_routine=true`, emit `mode='routine'` with 2-5 chronological HH:MM stops."
+        if clock_parseable
+        else "- Clock is custom/unparseable: when `has_routine=true`, emit `mode='manual'` with `loop=true` waypoints."
+    )
+    system_prompt = render_template(
+        prompt_template or DEFAULT_ROUTINE_EXTRACTOR_SYSTEM,
+        mode_instruction=mode_instruction,
     )
     user_prompt = (
         f"Newly Formed NPC Group: {_clean_text(party_name, max_len=120)} ({members_text})\n"

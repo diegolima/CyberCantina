@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS prompt_presets (
 
 CREATE INDEX IF NOT EXISTS idx_prompt_presets_owner ON prompt_presets(owner_id);
 
+CREATE TABLE IF NOT EXISTS system_prompt_overrides (
+    prompt_key TEXT PRIMARY KEY,
+    template TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NULL REFERENCES users(id) ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS user_model_settings (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     actor_profile_json TEXT NULL,

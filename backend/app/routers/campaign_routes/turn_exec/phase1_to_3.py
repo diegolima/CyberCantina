@@ -473,6 +473,7 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
             recent_turns=ctx.branch_turns,
             search_focus=ctx.search_focus,
             profile=ctx.eff_clerk,
+            prompt_template=ctx.effective_prompts.get("prop_spawn_system"),
         )
         initial_spawned_props.append(spawned_crit_prop)
         initial_auto_spawned_locs = list(

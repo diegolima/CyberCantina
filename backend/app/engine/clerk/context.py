@@ -156,6 +156,8 @@ class ClerkTurnContext:
     character_post_turn_prompt_template: str | None = None
     arbitration_prompt_template: str | None = None
     summary_prompt_template: str | None = None
+    memory_compaction_prompt_template: str | None = None
+    routine_extractor_prompt_template: str | None = None
     persona_snapshot: PersonaRecord | None = None
     current_player_state: PersonaTurnStateSnapshot | None = None
     newly_discovered_edge_ids: set[str] | None = None

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.config import ModelProfile, settings
 from app.engine.llm_client import llm_client
 from app.engine.telemetry import telemetry_phase_scope
+from app.prompts import DEFAULT_PROP_SPAWN_SYSTEM, render_template
 from app.schemas.character import sanitize_character_markup
 from app.schemas.turn import (
     CampaignWorldSettings,
@@ -267,6 +268,7 @@ async def generate_crit_auto_spawn_prop(
     recent_turns: list[TurnNodeRecord],
     search_focus: str | None = None,
     profile: ModelProfile | None = None,
+    prompt_template: str | None = None,
 ) -> SpawnedLocationProp:
     """Generate a bounded, situationally relevant prop for a Critical Success /search."""
     clerk_prof = profile or settings.clerk_profile
@@ -280,16 +282,7 @@ async def generate_crit_auto_spawn_prop(
 
     env_tags = ", ".join(active_location.environmental_tags) if active_location.environmental_tags else "None"
     focus_line = f"Player Search Focus: {search_focus}" if search_focus else "Player Search Focus: General sweep of the room"
-    system_prompt = (
-        "You are a disciplined tabletop RPG quartermaster generating ONE minor, grounded, "
-        "situationally useful portable prop uncovered during a Critical Success room search.\n"
-        "HARD BOUNDARIES (never violate):\n"
-        "- Allowed tiers ONLY: 'clue' (note, slip, tag, log), 'mundane_tool' (wire, awl, mirror, screwdriver), "
-        "'minor_consumable' (single bandage, stimulant, salts, oil), 'improvised_aid' (wedge, shim, twine, chalk).\n"
-        "- FORBIDDEN: weapons, firearms, blades, explosives, master/universal keys, admin overrides, "
-        "currency hoards, rare valuables, or plot-solving magical/sci-fi relics.\n"
-        "- Keep the object small, plausible for the room and genre, and modest in impact."
-    )
+    system_prompt = render_template(prompt_template or DEFAULT_PROP_SPAWN_SYSTEM)
     user_prompt = (
         f"World Genre: {world.global_rules.genre}\n"
         f"World Tone: {world.global_rules.tone}\n"

@@ -603,6 +603,7 @@ async def suggest_world_movement_plan(
         start_loc_id = starting_loc.id if starting_loc is not None else None
 
     eff = resolve_effective_models(current_user.id)
+    effective_prompts = repo.resolve_effective_prompts(user_id=current_user.id)
     origin_tab_id = relay_tab_context.get()
     user_tok = relay_user_context.set(current_user.id)
     tab_tok = relay_tab_context.set(origin_tab_id)
@@ -619,6 +620,7 @@ async def suggest_world_movement_plan(
             preferred_mode="routine",
             user_hint=req.hint,
             clerk_profile=eff.clerk,
+            prompt_template=effective_prompts.get("movement_plan_suggest_system"),
         )
         return MovementPlanSuggestResponse(
             mode=res.mode,

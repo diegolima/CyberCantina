@@ -4,57 +4,48 @@ from __future__ import annotations
 
 from typing import Any
 
-PROMPT_KEY_ACTOR_ZONE1 = "actor_zone1_system"
-PROMPT_KEY_ACTOR_STORYTELLER_ZONE1 = "actor_zone1_storyteller_system"
-PROMPT_KEY_NARRATOR_ZONE1 = "narrator_zone1_system"
-PROMPT_KEY_GM_TALK_SYSTEM = "gm_talk_system"
-PROMPT_KEY_GM_CODEX_DRAFT = "gm_codex_draft"
-PROMPT_KEY_CHAPTER_NOVELIZER = "chapter_novelizer_system"
-PROMPT_KEY_CHAPTER_METADATA = "chapter_metadata_system"
-PROMPT_KEY_CLERK_PRE_TURN = "clerk_pre_turn_system"
-PROMPT_KEY_ROUTING_CLASSIFIER = "routing_classifier_system"
-PROMPT_KEY_CHARACTER_COGNITION = "character_cognition_system"
-PROMPT_KEY_CLERK_SUMMARY = "clerk_episodic_summary_system"
-PROMPT_KEY_CLERK_BOOKMARK_SUMMARY = "clerk_turn_bookmark_summary_system"
-PROMPT_KEY_CLERK_POST_TURN = "clerk_post_turn_system"
-PROMPT_KEY_CLERK_IMPROVISE_LOCATION = "clerk_improvise_location_system"
-PROMPT_KEY_CHARACTER_POST_TURN = "character_post_turn_system"
-PROMPT_KEY_CLERK_ARBITRATION = "clerk_arbitration_system"
-PROMPT_KEY_CLERK_WORLD_START_PLACEMENT = "clerk_world_start_placement_system"
-PROMPT_KEY_WIZARD_WORLD = "wizard_world_system"
-PROMPT_KEY_WIZARD_CHARACTER = "wizard_character_system"
-PROMPT_KEY_WIZARD_CHARACTER_PASS1 = "wizard_character_pass1_system"
-PROMPT_KEY_WIZARD_CHARACTER_PASS2 = "wizard_character_pass2_system"
-PROMPT_KEY_WIZARD_CHARACTER_PASS3 = "wizard_character_pass3_system"
-PROMPT_KEY_WIZARD_MAP_REIMAGINE = "wizard_map_reimagine_system"
-PROMPT_KEY_WIZARD_CHARACTER_IMPORT_ST = "wizard_character_sillytavern_system"
-
-ALL_PROMPT_KEYS = [
-    PROMPT_KEY_ACTOR_ZONE1,
+from app.prompts.metadata import (  # noqa: F401
+    PRESET_PROMPTS_METADATA,
+    PRESET_PROMPT_KEYS,
     PROMPT_KEY_ACTOR_STORYTELLER_ZONE1,
-    PROMPT_KEY_NARRATOR_ZONE1,
-    PROMPT_KEY_GM_TALK_SYSTEM,
-    PROMPT_KEY_GM_CODEX_DRAFT,
-    PROMPT_KEY_CHAPTER_NOVELIZER,
+    PROMPT_KEY_ACTOR_ZONE1,
     PROMPT_KEY_CHAPTER_METADATA,
-    PROMPT_KEY_CLERK_PRE_TURN,
-    PROMPT_KEY_ROUTING_CLASSIFIER,
+    PROMPT_KEY_CHAPTER_NOVELIZER,
     PROMPT_KEY_CHARACTER_COGNITION,
-    PROMPT_KEY_CLERK_SUMMARY,
-    PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
-    PROMPT_KEY_CLERK_POST_TURN,
-    PROMPT_KEY_CLERK_IMPROVISE_LOCATION,
     PROMPT_KEY_CHARACTER_POST_TURN,
     PROMPT_KEY_CLERK_ARBITRATION,
+    PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
+    PROMPT_KEY_CLERK_IMPROVISE_LOCATION,
+    PROMPT_KEY_CLERK_POST_TURN,
+    PROMPT_KEY_CLERK_PRE_TURN,
+    PROMPT_KEY_CLERK_SUMMARY,
     PROMPT_KEY_CLERK_WORLD_START_PLACEMENT,
-    PROMPT_KEY_WIZARD_WORLD,
+    PROMPT_KEY_GM_CODEX_DRAFT,
+    PROMPT_KEY_GM_TALK_SYSTEM,
+    PROMPT_KEY_NARRATOR_ZONE1,
+    PROMPT_KEY_ROUTING_CLASSIFIER,
     PROMPT_KEY_WIZARD_CHARACTER,
+    PROMPT_KEY_WIZARD_CHARACTER_IMPORT_ST,
     PROMPT_KEY_WIZARD_CHARACTER_PASS1,
     PROMPT_KEY_WIZARD_CHARACTER_PASS2,
     PROMPT_KEY_WIZARD_CHARACTER_PASS3,
     PROMPT_KEY_WIZARD_MAP_REIMAGINE,
-    PROMPT_KEY_WIZARD_CHARACTER_IMPORT_ST,
-]
+    PROMPT_KEY_WIZARD_WORLD,
+    PROMPTS_METADATA,
+    SYSTEM_PROMPTS_METADATA,
+    SYSTEM_PROMPT_KEYS,
+)
+from app.prompts.system_defaults import (
+    DEFAULT_MOVEMENT_PLAN_SUGGEST_SYSTEM,
+    DEFAULT_PROP_SPAWN_SYSTEM,
+    DEFAULT_ROUTINE_EXTRACTOR_SYSTEM,
+    PROMPT_KEY_CLERK_MEMORY_COMPACTION,
+    PROMPT_KEY_MOVEMENT_PLAN_SUGGEST,
+    PROMPT_KEY_PROP_SPAWN,
+    PROMPT_KEY_ROUTINE_EXTRACTOR,
+)
+
+ALL_PROMPT_KEYS = [*PRESET_PROMPT_KEYS, *SYSTEM_PROMPT_KEYS]
 
 DEFAULT_ACTOR_ZONE1_SYSTEM = (
     "You are roleplaying as {character_name} in an interactive narrative.\n\n"
@@ -760,6 +751,10 @@ FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY: DEFAULT_CLERK_TURN_BOOKMARK_SUMMARY_SYSTEM,
     PROMPT_KEY_CLERK_POST_TURN: DEFAULT_CLERK_POST_TURN_SYSTEM,
     PROMPT_KEY_CLERK_IMPROVISE_LOCATION: DEFAULT_CLERK_IMPROVISE_LOCATION_SYSTEM,
+    PROMPT_KEY_CLERK_MEMORY_COMPACTION: DEFAULT_CLERK_MEMORY_COMPACTION_SYSTEM,
+    PROMPT_KEY_PROP_SPAWN: DEFAULT_PROP_SPAWN_SYSTEM,
+    PROMPT_KEY_MOVEMENT_PLAN_SUGGEST: DEFAULT_MOVEMENT_PLAN_SUGGEST_SYSTEM,
+    PROMPT_KEY_ROUTINE_EXTRACTOR: DEFAULT_ROUTINE_EXTRACTOR_SYSTEM,
     PROMPT_KEY_CHARACTER_POST_TURN: DEFAULT_CHARACTER_POST_TURN_SYSTEM,
     PROMPT_KEY_CLERK_ARBITRATION: DEFAULT_CLERK_ARBITRATION_SYSTEM,
     PROMPT_KEY_CLERK_WORLD_START_PLACEMENT: DEFAULT_CLERK_WORLD_START_PLACEMENT_SYSTEM,
@@ -770,6 +765,13 @@ FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_WIZARD_CHARACTER_PASS3: DEFAULT_WIZARD_CHARACTER_PASS3_SYSTEM,
     PROMPT_KEY_WIZARD_MAP_REIMAGINE: DEFAULT_WIZARD_MAP_REIMAGINE_SYSTEM,
     PROMPT_KEY_WIZARD_CHARACTER_IMPORT_ST: DEFAULT_WIZARD_CHARACTER_SILLYTAVERN_SYSTEM,
+}
+
+PRESET_FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
+    k: FACTORY_DEFAULT_PROMPTS[k] for k in PRESET_PROMPT_KEYS
+}
+SYSTEM_FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
+    k: FACTORY_DEFAULT_PROMPTS[k] for k in SYSTEM_PROMPT_KEYS
 }
 
 # --- Preset 2: Novelistic & Descriptive ---
@@ -927,7 +929,7 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
         "name": "Default (Balanced)",
         "description": "Standard CyberCantina prompt suite calibrated for grounded roleplay, balanced pacing, and stable state extraction.",
         "is_builtin": True,
-        "prompts": FACTORY_DEFAULT_PROMPTS,
+        "prompts": PRESET_FACTORY_DEFAULT_PROMPTS,
     },
     {
         "id": "builtin-novelistic",
@@ -935,7 +937,7 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
         "description": "Literary preset emphasizing multi-sensory descriptions, deeper psychological interiority in cognition, and atmospheric prose.",
         "is_builtin": True,
         "prompts": {
-            **FACTORY_DEFAULT_PROMPTS,
+            **PRESET_FACTORY_DEFAULT_PROMPTS,
             PROMPT_KEY_ACTOR_ZONE1: NOVELISTIC_ACTOR_ZONE1,
             PROMPT_KEY_ACTOR_STORYTELLER_ZONE1: NOVELISTIC_ACTOR_STORYTELLER_ZONE1,
             PROMPT_KEY_CLERK_SUMMARY: NOVELISTIC_CLERK_SUMMARY,
@@ -947,296 +949,9 @@ BUILTIN_PRESETS: list[dict[str, Any]] = [
         "description": "Streamlined, token-efficient prompt suite optimized for smaller models (7B/8B/12B) and faster turn generation.",
         "is_builtin": True,
         "prompts": {
-            **FACTORY_DEFAULT_PROMPTS,
+            **PRESET_FACTORY_DEFAULT_PROMPTS,
             PROMPT_KEY_ACTOR_ZONE1: FAST_CONCISE_ACTOR_ZONE1,
             PROMPT_KEY_ACTOR_STORYTELLER_ZONE1: FAST_CONCISE_ACTOR_STORYTELLER_ZONE1,
         },
-    },
-]
-
-PROMPTS_METADATA = [
-    {
-        "key": PROMPT_KEY_ACTOR_ZONE1,
-        "title": "Actor Zone 1 (System Prompt Prefix)",
-        "description": (
-            "The foundational static prefix sent to the Main Actor LLM. Sets character persona, "
-            "world rules, voice anchors, and enforces the <cognition> flow. Cached across turns."
-        ),
-        "available_variables": [
-            {"name": "character_name", "description": "The active character's name"},
-            {"name": "world_name", "description": "Name of the active world"},
-            {"name": "genre", "description": "Genre label (e.g. Cyberpunk Noir)"},
-            {"name": "tone", "description": "Tone directive (e.g. Atmospheric, tense)"},
-            {"name": "setting_overview", "description": "2-4 sentence world overview"},
-            {"name": "tech_or_magic_rules", "description": "Core world rules & constraints"},
-            {"name": "tagline", "description": "Character short tagline"},
-            {"name": "appearance_section", "description": "Formatted physical appearance block (empty if none)"},
-            {"name": "physical_appearance", "description": "Raw character physical appearance string"},
-            {"name": "core_persona", "description": "Core persona and psychology sheet"},
-            {"name": "core_drive", "description": "Primary psychological drive"},
-            {"name": "core_fear", "description": "Deepest psychological fear"},
-            {"name": "voice_lines", "description": "List of voice and mannerism anchor snippets"},
-        ],
-        "required_tags": ["<cognition>", "</cognition>"],
-    },
-    {
-        "key": PROMPT_KEY_ACTOR_STORYTELLER_ZONE1,
-        "title": "Storyteller Zone 1 (3rd-Person Cast Prompt)",
-        "description": (
-            "Static 3rd-person Storyteller prefix sent to the Main Actor LLM for single- or multi-character scenes. "
-            "Portrays NPCs in 3rd person while addressing the player in 2nd person ('you'). Cached across turns."
-        ),
-        "available_variables": [
-            {"name": "world_name", "description": "Name of the active world"},
-            {"name": "genre", "description": "Genre label (e.g. Cyberpunk Noir)"},
-            {"name": "tone", "description": "Tone directive (e.g. Atmospheric, tense)"},
-            {"name": "setting_overview", "description": "2-4 sentence world overview"},
-            {"name": "tech_or_magic_rules", "description": "Core world rules & constraints"},
-            {"name": "cast_section", "description": "Formatted character sheet(s) for all present NPCs"},
-        ],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_NARRATOR_ZONE1,
-        "title": "Narrator Zone 1 (System Prompt Prefix)",
-        "description": (
-            "The static prefix sent to the Narrator Meta-Actor LLM. Enforces neutral, objective, "
-            "unblinking environmental and world descriptions without character emotion puppeteering."
-        ),
-        "available_variables": [
-            {"name": "world_name", "description": "Name of the active world"},
-            {"name": "genre", "description": "Genre label (e.g. Cyberpunk Noir)"},
-            {"name": "tone", "description": "Tone directive (e.g. Atmospheric, tense)"},
-            {"name": "setting_overview", "description": "2-4 sentence world overview"},
-            {"name": "tech_or_magic_rules", "description": "Core world rules & constraints"},
-        ],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_PRE_TURN,
-        "title": "Pre-Turn Clerk (Auxiliary Subconscious / GM)",
-        "description": (
-            "Analyzes user message sentiment, spatial movement intent, entity mentions for RAG, "
-            "and determines if a d20 skill check or dice roll is required."
-        ),
-        "available_variables": [],
-        "required_tags": ["PreTurnAnalysis"],
-    },
-    {
-        "key": PROMPT_KEY_ROUTING_CLASSIFIER,
-        "title": "Situational Model Routing Classifier",
-        "description": (
-            "Scores incoming turn or chapter context against configured situational model routing rules "
-            "when running a standalone classification pass."
-        ),
-        "available_variables": [],
-        "required_tags": ["scores"],
-    },
-    {
-        "key": PROMPT_KEY_CHARACTER_COGNITION,
-        "title": "Character Subconscious Cognition Agent",
-        "description": (
-            "Formulates an individual character's private 4-step cognition block "
-            "(recall, feeling, want, plan) before narrative prose is written."
-        ),
-        "available_variables": [
-            {"name": "character_name", "description": "The active character's name"},
-            {"name": "character_id", "description": "The active character's ID"},
-            {"name": "world_name", "description": "Name of the active world"},
-            {"name": "genre", "description": "Genre label"},
-            {"name": "tone", "description": "Tone directive"},
-            {"name": "setting_overview", "description": "World overview"},
-            {"name": "tech_or_magic_rules", "description": "Core world rules"},
-            {"name": "tagline", "description": "Character short tagline"},
-            {"name": "appearance_section", "description": "Formatted physical appearance"},
-            {"name": "core_persona", "description": "Core persona sheet"},
-            {"name": "core_drive", "description": "Core drive"},
-            {"name": "core_fear", "description": "Core fear"},
-        ],
-        # Phase 3 cognition enforces CognitionBlock via constrained JSON schema, not XML tag parsing.
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_SUMMARY,
-        "title": "Episodic Memory Summarizer",
-        "description": (
-            "Compresses slices of verbatim working memory turns into permanent episodic memory "
-            "paragraphs (Zone 2)."
-        ),
-        "available_variables": [],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
-        "title": "Bookmark Turn Summarizer",
-        "description": (
-            "Generates an objective 1-sentence bookmark note summarizing a single bookmarked turn "
-            "when triggered via the note Magic Wand, using the immediate previous turn for context."
-        ),
-        "available_variables": [],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_POST_TURN,
-        "title": "Global Post-Turn World Clerk",
-        "description": (
-            "Advances the world clock, mutates global environmental/tactical scene flags, "
-            "records macro plot events, and handles spatial transitions or improvised locations."
-        ),
-        "available_variables": [
-            {"name": "character_name", "description": "The active character's name"},
-        ],
-        "required_tags": ["WorldPostTurnDelta"],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_IMPROVISE_LOCATION,
-        "title": "Clerk Location Improviser & Disambiguator",
-        "description": (
-            "Authors full 11-field improvised location nodes and resolves aliases vs. distinct rooms "
-            "during Phase 5 two-step spatial resolution."
-        ),
-        "available_variables": [],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CHARACTER_POST_TURN,
-        "title": "Post-Turn Character State Agent",
-        "description": (
-            "Updates an individual present character's 2-4 word mood, valence/arousal drift, "
-            "directed stances toward the player and co-present NPCs, equipped/carried inventory, "
-            "independent room movement, and personal memories."
-        ),
-        "available_variables": [
-            {"name": "character_name", "description": "Name of the character being evaluated"},
-            {"name": "character_id", "description": "Stable ID of the character being evaluated"},
-        ],
-        "required_tags": ["CharacterAgentDelta"],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_ARBITRATION,
-        "title": "Clerk Inventory Dispute Arbitrator",
-        "description": (
-            "Referees contested item claims when two Character State Agents claim the same item "
-            "or claim an item held by another character without relinquishment."
-        ),
-        "available_variables": [],
-        "required_tags": ["InventoryArbitrationResult"],
-    },
-    {
-        "key": PROMPT_KEY_CLERK_WORLD_START_PLACEMENT,
-        "title": "Clerk World Start Scene Staging",
-        "description": (
-            "Generates a concise physical staging paragraph describing the presence and postures of participant "
-            "characters to be appended to a world-focused campaign start message."
-        ),
-        "available_variables": [],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_GM_TALK_SYSTEM,
-        "title": "Neuromancer · GM Talk (OOC Assistant)",
-        "description": (
-            "System prompt for Neuromancer, the out-of-character Game Master assistant accessed via "
-            "GM Talk or /gm to discuss lore, world state, party state, and past turns."
-        ),
-        "available_variables": [
-            {"name": "world_name", "description": "Name of the active campaign world"},
-            {"name": "spoiler_policy", "description": "Dynamic spoiler gating rule based on Unlock Lore & Secrets (GM Mode)"},
-        ],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_GM_CODEX_DRAFT,
-        "title": "Neuromancer · GM Codex Entry Drafter",
-        "description": (
-            "Structured extraction prompt used by GM Talk when drafting a candidate World Codex entry "
-            "for deterministic user review and confirmation."
-        ),
-        "available_variables": [
-            {"name": "world_name", "description": "Name of the active campaign world"},
-            {"name": "spoiler_policy", "description": "Dynamic spoiler gating rule based on Unlock Lore & Secrets (GM Mode)"},
-        ],
-        # Draft extraction enforces GmWorldLoreDraftLLMOutput via constrained JSON schema.
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CHAPTER_NOVELIZER,
-        "title": "Chapter Novelizer (Prose LLM)",
-        "description": (
-            "Transforms a closed chapter's turn transcript into literary Markdown novel prose "
-            "using the configured POV, pacing preset, and optional user steering note."
-        ),
-        "available_variables": [
-            {"name": "world_name", "description": "Name of the active campaign world"},
-            {"name": "pov_directive", "description": "Perspective and tense instructions (3rd/1st/2nd person)"},
-            {"name": "length_directive", "description": "Pacing and target length guidance (concise/standard/detailed)"},
-            {"name": "steering_directive", "description": "Optional user direction or empty string"},
-        ],
-        "required_tags": [],
-    },
-    {
-        "key": PROMPT_KEY_CHAPTER_METADATA,
-        "title": "Chapter Title & Card Summary (Clerk LLM)",
-        "description": (
-            "Generates a short evocative chapter title and one-line collapsed-card summary "
-            "after chapter novel prose completes."
-        ),
-        "available_variables": [],
-        "required_tags": ["ChapterMetadataLLMOutput"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_WORLD,
-        "title": "World Generation Wizard",
-        "description": "System prompt used when generating interconnected world maps, locations, edges, and lore.",
-        "available_variables": [
-            {"name": "location_count", "description": "Number of locations requested in the world seed"},
-        ],
-        "required_tags": ["WorldWizardDraft"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_CHARACTER,
-        "title": "Character Generation Wizard (Monolithic Fallback)",
-        "description": "System prompt used when expanding character concept seeds into rich character sheets in a single monolithic pass.",
-        "available_variables": [],
-        "required_tags": ["CharacterWizardDraft"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_CHARACTER_PASS1,
-        "title": "Character Wizard: Pass 1 (Identity & Anatomy)",
-        "description": "Pass 1 prompt focused strictly on core identity, demographics, height, immutable anatomy, and genre-coherent gear.",
-        "available_variables": [],
-        "required_tags": ["CharacterWizardPass1LLMOutput"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_CHARACTER_PASS2,
-        "title": "Character Wizard: Pass 2 (Psychology & Voice)",
-        "description": "Pass 2 prompt conditioned on Pass 1 output, focused strictly on demeanor, aligned moral code, author-grounded voice anchors, action plan, and concrete episodic memories.",
-        "available_variables": [],
-        "required_tags": ["CharacterWizardPass2LLMOutput"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_CHARACTER_PASS3,
-        "title": "Character Wizard: Pass 3 (Turn 0 Scene & In-Character Greeting)",
-        "description": "Pass 3 prompt conditioned on finalized Pass 1 + Pass 2 character profile and starting location, focused strictly on generating an evocative Turn 0 opening scene narrative and spoken greeting.",
-        "available_variables": [],
-        "required_tags": ["CharacterWizardPass3LLMOutput"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_MAP_REIMAGINE,
-        "title": "Spatial Map Re-imagining Wizard",
-        "description": "System prompt used when re-imagining or regenerating spatial topology maps from user guidance.",
-        "available_variables": [
-            {"name": "genre", "description": "Active world genre"},
-            {"name": "tone", "description": "Active world tone"},
-            {"name": "location_count", "description": "Number of locations requested"},
-        ],
-        "required_tags": ["WorldMapDraft"],
-    },
-    {
-        "key": PROMPT_KEY_WIZARD_CHARACTER_IMPORT_ST,
-        "title": "SillyTavern Card Ingestion Wizard",
-        "description": "System prompt used when deconstructing unstructured SillyTavern character cards into cognitive RPG character drafts.",
-        "available_variables": [],
-        "required_tags": ["CharacterWizardDraft"],
     },
 ]

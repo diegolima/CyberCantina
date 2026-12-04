@@ -53,13 +53,23 @@ async def _run_and_apply_compaction_jobs(
     if ctx.eff_dispatch == "parallel" and len(jobs) > 1:
         compacted_specs = await asyncio.gather(
             *(
-                compact_character_memories(aged_s, ch, profile=ctx.clerk_prof)
+                compact_character_memories(
+                    aged_s,
+                    ch,
+                    profile=ctx.clerk_prof,
+                    prompt_template=ctx.memory_compaction_prompt_template,
+                )
                 for ch, _idxs, aged_s in jobs
             )
         )
     else:
         compacted_specs = [
-            await compact_character_memories(aged_s, ch, profile=ctx.clerk_prof)
+            await compact_character_memories(
+                aged_s,
+                ch,
+                profile=ctx.clerk_prof,
+                prompt_template=ctx.memory_compaction_prompt_template,
+            )
             for ch, _idxs, aged_s in jobs
         ]
 

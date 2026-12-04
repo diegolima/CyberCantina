@@ -1,18 +1,95 @@
-"""Prompt preset CRUD and effective prompt resolution."""
+"""Prompt preset CRUD (sparse preset overrides) and policy-aware effective prompt resolution."""
 
 from __future__ import annotations
 
 import json
 import uuid
-from app.prompts import FACTORY_DEFAULT_PROMPTS
-from app.schemas.prompt import PromptPresetRecord
+
+from app.config import settings
 from app.db.repos.base import utc_now_iso
+from app.prompts import (
+    FACTORY_DEFAULT_PROMPTS,
+    PRESET_FACTORY_DEFAULT_PROMPTS,
+    PRESET_PROMPT_KEYS,
+    SYSTEM_PROMPT_KEYS,
+    get_prompt_category,
+    is_preset_prompt_key,
+)
+from app.schemas.prompt import PromptPresetRecord
+
+_PRESET_KEY_SET: frozenset[str] = frozenset(PRESET_PROMPT_KEYS)
+_SYSTEM_KEY_SET: frozenset[str] = frozenset(SYSTEM_PROMPT_KEYS)
+
+
+def _compact_preset_prompts(
+    prompts: dict[str, str] | None,
+    *,
+    strict: bool = True,
+) -> dict[str, str]:
+    """Validate preset prompt keys and drop entries equal to factory defaults."""
+    if not prompts:
+        return {}
+    compacted: dict[str, str] = {}
+    for key, val in prompts.items():
+        if not is_preset_prompt_key(key):
+            if strict:
+                raise ValueError(
+                    f"Prompt key '{key}' is not customizable in Prompt Presets."
+                )
+            continue
+        if not isinstance(val, str):
+            if strict:
+                raise ValueError(f"Prompt template for '{key}' must be a string.")
+            continue
+        if val != PRESET_FACTORY_DEFAULT_PROMPTS[key]:
+            compacted[key] = val
+    return compacted
+
+
+def _row_to_preset_record(
+    row: object,
+    *,
+    disallowed_categories: set[str] | None = None,
+) -> PromptPresetRecord:
+    raw_dict = json.loads(row["prompts_json"] or "{}")
+    if not isinstance(raw_dict, dict):
+        raw_dict = {}
+    sparse = _compact_preset_prompts(raw_dict, strict=False)
+    merged = {**PRESET_FACTORY_DEFAULT_PROMPTS, **sparse}
+    overridden_keys = sorted(sparse.keys())
+    is_builtin = bool(row["is_builtin"])
+    inactive_keys = (
+        sorted(
+            key
+            for key in overridden_keys
+            if (get_prompt_category(key) or "") in disallowed_categories
+        )
+        if (not is_builtin and disallowed_categories)
+        else []
+    )
+    return PromptPresetRecord(
+        id=row["id"],
+        owner_id=row["owner_id"],
+        name=row["name"],
+        description=row["description"] or "",
+        is_builtin=is_builtin,
+        prompts=merged,
+        overridden_keys=overridden_keys,
+        inactive_keys=inactive_keys,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
 
 
 class PromptPresetsMixin:
-    """Prompt preset CRUD and effective prompt resolution."""
+    """Prompt preset CRUD and policy-aware effective prompt resolution."""
 
-    def list_prompt_presets(self, user_id: str | None = None) -> list[PromptPresetRecord]:
+    def list_prompt_presets(
+        self,
+        user_id: str | None = None,
+        *,
+        disallowed_categories: set[str] | None = None,
+    ) -> list[PromptPresetRecord]:
         """List all available prompt presets (built-in system presets plus user-owned presets)."""
         conn = self._connect()
         try:
@@ -36,28 +113,20 @@ class PromptPresetsMixin:
                     """
                 ).fetchall()
 
-            presets: list[PromptPresetRecord] = []
-            for r in rows:
-                p_dict = json.loads(r["prompts_json"] or "{}")
-                merged = {**FACTORY_DEFAULT_PROMPTS, **p_dict}
-                presets.append(
-                    PromptPresetRecord(
-                        id=r["id"],
-                        owner_id=r["owner_id"],
-                        name=r["name"],
-                        description=r["description"] or "",
-                        is_builtin=bool(r["is_builtin"]),
-                        prompts=merged,
-                        created_at=r["created_at"],
-                        updated_at=r["updated_at"],
-                    )
-                )
-            return presets
+            return [
+                _row_to_preset_record(r, disallowed_categories=disallowed_categories)
+                for r in rows
+            ]
         finally:
             conn.close()
 
-    def get_prompt_preset(self, preset_id: str) -> PromptPresetRecord | None:
-        """Fetch a single prompt preset by ID, populated with merged fallback prompts."""
+    def get_prompt_preset(
+        self,
+        preset_id: str,
+        *,
+        disallowed_categories: set[str] | None = None,
+    ) -> PromptPresetRecord | None:
+        """Fetch a single prompt preset by ID, populated with merged preset fallback prompts."""
         conn = self._connect()
         try:
             r = conn.execute(
@@ -70,18 +139,7 @@ class PromptPresetsMixin:
             ).fetchone()
             if not r:
                 return None
-            p_dict = json.loads(r["prompts_json"] or "{}")
-            merged = {**FACTORY_DEFAULT_PROMPTS, **p_dict}
-            return PromptPresetRecord(
-                id=r["id"],
-                owner_id=r["owner_id"],
-                name=r["name"],
-                description=r["description"] or "",
-                is_builtin=bool(r["is_builtin"]),
-                prompts=merged,
-                created_at=r["created_at"],
-                updated_at=r["updated_at"],
-            )
+            return _row_to_preset_record(r, disallowed_categories=disallowed_categories)
         finally:
             conn.close()
 
@@ -95,10 +153,13 @@ class PromptPresetsMixin:
         is_builtin: bool = False,
         preset_id: str | None = None,
     ) -> PromptPresetRecord:
-        """Create a new custom prompt preset."""
+        """Create a new custom prompt preset storing sparse preset overrides."""
         pid = preset_id or f"preset_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
-        merged = {**FACTORY_DEFAULT_PROMPTS, **(prompts or {})}
+        sparse = _compact_preset_prompts(prompts, strict=True)
+        stored_dict = (
+            {**PRESET_FACTORY_DEFAULT_PROMPTS, **sparse} if is_builtin else sparse
+        )
         conn = self._connect()
         try:
             conn.execute(
@@ -106,7 +167,16 @@ class PromptPresetsMixin:
                 INSERT INTO prompt_presets (id, owner_id, name, description, is_builtin, prompts_json, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (pid, owner_id, name, description, 1 if is_builtin else 0, json.dumps(merged), now, now),
+                (
+                    pid,
+                    owner_id,
+                    name,
+                    description,
+                    1 if is_builtin else 0,
+                    json.dumps(stored_dict),
+                    now,
+                    now,
+                ),
             )
             conn.commit()
         finally:
@@ -118,7 +188,9 @@ class PromptPresetsMixin:
             name=name,
             description=description,
             is_builtin=is_builtin,
-            prompts=merged,
+            prompts={**PRESET_FACTORY_DEFAULT_PROMPTS, **sparse},
+            overridden_keys=sorted(sparse.keys()),
+            inactive_keys=[],
             created_at=now,
             updated_at=now,
         )
@@ -132,20 +204,35 @@ class PromptPresetsMixin:
         prompts: dict[str, str] | None = None,
         user_id: str | None = None,
     ) -> PromptPresetRecord:
-        """Update an existing prompt preset's metadata or prompt templates."""
+        """Update an existing custom prompt preset's metadata or sparse template overrides."""
         existing = self.get_prompt_preset(preset_id)
         if not existing:
             raise KeyError(f"Preset '{preset_id}' not found")
         if existing.is_builtin:
-            raise ValueError("Built-in presets cannot be edited directly. Clone or create a new custom preset instead.")
+            raise ValueError(
+                "Built-in presets cannot be edited directly. Clone or create a new custom preset instead."
+            )
         if user_id and existing.owner_id and existing.owner_id != user_id:
             raise PermissionError("Cannot modify a preset owned by another user.")
 
         new_name = name if name is not None else existing.name
         new_desc = description if description is not None else existing.description
-        new_prompts = dict(existing.prompts)
+        candidate_prompts = {
+            k: existing.prompts[k]
+            for k in existing.overridden_keys
+            if k in existing.prompts
+        }
         if prompts is not None:
-            new_prompts.update(prompts)
+            for k, v in prompts.items():
+                if not is_preset_prompt_key(k):
+                    raise ValueError(
+                        f"Prompt key '{k}' is not customizable in Prompt Presets."
+                    )
+                if not isinstance(v, str):
+                    raise ValueError(f"Prompt template for '{k}' must be a string.")
+                candidate_prompts[k] = v
+
+        sparse = _compact_preset_prompts(candidate_prompts, strict=True)
         now = utc_now_iso()
 
         conn = self._connect()
@@ -156,7 +243,7 @@ class PromptPresetsMixin:
                 SET name = ?, description = ?, prompts_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (new_name, new_desc, json.dumps(new_prompts), now, preset_id),
+                (new_name, new_desc, json.dumps(sparse), now, preset_id),
             )
             conn.commit()
         finally:
@@ -168,7 +255,9 @@ class PromptPresetsMixin:
             name=new_name,
             description=new_desc,
             is_builtin=False,
-            prompts=new_prompts,
+            prompts={**PRESET_FACTORY_DEFAULT_PROMPTS, **sparse},
+            overridden_keys=sorted(sparse.keys()),
+            inactive_keys=[],
             created_at=existing.created_at,
             updated_at=now,
         )
@@ -185,8 +274,14 @@ class PromptPresetsMixin:
 
         conn = self._connect()
         try:
-            conn.execute("UPDATE user_model_settings SET active_prompt_preset_id = NULL WHERE active_prompt_preset_id = ?", (preset_id,))
-            conn.execute("UPDATE campaigns SET prompt_preset_id = NULL WHERE prompt_preset_id = ?", (preset_id,))
+            conn.execute(
+                "UPDATE user_model_settings SET active_prompt_preset_id = NULL WHERE active_prompt_preset_id = ?",
+                (preset_id,),
+            )
+            conn.execute(
+                "UPDATE campaigns SET prompt_preset_id = NULL WHERE prompt_preset_id = ?",
+                (preset_id,),
+            )
             conn.execute("DELETE FROM prompt_presets WHERE id = ?", (preset_id,))
             conn.commit()
             return True
@@ -214,11 +309,15 @@ class PromptPresetsMixin:
         finally:
             conn.close()
 
-    def reset_prompt_preset(self, preset_id: str, user_id: str | None = None) -> PromptPresetRecord:
-        """Reset a custom prompt preset's templates back to the factory defaults."""
+    def reset_prompt_preset(
+        self, preset_id: str, user_id: str | None = None
+    ) -> PromptPresetRecord:
+        """Reset a custom prompt preset's templates back to factory defaults (sparse empty)."""
         existing = self.get_prompt_preset(preset_id)
         if not existing:
             raise KeyError(f"Preset '{preset_id}' not found")
+        if existing.is_builtin:
+            raise ValueError("Built-in presets cannot be reset.")
         if user_id and existing.owner_id and existing.owner_id != user_id:
             raise PermissionError("Cannot reset a preset owned by another user.")
 
@@ -231,7 +330,7 @@ class PromptPresetsMixin:
                 SET prompts_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
-                (json.dumps(FACTORY_DEFAULT_PROMPTS), now, preset_id),
+                ("{}", now, preset_id),
             )
             conn.commit()
         finally:
@@ -242,21 +341,42 @@ class PromptPresetsMixin:
             owner_id=existing.owner_id,
             name=existing.name,
             description=existing.description,
-            is_builtin=existing.is_builtin,
-            prompts=dict(FACTORY_DEFAULT_PROMPTS),
+            is_builtin=False,
+            prompts=dict(PRESET_FACTORY_DEFAULT_PROMPTS),
+            overridden_keys=[],
+            inactive_keys=[],
             created_at=existing.created_at,
             updated_at=now,
         )
+
+    def _resolve_is_admin(self, user_id: str | None, is_admin: bool | None) -> bool:
+        if is_admin is not None:
+            return is_admin
+        if not user_id:
+            return True
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT role FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if not row:
+                return True
+            return row["role"] == "admin"
+        finally:
+            conn.close()
 
     def resolve_effective_prompts(
         self,
         user_id: str | None = None,
         campaign_id: str | None = None,
+        *,
+        is_admin: bool | None = None,
     ) -> dict[str, str]:
-        """Resolve effective prompt templates for an inference call with guaranteed fallback."""
+        """Resolve effective prompt templates combining policy-filtered presets and system overrides."""
+        resolved = dict(FACTORY_DEFAULT_PROMPTS)
         preset_id: str | None = None
 
-        # 1. Campaign-level override takes precedence
+        # 1. Campaign-level preset override takes precedence
         if campaign_id:
             try:
                 camp = self.get_campaign(campaign_id)
@@ -274,11 +394,27 @@ class PromptPresetsMixin:
             except Exception:
                 pass
 
-        # 3. Fallback to default
+        # 3. Fallback to default preset
         if not preset_id:
             preset_id = "builtin-default"
 
         preset = self.get_prompt_preset(preset_id)
         if preset:
-            return {**FACTORY_DEFAULT_PROMPTS, **preset.prompts}
-        return dict(FACTORY_DEFAULT_PROMPTS)
+            effective_is_admin = self._resolve_is_admin(user_id, is_admin)
+            perms = settings.get_prompt_edit_permissions(is_admin=effective_is_admin)
+            for key in _PRESET_KEY_SET:
+                if key not in preset.prompts:
+                    continue
+                if preset.is_builtin or effective_is_admin:
+                    resolved[key] = preset.prompts[key]
+                else:
+                    cat = get_prompt_category(key) or ""
+                    if perms.get(cat, False):
+                        resolved[key] = preset.prompts[key]
+
+        # 4. Server-global System Prompt overrides apply to all users on top of defaults
+        for sys_key, rec in self.list_system_prompt_overrides().items():
+            if sys_key in _SYSTEM_KEY_SET:
+                resolved[sys_key] = rec.template
+
+        return resolved

@@ -883,15 +883,9 @@ async def suggest_campaign_movement_plan(
             None,
         )
         if req.unit_id and party_obj is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Party '{req.unit_id}' not found on current turn.",
-            )
+            raise HTTPException(status_code=404, detail=f"Party '{req.unit_id}' not found on current turn.")
         if party_obj is not None and USER_PARTY_MEMBER_ID in party_obj.member_ids:
-            raise HTTPException(
-                status_code=422,
-                detail="Cannot generate an autonomous route for the player's party.",
-            )
+            raise HTTPException(status_code=422, detail="Cannot generate an autonomous route for the player's party.")
         eff_members = (
             list(party_obj.member_ids)
             if party_obj is not None
@@ -949,6 +943,7 @@ async def suggest_campaign_movement_plan(
     world_ts = snap.world_timestamp
     clock_parseable = is_world_clock_parseable(world_ts)
     eff = _resolve_facade_attr("resolve_effective_models", resolve_effective_models)(current_user.id)
+    eff_prompts = repo.resolve_effective_prompts(user_id=current_user.id, campaign_id=campaign_id)
     origin_tab_id = relay_tab_context.get()
     user_tok = relay_user_context.set(current_user.id)
     tab_tok = relay_tab_context.set(origin_tab_id)
@@ -965,6 +960,7 @@ async def suggest_campaign_movement_plan(
             preferred_mode=req.preferred_mode,
             user_hint=req.hint,
             clerk_profile=eff.clerk,
+            prompt_template=eff_prompts.get("movement_plan_suggest_system"),
         )
         return MovementPlanSuggestResponse(
             mode=res.mode,

@@ -183,11 +183,8 @@ async def wizard_draft_character(
             world = None
     eff_actor, *_ = get_effective_user_model_settings(current_user.id)
     try:
-        return await generate_character_draft(
-            seed,
-            world=world,
-            profile=eff_actor,
-        )
+        from app.wizards.char_gen.draft_pipeline import resolve_character_wizard_prompt_kwargs
+        return await generate_character_draft(seed, world=world, profile=eff_actor, **resolve_character_wizard_prompt_kwargs(repo, current_user.id))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

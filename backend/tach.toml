@@ -361,6 +361,7 @@ depends_on = [
     "app.config",
     "app.engine.llm_client",
     "app.engine.telemetry",
+    "app.prompts",
     "app.schemas",
 ]
 

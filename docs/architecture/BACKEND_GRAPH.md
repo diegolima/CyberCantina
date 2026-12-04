@@ -38,7 +38,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.phase4_clerk` | `app.engine.phase5_clerk` |
 | `app.engine.phase4_prose` | `app.config`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase3_cognition`, `app.engine.telemetry`, `app.schemas` |
 | `app.engine.phase5_clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.clerk`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
-| `app.engine.prop_spawn` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.schemas` |
+| `app.engine.prop_spawn` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.routine_extractor` | `app.config`, `app.engine.llm_client`, `app.engine.movement`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.spatial_geometry` | `app.schemas` |
 | `app.engine.telemetry` | `app.schemas` |
@@ -260,6 +260,7 @@ graph TD
     app.engine.prop_spawn --> app.config
     app.engine.prop_spawn --> app.engine.llm_client
     app.engine.prop_spawn --> app.engine.telemetry
+    app.engine.prop_spawn --> app.prompts
     app.engine.prop_spawn --> app.schemas
     app.engine.routine_extractor --> app.config
     app.engine.routine_extractor --> app.engine.llm_client

@@ -12,6 +12,7 @@ from app.prompts import (
     FACTORY_DEFAULT_PROMPTS,
     PROMPT_KEY_ACTOR_ZONE1,
     PROMPT_KEY_CLERK_POST_TURN,
+    PROMPT_KEY_CLERK_SUMMARY,
     render_template,
     validate_prompt_template,
 )
@@ -52,15 +53,24 @@ def test_validate_prompt_template() -> None:
 
 
 def test_builtin_presets_have_no_missing_required_tags() -> None:
-    """Verify every built-in preset prompt satisfies PROMPTS_METADATA required_tags with zero warnings."""
-    from app.prompts.defaults import BUILTIN_PRESETS, PROMPTS_METADATA
+    """Verify every built-in preset and factory default prompt satisfies required_tags with zero warnings."""
+    from app.prompts.defaults import (
+        BUILTIN_PRESETS,
+        PRESET_PROMPTS_METADATA,
+        PROMPTS_METADATA,
+    )
 
     for preset in BUILTIN_PRESETS:
-        for meta in PROMPTS_METADATA:
+        for meta in PRESET_PROMPTS_METADATA:
             key = meta["key"]
             tpl = preset["prompts"].get(key, "")
             warnings = validate_prompt_template(key, tpl)
             assert warnings == [], f"Preset {preset['id']} prompt {key} has warnings: {warnings}"
+
+    for meta in PROMPTS_METADATA:
+        key = meta["key"]
+        warnings = validate_prompt_template(key, FACTORY_DEFAULT_PROMPTS[key])
+        assert warnings == [], f"Factory default {key} has warnings: {warnings}"
 
 
 @pytest.fixture()
@@ -103,8 +113,9 @@ def test_custom_preset_crud_and_reset(test_repo: CantinaRepository) -> None:
     assert created.name == "Cyberpunk Hardboiled"
     assert created.is_builtin is False
     assert created.prompts[PROMPT_KEY_ACTOR_ZONE1] == custom_prompts[PROMPT_KEY_ACTOR_ZONE1]
-    # Missing prompts cleanly fall back to factory defaults
-    assert created.prompts[PROMPT_KEY_CLERK_POST_TURN] == FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_CLERK_POST_TURN]
+    # Unmodified preset prompts cleanly fall back to factory defaults, and system prompts stay separate
+    assert created.prompts[PROMPT_KEY_CLERK_SUMMARY] == FACTORY_DEFAULT_PROMPTS[PROMPT_KEY_CLERK_SUMMARY]
+    assert PROMPT_KEY_CLERK_POST_TURN not in created.prompts
 
     # 2. Update custom preset
     updated = test_repo.update_prompt_preset(

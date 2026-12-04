@@ -55,6 +55,9 @@ export interface AppSettings {
   allow_video_uploads?: boolean;
   max_video_upload_mb?: number;
   chloromancer_interval_minutes?: number;
+  allow_user_prompt_storytelling?: boolean;
+  allow_user_prompt_cognition?: boolean;
+  allow_user_prompt_wizards?: boolean;
   chapter_max_tokens?: number;
   chapter_context_size?: number | null;
   chapter_temperature?: number;

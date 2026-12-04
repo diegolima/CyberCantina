@@ -12,12 +12,14 @@ export interface PromptRoleDeckProps {
   selectedRoleId: PromptRoleId;
   onSelectRole: (roleId: PromptRoleId) => void;
   stats: Record<PromptRoleId, RoleStats>;
+  lockedRoles?: Partial<Record<PromptRoleId, boolean>>;
 }
 
 export const PromptRoleDeck: React.FC<PromptRoleDeckProps> = ({
   selectedRoleId,
   onSelectRole,
   stats,
+  lockedRoles,
 }) => {
   return (
     <div className="prompt-role-deck" role="tablist" aria-label="Prompt Roles">
@@ -37,6 +39,7 @@ export const PromptRoleDeck: React.FC<PromptRoleDeckProps> = ({
             promptCount={roleStats.promptCount}
             missingTokenCount={roleStats.missingTokenCount}
             unsavedCount={roleStats.unsavedCount}
+            isLocked={Boolean(lockedRoles?.[role.id])}
           />
         );
       })}

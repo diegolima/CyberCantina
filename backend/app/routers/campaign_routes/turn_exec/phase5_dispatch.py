@@ -44,6 +44,33 @@ from app.schemas.world import is_edge_revealed
 from app.security.log_sanitize import sanitize_log_value
 
 
+def _attach_optional_prompt_kwargs(
+    phase5_runner: Any,
+    kwargs: dict[str, Any],
+    effective_prompts: dict[str, str] | None,
+) -> None:
+    """Attach optional Phase 5 prompt templates when accepted by `phase5_runner`."""
+    mapping = (
+        ("improvise_location_prompt_template", "clerk_improvise_location_system"),
+        ("memory_compaction_prompt_template", "clerk_memory_compaction_system"),
+        ("routine_extractor_prompt_template", "routine_extractor_system"),
+    )
+    prompts = effective_prompts or {}
+    try:
+        sig = inspect.signature(phase5_runner)
+        has_varkw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        return
+    for kwarg_name, prompt_key in mapping:
+        tpl = prompts.get(prompt_key)
+        if tpl is None:
+            continue
+        if has_varkw or kwarg_name in sig.parameters:
+            kwargs[kwarg_name] = tpl
+
+
 def _attach_improvise_prompt_kwarg(
     phase5_runner: Any,
     kwargs: dict[str, Any],
@@ -108,7 +135,7 @@ async def run_phase5_and_shield_worker(
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
             )
-            _attach_improvise_prompt_kwarg(phase5_runner, p5_kwargs, ctx.effective_prompts)
+            _attach_optional_prompt_kwargs(phase5_runner, p5_kwargs, ctx.effective_prompts)
             try:
                 updated_turn, _chunks = await phase5_runner(**p5_kwargs)
             except ContentFilterBlockedError:
@@ -429,7 +456,7 @@ async def execute_retry_turn_phase5(
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
             )
-            _attach_improvise_prompt_kwarg(phase5_runner, p5_retry_kwargs, effective_prompts)
+            _attach_optional_prompt_kwargs(phase5_runner, p5_retry_kwargs, effective_prompts)
             try:
                 try:
                     await phase5_runner(**p5_retry_kwargs)

@@ -485,10 +485,41 @@ class AppSettings(BaseModel):
         le=10080,
         description="Background interval in minutes between scheduled Chloromancer housekeeping ticks.",
     )
+    allow_user_prompt_storytelling: bool = Field(
+        default=True,
+        description="When True, standard users may create/edit Storytelling prompt overrides in custom presets.",
+    )
+    allow_user_prompt_cognition: bool = Field(
+        default=False,
+        description="When True, standard users may create/edit Cognition prompt overrides in custom presets.",
+    )
+    allow_user_prompt_wizards: bool = Field(
+        default=False,
+        description="When True, standard users may create/edit Wizard prompt overrides in custom presets.",
+    )
     model_routing: ModelRoutingConfig = Field(
         default_factory=ModelRoutingConfig,
         description="Situational model routing rules, optional dedicated classifier, and safety fallback rule.",
     )
+
+    def get_prompt_edit_permissions(self, *, is_admin: bool) -> dict[str, bool]:
+        """Return per-category prompt editing permissions for the given privilege level."""
+        if is_admin:
+            return {
+                "storytelling": True,
+                "cognition": True,
+                "wizard": True,
+                "can_manage_custom_presets": True,
+            }
+        storytelling = bool(self.allow_user_prompt_storytelling)
+        cognition = bool(self.allow_user_prompt_cognition)
+        wizard = bool(self.allow_user_prompt_wizards)
+        return {
+            "storytelling": storytelling,
+            "cognition": cognition,
+            "wizard": wizard,
+            "can_manage_custom_presets": storytelling or cognition or wizard,
+        }
 
     @model_validator(mode="after")
     def enforce_byop_coupling(self) -> "AppSettings":

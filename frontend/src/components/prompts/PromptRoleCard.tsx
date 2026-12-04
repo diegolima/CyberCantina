@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check, Lock } from "lucide-react";
 import { PromptRoleMeta } from "./promptRoleDefinitions";
 
 export interface PromptRoleCardProps {
@@ -9,6 +9,7 @@ export interface PromptRoleCardProps {
   promptCount: number;
   missingTokenCount: number;
   unsavedCount: number;
+  isLocked?: boolean;
 }
 
 export const PromptRoleCard: React.FC<PromptRoleCardProps> = ({
@@ -18,6 +19,7 @@ export const PromptRoleCard: React.FC<PromptRoleCardProps> = ({
   promptCount,
   missingTokenCount,
   unsavedCount,
+  isLocked = false,
 }) => {
   const Icon = role.icon;
 
@@ -57,6 +59,16 @@ export const PromptRoleCard: React.FC<PromptRoleCardProps> = ({
           <span className="prompt-role-count-pill">
             {promptCount} {promptCount === 1 ? "Prompt" : "Prompts"}
           </span>
+
+          {isLocked && (
+            <span
+              className="prompt-role-lock-badge"
+              title="Server policy restricts editing this category to administrators"
+            >
+              <Lock size={11} />
+              <span>Admin only</span>
+            </span>
+          )}
 
           {missingTokenCount > 0 ? (
             <span

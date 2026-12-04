@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from app.config import (
     ModelProfile,
@@ -47,38 +48,59 @@ from app.wizards.char_gen.inference import (
 logger = logging.getLogger(__name__)
 
 
-async def generate_character_draft(
-    seed: CharacterWizardSeed,
-    world: WorldRecord | None = None,
-    profile: ModelProfile | None = None,
-    prompt_template: str | None = None,
-) -> CharacterWizardDraft:
-    """Use a 3-Pass Pipelined LLM generation to expand a CharacterWizardSeed into a rich, coherent draft."""
-    world_context = ""
-    start_loc = None
-    if world:
-        start_loc = next(
-            (loc for loc in world.locations if loc.is_starting_location),
-            world.locations[0] if world.locations else None,
-        )
-        loc_line = (
-            f"Starting Hub Location: {start_loc.name} — {start_loc.summary}\n"
-            if start_loc
-            else ""
-        )
-        world_context = (
-            f"\nTarget World Setting: {world.name} ({world.global_rules.genre})\n"
-            f"World Overview: {world.global_rules.setting_overview}\n"
-            f"World Rules: {world.global_rules.tech_or_magic_rules}\n"
-            f"{loc_line}"
-        )
+def resolve_character_wizard_prompt_kwargs(repo: Any, user_id: str) -> dict[str, str | None]:
+    """Resolve 3-pass prompt templates plus gated legacy fallback override for a user."""
+    effective = repo.resolve_effective_prompts(user_id=user_id)
+    legacy = (
+        effective.get("wizard_character_system")
+        if repo.has_system_prompt_override("wizard_character_system")
+        else None
+    )
+    return {
+        "prompt_template": legacy,
+        "pass1_prompt_template": effective.get("wizard_character_pass1_system"),
+        "pass2_prompt_template": effective.get("wizard_character_pass2_system"),
+        "pass3_prompt_template": effective.get("wizard_character_pass3_system"),
+    }
 
+
+def _format_draft_world_context(
+    world: WorldRecord | None,
+) -> tuple[str, str, str]:
+    if not world:
+        return "", "the starting district", " Shadows stretch across the room as ambient noise hums in the background."
+    start_loc = next(
+        (loc for loc in world.locations if loc.is_starting_location),
+        world.locations[0] if world.locations else None,
+    )
+    loc_line = f"Starting Hub Location: {start_loc.name} — {start_loc.summary}\n" if start_loc else ""
+    world_context = (
+        f"\nTarget World Setting: {world.name} ({world.global_rules.genre})\n"
+        f"World Overview: {world.global_rules.setting_overview}\n"
+        f"World Rules: {world.global_rules.tech_or_magic_rules}\n"
+        f"{loc_line}"
+    )
     loc_name = start_loc.name if start_loc else "the starting district"
     loc_desc = (
         f" {start_loc.summary}"
         if start_loc
         else " Shadows stretch across the room as ambient noise hums in the background."
     )
+    return world_context, loc_name, loc_desc
+
+
+async def generate_character_draft(
+    seed: CharacterWizardSeed,
+    world: WorldRecord | None = None,
+    profile: ModelProfile | None = None,
+    prompt_template: str | None = None,
+    *,
+    pass1_prompt_template: str | None = None,
+    pass2_prompt_template: str | None = None,
+    pass3_prompt_template: str | None = None,
+) -> CharacterWizardDraft:
+    """Use a 3-Pass Pipelined LLM generation to expand a CharacterWizardSeed into a rich, coherent draft."""
+    world_context, loc_name, loc_desc = _format_draft_world_context(world)
 
     fallback = _fallback_character_expansion(seed, world)
     actor_prof = profile or settings.actor_profile
@@ -172,7 +194,7 @@ async def generate_character_draft(
     # --- 3-PASS PIPELINED GENERATION ---
     try:
         # PASS 1: Identity, Demographics, Height, Anatomy, and Gear
-        pass1_system = render_template(get_default_prompt("wizard_character_pass1_system"))
+        pass1_system = render_template(pass1_prompt_template or get_default_prompt("wizard_character_pass1_system"))
         pass1_user = (
             f"Name: {seed.name}\n"
             f"Archetype / Concept: {seed.archetype}\n"
@@ -262,7 +284,7 @@ async def generate_character_draft(
         )
 
         # PASS 2: Psychology, Demeanor, Aligned Ethics, Voice Anchors, Plan, and Shards
-        pass2_system = render_template(get_default_prompt("wizard_character_pass2_system"))
+        pass2_system = render_template(pass2_prompt_template or get_default_prompt("wizard_character_pass2_system"))
         pass2_user = (
             f"=== ESTABLISHED PASS 1 IDENTITY & PHYSICALITY ===\n"
             f"Name: {name}\n"
@@ -368,7 +390,7 @@ async def generate_character_draft(
         )
 
         # PASS 3: Dedicated 3-Beat Turn 0 Opening Scene & Intent-Driven Greeting
-        pass3_system = render_template(get_default_prompt("wizard_character_pass3_system"))
+        pass3_system = render_template(pass3_prompt_template or get_default_prompt("wizard_character_pass3_system"))
         anchors_summary = "\n".join(
             f"- [{va.context}]: {va.snippet}" for va in voice_anchors[:2]
         )

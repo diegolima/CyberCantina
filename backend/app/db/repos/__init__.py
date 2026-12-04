@@ -43,6 +43,7 @@ from app.db.repos.notes import NotesMixin
 from app.db.repos.personas import PersonasMixin
 from app.db.repos.prompt_presets import PromptPresetsMixin
 from app.db.repos.schema_init import SchemaInitMixin
+from app.db.repos.system_prompts import SystemPromptsMixin
 from app.db.repos.themes import ThemesMixin
 from app.db.repos.turns import (
     TurnsBranchesMixin,
@@ -72,7 +73,7 @@ __all__ = [
     "ChloromancerMixin", "ForbiddenMovementPlanError", "GmChatMixin",
     "LeafCharacterRemovalForbiddenError", "MediaAssetsMixin", "NotesMixin", "PersonasMixin",
     "PromptPresetsMixin", "RepositoryBase", "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
-    "SchemaInitMixin", "ThemesMixin", "TurnsBranchesMixin", "TurnsBundlesMixin",
+    "SchemaInitMixin", "SystemPromptsMixin", "ThemesMixin", "TurnsBranchesMixin", "TurnsBundlesMixin",
     "TurnsEpisodesRollbackMixin", "TurnsHydrationMixin", "TurnsPostClerkMixin",
     "TurnsSaveMixin", "UNSET", "WEBAUTHN_CHALLENGE_TTL_SECONDS", "WorldLocationsMixin",
     "WorldsCreateMixin", "WorldsMediaMixin", "WorldsMixin", "WorldsReadMixin",

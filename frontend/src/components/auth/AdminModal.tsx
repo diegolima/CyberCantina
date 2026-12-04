@@ -14,7 +14,7 @@ import {
 import { ApiError, api } from "../../api";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
-import { PromptPresetsManager } from "../PromptPresetsManager";
+import { AdminPromptsTab } from "../prompts/AdminPromptsTab";
 import { AppSettings, UserProfile } from "../../types";
 import { FeedbackModal } from "./FeedbackModal";
 import { ProvidersManager } from "../providers/ProvidersManager";
@@ -63,6 +63,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
       : (initialTab ?? "users")
   );
   const [wizardOpen, setWizardOpen] = useState(Boolean(initialOpenWizard));
+  const [promptModalOpen, setPromptModalOpen] = useState(false);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [filterQuery, setFilterQuery] = useState("");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(
@@ -113,6 +114,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
     if (
       (activeTab === "models" ||
         activeTab === "providers" ||
+        activeTab === "prompts" ||
         activeTab === "server") &&
       !appSettingsForm
     ) {
@@ -196,7 +198,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
   useModalDialog({
     isOpen: true,
     onClose,
-    disableEscape: Boolean(feedback || pendingPurgeConfirm || wizardOpen),
+    disableEscape: Boolean(feedback || pendingPurgeConfirm || wizardOpen || promptModalOpen),
     dialogRef,
   });
 
@@ -451,10 +453,13 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
 
           {/* Admin Prompts & Presets Tab */}
           {activeTab === "prompts" && (
-            <PromptPresetsManager
-              onActivePresetChanged={async (presetId) => {
-                await api.setActivePromptPreset(presetId);
-              }}
+            <AdminPromptsTab
+              appSettingsForm={appSettingsForm}
+              setAppSettingsForm={setAppSettingsForm}
+              savingSettings={savingSettings}
+              handleSaveSettings={handleSaveSettings}
+              singleUserMode={singleUserMode}
+              onOverlayOpenChange={setPromptModalOpen}
             />
           )}
 

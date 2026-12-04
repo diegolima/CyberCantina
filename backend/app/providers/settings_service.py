@@ -114,6 +114,9 @@ def apply_settings(
             settings.allow_video_uploads = updated.allow_video_uploads
             settings.max_video_upload_mb = updated.max_video_upload_mb
             settings.chloromancer_interval_minutes = updated.chloromancer_interval_minutes
+            settings.allow_user_prompt_storytelling = updated.allow_user_prompt_storytelling
+            settings.allow_user_prompt_cognition = updated.allow_user_prompt_cognition
+            settings.allow_user_prompt_wizards = updated.allow_user_prompt_wizards
             settings.model_routing = updated.model_routing
             settings.settings_revision = settings.settings_revision + 1
             persist(settings)
