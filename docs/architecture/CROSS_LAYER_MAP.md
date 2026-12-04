@@ -491,6 +491,7 @@ erDiagram
 | `backend/app/engine/clerk/memories.py` | Heuristic character memory extraction, deduplication, resolution, and compaction. |
 | `backend/app/engine/clerk/objectives.py` | Post-turn character Arc Objective transition guardrails. |
 | `backend/app/engine/clerk/pipeline.py` | Phase 5 async post-turn clerk orchestrator and passive bystander fast-pathing. |
+| `backend/app/engine/clerk/spatial_improviser.py` | Phase 5 Stage 0 Step 2: conditional location hydration and mismatch disambiguation. |
 | `backend/app/engine/clerk/stage0_dispatch.py` | Phase 5 clerk Stage 0: turn setup, prompt assembly, and parallel/sequential LLM dispatch. |
 | `backend/app/engine/clerk/stage1_spatial.py` | Phase 5 clerk Stage 1: spatial transition resolution, duplicate-name guard, and geometry clamping. |
 | `backend/app/engine/clerk/stage2_clock_reveals_props.py` | Phase 5 clerk Stage 2: world clock advancement, scene flags, secret/edge reveals, and prop claims. |

@@ -17,7 +17,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.char_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.character_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.char_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas` |
 | `app.engine.choices` | `app.engine.phase1_pre`, `app.schemas` |
-| `app.engine.clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.routine_extractor`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
+| `app.engine.clerk` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.character_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.routine_extractor`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.schemas`, `app.security` |
 | `app.engine.clerk_placement` | `app.config`, `app.engine.llm_client`, `app.prompts`, `app.schemas` |
 | `app.engine.cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.telemetry`, `app.engine.world_clock`, `app.prompts`, `app.providers`, `app.schemas` |
@@ -120,6 +120,7 @@ graph TD
     app.engine.clerk --> app.engine.world_clock
     app.engine.clerk --> app.prompts
     app.engine.clerk --> app.schemas
+    app.engine.clerk --> app.security
     app.engine.clerk_placement --> app.config
     app.engine.clerk_placement --> app.engine.llm_client
     app.engine.clerk_placement --> app.prompts

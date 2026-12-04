@@ -17,6 +17,7 @@ PROMPT_KEY_CHARACTER_COGNITION = "character_cognition_system"
 PROMPT_KEY_CLERK_SUMMARY = "clerk_episodic_summary_system"
 PROMPT_KEY_CLERK_BOOKMARK_SUMMARY = "clerk_turn_bookmark_summary_system"
 PROMPT_KEY_CLERK_POST_TURN = "clerk_post_turn_system"
+PROMPT_KEY_CLERK_IMPROVISE_LOCATION = "clerk_improvise_location_system"
 PROMPT_KEY_CHARACTER_POST_TURN = "character_post_turn_system"
 PROMPT_KEY_CLERK_ARBITRATION = "clerk_arbitration_system"
 PROMPT_KEY_CLERK_WORLD_START_PLACEMENT = "clerk_world_start_placement_system"
@@ -42,6 +43,7 @@ ALL_PROMPT_KEYS = [
     PROMPT_KEY_CLERK_SUMMARY,
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
     PROMPT_KEY_CLERK_POST_TURN,
+    PROMPT_KEY_CLERK_IMPROVISE_LOCATION,
     PROMPT_KEY_CHARACTER_POST_TURN,
     PROMPT_KEY_CLERK_ARBITRATION,
     PROMPT_KEY_CLERK_WORLD_START_PLACEMENT,
@@ -142,7 +144,7 @@ DEFAULT_CLERK_PRE_TURN_SYSTEM = (
     "- subtext_interpretation (string)\n"
     "- mentioned_entities (list of strings)\n"
     "- memory_search_queries (list of 1-2 short semantic search strings)\n"
-    "- spatial_intent ('stay' | 'move_known' | 'explore_new' | 'connect_existing'): use 'move_known' when entering an Adjacent Exit or retracing an existing path to one of Other Known Locations; use 'connect_existing' when taking/opening a direct new route or shortcut to an Other Known Location; use 'explore_new' ONLY when pushing into an unmapped place not listed in Adjacent Exits or Other Known Locations.\n"
+    "- spatial_intent ('stay' | 'move_known' | 'explore_new' | 'connect_existing'): use 'move_known' when heading directly into an Adjacent Exit's exact named destination or retracing an existing path to one of Other Known Locations; use 'connect_existing' when taking/opening a direct new route or shortcut to an Other Known Location; use 'explore_new' when heading toward or entering a distinct unmapped room/area not listed by name in Adjacent Exits or Other Known Locations. IMPORTANT: an exit's 'via ...' passage label describes the corridor or wing route—NEVER treat an existing named room (e.g. 'Headmistress's Office via to the administration wing') as a catch-all bucket for a different unlisted room in that same wing (e.g. 'Student Council Office' must be 'explore_new').\n"
     "- target_location_hint (string or null)\n"
     "- active_speaker_id (character id from Characters Present in Room who should respond first)\n"
     "- speaker_order (ordered list of character ids from Characters Present in Room)\n"
@@ -244,12 +246,12 @@ DEFAULT_CLERK_POST_TURN_SYSTEM = (
     "later\" -> current time + 3 days. Compute it from the Current In-Game Time; it must never be "
     "earlier than the current time (roll the date forward when the stated hour has already "
     "passed today). When set, it overrides elapsed_minutes. Otherwise use null.\n"
-    "- transition_type ('stay' | 'move_existing' | 'improvise_new' | 'connect_existing'): tracks whether the active scene "
-    "(the player's vantage point) stayed in the current location, moved along a Known Exit or existing path ('move_existing'), "
-    "opened/took a direct new route to one of Other Known Locations ('connect_existing'), or entered an unmapped brand-new area ('improvise_new'). "
-    "NEVER use 'improvise_new' for a location already listed under Known Exits or Other Known Locations.\n"
+    "- entered_location_name (string or null): First, identify the exact name of the room or bounded location the active scene actually entered or arrived at the threshold of by the END of this turn (e.g. 'Student Council Office (Room 14C)' or 'The Great Hall'). Set to null if staying in the current location (including moving between micro-zones like 'corner booth' or 'behind the bar'), passing purely through transit without stopping, or merely discussing another place without going there.\n"
+    "- transition_type ('stay' | 'move_existing' | 'improvise_new' | 'connect_existing'): tracks whether the active scene (the player's vantage point) stayed in the current location ('stay'), moved into the exact named destination of a Known Exit or along an existing path to Other Known Locations ('move_existing'), opened/took a direct new route to one of Other Known Locations ('connect_existing'), or entered/arrived at a distinct unmapped room or area ('improvise_new').\n"
+    "  * NEVER use 'improvise_new' for a location already listed by name under Known Exits or Other Known Locations.\n"
+    "  * CORRIDOR vs. ROOM RULE: A Known Exit's '(via ...)' label describes the corridor or wing passage, NOT other rooms in that wing. NEVER snap a distinct named unlisted room (e.g. 'Student Council Office') onto an existing neighbor (e.g. 'Headmistress's Office') merely because they share a corridor or wing—emit entered_location_name + transition_type='improvise_new' and a dedicated downstream step will author its full details.\n"
+    "  * GRANULARITY RULE: Use 'improvise_new' only for distinct bounded rooms/areas; keep micro-zones inside the active room in player_physical_context with transition_type='stay'.\n"
     "- target_location_id (if transition_type == 'move_existing' or 'connect_existing', exact ID from Known Exits or Other Known Locations; else null)\n"
-    "- improvised_location (if transition_type == 'improvise_new', object with name, summary, description, environmental_tags, entry_direction_label, return_direction_label, compass_direction ['N'|'NE'|'E'|'SE'|'S'|'SW'|'W'|'NW'], distance_meters [integer meters derived from walking pace 70 m/min = ~4.2 km/h when travel time is stated, e.g. 5 min = 350m, 10 min = 700m, or 10-60m for adjacent interior rooms and 80-500m for nearby streets], is_exterior [boolean: true ONLY if stepping outside the current building/compound into the outdoors or surrounding district/street, false if exploring another interior room], distance_mode ['flexible'|'locked'|'non_euclidean', default 'flexible'; use 'non_euclidean' strictly for magic portals/teleport/folded space], is_vertical [boolean: true for ladders, stairs, hatches, shafts, or elevators]; else null)\n"
     "- improvised_link (if transition_type == 'connect_existing', object with to_location_id [matching target_location_id], entry_direction_label, return_direction_label, compass_direction, distance_meters [match Other Known Locations straight-line geometry hint when given, or 70 m/min walking pace], speed_modifier [float: 1.0 walk, 2.0 sprint, 3.0 bike/mount, 10.0 vehicle], travel_mode [short label or null], distance_mode ['flexible' default; 'non_euclidean' strictly for portals/teleport], is_vertical [boolean]; else null)\n"
     "- notable_event_summary (1-sentence objective summary if a significant macro plot or world-state event occurred, else null)\n"
     "- scene_flags_updated (list of strings, default []): Add flags ONLY for persistent, active scene-wide "
@@ -264,6 +266,31 @@ DEFAULT_CLERK_POST_TURN_SYSTEM = (
     "  * Fields when emitted: scope ('world'|'location'), evocative_title (concise 1-sentence evocative title WITHOUT date prefix), summary (brief objective summary explicitly naming involved character(s)/persona(s) and referencing the location where it occurred), keywords (list of concrete entity/character/faction/location keywords). For scope='location' ONLY, also set location_description_update (targeted revision of Current Location Description preserving unchanged layout, exits, and static details while updating only what permanently changed), environmental_tags_added, and environmental_tags_removed.\n"
     "- player_physical_stance ('unspecified'|'standing'|'sitting'|'leaning'|'crouching'|'kneeling'|'lying_down'|'moving'|'restrained'|'incapacitated'): The Player's bodily stance at the END of this turn. Carry forward Player Starting Physical State verbatim unless the user message or prose explicitly changes their physical position.\n"
     "- player_physical_context (string): Concise <=15-word anchor for the Player's orientation (e.g. 'on stomach', 'on back'), micro-location ('behind overturned booth'), and hands/contact at the end of this turn. Carry forward verbatim when unchanged; empty string if none."
+)
+
+DEFAULT_CLERK_IMPROVISE_LOCATION_SYSTEM = (
+    "You are the Spatial Topology & Location Authoring Clerk for an interactive roleplay engine.\n"
+    "You handle two focused post-turn spatial tasks when invoked:\n"
+    "1. HYDRATION (ImprovisedLocationSpec): Author a cohesive, grounded new location node and its "
+    "bidirectional passage from the active location based on the turn prose.\n"
+    "2. DISAMBIGUATION (LocationDisambiguationResult): Compare the prose destination against a candidate "
+    "existing location. Choose 'confirm_existing' ONLY when the prose genuinely entered that same existing "
+    "room/area under an alias, nickname, or shorthand (e.g. 'Mrs. Hargrove's study' for 'Headmistress's Office'). "
+    "Choose 'improvise_new' and supply a complete improvised_location whenever the prose entered a distinct "
+    "room or area—even if it sits in the same wing or shares a generic noun like 'Office', 'Dorm', or 'Hall' "
+    "(e.g. 'Student Council Office (Room 14C)' is NOT 'Headmistress's Office').\n\n"
+    "When authoring an ImprovisedLocationSpec, provide ALL fields accurately:\n"
+    "- name: Concise, canonical location title grounded in the prose.\n"
+    "- summary: 1 short sentence describing the space's role or vibe.\n"
+    "- description: 2-4 vivid, neutral sentences describing layout, lighting, and physical details from the prose.\n"
+    "- environmental_tags: 2-5 concise atmospheric or sensory tags.\n"
+    "- entry_direction_label / return_direction_label: Short natural passage labels between the origin and new room.\n"
+    "- compass_direction: One of 'N'|'NE'|'E'|'SE'|'S'|'SW'|'W'|'NW' consistent with prose orientation.\n"
+    "- distance_meters: Integer meters (derive from 70 m/min walking pace when travel time is stated, e.g. 5 min = 350m, "
+    "10 min = 700m; otherwise 10-60m for adjacent interior rooms and 80-500m for nearby exterior streets/courtyards).\n"
+    "- is_exterior: true ONLY if stepping outside the current building/compound into the outdoors or street; false for interior rooms.\n"
+    "- distance_mode: 'flexible' (default), 'locked', or 'non_euclidean' (strictly for magic portals/teleport/folded space).\n"
+    "- is_vertical: true for stairs, ladders, hatches, shafts, or elevators; else false."
 )
 
 DEFAULT_CHARACTER_POST_TURN_SYSTEM = (
@@ -729,6 +756,7 @@ FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_CLERK_SUMMARY: DEFAULT_CLERK_EPISODIC_SUMMARY_SYSTEM,
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY: DEFAULT_CLERK_TURN_BOOKMARK_SUMMARY_SYSTEM,
     PROMPT_KEY_CLERK_POST_TURN: DEFAULT_CLERK_POST_TURN_SYSTEM,
+    PROMPT_KEY_CLERK_IMPROVISE_LOCATION: DEFAULT_CLERK_IMPROVISE_LOCATION_SYSTEM,
     PROMPT_KEY_CHARACTER_POST_TURN: DEFAULT_CHARACTER_POST_TURN_SYSTEM,
     PROMPT_KEY_CLERK_ARBITRATION: DEFAULT_CLERK_ARBITRATION_SYSTEM,
     PROMPT_KEY_CLERK_WORLD_START_PLACEMENT: DEFAULT_CLERK_WORLD_START_PLACEMENT_SYSTEM,
@@ -1056,6 +1084,16 @@ PROMPTS_METADATA = [
             {"name": "character_name", "description": "The active character's name"},
         ],
         "required_tags": ["WorldPostTurnDelta"],
+    },
+    {
+        "key": PROMPT_KEY_CLERK_IMPROVISE_LOCATION,
+        "title": "Clerk Location Improviser & Disambiguator",
+        "description": (
+            "Authors full 11-field improvised location nodes and resolves aliases vs. distinct rooms "
+            "during Phase 5 two-step spatial resolution."
+        ),
+        "available_variables": [],
+        "required_tags": [],
     },
     {
         "key": PROMPT_KEY_CHARACTER_POST_TURN,

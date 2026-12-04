@@ -460,9 +460,28 @@ def heuristic_world_post_turn_delta(
         present_characters=present_characters,
     )
 
+    entered_name: str | None = None
+    if legacy.transition_type == "improvise_new" and legacy.improvised_location is not None:
+        entered_name = legacy.improvised_location.name
+    elif legacy.transition_type in ("move_existing", "connect_existing") and legacy.target_location_id:
+        matched_nb = next(
+            (n.destination for n in neighbors if n.destination.id == legacy.target_location_id),
+            None,
+        )
+        if matched_nb is not None:
+            entered_name = matched_nb.name
+        elif other_known_locations:
+            matched_cand = next(
+                (c.location for c in other_known_locations if c.location.id == legacy.target_location_id),
+                None,
+            )
+            if matched_cand is not None:
+                entered_name = matched_cand.name
+
     return WorldPostTurnDelta(
         elapsed_minutes=elapsed,
         new_world_timestamp=new_ts,
+        entered_location_name=entered_name,
         transition_type=legacy.transition_type,
         target_location_id=legacy.target_location_id,
         improvised_location=legacy.improvised_location,

@@ -45,6 +45,8 @@ from app.schemas.turn.post_turn_world import (
     MajorEventSpec,
     MajorEventRecord,
     WorldPostTurnDelta,
+    LocationDisambiguationResult,
+    build_primary_world_clerk_json_schema,
 )
 from app.schemas.turn.post_turn_deltas import (
     CharacterLocationTransition,
@@ -121,6 +123,8 @@ __all__ = [
     "MajorEventSpec",
     "MajorEventRecord",
     "WorldPostTurnDelta",
+    "LocationDisambiguationResult",
+    "build_primary_world_clerk_json_schema",
     "CharacterLocationTransition",
     "ObjectiveAction",
     "ObjectiveTransitionRecord",

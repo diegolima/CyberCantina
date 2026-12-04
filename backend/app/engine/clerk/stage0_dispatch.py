@@ -17,6 +17,7 @@ from app.engine.clerk.context import (
 )
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.clerk.memories import _extract_heuristic_character_memories
+from app.engine.clerk.spatial_improviser import resolve_spatial_improvisation_step2
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
 from app.engine.phase2_context import resolve_character_previous_state
@@ -39,6 +40,7 @@ from app.schemas.turn import (
     Phase4ProgressEvent,
     Phase4RosterEntry,
     WorldPostTurnDelta,
+    build_primary_world_clerk_json_schema,
 )
 from app.schemas.world import (
     LocationProp,
@@ -242,6 +244,13 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         if ctx.candidate_known_locations
         else ""
     )
+    pre_spatial_intent = ctx.completed_turn.pre_turn.spatial_intent
+    pre_target_hint = (ctx.completed_turn.pre_turn.target_location_hint or "").strip()
+    pre_hint_suffix = f" (target hint: {pre_target_hint})" if pre_target_hint else ""
+    pre_spatial_line = (
+        f"Pre-Turn Spatial Intent Hint (non-binding; actual turn prose takes precedence): "
+        f"{pre_spatial_intent}{pre_hint_suffix}\n"
+    )
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
         character_name=ctx.character.name,
@@ -256,6 +265,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"Current Scene Flags: {existing_flags_str}\n"
         f"Known Exits:\n{neighbor_options}\n"
         f"{other_known_block}"
+        f"{pre_spatial_line}"
         f"{candidate_secrets_block}"
         f"{visible_props_block}\n"
         f"User Message: {ctx.completed_turn.user_message}\n"
@@ -365,16 +375,29 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
             label="clerk",
         )
     )
+    used_live_llm = False
     try:
+        client = resolve_clerk_llm_client()
+        clerk_kwargs: dict[str, object] = {"profile": ctx.clerk_prof}
+        try:
+            sig = inspect.signature(client.complete_structured)
+            has_varkw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            if has_varkw or "json_schema" in sig.parameters:
+                clerk_kwargs["json_schema"] = build_primary_world_clerk_json_schema()
+        except (TypeError, ValueError):
+            pass
         with telemetry_phase_scope("phase5_clerk", "World Clerk"):
-            w_delta = await resolve_clerk_llm_client().complete_structured(
+            w_delta = await client.complete_structured(
                 [
                     {"role": "system", "content": ctx.world_system_prompt},
                     {"role": "user", "content": ctx.world_user_prompt},
                 ],
                 WorldPostTurnDelta,
-                profile=ctx.clerk_prof,
+                **clerk_kwargs,
             )
+            used_live_llm = True
     except ContentFilterBlockedError:
         raise
     except Exception:
@@ -404,6 +427,8 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
             present_characters=ctx.scene_characters,
             other_known_locations=ctx.candidate_known_locations,
         )
+    if used_live_llm:
+        w_delta = await resolve_spatial_improvisation_step2(ctx, w_delta)
     await ctx.emit_progress(
         Phase4ProgressEvent(
             event="phase4_agent_complete",

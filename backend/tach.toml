@@ -315,6 +315,7 @@ depends_on = [
     "app.engine.world_clock",
     "app.prompts",
     "app.schemas",
+    "app.security",
 ]
 
 [[modules]]

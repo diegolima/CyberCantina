@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+import inspect
 from typing import Any
 
 from fastapi import HTTPException
@@ -41,6 +42,26 @@ from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.turn import CampaignStateBundle, Phase5ProgressEvent, TurnNodeRecord
 from app.schemas.world import is_edge_revealed
 from app.security.log_sanitize import sanitize_log_value
+
+
+def _attach_improvise_prompt_kwarg(
+    phase5_runner: Any,
+    kwargs: dict[str, Any],
+    effective_prompts: dict[str, str] | None,
+) -> None:
+    """Attach `improvise_location_prompt_template` when accepted by `phase5_runner`."""
+    tpl = (effective_prompts or {}).get("clerk_improvise_location_system")
+    if tpl is None:
+        return
+    try:
+        sig = inspect.signature(phase5_runner)
+        has_varkw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+        if has_varkw or "improvise_location_prompt_template" in sig.parameters:
+            kwargs["improvise_location_prompt_template"] = tpl
+    except (TypeError, ValueError):
+        pass
 
 
 async def run_phase5_and_shield_worker(
@@ -87,6 +108,7 @@ async def run_phase5_and_shield_worker(
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
             )
+            _attach_improvise_prompt_kwarg(phase5_runner, p5_kwargs, ctx.effective_prompts)
             try:
                 updated_turn, _chunks = await phase5_runner(**p5_kwargs)
             except ContentFilterBlockedError:
@@ -407,6 +429,7 @@ async def execute_retry_turn_phase5(
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
             )
+            _attach_improvise_prompt_kwarg(phase5_runner, p5_retry_kwargs, effective_prompts)
             try:
                 try:
                     await phase5_runner(**p5_retry_kwargs)

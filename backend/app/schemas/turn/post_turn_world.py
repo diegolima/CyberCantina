@@ -353,6 +353,14 @@ class WorldPostTurnDelta(BaseModel):
             "'they slept until morning', 'three days later'). Overrides elapsed_minutes."
         ),
     )
+    entered_location_name: str | None = Field(
+        default=None,
+        description=(
+            "Exact name of the room or bounded location the active scene actually entered or arrived at "
+            "the threshold of by the end of this turn (e.g. 'Student Council Office (Room 14C)' or "
+            "'The Great Hall'), or null if staying in the current location or only discussing a place."
+        ),
+    )
     transition_type: Literal["stay", "move_existing", "improvise_new", "connect_existing"] = "stay"
     target_location_id: str | None = None
     improvised_location: ImprovisedLocationSpec | None = None
@@ -400,6 +408,16 @@ class WorldPostTurnDelta(BaseModel):
         ),
     )
 
+    @field_validator("entered_location_name", mode="before")
+    @classmethod
+    def _sanitize_entered_location_name(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        cleaned = " ".join(str(v).strip().split())
+        if not cleaned or cleaned.lower() in ("none", "null", "n/a"):
+            return None
+        return cleaned[:160]
+
     @field_validator("elapsed_minutes", mode="before")
     @classmethod
     def _clamp_elapsed_minutes(cls, v: Any) -> int:
@@ -417,3 +435,48 @@ class WorldPostTurnDelta(BaseModel):
     @classmethod
     def _coerce_player_physical_context(cls, v: Any) -> str:
         return sanitize_physical_context(v)
+
+
+class LocationDisambiguationResult(BaseModel):
+    """Structured output for Step 2B disambiguation when prose destination differs from selected exit."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=list(schema.get("properties", {}).keys())
+        )
+    )
+
+    decision: Literal["confirm_existing", "improvise_new"] = Field(
+        description=(
+            "'confirm_existing' ONLY if the prose destination is genuinely the same room/area under "
+            "an alias or nickname; 'improvise_new' if the prose entered a distinct unmapped room/area."
+        ),
+    )
+    reason: str = Field(
+        default="",
+        description="Brief 1-sentence justification referencing the prose evidence.",
+    )
+    improvised_location: ImprovisedLocationSpec | None = Field(
+        default=None,
+        description=(
+            "Required full location specification when decision == 'improvise_new'; "
+            "null when decision == 'confirm_existing'."
+        ),
+    )
+
+
+def build_primary_world_clerk_json_schema() -> dict[str, Any]:
+    """Return WorldPostTurnDelta JSON Schema without the 11-field improvised_location object."""
+    schema = WorldPostTurnDelta.model_json_schema()
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        props.pop("improvised_location", None)
+    req = schema.get("required")
+    if isinstance(req, list):
+        schema["required"] = [k for k in req if k != "improvised_location"]
+    defs = schema.get("$defs")
+    if isinstance(defs, dict):
+        defs.pop("ImprovisedLocationSpec", None)
+        if not defs:
+            schema.pop("$defs", None)
+    return schema

@@ -6,7 +6,7 @@ import {
 } from "../promptRoleDefinitions";
 
 describe("promptRoleDefinitions", () => {
-  const ALL_17_PROMPTS = [
+  const ALL_18_PROMPTS = [
     "actor_zone1_system",
     "actor_zone1_storyteller_system",
     "narrator_zone1_system",
@@ -16,6 +16,7 @@ describe("promptRoleDefinitions", () => {
     "character_post_turn_system",
     "clerk_pre_turn_system",
     "clerk_post_turn_system",
+    "clerk_improvise_location_system",
     "clerk_episodic_summary_system",
     "clerk_turn_bookmark_summary_system",
     "clerk_arbitration_system",
@@ -31,18 +32,18 @@ describe("promptRoleDefinitions", () => {
     expect(roleIds).toEqual(["storytelling", "cognition", "auxiliary", "wizard"]);
   });
 
-  it("maps every one of the 17 system prompt keys to exactly one role without duplicates", () => {
+  it("maps every one of the 18 system prompt keys to exactly one role without duplicates", () => {
     const mappedKeys: string[] = [];
     for (const role of PROMPT_ROLES) {
       for (const key of role.promptKeys) {
-        expect(ALL_17_PROMPTS).toContain(key);
+        expect(ALL_18_PROMPTS).toContain(key);
         expect(mappedKeys).not.toContain(key);
         mappedKeys.push(key);
       }
     }
 
-    expect(mappedKeys.length).toBe(17);
-    for (const key of ALL_17_PROMPTS) {
+    expect(mappedKeys.length).toBe(18);
+    for (const key of ALL_18_PROMPTS) {
       expect(mappedKeys).toContain(key);
     }
   });
@@ -55,7 +56,7 @@ describe("promptRoleDefinitions", () => {
 
     expect(storytelling.promptKeys).toHaveLength(4);
     expect(cognition.promptKeys).toHaveLength(2);
-    expect(auxiliary.promptKeys).toHaveLength(7);
+    expect(auxiliary.promptKeys).toHaveLength(8);
     expect(wizard.promptKeys).toHaveLength(4);
   });
 
@@ -69,6 +70,7 @@ describe("promptRoleDefinitions", () => {
     expect(getRoleForPromptKey("character_post_turn_system")).toBe("cognition");
 
     expect(getRoleForPromptKey("clerk_pre_turn_system")).toBe("auxiliary");
+    expect(getRoleForPromptKey("clerk_improvise_location_system")).toBe("auxiliary");
     expect(getRoleForPromptKey("clerk_turn_bookmark_summary_system")).toBe("auxiliary");
     expect(getRoleForPromptKey("clerk_world_start_placement_system")).toBe("auxiliary");
     expect(getRoleForPromptKey("gm_codex_draft")).toBe("auxiliary");

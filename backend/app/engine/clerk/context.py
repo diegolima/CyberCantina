@@ -152,6 +152,7 @@ class ClerkTurnContext:
     ephemeral_lifespan_turns: int | None = None
     max_scene_flags: int | None = None
     post_turn_prompt_template: str | None = None
+    improvise_location_prompt_template: str | None = None
     character_post_turn_prompt_template: str | None = None
     arbitration_prompt_template: str | None = None
     summary_prompt_template: str | None = None
