@@ -523,9 +523,20 @@
   .codex-psyche-grid,
   .codex-mechanics-hood-grid,
   .story-chapters-layout,
+  .story-chapter-meta-fields,
+  .md-editor-body--split,
   .admin-chapter-settings-grid,
   .add-char-field-grid {
     grid-template-columns: 1fr;
+  }
+
+  .story-chapters-reader--editing {
+    overflow-y: auto;
+  }
+
+  .md-editor-body--split .md-editor-textarea {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
   }
 }
 
@@ -833,6 +844,11 @@
   .chapter-create-options-grid,
   .story-chapter-boundary-grid {
     grid-template-columns: 1fr;
+  }
+
+  .story-chapter-unsaved-banner,
+  .story-chapter-edit-footer {
+    flex-wrap: wrap;
   }
 
   .chapter-card-summary {

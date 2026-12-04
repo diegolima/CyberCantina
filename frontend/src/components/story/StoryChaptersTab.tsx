@@ -1,24 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Activity,
   BookOpen,
   BookPlus,
-  Check,
   Download,
   GitBranch,
-  GitMerge,
   Loader2,
   Pencil,
   RefreshCw,
-  Scissors,
   SlidersHorizontal,
-  Sparkles,
   Square,
-  Trash2,
-  X,
 } from "lucide-react";
 import { api, triggerDownload } from "../../api";
+import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import type {
   CampaignChapterRecord,
   CampaignStateBundle,
@@ -27,7 +22,10 @@ import type {
   ModelRoutingConfig,
   PendingChapterStreamRequest,
 } from "../../types";
-import { renderFormattedProse } from "../chat/chatHelpers";
+import { computeProseStats } from "../../utils/markdownEditor";
+import { ChapterEditWorkspace } from "./ChapterEditWorkspace";
+import { ChapterMarkdown } from "./ChapterMarkdown";
+import { ChapterBoundaryPanel, ChapterRegenPanel } from "./ChapterSubpanels";
 import {
   formatRoutingSourceLabel,
   isNonPrimaryRoutingDecision,
@@ -54,6 +52,11 @@ export interface StoryChaptersTabProps {
   pendingStreamRequest?: PendingChapterStreamRequest | null;
   onClearPendingStreamRequest?: () => void;
   routingConfig?: ModelRoutingConfig | null;
+  leaveGuardRef?: React.MutableRefObject<((onProceed: () => void) => boolean) | null>;
+  /** Optional initial edit state (helpful in SSR tests). */
+  initialIsEditing?: boolean;
+  /** Optional initial unsaved-banner state (helpful in SSR tests). */
+  initialShowUnsavedBanner?: boolean;
 }
 
 export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
@@ -67,6 +70,9 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   pendingStreamRequest = null,
   onClearPendingStreamRequest,
   routingConfig = null,
+  leaveGuardRef,
+  initialIsEditing = false,
+  initialShowUnsavedBanner = false,
 }) => {
   const chapters = useMemo(() => bundle.chapters ?? [], [bundle.chapters]);
   const selectedChapter: CampaignChapterRecord | null = useMemo(() => {
@@ -88,11 +94,25 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   );
   const episodicChunkCount = bundle.episodic_chunks.length;
 
+  const initialEditEnabled = Boolean(initialIsEditing && selectedChapter);
   // Edit mode state
-  const [isEditing, setIsEditing] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editProse, setEditProse] = useState("");
+  const [isEditing, setIsEditing] = useState(initialEditEnabled);
+  const [editTitle, setEditTitle] = useState(() =>
+    initialEditEnabled && selectedChapter ? selectedChapter.title : ""
+  );
+  const [editSummary, setEditSummary] = useState(() =>
+    initialEditEnabled && selectedChapter ? selectedChapter.summary : ""
+  );
+  const [editProse, setEditProse] = useState(() =>
+    initialEditEnabled && selectedChapter ? selectedChapter.novel_prose : ""
+  );
+  const [showMetaFields, setShowMetaFields] = useState(() =>
+    initialEditEnabled && selectedChapter ? !selectedChapter.title.trim() : false
+  );
+  const [savedJustNow, setSavedJustNow] = useState(false);
+  const [pendingExitAction, setPendingExitAction] = useState<(() => void) | null>(
+    () => (initialEditEnabled && initialShowUnsavedBanner ? () => {} : null)
+  );
 
   // Regenerate options panel state
   const [showRegenPanel, setShowRegenPanel] = useState(false);
@@ -116,6 +136,8 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     setErrorMsg(null);
     setShowRegenPanel(false);
     setIsEditing(false);
+    setPendingExitAction(null);
+    setSavedJustNow(false);
   }, []);
 
   const {
@@ -137,9 +159,16 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     onStreamError: setErrorMsg,
   });
 
+  const prevChapterIdRef = useRef<string | null>(selectedChapter?.id ?? null);
   useEffect(() => {
     if (!selectedChapter) return;
-    setIsEditing(false);
+    if (prevChapterIdRef.current !== selectedChapter.id) {
+      prevChapterIdRef.current = selectedChapter.id;
+      setIsEditing(false);
+      setShowMetaFields(false);
+      setSavedJustNow(false);
+      setPendingExitAction(null);
+    }
     setShowRegenPanel(false);
     setConfirmOverwriteEdits(false);
     setConfirmReopen(false);
@@ -155,6 +184,130 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     setSplitAfterTurnId(splitOpts[0]?.id ?? "");
   }, [selectedChapter?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const isDirty = Boolean(
+    isEditing &&
+      selectedChapter &&
+      (editTitle.trim() !== selectedChapter.title.trim() ||
+        editSummary.trim() !== selectedChapter.summary.trim() ||
+        editProse !== selectedChapter.novel_prose)
+  );
+
+  const isSelectedStreaming =
+    selectedChapter !== null && streamingChapterId === selectedChapter.id;
+
+  const readerStats = useMemo(
+    () =>
+      computeProseStats(
+        isSelectedStreaming
+          ? streamProse
+          : (selectedChapter?.novel_prose ?? "")
+      ),
+    [isSelectedStreaming, streamProse, selectedChapter?.novel_prose]
+  );
+
+  const enterEditMode = useCallback(() => {
+    if (!selectedChapter) return;
+    setEditTitle(selectedChapter.title);
+    setEditSummary(selectedChapter.summary);
+    setEditProse(selectedChapter.novel_prose);
+    setShowMetaFields(!selectedChapter.title.trim());
+    setSavedJustNow(false);
+    setPendingExitAction(null);
+    setShowRegenPanel(false);
+    setShowBoundaryTools(false);
+    setErrorMsg(null);
+    setIsEditing(true);
+  }, [selectedChapter]);
+
+  const performSave = useCallback(
+    async (exitAfterSave: boolean): Promise<boolean> => {
+      if (!selectedChapter || busyAction || !isDirty) return false;
+      const trimmedTitle = editTitle.trim();
+      const trimmedSummary = editSummary.trim();
+      setBusyAction(true);
+      setErrorMsg(null);
+      try {
+        const updated = await api.updateCampaignChapter(
+          bundle.campaign.id,
+          selectedChapter.id,
+          {
+            title: trimmedTitle,
+            summary: trimmedSummary,
+            novel_prose: editProse,
+          }
+        );
+        onCampaignBundleChange?.(updated);
+        setEditTitle(trimmedTitle);
+        setEditSummary(trimmedSummary);
+        setSavedJustNow(!exitAfterSave);
+        if (exitAfterSave) {
+          setIsEditing(false);
+          setPendingExitAction(null);
+        }
+        return true;
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+        return false;
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [
+      selectedChapter,
+      busyAction,
+      isDirty,
+      editTitle,
+      editSummary,
+      editProse,
+      bundle.campaign.id,
+      onCampaignBundleChange,
+    ]
+  );
+
+  const requestGuardedAction = useCallback(
+    (action: () => void): boolean => {
+      if (isEditing && isDirty) {
+        setPendingExitAction(() => action);
+        return true;
+      }
+      if (isEditing) {
+        setIsEditing(false);
+        setSavedJustNow(false);
+        setPendingExitAction(null);
+      }
+      action();
+      return false;
+    },
+    [isEditing, isDirty]
+  );
+
+  useEffect(() => {
+    if (!leaveGuardRef) return;
+    leaveGuardRef.current = (onProceed) => requestGuardedAction(onProceed);
+    return () => {
+      leaveGuardRef.current = null;
+    };
+  }, [leaveGuardRef, requestGuardedAction]);
+
+  useOverlayBackHandler({
+    id: "story-chapter-editor",
+    isOpen: isEditing,
+    priority: 1,
+    onClose: () => {
+      requestGuardedAction(() => {});
+    },
+  });
+
+  useEffect(() => {
+    if (!isEditing || !isDirty || typeof window === "undefined") return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isEditing, isDirty]);
+
   const handleExportMarkdown = () => {
     if (!chapters.length) return;
     const md = formatCampaignStoryMarkdown(bundle.campaign.name, chapters);
@@ -164,29 +317,6 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
       .replace(/^-|-$/g, "");
     const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
     triggerDownload(blob, `${slug || "campaign"}-story.md`);
-  };
-
-  const handleSaveManualEdit = async () => {
-    if (!selectedChapter || busyAction) return;
-    setBusyAction(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.updateCampaignChapter(
-        bundle.campaign.id,
-        selectedChapter.id,
-        {
-          title: editTitle.trim(),
-          summary: editSummary.trim(),
-          novel_prose: editProse,
-        }
-      );
-      onCampaignBundleChange?.(updated);
-      setIsEditing(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(false);
-    }
   };
 
   const handleApplyBoundary = async () => {
@@ -266,8 +396,6 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     }
   };
 
-  const isSelectedStreaming =
-    selectedChapter !== null && streamingChapterId === selectedChapter.id;
   const splitEligibleTurns = selectedChapter
     ? getEligibleSplitAfterTurns(bundle.active_branch_turns, selectedChapter)
     : [];
@@ -291,7 +419,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
             <button
               type="button"
               className="story-inline-link"
-              onClick={onOpenEpisodicMemory}
+              onClick={() => requestGuardedAction(onOpenEpisodicMemory)}
             >
               AI episodic memory
             </button>
@@ -306,8 +434,12 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
               type="button"
               className="btn"
               onClick={handleExportMarkdown}
-              disabled={Boolean(streamingChapterId)}
-              title="Download all active-branch chapters as a single Markdown file"
+              disabled={isEditing || Boolean(streamingChapterId)}
+              title={
+                isEditing
+                  ? "Finish or cancel chapter editing first"
+                  : "Download all active-branch chapters as a single Markdown file"
+              }
             >
               <Download size={13} />
               <span>Export Story (.md)</span>
@@ -318,11 +450,18 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
               type="button"
               className="btn btn-amber"
               onClick={onOpenNewChapterModal}
-              disabled={!canCreateNew || isMutatingLocked || Boolean(streamingChapterId)}
+              disabled={
+                isEditing ||
+                !canCreateNew ||
+                isMutatingLocked ||
+                Boolean(streamingChapterId)
+              }
               title={
-                canCreateNew
-                  ? "Close unchaptered turns into the next chapter"
-                  : "No open turns beyond Turn #0 available to close"
+                isEditing
+                  ? "Finish or cancel chapter editing first"
+                  : canCreateNew
+                    ? "Close unchaptered turns into the next chapter"
+                    : "No open turns beyond Turn #0 available to close"
               }
             >
               <BookPlus size={13} />
@@ -388,79 +527,89 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
           )}
         </div>
       ) : (
-        <div className="story-chapters-layout">
-          <aside className="story-chapters-sidebar" aria-label="Chapter list">
-            {chapters.map((ch) => {
-              const active = selectedChapter?.id === ch.id;
-              const isStreamingThis = streamingChapterId === ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  className={`story-chapter-nav-item ${active ? "active" : ""}`}
-                  onClick={() => onSelectChapterId(ch.id)}
-                >
-                  <div className="story-chapter-nav-top">
-                    <span className="story-chapter-nav-num">
-                      Ch. {ch.chapter_number}
-                    </span>
-                    <span className="story-chapter-nav-span">
-                      #{ch.start_turn_depth}–#{ch.end_turn_depth}
-                    </span>
-                  </div>
-                  <div className="story-chapter-nav-title">
-                    {ch.title.trim() || `Untitled Chapter ${ch.chapter_number}`}
-                  </div>
-                  {(isStreamingThis || ch.status !== "ready") && (
-                    <div className="story-chapter-nav-status">
-                      {isStreamingThis || ch.status === "generating"
-                        ? "Writing…"
-                        : ch.status === "error"
-                        ? "Error"
-                        : "Draft"}
+        <div
+          className={`story-chapters-layout ${
+            isEditing ? "story-chapters-layout--editing" : ""
+          }`}
+        >
+          {!isEditing && (
+            <aside className="story-chapters-sidebar" aria-label="Chapter list">
+              {chapters.map((ch) => {
+                const active = selectedChapter?.id === ch.id;
+                const isStreamingThis = streamingChapterId === ch.id;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    className={`story-chapter-nav-item ${active ? "active" : ""}`}
+                    onClick={() => onSelectChapterId(ch.id)}
+                  >
+                    <div className="story-chapter-nav-top">
+                      <span className="story-chapter-nav-num">
+                        Ch. {ch.chapter_number}
+                      </span>
+                      <span className="story-chapter-nav-span">
+                        #{ch.start_turn_depth}–#{ch.end_turn_depth}
+                      </span>
                     </div>
-                  )}
-                </button>
-              );
-            })}
-            {openTurnSpan &&
-              (onOpenNewChapterModal ? (
-                <button
-                  type="button"
-                  className="story-chapter-open-footer"
-                  onClick={onOpenNewChapterModal}
-                  disabled={isMutatingLocked || Boolean(streamingChapterId)}
-                  title="Close trailing unchaptered turns into the next chapter"
-                >
-                  <div className="story-chapter-nav-top">
-                    <span className="story-chapter-open-label">Open Turns</span>
-                    <span className="story-chapter-nav-span">
-                      #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
-                    </span>
+                    <div className="story-chapter-nav-title">
+                      {ch.title.trim() || `Untitled Chapter ${ch.chapter_number}`}
+                    </div>
+                    {(isStreamingThis || ch.status !== "ready") && (
+                      <div className="story-chapter-nav-status">
+                        {isStreamingThis || ch.status === "generating"
+                          ? "Writing…"
+                          : ch.status === "error"
+                          ? "Error"
+                          : "Draft"}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+              {openTurnSpan &&
+                (onOpenNewChapterModal ? (
+                  <button
+                    type="button"
+                    className="story-chapter-open-footer"
+                    onClick={onOpenNewChapterModal}
+                    disabled={isMutatingLocked || Boolean(streamingChapterId)}
+                    title="Close trailing unchaptered turns into the next chapter"
+                  >
+                    <div className="story-chapter-nav-top">
+                      <span className="story-chapter-open-label">Open Turns</span>
+                      <span className="story-chapter-nav-span">
+                        #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
+                      </span>
+                    </div>
+                    <div className="story-chapter-open-sub">
+                      {openTurnSpan.turnCount} unchaptered{" "}
+                      {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
+                    </div>
+                  </button>
+                ) : (
+                  <div className="story-chapter-open-footer is-static">
+                    <div className="story-chapter-nav-top">
+                      <span className="story-chapter-open-label">Open Turns</span>
+                      <span className="story-chapter-nav-span">
+                        #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
+                      </span>
+                    </div>
+                    <div className="story-chapter-open-sub">
+                      {openTurnSpan.turnCount} unchaptered{" "}
+                      {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
+                    </div>
                   </div>
-                  <div className="story-chapter-open-sub">
-                    {openTurnSpan.turnCount} unchaptered{" "}
-                    {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
-                  </div>
-                </button>
-              ) : (
-                <div className="story-chapter-open-footer is-static">
-                  <div className="story-chapter-nav-top">
-                    <span className="story-chapter-open-label">Open Turns</span>
-                    <span className="story-chapter-nav-span">
-                      #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
-                    </span>
-                  </div>
-                  <div className="story-chapter-open-sub">
-                    {openTurnSpan.turnCount} unchaptered{" "}
-                    {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
-                  </div>
-                </div>
-              ))}
-          </aside>
+                ))}
+            </aside>
+          )}
 
           {selectedChapter && (
-            <div className="story-chapters-reader">
+            <div
+              className={`story-chapters-reader ${
+                isEditing ? "story-chapters-reader--editing" : ""
+              }`}
+            >
               <div className="story-chapter-reader-head">
                 <div>
                   <div className="story-chapter-reader-kicker">
@@ -471,6 +620,16 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       {selectedChapter.end_turn_depth} ({selectedChapter.turn_count}{" "}
                       {selectedChapter.turn_count === 1 ? "turn" : "turns"})
                     </span>
+                    {!isEditing && readerStats.wordCount > 0 && (
+                      <>
+                        <span>•</span>
+                        <span>
+                          {readerStats.wordCount.toLocaleString()}{" "}
+                          {readerStats.wordCount === 1 ? "word" : "words"} ·{" "}
+                          {readerStats.readingMinutes} min read
+                        </span>
+                      </>
+                    )}
                     {isSelectedStreaming &&
                     streamRouting &&
                     (isNonPrimaryRoutingDecision(streamRouting) ||
@@ -524,12 +683,10 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                         className={`btn ${isEditing ? "btn-amber" : ""}`}
                         onClick={() => {
                           if (!isEditing) {
-                            setEditTitle(selectedChapter.title);
-                            setEditSummary(selectedChapter.summary);
-                            setEditProse(selectedChapter.novel_prose);
-                            setShowRegenPanel(false);
+                            enterEditMode();
+                          } else {
+                            requestGuardedAction(() => {});
                           }
-                          setIsEditing((prev) => !prev);
                         }}
                         disabled={busyAction || Boolean(streamingChapterId)}
                       >
@@ -539,11 +696,12 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       <button
                         type="button"
                         className="btn"
-                        onClick={() => {
-                          setConfirmOverwriteEdits(false);
-                          setShowRegenPanel((prev) => !prev);
-                          setIsEditing(false);
-                        }}
+                        onClick={() =>
+                          requestGuardedAction(() => {
+                            setConfirmOverwriteEdits(false);
+                            setShowRegenPanel((prev) => !prev);
+                          })
+                        }
                         disabled={busyAction || Boolean(streamingChapterId) || isMutatingLocked}
                       >
                         <RefreshCw size={12} />
@@ -555,8 +713,12 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                         type="button"
                         className={`btn ${showBoundaryTools ? "active" : ""}`}
                         onClick={() => setShowBoundaryTools((prev) => !prev)}
-                        disabled={busyAction || Boolean(streamingChapterId)}
-                        title="Split, merge, adjust range, or reopen chapter"
+                        disabled={isEditing || busyAction || Boolean(streamingChapterId)}
+                        title={
+                          isEditing
+                            ? "Finish or cancel chapter editing first"
+                            : "Split, merge, adjust range, or reopen chapter"
+                        }
                       >
                         <SlidersHorizontal size={12} />
                         <span>Boundaries</span>
@@ -583,311 +745,134 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                 )}
 
               {showRegenPanel && !isSelectedStreaming && (
-                <div className="story-chapter-subpanel">
-                  <div className="chapter-create-options-grid">
-                    <div className="form-group">
-                      <label>Narrative POV</label>
-                      <select
-                        className="field-select"
-                        value={regenPov}
-                        onChange={(e) => setRegenPov(e.target.value as ChapterPovMode)}
-                      >
-                        <option value="third_person">3rd Person Past</option>
-                        <option value="first_person">1st Person Past</option>
-                        <option value="second_person">2nd Person</option>
-                      </select>
-                    </div>
-                    <div className="form-group">
-                      <label>Pacing &amp; Length</label>
-                      <select
-                        className="field-select"
-                        value={regenLength}
-                        onChange={(e) =>
-                          setRegenLength(e.target.value as ChapterLengthPreset)
-                        }
-                      >
-                        <option value="concise">Concise</option>
-                        <option value="standard">Standard</option>
-                        <option value="detailed">Detailed</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="form-group">
-                    <label>Steering Note</label>
-                    <input
-                      type="text"
-                      className="field-input"
-                      value={regenSteering}
-                      onChange={(e) => setRegenSteering(e.target.value)}
-                      placeholder="Optional tone, focus, or pacing direction..."
-                    />
-                  </div>
-                  {routingConfig?.enabled &&
-                    routingConfig.rules.some((r) => r.enabled) && (
-                      <div className="form-group">
-                        <label htmlFor="chapter-regen-route">Model Route</label>
-                        <select
-                          id="chapter-regen-route"
-                          className="field-select"
-                          value={regenRouteOverride}
-                          onChange={(e) => setRegenRouteOverride(e.target.value)}
-                        >
-                          <option value="auto">
-                            Auto (Inherit turns / Classify)
-                          </option>
-                          <option value="primary">Force Primary Model</option>
-                          {routingConfig.rules
-                            .filter((r) => r.enabled)
-                            .map((r) => (
-                              <option key={r.id} value={r.id}>
-                                Rule: {r.name} ({r.actor_profile.model})
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    )}
-                  <label className="provider-inline-check" style={{ fontSize: "0.8rem" }}>
-                    <input
-                      type="checkbox"
-                      checked={regenKeepTitle}
-                      onChange={(e) => setRegenKeepTitle(e.target.checked)}
-                    />
-                    Keep existing chapter title
-                  </label>
-                  {selectedChapter.user_edited && (
-                    <label
-                      className="provider-inline-check"
-                      style={{ fontSize: "0.8rem", color: "var(--accent-amber)" }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={confirmOverwriteEdits}
-                        onChange={(e) => setConfirmOverwriteEdits(e.target.checked)}
-                      />
-                      Overwrite my manual edits to this chapter
-                    </label>
-                  )}
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setShowRegenPanel(false)}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-amber"
-                      disabled={
-                        selectedChapter.user_edited && !confirmOverwriteEdits
-                      }
-                      onClick={() =>
-                        void startGenerationStream({
-                          chapterId: selectedChapter.id,
-                          povMode: regenPov,
-                          lengthPreset: regenLength,
-                          steeringNote: regenSteering.trim(),
-                          keepExistingTitle: regenKeepTitle,
-                          overwriteUserEdits: selectedChapter.user_edited
-                            ? confirmOverwriteEdits
-                            : true,
-                          routingMode:
-                            regenRouteOverride === "primary"
-                              ? "primary"
-                              : regenRouteOverride === "auto"
-                                ? "auto"
-                                : "rule",
-                          routingRuleId:
-                            regenRouteOverride !== "auto" &&
-                            regenRouteOverride !== "primary"
-                              ? regenRouteOverride
-                              : null,
-                        })
-                      }
-                    >
-                      <Sparkles size={13} />
-                      <span>Start Generation</span>
-                    </button>
-                  </div>
-                </div>
+                <ChapterRegenPanel
+                  selectedChapter={selectedChapter}
+                  routingConfig={routingConfig}
+                  regenPov={regenPov}
+                  regenLength={regenLength}
+                  regenSteering={regenSteering}
+                  regenKeepTitle={regenKeepTitle}
+                  regenRouteOverride={regenRouteOverride}
+                  confirmOverwriteEdits={confirmOverwriteEdits}
+                  onChangePov={setRegenPov}
+                  onChangeLength={setRegenLength}
+                  onChangeSteering={setRegenSteering}
+                  onChangeKeepTitle={setRegenKeepTitle}
+                  onChangeRouteOverride={setRegenRouteOverride}
+                  onChangeConfirmOverwrite={setConfirmOverwriteEdits}
+                  onCancel={() => setShowRegenPanel(false)}
+                  onStartGeneration={() =>
+                    void startGenerationStream({
+                      chapterId: selectedChapter.id,
+                      povMode: regenPov,
+                      lengthPreset: regenLength,
+                      steeringNote: regenSteering.trim(),
+                      keepExistingTitle: regenKeepTitle,
+                      overwriteUserEdits: selectedChapter.user_edited
+                        ? confirmOverwriteEdits
+                        : true,
+                      routingMode:
+                        regenRouteOverride === "primary"
+                          ? "primary"
+                          : regenRouteOverride === "auto"
+                            ? "auto"
+                            : "rule",
+                      routingRuleId:
+                        regenRouteOverride !== "auto" &&
+                        regenRouteOverride !== "primary"
+                          ? regenRouteOverride
+                          : null,
+                    })
+                  }
+                />
               )}
 
               {showBoundaryTools && !isSelectedStreaming && (
-                <div className="story-chapter-subpanel">
-                  <div className="story-chapter-boundary-grid">
-                    <div className="form-group">
-                      <label>Closing Turn</label>
-                      <div style={{ display: "flex", gap: 6 }}>
-                        <select
-                          className="field-select"
-                          value={boundaryEndTurnId}
-                          onChange={(e) => setBoundaryEndTurnId(e.target.value)}
-                          disabled={busyAction}
-                        >
-                          {boundaryEligibleTurns.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              Turn #{t.depth_index}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={
-                            busyAction ||
-                            !boundaryEndTurnId ||
-                            boundaryEndTurnId === selectedChapter.end_turn_id
-                          }
-                          onClick={() => void handleApplyBoundary()}
-                        >
-                          Move
-                        </button>
-                      </div>
-                    </div>
-
-                    {splitEligibleTurns.length > 0 && (
-                      <div className="form-group">
-                        <label>Split Chapter After</label>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <select
-                            className="field-select"
-                            value={splitAfterTurnId}
-                            onChange={(e) => setSplitAfterTurnId(e.target.value)}
-                            disabled={busyAction}
-                          >
-                            {splitEligibleTurns.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                Turn #{t.depth_index}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            className="btn"
-                            disabled={busyAction || !splitAfterTurnId}
-                            onClick={() => void handleSplitChapter()}
-                          >
-                            <Scissors size={12} />
-                            <span>Split</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="story-chapter-boundary-actions">
-                    {selectedIdx > 0 && (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busyAction}
-                        onClick={() => void handleMergeChapter("prev")}
-                      >
-                        <GitMerge size={12} />
-                        <span>Merge with Ch. {selectedChapter.chapter_number - 1}</span>
-                      </button>
-                    )}
-                    {selectedIdx >= 0 && selectedIdx < chapters.length - 1 && (
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={busyAction}
-                        onClick={() => void handleMergeChapter("next")}
-                      >
-                        <GitMerge size={12} />
-                        <span>Merge with Ch. {selectedChapter.chapter_number + 1}</span>
-                      </button>
-                    )}
-                    {selectedChapter.is_latest_on_branch && (
-                      <button
-                        type="button"
-                        className="btn btn-danger"
-                        disabled={busyAction}
-                        onClick={() => {
-                          if (!confirmReopen) {
-                            setConfirmReopen(true);
-                            return;
-                          }
-                          void handleReopenChapter();
-                        }}
-                      >
-                        <Trash2 size={12} />
-                        <span>
-                          {confirmReopen ? "Confirm Reopen?" : "Reopen Chapter"}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <ChapterBoundaryPanel
+                  selectedChapter={selectedChapter}
+                  selectedIdx={selectedIdx}
+                  totalChapters={chapters.length}
+                  boundaryEndTurnId={boundaryEndTurnId}
+                  splitAfterTurnId={splitAfterTurnId}
+                  boundaryEligibleTurns={boundaryEligibleTurns}
+                  splitEligibleTurns={splitEligibleTurns}
+                  busyAction={busyAction}
+                  confirmReopen={confirmReopen}
+                  onChangeBoundaryEndTurnId={setBoundaryEndTurnId}
+                  onChangeSplitAfterTurnId={setSplitAfterTurnId}
+                  onApplyBoundary={() => void handleApplyBoundary()}
+                  onSplitChapter={() => void handleSplitChapter()}
+                  onMergeChapter={(dir) => void handleMergeChapter(dir)}
+                  onRequestReopen={() => {
+                    if (!confirmReopen) {
+                      setConfirmReopen(true);
+                      return;
+                    }
+                    void handleReopenChapter();
+                  }}
+                />
               )}
 
               {isEditing ? (
-                <div className="story-chapter-edit-form">
-                  <div className="form-group">
-                    <label>Chapter Title</label>
-                    <input
-                      type="text"
-                      className="field-input"
-                      maxLength={120}
-                      value={editTitle}
-                      onChange={(e) => setEditTitle(e.target.value)}
-                      disabled={busyAction}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>One-Line Card Summary</label>
-                    <input
-                      type="text"
-                      className="field-input"
-                      maxLength={280}
-                      value={editSummary}
-                      onChange={(e) => setEditSummary(e.target.value)}
-                      disabled={busyAction}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Novel Story (Markdown)</label>
-                    <textarea
-                      className="field-textarea story-chapter-prose-textarea"
-                      rows={14}
-                      value={editProse}
-                      onChange={(e) => setEditProse(e.target.value)}
-                      disabled={busyAction}
-                    />
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setIsEditing(false)}
-                      disabled={busyAction}
-                    >
-                      <X size={13} />
-                      <span>Cancel</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-amber"
-                      onClick={() => void handleSaveManualEdit()}
-                      disabled={busyAction}
-                    >
-                      <Check size={13} />
-                      <span>{busyAction ? "Saving..." : "Save Changes"}</span>
-                    </button>
-                  </div>
-                </div>
+                <ChapterEditWorkspace
+                  chapterNumber={selectedChapter.chapter_number}
+                  editTitle={editTitle}
+                  editSummary={editSummary}
+                  editProse={editProse}
+                  showMetaFields={showMetaFields}
+                  isDirty={isDirty}
+                  savedJustNow={savedJustNow}
+                  busyAction={busyAction}
+                  hasPendingExit={pendingExitAction !== null}
+                  onChangeTitle={(next) => {
+                    setEditTitle(next);
+                    setSavedJustNow(false);
+                  }}
+                  onChangeSummary={(next) => {
+                    setEditSummary(next);
+                    setSavedJustNow(false);
+                  }}
+                  onChangeProse={(next) => {
+                    setEditProse(next);
+                    setSavedJustNow(false);
+                  }}
+                  onToggleMetaFields={() => setShowMetaFields((prev) => !prev)}
+                  onSave={performSave}
+                  onCancelEdit={() => requestGuardedAction(() => {})}
+                  onKeepEditing={() => setPendingExitAction(null)}
+                  onDiscardPendingExit={() => {
+                    const next = pendingExitAction;
+                    setPendingExitAction(null);
+                    setIsEditing(false);
+                    setSavedJustNow(false);
+                    setErrorMsg(null);
+                    next?.();
+                  }}
+                  onSaveAndLeavePendingExit={() => {
+                    const next = pendingExitAction;
+                    void performSave(true).then((ok) => {
+                      setPendingExitAction(null);
+                      if (ok) {
+                        next?.();
+                      }
+                    });
+                  }}
+                />
               ) : (
                 <div className="story-chapter-prose-body prose-body">
                   {isSelectedStreaming ? (
                     streamProse ? (
-                      renderFormattedProse(streamProse)
+                      <ChapterMarkdown content={streamProse} variant="reader" />
                     ) : (
                       <div className="story-chapter-prose-empty">
                         Streaming chapter prose…
                       </div>
                     )
                   ) : selectedChapter.novel_prose.trim() ? (
-                    renderFormattedProse(selectedChapter.novel_prose)
+                    <ChapterMarkdown
+                      content={selectedChapter.novel_prose}
+                      variant="reader"
+                    />
                   ) : (
                     <div className="story-chapter-prose-empty">
                       <BookOpen size={16} />

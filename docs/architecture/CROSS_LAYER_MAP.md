@@ -1192,6 +1192,7 @@ erDiagram
 | `frontend/src/components/shared/ClickToEditField.tsx` |
 | `frontend/src/components/shared/ImageLightboxModal.tsx` |
 | `frontend/src/components/shared/InfoTooltip.tsx` |
+| `frontend/src/components/shared/MarkdownEditor.tsx` |
 | `frontend/src/components/shared/MechanicsHelpButton.tsx` |
 | `frontend/src/components/shared/NavigationGuardModal.tsx` |
 | `frontend/src/components/shared/PhysicalStateControl.tsx` |
@@ -1211,6 +1212,9 @@ erDiagram
 | :--- |
 | `frontend/src/components/story/BranchGraphCanvas.tsx` |
 | `frontend/src/components/story/ChapterCreateModal.tsx` |
+| `frontend/src/components/story/ChapterEditWorkspace.tsx` |
+| `frontend/src/components/story/ChapterMarkdown.tsx` |
+| `frontend/src/components/story/ChapterSubpanels.tsx` |
 | `frontend/src/components/story/StoryChaptersTab.tsx` |
 | `frontend/src/components/story/StoryModal.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphEpisodeNodes.tsx` |
@@ -1354,6 +1358,7 @@ erDiagram
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
 | `frontend/src/utils/mapPresence.ts` |
+| `frontend/src/utils/markdownEditor.ts` |
 | `frontend/src/utils/mentions.ts` |
 | `frontend/src/utils/midCampaignCharacter.ts` |
 | `frontend/src/utils/movementHelpers.ts` |

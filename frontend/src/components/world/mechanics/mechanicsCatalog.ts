@@ -1756,9 +1756,11 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "merge",
       "export story",
       "markdown",
+      "editor",
+      "word count",
     ],
     inOneLine:
-      "Close contiguous active-branch turns into collapsible novel chapters with Prose LLM novelization, manual editing, and Story Markdown export—without altering AI memory.",
+      "Close contiguous active-branch turns into collapsible novel chapters with Prose LLM novelization, a literary Markdown reader & Split/Preview editor, and Story Markdown export—without altering AI memory.",
     scales: [
       {
         label: "Contiguous Folding",
@@ -1780,7 +1782,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters.",
     ],
     effectOnPlay: [
-      "Click the Close Chapter icon on any unchaptered turn card or open Story (which opens directly to Chapters) to create, read, edit, split, merge, or export your campaign story (.md). Use the AI episodic memory link inside Story → Chapters at any time to jump straight to Context Health → Episodic Memory.",
+      "Click the Close Chapter icon on any unchaptered turn card or open Story (which opens directly to Chapters) to create, read (with book-styled Markdown, scene breaks, and word count/reading time), edit (Write / Preview / Split Markdown editor with Ctrl/Cmd+B/I/S shortcuts and unsaved-changes protection), split, merge, or export your campaign story (.md). Use the AI episodic memory link inside Story → Chapters at any time to jump straight to Context Health → Episodic Memory.",
     ],
     relatedTopicIds: [
       "timelines-branching",

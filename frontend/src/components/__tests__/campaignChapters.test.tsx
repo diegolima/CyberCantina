@@ -11,7 +11,10 @@ import type {
 } from "../../types";
 import { ChapterCard } from "../chat/ChapterCard";
 import { TurnCard } from "../chat/TurnCard";
+import { MarkdownEditor } from "../shared/MarkdownEditor";
 import { ChapterCreateModal } from "../story/ChapterCreateModal";
+import { ChapterMarkdown } from "../story/ChapterMarkdown";
+import { StoryChaptersTab } from "../story/StoryChaptersTab";
 import { StoryModal } from "../story/StoryModal";
 import {
   createChapterStreamRunner,
@@ -621,5 +624,124 @@ describe("Campaign Chapters helpers & SSR components", () => {
     cancelSecond();
 
     expect(fired).toEqual(["second:chap-1"]);
+  });
+
+  it("renders ChapterMarkdown with book formatting, GFM parity, and hardened XSS/image blocking", () => {
+    const prose = [
+      "### The Canal Lock",
+      "",
+      "> *Keep your head down.*",
+      "",
+      "Rain **hammered** the shutters while <i>Kira</i> checked the seal.",
+      "",
+      "* * *",
+      "",
+      "- [x] Lock secured",
+      "",
+      "| Gate | Status |",
+      "| --- | --- |",
+      "| North | Open |",
+      "",
+      "See [manifest](https://evil.example/track) and ![map](https://evil.example/pixel.png).",
+      "",
+      "<script>alert(1)</script>",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(
+      <ChapterMarkdown content={prose} variant="reader" />
+    );
+    expect(html).toContain("chapter-markdown chapter-markdown--reader");
+    expect(html).toContain("<h3>The Canal Lock</h3>");
+    expect(html).toContain("<blockquote>");
+    expect(html).toContain("<strong>hammered</strong>");
+    expect(html).toContain("<em>Kira</em>");
+    expect(html).toContain('<hr class="chapter-md-scene-break"');
+    expect(html).toContain('class="chapter-md-table-wrap"');
+    expect(html).toContain("<td>Open</td>");
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain("disabled");
+    expect(html).toContain("[Image: map]");
+    expect(html).not.toContain("<a ");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<script>");
+  });
+
+  it("renders MarkdownEditor toolbar, view modes, word stats, and status indicators", () => {
+    const splitHtml = renderToStaticMarkup(
+      <MarkdownEditor
+        value={"### Scene\n\nRain **fell** over the dock."}
+        onChange={vi.fn()}
+        renderPreview={(md) => <ChapterMarkdown content={md} variant="preview" />}
+        initialMode="split"
+        isDirty={true}
+      />
+    );
+    expect(splitHtml).toContain("aria-label=\"Bold\"");
+    expect(splitHtml).toContain("aria-label=\"Italic\"");
+    expect(splitHtml).toContain("aria-label=\"Scene Heading\"");
+    expect(splitHtml).toContain("aria-label=\"Insert Scene Break\"");
+    expect(splitHtml).toContain("md-editor-body--split");
+    expect(splitHtml).toContain("<strong>fell</strong>");
+    expect(splitHtml).toContain("6 words · 1 min read");
+    expect(splitHtml).toContain("Unsaved changes");
+
+    const savedHtml = renderToStaticMarkup(
+      <MarkdownEditor
+        value="Steady prose."
+        onChange={vi.fn()}
+        renderPreview={(md) => <ChapterMarkdown content={md} variant="preview" />}
+        initialMode="write"
+        isDirty={false}
+        savedJustNow={true}
+      />
+    );
+    expect(savedHtml).toContain("md-editor-status--saved");
+    expect(savedHtml).toContain(">Saved<");
+  });
+
+  it("renders StoryChaptersTab reader word stats, full-width edit workspace, and inline unsaved-changes banner", () => {
+    const bundle = makeBundle([CHAPTER_1]);
+
+    const readerHtml = renderToStaticMarkup(
+      <StoryChaptersTab
+        bundle={bundle}
+        selectedChapterId={CHAPTER_1.id}
+        onSelectChapterId={vi.fn()}
+        onOpenNewChapterModal={vi.fn()}
+      />
+    );
+    expect(readerHtml).toContain("10 words · 1 min read");
+    expect(readerHtml).toContain("chapter-markdown--reader");
+
+    const editHtml = renderToStaticMarkup(
+      <StoryChaptersTab
+        bundle={bundle}
+        selectedChapterId={CHAPTER_1.id}
+        onSelectChapterId={vi.fn()}
+        onOpenNewChapterModal={vi.fn()}
+        initialIsEditing={true}
+      />
+    );
+    expect(editHtml).toContain("story-chapters-layout--editing");
+    expect(editHtml).toContain("story-chapters-reader--editing");
+    expect(editHtml).not.toContain('aria-label="Chapter list"');
+    expect(editHtml).toContain("Title &amp; Card Summary");
+    expect(editHtml).toContain("md-editor-toolbar");
+    expect(editHtml).toContain("Save &amp; Close");
+    expect(editHtml).toContain("Finish or cancel chapter editing first");
+
+    const unsavedHtml = renderToStaticMarkup(
+      <StoryChaptersTab
+        bundle={bundle}
+        selectedChapterId={CHAPTER_1.id}
+        onSelectChapterId={vi.fn()}
+        initialIsEditing={true}
+        initialShowUnsavedBanner={true}
+      />
+    );
+    expect(unsavedHtml).toContain("You have unsaved changes to this chapter.");
+    expect(unsavedHtml).toContain("Keep Editing");
+    expect(unsavedHtml).toContain("Discard Changes");
+    expect(unsavedHtml).toContain("Save &amp; Leave");
   });
 });

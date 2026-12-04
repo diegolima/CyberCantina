@@ -150,9 +150,20 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   }, [isOpen, initialTab, initialChapterId, initialExpandedMajorEventKey]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const chapterLeaveGuardRef = useRef<((onProceed: () => void) => boolean) | null>(
+    null
+  );
+  const runIfChapterClean = (action: () => void) => {
+    if (activeTab === "chapters" && chapterLeaveGuardRef.current?.(action)) {
+      return;
+    }
+    action();
+  };
+  const handleRequestClose = () => runIfChapterClean(onClose);
+
   useModalDialog({
     isOpen,
-    onClose,
+    onClose: handleRequestClose,
     dialogRef,
   });
 
@@ -273,7 +284,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   return (
     <div
       className="modal-backdrop"
-      onClick={onClose}
+      onClick={handleRequestClose}
       style={{ zIndex: 75 }}
     >
       <div
@@ -294,7 +305,12 @@ export const StoryModal: React.FC<StoryModalProps> = ({
                 <MechanicsHelpButton
                   topicId={STORY_TAB_HELP[activeTab].topicId}
                   label={STORY_TAB_HELP[activeTab].label}
-                  onOpenHelp={onOpenMechanicsHelp}
+                  onOpenHelp={
+                    onOpenMechanicsHelp
+                      ? (topicId) =>
+                          runIfChapterClean(() => onOpenMechanicsHelp(topicId))
+                      : undefined
+                  }
                 />
               </div>
               <div className="story-modal-subtitle">{bundle.campaign.name}</div>
@@ -324,7 +340,9 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               className={`story-modal-tab ${
                 activeTab === "major_events" ? "active" : ""
               }`}
-              onClick={() => setActiveTab("major_events")}
+              onClick={() =>
+                runIfChapterClean(() => setActiveTab("major_events"))
+              }
             >
               <Landmark size={14} />
               <span>Major Events</span>
@@ -337,10 +355,12 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               role="tab"
               aria-selected={activeTab === "timelines"}
               className={`story-modal-tab ${activeTab === "timelines" ? "active" : ""}`}
-              onClick={() => {
-                setFocusedTimelineTurnId(null);
-                setActiveTab("timelines");
-              }}
+              onClick={() =>
+                runIfChapterClean(() => {
+                  setFocusedTimelineTurnId(null);
+                  setActiveTab("timelines");
+                })
+              }
             >
               <GitBranch size={14} />
               <span>Timelines</span>
@@ -355,7 +375,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               className={`story-modal-tab story-modal-tab--bookmarks ${
                 activeTab === "bookmarks" ? "active" : ""
               }`}
-              onClick={() => setActiveTab("bookmarks")}
+              onClick={() => runIfChapterClean(() => setActiveTab("bookmarks"))}
             >
               <Bookmark size={14} />
               <span>Bookmarks</span>
@@ -368,7 +388,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="Close Story modal"
             title="Close"
             style={{ padding: "6px" }}
@@ -390,6 +410,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               pendingStreamRequest={pendingChapterStream}
               onClearPendingStreamRequest={onClearPendingChapterStream}
               routingConfig={routingConfig}
+              leaveGuardRef={chapterLeaveGuardRef}
             />
           ) : activeTab === "major_events" ? (
             <div
