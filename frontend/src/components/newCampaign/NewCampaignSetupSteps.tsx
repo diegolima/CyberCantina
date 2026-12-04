@@ -1,5 +1,6 @@
 import React from "react";
-import { Lock, Plus, Search, UserCheck, Users, X } from "lucide-react";
+import { Loader2, Lock, Plus, Search, UserCheck, Users, X } from "lucide-react";
+import type { CampaignWizardStep } from "./newCampaignInitializers";
 import type { CharacterRecord, PersonaRecord, WorldRecord } from "../../types";
 import type {
   CharacterWorldFilterOptions,
@@ -420,3 +421,112 @@ export const NewCampaignStep2Characters: React.FC<
     )}
   </div>
 );
+
+export const NewCampaignPreparingOverlay: React.FC<{
+  startFocus: "world" | "character";
+}> = ({ startFocus }) => (
+  <div
+    style={{
+      position: "absolute",
+      inset: 0,
+      background: "rgba(10, 14, 23, 0.88)",
+      backdropFilter: "blur(4px)",
+      zIndex: 50,
+      display: "flex",
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 14,
+      padding: 24,
+      textAlign: "center",
+    }}
+  >
+    <Loader2
+      size={36}
+      color="var(--accent-emerald)"
+      className="spin"
+      style={{ animation: "spin 1.2s linear infinite" }}
+    />
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <span
+        style={{
+          fontSize: "1.05rem",
+          fontWeight: 600,
+          color: "var(--text-primary)",
+        }}
+      >
+        Preparing campaign...
+      </span>
+      <span
+        style={{
+          fontSize: "0.82rem",
+          color: "var(--text-secondary)",
+          maxWidth: 380,
+          lineHeight: 1.45,
+        }}
+      >
+        {startFocus === "world"
+          ? "Staging participant characters into their starting locations. This may take a few moments."
+          : "Initializing world timeline snapshots and baseline states."}
+      </span>
+    </div>
+  </div>
+);
+
+export const NewCampaignStepBadges: React.FC<{
+  step: CampaignWizardStep;
+  selectedCharCount: number;
+  isSubmitting: boolean;
+  onSelectStep: (step: CampaignWizardStep) => void;
+}> = ({ step, selectedCharCount, isSubmitting, onSelectStep }) => {
+  const pillStyle = (num: CampaignWizardStep, gated = false): React.CSSProperties => ({
+    cursor: (gated && selectedCharCount === 0) || isSubmitting ? (gated ? "not-allowed" : "default") : "pointer",
+    background: step === num ? "var(--accent-emerald)" : "rgba(255, 255, 255, 0.05)",
+    color: step === num ? "#000" : "var(--text-secondary)",
+    opacity: gated && selectedCharCount === 0 ? 0.5 : 1,
+    fontSize: "0.7rem",
+    padding: "2px 7px",
+  });
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+      <button
+        type="button"
+        className={`badge ${step === 1 ? "badge--active" : ""}`}
+        onClick={() => !isSubmitting && onSelectStep(1)}
+        style={pillStyle(1)}
+      >
+        1. Setup
+      </button>
+      <button
+        type="button"
+        className={`badge ${step === 2 ? "badge--active" : ""}`}
+        onClick={() => !isSubmitting && onSelectStep(2)}
+        style={pillStyle(2)}
+      >
+        2. Characters ({selectedCharCount})
+      </button>
+      <button
+        type="button"
+        className={`badge ${step === 3 ? "badge--active" : ""}`}
+        onClick={() => {
+          if (!isSubmitting && selectedCharCount > 0) onSelectStep(3);
+        }}
+        disabled={selectedCharCount === 0}
+        style={pillStyle(3, true)}
+      >
+        3. Locations &amp; Parties
+      </button>
+      <button
+        type="button"
+        className={`badge ${step === 4 ? "badge--active" : ""}`}
+        onClick={() => {
+          if (!isSubmitting && selectedCharCount > 0) onSelectStep(4);
+        }}
+        disabled={selectedCharCount === 0}
+        style={pillStyle(4, true)}
+      >
+        4. Opening Scene
+      </button>
+    </div>
+  );
+};

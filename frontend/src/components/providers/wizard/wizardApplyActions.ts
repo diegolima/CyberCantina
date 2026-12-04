@@ -26,6 +26,7 @@ import {
 } from "../../models/modelLimits";
 import type { ProvidersStore } from "../ProvidersContext";
 import { pickSuggestedProviderColor } from "../providerFormHelpers";
+import { extractErrorMessage } from "./wizardConnectionActions";
 import {
   buildAdminSettingsPatch,
   buildProfilePayloadPatch,
@@ -500,7 +501,7 @@ export async function applyWizardConfiguration(params: {
     await store.refresh();
     setStep("done");
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : null;
+    const message = extractErrorMessage(err);
     setApplyError(message || "Failed to apply wizard configuration.");
   } finally {
     setApplying(false);
@@ -524,7 +525,7 @@ export async function preloadWebGpuWizardModel(params: {
       spec?.maxContextTokens ?? DEFAULT_WEBGPU_CONTEXT_SIZE
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : null;
+    const message = extractErrorMessage(err);
     setPreloadError(message || "Failed to pre-download WebGPU model.");
   } finally {
     setPreloadingWebGpu(false);

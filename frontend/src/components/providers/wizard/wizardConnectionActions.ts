@@ -36,6 +36,15 @@ export interface InitialModelsSelectionResult {
   assistantMode: AssistantMode;
 }
 
+export function extractErrorMessage(err: unknown): string | null {
+  if (err instanceof Error) return err.message || null;
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.length > 0) return msg;
+  }
+  return null;
+}
+
 export function computeInitialModelsForSelection(params: {
   activeWebGpuSnap: WizardConnectionSnapshot | null;
   activeLocalSnap: WizardConnectionSnapshot | null;
@@ -172,7 +181,7 @@ export async function recheckExistingLocalProvider(params: {
     await store.probe(target.id, { force: true });
   } catch (err: unknown) {
     if (!isCurrentReq(reqId)) return;
-    const message = err instanceof Error ? err.message : null;
+    const message = extractErrorMessage(err);
     setReusedLocalProbeOverride({
       providerId: target.id,
       probe: {
@@ -218,7 +227,7 @@ export async function recheckExistingCloudProvider(params: {
     await store.probe(target.id, { force: true });
   } catch (err: unknown) {
     if (!isCurrentReq(reqId)) return;
-    const message = err instanceof Error ? err.message : null;
+    const message = extractErrorMessage(err);
     setReusedCloudProbeOverride({
       providerId: target.id,
       probe: {
@@ -419,7 +428,7 @@ export async function testLocalConnection(params: {
     return null;
   } catch (err: unknown) {
     if (!isCurrentReq(reqId)) return null;
-    const message = err instanceof Error ? err.message : null;
+    const message = extractErrorMessage(err);
     setLocalProbe({
       reachable: false,
       protocol: null,
@@ -555,7 +564,7 @@ export async function testCloudConnection(params: {
     return null;
   } catch (err: unknown) {
     if (!isCurrentReq(reqId)) return null;
-    const message = err instanceof Error ? err.message : null;
+    const message = extractErrorMessage(err);
     const failBanner: ProbeBannerState = {
       reachable: false,
       protocol: null,

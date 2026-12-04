@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   FolderPlus,
-  Loader2,
   Sparkles,
   X,
 } from "lucide-react";
@@ -19,8 +18,10 @@ import {
 import { NewCampaignPartiesStep } from "./newCampaign/NewCampaignPartiesStep";
 import { NewCampaignReviewStep } from "./newCampaign/NewCampaignReviewStep";
 import {
+  NewCampaignPreparingOverlay,
   NewCampaignStep1Basics,
   NewCampaignStep2Characters,
+  NewCampaignStepBadges,
 } from "./newCampaign/NewCampaignSetupSteps";
 import {
   useNewCampaignState,
@@ -64,54 +65,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {s.isSubmitting && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              background: "rgba(10, 14, 23, 0.88)",
-              backdropFilter: "blur(4px)",
-              zIndex: 50,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 14,
-              padding: 24,
-              textAlign: "center",
-            }}
-          >
-            <Loader2
-              size={36}
-              color="var(--accent-emerald)"
-              className="spin"
-              style={{ animation: "spin 1.2s linear infinite" }}
-            />
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <span
-                style={{
-                  fontSize: "1.05rem",
-                  fontWeight: 600,
-                  color: "var(--text-primary)",
-                }}
-              >
-                Preparing campaign...
-              </span>
-              <span
-                style={{
-                  fontSize: "0.82rem",
-                  color: "var(--text-secondary)",
-                  maxWidth: 380,
-                  lineHeight: 1.45,
-                }}
-              >
-                {s.startFocus === "world"
-                  ? "Staging participant characters into their starting locations. This may take a few moments."
-                  : "Initializing world timeline snapshots and baseline states."}
-              </span>
-            </div>
-          </div>
-        )}
+        {s.isSubmitting && <NewCampaignPreparingOverlay startFocus={s.startFocus} />}
 
         <div className="modal-header">
           <div
@@ -128,97 +82,12 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
             </span>
           </div>
 
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 5,
-              flexWrap: "wrap",
-            }}
-          >
-            <button
-              type="button"
-              className={`badge ${s.step === 1 ? "badge--active" : ""}`}
-              onClick={() => !s.isSubmitting && s.setStep(1)}
-              style={{
-                cursor: s.isSubmitting ? "default" : "pointer",
-                background:
-                  s.step === 1
-                    ? "var(--accent-emerald)"
-                    : "rgba(255, 255, 255, 0.05)",
-                color: s.step === 1 ? "#000" : "var(--text-secondary)",
-                fontSize: "0.7rem",
-                padding: "2px 7px",
-              }}
-            >
-              1. Setup
-            </button>
-            <button
-              type="button"
-              className={`badge ${s.step === 2 ? "badge--active" : ""}`}
-              onClick={() => !s.isSubmitting && s.setStep(2)}
-              style={{
-                cursor: s.isSubmitting ? "default" : "pointer",
-                background:
-                  s.step === 2
-                    ? "var(--accent-emerald)"
-                    : "rgba(255, 255, 255, 0.05)",
-                color: s.step === 2 ? "#000" : "var(--text-secondary)",
-                fontSize: "0.7rem",
-                padding: "2px 7px",
-              }}
-            >
-              2. Characters ({s.selectedCharIds.length})
-            </button>
-            <button
-              type="button"
-              className={`badge ${s.step === 3 ? "badge--active" : ""}`}
-              onClick={() => {
-                if (!s.isSubmitting && s.selectedCharIds.length > 0) s.setStep(3);
-              }}
-              disabled={s.selectedCharIds.length === 0}
-              style={{
-                cursor:
-                  s.selectedCharIds.length > 0 && !s.isSubmitting
-                    ? "pointer"
-                    : "not-allowed",
-                background:
-                  s.step === 3
-                    ? "var(--accent-emerald)"
-                    : "rgba(255, 255, 255, 0.05)",
-                color: s.step === 3 ? "#000" : "var(--text-secondary)",
-                opacity: s.selectedCharIds.length === 0 ? 0.5 : 1,
-                fontSize: "0.7rem",
-                padding: "2px 7px",
-              }}
-            >
-              3. Locations &amp; Parties
-            </button>
-            <button
-              type="button"
-              className={`badge ${s.step === 4 ? "badge--active" : ""}`}
-              onClick={() => {
-                if (!s.isSubmitting && s.selectedCharIds.length > 0) s.setStep(4);
-              }}
-              disabled={s.selectedCharIds.length === 0}
-              style={{
-                cursor:
-                  s.selectedCharIds.length > 0 && !s.isSubmitting
-                    ? "pointer"
-                    : "not-allowed",
-                background:
-                  s.step === 4
-                    ? "var(--accent-emerald)"
-                    : "rgba(255, 255, 255, 0.05)",
-                color: s.step === 4 ? "#000" : "var(--text-secondary)",
-                opacity: s.selectedCharIds.length === 0 ? 0.5 : 1,
-                fontSize: "0.7rem",
-                padding: "2px 7px",
-              }}
-            >
-              4. Opening Scene
-            </button>
-          </div>
+          <NewCampaignStepBadges
+            step={s.step}
+            selectedCharCount={s.selectedCharIds.length}
+            isSubmitting={s.isSubmitting}
+            onSelectStep={s.setStep}
+          />
 
           <button
             type="button"

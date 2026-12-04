@@ -622,7 +622,15 @@ export function useNewCampaignState({
       await onCreate(result);
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : null;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === "object" &&
+              err !== null &&
+              "message" in err &&
+              typeof (err as { message?: unknown }).message === "string"
+            ? (err as { message: string }).message
+            : null;
       setErrorMsg(msg || "Failed to start campaign.");
       setIsSubmitting(false);
     }

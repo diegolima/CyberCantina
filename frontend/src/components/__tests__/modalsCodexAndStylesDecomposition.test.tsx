@@ -27,6 +27,7 @@ import { clampRoutineSpeed } from "../newCampaign/newCampaignInitializers";
 import { PartyManagementModal } from "../party/PartyManagementModal";
 import { ModelConfigWizardModal } from "../providers/wizard/ModelConfigWizardModal";
 import { computeWizardReviewSummary } from "../providers/wizard/wizardApplyActions";
+import { extractErrorMessage } from "../providers/wizard/wizardConnectionActions";
 import type { WizardConnectionSnapshot } from "../providers/wizard/wizardTypes";
 import { BranchGraphCanvas } from "../story/BranchGraphCanvas";
 import {
@@ -487,6 +488,32 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       expect(filesOnDisk).toContain(partial);
       const loc = fs.readFileSync(path.join(stylesDir, partial), "utf-8").split("\n").length;
       expect(loc).toBeLessThanOrEqual(1200);
+    }
+  });
+
+  it("extractErrorMessage safely handles Error instances, plain message objects, and non-error values", () => {
+    expect(extractErrorMessage(new Error("boom"))).toBe("boom");
+    expect(extractErrorMessage(new Error(""))).toBeNull();
+    expect(extractErrorMessage({ message: "plain obj" })).toBe("plain obj");
+    expect(extractErrorMessage({ message: "" })).toBeNull();
+    expect(extractErrorMessage("string failure")).toBeNull();
+    expect(extractErrorMessage(null)).toBeNull();
+  });
+
+  it("keeps all 7 decomposed shell components within their FRD LOC caps", () => {
+    const frontendSrcDir = path.resolve(__dirname, "../..");
+    const shellCaps: Array<[string, number]> = [
+      ["components/inspector/AgentChangesModal.tsx", 180],
+      ["components/party/PartyManagementModal.tsx", 350],
+      ["components/providers/wizard/ModelConfigWizardModal.tsx", 480],
+      ["components/story/BranchGraphCanvas.tsx", 350],
+      ["components/world/WorldCodexTab.tsx", 350],
+      ["components/world/WorldInspectorModal.tsx", 450],
+      ["components/NewCampaignModal.tsx", 400],
+    ];
+    for (const [relPath, maxLoc] of shellCaps) {
+      const loc = fs.readFileSync(path.join(frontendSrcDir, relPath), "utf-8").split("\n").length;
+      expect(loc, `${relPath} exceeded FRD cap (${loc} > ${maxLoc})`).toBeLessThanOrEqual(maxLoc);
     }
   });
 });

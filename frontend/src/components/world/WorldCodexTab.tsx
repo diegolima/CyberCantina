@@ -1,11 +1,12 @@
 import React from "react";
-import { ArrowLeft, BookOpen, Compass, Plus, Search, UserPlus, X } from "lucide-react";
+import { ArrowLeft, BookOpen, Plus, Search, UserPlus, X } from "lucide-react";
 import type { MechanicsSubcategoryId } from "../../types";
 import type { CodexFocusRequest } from "../../types/appShell";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { CodexDetailPane } from "./codex/CodexDetailPane";
 import { CodexHubView } from "./codex/CodexHubView";
-import { CodexMasterPane, MechanicsTreeRows } from "./codex/CodexMasterPane";
+import { CodexMasterPane } from "./codex/CodexMasterPane";
+import { CodexMobileTopicsSheet } from "./codex/CodexMobileTopicsSheet";
 import { useWorldCodexState } from "./codex/useWorldCodexState";
 import type { WorldCodexTabProps } from "./codex/useWorldCodexData";
 import { isEditableCodexSection } from "./codexHelpers";
@@ -298,78 +299,17 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
       )}
 
       {s.mobileTopicsSheetOpen && s.activeSection === "mechanics" && (
-        <div
-          className="codex-mobile-topics-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Game Mechanics Topics"
-          onClick={() => s.setMobileTopicsSheetOpen(false)}
-        >
-          <div
-            className="codex-mobile-topics-sheet"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="codex-mobile-topics-header">
-              <span className="codex-mobile-topics-title">
-                <Compass size={14} color="var(--accent-cyan)" aria-hidden="true" />
-                <span>Game Mechanics Topics</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                aria-label="Close topics"
-                onClick={() => s.setMobileTopicsSheetOpen(false)}
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            <div className="codex-mobile-topics-search">
-              <div className="ui-search-wrap" style={{ flex: 1 }}>
-                <Search size={12} className="ui-search-icon" />
-                <input
-                  type="text"
-                  className="ui-search-input ui-search-input--panel ui-search-input--cyan"
-                  placeholder="Filter Game Mechanics..."
-                  aria-label="Filter Game Mechanics topics"
-                  value={s.categoryQuery}
-                  onChange={(e) => s.setCategoryQuery(e.target.value)}
-                  onKeyDown={(e) =>
-                    s.handleSearchInputKeyDown(e, s.categoryQuery, () =>
-                      s.setCategoryQuery("")
-                    )
-                  }
-                />
-                {s.categoryQuery.length > 0 && (
-                  <button
-                    type="button"
-                    className="ui-search-clear"
-                    aria-label="Clear filter"
-                    onClick={() => s.setCategoryQuery("")}
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div
-              className="codex-list-scroll codex-mobile-topics-list"
-              role="listbox"
-              aria-label="Game Mechanics topic list"
-            >
-              <MechanicsTreeRows
-                mechanicsRoots={data.mechanicsTree.roots}
-                categoryQuery={s.categoryQuery}
-                selectedEntryKey={s.selectedEntryKey}
-                effectiveExpandedMechanicsSubcats={data.effectiveExpandedMechanicsSubcats}
-                onClearCategoryQuery={() => s.setCategoryQuery("")}
-                onToggleSubcat={toggleMechanicsSubcat}
-                onSelectKey={(key) => s.selectEntryForDetail(key)}
-              />
-            </div>
-          </div>
-        </div>
+        <CodexMobileTopicsSheet
+          mechanicsRoots={data.mechanicsTree.roots}
+          categoryQuery={s.categoryQuery}
+          selectedEntryKey={s.selectedEntryKey}
+          effectiveExpandedMechanicsSubcats={data.effectiveExpandedMechanicsSubcats}
+          onClose={() => s.setMobileTopicsSheetOpen(false)}
+          onChangeCategoryQuery={(q) => s.setCategoryQuery(q)}
+          onSearchInputKeyDown={s.handleSearchInputKeyDown}
+          onToggleSubcat={toggleMechanicsSubcat}
+          onSelectEntry={(key) => s.selectEntryForDetail(key)}
+        />
       )}
 
       {s.lightboxImage && (

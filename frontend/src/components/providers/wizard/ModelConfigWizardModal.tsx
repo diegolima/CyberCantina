@@ -342,15 +342,7 @@ export const ModelConfigWizardModal: React.FC<ModelConfigWizardModalProps> = ({
               onChangeClerkRunOnCpu={w.setClerkRunOnCpu}
               onChangePromptCacheTtl={w.setPromptCacheTtl}
               onRecheckLocalModels={(id) => void w.handleRecheckLocalModels(id)}
-              onAddLocalAssistant={() => {
-                w.cancelPendingLocalChecks();
-                w.setLocalSelected(true);
-                w.setLocalSkipped(false);
-                w.handleSelectDaemon("ollama");
-                w.handleChangePlacement(scope === "system" ? "server" : "browser");
-                w.setLocalUrl("http://localhost:11434");
-                w.setStep("connect_local");
-              }}
+              onAddLocalAssistant={w.handleAddLocalAssistant}
             />
           )}
 

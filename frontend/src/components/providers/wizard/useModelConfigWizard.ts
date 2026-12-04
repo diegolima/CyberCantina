@@ -615,6 +615,21 @@ export function useModelConfigWizard({
       setPreloadError,
     });
 
+  const handleAddLocalAssistant = () => {
+    cancelPendingLocalChecks();
+    setLocalSelected(true);
+    setLocalSkipped(false);
+    setDaemonId("ollama");
+    setLocalPlacement(scope === "system" ? "server" : "browser");
+    setReuseLocal(true);
+    setSelectedExistingLocalId(null);
+    setReusedLocalProbeOverride(null);
+    setLocalUrl("http://localhost:11434");
+    setLocalProbe(null);
+    setLocalSnapshot(null);
+    setStep("connect_local");
+  };
+
   const hasSavedBrowserVaultKey = Boolean(
     matchingExistingCloud &&
       matchingExistingCloud.credential_storage === "browser" &&
@@ -726,5 +741,6 @@ export function useModelConfigWizard({
     handleSelectAssistantMode,
     handleApply,
     handlePreloadWebGpu,
+    handleAddLocalAssistant,
   };
 }

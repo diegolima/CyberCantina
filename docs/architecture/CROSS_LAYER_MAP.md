@@ -1239,6 +1239,7 @@ erDiagram
 | `frontend/src/components/world/codex/CodexDetailPane.tsx` |
 | `frontend/src/components/world/codex/CodexHubView.tsx` |
 | `frontend/src/components/world/codex/CodexMasterPane.tsx` |
+| `frontend/src/components/world/codex/CodexMobileTopicsSheet.tsx` |
 | `frontend/src/components/world/codex/useWorldCodexData.ts` |
 | `frontend/src/components/world/codex/useWorldCodexState.ts` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
@@ -1249,6 +1250,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |
 | `frontend/src/components/world/inspector/WorldInspectorBaseAndMapTabs.tsx` |
+| `frontend/src/components/world/inspector/WorldInspectorChrome.tsx` |
 | `frontend/src/components/world/inspector/WorldInspectorSettingsTab.tsx` |
 | `frontend/src/components/world/inspector/WorldInspectorSubModals.tsx` |
 | `frontend/src/components/world/inspector/useWorldInspectorState.ts` |

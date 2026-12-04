@@ -236,7 +236,16 @@ export function useWorldInspectorState({
       await api.exportWorld(activeWorldId, exportIncludeChars, exportIncludeMedia);
       setShowExportDialog(false);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === "object" &&
+              err !== null &&
+              "message" in err &&
+              typeof (err as { message?: unknown }).message === "string"
+            ? (err as { message: string }).message
+            : null;
+      setError(msg || String(err));
     } finally {
       setExportingWorld(false);
     }
