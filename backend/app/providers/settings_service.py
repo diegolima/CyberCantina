@@ -73,6 +73,11 @@ def apply_settings(
                 updated.chapter_actor_profile.provider_id,
                 "Chapter Novelization",
             )
+            if not updated.chapter_actor_profile.model.strip():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Please select a model for Chapter Novelization.",
+                )
         if updated.model_routing.classifier_profile is not None:
             _require_system_provider(
                 store,

@@ -1,8 +1,8 @@
 ---
 feature: routing-diagnostics-and-chapter-model
-target_version: TBD
+target_version: 0.87.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-05
 ---
 
@@ -113,6 +113,6 @@ last_updated: 2026-12-05
   - `backend/.venv/bin/python scripts/generate_arch_docs.py --check`
 
 ## Step 9: Planned `../cybercantina-wiki` Updates (Apply at Merge Time Only)
-- [ ] `../cybercantina-wiki/Providers-Models-and-Embeddings.md`: document optional Chapter Novelization Model Override in Admin `Advanced Settings` and User `Preferences → Behavior`, its independence from Situational Model Routing, and precedence rules.
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: document the Context Health `Routing` tab (decision trace, per-rule confidence bars, sticky preemption, classifier metadata) and `TurnProseModelPill`'s `View Routing` shortcut.
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: document the per-chapter route selector options (`Auto`, `Chapter Model`, `Primary Prose`, and routing rules) and `chapter_context_size` auto-ceiling behavior.
+- [x] `../cybercantina-wiki/Providers-Models-and-Embeddings.md`: document optional Chapter Novelization Model Override in Admin `Advanced Settings` and User `Preferences → Behavior`, its independence from Situational Model Routing, and precedence rules.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: document the Context Health `Routing` tab (decision trace, per-rule confidence bars, sticky preemption, classifier metadata) and `TurnProseModelPill`'s `View Routing` shortcut.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: document the per-chapter route selector options (`Auto`, `Chapter Model`, `Primary Prose`, and routing rules) and `chapter_context_size` auto-ceiling behavior.

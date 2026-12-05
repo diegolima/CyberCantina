@@ -934,5 +934,101 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     );
     expect(telemetrySlimHtml).toContain("View Routing");
     expect(telemetrySlimHtml).toContain("Mature / Intimate");
+
+    // initialTab="routing" falls back to Telemetry tab panel when routing is off & turn has no routing diagnostics
+    const unroutedTurn: TurnNodeRecord = {
+      ...routedTurn,
+      id: "t_unrouted",
+      routing: {
+        source: "primary",
+        rule_id: null,
+        rule_name: null,
+        scope: "actor_only",
+        confidence: null,
+        reason: "",
+        sticky_cooldown_remaining: 0,
+        fallback_triggered: false,
+        actor_model: "primary-actor",
+        clerk_swapped: false,
+        classifier_mode: null,
+        classification_scores: [],
+      },
+    };
+    const fallbackHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={SAMPLE_WARNING_TELEMETRY}
+        turnDepth={5}
+        inspectedTurn={unroutedTurn}
+        routingConfig={{ enabled: false, rules: [] }}
+        initialTab="routing"
+      />
+    );
+    expect(fallbackHtml).not.toContain('id="context-health-tab-routing"');
+    expect(fallbackHtml).toContain('aria-labelledby="context-health-tab-telemetry"');
+
+    // Skipped classifier empty state & legacy empty scores state
+    const skippedTurn: TurnNodeRecord = {
+      ...routedTurn,
+      id: "t_skipped",
+      routing: {
+        source: "fast_trigger",
+        rule_id: "r_mature",
+        rule_name: "Mature / Intimate",
+        scope: "actor_only",
+        confidence: 1,
+        reason: "Keyword match.",
+        sticky_cooldown_remaining: 2,
+        fallback_triggered: false,
+        actor_model: "spicy-24b",
+        clerk_swapped: false,
+        classifier_mode: "skipped",
+        classification_scores: [],
+      },
+    };
+    const skippedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={SAMPLE_WARNING_TELEMETRY}
+        turnDepth={5}
+        inspectedTurn={skippedTurn}
+        routingConfig={{ enabled: true, rules: [] }}
+        initialTab="routing"
+      />
+    );
+    expect(skippedHtml).toContain("Classifier was skipped for this turn");
+
+    const legacyRoutedTurn: TurnNodeRecord = {
+      ...routedTurn,
+      id: "t_legacy",
+      routing: {
+        source: "classifier_standalone",
+        rule_id: "r_mature",
+        rule_name: "Mature / Intimate",
+        scope: "actor_only",
+        confidence: 0.9,
+        reason: "Legacy turn.",
+        sticky_cooldown_remaining: 1,
+        fallback_triggered: false,
+        actor_model: "spicy-24b",
+        clerk_swapped: false,
+        classifier_mode: null,
+        classification_scores: [],
+      },
+    };
+    const legacyHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={SAMPLE_WARNING_TELEMETRY}
+        turnDepth={5}
+        inspectedTurn={legacyRoutedTurn}
+        routingConfig={{ enabled: true, rules: [] }}
+        initialTab="routing"
+      />
+    );
+    expect(legacyHtml).toContain("No per-rule classification scores recorded.");
   });
 });

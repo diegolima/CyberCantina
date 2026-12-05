@@ -304,6 +304,11 @@ export function formatChapterRouteBadgeLabel(
   classificationDeferred: boolean,
   defaults?: ChapterModelDefaults | null
 ): string {
+  if (classificationDeferred) {
+    return defaults?.chapterActorProfile?.model
+      ? `Route: Auto-detect (fallback: ${defaults.chapterActorProfile.model})`
+      : "Route: Auto-detect at generation start";
+  }
   if (decision) {
     if (isNonPrimaryRoutingDecision(decision)) {
       if (decision.source === "chapter_default") {
@@ -313,12 +318,19 @@ export function formatChapterRouteBadgeLabel(
         decision.rule_name || decision.actor_model
       } (${formatRoutingSourceLabel(decision.source)})`;
     }
+    if (
+      decision.source === "turn_override" &&
+      !decision.rule_id &&
+      (decision.reason?.toLowerCase().includes("chapter novelization") ||
+        (Boolean(defaults?.chapterActorProfile?.model) &&
+          decision.actor_model === defaults?.chapterActorProfile?.model &&
+          decision.actor_model !== defaults?.primaryActorModel))
+    ) {
+      return `Route: ${decision.actor_model} (${formatRoutingSourceLabel(decision.source)})`;
+    }
     return decision.actor_model
       ? `Route: Primary Model (${decision.actor_model})`
       : "Route: Primary Model";
-  }
-  if (classificationDeferred) {
-    return "Route: Auto-detect at generation start";
   }
   if (defaults?.chapterActorProfile?.model) {
     return `Route: Chapter Default (${defaults.chapterActorProfile.model})`;

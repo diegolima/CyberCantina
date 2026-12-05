@@ -790,5 +790,68 @@ describe("Situational model routing helpers & SSR UI", () => {
     expect(regenHtml).toContain("Chapter Default (literary-novelist-24b)");
     expect(regenHtml).toContain("Force Primary Model (primary-actor-12b)");
     expect(regenHtml).not.toContain("Auto (Inherit turns / Classify)");
+
+    // classificationDeferred=true must win over baseline decision (no dead code)
+    const deferredBaselineDecision: TurnRoutingDecision = {
+      source: "chapter_default",
+      rule_id: null,
+      rule_name: null,
+      scope: "actor_only",
+      confidence: null,
+      reason: "",
+      sticky_cooldown_remaining: 0,
+      fallback_triggered: false,
+      actor_model: "literary-novelist-24b",
+      clerk_swapped: false,
+    };
+    expect(
+      formatChapterRouteBadgeLabel(deferredBaselineDecision, true, defaults)
+    ).toBe("Route: Auto-detect (fallback: literary-novelist-24b)");
+    expect(
+      formatChapterRouteBadgeLabel(
+        { ...deferredBaselineDecision, source: "primary", actor_model: "primary-actor-12b" },
+        true,
+        { primaryActorModel: "primary-actor-12b" }
+      )
+    ).toBe("Route: Auto-detect at generation start");
+
+    // Manual override to chapter_default shows Manual Override instead of Primary Model
+    expect(
+      formatChapterRouteBadgeLabel(
+        {
+          source: "turn_override",
+          rule_id: null,
+          rule_name: null,
+          scope: "actor_only",
+          confidence: null,
+          reason: "Manual selection of Chapter Novelization model.",
+          sticky_cooldown_remaining: 0,
+          fallback_triggered: false,
+          actor_model: "literary-novelist-24b",
+          clerk_swapped: false,
+        },
+        false,
+        defaults
+      )
+    ).toBe("Route: literary-novelist-24b (Manual Override)");
+
+    expect(
+      formatChapterRouteBadgeLabel(
+        {
+          source: "turn_override",
+          rule_id: null,
+          rule_name: null,
+          scope: "actor_only",
+          confidence: null,
+          reason: "Manual override to Primary model for chapter.",
+          sticky_cooldown_remaining: 0,
+          fallback_triggered: false,
+          actor_model: "primary-actor-12b",
+          clerk_swapped: false,
+        },
+        false,
+        defaults
+      )
+    ).toBe("Route: Primary Model (primary-actor-12b)");
   });
 });

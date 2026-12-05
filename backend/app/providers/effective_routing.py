@@ -114,7 +114,9 @@ def resolve_chapter_actor_override(
 ) -> ModelProfile | None:
     """Resolve optional Chapter Novelization model override with graceful fallback to system/Primary."""
     if allow_user_override and user_override is not None:
-        if not user_override.provider_id:
+        if not user_override.model.strip():
+            warnings.append(EffectiveWarning(role="chapter_actor", code="missing_provider"))
+        elif not user_override.provider_id:
             warnings.append(EffectiveWarning(role="chapter_actor", code="missing_provider"))
         else:
             try:
@@ -133,10 +135,10 @@ def resolve_chapter_actor_override(
                     )
                 )
 
-    if system_default is None:
+    if system_default is None or not system_default.model.strip():
         return None
     if not system_default.provider_id:
-        return system_default if not system_default.model else system_default
+        return system_default
     try:
         endpoint = resolve_endpoint(system_default, user_id=None, role="chapter_actor")
         if endpoint is not None and user_id is not None and endpoint.caller_user_id is None:

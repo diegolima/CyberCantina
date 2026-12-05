@@ -237,6 +237,11 @@ def _sanitize_user_profile(
             status_code=422,
             detail=f"Please select a provider for {role}.",
         )
+    if require_provider and not profile.model.strip():
+        raise HTTPException(
+            status_code=422,
+            detail=f"Please select a model for {role}.",
+        )
     resolved_ctx = (
         profile.context_size
         if (preserve_none_context or profile.context_size is not None)

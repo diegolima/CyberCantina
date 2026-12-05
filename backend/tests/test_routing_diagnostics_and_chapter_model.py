@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 import json
 from pathlib import Path
 import sqlite3
@@ -19,6 +19,7 @@ from app.engine.chapter_routing import (
     build_chapter_default_execution,
     resolve_chapter_routing_sync,
 )
+from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.model_router import (
     build_classification_snapshots,
     finalize_classification_or_sticky,
@@ -27,17 +28,21 @@ from app.engine.model_router import (
 from app.providers.references import find_references
 from app.providers.seeder import consolidate_single_user_overrides
 from app.providers.settings_service import apply_settings
+from app.routers import campaigns as campaigns_facade
+from app.routers.campaign_routes import chapter_routes, turn_streaming
 from app.schemas.auth import UserModelSettingsPayload
+from app.schemas.chapter import ChapterMetadataLLMOutput
+from app.schemas.character import CognitionBlock
 from app.schemas.persona import PersonaCreatePayload
 from app.schemas.routing import (
+    RoutingClassificationLLMOutput,
     RuleClassificationScore,
     RuleClassificationSnapshot,
     TurnRoutingDecision,
 )
 from app.schemas.turn import PreTurnAnalysis
-from app.schemas.character import CognitionBlock
 from app.services.zcc_campaign_io import extract_campaign_export_bundle, ingest_campaigns_atomic
-from tests.factories import seed_character, seed_user, seed_world
+from tests.factories import seed_campaign, seed_character, seed_user, seed_world
 
 
 def _profile(
@@ -601,3 +606,452 @@ def test_chapter_routing_precedence_hierarchy() -> None:
     )
     assert ex_pri_fallback.actor_profile.model == "primary-12b"
     assert ex_pri_fallback.decision.source == "primary"
+
+
+def _parse_sse(raw_text: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in raw_text.split("\n\n"):
+        if not block.strip():
+            continue
+        ev_name = "message"
+        data_str = ""
+        for line in block.split("\n"):
+            if line.startswith("event:"):
+                ev_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_str += line.split(":", 1)[1].strip()
+        if data_str:
+            events.append((ev_name, json.loads(data_str)))
+    return events
+
+
+def test_turn_stream_persists_piggyback_skipped_disabled_and_fallback_diagnostics(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: Any,
+) -> None:
+    client, repo, _ = api_env
+    admin_h, admin_id, _ = api_user_factory("diag_stream_admin", role="admin")
+    p_resp = client.post(
+        "/api/providers",
+        headers=admin_h,
+        json={
+            "name": "StreamSys",
+            "type": "ollama",
+            "scope": "system",
+            "color": "purple",
+            "is_enabled": True,
+            "settings": {"base_url": "http://127.0.0.1:11434"},
+        },
+    )
+    assert p_resp.status_code == 201
+    pid = p_resp.json()["id"]
+
+    world = seed_world(repo, owner_id=admin_id)
+    char = seed_character(repo, owner_id=admin_id, world_id=world.id)
+    camp = seed_campaign(repo, owner_id=admin_id, world_id=world.id, character_id=char.id)
+
+    r_romantic = ModelRoutingRule(
+        id="r_rom",
+        name="Romantic",
+        enabled=True,
+        condition="Affection or romance.",
+        confidence_threshold=0.7,
+        fast_trigger_keywords=["kiss"],
+        actor_profile=_profile("rom-24b", provider_id=pid),
+        scope="actor_only",
+        cooldown_turns=2,
+    )
+    r_fb = ModelRoutingRule(
+        id="r_fb",
+        name="Safe Fallback",
+        enabled=True,
+        condition="Explicit danger.",
+        confidence_threshold=0.8,
+        actor_profile=_profile("fb-24b", provider_id=pid),
+        scope="actor_only",
+        cooldown_turns=1,
+    )
+    monkeypatch.setattr(settings, "actor_profile", _profile("primary-12b", provider_id=pid))
+    monkeypatch.setattr(settings, "clerk_profile", _profile("clerk-8b", provider_id=pid))
+    monkeypatch.setattr(
+        settings,
+        "model_routing",
+        ModelRoutingConfig(enabled=True, fallback_rule_id="r_fb", rules=[r_romantic, r_fb]),
+    )
+
+    block_primary_with_filter = {"flag": False}
+
+    async def fake_phase1(**kwargs: Any) -> PreTurnAnalysis:
+        scores = (
+            [RuleClassificationScore(rule_id="r_rom", confidence=0.55, reason="Mild warmth.")]
+            if kwargs.get("routing_rules")
+            else []
+        )
+        return PreTurnAnalysis(active_speaker_id=char.id, routing_scores=scores)
+
+    async def fake_phase3(**kwargs: Any) -> dict[str, CognitionBlock]:
+        return {char.id: CognitionBlock()}
+
+    async def fake_phase4(**kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        if block_primary_with_filter["flag"] and kwargs["profile"].model == "primary-12b":
+            raise ContentFilterBlockedError("safety_filter", model="primary-12b")
+        yield {"event": "prose_delta", "data": {"delta": "Turn prose."}}
+        yield {
+            "event": "actor_finished",
+            "data": {"cognition": CognitionBlock().model_dump(), "raw_prose": "Turn prose."},
+        }
+
+    async def fake_phase5(**kwargs: Any) -> tuple[Any, list[Any]]:
+        return kwargs["completed_turn"], []
+
+    for mod in (campaigns_facade, turn_streaming):
+        monkeypatch.setattr(mod, "run_phase1_pre_analysis", fake_phase1)
+        monkeypatch.setattr(mod, "run_phase3_multi_cognition", fake_phase3)
+        monkeypatch.setattr(mod, "stream_phase4_prose", fake_phase4)
+        monkeypatch.setattr(mod, "run_phase5_post_turn_clerk", fake_phase5)
+
+    # 1. Phase 1 piggyback misses threshold -> Primary wins, but stores all scorable rule snapshots & timing
+    r_p1 = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Walk down the pier."},
+    )
+    assert r_p1.status_code == 200
+    b1 = repo.get_campaign_state_bundle(camp.id, owner_id=admin_id)
+    t1 = b1.active_branch_turns[-1]
+    assert t1.routing is not None
+    assert t1.routing.source == "primary"
+    assert t1.routing.classifier_mode == "phase1_piggyback"
+    assert t1.routing.classifier_model == "clerk-8b"
+    assert t1.routing.classifier_latency_ms is not None and t1.routing.classifier_latency_ms >= 0
+    assert [s.rule_id for s in t1.routing.classification_scores] == ["r_rom", "r_fb"]
+    assert t1.routing.classification_scores[1].confidence == 0.0
+
+    # 2. Phase 1 piggyback followed by Phase 4 ContentFilterBlockedError -> reactive_fallback preserves scores
+    block_primary_with_filter["flag"] = True
+    r_fb_turn = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Step closer inside."},
+    )
+    assert r_fb_turn.status_code == 200
+    b_fb = repo.get_campaign_state_bundle(camp.id, owner_id=admin_id)
+    t_fb = b_fb.active_branch_turns[-1]
+    assert t_fb.routing is not None
+    assert t_fb.routing.source == "reactive_fallback"
+    assert t_fb.routing.fallback_triggered is True
+    assert t_fb.routing.classifier_mode == "phase1_piggyback"
+    assert len(t_fb.routing.classification_scores) == 2
+
+    # 3. Fast-trigger skips classifier -> classifier_mode="skipped", scores=[]
+    block_primary_with_filter["flag"] = False
+    r_fast = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Share a soft kiss."},
+    )
+    assert r_fast.status_code == 200
+    b_fast = repo.get_campaign_state_bundle(camp.id, owner_id=admin_id)
+    t_fast = b_fast.active_branch_turns[-1]
+    assert t_fast.routing is not None
+    assert t_fast.routing.source == "fast_trigger"
+    assert t_fast.routing.classifier_mode == "skipped"
+    assert t_fast.routing.classification_scores == []
+
+    # 4. Disabled routing -> classifier_mode=None, scores=[]
+    monkeypatch.setattr(
+        settings,
+        "model_routing",
+        ModelRoutingConfig(enabled=False, rules=[r_romantic]),
+    )
+    r_off = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=admin_h,
+        json={"user_message": "Open the gate."},
+    )
+    assert r_off.status_code == 200
+    b_off = repo.get_campaign_state_bundle(camp.id, owner_id=admin_id)
+    t_off = b_off.active_branch_turns[-1]
+    assert t_off.routing is not None
+    assert t_off.routing.source == "primary"
+    assert t_off.routing.classifier_mode is None
+    assert t_off.routing.classification_scores == []
+
+
+def test_chapter_stream_miss_falls_back_to_chapter_default_warning_and_profiles_match(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: Any,
+) -> None:
+    client, repo, _ = api_env
+    admin_h, admin_id, _ = api_user_factory("ch_int_admin", role="admin")
+    user_h, user_id, _ = api_user_factory("ch_int_user", role="user")
+    pid = client.post(
+        "/api/providers",
+        headers=admin_h,
+        json={
+            "name": "ChapSys",
+            "type": "ollama",
+            "scope": "system",
+            "color": "cyan",
+            "is_enabled": True,
+            "settings": {"base_url": "http://127.0.0.1:11434"},
+        },
+    ).json()["id"]
+
+    monkeypatch.setattr(settings, "allow_user_model_overrides", True)
+    monkeypatch.setattr(settings, "actor_profile", _profile("primary-actor", provider_id=pid))
+    monkeypatch.setattr(settings, "clerk_profile", _profile("clerk-model", provider_id=pid))
+    monkeypatch.setattr(settings, "chapter_actor_profile", _profile("novelist-24b", provider_id=pid))
+    r_fb_same = _rule("r_fb_same", "Same Model Fallback", model="novelist-24b")
+    r_fb_same = r_fb_same.model_copy(update={"actor_profile": _profile("novelist-24b", provider_id=pid)})
+    r_rule = _rule("r_noir", "Noir", model="noir-24b")
+    r_rule = r_rule.model_copy(update={"actor_profile": _profile("noir-24b", provider_id=pid)})
+    monkeypatch.setattr(
+        settings,
+        "model_routing",
+        ModelRoutingConfig(enabled=True, fallback_rule_id="r_fb_same", rules=[r_rule, r_fb_same]),
+    )
+
+    world = seed_world(repo, owner_id=user_id)
+    char = seed_character(repo, owner_id=user_id, world_id=world.id)
+    camp = seed_campaign(repo, owner_id=user_id, world_id=world.id, character_id=char.id)
+    bundle = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    root = bundle.active_branch_turns[0]
+    t1 = repo.save_turn_node(
+        turn_id="turn_ch_miss_1",
+        campaign_id=camp.id,
+        parent_turn_id=root.id,
+        depth_index=1,
+        actor_id=char.id,
+        user_message="Drink coffee quietly.",
+        raw_prose="Morning light hits the mug.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(active_speaker_id=char.id),
+        recalled_items=[],
+        world_snapshot=root.world_snapshot,
+        character_state=root.character_state,
+    )
+
+    # Stale broken user chapter override surfaces warning in estimate.routing_decision.warning
+    repo.save_user_model_settings(
+        user_id,
+        UserModelSettingsPayload(chapter_actor_profile=_profile("broken-user", provider_id="gone-pid")),
+    )
+    r_est = client.post(
+        f"/api/campaigns/{camp.id}/chapters/estimate",
+        headers=user_h,
+        json={"end_turn_id": t1.id, "routing_mode": "auto"},
+    )
+    assert r_est.status_code == 200
+    est_body = r_est.json()
+    assert est_body["classification_deferred"] is True
+    assert est_body["routing_decision"]["warning"] is not None
+
+    chap_id = client.post(
+        f"/api/campaigns/{camp.id}/chapters",
+        headers=user_h,
+        json={"end_turn_id": t1.id, "generate": False},
+    ).json()["chapter"]["id"]
+
+    # Classifier miss falls back to chapter_default ("novelist-24b") and preserves classification_scores
+    async def fake_complete_structured(messages: Any, schema_cls: Any, **kwargs: Any) -> Any:
+        if schema_cls is RoutingClassificationLLMOutput:
+            return RoutingClassificationLLMOutput(
+                scores=[RuleClassificationScore(rule_id="r_noir", confidence=0.15, reason="Quiet scene.")]
+            )
+        if schema_cls is ChapterMetadataLLMOutput:
+            return ChapterMetadataLLMOutput(title="Quiet Coffee", summary="Morning stillness.")
+        raise AssertionError(f"Unexpected schema {schema_cls}")
+
+    stream_models_seen: list[str] = []
+    block_novelist = {"flag": False}
+
+    async def fake_stream_chat(messages: Any, **kwargs: Any) -> AsyncIterator[str]:
+        prof_model = kwargs["profile"].model
+        stream_models_seen.append(prof_model)
+        if block_novelist["flag"] and prof_model == "novelist-24b":
+            raise ContentFilterBlockedError("safety_filter", model="novelist-24b")
+        yield "Morning mist curled past the sill."
+
+    monkeypatch.setattr(llm_client, "complete_structured", fake_complete_structured)
+    monkeypatch.setattr(llm_client, "stream_chat", fake_stream_chat)
+    monkeypatch.setattr(chapter_routes, "llm_client", llm_client)
+
+    r_gen = client.post(
+        f"/api/campaigns/{camp.id}/chapters/{chap_id}/generate/stream",
+        headers=user_h,
+        json={"routing_mode": "auto"},
+    )
+    assert r_gen.status_code == 200
+    evs = _parse_sse(r_gen.text)
+    routing_evs = [d for e, d in evs if e == "routing"]
+    assert len(routing_evs) == 1
+    assert routing_evs[0]["source"] == "chapter_default"
+    assert routing_evs[0]["actor_model"] == "novelist-24b"
+    assert routing_evs[0]["classifier_mode"] == "standalone"
+    assert len(routing_evs[0]["classification_scores"]) == 2
+    assert routing_evs[0]["classification_scores"][1]["confidence"] == 0.0
+    done_ev = next(d for e, d in evs if e == "done")
+    assert done_ev["bundle"]["chapters"][0]["prose_model_name"] == "novelist-24b"
+
+    # profiles_match guard: same-model fallback does NOT retry
+    block_novelist["flag"] = True
+    stream_models_seen.clear()
+    r_same_block = client.post(
+        f"/api/campaigns/{camp.id}/chapters/{chap_id}/generate/stream",
+        headers=user_h,
+        json={"routing_mode": "auto", "overwrite_user_edits": True},
+    )
+    assert r_same_block.status_code == 200
+    assert stream_models_seen == ["novelist-24b"]
+    assert any(e == "error" for e, _ in _parse_sse(r_same_block.text))
+
+    # Distinct fallback model retries once, preserves diagnostics, and records post-fallback prose_model_name
+    r_fb_distinct = r_fb_same.model_copy(
+        update={"actor_profile": _profile("uncensored-fallback", provider_id=pid)}
+    )
+    monkeypatch.setattr(
+        settings,
+        "model_routing",
+        ModelRoutingConfig(enabled=True, fallback_rule_id="r_fb_same", rules=[r_rule, r_fb_distinct]),
+    )
+    stream_models_seen.clear()
+    r_distinct_retry = client.post(
+        f"/api/campaigns/{camp.id}/chapters/{chap_id}/generate/stream",
+        headers=user_h,
+        json={"routing_mode": "auto", "overwrite_user_edits": True},
+    )
+    assert r_distinct_retry.status_code == 200
+    evs_retry = _parse_sse(r_distinct_retry.text)
+    routing_retry_evs = [d for e, d in evs_retry if e == "routing"]
+    assert [r["source"] for r in routing_retry_evs] == ["chapter_default", "reactive_fallback"]
+    assert len(routing_retry_evs[1]["classification_scores"]) == 2
+    assert routing_retry_evs[1]["classifier_mode"] == "standalone"
+    done_retry = next(d for e, d in evs_retry if e == "done")
+    assert done_retry["bundle"]["chapters"][0]["prose_model_name"] == "uncensored-fallback"
+
+
+def test_chapter_actor_negative_security_and_provider_delete_clears_overrides(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: Any,
+) -> None:
+    client, repo, _ = api_env
+    admin_h, _admin_id, _ = api_user_factory("neg_admin", role="admin")
+    alice_h, alice_id, _ = api_user_factory("neg_alice", role="user")
+    bob_h, _bob_id, _ = api_user_factory("neg_bob", role="user")
+
+    monkeypatch.setattr(settings, "allow_user_model_overrides", True)
+    monkeypatch.setattr(settings, "allow_user_providers", True)
+    sys_one_resp = client.post(
+        "/api/providers",
+        headers=admin_h,
+        json={
+            "name": "SysOne",
+            "type": "ollama",
+            "scope": "system",
+            "color": "cyan",
+            "is_enabled": True,
+            "settings": {"base_url": "http://127.0.0.1:11434"},
+        },
+    )
+    assert sys_one_resp.status_code == 201, sys_one_resp.text
+    sys_one = sys_one_resp.json()["id"]
+    sys_two_resp = client.post(
+        "/api/providers",
+        headers=admin_h,
+        json={
+            "name": "SysTwo",
+            "type": "ollama",
+            "scope": "system",
+            "color": "indigo",
+            "is_enabled": True,
+            "settings": {"base_url": "http://127.0.0.2:11434"},
+        },
+    )
+    assert sys_two_resp.status_code == 201, sys_two_resp.text
+    sys_two = sys_two_resp.json()["id"]
+    bob_prov_resp = client.post(
+        "/api/providers",
+        headers=bob_h,
+        json={
+            "name": "BobPriv",
+            "type": "ollama",
+            "scope": "user",
+            "color": "bronze",
+            "is_enabled": True,
+            "settings": {"base_url": "http://93.184.216.34:11434"},
+        },
+    )
+    assert bob_prov_resp.status_code == 201, bob_prov_resp.text
+    bob_prov = bob_prov_resp.json()["id"]
+
+    monkeypatch.setattr(settings, "actor_profile", _profile("sys-actor", provider_id=sys_one))
+    monkeypatch.setattr(settings, "clerk_profile", _profile("sys-clerk", provider_id=sys_one))
+    monkeypatch.setattr(settings, "embedding_profile", settings.embedding_profile.model_copy(update={"provider_id": sys_one}))
+
+    # PUT /api/profile/models rejects missing provider_id, blank model, and unowned provider (IDOR)
+    assert client.put(
+        "/api/profile/models",
+        headers=alice_h,
+        json={"chapter_actor_profile": {"provider_id": None, "model": "novelist"}},
+    ).status_code == 422
+    assert client.put(
+        "/api/profile/models",
+        headers=alice_h,
+        json={"chapter_actor_profile": {"provider_id": sys_one, "model": "   "}},
+    ).status_code == 422
+    assert client.put(
+        "/api/profile/models",
+        headers=alice_h,
+        json={"chapter_actor_profile": {"provider_id": bob_prov, "model": "stolen"}},
+    ).status_code == 422
+
+    # Admin PUT /api/settings rejects non-system provider and blank model on chapter_actor_profile
+    bad_non_sys = settings.model_copy(
+        update={"chapter_actor_profile": _profile("novelist", provider_id=bob_prov)}
+    )
+    assert client.put("/api/settings", headers=admin_h, json=bad_non_sys.model_dump()).status_code == 422
+    bad_blank_model = settings.model_copy(
+        update={"chapter_actor_profile": _profile("   ", provider_id=sys_two)}
+    )
+    assert client.put("/api/settings", headers=admin_h, json=bad_blank_model.model_dump()).status_code == 422
+
+    # Non-admin GET /api/settings redacts chapter_actor_profile.base_url
+    monkeypatch.setattr(
+        settings,
+        "chapter_actor_profile",
+        ModelProfile(provider_id=sys_one, model="sys-novel", base_url="http://10.0.0.5:11434"),
+    )
+    r_non_admin_settings = client.get("/api/settings", headers=alice_h)
+    assert r_non_admin_settings.status_code == 200
+    assert r_non_admin_settings.json()["chapter_actor_profile"]["base_url"] == ""
+
+    # Deleting sys_two after Alice sets her chapter_actor_profile to it clears her override
+    assert client.put(
+        "/api/profile/models",
+        headers=alice_h,
+        json={"chapter_actor_profile": {"provider_id": sys_two, "model": "alice-novel"}},
+    ).status_code == 200
+    r_del_two = client.delete(f"/api/providers/{sys_two}", headers=admin_h)
+    assert r_del_two.status_code == 200
+    assert r_del_two.json()["reset_user_overrides"] == 1
+    alice_row = repo.get_user_model_settings(alice_id)
+    assert alice_row is not None and alice_row.chapter_actor_profile is None
+
+    # Deleting sys_one while referenced by settings.chapter_actor_profile is blocked
+    assert client.delete(f"/api/providers/{sys_one}", headers=admin_h).status_code == 409
+
+    # Single-user mode PUT /api/profile/models strips chapter_actor_profile
+    monkeypatch.setattr(
+        CantinaRepository, "is_single_user_passwordless_mode", lambda _self: True
+    )
+    r_su = client.put(
+        "/api/profile/models",
+        headers=alice_h,
+        json={"chapter_actor_profile": {"provider_id": sys_one, "model": "should-clear"}},
+    )
+    assert r_su.status_code == 200
+    assert r_su.json()["user_chapter_actor_profile"] is None
