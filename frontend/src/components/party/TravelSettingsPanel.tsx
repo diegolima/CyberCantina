@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Lock, Unlock } from "lucide-react";
 import type { LocationEdge, LocationNode, MovementLinkOverride } from "../../types";
+import { buildRevealedEdgeSetAndPairs, isMovementEdgeRevealed } from "../../utils/movementHelpers";
 
 export interface TravelSettingsPanelProps {
   speedInput: string;
@@ -8,12 +9,15 @@ export interface TravelSettingsPanelProps {
   onBlurSpeed: () => void;
   edges: LocationEdge[];
   locations: LocationNode[];
+  allowedLocationIds?: Set<string>;
+  revealedEdgeIds?: string[];
   unlockLore: boolean;
   knownSecretLinks: MovementLinkOverride[];
   bypassBlockedLinks: MovementLinkOverride[];
   onToggleSecretLink: (edge: LocationEdge) => void;
   onToggleBlockedLink: (edge: LocationEdge) => void;
   isLocked: boolean;
+  defaultExpanded?: boolean;
 }
 
 export const TravelSettingsPanel: React.FC<TravelSettingsPanelProps> = ({
@@ -22,14 +26,17 @@ export const TravelSettingsPanel: React.FC<TravelSettingsPanelProps> = ({
   onBlurSpeed,
   edges,
   locations,
+  allowedLocationIds,
+  revealedEdgeIds = [],
   unlockLore,
   knownSecretLinks,
   bypassBlockedLinks,
   onToggleSecretLink,
   onToggleBlockedLink,
   isLocked,
+  defaultExpanded = false,
 }) => {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
 
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -41,10 +48,17 @@ export const TravelSettingsPanel: React.FC<TravelSettingsPanelProps> = ({
     () => (unlockLore ? edges.filter((e) => e.is_secret) : []),
     [edges, unlockLore]
   );
-  const blockedEdges = useMemo(
-    () => edges.filter((e) => e.is_blocked),
-    [edges]
-  );
+  const blockedEdges = useMemo(() => {
+    const rawBlocked = edges.filter((e) => e.is_blocked);
+    if (unlockLore) return rawBlocked;
+    const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(edges, revealedEdgeIds);
+    return rawBlocked.filter(
+      (e) =>
+        isMovementEdgeRevealed(e, revealedIds, revealedPairs) &&
+        (!allowedLocationIds ||
+          (allowedLocationIds.has(e.from_location_id) && allowedLocationIds.has(e.to_location_id)))
+    );
+  }, [edges, unlockLore, revealedEdgeIds, allowedLocationIds]);
 
   const hasOverrideEdge = (list: MovementLinkOverride[], e: LocationEdge) =>
     list.some(

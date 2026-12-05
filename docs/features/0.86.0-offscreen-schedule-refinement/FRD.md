@@ -1,15 +1,15 @@
 ---
 feature: offscreen-schedule-refinement
-target_version: TBD
+target_version: 0.86.0
 document_type: frd
-status: proposed
+status: completed
 last_updated: 2026-12-05
 ---
 
 # Feature Requirements Document (FRD)
 ## Off-Screen Schedule Refinement (Layered Routine + Route, Party Lifecycle, Dossier Tab & Map Location Picker)
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`v0.86.0`)  
 **Builds On:** [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md) (`v0.64.0`–`v0.68.0`)
 
 ---

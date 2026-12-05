@@ -28,7 +28,12 @@ export const ScheduleStatusStrip: React.FC<ScheduleStatusStripProps> = ({
   allowedLocationIds,
   onClickLocation,
 }) => {
-  const locName = currentLocation?.name || locNameById[currentLocationId] || currentLocationId || "Unknown";
+  const isHiddenCurrent = Boolean(
+    allowedLocationIds && currentLocationId && !allowedLocationIds.has(currentLocationId)
+  );
+  const locName = isHiddenCurrent
+    ? "Hidden / Unrevealed"
+    : currentLocation?.name || locNameById[currentLocationId] || currentLocationId || "Unknown";
   const clockLabel = formatWorldClockWithWeekday(worldTimestamp);
   const routeStops = getRouteStopsFromPlan(existingPlan);
   const statusText = existingPlan
@@ -46,7 +51,7 @@ export const ScheduleStatusStrip: React.FC<ScheduleStatusStripProps> = ({
     <div className="schedule-status-strip">
       <div className="schedule-status-left">
         <span className="schedule-status-label">Current Location:</span>
-        {onClickLocation ? (
+        {onClickLocation && !isHiddenCurrent ? (
           <button
             type="button"
             className="schedule-loc-pill schedule-loc-pill--interactive"

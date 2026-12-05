@@ -804,6 +804,16 @@
   border-color: var(--amber-border-subtle);
 }
 
+.route-status-pill--paused {
+  color: var(--accent-cyan);
+  border-color: var(--border-subtle);
+}
+
+.route-status-pill--blocked {
+  color: var(--accent-rose);
+  border-color: var(--rose-border);
+}
+
 .route-row-actions {
   display: flex;
   align-items: center;
@@ -1099,4 +1109,25 @@
   background: var(--surface-glass-2);
   border: 1px solid var(--border-subtle);
   font-size: 0.72rem;
+}
+
+.map-picker-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.map-picker-chip-remove:hover {
+  color: var(--accent-rose);
+}
+
+.map-picker-multi-eta {
+  font-size: 0.72rem;
+  color: var(--accent-cyan);
+  margin-left: 4px;
 }

@@ -1176,6 +1176,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               isMutatingLocked={isMutatingLocked}
               isActive={activeCharTab === "schedule"}
               scheduleContext={scheduleContext}
+              onClickCurrentLocation={mapFocusTarget && onOpenOnMap ? () => onOpenOnMap(mapFocusTarget) : undefined}
             />
           )}
 

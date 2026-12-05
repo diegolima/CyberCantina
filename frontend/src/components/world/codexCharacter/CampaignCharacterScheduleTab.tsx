@@ -41,6 +41,7 @@ export interface CampaignCharacterScheduleTabProps {
   isMutatingLocked: boolean;
   isActive: boolean;
   scheduleContext?: CodexCharacterScheduleContext;
+  onClickCurrentLocation?: () => void;
 }
 
 export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTabProps> = ({
@@ -51,6 +52,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
   isMutatingLocked,
   isActive,
   scheduleContext,
+  onClickCurrentLocation,
 }) => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmLeaveForParty, setConfirmLeaveForParty] = useState(false);
@@ -145,6 +147,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         isLocked={isMutatingLocked}
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}
         warningBanner={warningBanner}
+        onClickCurrentLocation={onClickCurrentLocation}
         onDirtyChange={setHasUnsavedChanges}
         onSave={
           scheduleContext?.onPatchCharacterMovementPlan

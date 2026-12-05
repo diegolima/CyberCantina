@@ -49,6 +49,7 @@ export interface ScheduleEditorProps {
   worldTimestamp?: string | null;
   draftMode?: boolean;
   warningBanner?: React.ReactNode;
+  onClickCurrentLocation?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDraftChange?: (plan: MovementPlanUpdatePayload | null) => void;
   onSave?: (payload: MovementPlanUpdatePayload) => void | Promise<void>;
@@ -92,6 +93,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   worldTimestamp = null,
   draftMode = false,
   warningBanner,
+  onClickCurrentLocation,
   onDirtyChange,
   onDraftChange,
   onSave,
@@ -155,12 +157,11 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   const playerReachableIds = useMemo(() => {
     if (unlockLore) return undefined;
     return computeNonSecretReachableLocationIds(locations, edges, {
-      startLocationId: playerLocationId ?? currentLocationId,
       revealedEdgeIds,
       visitedLocationIds,
-      currentLocationId: playerLocationId ?? currentLocationId,
+      currentLocationId: playerLocationId,
     });
-  }, [unlockLore, locations, edges, playerLocationId, currentLocationId, revealedEdgeIds, visitedLocationIds]);
+  }, [unlockLore, locations, edges, playerLocationId, revealedEdgeIds, visitedLocationIds]);
 
   const allowedLocations = useMemo(() => {
     if (!playerReachableIds) return locations;
@@ -374,6 +375,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         edges={edges}
         locNameById={locNameById}
         allowedLocationIds={playerReachableIds}
+        onClickLocation={onClickCurrentLocation}
       />
 
       {suggestRationale && (
@@ -484,6 +486,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         onBlurSpeed={() => setSpeedInput(String(parsedSpeed))}
         edges={edges}
         locations={locations}
+        allowedLocationIds={playerReachableIds}
+        revealedEdgeIds={revealedEdgeIds}
         unlockLore={unlockLore}
         knownSecretLinks={knownSecretLinks}
         bypassBlockedLinks={bypassBlockedLinks}
@@ -536,6 +540,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
             : `Select Destination for ${unitLabel}`
         }
         originLocationId={currentLocationId}
+        playerLocationId={playerLocationId}
         initialSelectedLocationIds={
           pickerState?.kind === "route_multi"
             ? routeStops.map((s) => s.location_id).filter((id) => !isSecretRoutineLocationId(id))

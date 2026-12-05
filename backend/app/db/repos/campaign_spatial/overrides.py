@@ -442,9 +442,23 @@ class CampaignOverridesMixin:
             world_timestamp=leaf_turn.world_snapshot.world_timestamp,
         )
 
-        for rem_cid in list(split_transfers.keys()):
+        reconciled_member_ids = {
+            mid
+            for party in reconciled_parties
+            for mid in party.member_ids
+            if mid != USER_PARTY_MEMBER_ID
+        }
+        newly_solo_partner_ids = {
+            mid
+            for party in leaf_turn.world_snapshot.parties
+            for mid in party.member_ids
+            if mid != USER_PARTY_MEMBER_ID and mid != character_id and mid not in reconciled_member_ids
+        }
+        for rem_cid in set(split_transfers.keys()) | newly_solo_partner_ids:
             rem_st = leaf_turn.character_states.get(rem_cid)
-            if rem_st is not None and rem_st.movement_plan is not None:
+            if rem_st is not None and rem_st.movement_plan is not None and (
+                rem_cid in split_transfers or is_plan_paused_in_party(rem_st.movement_plan)
+            ):
                 resumed_rem = reroute_movement_plan_after_relocation(
                     rem_st.movement_plan,
                     rem_st.current_location_id,

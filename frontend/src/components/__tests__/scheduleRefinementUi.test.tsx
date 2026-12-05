@@ -30,8 +30,13 @@ import { PartyPlanSummary } from "../party/PartyPlanSummary";
 import { RouteStopsTable } from "../party/RouteStopsTable";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { ScheduleEditor } from "../party/ScheduleEditor";
+import { SoloCharactersSection } from "../party/SoloCharactersSection";
+import { TravelSettingsPanel } from "../party/TravelSettingsPanel";
 import { CodexCharacterDetail } from "../world/CodexCharacterDetail";
-import type { CodexCharacterScheduleContext } from "../world/codexCharacter/CampaignCharacterScheduleTab";
+import {
+  CampaignCharacterScheduleTab,
+  type CodexCharacterScheduleContext,
+} from "../world/codexCharacter/CampaignCharacterScheduleTab";
 
 const CONT_DISTRICT: LocationContainer = {
   id: "cont_district",
@@ -485,5 +490,172 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
     );
     expect(gmCardHtml).toContain("Proposed Route Removal");
     expect(gmCardHtml).toContain("returns Vex to their underlying Routine");
+
+    // Player-Mode secret-origin isolation, multi-stop remove chip + cumulative ETA, Route status pills,
+    // TravelSettingsPanel blocked-secret gating, Player Party banner, SoloCharactersSection Manage Schedule, and custom linger option
+    const secretOriginPickerHtml = renderToStaticMarkup(
+      <MapLocationPickerModal
+        isOpen={true}
+        pickerMode="multi"
+        title="Secret Origin Test"
+        originLocationId={VAULT.id}
+        playerLocationId={HUB.id}
+        initialSelectedLocationIds={[DOCK.id]}
+        locations={[HUB, DOCK, VAULT]}
+        containers={[CONT_DISTRICT, CONT_SECRET]}
+        edges={EDGES}
+        unlockLore={false}
+        revealedEdgeIds={[]}
+        visitedLocationIds={[HUB.id]}
+        onConfirmMulti={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    expect(secretOriginPickerHtml).not.toContain("Secret Vault");
+    expect(secretOriginPickerHtml).not.toContain("Hidden Catacombs");
+    expect(secretOriginPickerHtml).toContain("Remove stop 1");
+    expect(secretOriginPickerHtml).toContain("map-picker-multi-eta");
+
+    const blockedEdgesForPanel: LocationEdge[] = [
+      ...EDGES,
+      { ...EDGES[0], id: "e_pub_blocked", is_blocked: true, is_secret: false },
+      { ...EDGES[1], id: "e_sec_blocked", is_blocked: true, is_secret: true },
+    ];
+    const playerSettingsHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={blockedEdgesForPanel}
+        locations={[HUB, DOCK, VAULT]}
+        allowedLocationIds={new Set([HUB.id, DOCK.id])}
+        revealedEdgeIds={[]}
+        unlockLore={false}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={[]}
+        onToggleSecretLink={() => {}}
+        onToggleBlockedLink={() => {}}
+        isLocked={false}
+        defaultExpanded={true}
+      />
+    );
+    expect(playerSettingsHtml).toContain("Bypass Blocked Passages");
+    expect(playerSettingsHtml).toContain("Central Hub → Skyline Dock");
+    expect(playerSettingsHtml).not.toContain("Secret Vault");
+    expect(playerSettingsHtml).not.toContain("Known Secret Passages");
+
+    const gmSettingsHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={blockedEdgesForPanel}
+        locations={[HUB, DOCK, VAULT]}
+        unlockLore={true}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={[]}
+        onToggleSecretLink={() => {}}
+        onToggleBlockedLink={() => {}}
+        isLocked={false}
+        defaultExpanded={true}
+      />
+    );
+    expect(gmSettingsHtml).toContain("Known Secret Passages (GM Override)");
+    expect(gmSettingsHtml).toContain("Skyline Dock → Secret Vault");
+
+    const pausedTableHtml = renderToStaticMarkup(
+      <RouteStopsTable
+        unitLabel="Vex"
+        stops={LAYERED_PLAN.route_stops!}
+        existingPlan={{ ...LAYERED_PLAN, status: "paused_in_npc_party", in_transit: false }}
+        currentLocationId={HUB.id}
+        locations={[HUB, DOCK]}
+        edges={EDGES}
+        unlockLore={false}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={[]}
+        unitSpeedModifier={1}
+        loop={false}
+        isLocked={false}
+        hasRoutineFallback={true}
+        onChangeStops={() => {}}
+        onToggleLoop={() => {}}
+        onClearRoute={() => {}}
+        onPickMultiStops={() => {}}
+        onPickSingleStop={() => {}}
+      />
+    );
+    expect(pausedTableHtml).toContain(">Paused<");
+
+    const playerPartyBannerHtml = renderToStaticMarkup(
+      <CampaignCharacterScheduleTab
+        character={MIRA}
+        state={{
+          ...vexState,
+          character_id: MIRA.id,
+          movement_plan: { ...LAYERED_PLAN, status: "paused_in_player_party" },
+        }}
+        locations={[HUB, DOCK]}
+        unlockLore={false}
+        isMutatingLocked={false}
+        isActive={true}
+        scheduleContext={{ ...scheduleContext, parties: [playerParty] }}
+      />
+    );
+    expect(playerPartyBannerHtml).toContain("In Player Party — Personal Schedule Paused");
+    expect(playerPartyBannerHtml).toContain("Open Player Party");
+
+    const soloSectionHtml = renderToStaticMarkup(
+      <SoloCharactersSection
+        soloCharacters={[SOLO]}
+        showSoloSection={true}
+        setShowSoloSection={() => {}}
+        characterStates={{ [SOLO.id]: { ...vexState, character_id: SOLO.id, movement_plan: null } }}
+        expandedRouteKey={null}
+        setExpandedRouteKey={() => {}}
+        setMoveTargets={() => {}}
+        setBusyAction={() => {}}
+        setLocalError={() => {}}
+        activeLocationId={HUB.id}
+        locations={[HUB, DOCK]}
+        edges={EDGES}
+        revealedEdgeIds={[]}
+        visitedLocationIds={[HUB.id]}
+        unlockLore={false}
+        worldTimestamp="2026-12-07 08:30"
+        locNameById={{ [HUB.id]: HUB.name, [DOCK.id]: DOCK.name }}
+        playerReachableIds={new Set([HUB.id, DOCK.id])}
+        isLocked={false}
+        getCharCurrentLoc={() => HUB.id}
+        getMoveTarget={() => DOCK.id}
+        handleRelocateChar={async () => {}}
+        onOpenCharacterSchedule={() => {}}
+      />
+    );
+    expect(soloSectionHtml).toContain("Manage Schedule");
+
+    const propCustomLinger: GmMovementProposal = {
+      id: "mprop_custom_linger",
+      status: "pending",
+      draft: {
+        unit_kind: "character",
+        unit_id: VEX.id,
+        unit_name: "Vex",
+        action: "set",
+        mode: "manual",
+        target_location_ids: [DOCK.id],
+        route_stops: [{ location_id: DOCK.id, label: "Scout", linger_minutes: 15 }],
+        routine_entries: [],
+        loop: false,
+        dwell_minutes: 15,
+        unit_speed_modifier: 1,
+        rationale: "Short stop.",
+      },
+      created_at: "2026-12-07T08:00:00Z",
+    };
+    const customLingerCardHtml = renderToStaticMarkup(
+      <GmMovementProposalCard proposal={propCustomLinger} unlockLore={true} visibleLocations={[HUB, DOCK]} />
+    );
+    expect(customLingerCardHtml).toContain('value="15" selected="">15m</option>');
   });
 });

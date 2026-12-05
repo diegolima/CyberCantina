@@ -146,7 +146,6 @@ def _step_direct_dwell(
     plan: MovementPlan,
     goal: str,
     edges: Sequence[LocationEdge],
-    location_names: Mapping[str, str],
 ) -> Literal["continue", "break"]:
     consume = min(state.remaining, state.dwell_remaining)
     state.dwell_remaining = max(0.0, state.dwell_remaining - consume)
@@ -158,18 +157,6 @@ def _step_direct_dwell(
         state.status = "arrived"
         state.waypoints = [state.loc]
         state.completed_route = True
-        if not any(
-            ev.kind == "arrived_destination" and ev.to_location_id == state.loc
-            for ev in state.events
-        ):
-            dest_name = location_names.get(state.loc, state.loc)
-            _emit_direct_event(
-                state,
-                "arrived_destination",
-                from_loc=state.initial_loc,
-                to_loc=state.loc,
-                note=f"{state.unit_name} arrived at {dest_name}.",
-            )
         return "break"
     state.target_index = (
         (state.target_index + 1) % len(state.targets)
@@ -403,7 +390,7 @@ def _step_direct_tick(
                 return False
 
     if state.status == "dwelling" or state.dwell_remaining > 1e-9:
-        return _step_direct_dwell(state, plan, goal, edges, location_names) == "continue"
+        return _step_direct_dwell(state, plan, goal, edges) == "continue"
 
     if state.loc == goal and not state.in_transit:
         linger = _stop_linger_minutes(state, state.target_index)

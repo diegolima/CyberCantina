@@ -94,13 +94,21 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
   }, [stops, currentLocationId, edges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
 
   const getStopStatus = (idx: number): { label: string; tone: string } => {
-    if (!existingPlan || (existingPlan.route_stops?.length ?? 0) === 0 && existingPlan.target_location_ids.length === 0) {
+    if (!existingPlan || ((existingPlan.route_stops?.length ?? 0) === 0 && existingPlan.target_location_ids.length === 0)) {
       return { label: idx === 0 ? "Next" : "Queued", tone: idx === 0 ? "active" : "queued" };
     }
     const targetIdx = existingPlan.target_index ?? 0;
     if (idx === targetIdx) {
-      if (existingPlan.status === "dwelling") return { label: "Dwelling", tone: "dwelling" };
-      if (existingPlan.in_transit || existingPlan.status === "moving") return { label: "Active", tone: "active" };
+      if (existingPlan.status === "blocked") return { label: "Blocked", tone: "blocked" };
+      if (
+        existingPlan.status === "paused_on_scene" ||
+        existingPlan.status === "paused_in_player_party" ||
+        existingPlan.status === "paused_in_npc_party"
+      ) {
+        return { label: "Paused", tone: "paused" };
+      }
+      if (existingPlan.status === "dwelling") return { label: "Lingering", tone: "dwelling" };
+      if (existingPlan.in_transit || existingPlan.status === "moving") return { label: "In transit", tone: "active" };
       if (existingPlan.status === "arrived") return { label: "Done", tone: "done" };
       return { label: "Queued", tone: "queued" };
     }
@@ -167,6 +175,12 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
           )}
         </div>
       </div>
+
+      {stops.some((s) => isSecretRoutineLocationId(s.location_id)) && (
+        <div className="routine-notice-info" role="note">
+          One or more route destinations are hidden in Player Mode; saving replaces the route with visible stops only.
+        </div>
+      )}
 
       {stops.length === 0 ? (
         <div className="schedule-empty-route">

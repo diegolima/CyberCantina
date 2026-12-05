@@ -7,6 +7,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from app.db.repos.base import ForbiddenMovementPlanError
 from app.db.repository import CantinaRepository
 from app.engine.gm_talk import _compute_branch_visibility
 from app.engine.gm_tools import execute_gm_tool
@@ -16,6 +17,7 @@ from app.engine.movement import (
     build_movement_plan,
     mask_movement_plan_for_player,
 )
+from app.engine.movement.routine_advancement import _routine_cycle_touches_player
 from app.engine.parties import (
     is_unit_eligible_for_excused_departure,
     resolve_location_override_movement,
@@ -28,15 +30,18 @@ from app.engine.routine_extractor import (
     _normalize_extracted_output,
 )
 from app.schemas.character import CognitionBlock
+from app.schemas.gm import GmMovementPlanProposalDraft
 from app.schemas.llm_tools import LlmToolCall
 from app.schemas.party import (
     USER_PARTY_MEMBER_ID,
+    MovementLinkOverride,
     MovementPlan,
     PartyActionSpec,
     PartyRecord,
     RouteStop,
     RoutineEntry,
 )
+from app.schemas.turn import CampaignWorldSettings
 from app.schemas.world import LocationEdge, LocationEdgeDraft, LocationNode, LocationNodeDraft
 from app.services.zcc.campaign_remap_core import _remap_movement_plan_dict
 from app.services.zcc.campaign_remap_turns import _remap_gm_movement_proposals_json
@@ -466,3 +471,330 @@ async def test_masking_gm_layers_extractor_and_zcc_remap(
     assert remapped_props[0]["draft"]["route_stops"][0]["location_id"] == "new_plaza"
     assert remapped_props[0]["draft"]["route_stops"][0]["linger_minutes"] == 15
     assert isinstance(w.locations[0], LocationNode)
+
+
+def test_stop0_linger_loop_override_single_arrival_midturn_handoff_and_weekday_touch() -> None:
+    locs = ["hub", "alley", "market", "harbor"]
+    edges = _linear_edges(locs, dist=700)  # 10 min per hop
+    # 1) Starting at stop 0 with linger_minutes > 0 starts in dwelling at target_index=0
+    stops = [
+        RouteStop(location_id="hub", label="Pack Crate", linger_minutes=15),
+        RouteStop(location_id="alley", label="Check Lock", linger_minutes=10),
+    ]
+    routine = [
+        RoutineEntry(target_time="08:00", location_id="hub", label="Home"),
+        RoutineEntry(target_time="09:00", location_id="harbor", label="Dock Watch"),
+    ]
+    plan = build_movement_plan(
+        current_location_id="hub",
+        route_stops=stops,
+        routine_entries=routine,
+        edges=edges,
+        valid_location_ids=set(locs),
+        loop=False,
+        world_timestamp="2026-12-07 08:30",
+    )
+    assert plan.status == "dwelling"
+    assert plan.target_index == 0
+    assert pytest.approx(plan.dwell_remaining_minutes, abs=0.1) == 15.0
+
+    # Turn 1 (30m): 15m dwell at hub + 10m walk hub->alley + 5m dwell at alley (arrived_destination emitted ONCE)
+    loc1, p1, evs1 = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="npc_s",
+        unit_name="Soren",
+        party_id=None,
+        character_id="npc_s",
+        current_location_id="hub",
+        plan=plan,
+        edges=edges,
+        valid_location_ids=set(locs),
+        location_names={lid: lid for lid in locs},
+        elapsed_minutes=30,
+        start_player_location_id="harbor",
+        new_player_location_id="harbor",
+        prev_world_timestamp="2026-12-07 08:30",
+        new_world_timestamp="2026-12-07 09:00",
+    )
+    assert loc1 == "alley"
+    assert p1.status == "dwelling"
+    assert p1.target_index == 1
+    assert sum(1 for ev in evs1 if ev.kind == "arrived_destination") == 1
+
+    # Turn 2 (15m): 5m finish final linger at alley -> mid-turn handoff at 09:05 to 09:00 Dock Watch -> 10m walk to market (1 hop toward harbor)
+    loc2, p2, evs2 = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="npc_s",
+        unit_name="Soren",
+        party_id=None,
+        character_id="npc_s",
+        current_location_id=loc1,
+        plan=p1,
+        edges=edges,
+        valid_location_ids=set(locs),
+        location_names={lid: lid for lid in locs},
+        elapsed_minutes=15,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2026-12-07 09:00",
+        new_world_timestamp="2026-12-07 09:15",
+    )
+    assert not any(ev.kind == "arrived_destination" for ev in evs2)
+    assert p2.mode == "routine"
+    assert p2.route_stops == []
+    assert loc2 == "market"
+
+    # 2) Looping Route overrides Routine indefinitely
+    loop_plan = build_movement_plan(
+        current_location_id="hub",
+        route_stops=[
+            RouteStop(location_id="alley", linger_minutes=5),
+            RouteStop(location_id="hub", linger_minutes=5),
+        ],
+        routine_entries=routine,
+        edges=edges,
+        valid_location_ids=set(locs),
+        loop=True,
+        world_timestamp="2026-12-07 08:30",
+    )
+    _, loop_after, _ = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="npc_s",
+        unit_name="Soren",
+        party_id=None,
+        character_id="npc_s",
+        current_location_id="hub",
+        plan=loop_plan,
+        edges=edges,
+        valid_location_ids=set(locs),
+        location_names={lid: lid for lid in locs},
+        elapsed_minutes=60,
+        start_player_location_id="harbor",
+        new_player_location_id="harbor",
+        prev_world_timestamp="2026-12-07 08:30",
+        new_world_timestamp="2026-12-07 09:30",
+    )
+    assert loop_after.mode == "manual"
+    assert loop_after.loop is True
+    assert len(loop_after.route_stops) == 2
+
+    # 3) _routine_cycle_touches_player catches weekday-to-weekday transition skipping weekend entry
+    weekday_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[
+            RoutineEntry(target_time="08:00", location_id="hub", days_of_week=[0, 1, 2, 3, 4]),
+            RoutineEntry(target_time="12:00", location_id="harbor", days_of_week=[0, 1, 2, 3, 4]),
+            RoutineEntry(target_time="18:00", location_id="alley", days_of_week=[5, 6]),
+        ],
+    )
+    # Chronological list includes alley only on Sat/Sun; on Mon-Fri, hub <-> harbor goes directly through "market"!
+    assert _routine_cycle_touches_player(
+        weekday_plan,
+        "hub",
+        edges,
+        set(locs),
+        "market",
+    ) is True
+
+
+def test_security_negative_cases_split_precedence_and_gm_layer_preserve(
+    empty_repo: CantinaRepository,
+) -> None:
+    user = seed_user(empty_repo)
+    w = seed_world(
+        empty_repo,
+        owner_id=user.id,
+        locations=[
+            LocationNodeDraft(key="hub", name="Hub", summary="Hub", description="Hub", is_starting_location=True),
+            LocationNodeDraft(key="plaza", name="Plaza", summary="Plaza", description="Plaza"),
+            LocationNodeDraft(key="vault", name="Vault", summary="Vault", description="Secret Vault"),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="hub", to_key="plaza", direction_label="E", compass_direction="E", distance_meters=700),
+            LocationEdgeDraft(from_key="plaza", to_key="hub", direction_label="W", compass_direction="W", distance_meters=700),
+            LocationEdgeDraft(from_key="plaza", to_key="vault", direction_label="S", compass_direction="S", distance_meters=700, is_secret=True),
+            LocationEdgeDraft(from_key="vault", to_key="plaza", direction_label="N", compass_direction="N", distance_meters=700, is_secret=True),
+        ],
+    )
+    hub, plaza, vault = w.locations
+    alice = seed_character(empty_repo, owner_id=user.id, world_id=w.id, name="Alice")
+    bob = seed_character(empty_repo, owner_id=user.id, world_id=w.id, name="Bob")
+    cara = seed_character(empty_repo, owner_id=user.id, world_id=w.id, name="Cara")
+
+    camp = empty_repo.create_campaign(
+        name="Security & Precedence",
+        world_id=w.id,
+        character_id=alice.id,
+        character_ids=[alice.id, bob.id, cara.id],
+        character_locations={alice.id: hub.id, bob.id: hub.id, cara.id: hub.id},
+        owner_id=user.id,
+    )
+
+    # 1) Leader has PUBLIC route_stops layered over SECRET routine_entries -> inherit_leader_movement_plan in Player Mode raises 403
+    empty_repo.update_campaign_world_settings(
+        camp.id, CampaignWorldSettings(unlock_lore=True), owner_id=user.id
+    )
+    empty_repo.update_character_movement_plan(
+        camp.id,
+        bob.id,
+        route_stops=[RouteStop(location_id=plaza.id, label="Public Patrol", linger_minutes=5)],
+        routine_entries=[RoutineEntry(target_time="22:00", location_id=vault.id, label="Secret Vault Shift")],
+        owner_id=user.id,
+    )
+    empty_repo.update_campaign_world_settings(
+        camp.id, CampaignWorldSettings(unlock_lore=False), owner_id=user.id
+    )
+    with pytest.raises(ForbiddenMovementPlanError, match="secret"):
+        empty_repo.create_npc_party(
+            camp.id,
+            [bob.id, cara.id],
+            name="Tainted Inheritance",
+            inherit_leader_movement_plan=True,
+            owner_id=user.id,
+        )
+
+    # 2) Two-person off-screen NPC party with movement_plan=None: relocate one away -> surviving partner unpauses personal plan
+    empty_repo.override_character_location(camp.id, bob.id, plaza.id, owner_id=user.id)
+    empty_repo.override_character_location(camp.id, cara.id, plaza.id, owner_id=user.id)
+    empty_repo.update_character_movement_plan(
+        camp.id,
+        bob.id,
+        clear_routine=True,
+        route_stops=[RouteStop(location_id=hub.id, label="Solo Route", linger_minutes=0)],
+        owner_id=user.id,
+    )
+    empty_repo.create_npc_party(
+        camp.id,
+        [bob.id, cara.id],
+        name="Plain Duo",
+        inherit_leader_movement_plan=False,
+        owner_id=user.id,
+    )
+    split_none = empty_repo.override_character_location(camp.id, cara.id, hub.id, owner_id=user.id)
+    bob_after_split = split_none.character_states[bob.id].movement_plan
+    assert bob_after_split is not None and bob_after_split.status == "moving"
+    assert bob_after_split.route_stops[0].location_id == hub.id
+
+    # 3) split_transfers precedence: prior personal plan wins over party plan; prior_plan=None inherits party plan
+    valid_ids = {hub.id, plaza.id, vault.id}
+    party_plan = build_movement_plan(
+        current_location_id=hub.id,
+        route_stops=[RouteStop(location_id=plaza.id, linger_minutes=0)],
+        edges=w.edges,
+        valid_location_ids=valid_ids,
+    )
+    bob_personal = build_movement_plan(
+        current_location_id=hub.id,
+        route_stops=[RouteStop(location_id=hub.id, linger_minutes=15), RouteStop(location_id=plaza.id, linger_minutes=0)],
+        edges=w.edges,
+        valid_location_ids=valid_ids,
+    ).model_copy(update={"status": "paused_in_npc_party"})
+    npc_p = PartyRecord(
+        id="p_split_prec",
+        name="Split Duo",
+        member_ids=[bob.id, cara.id],
+        leader_id=bob.id,
+        location_id=hub.id,
+        movement_plan=party_plan,
+    )
+    out_with_personal: dict[str, MovementPlan | None] = {}
+    resolve_location_override_movement(
+        prior_parties=[npc_p],
+        old_loc_id=hub.id,
+        target_loc_id=plaza.id,
+        move_mode="alone",
+        accompanying_character_ids=None,
+        all_char_locations={bob.id: hub.id, cara.id: hub.id},
+        edges=w.edges,
+        valid_location_ids=valid_ids,
+        prior_char_movement_plans={bob.id: bob_personal, cara.id: None},
+        updated_char_plans_out=out_with_personal,
+    )
+    # Invite Cara away via Phase 5 -> Bob stays solo with HIS personal plan (not overwritten by party_plan)
+    phase5_plans: dict[str, MovementPlan | None] = {}
+    resolve_phase5_spatial_and_parties(
+        prior_parties=[npc_p],
+        start_location_id=hub.id,
+        new_player_location_id=hub.id,
+        all_character_locations={bob.id: hub.id, cara.id: hub.id},
+        cognitions={
+            cara.id: CognitionBlock(
+                feeling="Glad",
+                want="Join",
+                plan="Join",
+                party_invite_decision="accept",
+            )
+        },
+        char_deltas={},
+        valid_neighbor_ids={plaza.id},
+        is_narrator_turn=False,
+        party_action=PartyActionSpec(kind="invite", target_character_ids=[cara.id]),
+        turn_id="t_prec",
+        name_map={bob.id: "Bob", cara.id: "Cara"},
+        prior_char_movement_plans={bob.id: bob_personal, cara.id: None},
+        updated_char_plans_out=phase5_plans,
+        edges=w.edges,
+        valid_location_ids=valid_ids,
+    )
+    assert phase5_plans[bob.id] is not None
+    assert phase5_plans[bob.id].dwell_remaining_minutes == 15.0
+
+    # And when Cara has prior_plan=None and Bob is invited away, Cara inherits party_plan
+    phase5_none_prior: dict[str, MovementPlan | None] = {}
+    resolve_phase5_spatial_and_parties(
+        prior_parties=[npc_p],
+        start_location_id=hub.id,
+        new_player_location_id=hub.id,
+        all_character_locations={bob.id: hub.id, cara.id: hub.id},
+        cognitions={
+            bob.id: CognitionBlock(
+                feeling="Glad",
+                want="Join",
+                plan="Join",
+                party_invite_decision="accept",
+            )
+        },
+        char_deltas={},
+        valid_neighbor_ids={plaza.id},
+        is_narrator_turn=False,
+        party_action=PartyActionSpec(kind="invite", target_character_ids=[bob.id]),
+        turn_id="t_prec2",
+        name_map={bob.id: "Bob", cara.id: "Cara"},
+        prior_char_movement_plans={bob.id: bob_personal, cara.id: None},
+        updated_char_plans_out=phase5_none_prior,
+        edges=w.edges,
+        valid_location_ids=valid_ids,
+    )
+    assert phase5_none_prior[cara.id] is not None
+    assert phase5_none_prior[cara.id].route_stops[0].location_id == plaza.id
+
+    # 4) GM clear_route preserves surviving Routine speed & overrides
+    empty_repo.update_character_movement_plan(
+        camp.id,
+        alice.id,
+        route_stops=[RouteStop(location_id=plaza.id, linger_minutes=5)],
+        routine_entries=[RoutineEntry(target_time="10:00", location_id=hub.id, label="Rest")],
+        unit_speed_modifier=2.5,
+        bypass_blocked_links=[MovementLinkOverride(from_location_id=hub.id, to_location_id=plaza.id, bidirectional=True)],
+        owner_id=user.id,
+    )
+    clear_route_draft = GmMovementPlanProposalDraft(
+        unit_kind="character",
+        unit_id=alice.id,
+        unit_name="Alice",
+        action="clear_route",
+        mode="routine",
+    )
+    _, clear_kwargs = clear_route_draft.normalized_for_confirmation()
+    after_gm_clear = empty_repo.update_character_movement_plan(
+        camp.id,
+        alice.id,
+        **clear_kwargs,
+        owner_id=user.id,
+    )
+    alice_plan = after_gm_clear.character_states[alice.id].movement_plan
+    assert alice_plan is not None
+    assert alice_plan.route_stops == []
+    assert alice_plan.mode == "routine"
+    assert alice_plan.unit_speed_modifier == 2.5
+    assert len(alice_plan.bypass_blocked_links) == 1

@@ -1,8 +1,8 @@
 ---
 feature: offscreen-schedule-refinement
-target_version: TBD
+target_version: 0.86.0
 document_type: review
-status: proposed
+status: completed
 last_updated: 2026-12-05
 ---
 

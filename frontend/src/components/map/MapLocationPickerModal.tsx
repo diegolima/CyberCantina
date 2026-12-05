@@ -9,7 +9,11 @@ import type {
 } from "../../types";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import { getViewportTier } from "../../utils/campaignLayout";
-import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
+import {
+  buildRevealedEdgeSetAndPairs,
+  computeNonSecretReachableLocationIds,
+  isMovementEdgeRevealed,
+} from "../../utils/movementHelpers";
 import { computeRouteLegEstimate, formatTravelMinutesCompact } from "../../utils/scheduleHelpers";
 import { filterAndRankMapSearchResults } from "./mapSearch";
 import { CONTAINER_CARD_HALF_H, CONTAINER_CARD_HALF_W } from "./mapGeometry";
@@ -26,6 +30,7 @@ export interface MapLocationPickerModalProps {
   pickerMode: "single" | "multi";
   title?: string;
   originLocationId?: string | null;
+  playerLocationId?: string | null;
   initialSelectedLocationIds?: string[];
   unitSpeedModifier?: number;
   locations: LocationNode[];
@@ -48,6 +53,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   pickerMode,
   title,
   originLocationId,
+  playerLocationId,
   initialSelectedLocationIds = [],
   unitSpeedModifier = 1.0,
   locations,
@@ -106,7 +112,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     } else {
       setPickedIds(initialSelectedLocationIds);
       const focusLoc = locations.find(
-        (l) => l.id === (initialSelectedLocationIds[initialSelectedLocationIds.length - 1] ?? originLocationId)
+        (l) => l.id === (initialSelectedLocationIds[initialSelectedLocationIds.length - 1] ?? playerLocationId ?? originLocationId)
       );
       setCurrentContainerId(focusLoc?.container_id ?? null);
       setSelectedLocId(null);
@@ -120,13 +126,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       return { filteredLocations: locations, filteredContainers: containers, filteredEdges: edges };
     }
     const reachable = computeNonSecretReachableLocationIds(locations, edges, {
-      startLocationId: originLocationId,
       revealedEdgeIds,
       visitedLocationIds,
-      currentLocationId: originLocationId,
+      currentLocationId: playerLocationId ?? undefined,
     });
     const locs = locations.filter((l) => reachable.has(l.id));
     const allowedLocIds = new Set(locs.map((l) => l.id));
+    const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(edges, revealedEdgeIds);
     const contById = new Map(containers.map((c) => [c.id, c]));
     const visibleContIds = new Set<string>();
     for (const loc of locs) {
@@ -143,12 +149,16 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
         (e) =>
           allowedLocIds.has(e.from_location_id) &&
           allowedLocIds.has(e.to_location_id) &&
-          (!e.is_secret || revealedEdgeIds.includes(e.id))
+          isMovementEdgeRevealed(e, revealedIds, revealedPairs)
       ),
     };
-  }, [locations, containers, edges, unlockLore, originLocationId, revealedEdgeIds, visitedLocationIds]);
+  }, [locations, containers, edges, unlockLore, playerLocationId, revealedEdgeIds, visitedLocationIds]);
 
   const locById = useMemo(() => new Map(filteredLocations.map((l) => [l.id, l])), [filteredLocations]);
+  const safeOriginLocationId = useMemo(
+    () => (originLocationId && locById.has(originLocationId) ? originLocationId : null),
+    [originLocationId, locById]
+  );
 
   const projectedTopology = useMemo(
     () =>
@@ -157,11 +167,11 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
         filteredContainers,
         filteredLocations,
         filteredEdges,
-        originLocationId ?? undefined,
+        safeOriginLocationId ?? undefined,
         undefined,
         { mode: "campaign", unlockLore, revealedEdgeIds }
       ),
-    [currentContainerId, filteredContainers, filteredLocations, filteredEdges, originLocationId, unlockLore, revealedEdgeIds]
+    [currentContainerId, filteredContainers, filteredLocations, filteredEdges, safeOriginLocationId, unlockLore, revealedEdgeIds]
   );
 
   const fullMapCoords = useMemo(() => {
@@ -216,12 +226,12 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   const activePreviewIds = pickerMode === "multi" ? pickedIds : selectedLocId ? [selectedLocId] : [];
   const legFromId =
     pickerMode === "multi"
-      ? (pickedIds[pickedIds.length - 1] ?? originLocationId)
-      : originLocationId;
+      ? (pickedIds[pickedIds.length - 1] ?? safeOriginLocationId)
+      : safeOriginLocationId;
   const singleEstimate = useMemo(() => {
     if (pickerMode !== "single" || !selectedLocId) return null;
     return computeRouteLegEstimate({
-      fromId: originLocationId,
+      fromId: safeOriginLocationId,
       toId: selectedLocId,
       edges: filteredEdges,
       unlockLore,
@@ -230,7 +240,37 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       bypassBlockedLinks,
       unitSpeedModifier,
     });
-  }, [pickerMode, originLocationId, selectedLocId, filteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+  }, [pickerMode, safeOriginLocationId, selectedLocId, filteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+
+  const multiEstimate = useMemo(() => {
+    if (pickerMode !== "multi" || pickedIds.length === 0) return null;
+    let totalMinutes = 0;
+    let totalHops = 0;
+    let allReachable = true;
+    const chain = [safeOriginLocationId, ...pickedIds].filter(Boolean) as string[];
+    if (chain.length < 2) {
+      return { totalMinutes: 0, totalHops: 0, allReachable: true };
+    }
+    for (let i = 0; i < chain.length - 1; i++) {
+      const leg = computeRouteLegEstimate({
+        fromId: chain[i],
+        toId: chain[i + 1],
+        edges: filteredEdges,
+        unlockLore,
+        revealedEdgeIds,
+        knownSecretLinks,
+        bypassBlockedLinks,
+        unitSpeedModifier,
+      });
+      if (!leg.reachable) {
+        allReachable = false;
+      } else {
+        totalMinutes += leg.travelMinutes;
+        totalHops += leg.hops;
+      }
+    }
+    return { totalMinutes, totalHops, allReachable };
+  }, [pickerMode, pickedIds, safeOriginLocationId, filteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
 
   const handleSelectOrAppendLocation = (locationId: string) => {
     if (!locById.has(locationId)) return;
@@ -256,6 +296,8 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
         requestClose();
         return;
       }
@@ -266,11 +308,12 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
         !(e.target instanceof HTMLInputElement && searchResults.length > 0)
       ) {
         e.preventDefault();
+        e.stopPropagation();
         onConfirmSingle?.(selectedLocId);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [isOpen, pickerMode, selectedLocId, searchResults.length, onConfirmSingle, requestClose]);
 
   const emptyOccupiedSlots = useMemo(() => new Map<string, Set<CompassDirection>>(), []);
@@ -308,7 +351,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && searchResults.length > 0) {
                     e.preventDefault();
-                    handlePickSearchResult(searchResults[0].id);
+                    e.stopPropagation();
+                    const topId = searchResults[0].id;
+                    if (pickerMode === "single") {
+                      if (locById.has(topId)) onConfirmSingle?.(topId);
+                    } else {
+                      handlePickSearchResult(topId);
+                    }
                   }
                 }}
               />
@@ -378,7 +427,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             ghostCoords={ghostCoords}
             selectedContainer={null}
             selectedLocation={selectedSingleLoc}
-            activeLoc={originLocationId ? locById.get(originLocationId) : undefined}
+            activeLoc={safeOriginLocationId ? locById.get(safeOriginLocationId) : undefined}
             activeNeighborIds={new Set()}
             unreachableSet={new Set()}
             occupiedSlotsByLocId={emptyOccupiedSlots}
@@ -414,7 +463,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             }
             pickerPreviewOverlay={
               <CanvasPickerPreviewLayer
-                originLocationId={originLocationId}
+                originLocationId={safeOriginLocationId}
                 pickedLocationIds={activePreviewIds}
                 edges={filteredEdges}
                 unlockLore={unlockLore}
@@ -435,7 +484,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             <div className="map-picker-single-summary">
               <div className="map-picker-selection-meta">
                 <span className="map-picker-meta-label">
-                  From <strong>{(originLocationId && locById.get(originLocationId)?.name) || "Current"}</strong>
+                  From <strong>{(safeOriginLocationId && locById.get(safeOriginLocationId)?.name) || (originLocationId ? "Hidden" : "Current")}</strong>
                 </span>
                 <ArrowRight size={13} />
                 <span className="map-picker-meta-target">
@@ -443,7 +492,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 </span>
                 {singleEstimate && selectedSingleLoc && (
                   <span className="map-picker-meta-eta">
-                    {selectedSingleLoc.id === originLocationId
+                    {selectedSingleLoc.id === safeOriginLocationId
                       ? "Same location"
                       : singleEstimate.reachable
                       ? `~${formatTravelMinutesCompact(singleEstimate.travelMinutes)} · ${singleEstimate.hops} ${singleEstimate.hops === 1 ? "hop" : "hops"}`
@@ -471,11 +520,28 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 {pickedIds.length === 0 ? (
                   <span className="muted">Click locations on the map in order to queue stops (next leg starts from {(legFromId && locById.get(legFromId)?.name) || "origin"}).</span>
                 ) : (
-                  pickedIds.map((lid, idx) => (
-                    <span key={`${idx}:${lid}`} className="map-picker-stop-chip">
-                      <strong>{idx + 1}.</strong> {locById.get(lid)?.name || lid}
-                    </span>
-                  ))
+                  <>
+                    {pickedIds.map((lid, idx) => (
+                      <span key={`${idx}:${lid}`} className="map-picker-stop-chip">
+                        <strong>{idx + 1}.</strong> {locById.get(lid)?.name || lid}
+                        <button
+                          type="button"
+                          className="map-picker-chip-remove"
+                          aria-label={`Remove stop ${idx + 1}`}
+                          onClick={() => setPickedIds((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          <X size={10} />
+                        </button>
+                      </span>
+                    ))}
+                    {multiEstimate && (
+                      <span className="map-picker-multi-eta">
+                        {multiEstimate.allReachable
+                          ? `~${formatTravelMinutesCompact(multiEstimate.totalMinutes)} · ${multiEstimate.totalHops} ${multiEstimate.totalHops === 1 ? "hop" : "hops"}`
+                          : "Includes blocked leg"}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
               <div className="map-picker-actions">

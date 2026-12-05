@@ -509,11 +509,18 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
                         );
                       }}
                     >
-                      {LINGER_PRESETS.map((p) => (
-                        <option key={p.minutes} value={String(p.minutes)}>
-                          {p.label}
-                        </option>
-                      ))}
+                      {Array.from(
+                        new Set([
+                          ...LINGER_PRESETS.map((p) => p.minutes),
+                          Math.max(0, Math.min(10080, Math.round(stop.linger_minutes || 0))),
+                        ])
+                      )
+                        .sort((a, b) => a - b)
+                        .map((m) => (
+                          <option key={m} value={String(m)}>
+                            {formatLingerMinutes(m)}
+                          </option>
+                        ))}
                     </select>
                     <div className="gm-movement-waypoint-actions">
                       <button

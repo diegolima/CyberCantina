@@ -113,11 +113,24 @@ def _routine_cycle_touches_player(
     if new_player_location_id in stops:
         return True
     check_pairs: list[tuple[str, str]] = [(current_location_id, stops[idx])]
-    n = len(stops)
-    for i in range(n):
-        nxt = (i + 1) % n
-        if stops[i] != stops[nxt]:
-            check_pairs.append((stops[i], stops[nxt]))
+    if any(e.days_of_week is not None for e in entries):
+        week_stops = [
+            e.location_id
+            for wd in range(7)
+            for e in entries
+            if e.days_of_week is None or wd in e.days_of_week
+        ]
+        wn = len(week_stops)
+        for i in range(wn):
+            src, dst = week_stops[i], week_stops[(i + 1) % wn]
+            if src != dst and (src, dst) not in check_pairs:
+                check_pairs.append((src, dst))
+    else:
+        n = len(stops)
+        for i in range(n):
+            nxt = (i + 1) % n
+            if stops[i] != stops[nxt]:
+                check_pairs.append((stops[i], stops[nxt]))
     for src, dst in check_pairs:
         if src not in valid_location_ids or dst not in valid_location_ids:
             return True

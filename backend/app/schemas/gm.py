@@ -310,11 +310,11 @@ class GmMovementPlanProposalDraft(BaseModel):
             "target_location_ids": None,
             "route_stops": list(norm.route_stops) if norm.route_stops else None,
             "routine_entries": list(norm.routine_entries) if norm.routine_entries else None,
-            "loop": norm.loop,
-            "dwell_minutes": norm.dwell_minutes,
-            "unit_speed_modifier": norm.unit_speed_modifier,
-            "known_secret_links": [],
-            "bypass_blocked_links": [],
+            "loop": (False if clear_route_flag else None) if (clear_route_flag or clear_routine_flag) else norm.loop,
+            "dwell_minutes": None if (clear_route_flag or clear_routine_flag) else norm.dwell_minutes,
+            "unit_speed_modifier": None if (clear_route_flag or clear_routine_flag) else norm.unit_speed_modifier,
+            "known_secret_links": None if (clear_route_flag or clear_routine_flag) else [],
+            "bypass_blocked_links": None if (clear_route_flag or clear_routine_flag) else [],
         }
         return norm, repo_kwargs
 

@@ -144,6 +144,7 @@ def _build_routed_plan_fields(
     valid_location_ids: set[str] | None,
     player_location_id: str | None,
     mode: MovementPlanMode,
+    dwell_at_current_stop: bool = False,
 ) -> MovementPlan:
     eff_route_stops = (
         list(route_stops)
@@ -152,19 +153,38 @@ def _build_routed_plan_fields(
     )
     eff_idx = target_index % len(target_location_ids)
     goal = target_location_ids[eff_idx]
+    base: dict[str, object] = {
+        "mode": mode,
+        "target_location_ids": target_location_ids,
+        "route_stops": eff_route_stops,
+        "routine_entries": routine_entries,
+        "loop": loop,
+        "dwell_minutes": dwell_minutes,
+        "unit_speed_modifier": unit_speed_modifier,
+        "known_secret_links": known_secret_links,
+        "bypass_blocked_links": bypass_blocked_links,
+    }
     if valid_location_ids is not None and goal not in valid_location_ids:
         return _make_static_routed_plan(
-            mode=mode,
-            target_location_ids=target_location_ids,
-            route_stops=eff_route_stops,
-            routine_entries=routine_entries,
-            loop=loop,
-            dwell_minutes=dwell_minutes,
-            unit_speed_modifier=unit_speed_modifier,
-            known_secret_links=known_secret_links,
-            bypass_blocked_links=bypass_blocked_links,
+            **base,  # type: ignore[arg-type]
             status="blocked",
             status_reason=f"Target location '{goal}' no longer exists.",
+            target_index=eff_idx,
+            waypoints=[current_location_id],
+        )
+
+    on_scene = bool(player_location_id and current_location_id == player_location_id)
+    if (
+        dwell_at_current_stop
+        and current_location_id == goal
+        and eff_idx < len(eff_route_stops)
+        and eff_route_stops[eff_idx].linger_minutes > 0
+    ):
+        return _make_static_routed_plan(
+            **base,  # type: ignore[arg-type]
+            dwell_remaining_minutes=float(eff_route_stops[eff_idx].linger_minutes),
+            status="paused_on_scene" if on_scene else "dwelling",
+            status_reason=None,
             target_index=eff_idx,
             waypoints=[current_location_id],
         )
@@ -193,15 +213,7 @@ def _build_routed_plan_fields(
         )
         if not advanced:
             return _make_static_routed_plan(
-                mode=mode,
-                target_location_ids=target_location_ids,
-                route_stops=eff_route_stops,
-                routine_entries=routine_entries,
-                loop=False,
-                dwell_minutes=dwell_minutes,
-                unit_speed_modifier=unit_speed_modifier,
-                known_secret_links=known_secret_links,
-                bypass_blocked_links=bypass_blocked_links,
+                **{**base, "loop": False},  # type: ignore[arg-type]
                 status="arrived",
                 status_reason=None,
                 target_index=eff_idx,
@@ -209,15 +221,7 @@ def _build_routed_plan_fields(
             )
         if valid_location_ids is not None and goal not in valid_location_ids:
             return _make_static_routed_plan(
-                mode=mode,
-                target_location_ids=target_location_ids,
-                route_stops=eff_route_stops,
-                routine_entries=routine_entries,
-                loop=loop,
-                dwell_minutes=dwell_minutes,
-                unit_speed_modifier=unit_speed_modifier,
-                known_secret_links=known_secret_links,
-                bypass_blocked_links=bypass_blocked_links,
+                **base,  # type: ignore[arg-type]
                 status="blocked",
                 status_reason=f"Target location '{goal}' no longer exists.",
                 target_index=eff_idx,
@@ -234,15 +238,7 @@ def _build_routed_plan_fields(
     )
     if path_res is None:
         return _make_static_routed_plan(
-            mode=mode,
-            target_location_ids=target_location_ids,
-            route_stops=eff_route_stops,
-            routine_entries=routine_entries,
-            loop=loop,
-            dwell_minutes=dwell_minutes,
-            unit_speed_modifier=unit_speed_modifier,
-            known_secret_links=known_secret_links,
-            bypass_blocked_links=bypass_blocked_links,
+            **base,  # type: ignore[arg-type]
             status="blocked",
             status_reason="No passable route to destination.",
             target_index=eff_idx,
@@ -250,17 +246,8 @@ def _build_routed_plan_fields(
         )
 
     waypoints, _ = path_res
-    on_scene = bool(player_location_id and current_location_id == player_location_id)
     return _make_static_routed_plan(
-        mode=mode,
-        target_location_ids=target_location_ids,
-        route_stops=eff_route_stops,
-        routine_entries=routine_entries,
-        loop=loop,
-        dwell_minutes=dwell_minutes,
-        unit_speed_modifier=unit_speed_modifier,
-        known_secret_links=known_secret_links,
-        bypass_blocked_links=bypass_blocked_links,
+        **base,  # type: ignore[arg-type]
         status="paused_on_scene" if on_scene else "moving",
         status_reason=None,
         target_index=eff_idx,
@@ -419,6 +406,7 @@ def build_movement_plan(
 
     validated_routine = _sort_dedup_routine_entries(routine_entries) if routine_entries else []
 
+    explicit_stops = bool(route_stops)
     if route_stops:
         parsed_stops = [
             s if isinstance(s, RouteStop) else RouteStop.model_validate(s)
@@ -453,9 +441,14 @@ def build_movement_plan(
     targets = [stop.location_id for stop in eff_route_stops]
     unique_count = len(dict.fromkeys(targets))
     eff_loop = bool(loop and unique_count >= 2)
+    start_dwell_at_stop0 = bool(
+        explicit_stops
+        and eff_route_stops[0].location_id == current_location_id
+        and eff_route_stops[0].linger_minutes > 0
+    )
 
     start_idx = 0
-    if len(targets) >= 2 and targets[0] == current_location_id:
+    if not start_dwell_at_stop0 and len(targets) >= 2 and targets[0] == current_location_id:
         for i, tid in enumerate(targets):
             if tid != current_location_id:
                 start_idx = i
@@ -476,6 +469,7 @@ def build_movement_plan(
         valid_location_ids=valid_location_ids,
         player_location_id=player_location_id,
         mode="manual",
+        dwell_at_current_stop=start_dwell_at_stop0,
     )
 
 
@@ -554,6 +548,12 @@ def reroute_movement_plan_after_relocation(
         return None
     eff_loop = bool(plan.loop and len(dict.fromkeys(targets)) >= 2)
     idx = plan.target_index if 0 <= plan.target_index < len(targets) else 0
+    should_dwell_here = bool(
+        force_resume
+        and idx < len(plan.route_stops)
+        and plan.route_stops[idx].location_id == new_location_id
+        and plan.route_stops[idx].linger_minutes > 0
+    )
     return _build_routed_plan_fields(
         current_location_id=new_location_id,
         target_location_ids=targets,
@@ -569,4 +569,5 @@ def reroute_movement_plan_after_relocation(
         valid_location_ids=valid_location_ids,
         player_location_id=player_location_id,
         mode="manual",
+        dwell_at_current_stop=should_dwell_here,
     )
