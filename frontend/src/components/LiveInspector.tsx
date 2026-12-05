@@ -9,6 +9,7 @@ import type { RightPanelMode } from "../utils/campaignLayout";
 import { useDrawerSwipeDismiss } from "../hooks/useDrawerSwipeDismiss";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
+import { useOptionalNavigationHistory } from "../providers/NavigationHistoryContext";
 import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import {
   CampaignStateBundle,
@@ -173,6 +174,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   const [fullMapFocusNonce, setFullMapFocusNonce] = useState(0);
   const fullMapDialogRef = useRef<HTMLDivElement>(null);
   const pendingFullMapAfterCloseRef = useRef<(() => void) | null>(null);
+  const navHistory = useOptionalNavigationHistory();
+  const hadFullMapGuardRef = useRef(false);
   const [isOverriding, setIsOverriding] = useState(false);
   const [hoveredCharacterId, setHoveredCharacterId] = useState<string | null>(null);
   const [showExits, setShowExits] = usePersistentState<boolean>("map.exits", false);
@@ -192,6 +195,14 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
       setFullMapDirty(false);
     }
   }, [showFullMap]);
+
+  useEffect(() => {
+    const hasPrompt = Boolean(navHistory?.guardPrompt);
+    if (hadFullMapGuardRef.current && !hasPrompt && showFullMap) {
+      pendingFullMapAfterCloseRef.current = null;
+    }
+    hadFullMapGuardRef.current = hasPrompt;
+  }, [navHistory?.guardPrompt, showFullMap]);
 
   const { requestClose: requestFullMapClose } = useOverlayBackHandler({
     id: "fullscreen-map-modal",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import sqlite3
 from pathlib import Path
@@ -1028,32 +1029,100 @@ def test_npc_party_location_override_rest_and_invariants(
         physical_context="Examining the vault keypad",
         owner_id=user_id,
     )
+    leaf_id = res_npc.json()["campaign"]["active_leaf_turn_id"]
+    with repo._connect() as conn:
+        conn.execute(
+            "UPDATE character_states SET join_meta_json = ? WHERE turn_id = ? AND character_id = ?",
+            (
+                json.dumps(
+                    {
+                        "joined_at_turn_id": leaf_id,
+                        "joined_at_depth": 0,
+                        "join_location_id": locs[1].id,
+                        "entry_mode": "arrived",
+                        "arrival_cue_pending": True,
+                    }
+                ),
+                leaf_id,
+                nyx.id,
+            ),
+        )
+        conn.commit()
 
-    # 1. Attempting to move Player Party via NPC party endpoint -> 422
+    other_headers, other_uid, _ = api_user_factory("other_npc_move_user", role="user")
+    other_world = seed_world(
+        repo,
+        owner_id=other_uid,
+        name="Other Sector",
+        locations=[
+            LocationNodeDraft(
+                key="other_room",
+                name="Other Room",
+                summary="Other",
+                description="Other",
+                is_starting_location=True,
+                is_hub=True,
+            )
+        ],
+    )
+    other_loc_id = other_world.locations[0].id
+
+    # 1. Attempting to move Player Party via NPC party endpoint -> 422 static detail
     res_player_err = client.post(
         f"/api/campaigns/{camp_id}/parties/{player_party_id}/location-override",
         headers=headers,
         json={"location_id": locs[1].id},
     )
     assert res_player_err.status_code == 422
+    assert res_player_err.json()["detail"] == "Invalid NPC party location override request."
 
-    # 2. Missing party -> 404
+    # 2. Missing party -> 404 static detail
     res_missing = client.post(
         f"/api/campaigns/{camp_id}/parties/nonexistent-party/location-override",
         headers=headers,
         json={"location_id": locs[1].id},
     )
     assert res_missing.status_code == 404
+    assert res_missing.json()["detail"] == "Campaign, party, or target location not found."
 
-    # 3. Unrevealed secret room in Player Mode -> 403
+    # 2b. Non-existent location -> 404 static detail (without leaking raw ID)
+    res_missing_loc = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": "loc_missing_xyz"},
+    )
+    assert res_missing_loc.status_code == 404
+    assert res_missing_loc.json()["detail"] == "Campaign, party, or target location not found."
+    assert "loc_missing_xyz" not in res_missing_loc.json()["detail"]
+
+    # 2c. Location from a different world -> 422 static detail
+    res_cross_world = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": other_loc_id},
+    )
+    assert res_cross_world.status_code == 422
+    assert res_cross_world.json()["detail"] == "Invalid NPC party location override request."
+
+    # 2d. Non-owner tenancy guard -> 404 static detail
+    res_other_user = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=other_headers,
+        json={"location_id": locs[2].id},
+    )
+    assert res_other_user.status_code == 404
+    assert res_other_user.json()["detail"] == "Campaign, party, or target location not found."
+
+    # 3. Unrevealed secret room in Player Mode -> 403 static detail
     res_secret_403 = client.post(
         f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
         headers=headers,
         json={"location_id": secret_loc.id},
     )
     assert res_secret_403.status_code == 403
+    assert res_secret_403.json()["detail"] == "Hidden locations require GM Mode."
 
-    # 4. Same-room no-op preserves physical stance
+    # 4. Same-room no-op preserves physical stance and pending arrival cue
     res_noop = client.post(
         f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
         headers=headers,
@@ -1061,8 +1130,9 @@ def test_npc_party_location_override_rest_and_invariants(
     )
     assert res_noop.status_code == 200
     assert res_noop.json()["character_states"][nyx.id]["physical_stance"] == "crouching"
+    assert res_noop.json()["character_states"][nyx.id]["join_meta"]["arrival_cue_pending"] is True
 
-    # 5. Valid move to Rooftop moves party + all members, resets stance, and keeps Nyx's solo plan paused
+    # 5. Valid move to Rooftop moves party + all members, resets stance, clears arrival cue, and keeps Nyx's solo plan paused
     res_move_rooftop = client.post(
         f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
         headers=headers,
@@ -1075,6 +1145,7 @@ def test_npc_party_location_override_rest_and_invariants(
     assert b_roof["character_states"][nyx.id]["current_location_id"] == locs[2].id
     assert b_roof["character_states"][vik.id]["current_location_id"] == locs[2].id
     assert b_roof["character_states"][nyx.id]["physical_stance"] == "standing"
+    assert b_roof["character_states"][nyx.id]["join_meta"]["arrival_cue_pending"] is False
     assert b_roof["character_states"][nyx.id]["movement_plan"]["status"] == "paused_in_npc_party"
 
     # 6. Move into player's room (Lobby) -> party plan enters paused_on_scene cleanly
@@ -1090,3 +1161,22 @@ def test_npc_party_location_override_rest_and_invariants(
     assert b_lobby["character_states"][nyx.id]["current_location_id"] == locs[0].id
     assert b_lobby["character_states"][vik.id]["current_location_id"] == locs[0].id
     assert lobby_party["movement_plan"]["status"] == "paused_on_scene"
+
+    # 7. Enabling GM Mode (unlock_lore=True) permits moving NPC party into secret location
+    res_gm = client.patch(
+        f"/api/campaigns/{camp_id}/world-settings",
+        headers=headers,
+        json={"unlock_lore": True},
+    )
+    assert res_gm.status_code == 200
+    res_secret_gm = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": secret_loc.id},
+    )
+    assert res_secret_gm.status_code == 200
+    b_secret = res_secret_gm.json()
+    secret_party = next(p for p in b_secret["current_world_snapshot"]["parties"] if p["id"] == npc_pid)
+    assert secret_party["location_id"] == secret_loc.id
+    assert b_secret["character_states"][nyx.id]["current_location_id"] == secret_loc.id
+    assert b_secret["character_states"][vik.id]["current_location_id"] == secret_loc.id

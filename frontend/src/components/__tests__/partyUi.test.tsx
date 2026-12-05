@@ -255,6 +255,49 @@ describe("Parties UI components (SSR markup)", () => {
     expect(html).toContain('class="field-input"');
     expect(html).toContain("Move…");
     expect(html).toContain("Move Party");
+    expect(html).not.toContain("party-relocate-select");
+
+    const soloNoPlayerHtml = renderToStaticMarkup(
+      <PartyManagementModal
+        isOpen
+        onClose={() => {}}
+        parties={[NPC_PARTY]}
+        activeLocationId={LOC_MAIN.id}
+        locations={[LOC_MAIN, LOC_CATWALK]}
+        presentCharacterIds={[KIRA.id]}
+        characterRecords={{ [KIRA.id]: KIRA, [NYX.id]: NYX, [VIKTOR.id]: VIKTOR }}
+        characterStates={BUNDLE.character_states!}
+        personaName="Merc"
+        onSubmitPartyTurn={() => {}}
+        onOverrideLocation={() => {}}
+        onOverrideCharacterLocation={() => {}}
+        onOverridePartyLocation={() => {}}
+        onCreateNpcParty={() => {}}
+        onDisbandNpcParty={() => {}}
+      />
+    );
+    expect(soloNoPlayerHtml.match(/Move Party/g)?.length ?? 0).toBe(1);
+
+    const noPartiesHtml = renderToStaticMarkup(
+      <PartyManagementModal
+        isOpen
+        onClose={() => {}}
+        parties={[]}
+        activeLocationId={LOC_MAIN.id}
+        locations={[LOC_MAIN, LOC_CATWALK]}
+        presentCharacterIds={[KIRA.id]}
+        characterRecords={{ [KIRA.id]: KIRA, [NYX.id]: NYX, [VIKTOR.id]: VIKTOR }}
+        characterStates={BUNDLE.character_states!}
+        personaName="Merc"
+        onSubmitPartyTurn={() => {}}
+        onOverrideLocation={() => {}}
+        onOverrideCharacterLocation={() => {}}
+        onOverridePartyLocation={() => {}}
+        onCreateNpcParty={() => {}}
+        onDisbandNpcParty={() => {}}
+      />
+    );
+    expect(noPartiesHtml).not.toContain("Move Party");
   });
 
   it("renders LocationOverrideButton as single button when alone and split button with party", () => {

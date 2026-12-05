@@ -1,8 +1,8 @@
 ---
 feature: map-schedule-codex-ux-polish
-target_version: TBD
+target_version: 0.88.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-05
 ---
 

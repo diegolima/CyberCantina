@@ -1,5 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import liveInspectorSource from "../LiveInspector.tsx?raw";
+import mapLocationPickerSource from "../map/MapLocationPickerModal.tsx?raw";
+import codexDetailPaneSource from "../world/codex/CodexDetailPane.tsx?raw";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { CampaignCharacterRelocateRow } from "../world/codexCharacter/CampaignCharacterRelocateRow";
 import { CampaignCharacterScheduleTab } from "../world/codexCharacter/CampaignCharacterScheduleTab";
@@ -8,6 +11,7 @@ import { WorldInspectorMapTab } from "../world/inspector/WorldInspectorBaseAndMa
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
+  LocationEdge,
   LocationNode,
   PersonaRecord,
 } from "../../types";
@@ -31,6 +35,45 @@ const LOC_DORM: LocationNode = {
   environmental_tags: ["dorm"],
   is_starting_location: false,
 };
+
+const LOC_SECRET: LocationNode = {
+  id: "loc_secret",
+  world_id: "w1",
+  name: "Hidden Attic",
+  summary: "Sealed loft",
+  description: "Dusty rafters.",
+  environmental_tags: ["secret"],
+  is_starting_location: false,
+};
+
+const EDGES_HUB_TO_DORM: LocationEdge[] = [
+  {
+    id: "edge_hub_dorm",
+    world_id: "w1",
+    from_location_id: LOC_HUB.id,
+    to_location_id: LOC_DORM.id,
+    direction_label: "North",
+    compass_direction: "N",
+    distance_meters: 80,
+    is_secret: false,
+    speed_modifier: 1,
+    obstacles: [],
+    is_blocked: false,
+  },
+  {
+    id: "edge_dorm_secret",
+    world_id: "w1",
+    from_location_id: LOC_DORM.id,
+    to_location_id: LOC_SECRET.id,
+    direction_label: "Trapdoor",
+    compass_direction: "N",
+    distance_meters: 10,
+    is_secret: true,
+    speed_modifier: 1,
+    obstacles: [],
+    is_blocked: false,
+  },
+];
 
 const LILLY: CharacterRecord = {
   id: "char_lilly",
@@ -297,5 +340,83 @@ describe("Map, Schedule & Codex UX Polish Regressions", () => {
     expect(relocateRowHtml).toContain("Move…");
     expect(relocateRowHtml).toContain("Study Group");
     expect(relocateRowHtml).not.toContain("<select");
+  });
+
+  it("filters secret origin locations in Player Mode and enables Move Here when another reachable location is selected", () => {
+    const html = renderToStaticMarkup(
+      <MapLocationPickerModal
+        isOpen={true}
+        pickerMode="single"
+        title="Relocate Lilly"
+        confirmLabel="Move Here"
+        disallowOriginConfirmation={true}
+        originLocationId={LOC_SECRET.id}
+        playerLocationId={LOC_HUB.id}
+        initialSelectedLocationIds={[LOC_DORM.id]}
+        locations={[LOC_HUB, LOC_DORM, LOC_SECRET]}
+        containers={[]}
+        edges={EDGES_HUB_TO_DORM}
+        unlockLore={false}
+        onConfirmSingle={() => {}}
+        onCancel={() => {}}
+      />
+    );
+
+    expect(html).not.toContain(LOC_SECRET.name);
+    expect(html).toContain("Hidden");
+    expect(html).toContain(LOC_DORM.name);
+    const confirmBtn =
+      html.match(/<button[^>]*class="btn btn-primary btn-sm"[^>]*>[\s\S]*?Move Here<\/button>/)?.[0] ??
+      "";
+    expect(confirmBtn).not.toBe("");
+    expect(confirmBtn).not.toMatch(/^<button[^>]*disabled/);
+  });
+
+  it("omits demographics and tag rows in CodexDossierHeader when empty", () => {
+    const emptyChar: CharacterRecord = {
+      ...LILLY,
+      species: "",
+      sex: "",
+      pronouns: "",
+      age: "",
+      tags: [],
+    };
+    const charHtml = renderToStaticMarkup(
+      <CodexDossierHeader kind="character" character={emptyChar} isPrimary={false} />
+    );
+    expect(charHtml).not.toContain("codex-badge-row--demographics");
+    expect(charHtml).not.toContain("codex-char-header-tags");
+
+    const emptyPersona: PersonaRecord = {
+      ...PERSONA,
+      species: "",
+      sex: "",
+      pronouns: "",
+      age: "",
+      tags: [],
+    };
+    const personaHtml = renderToStaticMarkup(
+      <CodexDossierHeader kind="persona" persona={emptyPersona} />
+    );
+    expect(personaHtml).not.toContain("codex-badge-row--demographics");
+    expect(personaHtml).not.toContain("codex-char-header-tags");
+  });
+
+  it("enforces source contracts for LiveInspector dirty guard, 4-path origin confirmation guard, and CodexDetailPane schedule context parity", () => {
+    expect(liveInspectorSource).toContain("onClose={requestPlainFullMapClose}");
+    expect(liveInspectorSource).toContain("onRequestClose={requestPlainFullMapClose}");
+    expect(liveInspectorSource).toContain("navHistory?.guardPrompt");
+    expect(liveInspectorSource).toContain("pendingFullMapAfterCloseRef.current = null;");
+
+    const canConfirmCalls = mapLocationPickerSource.match(/canConfirmSingle\(/g)?.length ?? 0;
+    expect(canConfirmCalls).toBeGreaterThanOrEqual(4);
+    expect(mapLocationPickerSource).toContain("createPortal(modalMarkup, document.body)");
+
+    const scheduleCtxPasses =
+      codexDetailPaneSource.match(/scheduleContext=\{scheduleContext\}/g)?.length ?? 0;
+    const scheduleDirtyPasses =
+      codexDetailPaneSource.match(/onScheduleDirtyChange=\{onScheduleDirtyChange\}/g)?.length ?? 0;
+    expect(scheduleCtxPasses).toBeGreaterThanOrEqual(2);
+    expect(scheduleDirtyPasses).toBeGreaterThanOrEqual(2);
   });
 });

@@ -1,8 +1,8 @@
 ---
 feature: map-schedule-codex-ux-polish
-target_version: TBD
+target_version: 0.88.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-05
 ---
 
@@ -120,6 +120,6 @@ last_updated: 2026-12-05
 ---
 
 ## Planned `../cybercantina-wiki` Updates (Apply at Merge Time)
-- [ ] **`Live-Inspector-Map-and-Timeline.md`**: Update manual character/party relocation documentation (1-step Map Location Picker for solo characters, Player Party, and NPC Parties; Codex → Map `← Return to ...` / Browser Back navigation; Character Dossier 3-line header badges; unsaved-changes guard on campaign map & schedule edits).
-- [ ] **`Playing-Directing-and-Mechanics.md`**: Update party & NPC relocation instructions to reflect `"Move Party"` and 1-step `"Move…"` map-picker relocation (including Player-Mode reachability filtering and automatic party removal when moving a single member).
-- [ ] **`First-Campaign-and-Interface-Tour.md`**: Update Character Dossier & Party Management UI descriptions for the 3-line badge layout, Schedule tab layout, and map-picker relocation buttons.
+- [x] **`Live-Inspector-Map-and-Timeline.md`**: Update manual character/party relocation documentation (1-step Map Location Picker for solo characters, Player Party, and NPC Parties; Codex → Map `← Return to ...` / Browser Back navigation; Character Dossier 3-line header badges; unsaved-changes guard on campaign map & schedule edits).
+- [x] **`Playing-Directing-and-Mechanics.md`**: Update party & NPC relocation instructions to reflect `"Move Party"` and 1-step `"Move…"` map-picker relocation (including Player-Mode reachability filtering and automatic party removal when moving a single member).
+- [x] **`First-Campaign-and-Interface-Tour.md`**: Update Character Dossier & Party Management UI descriptions for the 3-line badge layout, Schedule tab layout, and map-picker relocation buttons.

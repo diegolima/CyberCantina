@@ -553,6 +553,11 @@ class CampaignOverridesMixin:
         world = self.get_world(
             campaign.world_id, valid_turn_ids={t.id for t in branch_turns}, campaign_id=campaign.id
         )
+        valid_location_ids = {loc.id for loc in world.locations}
+        if target_loc.id not in valid_location_ids:
+            raise ValueError(
+                f"Location '{location_id}' is not active on this campaign branch."
+            )
         if not campaign.world_settings.unlock_lore:
             reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
             if target_loc.id not in reachable:
@@ -566,7 +571,7 @@ class CampaignOverridesMixin:
                 party.movement_plan,
                 target_loc.id,
                 world.edges,
-                valid_location_ids={loc.id for loc in world.locations},
+                valid_location_ids=valid_location_ids,
                 player_location_id=leaf_turn.world_snapshot.active_location_id,
                 world_timestamp=leaf_turn.world_snapshot.world_timestamp,
             )

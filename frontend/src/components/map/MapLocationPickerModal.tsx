@@ -114,28 +114,6 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     origPanY: 0,
   });
 
-  // Reset picker session when opened
-  useEffect(() => {
-    if (!isOpen) return;
-    setSearchQuery("");
-    if (pickerMode === "single") {
-      const initId = initialSelectedLocationIds[0] ?? null;
-      setSelectedLocId(initId);
-      const initLoc = locations.find((l) => l.id === initId);
-      setCurrentContainerId(initLoc?.container_id ?? null);
-      setPickedIds([]);
-    } else {
-      setPickedIds(initialSelectedLocationIds);
-      const focusLoc = locations.find(
-        (l) => l.id === (initialSelectedLocationIds[initialSelectedLocationIds.length - 1] ?? playerLocationId ?? originLocationId)
-      );
-      setCurrentContainerId(focusLoc?.container_id ?? null);
-      setSelectedLocId(null);
-    }
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, [isOpen]);
-
   const { filteredLocations, filteredContainers, filteredEdges } = useMemo(() => {
     if (unlockLore) {
       return { filteredLocations: locations, filteredContainers: containers, filteredEdges: edges };
@@ -174,6 +152,29 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     () => (originLocationId && locById.has(originLocationId) ? originLocationId : null),
     [originLocationId, locById]
   );
+
+  // Reset picker session when opened
+  useEffect(() => {
+    if (!isOpen) return;
+    setSearchQuery("");
+    if (pickerMode === "single") {
+      const initId = initialSelectedLocationIds[0] ?? null;
+      const initLoc = initId ? locById.get(initId) ?? null : null;
+      setSelectedLocId(initLoc ? initLoc.id : null);
+      setCurrentContainerId(initLoc?.container_id ?? null);
+      setPickedIds([]);
+    } else {
+      const visiblePicked = initialSelectedLocationIds.filter((id) => locById.has(id));
+      setPickedIds(visiblePicked);
+      const focusId =
+        visiblePicked[visiblePicked.length - 1] ?? playerLocationId ?? safeOriginLocationId;
+      const focusLoc = focusId ? locById.get(focusId) ?? null : null;
+      setCurrentContainerId(focusLoc?.container_id ?? null);
+      setSelectedLocId(null);
+    }
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [isOpen]);
 
   const projectedTopology = useMemo(
     () =>

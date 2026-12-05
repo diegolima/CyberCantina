@@ -1,15 +1,15 @@
 ---
 feature: map-schedule-codex-ux-polish
-target_version: TBD
+target_version: 0.88.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-05
 ---
 
 # Feature Requirements Document (FRD)
 ## Map, Schedule, Codex & Party Location UX Polish
 
-**Status:** In Progress (`TBD`)
+**Status:** Completed (`0.88.0`)
 
 ---
 
