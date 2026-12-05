@@ -331,10 +331,14 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
               }
             }
             onChange={(next) =>
-              setAppSettingsForm({
-                ...appSettingsForm,
-                model_routing: next,
-              })
+              setAppSettingsForm((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      model_routing: next,
+                    }
+                  : prev
+              )
             }
             defaultActorProfile={appSettingsForm.actor_profile}
             defaultClerkProfile={appSettingsForm.clerk_profile}

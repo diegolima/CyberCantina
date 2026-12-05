@@ -43,6 +43,34 @@ export interface RoutingRuleEditorModalProps {
   onClose: () => void;
 }
 
+/** Handle routing rule modal submission while blocking React portal event bubbling. */
+export function handleRoutingRuleFormSubmit(
+  e: Pick<React.FormEvent, "preventDefault" | "stopPropagation">,
+  opts: {
+    formInvalid: boolean;
+    draft: ModelRoutingRule;
+    useCustomClerk: boolean;
+    defaultClerkProfile: ModelProfile;
+    onSave: (updated: ModelRoutingRule) => void;
+  }
+): void {
+  e.preventDefault();
+  e.stopPropagation();
+  if (opts.formInvalid) return;
+  const cleanedName = opts.draft.name.trim() || "Routing Rule";
+  const finalRule: ModelRoutingRule = {
+    ...opts.draft,
+    name: cleanedName.slice(0, 60),
+    condition: opts.draft.condition.trim().slice(0, 600),
+    prompt_addendum: opts.draft.prompt_addendum.trim().slice(0, 600),
+    clerk_profile:
+      opts.draft.scope === "actor_and_clerk" && opts.useCustomClerk
+        ? opts.draft.clerk_profile ?? { ...opts.defaultClerkProfile }
+        : null,
+  };
+  opts.onSave(finalRule);
+}
+
 export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
   rule,
   isNew = false,
@@ -149,20 +177,13 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
   };
 
   const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (formInvalid) return;
-    const cleanedName = draft.name.trim() || "Routing Rule";
-    const finalRule: ModelRoutingRule = {
-      ...draft,
-      name: cleanedName.slice(0, 60),
-      condition: draft.condition.trim().slice(0, 600),
-      prompt_addendum: draft.prompt_addendum.trim().slice(0, 600),
-      clerk_profile:
-        draft.scope === "actor_and_clerk" && useCustomClerk
-          ? draft.clerk_profile ?? { ...defaultClerkProfile }
-          : null,
-    };
-    onSave(finalRule);
+    handleRoutingRuleFormSubmit(e, {
+      formInvalid,
+      draft,
+      useCustomClerk,
+      defaultClerkProfile,
+      onSave,
+    });
   };
 
   const modalTitle = isNew ? "Add Routing Rule" : "Edit Routing Rule";
@@ -173,7 +194,10 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={`${isNew ? "Add" : "Edit"} routing rule ${draft.name}`}
-      onClick={onClose}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
     >
       <div
         className="modal-panel routing-rule-modal"

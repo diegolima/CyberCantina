@@ -598,6 +598,7 @@ export const ModelRoutingPanel: React.FC<ModelRoutingPanelProps> = ({
 
       {editorState && (
         <RoutingRuleEditorModal
+          key={editorState.rule.id}
           rule={editorState.rule}
           isNew={editorState.mode === "create"}
           scope={scope}

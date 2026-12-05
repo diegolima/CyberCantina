@@ -1,5 +1,5 @@
 import ReactDOMServer from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   CharacterRecord,
   LlmCallTelemetry,
@@ -14,7 +14,11 @@ import type {
 import { STARTER_ROUTING_TEMPLATES } from "../../types";
 import { ProvidersProvider } from "../providers/ProvidersContext";
 import { ModelRoutingPanel } from "../auth/ModelRoutingPanel";
-import { RoutingRuleEditorModal } from "../auth/RoutingRuleEditorModal";
+import {
+  RoutingRuleEditorModal,
+  handleRoutingRuleFormSubmit,
+} from "../auth/RoutingRuleEditorModal";
+import routingRuleEditorSource from "../auth/RoutingRuleEditorModal.tsx?raw";
 import { InfoTooltip } from "../shared/InfoTooltip";
 import { TurnProseModelPill } from "../chat/TurnProseModelPill";
 import { ChatComposer } from "../chat/ChatComposer";
@@ -853,5 +857,85 @@ describe("Situational model routing helpers & SSR UI", () => {
         defaults
       )
     ).toBe("Route: Primary Model (primary-actor-12b)");
+  });
+
+  it("stops React portal event propagation when submitting or closing RoutingRuleEditorModal", () => {
+    const starter = instantiateRuleFromTemplate(
+      STARTER_ROUTING_TEMPLATES[0],
+      DEFAULT_ACTOR
+    );
+    const updatedDraft: ModelRoutingRule = {
+      ...starter,
+      name: "  Custom Starter Rule  ",
+      condition: "  Intimate scene  ",
+      prompt_addendum: "  Keep tone warm.  ",
+      actor_profile: {
+        ...starter.actor_profile,
+        provider_id: "prov-alt",
+        model: "chosen-model-24b",
+      },
+    };
+
+    const preventDefault = vi.fn();
+    const stopPropagation = vi.fn();
+    const onSave = vi.fn();
+
+    handleRoutingRuleFormSubmit(
+      { preventDefault, stopPropagation },
+      {
+        formInvalid: false,
+        draft: updatedDraft,
+        useCustomClerk: false,
+        defaultClerkProfile: DEFAULT_CLERK,
+        onSave,
+      }
+    );
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: starter.id,
+        name: "Custom Starter Rule",
+        condition: "Intimate scene",
+        prompt_addendum: "Keep tone warm.",
+        clerk_profile: null,
+        actor_profile: expect.objectContaining({
+          provider_id: "prov-alt",
+          model: "chosen-model-24b",
+        }),
+      })
+    );
+
+    // Invalid form submissions must still block portal bubbling to AdminModelsTab's outer <form>
+    const invalidPreventDefault = vi.fn();
+    const invalidStopPropagation = vi.fn();
+    const invalidOnSave = vi.fn();
+
+    handleRoutingRuleFormSubmit(
+      {
+        preventDefault: invalidPreventDefault,
+        stopPropagation: invalidStopPropagation,
+      },
+      {
+        formInvalid: true,
+        draft: updatedDraft,
+        useCustomClerk: false,
+        defaultClerkProfile: DEFAULT_CLERK,
+        onSave: invalidOnSave,
+      }
+    );
+
+    expect(invalidPreventDefault).toHaveBeenCalledTimes(1);
+    expect(invalidStopPropagation).toHaveBeenCalledTimes(1);
+    expect(invalidOnSave).not.toHaveBeenCalled();
+
+    // Ensure modal source wires <form onSubmit={handleSubmit}> -> handleRoutingRuleFormSubmit and stops backdrop clicks
+    expect(routingRuleEditorSource).toContain("onSubmit={handleSubmit}");
+    expect(routingRuleEditorSource).toContain("handleRoutingRuleFormSubmit(e,");
+    expect(routingRuleEditorSource).toMatch(
+      /routing-rule-backdrop[\s\S]*?e\.stopPropagation\(\);\s*onClose\(\);/
+    );
   });
 });
