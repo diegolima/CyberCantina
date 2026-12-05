@@ -24,8 +24,10 @@ from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.providers.resolver import ProviderUnavailableError
 from app.schemas.routing import (
     RoutingClassificationLLMOutput,
+    RoutingClassifierMode,
     RoutingMatchSource,
     RuleClassificationScore,
+    RuleClassificationSnapshot,
     TurnRoutingDecision,
 )
 from app.schemas.turn import TurnNodeRecord
@@ -328,6 +330,34 @@ def resolve_rule_profiles(
     return eff_actor, default_clerk, False, None
 
 
+def build_classification_snapshots(
+    rules: Sequence[ModelRoutingRule],
+    scores: Sequence[RuleClassificationScore],
+) -> list[RuleClassificationSnapshot]:
+    """Build immutable per-rule score snapshots across all active LLM-scorable rules."""
+    scorable = get_llm_scorable_rules(rules)
+    if not scorable:
+        return []
+    score_by_id = {s.rule_id: s for s in scores}
+    snapshots: list[RuleClassificationSnapshot] = []
+    for rule in scorable:
+        sc = score_by_id.get(rule.id)
+        conf = float(sc.confidence) if sc is not None else 0.0
+        reason = sc.reason if sc is not None else ""
+        snapshots.append(
+            RuleClassificationSnapshot(
+                rule_id=rule.id,
+                rule_name=rule.name,
+                confidence=conf,
+                threshold=rule.confidence_threshold,
+                strict=bool(rule.strict_no_primary_fallback),
+                passed=conf >= rule.confidence_threshold,
+                reason=reason,
+            )
+        )
+    return snapshots
+
+
 def build_primary_execution(
     default_actor: ModelProfile,
     default_clerk: ModelProfile,
@@ -335,6 +365,11 @@ def build_primary_execution(
     source: RoutingMatchSource = "primary",
     reason: str = "",
     warning: str | None = None,
+    classification_scores: Sequence[RuleClassificationSnapshot] = (),
+    classifier_mode: RoutingClassifierMode | None = None,
+    classifier_model: str | None = None,
+    classifier_latency_ms: int | None = None,
+    sticky_preemption_blocked_rule_name: str | None = None,
 ) -> ResolvedRouteExecution:
     resolved_ep = default_actor.resolved
     return ResolvedRouteExecution(
@@ -352,6 +387,11 @@ def build_primary_execution(
             actor_provider_name=resolved_ep.provider_name if resolved_ep else None,
             actor_provider_color=resolved_ep.provider_color if resolved_ep else None,
             clerk_swapped=False,
+            classification_scores=list(classification_scores),
+            classifier_mode=classifier_mode,
+            classifier_model=classifier_model,
+            classifier_latency_ms=classifier_latency_ms,
+            sticky_preemption_blocked_rule_name=sticky_preemption_blocked_rule_name,
         ),
         actor_profile=default_actor,
         clerk_profile=default_clerk,
@@ -373,6 +413,11 @@ def build_rule_execution(
     fallback_reason: str | None = None,
     warning: str | None = None,
     force_clerk_swap: bool = False,
+    classification_scores: Sequence[RuleClassificationSnapshot] = (),
+    classifier_mode: RoutingClassifierMode | None = None,
+    classifier_model: str | None = None,
+    classifier_latency_ms: int | None = None,
+    sticky_preemption_blocked_rule_name: str | None = None,
 ) -> ResolvedRouteExecution:
     actor_prof, clerk_prof, clerk_swapped, avail_warning = resolve_rule_profiles(
         rule,
@@ -387,6 +432,11 @@ def build_rule_execution(
             source="primary",
             reason="",
             warning=avail_warning,
+            classification_scores=classification_scores,
+            classifier_mode=classifier_mode,
+            classifier_model=classifier_model,
+            classifier_latency_ms=classifier_latency_ms,
+            sticky_preemption_blocked_rule_name=sticky_preemption_blocked_rule_name,
         )
     resolved_ep = actor_prof.resolved
     combined_warning = warning or avail_warning
@@ -409,6 +459,11 @@ def build_rule_execution(
             actor_provider_name=resolved_ep.provider_name if resolved_ep else None,
             actor_provider_color=resolved_ep.provider_color if resolved_ep else None,
             clerk_swapped=clerk_swapped,
+            classification_scores=list(classification_scores),
+            classifier_mode=classifier_mode,
+            classifier_model=classifier_model,
+            classifier_latency_ms=classifier_latency_ms,
+            sticky_preemption_blocked_rule_name=sticky_preemption_blocked_rule_name,
         ),
         actor_profile=actor_prof,
         clerk_profile=clerk_prof,
@@ -424,6 +479,7 @@ def resolve_fallback_rule(
     default_clerk: ModelProfile,
     fallback_reason: str,
     force_clerk_swap: bool = False,
+    prior_decision: TurnRoutingDecision | None = None,
 ) -> ResolvedRouteExecution | None:
     """Resolve the configured reactive hard-block fallback rule if global routing is enabled."""
     if not config.enabled or not config.fallback_rule_id:
@@ -442,6 +498,13 @@ def resolve_fallback_rule(
         fallback_triggered=True,
         fallback_reason=fallback_reason,
         force_clerk_swap=force_clerk_swap,
+        classification_scores=prior_decision.classification_scores if prior_decision else (),
+        classifier_mode=prior_decision.classifier_mode if prior_decision else None,
+        classifier_model=prior_decision.classifier_model if prior_decision else None,
+        classifier_latency_ms=prior_decision.classifier_latency_ms if prior_decision else None,
+        sticky_preemption_blocked_rule_name=(
+            prior_decision.sticky_preemption_blocked_rule_name if prior_decision else None
+        ),
     )
 
 
@@ -541,8 +604,22 @@ def finalize_classification_or_sticky(
     location_changed: bool,
     release_sticky_route: bool,
     classifier_warning: str | None = None,
+    classifier_mode: RoutingClassifierMode | None = None,
+    classifier_model: str | None = None,
+    classifier_latency_ms: int | None = None,
 ) -> ResolvedRouteExecution:
     """Resolve winning rule from classifier scores, falling back to sticky cooldown or Primary."""
+    snapshots = (
+        build_classification_snapshots(routing_config.rules, scores)
+        if (
+            scores
+            or (
+                classifier_mode in ("phase1_piggyback", "standalone")
+                and not classifier_warning
+            )
+        )
+        else []
+    )
     sticky = resolve_sticky_carryover(
         routing_config.rules,
         parent_routing,
@@ -550,6 +627,7 @@ def finalize_classification_or_sticky(
         release_sticky_route=release_sticky_route,
     )
     winning_rule, winning_score = select_winning_rule(routing_config.rules, scores)
+    blocked_rule_name: str | None = None
     if winning_rule is not None and winning_score is not None:
         # Protect active strict sticky cooldown from being preempted by non-strict matches.
         if not (
@@ -566,7 +644,12 @@ def finalize_classification_or_sticky(
                 reason=winning_score.reason or f"Matched rule '{winning_rule.name}'.",
                 sticky_cooldown_remaining=winning_rule.cooldown_turns,
                 warning=classifier_warning,
+                classification_scores=snapshots,
+                classifier_mode=classifier_mode,
+                classifier_model=classifier_model,
+                classifier_latency_ms=classifier_latency_ms,
             )
+        blocked_rule_name = winning_rule.name
 
     if sticky is not None:
         sticky_rule, remaining = sticky
@@ -579,6 +662,11 @@ def finalize_classification_or_sticky(
             reason=f"Continuing route '{sticky_rule.name}' during scene cooldown.",
             sticky_cooldown_remaining=remaining,
             warning=classifier_warning,
+            classification_scores=snapshots,
+            classifier_mode=classifier_mode,
+            classifier_model=classifier_model,
+            classifier_latency_ms=classifier_latency_ms,
+            sticky_preemption_blocked_rule_name=blocked_rule_name,
         )
 
     return build_primary_execution(
@@ -587,150 +675,25 @@ def finalize_classification_or_sticky(
         source="primary",
         reason="",
         warning=classifier_warning,
+        classification_scores=snapshots,
+        classifier_mode=classifier_mode,
+        classifier_model=classifier_model,
+        classifier_latency_ms=classifier_latency_ms,
     )
 
 
-def resolve_chapter_routing_sync(
-    *,
-    turns: Sequence[TurnNodeRecord],
-    routing_config: ModelRoutingConfig,
-    default_actor: ModelProfile,
-    default_clerk: ModelProfile,
-    routing_mode: str = "auto",
-    routing_rule_id: str | None = None,
-    steering_note: str = "",
-) -> tuple[ResolvedRouteExecution, bool]:
-    """Zero-LLM-call chapter routing resolver (inheritance + fast-triggers).
-
-    Returns ``(execution, classification_deferred)`` where ``classification_deferred`` is True
-    when ``routing_mode == 'auto'`` found no inherited/fast-trigger match and LLM rules exist.
-    """
-    if routing_mode == "primary":
-        return (
-            build_primary_execution(
-                default_actor,
-                default_clerk,
-                source="turn_override",
-                reason="Manual override to Primary model for chapter.",
-            ),
-            False,
-        )
-    if not routing_config.enabled:
-        return (
-            build_primary_execution(
-                default_actor,
-                default_clerk,
-                source="turn_override" if routing_mode == "rule" else "primary",
-                warning=(
-                    "Situational Model Routing is disabled; using Primary model."
-                    if routing_mode == "rule"
-                    else None
-                ),
-            ),
-            False,
-        )
-    if routing_mode == "rule":
-        rule = find_rule_by_id(routing_config.rules, routing_rule_id)
-        if rule is not None and rule.enabled:
-            return (
-                build_rule_execution(
-                    rule,
-                    default_actor=default_actor,
-                    default_clerk=default_clerk,
-                    source="turn_override",
-                    confidence=1.0,
-                    reason=f"Selected routing rule '{rule.name}' for chapter.",
-                ),
-                False,
-            )
-        return (
-            build_primary_execution(
-                default_actor,
-                default_clerk,
-                source="turn_override",
-                warning="Selected chapter routing rule was not found or disabled; using Primary model.",
-            ),
-            False,
-        )
-
-    if not any(r.enabled for r in routing_config.rules):
-        return build_primary_execution(default_actor, default_clerk, source="primary"), False
-
-    matched_rule_ids = {
-        t.routing.rule_id
-        for t in turns
-        if t.routing is not None and t.routing.rule_id
+_CHAPTER_ROUTING_EXPORTS = frozenset(
+    {
+        "build_chapter_default_execution",
+        "build_chapter_routing_digest",
+        "resolve_chapter_routing_sync",
     }
-    if matched_rule_ids:
-        for strict_pass in (True, False):
-            for rule in routing_config.rules:
-                if (
-                    rule.enabled
-                    and bool(rule.strict_no_primary_fallback) is strict_pass
-                    and rule.id in matched_rule_ids
-                ):
-                    return (
-                        build_rule_execution(
-                            rule,
-                            default_actor=default_actor,
-                            default_clerk=default_clerk,
-                            source="chapter_inherited",
-                            confidence=1.0,
-                            reason=f"Inherited rule '{rule.name}' from turns in this chapter.",
-                        ),
-                        False,
-                    )
-
-    combined_text = "\n".join(
-        part
-        for part in [
-            steering_note.strip(),
-            *[t.user_message for t in turns if t.user_message],
-        ]
-        if part
-    )
-    fast_match = match_fast_trigger(
-        routing_config.rules,
-        user_message=combined_text,
-        narrative_mode="standard",
-    )
-    if fast_match is not None:
-        matched_rule, fast_reason = fast_match
-        return (
-            build_rule_execution(
-                matched_rule,
-                default_actor=default_actor,
-                default_clerk=default_clerk,
-                source="fast_trigger",
-                confidence=1.0,
-                reason=fast_reason,
-            ),
-            False,
-        )
-
-    has_llm_rules = bool(get_llm_scorable_rules(routing_config.rules))
-    return build_primary_execution(default_actor, default_clerk, source="primary"), has_llm_rules
+)
 
 
-def build_chapter_routing_digest(
-    turns: Sequence[TurnNodeRecord],
-    *,
-    steering_note: str = "",
-    max_chars: int = 2400,
-) -> str:
-    """Construct a compact bounded digest of an unrouted chapter span for single-pass classification."""
-    lines: list[str] = []
-    if steering_note.strip():
-        lines.append(f"Author Steering: {steering_note.strip()[:240]}")
-    used = sum(len(line) for line in lines)
-    for t in turns:
-        if t.actor_id == "__arrival__":
-            continue
-        u = " ".join((t.user_message or "").split())[:140]
-        p = " ".join((t.raw_prose or "").split())[:200]
-        piece = f"Turn #{t.depth_index}: {u} -> {p}".strip()
-        if used + len(piece) > max_chars and lines:
-            break
-        lines.append(piece[:max_chars])
-        used += len(piece) + 1
-    return "\n".join(lines)
+def __getattr__(name: str) -> object:
+    if name in _CHAPTER_ROUTING_EXPORTS:
+        from app.engine import chapter_routing
+
+        return getattr(chapter_routing, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

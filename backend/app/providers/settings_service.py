@@ -67,6 +67,12 @@ def apply_settings(
             ("embedding", updated.embedding_profile),
         ):
             _require_system_provider(store, profile.provider_id, role)
+        if updated.chapter_actor_profile is not None:
+            _require_system_provider(
+                store,
+                updated.chapter_actor_profile.provider_id,
+                "Chapter Novelization",
+            )
         if updated.model_routing.classifier_profile is not None:
             _require_system_provider(
                 store,
@@ -117,6 +123,10 @@ def apply_settings(
             settings.allow_user_prompt_storytelling = updated.allow_user_prompt_storytelling
             settings.allow_user_prompt_cognition = updated.allow_user_prompt_cognition
             settings.allow_user_prompt_wizards = updated.allow_user_prompt_wizards
+            settings.chapter_actor_profile = updated.chapter_actor_profile
+            settings.chapter_max_tokens = updated.chapter_max_tokens
+            settings.chapter_context_size = updated.chapter_context_size
+            settings.chapter_temperature = updated.chapter_temperature
             settings.model_routing = updated.model_routing
             settings.settings_revision = settings.settings_revision + 1
             persist(settings)

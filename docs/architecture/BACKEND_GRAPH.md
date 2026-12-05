@@ -14,6 +14,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.affective` | `app.schemas` |
 | `app.engine.affective_engine` | `app.engine.affective`, `app.schemas` |
 | `app.engine.chapter_novelizer` | `app.config`, `app.engine.llm_client`, `app.prompts`, `app.schemas`, `app.security` |
+| `app.engine.chapter_routing` | `app.config`, `app.engine.model_router`, `app.schemas` |
 | `app.engine.char_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.character_agent` | `app.config`, `app.engine.affective_engine`, `app.engine.char_agent`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas` |
 | `app.engine.choices` | `app.engine.phase1_pre`, `app.schemas` |
@@ -28,7 +29,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.llm` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.llm_client` | `app.config`, `app.engine.llm`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.mentions` | `app.schemas` |
-| `app.engine.model_router` | `app.config`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
+| `app.engine.model_router` | `app.config`, `app.engine.chapter_routing`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.movement` | `app.engine.world_clock`, `app.schemas` |
 | `app.engine.parties` | `app.engine.movement`, `app.schemas` |
 | `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
@@ -47,7 +48,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.main` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.llm_client`, `app.housekeeping`, `app.providers`, `app.routers`, `app.security` |
 | `app.prompts` | *(leaf / none)* |
 | `app.providers` | `app.config`, `app.db`, `app.schemas`, `app.security` |
-| `app.routers` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.affective_engine`, `app.engine.chapter_novelizer`, `app.engine.choices`, `app.engine.clerk_placement`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.gm_tools`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase1_pre`, `app.engine.phase2_context`, `app.engine.phase3_actor`, `app.engine.phase3_cognition`, `app.engine.phase4_clerk`, `app.engine.phase4_prose`, `app.engine.phase5_clerk`, `app.engine.prop_spawn`, `app.engine.routine_extractor`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.housekeeping`, `app.prompts`, `app.providers`, `app.schemas`, `app.security`, `app.services`, `app.wizards` |
+| `app.routers` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.affective_engine`, `app.engine.chapter_novelizer`, `app.engine.chapter_routing`, `app.engine.choices`, `app.engine.clerk_placement`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.gm_tools`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase1_pre`, `app.engine.phase2_context`, `app.engine.phase3_actor`, `app.engine.phase3_cognition`, `app.engine.phase4_clerk`, `app.engine.phase4_prose`, `app.engine.phase5_clerk`, `app.engine.prop_spawn`, `app.engine.routine_extractor`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.housekeeping`, `app.prompts`, `app.providers`, `app.schemas`, `app.security`, `app.services`, `app.wizards` |
 | `app.schemas` | `app.config` |
 | `app.security` | *(leaf / none)* |
 | `app.services` | `app.config`, `app.db`, `app.dependencies`, `app.schemas`, `app.security`, `app.wizards` |
@@ -85,6 +86,9 @@ graph TD
     app.engine.chapter_novelizer --> app.prompts
     app.engine.chapter_novelizer --> app.schemas
     app.engine.chapter_novelizer --> app.security
+    app.engine.chapter_routing --> app.config
+    app.engine.chapter_routing --> app.engine.model_router
+    app.engine.chapter_routing --> app.schemas
     app.engine.char_agent --> app.config
     app.engine.char_agent --> app.engine.affective_engine
     app.engine.char_agent --> app.engine.llm_client
@@ -190,6 +194,7 @@ graph TD
     app.engine.llm_client --> app.security
     app.engine.mentions --> app.schemas
     app.engine.model_router --> app.config
+    app.engine.model_router --> app.engine.chapter_routing
     app.engine.model_router --> app.engine.llm_client
     app.engine.model_router --> app.engine.telemetry
     app.engine.model_router --> app.prompts
@@ -297,6 +302,7 @@ graph TD
     app.routers --> app.dependencies
     app.routers --> app.engine.affective_engine
     app.routers --> app.engine.chapter_novelizer
+    app.routers --> app.engine.chapter_routing
     app.routers --> app.engine.choices
     app.routers --> app.engine.clerk_placement
     app.routers --> app.engine.gm_codex

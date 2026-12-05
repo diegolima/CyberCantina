@@ -50,6 +50,11 @@ def _extract_turns(
                         "rule_id": None,
                         "warning": None,
                         "sticky_cooldown_remaining": 0,
+                        "classification_scores": [],
+                        "classifier_mode": None,
+                        "classifier_model": None,
+                        "classifier_latency_ms": None,
+                        "sticky_preemption_blocked_rule_name": None,
                     }
                 )
                 t["routing_json"] = sanitized_rt.model_dump_json()

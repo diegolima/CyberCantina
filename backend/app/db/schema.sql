@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS user_model_settings (
     gm_temperature REAL NULL,
     gm_max_tokens INTEGER NULL,
     gm_tools_enabled INTEGER NULL,
+    chapter_actor_profile_json TEXT NULL,
     chapter_max_tokens INTEGER NULL,
     chapter_context_size INTEGER NULL,
     chapter_temperature REAL NULL,

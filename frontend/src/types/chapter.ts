@@ -5,7 +5,7 @@ export type ChapterStatus = "draft" | "generating" | "ready" | "error";
 export type ChapterPovMode = "third_person" | "first_person" | "second_person";
 export type ChapterLengthPreset = "concise" | "standard" | "detailed";
 export type ChapterMergeDirection = "prev" | "next";
-export type ChapterRoutingMode = "auto" | "primary" | "rule";
+export type ChapterRoutingMode = "auto" | "chapter_default" | "primary" | "rule";
 
 export interface CampaignChapterRecord {
   id: string;

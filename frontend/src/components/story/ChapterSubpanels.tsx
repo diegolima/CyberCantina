@@ -7,10 +7,15 @@ import type {
   ModelRoutingConfig,
   TurnNodeRecord,
 } from "../../types";
+import {
+  buildChapterRouteOptions,
+  type ChapterModelDefaults,
+} from "./chapterHelpers";
 
 export interface ChapterRegenPanelProps {
   selectedChapter: CampaignChapterRecord;
   routingConfig: ModelRoutingConfig | null;
+  chapterModelDefaults?: ChapterModelDefaults | null;
   regenPov: ChapterPovMode;
   regenLength: ChapterLengthPreset;
   regenSteering: string;
@@ -30,6 +35,7 @@ export interface ChapterRegenPanelProps {
 export const ChapterRegenPanel: React.FC<ChapterRegenPanelProps> = ({
   selectedChapter,
   routingConfig,
+  chapterModelDefaults = null,
   regenPov,
   regenLength,
   regenSteering,
@@ -44,7 +50,9 @@ export const ChapterRegenPanel: React.FC<ChapterRegenPanelProps> = ({
   onChangeConfirmOverwrite,
   onCancel,
   onStartGeneration,
-}) => (
+}) => {
+  const routeOptions = buildChapterRouteOptions(routingConfig, chapterModelDefaults);
+  return (
   <div className="story-chapter-subpanel">
     <div className="chapter-create-options-grid">
       <div className="form-group">
@@ -82,7 +90,7 @@ export const ChapterRegenPanel: React.FC<ChapterRegenPanelProps> = ({
         placeholder="Optional tone, focus, or pacing direction..."
       />
     </div>
-    {routingConfig?.enabled && routingConfig.rules.some((r) => r.enabled) && (
+    {routeOptions.length > 0 && (
       <div className="form-group">
         <label htmlFor="chapter-regen-route">Model Route</label>
         <select
@@ -91,15 +99,11 @@ export const ChapterRegenPanel: React.FC<ChapterRegenPanelProps> = ({
           value={regenRouteOverride}
           onChange={(e) => onChangeRouteOverride(e.target.value)}
         >
-          <option value="auto">Auto (Inherit turns / Classify)</option>
-          <option value="primary">Force Primary Model</option>
-          {routingConfig.rules
-            .filter((r) => r.enabled)
-            .map((r) => (
-              <option key={r.id} value={r.id}>
-                Rule: {r.name} ({r.actor_profile.model})
-              </option>
-            ))}
+          {routeOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
         </select>
       </div>
     )}
@@ -139,7 +143,8 @@ export const ChapterRegenPanel: React.FC<ChapterRegenPanelProps> = ({
       </button>
     </div>
   </div>
-);
+  );
+};
 
 export interface ChapterBoundaryPanelProps {
   selectedChapter: CampaignChapterRecord;

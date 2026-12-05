@@ -9,14 +9,22 @@ import {
   RotateCcw,
   ScrollText,
 } from "lucide-react";
-import type { AgentDispatchMode, DisclosureDetectionMode } from "../../types";
+import type {
+  AgentDispatchMode,
+  DisclosureDetectionMode,
+  ModelProfile,
+} from "../../types";
 import {
   BEHAVIOR_CARD_META,
   type BehaviorIconKey,
 } from "../../utils/profilePreferences";
 import { IntegerField } from "../models/IntegerField";
+import {
+  type ChapterBehaviorValues,
+  ProfileChapterBehaviorCard,
+} from "./ProfileChapterBehaviorCard";
 
-export interface ProfileBehaviorValues {
+export interface ProfileBehaviorValues extends ChapterBehaviorValues {
   workingMemoryTurns: number;
   minWorkingMemoryTurns: number;
   lodSummaryChunks: number;
@@ -31,9 +39,6 @@ export interface ProfileBehaviorValues {
   gmTemperature: number;
   gmMaxTokens: number;
   gmToolsEnabled: boolean;
-  chapterMaxTokens?: number;
-  chapterContextSize?: number | null;
-  chapterTemperature?: number;
 }
 
 export interface ProfileBehaviorCardsProps {
@@ -41,6 +46,8 @@ export interface ProfileBehaviorCardsProps {
   defaults: ProfileBehaviorValues;
   isLocked: boolean;
   clerkMirrorsActor?: boolean;
+  singleUserMode?: boolean;
+  defaultActorProfile?: ModelProfile | null;
   onChangeField: <K extends keyof ProfileBehaviorValues>(
     key: K,
     value: ProfileBehaviorValues[K],
@@ -102,6 +109,8 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
   defaults,
   isLocked,
   clerkMirrorsActor = false,
+  singleUserMode = false,
+  defaultActorProfile = null,
   onChangeField,
   onFieldBlurSettled,
   onBehaviorInvalidChange,
@@ -111,44 +120,15 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
   const gmRoleSelectId = useId();
   const gmTempInputId = useId();
   const gmToolsCheckboxId = useId();
-  const chapterTempInputId = useId();
-  const chapterCtxInputId = useId();
-
-  const chapterMaxTokensVal = values.chapterMaxTokens ?? defaults.chapterMaxTokens ?? 4096;
-  const chapterMaxTokensDefault = defaults.chapterMaxTokens ?? 4096;
-  const chapterCtxVal = values.chapterContextSize ?? null;
-  const chapterCtxDefault = defaults.chapterContextSize ?? null;
-  const chapterTempVal = values.chapterTemperature ?? defaults.chapterTemperature ?? 0.7;
-  const chapterTempDefault = defaults.chapterTemperature ?? 0.7;
 
   const [gmTempDraft, setGmTempDraft] = useState(values.gmTemperature.toFixed(2).replace(/\.?0+$/, (m) => (m === ".00" ? ".0" : m)));
   const [gmTempFocused, setGmTempFocused] = useState(false);
-  const [chapterTempDraft, setChapterTempDraft] = useState(
-    chapterTempVal.toFixed(2).replace(/\.?0+$/, (m) => (m === ".00" ? ".0" : m))
-  );
-  const [chapterTempFocused, setChapterTempFocused] = useState(false);
-  const [chapterCtxDraft, setChapterCtxDraft] = useState(
-    chapterCtxVal !== null ? String(chapterCtxVal) : ""
-  );
-  const [chapterCtxFocused, setChapterCtxFocused] = useState(false);
 
   useEffect(() => {
     if (!gmTempFocused) {
       setGmTempDraft(String(values.gmTemperature));
     }
   }, [values.gmTemperature, gmTempFocused]);
-
-  useEffect(() => {
-    if (!chapterTempFocused) {
-      setChapterTempDraft(String(chapterTempVal));
-    }
-  }, [chapterTempVal, chapterTempFocused]);
-
-  useEffect(() => {
-    if (!chapterCtxFocused) {
-      setChapterCtxDraft(chapterCtxVal !== null ? String(chapterCtxVal) : "");
-    }
-  }, [chapterCtxVal, chapterCtxFocused]);
 
   const parsedGmTemp = (() => {
     const trimmed = gmTempDraft.trim();
@@ -158,25 +138,6 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
     return Math.round(num * 100) / 100;
   })();
   const gmTempValid = parsedGmTemp !== null;
-
-  const parsedChapterTemp = (() => {
-    const trimmed = chapterTempDraft.trim();
-    if (!trimmed) return null;
-    const num = Number(trimmed);
-    if (!Number.isFinite(num) || num < 0 || num > 2) return null;
-    return Math.round(num * 100) / 100;
-  })();
-  const chapterTempValid = parsedChapterTemp !== null;
-
-  const parsedChapterCtx = (() => {
-    const trimmed = chapterCtxDraft.trim();
-    if (!trimmed) return { valid: true, value: null as number | null };
-    const num = Number(trimmed);
-    if (!Number.isInteger(num) || num < 4096 || num > 131072) {
-      return { valid: false, value: null as number | null };
-    }
-    return { valid: true, value: num };
-  })();
 
   const [invalidMap, setInvalidMap] = useState<Record<string, boolean>>({});
 
@@ -192,14 +153,6 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
   useEffect(() => {
     setFieldValidity("gmTemperature", gmTempValid);
   }, [gmTempValid, setFieldValidity]);
-
-  useEffect(() => {
-    setFieldValidity("chapterTemperature", chapterTempValid);
-  }, [chapterTempValid, setFieldValidity]);
-
-  useEffect(() => {
-    setFieldValidity("chapterContextSize", parsedChapterCtx.valid);
-  }, [parsedChapterCtx.valid, setFieldValidity]);
 
   useEffect(() => {
     const count = Object.values(invalidMap).filter(Boolean).length;
@@ -741,154 +694,19 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
         </div>
       </section>
 
-      <section className="behavior-card">
-        {renderCardHeader("chapters")}
-        <div className="behavior-card-body">
-          <IntegerField
-            label="Chapter Max Output Tokens"
-            value={chapterMaxTokensVal}
-            min={512}
-            max={16384}
-            disabled={isLocked}
-            hint="Maximum output tokens per novel chapter generation pass (512–16384, default 4096)."
-            onCommit={(v) => onChangeField("chapterMaxTokens", v)}
-            onBlurSettled={onFieldBlurSettled}
-            onValidityChange={(valid) => setFieldValidity("chapterMaxTokens", valid)}
-            labelAction={
-              <FieldResetButton
-                fieldLabel="Chapter Max Output Tokens"
-                defaultDisplay={String(chapterMaxTokensDefault)}
-                visible={!isLocked && chapterMaxTokensVal !== chapterMaxTokensDefault}
-                onReset={() =>
-                  onChangeField("chapterMaxTokens", chapterMaxTokensDefault, {
-                    immediate: true,
-                  })
-                }
-              />
-            }
-          />
-
-          <div className="form-group">
-            <div className="behavior-field-label-row">
-              <label htmlFor={chapterCtxInputId}>
-                Chapter Context Window Override (Tokens)
-              </label>
-              <FieldResetButton
-                fieldLabel="Chapter Context Window Override"
-                defaultDisplay={
-                  chapterCtxDefault !== null ? String(chapterCtxDefault) : "Inherit Actor"
-                }
-                visible={!isLocked && chapterCtxVal !== chapterCtxDefault}
-                onReset={() => {
-                  setChapterCtxDraft(
-                    chapterCtxDefault !== null ? String(chapterCtxDefault) : ""
-                  );
-                  onChangeField("chapterContextSize", chapterCtxDefault, {
-                    immediate: true,
-                  });
-                }}
-              />
-            </div>
-            <input
-              id={chapterCtxInputId}
-              type="text"
-              inputMode="numeric"
-              className={`field-input ${!parsedChapterCtx.valid ? "nsf-input--invalid" : ""}`}
-              value={chapterCtxDraft}
-              placeholder="Inherit Actor context size"
-              disabled={isLocked}
-              onFocus={() => setChapterCtxFocused(true)}
-              onBlur={() => {
-                setChapterCtxFocused(false);
-                if (!parsedChapterCtx.valid) {
-                  setChapterCtxDraft(chapterCtxVal !== null ? String(chapterCtxVal) : "");
-                } else if (parsedChapterCtx.value !== chapterCtxVal) {
-                  onChangeField("chapterContextSize", parsedChapterCtx.value);
-                }
-                onFieldBlurSettled?.();
-              }}
-              onChange={(e) => {
-                const raw = e.target.value;
-                setChapterCtxDraft(raw);
-                const t = raw.trim();
-                if (!t) {
-                  onChangeField("chapterContextSize", null);
-                } else {
-                  const num = Number(t);
-                  if (Number.isInteger(num) && num >= 4096 && num <= 131072) {
-                    onChangeField("chapterContextSize", num);
-                  }
-                }
-              }}
-            />
-            <div className="form-hint" style={{ fontSize: "0.7rem" }}>
-              Optional (4096–131072). Leave blank to inherit your Actor context size (recommended for local Ollama so chapter generation does not reload VRAM). Oversized chapters automatically fall back to multi-chunk drafting.
-            </div>
-            {!parsedChapterCtx.valid && (
-              <div className="nsf-error" role="alert">
-                Leave blank to inherit Actor, or enter an integer between 4096 and 131072.
-              </div>
-            )}
-          </div>
-
-          <div className="form-group">
-            <div className="behavior-field-label-row">
-              <label htmlFor={chapterTempInputId}>Chapter Temperature</label>
-              <FieldResetButton
-                fieldLabel="Chapter Temperature"
-                defaultDisplay={String(chapterTempDefault)}
-                visible={!isLocked && chapterTempVal !== chapterTempDefault}
-                onReset={() => {
-                  setChapterTempDraft(String(chapterTempDefault));
-                  onChangeField("chapterTemperature", chapterTempDefault, {
-                    immediate: true,
-                  });
-                }}
-              />
-            </div>
-            <input
-              id={chapterTempInputId}
-              type="text"
-              inputMode="decimal"
-              className={`field-input ${!chapterTempValid ? "nsf-input--invalid" : ""}`}
-              value={chapterTempDraft}
-              disabled={isLocked}
-              onFocus={() => setChapterTempFocused(true)}
-              onBlur={() => {
-                setChapterTempFocused(false);
-                if (parsedChapterTemp === null) {
-                  setChapterTempDraft(String(chapterTempVal));
-                } else if (parsedChapterTemp !== chapterTempVal) {
-                  onChangeField("chapterTemperature", parsedChapterTemp);
-                }
-                onFieldBlurSettled?.();
-              }}
-              onChange={(e) => {
-                const raw = e.target.value;
-                setChapterTempDraft(raw);
-                const t = raw.trim();
-                if (t) {
-                  const num = Number(t);
-                  if (Number.isFinite(num) && num >= 0 && num <= 2) {
-                    const rounded = Math.round(num * 100) / 100;
-                    if (rounded !== chapterTempVal) {
-                      onChangeField("chapterTemperature", rounded);
-                    }
-                  }
-                }
-              }}
-            />
-            <div className="form-hint" style={{ fontSize: "0.7rem" }}>
-              Sampling temperature (0.0–2.0, default 0.7) for literary chapter prose.
-            </div>
-            {!chapterTempValid && (
-              <div className="nsf-error" role="alert">
-                Enter a number between 0.0 and 2.0.
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
+      <ProfileChapterBehaviorCard
+        header={renderCardHeader("chapters")}
+        values={values}
+        defaults={defaults}
+        isLocked={isLocked}
+        singleUserMode={singleUserMode}
+        defaultActorProfile={defaultActorProfile}
+        onChangeField={(key, val, opts) =>
+          onChangeField(key, val as ProfileBehaviorValues[typeof key], opts)
+        }
+        onFieldBlurSettled={onFieldBlurSettled}
+        setFieldValidity={setFieldValidity}
+      />
     </div>
   );
 };

@@ -34,11 +34,13 @@ import {
   isNonPrimaryRoutingDecision,
 } from "../chat/routingHelpers";
 import {
+  type ChapterModelDefaults,
   formatCampaignStoryMarkdown,
   getEligibleBoundaryEndTurns,
   getEligibleNewChapterEndTurns,
   getEligibleSplitAfterTurns,
   getOpenChapterTurnSpan,
+  parseChapterRouteSelection,
 } from "./chapterHelpers";
 import { useChapterGenerationStream } from "./useChapterGenerationStream";
 
@@ -55,6 +57,7 @@ export interface StoryChaptersTabProps {
   pendingStreamRequest?: PendingChapterStreamRequest | null;
   onClearPendingStreamRequest?: () => void;
   routingConfig?: ModelRoutingConfig | null;
+  chapterModelDefaults?: ChapterModelDefaults | null;
   leaveGuardRef?: React.MutableRefObject<((onProceed: () => void) => boolean) | null>;
   /** Optional initial edit state (helpful in SSR tests). */
   initialIsEditing?: boolean;
@@ -73,6 +76,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   pendingStreamRequest = null,
   onClearPendingStreamRequest,
   routingConfig = null,
+  chapterModelDefaults = null,
   leaveGuardRef,
   initialIsEditing = false,
   initialShowUnsavedBanner = false,
@@ -777,6 +781,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                 <ChapterRegenPanel
                   selectedChapter={selectedChapter}
                   routingConfig={routingConfig}
+                  chapterModelDefaults={chapterModelDefaults}
                   regenPov={regenPov}
                   regenLength={regenLength}
                   regenSteering={regenSteering}
@@ -800,17 +805,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       overwriteUserEdits: selectedChapter.user_edited
                         ? confirmOverwriteEdits
                         : true,
-                      routingMode:
-                        regenRouteOverride === "primary"
-                          ? "primary"
-                          : regenRouteOverride === "auto"
-                            ? "auto"
-                            : "rule",
-                      routingRuleId:
-                        regenRouteOverride !== "auto" &&
-                        regenRouteOverride !== "primary"
-                          ? regenRouteOverride
-                          : null,
+                      ...parseChapterRouteSelection(regenRouteOverride),
                     })
                   }
                 />

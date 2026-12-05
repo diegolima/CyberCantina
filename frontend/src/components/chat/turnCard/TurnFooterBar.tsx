@@ -18,6 +18,7 @@ import type {
 } from "../../../types";
 import { getPlayerArrivalEventsFromTurn } from "../../../utils/movementHelpers";
 import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
+import type { ContextHealthTab } from "../ContextHealthModal";
 import { TurnBookmarkNoteRow } from "../TurnBookmarkNoteRow";
 import { TurnProseModelPill } from "../TurnProseModelPill";
 import { TurnSwipeSwitcher } from "../TurnSwipeSwitcher";
@@ -59,7 +60,10 @@ export interface TurnFooterBarProps {
   onRetryWithRoute?: (turn: TurnNodeRecord, ruleId: string) => void;
   onDeleteLast: () => void;
   onOpenAgentModal: (target: ActiveAgentModalTarget) => void;
-  onOpenContextHealthForTurn?: (turn: TurnNodeRecord) => void;
+  onOpenContextHealthForTurn?: (
+    turn: TurnNodeRecord,
+    tab?: ContextHealthTab
+  ) => void;
   onUpdateTurnBookmark?: (
     turnId: string,
     payload: TurnBookmarkUpdatePayload
@@ -129,6 +133,7 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
           <TurnProseModelPill
             turn={turn}
             routing={turn.routing}
+            routingConfig={routingConfig}
             isOpen={effectiveModelPopoverOpen}
             onToggle={onToggleModelPopover}
             onClose={onCloseModelPopover}

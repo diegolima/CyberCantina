@@ -180,9 +180,9 @@ flowchart TD
 | `App` | 1 | `api`, `components (root)`, `components/shared`, `components/story`, `hooks`, `providers`, `types`, `utils` |
 | `api` | 17 | `types` |
 | `components (root)` | 28 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/newCampaign`, `components/party`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
-| `components/auth` | 18 | `api`, `components (root)`, `components/chat`, `components/models`, `components/prompts`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
+| `components/auth` | 20 | `api`, `components (root)`, `components/chat`, `components/models`, `components/prompts`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
-| `components/chat` | 45 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
+| `components/chat` | 47 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
 | `components/inspector` | 14 | `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 62 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |

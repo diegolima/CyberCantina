@@ -4,6 +4,7 @@ import {
   buildUserModelSettingsPayload,
   canAutoSaveProfileModels,
   extractDraftFromProfileSettings,
+  formatModelWarningRoleLabel,
   hasExplicitPrefSubTab,
   resolveProfileInitialTab,
   resolveProfilePrefSubTab,
@@ -219,5 +220,72 @@ describe("profilePreferences helpers", () => {
         singleUserMode: true,
       })
     ).toBe("behavior");
+  });
+
+  it("wires chapterActorProfile through extract/payload/dirty-check and rejects incomplete chapter overrides in auto-save", () => {
+    const withChapterSettings: ProfileModelSettingsResponse = {
+      ...SAMPLE_SETTINGS,
+      default_chapter_actor_profile: {
+        provider_id: "prov-1",
+        model: "novelist-24b",
+        temperature: 0.7,
+        max_tokens: 4096,
+        context_size: null,
+        timeout_seconds: 60,
+      },
+    };
+    const draft = extractDraftFromProfileSettings(withChapterSettings);
+    expect(draft.chapterActorProfile?.model).toBe("novelist-24b");
+
+    const basePayload = buildUserModelSettingsPayload(draft, withChapterSettings);
+    expect(basePayload.chapter_actor_profile?.model).toBe("novelist-24b");
+
+    const clearedPayload = buildUserModelSettingsPayload(
+      { ...draft, chapterActorProfile: null },
+      withChapterSettings
+    );
+    expect(clearedPayload.chapter_actor_profile).toBeNull();
+    expect(serializeProfileModelPayload(clearedPayload)).not.toBe(
+      serializeProfileModelPayload(basePayload)
+    );
+
+    const saveBase = {
+      modelLoading: false,
+      allowUserModelOverrides: true,
+      modelsDeckInvalid: 0,
+      behaviorInvalid: 0,
+      providerCount: 1,
+      actorProviderId: "prov-1",
+      actorModel: "actor-default",
+      clerkMirrorsActor: false,
+      clerkProviderId: "prov-1",
+      clerkModel: "clerk-default",
+    };
+    expect(
+      canAutoSaveProfileModels({
+        ...saveBase,
+        chapterActorProfile: {
+          provider_id: "prov-1",
+          model: "   ",
+          temperature: 0.7,
+          max_tokens: 4096,
+          timeout_seconds: 60,
+        },
+      })
+    ).toBe(false);
+    expect(
+      canAutoSaveProfileModels({
+        ...saveBase,
+        chapterActorProfile: {
+          provider_id: "prov-1",
+          model: "novelist-24b",
+          temperature: 0.7,
+          max_tokens: 4096,
+          timeout_seconds: 60,
+        },
+      })
+    ).toBe(true);
+
+    expect(formatModelWarningRoleLabel("chapter_actor")).toBe("Chapter Novelization");
   });
 });

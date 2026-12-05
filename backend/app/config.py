@@ -416,6 +416,10 @@ class AppSettings(BaseModel):
         default=False,
         description="When True, GM Talk uses native LLM tool calling for read-only lookups and World Codex proposals (requires a tool-capable GM model).",
     )
+    chapter_actor_profile: ModelProfile | None = Field(
+        default=None,
+        description="Optional dedicated Actor/Prose model profile used as the Chapter Novelization baseline when no situational routing rule matches.",
+    )
     chapter_max_tokens: int = Field(
         default=4096,
         ge=512,

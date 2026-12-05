@@ -12,6 +12,7 @@ import {
   ProvidersStore,
 } from "../providers/ProvidersContext";
 import {
+  describeProviderReference,
   getDefaultUrlForType,
   getProviderTypeGroups,
   pickSuggestedProviderColor,
@@ -382,5 +383,28 @@ describe("Admin Providers & Models UX polish", () => {
     );
     expect(html).toContain("admin-policies-card--disabled");
     expect(html).toContain("User policies only apply in multi-user mode.");
+  });
+
+  it("formats chapter_actor provider references and includes chapter_actor_profile in Advanced Settings summary", () => {
+    expect(
+      describeProviderReference({
+        kind: "system_role",
+        role: "chapter_actor",
+        user_count: 0,
+      })
+    ).toBe("Chapter Novelization");
+    const summary = formatAdvancedSettingsSummary({
+      ...BASE_SETTINGS,
+      chapter_max_tokens: 8192,
+      chapter_context_size: 32768,
+      chapter_actor_profile: {
+        provider_id: "prov_ollama",
+        model: "qwen3:32b-novelist",
+        temperature: 0.7,
+        max_tokens: 4096,
+        timeout_seconds: 60,
+      },
+    });
+    expect(summary).toContain("Chapter 8192 tok · 32k ctx · qwen3:32b-novelist");
   });
 });

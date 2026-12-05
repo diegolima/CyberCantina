@@ -1505,7 +1505,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       ...PHASE_CONTEXT_SCALES,
     ],
     howItChanges: [
-      "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill—to inspect Telemetry (including prompt-cache read/write tokens), Scene & Recall (flags and recalled items), Episodic Memory (sealed Zone 2 rolling summaries with salience, witnesses, and keywords), and the searchable Lore Index.",
+      "Click the 4-bar Context Health pill in the top stage header (Green / Amber / Red) after any turn—or via a turn's Prose Model Pill (including its View Routing shortcut when routing data is present)—to inspect Telemetry (including prompt-cache read/write tokens), Scene & Recall (flags and recalled items), Episodic Memory (sealed Zone 2 rolling summaries with salience, witnesses, and keywords), the searchable Lore Index, and the Routing tab (active route/source, classifier mode/model/latency, sticky preemption notices, and per-rule confidence scores).",
       "When endpoints near their context ceiling—resolved from Ollama num_ctx or OpenRouter / OpenAI-compat / NanoGPT / AI Horde model metadata (catalog, live probe, or persisted cache)—overflow protection cascades oldest Zone 2 summaries down to synopses before trimming recent turns.",
       "For Claude models on OpenRouter or opted-in OpenAI-compatible gateways, you can optionally enable Prompt Cache (Off / 5m / 1h, Off by default) in Provider Editor or the Guided Model Setup Wizard to place explicit cache_control breakpoints at Zone 1, Zone 2, and the Zone 3 tail (never ephemeral Zone 4).",
     ],
@@ -1788,7 +1788,8 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     howItChanges: [
       "Completely isolated from episodic summaries, RAG vectors, and Phase 2–4 turn prompts—editing or regenerating novel prose never mutates AI memory.",
-      "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters.",
+      "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) and an optional Chapter Novelization Model override (configured under Preferences → Behavior or Admin Advanced Settings) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters.",
+      "Situational content routing rules always take precedence over the Chapter Novelization Model when Auto routing matches; if no situational rule matches (or routing is off), chapter generation falls back to your Chapter Novelization Model (or Primary Actor if unset), or you can force Auto / Chapter Default / Primary / a specific Rule per chapter.",
     ],
     effectOnPlay: [
       "Click the Close Chapter icon on any unchaptered turn card or open Story (which opens directly to Chapters) to create, read (with book-styled Markdown, scene breaks, and word count/reading time), edit (Write / Preview / Split Markdown editor with Ctrl/Cmd+B/I/S shortcuts and unsaved-changes protection), split, merge, or export your campaign story (.md). Use the AI episodic memory link inside Story → Chapters at any time to jump straight to Context Health → Episodic Memory.",

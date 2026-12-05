@@ -18,6 +18,7 @@ import type {
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
 import { isSoloTurnNode } from "../../utils/narratorCognition";
 import type { ActiveAgentModalTarget } from "../inspector/AgentChangesModal";
+import type { ContextHealthTab } from "./ContextHealthModal";
 import { StandaloneArrivalCard } from "./StandaloneArrivalCard";
 import { ProseGuidancePill } from "./ProseGuidancePill";
 import { renderFormattedProse, renderUserMessageBubble } from "./chatHelpers";
@@ -73,7 +74,10 @@ export interface TurnCardProps {
   onToggleSwipePopover?: (turnId: string) => void;
   onCloseSwipePopover?: () => void;
   initialDeleteConfirm?: boolean;
-  onOpenContextHealthForTurn?: (turn: TurnNodeRecord) => void;
+  onOpenContextHealthForTurn?: (
+    turn: TurnNodeRecord,
+    tab?: ContextHealthTab
+  ) => void;
   isInsideClosedChapter?: boolean;
   isChapterBoundaryLocked?: boolean;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;

@@ -73,6 +73,8 @@ def _redacted_for_user(source: AppSettings) -> AppSettings:
     public.media_dir = ""
     for profile in (public.actor_profile, public.clerk_profile, public.embedding_profile):
         profile.base_url = ""
+    if public.chapter_actor_profile is not None:
+        public.chapter_actor_profile.base_url = ""
     if public.model_routing.classifier_profile is not None:
         public.model_routing.classifier_profile.base_url = ""
     for rule in public.model_routing.rules:
@@ -211,25 +213,42 @@ def _public_profile(
 
 
 def _sanitize_user_profile(
-    profile: ModelProfile, role: str, user: UserProfile, default: ModelProfile
+    profile: ModelProfile,
+    role: str,
+    user: UserProfile,
+    default: ModelProfile,
+    *,
+    preserve_none_context: bool = False,
+    require_provider: bool = False,
 ) -> ModelProfile:
     """Users choose provider + model + sampling only, never URLs or keys.
 
     Legacy connection fields are overwritten with the system defaults (closing a direct-URL SSRF
-    path), a missing provider inherits the system default's, and the provider must be visible to
-    the caller right now.
+    path), a missing provider inherits the system default's unless ``require_provider`` is True,
+    and the provider must be visible to the caller right now.
     """
     fallback_ctx = (
         default.context_size
         or (DEFAULT_ACTOR_CONTEXT_SIZE if role == "actor" else DEFAULT_CLERK_CONTEXT_SIZE)
+    )
+    resolved_provider_id = profile.provider_id if require_provider else (profile.provider_id or default.provider_id)
+    if require_provider and not resolved_provider_id:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Please select a provider for {role}.",
+        )
+    resolved_ctx = (
+        profile.context_size
+        if (preserve_none_context or profile.context_size is not None)
+        else fallback_ctx
     )
     clean = profile.model_copy(
         update={
             "base_url": default.base_url,
             "api_key": default.api_key,
             "resolved": None,
-            "provider_id": profile.provider_id or default.provider_id,
-            "context_size": profile.context_size if profile.context_size is not None else fallback_ctx,
+            "provider_id": resolved_provider_id,
+            "context_size": resolved_ctx,
         }
     )
     if clean.provider_id:
@@ -360,6 +379,7 @@ def get_profile_models(
         or user_override.chapter_max_tokens is not None
         or user_override.chapter_context_size is not None
         or user_override.chapter_temperature is not None
+        or (not single_user and user_override.chapter_actor_profile is not None)
         or (not single_user and user_override.model_routing is not None)
     )
     actor_ctx_fallback = settings.actor_profile.context_size or DEFAULT_ACTOR_CONTEXT_SIZE
@@ -387,6 +407,11 @@ def get_profile_models(
         effective_gm_temperature=eff.gm_temperature,
         effective_gm_max_tokens=eff.gm_max_tokens,
         effective_gm_tools_enabled=eff.gm_tools_enabled,
+        effective_chapter_actor_profile=(
+            _public_profile(eff.chapter_actor_profile, current_user)
+            if eff.chapter_actor_profile is not None
+            else None
+        ),
         effective_chapter_max_tokens=eff.chapter_max_tokens,
         effective_chapter_context_size=eff.chapter_context_size,
         effective_chapter_temperature=eff.chapter_temperature,
@@ -418,6 +443,11 @@ def get_profile_models(
         user_gm_temperature=user_override.gm_temperature if user_override else None,
         user_gm_max_tokens=user_override.gm_max_tokens if user_override else None,
         user_gm_tools_enabled=user_override.gm_tools_enabled if user_override else None,
+        user_chapter_actor_profile=(
+            _public_profile(user_override.chapter_actor_profile, current_user)
+            if not single_user and user_override and user_override.chapter_actor_profile is not None
+            else None
+        ),
         user_chapter_max_tokens=user_override.chapter_max_tokens if user_override else None,
         user_chapter_context_size=user_override.chapter_context_size if user_override else None,
         user_chapter_temperature=user_override.chapter_temperature if user_override else None,
@@ -444,6 +474,11 @@ def get_profile_models(
         default_gm_temperature=settings.gm_temperature,
         default_gm_max_tokens=settings.gm_max_tokens,
         default_gm_tools_enabled=settings.gm_tools_enabled,
+        default_chapter_actor_profile=(
+            _public_profile(settings.chapter_actor_profile, current_user)
+            if settings.chapter_actor_profile is not None
+            else None
+        ),
         default_chapter_max_tokens=settings.chapter_max_tokens,
         default_chapter_context_size=settings.chapter_context_size,
         default_chapter_temperature=settings.chapter_temperature,
@@ -465,6 +500,7 @@ def update_profile_models(
         if (
             payload.actor_profile is not None
             or payload.clerk_profile is not None
+            or payload.chapter_actor_profile is not None
             or payload.model_routing is not None
         ):
             raise HTTPException(
@@ -487,6 +523,7 @@ def update_profile_models(
         # In single-user mode, global AppSettings is the sole authority for model roles and routing.
         payload.actor_profile = None
         payload.clerk_profile = None
+        payload.chapter_actor_profile = None
         payload.clerk_mirrors_actor = None
         payload.model_routing = None
     if payload.actor_profile is not None:
@@ -496,6 +533,15 @@ def update_profile_models(
     if payload.clerk_profile is not None:
         payload.clerk_profile = _sanitize_user_profile(
             payload.clerk_profile, "clerk", current_user, settings.clerk_profile
+        )
+    if payload.chapter_actor_profile is not None:
+        payload.chapter_actor_profile = _sanitize_user_profile(
+            payload.chapter_actor_profile,
+            "chapter_actor",
+            current_user,
+            settings.actor_profile,
+            preserve_none_context=True,
+            require_provider=True,
         )
     if payload.model_routing is not None:
         payload.model_routing = _sanitize_user_routing_config(

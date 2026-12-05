@@ -400,6 +400,7 @@ async def stream_phase4_and_persist_turn(
                     default_actor=ctx.base_actor,
                     default_clerk=ctx.base_clerk,
                     fallback_reason="actor_content_filter",
+                    prior_decision=ctx.route_exec.decision,
                 )
                 if fb_exec is not None and not profiles_match(
                     fb_exec.actor_profile, ctx.eff_actor

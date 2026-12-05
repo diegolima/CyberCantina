@@ -159,12 +159,21 @@ depends_on = [
 path = "app.engine.model_router"
 depends_on = [
     "app.config",
+    "app.engine.chapter_routing",
     "app.engine.llm_client",
     "app.engine.telemetry",
     "app.prompts",
     "app.providers",
     "app.schemas",
     "app.security",
+]
+
+[[modules]]
+path = "app.engine.chapter_routing"
+depends_on = [
+    "app.config",
+    "app.engine.model_router",
+    "app.schemas",
 ]
 
 [[modules]]
@@ -469,6 +478,7 @@ depends_on = [
     "app.dependencies",
     "app.engine.affective_engine",
     "app.engine.chapter_novelizer",
+    "app.engine.chapter_routing",
     "app.engine.choices",
     "app.engine.clerk_placement",
     "app.engine.gm_codex",

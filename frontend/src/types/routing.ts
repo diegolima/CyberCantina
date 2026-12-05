@@ -17,7 +17,13 @@ export type RoutingMatchSource =
   | "reactive_fallback"
   | "campaign_pinned"
   | "turn_override"
-  | "chapter_inherited";
+  | "chapter_inherited"
+  | "chapter_default";
+
+export type RoutingClassifierMode =
+  | "phase1_piggyback"
+  | "standalone"
+  | "skipped";
 
 export type CampaignRoutingMode = "auto" | "off" | "pinned";
 
@@ -52,6 +58,16 @@ export interface RuleClassificationScore {
   reason: string;
 }
 
+export interface RuleClassificationSnapshot {
+  rule_id: string;
+  rule_name: string;
+  confidence: number;
+  threshold: number;
+  strict: boolean;
+  passed: boolean;
+  reason: string;
+}
+
 export interface TurnRoutingDecision {
   source: RoutingMatchSource;
   rule_id?: string | null;
@@ -67,6 +83,11 @@ export interface TurnRoutingDecision {
   actor_provider_name?: string | null;
   actor_provider_color?: ProviderColor | null;
   clerk_swapped: boolean;
+  classification_scores?: RuleClassificationSnapshot[];
+  classifier_mode?: RoutingClassifierMode | null;
+  classifier_model?: string | null;
+  classifier_latency_ms?: number | null;
+  sticky_preemption_blocked_rule_name?: string | null;
 }
 
 export interface RoutingTestRequest {

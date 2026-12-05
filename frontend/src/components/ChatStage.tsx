@@ -677,6 +677,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         characters={allCampaignCharacters}
         inspectedTurn={modalTelemetryTurn ?? null}
         memoryConfig={memoryConfig}
+        routingConfig={routingConfig}
         initialTab={contextHealthInitialTab}
         onOpenSettings={onOpenSettings}
         onOpenMechanicsHelp={onOpenMechanicsHelp}

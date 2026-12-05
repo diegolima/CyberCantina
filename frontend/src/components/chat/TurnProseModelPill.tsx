@@ -1,6 +1,11 @@
 import React, { useEffect, useRef } from "react";
 import { Activity, Feather, GitBranch, X } from "lucide-react";
-import type { TurnNodeRecord, TurnRoutingDecision } from "../../types";
+import type {
+  ModelRoutingConfig,
+  TurnNodeRecord,
+  TurnRoutingDecision,
+} from "../../types";
+import type { ContextHealthTab } from "./ContextHealthModal";
 import { formatTokenCount } from "./contextHealthHelpers";
 import {
   computeProseSpeed,
@@ -16,21 +21,27 @@ import {
 } from "./proseTelemetryHelpers";
 import {
   formatRoutingSourceLabel,
+  hasMeaningfulRoutingData,
   isNonPrimaryRoutingDecision,
 } from "./routingHelpers";
 
 export interface TurnProseModelPillProps {
   turn: TurnNodeRecord;
   routing?: TurnRoutingDecision | null;
+  routingConfig?: ModelRoutingConfig | null;
   isOpen: boolean;
   onToggle: () => void;
   onClose: () => void;
-  onInspectFullTelemetry?: (turn: TurnNodeRecord) => void;
+  onInspectFullTelemetry?: (
+    turn: TurnNodeRecord,
+    initialTab?: ContextHealthTab
+  ) => void;
 }
 
 export const TurnProseModelPill: React.FC<TurnProseModelPillProps> = ({
   turn,
   routing,
+  routingConfig = null,
   isOpen,
   onToggle,
   onClose,
@@ -270,12 +281,26 @@ export const TurnProseModelPill: React.FC<TurnProseModelPillProps> = ({
 
           {onInspectFullTelemetry && (
             <div className="turn-model-popover-footer">
+              {(routingConfig?.enabled ||
+                hasMeaningfulRoutingData(effectiveRouting)) && (
+                <button
+                  type="button"
+                  className="btn turn-model-popover-inspect-btn turn-model-popover-routing-btn"
+                  onClick={() => {
+                    onClose();
+                    onInspectFullTelemetry(turn, "routing");
+                  }}
+                >
+                  <GitBranch size={12} aria-hidden="true" />
+                  <span>View Routing</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn turn-model-popover-inspect-btn"
                 onClick={() => {
                   onClose();
-                  onInspectFullTelemetry(turn);
+                  onInspectFullTelemetry(turn, "telemetry");
                 }}
               >
                 <Activity size={12} aria-hidden="true" />

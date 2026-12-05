@@ -15,29 +15,16 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type {
-  CampaignMajorEventUpdatePayload,
-  CampaignStateBundle,
-  MechanicsTopicId,
-  ModelRoutingConfig,
-} from "../../types";
+import type { CampaignMajorEventUpdatePayload, CampaignStateBundle, MechanicsTopicId, ModelRoutingConfig } from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { TagChipsInput, normalizeTagList } from "../TagChipsInput";
 import { BranchGraphCanvas } from "./BranchGraphCanvas";
 import { countVisibleTimelines } from "./branchGraphLayout";
-import {
-  buildStoryBookmarkItems,
-  filterStoryBookmarkItems,
-} from "./storyBookmarks";
-import {
-  buildStoryMajorEvents,
-  type StoryMajorEventItem,
-} from "./storyMajorEvents";
-import {
-  type PendingChapterStreamRequest,
-  StoryChaptersTab,
-} from "./StoryChaptersTab";
+import { buildStoryBookmarkItems, filterStoryBookmarkItems } from "./storyBookmarks";
+import { buildStoryMajorEvents, type StoryMajorEventItem } from "./storyMajorEvents";
+import type { ChapterModelDefaults } from "./chapterHelpers";
+import { type PendingChapterStreamRequest, StoryChaptersTab } from "./StoryChaptersTab";
 
 export type StoryModalTab = "chapters" | "major_events" | "timelines" | "bookmarks";
 
@@ -89,6 +76,7 @@ export interface StoryModalProps {
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onOpenNewChapterModal?: () => void;
   routingConfig?: ModelRoutingConfig | null;
+  chapterModelDefaults?: ChapterModelDefaults | null;
 }
 
 export const StoryModal: React.FC<StoryModalProps> = ({
@@ -112,6 +100,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   onCampaignBundleChange,
   onOpenNewChapterModal,
   routingConfig = null,
+  chapterModelDefaults = null,
 }) => {
   const [activeTab, setActiveTab] = useState<StoryModalTab>(initialTab);
   const [selectedChapterId, setSelectedChapterId] = useState<string | null>(
@@ -410,6 +399,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               pendingStreamRequest={pendingChapterStream}
               onClearPendingStreamRequest={onClearPendingChapterStream}
               routingConfig={routingConfig}
+              chapterModelDefaults={chapterModelDefaults}
               leaveGuardRef={chapterLeaveGuardRef}
             />
           ) : activeTab === "major_events" ? (

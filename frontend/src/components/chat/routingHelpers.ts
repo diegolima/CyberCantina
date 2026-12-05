@@ -2,6 +2,7 @@ import type {
   ModelProfile,
   ModelRoutingConfig,
   ModelRoutingRule,
+  RoutingClassifierMode,
   RoutingMatchSource,
   StarterRoutingTemplate,
   TurnRoutingDecision,
@@ -119,9 +120,47 @@ export function formatRoutingSourceLabel(source: RoutingMatchSource): string {
       return "Manual Override";
     case "chapter_inherited":
       return "Inherited from Turns";
+    case "chapter_default":
+      return "Chapter Model";
     default:
       return source;
   }
+}
+
+export function formatClassifierModeLabel(
+  mode?: RoutingClassifierMode | null
+): string {
+  switch (mode) {
+    case "phase1_piggyback":
+      return "Phase 1 Piggyback";
+    case "standalone":
+      return "Dedicated Classifier";
+    case "skipped":
+      return "Skipped";
+    default:
+      return "Not recorded";
+  }
+}
+
+export function hasMeaningfulRoutingData(
+  routing?: TurnRoutingDecision | null
+): boolean {
+  if (!routing) return false;
+  if (
+    isNonPrimaryRoutingDecision(routing) ||
+    routing.fallback_triggered ||
+    Boolean(routing.warning)
+  ) {
+    return true;
+  }
+  if ((routing.classification_scores?.length ?? 0) > 0) {
+    return true;
+  }
+  return (
+    routing.classifier_mode === "phase1_piggyback" ||
+    routing.classifier_mode === "standalone" ||
+    routing.classifier_mode === "skipped"
+  );
 }
 
 export function isNonPrimaryRoutingDecision(

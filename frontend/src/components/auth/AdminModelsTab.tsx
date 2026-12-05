@@ -3,6 +3,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, Sparkles } from "lucid
 import { AppSettings } from "../../types";
 import { ModelDeck } from "../models/ModelDeck";
 import { ModelRoutingPanel } from "./ModelRoutingPanel";
+import { ChapterModelOverrideControl } from "./ChapterModelOverrideControl";
 import {
   DEFAULT_ACTOR_CONTEXT_SIZE,
   DEFAULT_CLERK_CONTEXT_SIZE,
@@ -39,7 +40,10 @@ export function formatAdvancedSettingsSummary(settings: AppSettings): string {
     settings.chapter_context_size != null
       ? ` · ${Math.round(settings.chapter_context_size / 1024)}k ctx`
       : "";
-  return `${dispatchLabel} · ${fallbackLabel} · Chapter ${chapterTokens} tok${chapterCtx}`;
+  const chapterModel = settings.chapter_actor_profile?.model
+    ? ` · ${settings.chapter_actor_profile.model}`
+    : "";
+  return `${dispatchLabel} · ${fallbackLabel} · Chapter ${chapterTokens} tok${chapterCtx}${chapterModel}`;
 }
 
 export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
@@ -557,9 +561,21 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                     <span className="admin-subsection-title">Chapter Novelization Defaults</span>
                     <InfoTooltip
                       align="left"
-                      text="Exclusive limits for novelizing closed campaign chapters. Leave Context Window blank to inherit the Actor profile's window (recommended for local Ollama so VRAM is not reloaded). Oversized chapters automatically split into multi-chunk drafts."
+                      text="Exclusive limits for novelizing closed campaign chapters. Leave Chapter Novelization Model empty to inherit the Primary Prose Model, and leave Context Window blank to inherit the active model's window (recommended for local Ollama so VRAM is not reloaded). Oversized chapters automatically split into multi-chunk drafts."
                     />
                   </div>
+                  <ChapterModelOverrideControl
+                    idPrefix="admin-chapter-actor"
+                    value={appSettingsForm.chapter_actor_profile ?? null}
+                    fallbackProfile={appSettingsForm.actor_profile}
+                    systemOnly={true}
+                    onChange={(next) =>
+                      setAppSettingsForm({
+                        ...appSettingsForm,
+                        chapter_actor_profile: next,
+                      })
+                    }
+                  />
                   <div className="admin-chapter-settings-grid">
                     <div className="field-group">
                       <label>Chapter Max Output Tokens</label>
@@ -645,7 +661,10 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                     !appSettingsForm.actor_profile.model ||
                     (!appSettingsForm.clerk_mirrors_actor &&
                       (!appSettingsForm.clerk_profile.provider_id ||
-                        !appSettingsForm.clerk_profile.model))))
+                        !appSettingsForm.clerk_profile.model)))) ||
+                (appSettingsForm.chapter_actor_profile != null &&
+                  (!appSettingsForm.chapter_actor_profile.provider_id ||
+                    !appSettingsForm.chapter_actor_profile.model.trim()))
               }
             >
               <Check size={14} />

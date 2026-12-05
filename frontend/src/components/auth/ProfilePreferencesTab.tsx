@@ -23,6 +23,7 @@ import {
   buildUserModelSettingsPayload,
   canAutoSaveProfileModels,
   extractDraftFromProfileSettings,
+  formatModelWarningMessage,
   ProfileModelDraft,
   ProfilePrefSubTab,
   serializeProfileModelPayload,
@@ -84,6 +85,7 @@ const INITIAL_DRAFT: ProfileModelDraft = {
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
   gmToolsEnabled: false,
+  chapterActorProfile: null,
   chapterMaxTokens: 4096,
   chapterContextSize: null,
   chapterTemperature: 0.7,
@@ -111,6 +113,7 @@ const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorValues = {
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
   gmToolsEnabled: false,
+  chapterActorProfile: null,
   chapterMaxTokens: 4096,
   chapterContextSize: null,
   chapterTemperature: 0.7,
@@ -137,6 +140,7 @@ function getBehaviorDefaultsFromSettings(
     gmTemperature: settings.default_gm_temperature ?? 0.5,
     gmMaxTokens: settings.default_gm_max_tokens ?? 1024,
     gmToolsEnabled: settings.default_gm_tools_enabled ?? false,
+    chapterActorProfile: settings.default_chapter_actor_profile ?? null,
     chapterMaxTokens: settings.default_chapter_max_tokens ?? 4096,
     chapterContextSize: settings.default_chapter_context_size ?? null,
     chapterTemperature: settings.default_chapter_temperature ?? 0.7,
@@ -317,6 +321,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     clerkMirrorsActor: draft.clerkMirrorsActor,
     clerkProviderId: draft.clerkProviderId,
     clerkModel: draft.clerkModel,
+    chapterActorProfile: draft.chapterActorProfile,
   });
 
   useEffect(() => {
@@ -514,6 +519,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     gmTemperature: draft.gmTemperature,
     gmMaxTokens: draft.gmMaxTokens,
     gmToolsEnabled: draft.gmToolsEnabled,
+    chapterActorProfile: draft.chapterActorProfile,
     chapterMaxTokens: draft.chapterMaxTokens,
     chapterContextSize: draft.chapterContextSize,
     chapterTemperature: draft.chapterTemperature,
@@ -525,6 +531,17 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     : modelSettings
       ? !modelSettings.allow_user_model_overrides
       : false;
+
+  const renderModelWarning = (
+    w: NonNullable<ProfileModelSettingsResponse["warnings"]>[number],
+    key: React.Key,
+    fallbackTail?: string
+  ) => (
+    <div key={key} className="provider-warning" role="alert">
+      <AlertTriangle size={13} />
+      <span>{formatModelWarningMessage(w, fallbackTail)}</span>
+    </div>
+  );
 
   const renderSavePill = () => {
     if (saveState === "saving") {
@@ -727,35 +744,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       {/* Models Sub-tab */}
       {!singleUserMode && !modelLoading && activePrefTab === "models" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          {modelSettings?.warnings?.map((w, i) => {
-            const roleLabel =
-              w.role === "routing_classifier"
-                ? "routing classifier"
-                : w.role === "routing_actor"
-                  ? "routing rule actor"
-                  : w.role === "routing_clerk"
-                    ? "routing rule clerk"
-                    : w.role;
-            return (
-              <div key={i} className="provider-warning" role="alert">
-                <AlertTriangle size={13} />
-                <span>
-                  Your saved {roleLabel}
-                  {w.detail ? ` (${w.detail})` : ""} choice is not usable (
-                  {w.code === "byop_disabled"
-                    ? "personal providers are disabled"
-                    : w.code === "browser_storage_disabled"
-                      ? "browser-stored provider credentials are disabled"
-                      : w.code === "disabled"
-                        ? "the provider is disabled"
-                        : w.code === "missing_provider"
-                          ? "no provider selected"
-                          : "the provider is gone"}
-                  ). The system default is used until you choose again.
-                </span>
-              </div>
-            );
-          })}
+          {modelSettings?.warnings?.map((w, i) => renderModelWarning(w, i))}
 
           {modelSettings && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -974,11 +963,18 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
             </div>
           )}
 
+          {!singleUserMode &&
+            modelSettings?.warnings
+              ?.filter((w) => w.role === "chapter_actor")
+              .map((w, i) => renderModelWarning(w, `chapter-warn-${i}`, "Falling back to the system default / primary model until you choose again."))}
+
           <ProfileBehaviorCards
             values={behaviorValues}
             defaults={behaviorDefaults}
             isLocked={isLocked}
             clerkMirrorsActor={draft.clerkMirrorsActor}
+            singleUserMode={singleUserMode}
+            defaultActorProfile={modelSettings?.effective_actor_profile ?? null}
             onChangeField={(key, val, opts) =>
               updateDraft({ [key]: val } as Partial<ProfileModelDraft>, opts)
             }

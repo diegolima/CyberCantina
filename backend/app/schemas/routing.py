@@ -25,7 +25,10 @@ RoutingMatchSource = Literal[
     "campaign_pinned",
     "turn_override",
     "chapter_inherited",
+    "chapter_default",
 ]
+
+RoutingClassifierMode = Literal["phase1_piggyback", "standalone", "skipped"]
 
 CampaignRoutingMode = Literal["auto", "off", "pinned"]
 
@@ -45,6 +48,24 @@ class RuleClassificationScore(BaseModel):
     @classmethod
     def _clean_reason(cls, value: object) -> str:
         return " ".join(str(value or "").split()).strip()[:200]
+
+
+class RuleClassificationSnapshot(BaseModel):
+    """Immutable per-rule evaluation snapshot persisted on a turn's routing decision."""
+
+    rule_id: str = Field(..., min_length=1, max_length=64)
+    rule_name: str = Field(default="", max_length=80)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    strict: bool = False
+    passed: bool = False
+    reason: str = Field(default="", max_length=200)
+
+    @field_validator("rule_name", "reason", mode="before")
+    @classmethod
+    def _clean_text(cls, value: object, info: object) -> str:
+        limit = 80 if getattr(info, "field_name", "") == "rule_name" else 200
+        return " ".join(str(value or "").split()).strip()[:limit]
 
 
 class RoutingClassificationLLMOutput(BaseModel):
@@ -72,6 +93,11 @@ class TurnRoutingDecision(BaseModel):
     actor_provider_name: str | None = None
     actor_provider_color: ProviderColor | None = None
     clerk_swapped: bool = False
+    classification_scores: list[RuleClassificationSnapshot] = Field(default_factory=list)
+    classifier_mode: RoutingClassifierMode | None = None
+    classifier_model: str | None = None
+    classifier_latency_ms: int | None = Field(default=None, ge=0)
+    sticky_preemption_blocked_rule_name: str | None = None
 
 
 class RoutingTestRequest(BaseModel):
@@ -181,11 +207,13 @@ __all__ = [
     "ModelRoutingRule",
     "NarrativeModeTrigger",
     "RoutingClassificationLLMOutput",
+    "RoutingClassifierMode",
     "RoutingMatchSource",
     "RoutingScope",
     "RoutingTestRequest",
     "RoutingTestResponse",
     "RuleClassificationScore",
+    "RuleClassificationSnapshot",
     "STARTER_ROUTING_TEMPLATES",
     "StarterRoutingTemplate",
     "TurnRoutingDecision",

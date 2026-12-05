@@ -130,5 +130,8 @@ export function describeProviderReference(ref: ProviderReference): string {
   if (ref.kind === "embedding") {
     return "the embedding engine";
   }
+  if (ref.role === "chapter_actor") {
+    return "Chapter Novelization";
+  }
   return `the ${ref.role ?? "model"} role`;
 }

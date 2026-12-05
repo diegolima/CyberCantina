@@ -256,7 +256,14 @@ def _insert_turn_nodes(
             try:
                 parsed_imp_rt = TurnRoutingDecision.model_validate_json(str(raw_imp_routing))
                 imported_routing_json = parsed_imp_rt.model_copy(
-                    update={"sticky_cooldown_remaining": 0}
+                    update={
+                        "sticky_cooldown_remaining": 0,
+                        "classification_scores": [],
+                        "classifier_mode": None,
+                        "classifier_model": None,
+                        "classifier_latency_ms": None,
+                        "sticky_preemption_blocked_rule_name": None,
+                    }
                 ).model_dump_json()
             except Exception:
                 imported_routing_json = None

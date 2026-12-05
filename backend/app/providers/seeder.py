@@ -559,6 +559,7 @@ def consolidate_single_user_overrides(
     has_model_overrides = (
         user_settings.actor_profile is not None
         or user_settings.clerk_profile is not None
+        or user_settings.chapter_actor_profile is not None
         or user_settings.clerk_mirrors_actor is not None
         or user_settings.model_routing is not None
     )
@@ -583,6 +584,12 @@ def consolidate_single_user_overrides(
     if user_settings.clerk_mirrors_actor is not None:
         app_settings.clerk_mirrors_actor = user_settings.clerk_mirrors_actor
         settings_changed = True
+
+    if user_settings.chapter_actor_profile is not None:
+        pid = user_settings.chapter_actor_profile.provider_id
+        if pid is None or pid in usable_system_ids:
+            app_settings.chapter_actor_profile = user_settings.chapter_actor_profile
+            settings_changed = True
 
     if user_settings.model_routing is not None:
         routing = user_settings.model_routing
@@ -613,6 +620,7 @@ def consolidate_single_user_overrides(
         update={
             "actor_profile": None,
             "clerk_profile": None,
+            "chapter_actor_profile": None,
             "clerk_mirrors_actor": None,
             "model_routing": None,
         }

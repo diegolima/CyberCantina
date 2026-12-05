@@ -58,6 +58,7 @@ export interface AppSettings {
   allow_user_prompt_storytelling?: boolean;
   allow_user_prompt_cognition?: boolean;
   allow_user_prompt_wizards?: boolean;
+  chapter_actor_profile?: ModelProfile | null;
   chapter_max_tokens?: number;
   chapter_context_size?: number | null;
   chapter_temperature?: number;
@@ -215,6 +216,7 @@ export interface EffectiveWarning {
   role:
     | "actor"
     | "clerk"
+    | "chapter_actor"
     | "routing_classifier"
     | "routing_actor"
     | "routing_clerk";

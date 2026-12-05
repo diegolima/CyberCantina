@@ -1,4 +1,15 @@
-import type { CampaignChapterRecord, TurnNodeRecord } from "../../types";
+import type {
+  CampaignChapterRecord,
+  ChapterRoutingMode,
+  ModelProfile,
+  ModelRoutingConfig,
+  TurnNodeRecord,
+  TurnRoutingDecision,
+} from "../../types";
+import {
+  formatRoutingSourceLabel,
+  isNonPrimaryRoutingDecision,
+} from "../chat/routingHelpers";
 
 export interface IndexedBranchTurn {
   turn: TurnNodeRecord;
@@ -225,4 +236,94 @@ export function formatCampaignStoryMarkdown(
   }
 
   return lines.join("\n").trimEnd() + "\n";
+}
+
+export interface ChapterModelDefaults {
+  chapterActorProfile?: ModelProfile | null;
+  primaryActorModel?: string | null;
+}
+
+/** Map a `<select>` option value (`auto`, `chapter_default`, `primary`, or rule id) to API fields. */
+export function parseChapterRouteSelection(value: string): {
+  routingMode: ChapterRoutingMode;
+  routingRuleId: string | null;
+} {
+  if (value === "primary") {
+    return { routingMode: "primary", routingRuleId: null };
+  }
+  if (value === "chapter_default") {
+    return { routingMode: "chapter_default", routingRuleId: null };
+  }
+  if (value === "auto" || !value) {
+    return { routingMode: "auto", routingRuleId: null };
+  }
+  return { routingMode: "rule", routingRuleId: value };
+}
+
+export interface ChapterRouteOption {
+  value: string;
+  label: string;
+}
+
+/** Build non-redundant route selector options for Chapter Create / Regenerate controls. */
+export function buildChapterRouteOptions(
+  routingConfig: ModelRoutingConfig | null | undefined,
+  defaults?: ChapterModelDefaults | null
+): ChapterRouteOption[] {
+  const enabledRules = routingConfig?.enabled
+    ? routingConfig.rules.filter((r) => r.enabled)
+    : [];
+  const chapterModel = defaults?.chapterActorProfile?.model?.trim() || "";
+  const primaryModel = defaults?.primaryActorModel?.trim() || "";
+  if (enabledRules.length === 0 && !chapterModel) return [];
+  const primaryLabel = primaryModel
+    ? `Force Primary Model (${primaryModel})`
+    : "Force Primary Model";
+  if (enabledRules.length === 0) {
+    return [
+      { value: "auto", label: `Chapter Default (${chapterModel})` },
+      { value: "primary", label: primaryLabel },
+    ];
+  }
+  return [
+    { value: "auto", label: "Auto (Inherit turns / Classify)" },
+    ...(chapterModel
+      ? [{ value: "chapter_default", label: `Chapter Default (${chapterModel})` }]
+      : []),
+    { value: "primary", label: primaryLabel },
+    ...enabledRules.map((r) => ({
+      value: r.id,
+      label: `Rule: ${r.name} (${r.actor_profile.model})`,
+    })),
+  ];
+}
+
+/** Build the route badge label shown inside ChapterCreateModal. */
+export function formatChapterRouteBadgeLabel(
+  decision: TurnRoutingDecision | null | undefined,
+  classificationDeferred: boolean,
+  defaults?: ChapterModelDefaults | null
+): string {
+  if (decision) {
+    if (isNonPrimaryRoutingDecision(decision)) {
+      if (decision.source === "chapter_default") {
+        return `Route: Chapter Default (${decision.actor_model})`;
+      }
+      return `Route: ${
+        decision.rule_name || decision.actor_model
+      } (${formatRoutingSourceLabel(decision.source)})`;
+    }
+    return decision.actor_model
+      ? `Route: Primary Model (${decision.actor_model})`
+      : "Route: Primary Model";
+  }
+  if (classificationDeferred) {
+    return "Route: Auto-detect at generation start";
+  }
+  if (defaults?.chapterActorProfile?.model) {
+    return `Route: Chapter Default (${defaults.chapterActorProfile.model})`;
+  }
+  return defaults?.primaryActorModel
+    ? `Route: Primary Model (${defaults.primaryActorModel})`
+    : "Route: Primary Model";
 }

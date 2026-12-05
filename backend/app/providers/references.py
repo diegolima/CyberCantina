@@ -11,14 +11,21 @@ from app.schemas.provider import ProviderReference
 
 
 def _user_override_rows(conn: sqlite3.Connection, provider_id: str, owner_id: str | None):
-    sql = "SELECT user_id, actor_profile_json, clerk_profile_json FROM user_model_settings"
+    sql = (
+        "SELECT user_id, actor_profile_json, clerk_profile_json, chapter_actor_profile_json "
+        "FROM user_model_settings"
+    )
     params: tuple = ()
     if owner_id is not None:
         sql += " WHERE user_id = ?"
         params = (owner_id,)
     for row in conn.execute(sql, params).fetchall():
         roles = []
-        for role, col in (("actor", "actor_profile_json"), ("clerk", "clerk_profile_json")):
+        for role, col in (
+            ("actor", "actor_profile_json"),
+            ("clerk", "clerk_profile_json"),
+            ("chapter_actor", "chapter_actor_profile_json"),
+        ):
             raw = row[col]
             if raw and json.loads(raw).get("provider_id") == provider_id:
                 roles.append((role, col))
@@ -32,8 +39,14 @@ def find_references(
     """Describe usages. ``owner_id`` limits the user-override scan to one user (personal providers)."""
     refs: list[ProviderReference] = []
     if owner_id is None:
-        for role, profile in (("actor", app_settings.actor_profile), ("clerk", app_settings.clerk_profile)):
-            if profile.provider_id == provider_id:
+        system_roles: list[tuple[str, object]] = [
+            ("actor", app_settings.actor_profile),
+            ("clerk", app_settings.clerk_profile),
+        ]
+        if app_settings.chapter_actor_profile is not None:
+            system_roles.append(("chapter_actor", app_settings.chapter_actor_profile))
+        for role, profile in system_roles:
+            if getattr(profile, "provider_id", None) == provider_id:
                 refs.append(ProviderReference(kind="system_role", role=role))
         if app_settings.embedding_profile.provider_id == provider_id:
             refs.append(ProviderReference(kind="embedding", role="embedding"))

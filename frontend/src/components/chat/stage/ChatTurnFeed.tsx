@@ -246,9 +246,9 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         onCloseSwipePopover={() =>
           setOpenTurnPopover((prev) => (prev?.kind === "swipe" ? null : prev))
         }
-        onOpenContextHealthForTurn={(t) => {
+        onOpenContextHealthForTurn={(t, tab) => {
           setOpenTurnPopover(null);
-          onOpenContextHealthTurn(t.id, "telemetry");
+          onOpenContextHealthTurn(t.id, tab ?? "telemetry");
         }}
         isInsideClosedChapter={insideChapter}
         isChapterBoundaryLocked={isChapterBoundaryLocked}

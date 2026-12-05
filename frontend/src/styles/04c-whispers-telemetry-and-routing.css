@@ -890,6 +890,109 @@
 }
 
 .context-health-routing-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 0.74rem;
   color: var(--amber-fg);
+}
+
+.context-health-routing-card--compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.context-health-routing-link-btn {
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  color: var(--violet-fg);
+  border-color: var(--violet-border-subtle);
+}
+
+.context-health-routing-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--text-soft);
+}
+
+.context-health-routing-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-dark-soft);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.context-health-routing-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.context-health-routing-scores-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.context-health-routing-score-row {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-dark-soft);
+}
+
+.context-health-routing-score-row.is-winner {
+  border-color: var(--violet-border);
+  background: var(--violet-bg-subtle);
+}
+
+.context-health-routing-score-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.context-health-routing-winner-badge {
+  background: var(--violet-bg);
+  border-color: var(--violet-border);
+  color: var(--violet-fg);
+}
+
+.context-health-routing-bar-track {
+  position: relative;
+  overflow: visible;
+}
+
+.context-health-routing-threshold-marker {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--text-muted);
+  border-radius: 1px;
+  transform: translateX(-1px);
+}
+
+.turn-model-popover-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.turn-model-popover-routing-btn {
+  color: var(--violet-fg);
+  border-color: var(--violet-border-subtle);
 }

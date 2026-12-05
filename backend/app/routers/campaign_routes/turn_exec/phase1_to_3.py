@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -62,7 +63,7 @@ async def _resolve_classifier_or_fallback(
     routing_config = ctx.routing_config
     classifier_prof = routing_config.classifier_profile or ctx.base_clerk
     try:
-        scores, _lat_ms, clf_warning = await classify_routing_standalone(
+        scores, lat_ms, clf_warning = await classify_routing_standalone(
             user_message=ctx.effective_user_message,
             rules=scorable_rules,
             classifier_profile=classifier_prof,
@@ -82,6 +83,9 @@ async def _resolve_classifier_or_fallback(
             location_changed=ctx.location_changed,
             release_sticky_route=ctx.req.release_sticky_route,
             classifier_warning=clf_warning,
+            classifier_mode="standalone",
+            classifier_model=classifier_prof.model,
+            classifier_latency_ms=lat_ms,
         )
     except ContentFilterBlockedError:
         fb_exec = resolve_fallback_rule(
@@ -123,6 +127,7 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                 ctx.base_clerk,
                 source="turn_override",
                 reason="Manual per-turn override to Primary model.",
+                classifier_mode="skipped",
             )
         else:
             ov_rule = find_rule_by_id(routing_config.rules, ctx.req.route_override_rule_id)
@@ -135,6 +140,7 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                     confidence=1.0,
                     reason=f"Manual per-turn override to '{ov_rule.name}'.",
                     sticky_cooldown_remaining=0,
+                    classifier_mode="skipped",
                 )
             else:
                 route_exec = build_primary_execution(
@@ -142,9 +148,15 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                     ctx.base_clerk,
                     source="turn_override",
                     warning="Requested override rule was not found or disabled; using Primary model.",
+                    classifier_mode="skipped",
                 )
     elif ctx.campaign.world_settings.routing_mode == "off":
-        route_exec = build_primary_execution(ctx.base_actor, ctx.base_clerk, source="primary")
+        route_exec = build_primary_execution(
+            ctx.base_actor,
+            ctx.base_clerk,
+            source="primary",
+            classifier_mode="skipped",
+        )
     elif ctx.campaign.world_settings.routing_mode == "pinned":
         pinned_rule = find_rule_by_id(
             routing_config.rules, ctx.campaign.world_settings.pinned_routing_rule_id
@@ -158,6 +170,7 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                 confidence=1.0,
                 reason=f"Pinned campaign route '{pinned_rule.name}'.",
                 sticky_cooldown_remaining=0,
+                classifier_mode="skipped",
             )
         else:
             route_exec = build_primary_execution(
@@ -165,9 +178,15 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                 ctx.base_clerk,
                 source="primary",
                 warning="Pinned campaign routing rule was not found or disabled; using Primary model.",
+                classifier_mode="skipped",
             )
     elif not any(r.enabled for r in routing_config.rules):
-        route_exec = build_primary_execution(ctx.base_actor, ctx.base_clerk, source="primary")
+        route_exec = build_primary_execution(
+            ctx.base_actor,
+            ctx.base_clerk,
+            source="primary",
+            classifier_mode="skipped",
+        )
     else:
         fast_match = match_fast_trigger(
             routing_config.rules,
@@ -194,6 +213,7 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                 confidence=1.0,
                 reason=fast_reason,
                 sticky_cooldown_remaining=matched_rule.cooldown_turns,
+                classifier_mode="skipped",
             )
         else:
             scorable_rules = get_llm_scorable_rules(routing_config.rules)
@@ -207,6 +227,7 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
                     parent_routing=ctx.parent_turn.routing,
                     location_changed=ctx.location_changed,
                     release_sticky_route=ctx.req.release_sticky_route,
+                    classifier_mode="skipped",
                 )
             elif routing_config.classifier_profile is not None or ctx.is_narrator:
                 route_exec = await _resolve_classifier_or_fallback(ctx, scorable_rules)
@@ -342,6 +363,7 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
             p1_kwargs["routing_rules"] = []
             return await p1_runner(**p1_kwargs)
 
+    p1_elapsed_ms: int | None = None
     if ctx.is_narrator:
         _build_narrator_pre_turn(ctx)
     elif ctx.is_solo:
@@ -352,7 +374,9 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
             present_chars=[],
             char_states={},
         )
+        p1_started = time.monotonic()
         ctx.pre_turn = await _run_phase1_with_fallback(p1_kwargs)
+        p1_elapsed_ms = max(0, int((time.monotonic() - p1_started) * 1000))
         ctx.character = ctx.primary_character
         ctx.actor_id = "__solo__"
         ctx.prev_char_state = resolve_character_previous_state(
@@ -374,7 +398,9 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
             present_chars=ctx.present_characters,
             char_states=char_states_for_p1,
         )
+        p1_started = time.monotonic()
         ctx.pre_turn = await _run_phase1_with_fallback(p1_kwargs)
+        p1_elapsed_ms = max(0, int((time.monotonic() - p1_started) * 1000))
         ctx.character = (
             ctx.participants_by_id.get(ctx.pre_turn.active_speaker_id or "")
             if ctx.pre_turn.active_speaker_id in ctx.present_char_ids
@@ -400,6 +426,9 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
             parent_routing=ctx.parent_turn.routing,
             location_changed=ctx.location_changed,
             release_sticky_route=ctx.req.release_sticky_route,
+            classifier_mode="phase1_piggyback" if ctx.phase1_routing_rules else "skipped",
+            classifier_model=phase1_clerk_profile.model if ctx.phase1_routing_rules else None,
+            classifier_latency_ms=p1_elapsed_ms if ctx.phase1_routing_rules else None,
         )
 
     ctx.eff_actor = ctx.route_exec.actor_profile
@@ -650,6 +679,7 @@ async def run_phase3_cognition(ctx: TurnExecutionContext) -> AsyncIterator[dict[
                     default_clerk=ctx.base_clerk,
                     fallback_reason="phase3_content_filter",
                     force_clerk_swap=True,
+                    prior_decision=ctx.route_exec.decision,
                 )
                 if fb_exec is not None and not profiles_match(
                     fb_exec.clerk_profile, ctx.eff_clerk

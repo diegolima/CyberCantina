@@ -11,13 +11,13 @@ import {
   ScrollText,
   Settings,
   Sparkles,
-  Users,
   X,
 } from "lucide-react";
 import type {
   CampaignStateBundle,
   CharacterRecord,
   MechanicsTopicId,
+  ModelRoutingConfig,
   Phase4BudgetReport,
   RecalledMemoryItem,
   TelemetryPhaseKey,
@@ -38,24 +38,26 @@ import {
   getHealthStatusLabel,
   getPhaseSummary,
   getScopedEpisodicChunks,
-  resolveWitnessNames,
 } from "./contextHealthHelpers";
+import { ContextHealthEpisodicTab } from "./ContextHealthEpisodicTab";
 import {
   computePhaseCacheTotals,
   computeTurnCacheTotals,
   formatCacheTotalsPair,
   formatDurationMs,
 } from "./proseTelemetryHelpers";
+import { ContextHealthRoutingTab } from "./ContextHealthRoutingTab";
 import {
   formatRoutingSourceLabel,
-  isNonPrimaryRoutingDecision,
+  hasMeaningfulRoutingData,
 } from "./routingHelpers";
 
 export type ContextHealthTab =
   | "telemetry"
   | "scene_recall"
   | "episodic_memory"
-  | "lore_index";
+  | "lore_index"
+  | "routing";
 
 const RECALL_SOURCE_LABEL: Record<RecalledMemoryItem["source_type"], string> = {
   lore: "Lore",
@@ -79,6 +81,7 @@ interface ContextHealthModalProps {
   characters?: CharacterRecord[];
   inspectedTurn?: TurnNodeRecord | null;
   memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };
+  routingConfig?: ModelRoutingConfig | null;
   initialTab?: ContextHealthTab;
   onOpenSettings?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
@@ -143,12 +146,18 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   characters = [],
   inspectedTurn = null,
   memoryConfig,
+  routingConfig = null,
   initialTab = "telemetry",
   onOpenSettings,
   onOpenMechanicsHelp,
   initialExpandedPhases,
 }) => {
-  const [activeTab, setActiveTab] = useState<ContextHealthTab>(initialTab);
+  const showRoutingTab =
+    Boolean(routingConfig?.enabled) ||
+    hasMeaningfulRoutingData(inspectedTurn?.routing);
+  const [activeTab, setActiveTab] = useState<ContextHealthTab>(
+    initialTab === "routing" && !showRoutingTab ? "telemetry" : initialTab
+  );
   const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>(() => ({
     ...(initialExpandedPhases ?? {}),
   }));
@@ -165,10 +174,18 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setActiveTab(initialTab);
+    setActiveTab(
+      initialTab === "routing" && !showRoutingTab ? "telemetry" : initialTab
+    );
     setShowAllFlags(false);
     setExpandedRecalls(new Set());
-  }, [isOpen, inspectedTurnId, initialTab]);
+  }, [isOpen, inspectedTurnId, initialTab, showRoutingTab]);
+
+  useEffect(() => {
+    if (activeTab === "routing" && !showRoutingTab) {
+      setActiveTab("telemetry");
+    }
+  }, [activeTab, showRoutingTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -407,6 +424,26 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
               </span>
             )}
           </button>
+          {showRoutingTab && (
+            <button
+              type="button"
+              role="tab"
+              id="context-health-tab-routing"
+              aria-selected={activeTab === "routing"}
+              className={`context-health-tab${
+                activeTab === "routing" ? " active" : ""
+              }`}
+              onClick={() => setActiveTab("routing")}
+            >
+              <GitBranch size={13} />
+              <span>Routing</span>
+              {(inspectedTurn?.routing?.classification_scores?.length ?? 0) > 0 && (
+                <span className="context-health-tab-count">
+                  {inspectedTurn?.routing?.classification_scores?.length}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="modal-body context-health-modal-body">
@@ -459,14 +496,12 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                   </div>
 
                   {inspectedTurn?.routing &&
-                    (isNonPrimaryRoutingDecision(inspectedTurn.routing) ||
-                      inspectedTurn.routing.fallback_triggered ||
-                      Boolean(inspectedTurn.routing.warning)) && (
-                      <div className="context-health-routing-card">
+                    hasMeaningfulRoutingData(inspectedTurn.routing) && (
+                      <div className="context-health-routing-card context-health-routing-card--compact">
                         <div className="context-health-routing-head">
                           <GitBranch size={13} color="var(--accent-violet)" />
                           <strong>
-                            Situational Route:{" "}
+                            Route:{" "}
                             {inspectedTurn.routing.rule_name ||
                               inspectedTurn.routing.rule_id ||
                               "Primary"}
@@ -477,24 +512,18 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                               ? ` · ${Math.round(inspectedTurn.routing.confidence * 100)}%`
                               : ""}
                           </span>
-                          <span className="context-health-routing-chip">
-                            {inspectedTurn.routing.clerk_swapped ||
-                            inspectedTurn.routing.scope === "actor_and_clerk"
-                              ? "Actor + Clerk"
-                              : "Actor only"}
+                          <span className="context-health-routing-sub">
+                            <code>{inspectedTurn.routing.actor_model}</code>
                           </span>
                         </div>
-                        <div className="context-health-routing-sub">
-                          Actor model:{" "}
-                          <code>{inspectedTurn.routing.actor_model}</code>
-                          {inspectedTurn.routing.reason
-                            ? ` — ${inspectedTurn.routing.reason}`
-                            : ""}
-                        </div>
-                        {inspectedTurn.routing.warning && (
-                          <div className="context-health-routing-warn">
-                            {inspectedTurn.routing.warning}
-                          </div>
+                        {showRoutingTab && (
+                          <button
+                            type="button"
+                            className="btn btn-sm context-health-routing-link-btn"
+                            onClick={() => setActiveTab("routing")}
+                          >
+                            View Routing →
+                          </button>
                         )}
                       </div>
                     )}
@@ -845,174 +874,17 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
           )}
 
           {activeTab === "episodic_memory" && (
-            <div
-              role="tabpanel"
-              aria-labelledby="context-health-tab-episodic-memory"
-              className="context-health-tab-panel"
-            >
-              {!bundle && !inspectedTurn ? (
-                <div className="ui-empty-state ui-empty-state--dashed">
-                  <p style={{ margin: 0, fontWeight: 600 }}>
-                    No campaign snapshot loaded.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="context-health-scene-head">
-                    <div className="internals-stats">
-                      {isHistoricalTurn ? (
-                        <>
-                          Active as of Turn #{inspectedDepth} · {episodicChunksCount}{" "}
-                          {episodicChunksCount === 1
-                            ? "episodic chunk"
-                            : "episodic chunks"}
-                          {scopedEpisodic.laterChunksCount > 0 &&
-                            ` (${scopedEpisodic.laterChunksCount} later on branch)`}
-                        </>
-                      ) : (
-                        <>
-                          Active timeline branch · {turnsCount}{" "}
-                          {turnsCount === 1 ? "turn" : "turns"} ·{" "}
-                          {episodicChunksCount}{" "}
-                          {episodicChunksCount === 1
-                            ? "episodic chunk"
-                            : "episodic chunks"}
-                          {memoryConfig &&
-                            ` · WM ${memoryConfig.working_memory_turns} / chunk ${memoryConfig.episodic_chunk_size}`}
-                        </>
-                      )}
-                    </div>
-                    {handleOpenHelpFromModal && (
-                      <MechanicsHelpButton
-                        topicId="memory-3-tier"
-                        label="How the AI Remembers (3-Tier Memory)"
-                        onOpenHelp={handleOpenHelpFromModal}
-                      />
-                    )}
-                  </div>
-
-                  {isHistoricalTurn && scopedEpisodic.laterChunksCount > 0 && (
-                    <div className="context-health-episodic-scope-note">
-                      Showing {episodicChunksCount} episodic{" "}
-                      {episodicChunksCount === 1 ? "chunk" : "chunks"} active as of Turn #
-                      {inspectedDepth} ({scopedEpisodic.laterChunksCount} later{" "}
-                      {scopedEpisodic.laterChunksCount === 1 ? "chunk exists" : "chunks exist"}{" "}
-                      on this branch).
-                    </div>
-                  )}
-
-                  {scopedEpisodic.chunks.length === 0 ? (
-                    <div className="ui-empty-state ui-empty-state--dashed">
-                      <p style={{ margin: 0, fontWeight: 600 }}>
-                        {isHistoricalTurn
-                          ? `No episodic summaries existed yet as of Turn #${inspectedDepth}.`
-                          : "No episodic summaries yet."}
-                      </p>
-                      <p
-                        style={{
-                          margin: "6px 0 0",
-                          color: "var(--text-muted)",
-                          fontSize: "0.84rem",
-                        }}
-                      >
-                        {isHistoricalTurn && scopedEpisodic.laterChunksCount > 0
-                          ? `${scopedEpisodic.laterChunksCount} episodic ${
-                              scopedEpisodic.laterChunksCount === 1
-                                ? "summary was"
-                                : "summaries were"
-                            } generated on later turns of this branch.`
-                          : memoryConfig
-                            ? `Once the active branch exceeds ${memoryConfig.working_memory_turns} turns, the oldest ${memoryConfig.episodic_chunk_size} turns are condensed into a Zone 2 episodic chunk here.`
-                            : "Older turn slices are condensed automatically into Zone 2 episodic chunks once working memory fills."}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="context-health-episodic-list">
-                      {scopedEpisodic.chunks.map((chunk) => {
-                        const witnessNames = resolveWitnessNames(
-                          chunk.witness_character_ids,
-                          witnessNameMap
-                        );
-                        const keywords = (chunk.keywords ?? [])
-                          .map((kw) => kw.trim())
-                          .filter(Boolean);
-                        const hasSalience =
-                          typeof chunk.salience_score === "number" &&
-                          Number.isFinite(chunk.salience_score);
-                        const isHighSalience =
-                          hasSalience && (chunk.salience_score ?? 0) >= 8;
-                        const hasMeta =
-                          witnessNames.length > 0 || keywords.length > 0;
-
-                        return (
-                          <div
-                            key={chunk.id}
-                            className="context-health-episodic-card"
-                          >
-                            <div className="context-health-episodic-head">
-                              <div className="context-health-episodic-title-group">
-                                <span className="context-health-episodic-range">
-                                  Turns {chunk.start_turn_depth}–{chunk.end_turn_depth}
-                                </span>
-                                {chunk.title?.trim() && (
-                                  <strong className="context-health-episodic-title">
-                                    {chunk.title.trim()}
-                                  </strong>
-                                )}
-                              </div>
-                              {hasSalience && (
-                                <span
-                                  className={`context-health-episodic-salience${
-                                    isHighSalience ? " is-high" : ""
-                                  }`}
-                                >
-                                  Salience {chunk.salience_score}/10
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="context-health-episodic-body">
-                              {chunk.summary_text}
-                            </div>
-
-                            {hasMeta && (
-                              <div className="context-health-episodic-meta">
-                                {witnessNames.length > 0 && (
-                                  <div className="context-health-episodic-witnesses">
-                                    <Users size={11} aria-hidden="true" />
-                                    <span>Witnesses:</span>
-                                    {witnessNames.map((name, idx) => (
-                                      <span
-                                        key={`${chunk.id}-w-${idx}`}
-                                        className="context-health-episodic-chip context-health-episodic-chip--witness"
-                                      >
-                                        {name}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                                {keywords.length > 0 && (
-                                  <div className="context-health-episodic-keywords">
-                                    {keywords.map((kw, idx) => (
-                                      <span
-                                        key={`${chunk.id}-kw-${idx}`}
-                                        className="context-health-episodic-chip"
-                                      >
-                                        {kw}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+            <ContextHealthEpisodicTab
+              bundle={bundle}
+              inspectedTurn={inspectedTurn}
+              isHistoricalTurn={isHistoricalTurn}
+              inspectedDepth={inspectedDepth}
+              turnsCount={turnsCount}
+              memoryConfig={memoryConfig}
+              scopedEpisodic={scopedEpisodic}
+              witnessNameMap={witnessNameMap}
+              onOpenHelp={handleOpenHelpFromModal}
+            />
           )}
 
           {activeTab === "lore_index" && (
@@ -1040,6 +912,16 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                   <p style={{ margin: 0, fontWeight: 600 }}>World lore index unavailable.</p>
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === "routing" && showRoutingTab && (
+            <div role="tabpanel" aria-labelledby="context-health-tab-routing">
+              <ContextHealthRoutingTab
+                inspectedTurn={inspectedTurn}
+                routingConfig={routingConfig}
+                turnDepth={turnDepth}
+              />
             </div>
           )}
         </div>

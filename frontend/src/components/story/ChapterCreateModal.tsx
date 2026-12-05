@@ -12,13 +12,14 @@ import type {
   ModelRoutingConfig,
   TurnNodeRecord,
 } from "../../types";
+import { isNonPrimaryRoutingDecision } from "../chat/routingHelpers";
 import {
-  formatRoutingSourceLabel,
-  isNonPrimaryRoutingDecision,
-} from "../chat/routingHelpers";
-import {
+  buildChapterRouteOptions,
+  type ChapterModelDefaults,
+  formatChapterRouteBadgeLabel,
   getEligibleNewChapterEndTurns,
   getNextChapterStartTurn,
+  parseChapterRouteSelection,
 } from "./chapterHelpers";
 
 export interface ChapterCreateModalProps {
@@ -29,6 +30,7 @@ export interface ChapterCreateModalProps {
   initialEndTurnId?: string | null;
   isBusy?: boolean;
   routingConfig?: ModelRoutingConfig | null;
+  chapterModelDefaults?: ChapterModelDefaults | null;
   onClose: () => void;
   onCreateAndStream: (opts: {
     bundle: CampaignStateBundle;
@@ -51,6 +53,7 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
   initialEndTurnId = null,
   isBusy = false,
   routingConfig = null,
+  chapterModelDefaults = null,
   onClose,
   onCreateAndStream,
   onCreatedManual,
@@ -80,16 +83,12 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const chapterRoutingMode: ChapterRoutingMode =
-    selectedRouteOverride === "primary"
-      ? "primary"
-      : selectedRouteOverride === "auto"
-        ? "auto"
-        : "rule";
-  const chapterRoutingRuleId: string | null =
-    selectedRouteOverride !== "auto" && selectedRouteOverride !== "primary"
-      ? selectedRouteOverride
-      : null;
+  const { routingMode: chapterRoutingMode, routingRuleId: chapterRoutingRuleId } =
+    parseChapterRouteSelection(selectedRouteOverride);
+  const routeOptions = useMemo(
+    () => buildChapterRouteOptions(routingConfig, chapterModelDefaults),
+    [routingConfig, chapterModelDefaults]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -272,53 +271,38 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
                 </div>
               </div>
 
-              {(routingConfig?.enabled ||
+              {(routeOptions.length > 0 ||
                 estimate?.classification_deferred ||
                 isNonPrimaryRoutingDecision(estimate?.routing_decision)) && (
                 <div className="chapter-routing-row">
                   <div className="chapter-routing-badge">
                     <GitBranch size={12} aria-hidden="true" />
                     <span>
-                      {estimate?.routing_decision &&
-                      isNonPrimaryRoutingDecision(estimate.routing_decision)
-                        ? `Route: ${
-                            estimate.routing_decision.rule_name ||
-                            estimate.routing_decision.actor_model
-                          } (${formatRoutingSourceLabel(
-                            estimate.routing_decision.source
-                          )})`
-                        : estimate?.classification_deferred
-                          ? "Route: Auto-detect at generation start"
-                          : "Route: Primary Model"}
+                      {formatChapterRouteBadgeLabel(
+                        estimate?.routing_decision,
+                        Boolean(estimate?.classification_deferred),
+                        chapterModelDefaults
+                      )}
                     </span>
                   </div>
-                  {routingConfig?.enabled &&
-                    routingConfig.rules.some((r) => r.enabled) && (
-                      <select
-                        id="chapter-create-route"
-                        aria-label="Chapter Model Route"
-                        className="field-select chapter-routing-select"
-                        value={selectedRouteOverride}
-                        onChange={(e) =>
-                          setSelectedRouteOverride(e.target.value)
-                        }
-                        disabled={submitting}
-                      >
-                        <option value="auto">
-                          Auto (Inherit turns / Classify)
+                  {routeOptions.length > 0 && (
+                    <select
+                      id="chapter-create-route"
+                      aria-label="Chapter Model Route"
+                      className="field-select chapter-routing-select"
+                      value={selectedRouteOverride}
+                      onChange={(e) =>
+                        setSelectedRouteOverride(e.target.value)
+                      }
+                      disabled={submitting}
+                    >
+                      {routeOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
                         </option>
-                        <option value="primary">
-                          Force Primary Model
-                        </option>
-                        {routingConfig.rules
-                          .filter((r) => r.enabled)
-                          .map((r) => (
-                            <option key={r.id} value={r.id}>
-                              Rule: {r.name} ({r.actor_profile.model})
-                            </option>
-                          ))}
-                      </select>
-                    )}
+                      ))}
+                    </select>
+                  )}
                 </div>
               )}
 

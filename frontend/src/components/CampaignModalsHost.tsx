@@ -99,6 +99,12 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           }
           onCampaignBundleChange={setBundle}
           routingConfig={auth.profileModels?.effective_model_routing ?? null}
+          chapterModelDefaults={{
+            chapterActorProfile:
+              auth.profileModels?.effective_chapter_actor_profile ?? null,
+            primaryActorModel:
+              auth.profileModels?.effective_actor_profile.model ?? null,
+          }}
           onOpenNewChapterModal={() => {
             shellModals.setChapterCreateTargetTurnId("");
           }}
@@ -136,6 +142,12 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           initialEndTurnId={shellModals.chapterCreateTargetTurnId || null}
           isBusy={turnActions.isStreaming || turnActions.isPhase4Running}
           routingConfig={auth.profileModels?.effective_model_routing ?? null}
+          chapterModelDefaults={{
+            chapterActorProfile:
+              auth.profileModels?.effective_chapter_actor_profile ?? null,
+            primaryActorModel:
+              auth.profileModels?.effective_actor_profile.model ?? null,
+          }}
           onClose={() => shellModals.setChapterCreateTargetTurnId(null)}
           onCreatedManual={(updatedBundle) => {
             setBundle(updatedBundle);

@@ -13,6 +13,11 @@ import { ContextHealthPill } from "../chat/ContextHealthPill";
 import { ContextHealthModal } from "../chat/ContextHealthModal";
 import { splitWorldClockDisplay } from "../chat/worldClockDisplay";
 import {
+  formatClassifierModeLabel,
+  formatRoutingSourceLabel,
+  hasMeaningfulRoutingData,
+} from "../chat/routingHelpers";
+import {
   buildActionableRecommendation,
   buildContextHealthTooltip,
   buildWitnessNameMap,
@@ -764,5 +769,170 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     expect(html).toContain("cache: 7.4k read · 1.2k written");
     expect(html).toContain("<th>Cache</th>");
     expect(html).toContain(">7.4k read · 1.2k written</td>");
+  });
+
+  it("gates the Context Health Routing tab and renders score bars, classifier metadata, sticky preemption, and slim Telemetry banner", () => {
+    expect(hasMeaningfulRoutingData(null)).toBe(false);
+    expect(hasMeaningfulRoutingData({
+      source: "primary",
+      rule_id: null,
+      rule_name: null,
+      scope: "actor_only",
+      confidence: null,
+      reason: "",
+      sticky_cooldown_remaining: 0,
+      fallback_triggered: false,
+      actor_model: "primary-actor",
+      clerk_swapped: false,
+    })).toBe(false);
+    expect(hasMeaningfulRoutingData({
+      source: "chapter_default",
+      rule_id: null,
+      rule_name: null,
+      scope: "actor_only",
+      confidence: null,
+      reason: "",
+      sticky_cooldown_remaining: 0,
+      fallback_triggered: false,
+      actor_model: "chapter-writer-24b",
+      clerk_swapped: false,
+    })).toBe(true);
+    expect(formatRoutingSourceLabel("chapter_default")).toBe("Chapter Model");
+    expect(formatClassifierModeLabel("phase1_piggyback")).toBe("Phase 1 Piggyback");
+
+    // Off + no routing data -> 4 tabs only (Routing tab hidden)
+    const noRoutingHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={SAMPLE_WARNING_TELEMETRY}
+        turnDepth={3}
+        routingConfig={{ enabled: false, rules: [] }}
+      />
+    );
+    expect(noRoutingHtml).not.toContain('aria-label="Context Health sections" role="tablist"');
+    expect(noRoutingHtml).not.toContain(">Routing<");
+
+    // Rich routing diagnostics -> 5 tabs visible, Routing tab renders scores + threshold + preemption + classifier meta
+    const routedTurn: TurnNodeRecord = {
+      id: "t_routed",
+      campaign_id: "camp_rt",
+      parent_turn_id: null,
+      depth_index: 5,
+      user_message: "Draw closer by the brazier.",
+      actor_id: "char_1",
+      raw_prose: "Sparks drift upward.",
+      cognition: { recall: "", feeling: "warm", valence: 0.4, arousal: 0.5, want: "", plan: "" },
+      pre_turn: {
+        user_sentiment: "warm",
+        subtext_interpretation: "",
+        mentioned_entities: [],
+        memory_search_queries: [],
+        spatial_intent: "stay",
+        mechanics_check: {
+          requires_roll: false,
+          action_description: "",
+          skill_or_approach: "",
+          difficulty_class: 10,
+          relevant_modifier: 0,
+        },
+      },
+      recalled_items: [],
+      world_snapshot: {
+        turn_id: "t_routed",
+        world_timestamp: "2094-11-14 23:05",
+        active_location_id: "loc_1",
+        scene_flags: [],
+        revealed_lore_ids: [],
+      },
+      character_state: {
+        turn_id: "t_routed",
+        character_id: "char_1",
+        current_location_id: "loc_1",
+        mood_label: "warm",
+        valence: 0.4,
+        arousal: 0.5,
+        active_want: "",
+        active_plan: "",
+        inventory: [],
+        relationship_notes: {},
+      },
+      created_at: "2026-12-01T00:00:00Z",
+      telemetry: SAMPLE_WARNING_TELEMETRY,
+      routing: {
+        source: "classifier_phase1",
+        rule_id: "r_mature",
+        rule_name: "Mature / Intimate",
+        scope: "actor_and_clerk",
+        confidence: 0.88,
+        reason: "Explicit romantic intimacy.",
+        sticky_cooldown_remaining: 2,
+        fallback_triggered: false,
+        actor_model: "spicy-24b",
+        actor_provider_name: "Home GPU",
+        actor_provider_color: "purple",
+        clerk_swapped: true,
+        classifier_mode: "phase1_piggyback",
+        classifier_model: "gemma3:12b",
+        classifier_latency_ms: 195,
+        sticky_preemption_blocked_rule_name: "Gritty Violence",
+        classification_scores: [
+          {
+            rule_id: "r_mature",
+            rule_name: "Mature / Intimate",
+            confidence: 0.88,
+            threshold: 0.7,
+            strict: false,
+            passed: true,
+            reason: "Explicit romantic intimacy.",
+          },
+          {
+            rule_id: "r_gritty",
+            rule_name: "Gritty Violence",
+            confidence: 0.42,
+            threshold: 0.75,
+            strict: false,
+            passed: false,
+            reason: "Tension without graphic injury.",
+          },
+        ],
+      },
+    };
+
+    const routingTabHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={SAMPLE_WARNING_TELEMETRY}
+        turnDepth={5}
+        inspectedTurn={routedTurn}
+        routingConfig={{ enabled: false, rules: [] }}
+        initialTab="routing"
+      />
+    );
+    expect(routingTabHtml).toContain("Routing");
+    expect(routingTabHtml).toContain("Mature / Intimate");
+    expect(routingTabHtml).toContain("Gritty Violence");
+    expect(routingTabHtml).toContain("88%");
+    expect(routingTabHtml).toContain("Threshold: 70%");
+    expect(routingTabHtml).toContain("Phase 1 Piggyback");
+    expect(routingTabHtml).toContain("gemma3:12b");
+    expect(routingTabHtml).toContain("195ms");
+    expect(routingTabHtml).toContain("Strict sticky cooldown stayed locked");
+
+    // Telemetry tab renders slim summary card + View Routing link instead of verbose banner
+    const telemetrySlimHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={SAMPLE_WARNING_TELEMETRY}
+        turnDepth={5}
+        inspectedTurn={routedTurn}
+        routingConfig={{ enabled: true, rules: [] }}
+        initialTab="telemetry"
+      />
+    );
+    expect(telemetrySlimHtml).toContain("View Routing");
+    expect(telemetrySlimHtml).toContain("Mature / Intimate");
   });
 });

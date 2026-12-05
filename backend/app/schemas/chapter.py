@@ -12,7 +12,7 @@ ChapterStatus = Literal["draft", "generating", "ready", "error"]
 ChapterPovMode = Literal["third_person", "first_person", "second_person"]
 ChapterLengthPreset = Literal["concise", "standard", "detailed"]
 ChapterMergeDirection = Literal["prev", "next"]
-ChapterRoutingMode = Literal["auto", "primary", "rule"]
+ChapterRoutingMode = Literal["auto", "chapter_default", "primary", "rule"]
 
 
 class CampaignChapterRecord(BaseModel):

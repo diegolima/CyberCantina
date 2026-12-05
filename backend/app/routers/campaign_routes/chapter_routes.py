@@ -23,16 +23,20 @@ from app.engine.chapter_novelizer import (
     estimate_chapter_generation,
     stream_chapter_novelization,
 )
+from app.engine.chapter_routing import build_chapter_default_execution
 from app.engine.llm_client import ContentFilterBlockedError, llm_client
 from app.engine.model_router import (
+    ResolvedRouteExecution,
     StrictRoutingUnavailableError,
     build_chapter_routing_digest,
     classify_routing_standalone,
     finalize_classification_or_sticky,
     format_strict_routing_user_message,
+    profiles_match,
     resolve_chapter_routing_sync,
     resolve_fallback_rule,
 )
+from app.engine.phase2_context import resolve_actor_context_ceiling
 from app.providers.local_relay import (
     RelayRemoteError,
     RelayUnavailableError,
@@ -81,6 +85,115 @@ def _sse_packet(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def _resolve_chapter_profile_with_ceiling(eff: object, route_exec: ResolvedRouteExecution, repo: object):
+    probed_ctx: int | None = None
+    if getattr(eff, "chapter_context_size", None) is None:
+        probed_ctx, _ = resolve_actor_context_ceiling(
+            route_exec.actor_profile,
+            provider_store=getattr(repo, "providers", None),
+        )
+    return resolve_chapter_profile(
+        eff,  # type: ignore[arg-type]
+        actor_override=route_exec.actor_profile,
+        probed_context_size=probed_ctx,
+    )
+
+
+def _attach_chapter_actor_warning(
+    route_exec: ResolvedRouteExecution, eff: object
+) -> ResolvedRouteExecution:
+    warnings = getattr(eff, "warnings", ())
+    if (
+        any(getattr(w, "role", None) == "chapter_actor" for w in warnings)
+        and route_exec.decision.warning is None
+        and route_exec.decision.source in ("primary", "chapter_default")
+    ):
+        msg = "Configured Chapter Novelization model provider is unavailable; using fallback model."
+        return ResolvedRouteExecution(
+            decision=route_exec.decision.model_copy(update={"warning": msg}),
+            actor_profile=route_exec.actor_profile,
+            clerk_profile=route_exec.clerk_profile,
+            prompt_addendum=route_exec.prompt_addendum,
+            matched_rule=route_exec.matched_rule,
+        )
+    return route_exec
+
+
+async def _resolve_chapter_stream_route(
+    *,
+    turn_slice: list[object],
+    eff: object,
+    req: ChapterGenerateRequest,
+    world_name: str,
+    resolved_prompts: dict[str, str],
+) -> ResolvedRouteExecution:
+    route_exec, needs_llm_classify = resolve_chapter_routing_sync(
+        turns=turn_slice,  # type: ignore[arg-type]
+        routing_config=eff.model_routing,  # type: ignore[attr-defined]
+        default_actor=eff.actor,  # type: ignore[attr-defined]
+        default_clerk=eff.clerk,  # type: ignore[attr-defined]
+        chapter_default_actor=eff.chapter_actor_profile,  # type: ignore[attr-defined]
+        routing_mode=req.routing_mode,
+        routing_rule_id=req.routing_rule_id,
+        steering_note=req.steering_note,
+    )
+    if needs_llm_classify:
+        routing_cfg = eff.model_routing  # type: ignore[attr-defined]
+        classifier_prof = routing_cfg.classifier_profile or eff.clerk  # type: ignore[attr-defined]
+        digest = build_chapter_routing_digest(
+            turn_slice, steering_note=req.steering_note  # type: ignore[arg-type]
+        )
+        try:
+            scores, lat_ms, clf_warning = await classify_routing_standalone(
+                user_message=digest or "Summarize chapter scene.",
+                rules=routing_cfg.rules,
+                classifier_profile=classifier_prof,
+                location_name=world_name,
+                prompt_template=resolved_prompts.get("routing_classifier_system"),
+            )
+            route_exec = finalize_classification_or_sticky(
+                routing_config=routing_cfg,
+                scores=scores,
+                classification_source="classifier_standalone",
+                default_actor=eff.actor,  # type: ignore[attr-defined]
+                default_clerk=eff.clerk,  # type: ignore[attr-defined]
+                parent_routing=None,
+                location_changed=False,
+                release_sticky_route=True,
+                classifier_warning=clf_warning,
+                classifier_mode="standalone",
+                classifier_model=classifier_prof.model,
+                classifier_latency_ms=lat_ms,
+            )
+            if (
+                route_exec.decision.source == "primary"
+                and eff.chapter_actor_profile is not None  # type: ignore[attr-defined]
+            ):
+                route_exec = build_chapter_default_execution(
+                    eff.chapter_actor_profile,  # type: ignore[attr-defined]
+                    eff.actor,  # type: ignore[attr-defined]
+                    eff.clerk,  # type: ignore[attr-defined]
+                    source="chapter_default",
+                    reason="No situational routing rule matched; using Chapter Novelization model.",
+                    warning=route_exec.decision.warning,
+                    classification_scores=route_exec.decision.classification_scores,
+                    classifier_mode=route_exec.decision.classifier_mode,
+                    classifier_model=route_exec.decision.classifier_model,
+                    classifier_latency_ms=route_exec.decision.classifier_latency_ms,
+                )
+        except ContentFilterBlockedError:
+            fb_exec = resolve_fallback_rule(
+                routing_cfg,
+                default_actor=eff.actor,  # type: ignore[attr-defined]
+                default_clerk=eff.clerk,  # type: ignore[attr-defined]
+                fallback_reason="classifier_content_filter",
+            )
+            if fb_exec is None:
+                raise
+            route_exec = fb_exec
+    return _attach_chapter_actor_warning(route_exec, eff)
+
+
 @router.post("/api/campaigns/{campaign_id}/chapters/estimate", response_model=ChapterEstimateResponse)
 def estimate_campaign_chapter(
     campaign_id: str,
@@ -108,6 +221,7 @@ def estimate_campaign_chapter(
             routing_config=eff.model_routing,
             default_actor=eff.actor,
             default_clerk=eff.clerk,
+            chapter_default_actor=eff.chapter_actor_profile,
             routing_mode=req.routing_mode,
             routing_rule_id=req.routing_rule_id,
             steering_note=req.steering_note,
@@ -123,7 +237,8 @@ def estimate_campaign_chapter(
             status_code=503,
             detail=format_strict_routing_user_message(exc.rule_name, exc.reason_code),
         ) from exc
-    chapter_profile = resolve_chapter_profile(eff, actor_override=route_exec.actor_profile)
+    route_exec = _attach_chapter_actor_warning(route_exec, eff)
+    chapter_profile = _resolve_chapter_profile_with_ceiling(eff, route_exec, repo)
     estimate = estimate_chapter_generation(
         turn_slice,
         bundle,
@@ -222,7 +337,7 @@ async def stream_campaign_chapter_generation(
             pov_mode=req.pov_mode,
             length_preset=req.length_preset,
             steering_note=req.steering_note.strip(),
-            prose_model_name=eff.actor.model,
+            prose_model_name=(eff.chapter_actor_profile or eff.actor).model,
         )
 
     async def event_stream() -> AsyncIterator[str]:
@@ -235,53 +350,14 @@ async def stream_campaign_chapter_generation(
         completed = False
 
         try:
-            route_exec, needs_llm_classify = resolve_chapter_routing_sync(
-                turns=turn_slice,
-                routing_config=eff.model_routing,
-                default_actor=eff.actor,
-                default_clerk=eff.clerk,
-                routing_mode=req.routing_mode,
-                routing_rule_id=req.routing_rule_id,
-                steering_note=req.steering_note,
+            route_exec = await _resolve_chapter_stream_route(
+                turn_slice=turn_slice,
+                eff=eff,
+                req=req,
+                world_name=world.name,
+                resolved_prompts=resolved_prompts,
             )
-            if needs_llm_classify:
-                classifier_prof = eff.model_routing.classifier_profile or eff.clerk
-                digest = build_chapter_routing_digest(
-                    turn_slice, steering_note=req.steering_note
-                )
-                try:
-                    scores, _lat_ms, clf_warning = await classify_routing_standalone(
-                        user_message=digest or "Summarize chapter scene.",
-                        rules=eff.model_routing.rules,
-                        classifier_profile=classifier_prof,
-                        location_name=world.name,
-                        prompt_template=resolved_prompts.get("routing_classifier_system"),
-                    )
-                    route_exec = finalize_classification_or_sticky(
-                        routing_config=eff.model_routing,
-                        scores=scores,
-                        classification_source="classifier_standalone",
-                        default_actor=eff.actor,
-                        default_clerk=eff.clerk,
-                        parent_routing=None,
-                        location_changed=False,
-                        release_sticky_route=True,
-                        classifier_warning=clf_warning,
-                    )
-                except ContentFilterBlockedError:
-                    fb_exec = resolve_fallback_rule(
-                        eff.model_routing,
-                        default_actor=eff.actor,
-                        default_clerk=eff.clerk,
-                        fallback_reason="classifier_content_filter",
-                    )
-                    if fb_exec is None:
-                        raise
-                    route_exec = fb_exec
-
-            chapter_profile = resolve_chapter_profile(
-                eff, actor_override=route_exec.actor_profile
-            )
+            chapter_profile = _resolve_chapter_profile_with_ceiling(eff, route_exec, repo)
             yield _sse_packet("routing", route_exec.decision.model_dump())
 
             for ch_attempt in range(2):
@@ -356,11 +432,14 @@ async def stream_campaign_chapter_generation(
                             default_actor=eff.actor,
                             default_clerk=eff.clerk,
                             fallback_reason="chapter_content_filter",
+                            prior_decision=route_exec.decision,
                         )
-                        if fb_exec is not None:
+                        if fb_exec is not None and not profiles_match(
+                            fb_exec.actor_profile, route_exec.actor_profile
+                        ):
                             route_exec = fb_exec
-                            chapter_profile = resolve_chapter_profile(
-                                eff, actor_override=route_exec.actor_profile
+                            chapter_profile = _resolve_chapter_profile_with_ceiling(
+                                eff, route_exec, repo
                             )
                             yield _sse_packet("routing", route_exec.decision.model_dump())
                             continue

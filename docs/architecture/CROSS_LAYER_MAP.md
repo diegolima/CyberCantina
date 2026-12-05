@@ -382,6 +382,7 @@ erDiagram
 | `backend/app/db/migrations/registry.py` | Append-only numbered SQLite migration registry and execution engine. |
 | `backend/app/db/migrations/versions/__init__.py` | Append-only numbered SQLite migrations. |
 | `backend/app/db/migrations/versions/m0001_prompt_governance_and_system_prompts.py` | Add server-global system_prompt_overrides table and compact custom presets to sparse diffs. |
+| `backend/app/db/migrations/versions/m0002_chapter_actor_profile.py` | Add optional chapter_actor_profile_json column to user_model_settings. |
 
 #### `app.db.repos`
 
@@ -422,6 +423,7 @@ erDiagram
 | `backend/app/db/repos/turns/post_clerk.py` | Phase 5 post-clerk turn snapshot and character-state commit mixin. |
 | `backend/app/db/repos/turns/props_and_hydration.py` | Location prop resolution and turn/character snapshot hydration. |
 | `backend/app/db/repos/turns/save_turn.py` | Turn node and initial snapshot persistence mixin. |
+| `backend/app/db/repos/user_model_settings.py` | Per-user model settings persistence mixin. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
 | `backend/app/db/repos/worlds/create.py` | World draft persistence and async pre-embedding creation mixin. |
@@ -464,6 +466,12 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/chapter_novelizer.py` | Novel chapter transcript preparation, streaming novelization, and metadata synthesis. |
+
+#### `app.engine.chapter_routing`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/chapter_routing.py` | Chapter novelization routing precedence, chapter-default execution, and digest builder. |
 
 #### `app.engine.char_agent`
 
@@ -728,6 +736,7 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/providers/__init__.py` | Provider fleet: persistence-independent building blocks (endpoint, resolver, probe, seeder). |
+| `backend/app/providers/effective_routing.py` | Resolution helpers for situational routing profiles and optional chapter model overrides. |
 | `backend/app/providers/endpoint.py` | Leaf module (no app imports) holding the resolved-endpoint value object. |
 | `backend/app/providers/local_relay.py` | In-memory WebSocket relay hub bridging backend LLM calls to browser-local drivers. |
 | `backend/app/providers/models.py` | Model catalog parsing shared by probes and the legacy Ollama status call. |
@@ -955,6 +964,7 @@ erDiagram
 | `frontend/src/components/auth/AdminServerConfigTab.tsx` |
 | `frontend/src/components/auth/AdminUsersTab.tsx` |
 | `frontend/src/components/auth/AuthScreen.tsx` |
+| `frontend/src/components/auth/ChapterModelOverrideControl.tsx` |
 | `frontend/src/components/auth/FeedbackModal.tsx` |
 | `frontend/src/components/auth/InitialSetupScreen.tsx` |
 | `frontend/src/components/auth/ModelRoutingPanel.tsx` |
@@ -962,6 +972,7 @@ erDiagram
 | `frontend/src/components/auth/ProfileAccountTab.tsx` |
 | `frontend/src/components/auth/ProfileAppearanceTab.tsx` |
 | `frontend/src/components/auth/ProfileBehaviorCards.tsx` |
+| `frontend/src/components/auth/ProfileChapterBehaviorCard.tsx` |
 | `frontend/src/components/auth/ProfileModal.tsx` |
 | `frontend/src/components/auth/ProfilePreferencesTab.tsx` |
 | `frontend/src/components/auth/RoutingRuleEditorModal.tsx` |
@@ -992,8 +1003,10 @@ erDiagram
 | `frontend/src/components/chat/ArrivalDescriptionCards.tsx` |
 | `frontend/src/components/chat/ChapterCard.tsx` |
 | `frontend/src/components/chat/ChatComposer.tsx` |
+| `frontend/src/components/chat/ContextHealthEpisodicTab.tsx` |
 | `frontend/src/components/chat/ContextHealthModal.tsx` |
 | `frontend/src/components/chat/ContextHealthPill.tsx` |
+| `frontend/src/components/chat/ContextHealthRoutingTab.tsx` |
 | `frontend/src/components/chat/DirectorChoicesDrawer.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
 | `frontend/src/components/chat/GmMarkdown.tsx` |

@@ -1,6 +1,8 @@
 import type {
   AgentDispatchMode,
   DisclosureDetectionMode,
+  EffectiveWarning,
+  ModelProfile,
   ModelRoutingConfig,
   ProfileModelSettingsResponse,
   UserModelSettingsPayload,
@@ -50,6 +52,7 @@ export interface ProfileModelDraft {
   gmTemperature: number;
   gmMaxTokens: number;
   gmToolsEnabled: boolean;
+  chapterActorProfile: ModelProfile | null;
   chapterMaxTokens: number;
   chapterContextSize: number | null;
   chapterTemperature: number;
@@ -279,6 +282,12 @@ export function extractDraftFromProfileSettings(
     gmToolsEnabled: useDefaults
       ? (data.default_gm_tools_enabled ?? false)
       : (data.user_gm_tools_enabled ?? data.default_gm_tools_enabled ?? false),
+    chapterActorProfile: (() => {
+      const src = useDefaults
+        ? data.default_chapter_actor_profile
+        : (data.user_chapter_actor_profile ?? data.default_chapter_actor_profile);
+      return src ? { ...src } : null;
+    })(),
     chapterMaxTokens: useDefaults
       ? (data.default_chapter_max_tokens ?? 4096)
       : (data.user_chapter_max_tokens ?? data.default_chapter_max_tokens ?? 4096),
@@ -338,6 +347,9 @@ export function buildUserModelSettingsPayload(
     gm_temperature: draft.gmTemperature,
     gm_max_tokens: draft.gmMaxTokens,
     gm_tools_enabled: draft.gmToolsEnabled,
+    chapter_actor_profile: draft.chapterActorProfile
+      ? { ...draft.chapterActorProfile }
+      : null,
     chapter_max_tokens: draft.chapterMaxTokens,
     chapter_context_size: draft.chapterContextSize,
     chapter_temperature: draft.chapterTemperature,
@@ -389,6 +401,12 @@ export function serializeProfileModelPayload(
     gm_temperature: payload.gm_temperature ?? null,
     gm_max_tokens: payload.gm_max_tokens ?? null,
     gm_tools_enabled: payload.gm_tools_enabled ?? null,
+    chapter_actor_profile: payload.chapter_actor_profile
+      ? {
+          provider_id: payload.chapter_actor_profile.provider_id ?? null,
+          model: payload.chapter_actor_profile.model,
+        }
+      : null,
     chapter_max_tokens: payload.chapter_max_tokens ?? null,
     chapter_context_size: payload.chapter_context_size ?? null,
     chapter_temperature: payload.chapter_temperature ?? null,
@@ -409,6 +427,7 @@ export function canAutoSaveProfileModels(opts: {
   clerkMirrorsActor: boolean;
   clerkProviderId: string | null;
   clerkModel: string;
+  chapterActorProfile?: ModelProfile | null;
 }): boolean {
   if (opts.modelLoading || (!opts.allowUserModelOverrides && !opts.singleUserMode)) {
     return false;
@@ -423,6 +442,58 @@ export function canAutoSaveProfileModels(opts: {
     if (!opts.clerkMirrorsActor && (!opts.clerkProviderId || !opts.clerkModel)) {
       return false;
     }
+    if (
+      opts.chapterActorProfile &&
+      (!opts.chapterActorProfile.provider_id ||
+        !opts.chapterActorProfile.model.trim())
+    ) {
+      return false;
+    }
   }
   return true;
+}
+
+/** Human-readable label for EffectiveWarning role codes. */
+export function formatModelWarningRoleLabel(
+  role: EffectiveWarning["role"]
+): string {
+  switch (role) {
+    case "chapter_actor":
+      return "Chapter Novelization";
+    case "routing_classifier":
+      return "routing classifier";
+    case "routing_actor":
+      return "routing rule actor";
+    case "routing_clerk":
+      return "routing rule clerk";
+    default:
+      return role;
+  }
+}
+
+/** Human-readable reason phrase for an EffectiveWarning failure code. */
+export function formatModelWarningReason(
+  code: EffectiveWarning["code"]
+): string {
+  switch (code) {
+    case "byop_disabled":
+      return "personal providers are disabled";
+    case "browser_storage_disabled":
+      return "browser-stored provider credentials are disabled";
+    case "disabled":
+      return "the provider is disabled";
+    case "missing_provider":
+      return "no provider selected";
+    default:
+      return "the provider is gone";
+  }
+}
+
+/** Build the complete user-facing alert message for an EffectiveWarning entry. */
+export function formatModelWarningMessage(
+  w: EffectiveWarning,
+  fallbackTail = "The system default is used until you choose again."
+): string {
+  const detailSuffix = w.detail ? ` (${w.detail})` : "";
+  return `Your saved ${formatModelWarningRoleLabel(w.role)}${detailSuffix} choice is not usable (${formatModelWarningReason(w.code)}). ${fallbackTail}`;
 }

@@ -18,6 +18,13 @@ import { RoutingRuleEditorModal } from "../auth/RoutingRuleEditorModal";
 import { InfoTooltip } from "../shared/InfoTooltip";
 import { TurnProseModelPill } from "../chat/TurnProseModelPill";
 import { ChatComposer } from "../chat/ChatComposer";
+import { ChapterCreateModal } from "../story/ChapterCreateModal";
+import { ChapterRegenPanel } from "../story/ChapterSubpanels";
+import {
+  buildChapterRouteOptions,
+  formatChapterRouteBadgeLabel,
+  parseChapterRouteSelection,
+} from "../story/chapterHelpers";
 import {
   applyRoutingRuleSave,
   createBlankRoutingRule,
@@ -607,5 +614,181 @@ describe("Situational model routing helpers & SSR UI", () => {
     expect(stickyHtml).toContain("2 turns left");
     expect(stickyHtml).toContain("Return to Primary");
     expect(stickyHtml).toContain("Route: Auto");
+  });
+
+  it("renders View Routing shortcut on TurnProseModelPill when routing enabled or turn has diagnostics", () => {
+    const turnWithMeta = makeTurn({
+      source: "primary",
+      rule_id: null,
+      rule_name: null,
+      scope: "actor_only",
+      confidence: null,
+      reason: "Evaluated rules.",
+      sticky_cooldown_remaining: 0,
+      fallback_triggered: false,
+      actor_model: "primary-actor-12b",
+      clerk_swapped: false,
+      classifier_mode: "standalone",
+    });
+
+    const hiddenHtml = ReactDOMServer.renderToStaticMarkup(
+      <TurnProseModelPill
+        turn={makeTurn(null)}
+        routingConfig={{ enabled: false, rules: [] }}
+        isOpen={true}
+        onToggle={() => {}}
+        onClose={() => {}}
+        onInspectFullTelemetry={() => {}}
+      />
+    );
+    expect(hiddenHtml).not.toContain("View Routing");
+
+    const shownHtml = ReactDOMServer.renderToStaticMarkup(
+      <TurnProseModelPill
+        turn={turnWithMeta}
+        routingConfig={{ enabled: false, rules: [] }}
+        isOpen={true}
+        onToggle={() => {}}
+        onClose={() => {}}
+        onInspectFullTelemetry={() => {}}
+      />
+    );
+    expect(shownHtml).toContain("View Routing");
+  });
+
+  it("builds non-redundant chapter route options and renders ChapterCreateModal / ChapterRegenPanel route selectors", () => {
+    const chapterActor: ModelProfile = {
+      ...DEFAULT_ACTOR,
+      model: "literary-novelist-24b",
+    };
+    const defaults = {
+      chapterActorProfile: chapterActor,
+      primaryActorModel: "primary-actor-12b",
+    };
+
+    expect(parseChapterRouteSelection("auto")).toEqual({
+      routingMode: "auto",
+      routingRuleId: null,
+    });
+    expect(parseChapterRouteSelection("chapter_default")).toEqual({
+      routingMode: "chapter_default",
+      routingRuleId: null,
+    });
+    expect(parseChapterRouteSelection("primary")).toEqual({
+      routingMode: "primary",
+      routingRuleId: null,
+    });
+    expect(parseChapterRouteSelection("rule_mature")).toEqual({
+      routingMode: "rule",
+      routingRuleId: "rule_mature",
+    });
+
+    expect(
+      formatChapterRouteBadgeLabel(undefined, false, defaults)
+    ).toBe("Route: Chapter Default (literary-novelist-24b)");
+    expect(
+      formatChapterRouteBadgeLabel(
+        {
+          source: "chapter_default",
+          rule_id: null,
+          rule_name: null,
+          scope: "actor_only",
+          confidence: null,
+          reason: "",
+          sticky_cooldown_remaining: 0,
+          fallback_triggered: false,
+          actor_model: "literary-novelist-24b",
+          clerk_swapped: false,
+        },
+        false,
+        defaults
+      )
+    ).toBe("Route: Chapter Default (literary-novelist-24b)");
+
+    // Routing off + chapter override set -> only Chapter Default (value=auto) and Force Primary Model
+    const offOpts = buildChapterRouteOptions(
+      { enabled: false, rules: [makeRule()] },
+      defaults
+    );
+    expect(offOpts.map((o) => o.value)).toEqual(["auto", "primary"]);
+    expect(offOpts[0].label).toContain("Chapter Default (literary-novelist-24b)");
+
+    // Routing on + chapter override set -> Auto, Chapter Default, Primary, and enabled rules
+    const onOpts = buildChapterRouteOptions(
+      { enabled: true, rules: [makeRule()] },
+      defaults
+    );
+    expect(onOpts.map((o) => o.value)).toEqual([
+      "auto",
+      "chapter_default",
+      "primary",
+      "rule_mature",
+    ]);
+
+    const tRoot = makeTurn(null);
+    const t1: TurnNodeRecord = { ...makeTurn(null), id: "turn_1", depth_index: 1 };
+    const createHtml = ReactDOMServer.renderToStaticMarkup(
+      <ChapterCreateModal
+        isOpen={true}
+        campaignId="camp_1"
+        turns={[tRoot, t1]}
+        chapters={[]}
+        routingConfig={{ enabled: true, rules: [makeRule()] }}
+        chapterModelDefaults={defaults}
+        onClose={() => {}}
+        onCreateAndStream={() => {}}
+        onCreatedManual={() => {}}
+      />
+    );
+    expect(createHtml).toContain("Chapter Default (literary-novelist-24b)");
+    expect(createHtml).toContain("Force Primary Model (primary-actor-12b)");
+    expect(createHtml).toContain("Rule: Mature / Intimate (spicy-actor-24b)");
+
+    const regenHtml = ReactDOMServer.renderToStaticMarkup(
+      <ChapterRegenPanel
+        selectedChapter={{
+          id: "ch_1",
+          campaign_id: "camp_1",
+          chapter_number: 1,
+          title: "Rain",
+          summary: "",
+          novel_prose: "Text",
+          start_turn_id: "turn_0",
+          end_turn_id: "turn_1",
+          start_turn_depth: 0,
+          end_turn_depth: 1,
+          turn_count: 2,
+          pov_mode: "third_person",
+          length_preset: "standard",
+          steering_note: "",
+          status: "ready",
+          error_message: null,
+          user_edited: false,
+          is_latest_on_branch: true,
+          prose_model_name: null,
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+        }}
+        routingConfig={{ enabled: false, rules: [] }}
+        chapterModelDefaults={defaults}
+        regenPov="third_person"
+        regenLength="standard"
+        regenSteering=""
+        regenKeepTitle={false}
+        regenRouteOverride="auto"
+        confirmOverwriteEdits={false}
+        onChangePov={() => {}}
+        onChangeLength={() => {}}
+        onChangeSteering={() => {}}
+        onChangeKeepTitle={() => {}}
+        onChangeRouteOverride={() => {}}
+        onChangeConfirmOverwrite={() => {}}
+        onCancel={() => {}}
+        onStartGeneration={() => {}}
+      />
+    );
+    expect(regenHtml).toContain("Chapter Default (literary-novelist-24b)");
+    expect(regenHtml).toContain("Force Primary Model (primary-actor-12b)");
+    expect(regenHtml).not.toContain("Auto (Inherit turns / Classify)");
   });
 });
