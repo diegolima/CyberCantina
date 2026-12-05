@@ -2,7 +2,6 @@ import React from "react";
 import { Crown, LogOut, MapPin, Trash2, UserMinus, UserPlus } from "lucide-react";
 import type {
   CharacterRecord,
-  LocationNode,
   PartyActionSpec,
   PartyRecord,
 } from "../../types";
@@ -12,7 +11,6 @@ export interface PlayerPartySectionProps {
   playerLabel: string;
   playerPartyNpcIds: string[];
   activeLocationId: string;
-  locations: LocationNode[];
   locNameById: Record<string, string>;
   invitableCoLocatedNpcs: CharacterRecord[];
   actionMessage: string;
@@ -21,12 +19,11 @@ export interface PlayerPartySectionProps {
   setSelectedInviteIds: React.Dispatch<React.SetStateAction<string[]>>;
   confirmDisbandId: string | null;
   setConfirmDisbandId: (next: string | null) => void;
-  setMoveTargets: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   isLocked: boolean;
   getCharName: (id: string) => string;
   getCharCurrentLoc: (id: string) => string;
-  getMoveTarget: (id: string) => string;
-  handleRelocateChar: (charId: string) => Promise<void>;
+  onOpenRelocateCharacter: (charId: string, partyName: string | null) => void;
+  onOpenMovePlayerParty?: () => void;
   submitInCharacterAction: (action: PartyActionSpec) => void;
 }
 
@@ -35,7 +32,6 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
   playerLabel,
   playerPartyNpcIds,
   activeLocationId,
-  locations,
   locNameById,
   invitableCoLocatedNpcs,
   actionMessage,
@@ -44,12 +40,11 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
   setSelectedInviteIds,
   confirmDisbandId,
   setConfirmDisbandId,
-  setMoveTargets,
   isLocked,
   getCharName,
   getCharCurrentLoc,
-  getMoveTarget,
-  handleRelocateChar,
+  onOpenRelocateCharacter,
+  onOpenMovePlayerParty,
   submitInCharacterAction,
 }) => (
   <section className="party-modal-section" aria-label="Your Party">
@@ -81,10 +76,24 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
           <div style={{ fontWeight: 600, fontSize: "0.88rem" }}>
             {playerParty.name || "Your Party"}
           </div>
-          <span className="party-pill">
-            <Crown size={11} />
-            <span>Leader: {playerLabel}</span>
-          </span>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <span className="party-pill">
+              <Crown size={11} />
+              <span>Leader: {playerLabel}</span>
+            </span>
+            {onOpenMovePlayerParty && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isLocked}
+                onClick={onOpenMovePlayerParty}
+                title="Move your entire party to another location on the map"
+              >
+                <MapPin size={12} />
+                <span>Move Party</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="party-member-list">
@@ -100,42 +109,30 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
 
           {playerPartyNpcIds.map((mid) => {
             const curLoc = getCharCurrentLoc(mid);
-            const targetLoc = getMoveTarget(mid);
             return (
               <div key={mid} className="party-member-row">
-                <span className="party-member-name">{getCharName(mid)}</span>
+                <span className="party-member-name">
+                  {getCharName(mid)}{" "}
+                  <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 400 }}>
+                    ({locNameById[curLoc] || curLoc})
+                  </span>
+                </span>
                 <div className="party-member-actions">
-                  <select
-                    aria-label={`Relocate ${getCharName(mid)}`}
-                    className="field-select party-relocate-select"
-                    value={targetLoc}
-                    disabled={isLocked}
-                    onChange={(e) =>
-                      setMoveTargets((prev) => ({
-                        ...prev,
-                        [mid]: e.target.value,
-                      }))
-                    }
-                  >
-                    {locations.map((loc) => (
-                      <option key={loc.id} value={loc.id}>
-                        {loc.name}
-                      </option>
-                    ))}
-                  </select>
                   <button
                     type="button"
-                    className="btn btn-secondary"
-                    disabled={isLocked || targetLoc === curLoc}
-                    onClick={() => void handleRelocateChar(mid)}
-                    style={{ fontSize: "0.72rem", padding: "3px 8px" }}
-                    title="Override this character's location immediately (leaves party if moved away)"
+                    className="btn btn-secondary btn-sm"
+                    disabled={isLocked}
+                    onClick={() =>
+                      onOpenRelocateCharacter(mid, playerParty.name || "Your Party")
+                    }
+                    title="Pick a new location on the map (removes character from party)"
                   >
-                    Move
+                    <MapPin size={12} />
+                    <span>Move…</span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-secondary btn-sm"
                     disabled={isLocked}
                     onClick={() =>
                       submitInCharacterAction({
@@ -145,7 +142,6 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
                         source: "party_modal",
                       })
                     }
-                    style={{ fontSize: "0.72rem", padding: "3px 8px" }}
                     title={`Kick ${getCharName(mid)} from party (triggers in-character turn)`}
                   >
                     <UserMinus size={12} />

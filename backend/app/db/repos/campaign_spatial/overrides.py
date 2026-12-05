@@ -8,7 +8,11 @@ from typing import Any
 import uuid
 
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
-from app.db.repos.base import _dump_join_meta_json, _dump_movement_plan_json
+from app.db.repos.base import (
+    ForbiddenMovementPlanError,
+    _dump_join_meta_json,
+    _dump_movement_plan_json,
+)
 from app.engine.movement import reroute_movement_plan_after_relocation
 from app.engine.parties import (
     find_member_party,
@@ -517,6 +521,122 @@ class CampaignOverridesMixin:
             conn.close()
 
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def override_party_location(
+        self,
+        campaign_id: str,
+        party_id: str,
+        location_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Atomically relocate an NPC-only party and all members on the active leaf turn."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise ValueError(f"Campaign '{campaign_id}' has no active turn")
+
+        target_loc = self.get_location(location_id)
+        if target_loc.world_id != campaign.world_id:
+            raise ValueError(
+                f"Location '{location_id}' does not belong to world '{campaign.world_id}'"
+            )
+
+        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
+        parties = list(leaf_turn.world_snapshot.parties)
+        party = next((p for p in parties if p.id == party_id), None)
+        if party is None:
+            raise KeyError(f"Party '{party_id}' not found on active turn")
+        if USER_PARTY_MEMBER_ID in party.member_ids:
+            raise ValueError("Use /location-override to move the player party.")
+
+        branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+        world = self.get_world(
+            campaign.world_id, valid_turn_ids={t.id for t in branch_turns}, campaign_id=campaign.id
+        )
+        if not campaign.world_settings.unlock_lore:
+            reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+            if target_loc.id not in reachable:
+                raise ForbiddenMovementPlanError("Target location is hidden in Player Mode.")
+
+        if party.location_id == target_loc.id:
+            return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+        updated_party_plan = (
+            reroute_movement_plan_after_relocation(
+                party.movement_plan,
+                target_loc.id,
+                world.edges,
+                valid_location_ids={loc.id for loc in world.locations},
+                player_location_id=leaf_turn.world_snapshot.active_location_id,
+                world_timestamp=leaf_turn.world_snapshot.world_timestamp,
+            )
+            if party.movement_plan is not None
+            else None
+        )
+        updated_parties = [
+            p.model_copy(update={"location_id": target_loc.id, "movement_plan": updated_party_plan})
+            if p.id == party_id
+            else p
+            for p in parties
+        ]
+        self._persist_party_relocation(
+            leaf_turn=leaf_turn,
+            member_ids=party.member_ids,
+            target_location_id=target_loc.id,
+            updated_parties=updated_parties,
+        )
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def _persist_party_relocation(
+        self,
+        *,
+        leaf_turn: Any,
+        member_ids: list[str],
+        target_location_id: str,
+        updated_parties: list[Any],
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                "UPDATE world_state_snapshots SET parties_json = ? WHERE turn_id = ?",
+                (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
+            )
+            for mid in member_ids:
+                if mid == USER_PARTY_MEMBER_ID:
+                    continue
+                prev_st = leaf_turn.character_states.get(mid)
+                if prev_st is None:
+                    conn.execute(
+                        "UPDATE character_states SET current_location_id = ? WHERE turn_id = ? AND character_id = ?",
+                        (target_location_id, leaf_turn.id, mid),
+                    )
+                    continue
+                next_stance, next_ctx, _ = resolve_post_turn_physical_state(
+                    prev_st.physical_stance,
+                    prev_st.physical_context,
+                    prev_st.physical_stance,
+                    prev_st.physical_context,
+                    location_changed=(target_location_id != prev_st.current_location_id),
+                    time_elapsed_minutes=0,
+                )
+                clear_join = (
+                    prev_st.join_meta is not None
+                    and prev_st.join_meta.arrival_cue_pending
+                    and target_location_id != prev_st.join_meta.join_location_id
+                )
+                if clear_join and prev_st.join_meta is not None:
+                    conn.execute(
+                        "UPDATE character_states SET current_location_id = ?, physical_stance = ?, physical_context = ?, join_meta_json = ? WHERE turn_id = ? AND character_id = ?",
+                        (target_location_id, next_stance, next_ctx, _dump_join_meta_json(prev_st.join_meta.without_pending_arrival_cue()), leaf_turn.id, mid),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE character_states SET current_location_id = ?, physical_stance = ?, physical_context = ? WHERE turn_id = ? AND character_id = ?",
+                        (target_location_id, next_stance, next_ctx, leaf_turn.id, mid),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
 
     def override_character_physical_state(
         self,

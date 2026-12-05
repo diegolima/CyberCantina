@@ -48,7 +48,6 @@ export interface NpcPartiesSectionProps {
   setExpandedRouteKey: React.Dispatch<React.SetStateAction<string | null>>;
   confirmDisbandId: string | null;
   setConfirmDisbandId: (next: string | null) => void;
-  setMoveTargets: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setBusyAction: (next: boolean) => void;
   setLocalError: (next: string | null) => void;
   activeLocationId: string;
@@ -64,8 +63,12 @@ export interface NpcPartiesSectionProps {
   isLocked: boolean;
   getCharName: (id: string) => string;
   getCharCurrentLoc: (id: string) => string;
-  getMoveTarget: (id: string) => string;
-  handleRelocateChar: (charId: string) => Promise<void>;
+  onOpenRelocateCharacter: (charId: string, partyName: string | null) => void;
+  onOpenMoveNpcParty?: (party: PartyRecord) => void;
+  onPickBuilderLocation?: (
+    initialLocId: string,
+    onSelect: (locId: string) => void
+  ) => void;
   handleDisbandNpcGroup: (partyId: string) => Promise<void>;
   onPatchPartyMovementPlan?: (
     partyId: string,
@@ -107,7 +110,6 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
   setExpandedRouteKey,
   confirmDisbandId,
   setConfirmDisbandId,
-  setMoveTargets,
   setBusyAction,
   setLocalError,
   activeLocationId,
@@ -123,8 +125,9 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
   isLocked,
   getCharName,
   getCharCurrentLoc,
-  getMoveTarget,
-  handleRelocateChar,
+  onOpenRelocateCharacter,
+  onOpenMoveNpcParty,
+  onPickBuilderLocation,
   handleDisbandNpcGroup,
   onPatchPartyMovementPlan,
   onSuggestMovementPlan,
@@ -337,6 +340,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                     startLocationId={npcBuilderLocId || activeLocationId}
                     disabled={isLocked}
                     allowEmpty={true}
+                    onPickLocation={onPickBuilderLocation}
                   />
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.75rem", color: "var(--text-secondary)" }}>
@@ -483,17 +487,28 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                   <Crown size={11} />
                   Leader: {getCharName(party.leader_id)}
                 </span>
+                {onOpenMoveNpcParty && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={isLocked}
+                    onClick={() => onOpenMoveNpcParty(party)}
+                    title="Move this entire NPC party to another location on the map"
+                  >
+                    <MapPin size={11} />
+                    <span>Move Party</span>
+                  </button>
+                )}
                 {onPatchPartyMovementPlan && (
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="btn btn-secondary btn-sm"
                     disabled={isLocked}
                     onClick={() =>
                       setExpandedRouteKey((prev) =>
                         prev === `party:${party.id}` ? null : `party:${party.id}`
                       )
                     }
-                    style={{ fontSize: "0.72rem", padding: "3px 8px" }}
                   >
                     <Route size={11} />
                     <span>{party.movement_plan ? "Edit Schedule" : "Set Schedule"}</span>
@@ -553,7 +568,6 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
             <div className="party-member-list">
               {party.member_ids.map((mid) => {
                 const curLoc = getCharCurrentLoc(mid);
-                const targetLoc = getMoveTarget(mid);
                 return (
                   <div key={mid} className="party-member-row">
                     <span className="party-member-name">
@@ -568,35 +582,23 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                         >
                           Leader
                         </span>
-                      )}
+                      )}{" "}
+                      <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 400 }}>
+                        ({locNameById[curLoc] || curLoc})
+                      </span>
                     </span>
                     <div className="party-member-actions">
-                      <select
-                        aria-label={`Relocate ${getCharName(mid)}`}
-                        className="field-select party-relocate-select"
-                        value={targetLoc}
-                        disabled={isLocked}
-                        onChange={(e) =>
-                          setMoveTargets((prev) => ({
-                            ...prev,
-                            [mid]: e.target.value,
-                          }))
-                        }
-                      >
-                        {locations.map((loc) => (
-                          <option key={loc.id} value={loc.id}>
-                            {loc.name}
-                          </option>
-                        ))}
-                      </select>
                       <button
                         type="button"
-                        className="btn btn-secondary"
-                        disabled={isLocked || targetLoc === curLoc}
-                        onClick={() => void handleRelocateChar(mid)}
-                        style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                        className="btn btn-secondary btn-sm"
+                        disabled={isLocked}
+                        onClick={() =>
+                          onOpenRelocateCharacter(mid, party.name || "NPC Party")
+                        }
+                        title="Pick a new location on the map (removes character from party)"
                       >
-                        Move
+                        <MapPin size={12} />
+                        <span>Move…</span>
                       </button>
                     </div>
                   </div>

@@ -1947,10 +1947,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "cyan",
       },
       {
-        label: "NPC Relocation",
+        label: "NPC & Party Relocation",
         rangeOrTag: "Current Tab / Party Modal",
         meaning:
-          "Moves one NPC cleanly to any visible location without relocating you or firing player arrival cards.",
+          "Use the 1-step Map Location Picker (Move… / Move Party) to relocate one NPC cleanly (auto-leaving any party) or move an entire NPC or Player party together without firing player arrival cards.",
         accent: "emerald",
       },
       {

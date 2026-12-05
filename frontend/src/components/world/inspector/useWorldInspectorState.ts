@@ -77,6 +77,12 @@ export function useWorldInspectorState({
   );
   const [savingGmToggle, setSavingGmToggle] = useState(false);
   const [campaignWorldLoreDirty, setCampaignWorldLoreDirty] = useState(false);
+  const [campaignMapDirty, setCampaignMapDirty] = useState(false);
+  const [codexScheduleDirty, setCodexScheduleDirty] = useState(false);
+  const [mapReturnContext, setMapReturnContext] = useState<{
+    fromTab: "codex";
+    label: string;
+  } | null>(null);
 
   const [containers, setContainers] = useState<LocationContainer[]>(() =>
     cloneWorldContainers(world.containers)
@@ -154,6 +160,7 @@ export function useWorldInspectorState({
     topicId: MechanicsTopicId,
     returnTarget: CodexReturnTarget
   ) => {
+    setMapReturnContext(null);
     setCodexFocusRequest({
       kind: "mechanics",
       topicId,
@@ -175,6 +182,55 @@ export function useWorldInspectorState({
   const effectiveEdges = isCampaignMode ? world.edges : edges;
   const effectiveLoreNodes =
     isCampaignMode && !campaignUnlockLore ? world.lore_nodes : loreNodes;
+
+  const handleSelectTab = (tab: WorldTab) => {
+    if (tab !== "map") {
+      setMapReturnContext(null);
+    }
+    setActiveTab(tab);
+  };
+
+  const handleReturnToCodex = () => {
+    setMapReturnContext(null);
+    setActiveTab("codex");
+  };
+
+  const handleOpenOnMapFromCodex = (kind: "location" | "container", id: string) => {
+    const label =
+      kind === "container"
+        ? effectiveContainers.find((c) => c.id === id)?.name || "Container"
+        : effectiveLocations.find((l) => l.id === id)?.name || "Location";
+    setMapReturnContext({ fromTab: "codex", label });
+    setExternalMapFocus({
+      kind,
+      id,
+      nonce: ++focusNonceRef.current,
+    });
+    setActiveTab("map");
+  };
+
+  const handleFocusCharacterOnMapFromCodex = (
+    req: import("../../../types").MapExternalFocusIntent
+  ) => {
+    const highlightCharId =
+      "highlightCharacterId" in req ? req.highlightCharacterId : undefined;
+    const charName = highlightCharId ? characterNameMap[highlightCharId] : undefined;
+    const locName =
+      req.kind !== "transit"
+        ? req.kind === "container"
+          ? effectiveContainers.find((c) => c.id === req.id)?.name
+          : effectiveLocations.find((l) => l.id === req.id)?.name
+        : undefined;
+    setMapReturnContext({
+      fromTab: "codex",
+      label: charName || locName || "Character",
+    });
+    setExternalMapFocus({
+      ...req,
+      nonce: ++focusNonceRef.current,
+    });
+    setActiveTab("map");
+  };
 
   const unsupportedFields = useMemo(
     () => buildWorldUnsupportedFieldsState(world),
@@ -301,8 +357,15 @@ export function useWorldInspectorState({
     mode === "wizard"
       ? true
       : isCampaignMode
-      ? isDirty || campaignWorldLoreDirty
+      ? isDirty || campaignWorldLoreDirty || campaignMapDirty || codexScheduleDirty
       : isDirty;
+
+  useOverlayBackHandler({
+    id: "world-sheet-map-return",
+    isOpen: activeTab === "map" && Boolean(mapReturnContext),
+    priority: 10,
+    onClose: handleReturnToCodex,
+  });
 
   const { requestClose } = useOverlayBackHandler({
     id:
@@ -495,6 +558,13 @@ export function useWorldInspectorState({
     campaignUnlockLore,
     savingGmToggle,
     setCampaignWorldLoreDirty,
+    setCampaignMapDirty,
+    setCodexScheduleDirty,
+    mapReturnContext,
+    handleSelectTab,
+    handleReturnToCodex,
+    handleOpenOnMapFromCodex,
+    handleFocusCharacterOnMapFromCodex,
     containers,
     setContainers,
     locations,

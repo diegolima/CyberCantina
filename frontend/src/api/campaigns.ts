@@ -89,6 +89,19 @@ export const campaignsApi = {
       }
     ),
 
+  overridePartyLocation: (
+    campaignId: string,
+    partyId: string,
+    locationId: string
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/parties/${encodeURIComponent(partyId)}/location-override`,
+      {
+        method: "POST",
+        body: JSON.stringify({ location_id: locationId }),
+      }
+    ),
+
   addCampaignCharacter: (
     campaignId: string,
     payload: AddCampaignCharacterPayload

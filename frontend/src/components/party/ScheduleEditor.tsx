@@ -401,7 +401,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
             {onSuggest && clockParseable && (
               <button
                 type="button"
-                className="btn-ai-assist btn-sm"
+                className="btn btn-ai-assist btn-sm"
                 disabled={isLocked || Boolean(suggestingLayer) || allowedLocations.length === 0}
                 onClick={() => handleSuggestLayer("routine")}
               >

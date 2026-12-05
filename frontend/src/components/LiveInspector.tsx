@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import type { RightPanelMode } from "../utils/campaignLayout";
 import { useDrawerSwipeDismiss } from "../hooks/useDrawerSwipeDismiss";
+import { useModalDialog } from "../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import {
@@ -165,24 +166,56 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   const activeLoc = bundle.active_location;
   const [selectedLocId, setSelectedLocId] = useState<string>(activeLoc.id);
   const [showFullMap, setShowFullMap] = useState(false);
+  const [fullMapDirty, setFullMapDirty] = useState(false);
   const [fullMapOpenIntent, setFullMapOpenIntent] =
     useState<MiniMapOpenIntent | null>(null);
   const fullMapFocusNonceRef = useRef(0);
   const [fullMapFocusNonce, setFullMapFocusNonce] = useState(0);
+  const fullMapDialogRef = useRef<HTMLDivElement>(null);
+  const pendingFullMapAfterCloseRef = useRef<(() => void) | null>(null);
   const [isOverriding, setIsOverriding] = useState(false);
   const [hoveredCharacterId, setHoveredCharacterId] = useState<string | null>(null);
   const [showExits, setShowExits] = usePersistentState<boolean>("map.exits", false);
 
-  const closeFullMap = () => {
+  const forceCloseFullMap = () => {
+    const afterClose = pendingFullMapAfterCloseRef.current;
+    pendingFullMapAfterCloseRef.current = null;
     setShowFullMap(false);
     setFullMapOpenIntent(null);
+    setFullMapDirty(false);
+    afterClose?.();
   };
 
-  useOverlayBackHandler({
+  useEffect(() => {
+    if (!showFullMap) {
+      pendingFullMapAfterCloseRef.current = null;
+      setFullMapDirty(false);
+    }
+  }, [showFullMap]);
+
+  const { requestClose: requestFullMapClose } = useOverlayBackHandler({
     id: "fullscreen-map-modal",
     isOpen: showFullMap,
     priority: 5,
-    onClose: closeFullMap,
+    isDirty: fullMapDirty,
+    guard: {
+      title: "Discard unsaved map changes?",
+      message: "You have unsaved edits to this map. Discard them and close?",
+      confirmLabel: "Discard",
+      cancelLabel: "Stay",
+    },
+    onClose: forceCloseFullMap,
+  });
+
+  const requestPlainFullMapClose = () => {
+    pendingFullMapAfterCloseRef.current = null;
+    requestFullMapClose();
+  };
+
+  useModalDialog({
+    isOpen: showFullMap,
+    onClose: requestPlainFullMapClose,
+    dialogRef: fullMapDialogRef,
   });
 
   // Latest vs previous turn on the active branch, used for "changed this turn" indicators
@@ -539,9 +572,14 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         const fullMapModal = (
           <div
             className="modal-backdrop map-fullscreen-modal-backdrop"
-            onClick={closeFullMap}
+            onClick={requestPlainFullMapClose}
           >
             <div
+              ref={fullMapDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${world.name} Spatial Topology`}
+              tabIndex={-1}
               className="modal-panel map-fullscreen-modal-panel"
               onClick={(e) => e.stopPropagation()}
             >
@@ -563,7 +601,9 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                   settingOverview: world.global_rules.setting_overview,
                 }}
                 onSaveMap={onSaveCampaignMap}
-                onClose={closeFullMap}
+                onDirtyChange={setFullMapDirty}
+                onClose={requestPlainFullMapClose}
+                onRequestClose={requestPlainFullMapClose}
                 onOverrideLocation={handleOverrideClick}
                 coLocatedPartyNpcs={coLocatedPartyNpcs}
                 isOverriding={isOverriding}
@@ -589,8 +629,14 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 onOpenMechanicsHelp={
                   onOpenMechanicsHelp
                     ? (topicId) => {
-                        closeFullMap();
-                        onOpenMechanicsHelp(topicId);
+                        if (!fullMapDirty) {
+                          forceCloseFullMap();
+                          onOpenMechanicsHelp(topicId);
+                          return;
+                        }
+                        pendingFullMapAfterCloseRef.current = () =>
+                          onOpenMechanicsHelp(topicId);
+                        requestFullMapClose();
                       }
                     : undefined
                 }

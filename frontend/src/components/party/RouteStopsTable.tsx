@@ -152,7 +152,7 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
           {onSuggestRoute && (
             <button
               type="button"
-              className="btn-ai-assist btn-sm"
+              className="btn btn-ai-assist btn-sm"
               disabled={isLocked || suggesting || locations.length === 0}
               onClick={onSuggestRoute}
               title="Draft an ordered Route with AI"

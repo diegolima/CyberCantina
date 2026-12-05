@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, Route } from "lucide-react";
+import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, MapPin, Route } from "lucide-react";
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
@@ -19,7 +19,6 @@ export interface SoloCharactersSectionProps {
   characterStates: Record<string, CharacterStateSnapshot>;
   expandedRouteKey: string | null;
   setExpandedRouteKey: React.Dispatch<React.SetStateAction<string | null>>;
-  setMoveTargets: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setBusyAction: (next: boolean) => void;
   setLocalError: (next: string | null) => void;
   activeLocationId: string;
@@ -33,8 +32,7 @@ export interface SoloCharactersSectionProps {
   playerReachableIds: Set<string> | undefined;
   isLocked: boolean;
   getCharCurrentLoc: (id: string) => string;
-  getMoveTarget: (id: string) => string;
-  handleRelocateChar: (charId: string) => Promise<void>;
+  onOpenRelocateCharacter: (charId: string) => void;
   onPatchCharacterMovementPlan?: (
     characterId: string,
     payload: MovementPlanUpdatePayload
@@ -52,7 +50,6 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
   characterStates,
   expandedRouteKey,
   setExpandedRouteKey,
-  setMoveTargets,
   setBusyAction,
   setLocalError,
   activeLocationId,
@@ -66,8 +63,7 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
   playerReachableIds,
   isLocked,
   getCharCurrentLoc,
-  getMoveTarget,
-  handleRelocateChar,
+  onOpenRelocateCharacter,
   onPatchCharacterMovementPlan,
   onSuggestMovementPlan,
   onOpenCharacterSchedule,
@@ -94,7 +90,6 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
           <div className="party-member-list">
             {soloCharacters.map((ch) => {
               const curLoc = getCharCurrentLoc(ch.id);
-              const targetLoc = getMoveTarget(ch.id);
               const soloPlan = characterStates[ch.id]?.movement_plan ?? null;
               const routeOpen = expandedRouteKey === `solo:${ch.id}`;
               return (
@@ -121,10 +116,9 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
                       {onOpenCharacterSchedule ? (
                         <button
                           type="button"
-                          className="btn btn-secondary"
+                          className="btn btn-secondary btn-sm"
                           disabled={isLocked}
                           onClick={() => onOpenCharacterSchedule(ch.id)}
-                          style={{ fontSize: "0.72rem", padding: "3px 8px" }}
                         >
                           <CalendarClock size={11} />
                           <span>Manage Schedule</span>
@@ -134,46 +128,28 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
                         onPatchCharacterMovementPlan && (
                           <button
                             type="button"
-                            className="btn btn-secondary"
+                            className="btn btn-secondary btn-sm"
                             disabled={isLocked}
                             onClick={() =>
                               setExpandedRouteKey((prev) =>
                                 prev === `solo:${ch.id}` ? null : `solo:${ch.id}`
                               )
                             }
-                            style={{ fontSize: "0.72rem", padding: "3px 8px" }}
                           >
                             <Route size={11} />
                             <span>{soloPlan ? "Edit Route" : "Set Route"}</span>
                           </button>
                         )
                       )}
-                      <select
-                        aria-label={`Relocate ${ch.name}`}
-                        className="field-select party-relocate-select"
-                        value={targetLoc}
-                        disabled={isLocked}
-                        onChange={(e) =>
-                          setMoveTargets((prev) => ({
-                            ...prev,
-                            [ch.id]: e.target.value,
-                          }))
-                        }
-                      >
-                        {locations.map((loc) => (
-                          <option key={loc.id} value={loc.id}>
-                            {loc.name}
-                          </option>
-                        ))}
-                      </select>
                       <button
                         type="button"
-                        className="btn btn-secondary"
-                        disabled={isLocked || targetLoc === curLoc}
-                        onClick={() => void handleRelocateChar(ch.id)}
-                        style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                        className="btn btn-secondary btn-sm"
+                        disabled={isLocked}
+                        onClick={() => onOpenRelocateCharacter(ch.id)}
+                        title="Pick a new location on the map"
                       >
-                        Move
+                        <MapPin size={12} />
+                        <span>Move…</span>
                       </button>
                     </div>
                   </div>

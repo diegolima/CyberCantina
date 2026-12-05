@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, Users } from "lucide-react";
 import {
   USER_PARTY_MEMBER_ID,
@@ -42,6 +42,7 @@ export interface CampaignCharacterScheduleTabProps {
   isActive: boolean;
   scheduleContext?: CodexCharacterScheduleContext;
   onClickCurrentLocation?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTabProps> = ({
@@ -53,11 +54,28 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
   isActive,
   scheduleContext,
   onClickCurrentLocation,
+  onDirtyChange,
 }) => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmLeaveForParty, setConfirmLeaveForParty] = useState(false);
 
-  if (!isActive) return null;
+  useEffect(() => {
+    setConfirmLeaveForParty(false);
+  }, [character.id]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const handleDirtyChange = useCallback(
+    (dirty: boolean) => {
+      setHasUnsavedChanges(dirty);
+      onDirtyChange?.(dirty);
+    },
+    [onDirtyChange]
+  );
 
   const parties = scheduleContext?.parties ?? [];
   const party = findCharacterParty(character.id, parties);
@@ -105,7 +123,10 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
   ) : undefined;
 
   return (
-    <div className="codex-char-schedule-tab">
+    <div
+      className="codex-char-schedule-tab"
+      style={{ display: isActive ? undefined : "none" }}
+    >
       {confirmLeaveForParty && scheduleContext?.onOpenPartyModal && (
         <div className="schedule-dirty-guard-bar" role="alertdialog" aria-label="Unsaved schedule changes">
           <span>You have unsaved schedule edits. Discard them and switch to Party Management?</span>
@@ -119,7 +140,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-sm btn-danger-subtle"
+              className="btn btn-danger btn-sm"
               onClick={() => {
                 setConfirmLeaveForParty(false);
                 scheduleContext.onOpenPartyModal?.(party?.id);
@@ -148,7 +169,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}
         warningBanner={warningBanner}
         onClickCurrentLocation={onClickCurrentLocation}
-        onDirtyChange={setHasUnsavedChanges}
+        onDirtyChange={handleDirtyChange}
         onSave={
           scheduleContext?.onPatchCharacterMovementPlan
             ? (payload) =>

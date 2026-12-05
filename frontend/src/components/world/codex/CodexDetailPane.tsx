@@ -130,6 +130,7 @@ export interface CodexDetailPaneProps {
   ) => Promise<void> | void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   scheduleContext?: CodexCharacterScheduleContext;
+  onScheduleDirtyChange?: (dirty: boolean) => void;
 }
 
 export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
@@ -198,6 +199,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onOverridePlayerPhysicalState,
     onRemoveLeafAddedCharacter,
     scheduleContext,
+    onScheduleDirtyChange,
   } = props;
 
   const handleFocusCharacterMap =
@@ -358,6 +360,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
             isCampaignMode={isCampaignMode}
             onOpenOnMap={handleFocusCharacterMap}
+            scheduleContext={scheduleContext}
+            onScheduleDirtyChange={onScheduleDirtyChange}
           />
         );
       }
@@ -522,6 +526,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           isCampaignMode={isCampaignMode}
           onOpenOnMap={handleFocusCharacterMap}
           scheduleContext={scheduleContext}
+          onScheduleDirtyChange={onScheduleDirtyChange}
         />
       );
     }

@@ -58,11 +58,13 @@ from app.schemas.turn import (
     TurnSubmitRequest,
     WorldPostTurnDelta,
 )
+from app.schemas.world import LocationEdgeDraft, LocationNodeDraft
 from tests.factories import (
     seed_character,
     seed_linear_world,
     seed_minimal_scenario,
     seed_user,
+    seed_world,
 )
 
 
@@ -943,3 +945,148 @@ async def test_phase3_cognition_prompt_enforces_weighted_persuasion_polarity(
     assert "ROLL POLARITY (Weighted Persuasion)" in prompt
     assert "Your planned action backfires" not in prompt
     assert "deflect the challenge" not in prompt
+
+
+def test_npc_party_location_override_rest_and_invariants(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    """NPC party location-override moves all members atomically, re-anchors plans, resets stance, and gates Player Mode."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("npc_move_tester", role="admin")
+    world = seed_world(
+        repo,
+        owner_id=user_id,
+        name="NPC Move Sector",
+        locations=[
+            LocationNodeDraft(key="lobby", name="Lobby", summary="Lobby", description="Lobby", is_starting_location=True, is_hub=True),
+            LocationNodeDraft(key="vault", name="Vault", summary="Vault", description="Vault"),
+            LocationNodeDraft(key="rooftop", name="Rooftop", summary="Rooftop", description="Rooftop"),
+            LocationNodeDraft(key="bunker", name="Hidden Bunker", summary="Secret", description="Concealed bunker."),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="lobby", to_key="vault", direction_label="E", compass_direction="E", distance_meters=100),
+            LocationEdgeDraft(from_key="vault", to_key="lobby", direction_label="W", compass_direction="W", distance_meters=100),
+            LocationEdgeDraft(from_key="vault", to_key="rooftop", direction_label="N", compass_direction="N", distance_meters=100),
+            LocationEdgeDraft(from_key="rooftop", to_key="vault", direction_label="S", compass_direction="S", distance_meters=100),
+            LocationEdgeDraft(from_key="rooftop", to_key="bunker", direction_label="Down", compass_direction="SE", distance_meters=50, is_secret=True),
+            LocationEdgeDraft(from_key="bunker", to_key="rooftop", direction_label="Up", compass_direction="NW", distance_meters=50, is_secret=True),
+        ],
+    )
+    by_name = {loc.name: loc for loc in world.locations}
+    locs = [by_name["Lobby"], by_name["Vault"], by_name["Rooftop"]]
+    secret_loc = by_name["Hidden Bunker"]
+
+    kira = seed_character(repo, owner_id=user_id, world_id=world.id, name="Kira")
+    nyx = seed_character(repo, owner_id=user_id, world_id=world.id, name="Nyx")
+    vik = seed_character(repo, owner_id=user_id, world_id=world.id, name="Viktor")
+
+    res_create = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "NPC Party Move Campaign",
+            "world_id": world.id,
+            "character_id": kira.id,
+            "character_ids": [kira.id, nyx.id, vik.id],
+            "character_locations": {kira.id: locs[0].id, nyx.id: locs[1].id, vik.id: locs[1].id},
+            "start_in_party_character_ids": [kira.id],
+        },
+    )
+    assert res_create.status_code == 200
+    bundle0 = res_create.json()
+    camp_id = bundle0["campaign"]["id"]
+    player_party_id = bundle0["current_world_snapshot"]["parties"][0]["id"]
+
+    res_nyx_plan = client.patch(
+        f"/api/campaigns/{camp_id}/characters/{nyx.id}/movement-plan",
+        headers=headers,
+        json={"target_location_ids": [locs[2].id]},
+    )
+    assert res_nyx_plan.status_code == 200
+
+    res_npc = client.post(
+        f"/api/campaigns/{camp_id}/parties",
+        headers=headers,
+        json={
+            "member_ids": [nyx.id, vik.id],
+            "name": "Vault Crew",
+            "movement_plan": {"mode": "manual", "target_location_ids": [locs[1].id, locs[2].id], "loop": True},
+        },
+    )
+    assert res_npc.status_code == 200
+    npc_parties = [
+        p for p in res_npc.json()["current_world_snapshot"]["parties"] if p["id"] != player_party_id
+    ]
+    assert len(npc_parties) == 1
+    npc_pid = npc_parties[0]["id"]
+
+    repo.override_character_physical_state(
+        camp_id,
+        nyx.id,
+        physical_stance="crouching",
+        physical_context="Examining the vault keypad",
+        owner_id=user_id,
+    )
+
+    # 1. Attempting to move Player Party via NPC party endpoint -> 422
+    res_player_err = client.post(
+        f"/api/campaigns/{camp_id}/parties/{player_party_id}/location-override",
+        headers=headers,
+        json={"location_id": locs[1].id},
+    )
+    assert res_player_err.status_code == 422
+
+    # 2. Missing party -> 404
+    res_missing = client.post(
+        f"/api/campaigns/{camp_id}/parties/nonexistent-party/location-override",
+        headers=headers,
+        json={"location_id": locs[1].id},
+    )
+    assert res_missing.status_code == 404
+
+    # 3. Unrevealed secret room in Player Mode -> 403
+    res_secret_403 = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": secret_loc.id},
+    )
+    assert res_secret_403.status_code == 403
+
+    # 4. Same-room no-op preserves physical stance
+    res_noop = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": locs[1].id},
+    )
+    assert res_noop.status_code == 200
+    assert res_noop.json()["character_states"][nyx.id]["physical_stance"] == "crouching"
+
+    # 5. Valid move to Rooftop moves party + all members, resets stance, and keeps Nyx's solo plan paused
+    res_move_rooftop = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": locs[2].id},
+    )
+    assert res_move_rooftop.status_code == 200
+    b_roof = res_move_rooftop.json()
+    moved_npc_party = next(p for p in b_roof["current_world_snapshot"]["parties"] if p["id"] == npc_pid)
+    assert moved_npc_party["location_id"] == locs[2].id
+    assert b_roof["character_states"][nyx.id]["current_location_id"] == locs[2].id
+    assert b_roof["character_states"][vik.id]["current_location_id"] == locs[2].id
+    assert b_roof["character_states"][nyx.id]["physical_stance"] == "standing"
+    assert b_roof["character_states"][nyx.id]["movement_plan"]["status"] == "paused_in_npc_party"
+
+    # 6. Move into player's room (Lobby) -> party plan enters paused_on_scene cleanly
+    res_move_lobby = client.post(
+        f"/api/campaigns/{camp_id}/parties/{npc_pid}/location-override",
+        headers=headers,
+        json={"location_id": locs[0].id},
+    )
+    assert res_move_lobby.status_code == 200
+    b_lobby = res_move_lobby.json()
+    lobby_party = next(p for p in b_lobby["current_world_snapshot"]["parties"] if p["id"] == npc_pid)
+    assert lobby_party["location_id"] == locs[0].id
+    assert b_lobby["character_states"][nyx.id]["current_location_id"] == locs[0].id
+    assert b_lobby["character_states"][vik.id]["current_location_id"] == locs[0].id
+    assert lobby_party["movement_plan"]["status"] == "paused_on_scene"

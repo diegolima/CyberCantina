@@ -78,6 +78,7 @@
 | `POST` | `/api/campaigns/{campaign_id}/movement-plan/suggest` | `app.routers.campaign_routes.crud_and_state.suggest_campaign_movement_plan` | `MovementPlanSuggestResponse` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/parties` | `app.routers.campaign_routes.crud_and_state.create_campaign_npc_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}/parties/{party_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/parties/{party_id}/location-override` | `app.routers.campaign_routes.spatial_routes.override_campaign_party_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/parties/{party_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_party_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/persona-state` | `app.routers.campaign_routes.crud_and_state.get_campaign_player_turn_state` | `Union` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/player-physical-state-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_player_physical_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -1288,9 +1289,11 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMemoriesTab.tsx` |
+| `frontend/src/components/world/codexCharacter/CampaignCharacterRelocateRow.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterScheduleTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterStateTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CharacterLocationPill.tsx` |
+| `frontend/src/components/world/codexCharacter/CodexDossierHeader.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |

@@ -239,7 +239,9 @@ describe("Parties UI components (SSR markup)", () => {
         characterStates={BUNDLE.character_states!}
         personaName="Merc"
         onSubmitPartyTurn={() => {}}
+        onOverrideLocation={() => {}}
         onOverrideCharacterLocation={() => {}}
+        onOverridePartyLocation={() => {}}
         onCreateNpcParty={() => {}}
         onDisbandNpcParty={() => {}}
       />
@@ -251,7 +253,8 @@ describe("Parties UI components (SSR markup)", () => {
     expect(html).toContain("Nyx &amp; Viktor");
     expect(html).toContain("NPC Parties (1)");
     expect(html).toContain('class="field-input"');
-    expect(html).toContain('class="field-select party-relocate-select"');
+    expect(html).toContain("Move…");
+    expect(html).toContain("Move Party");
   });
 
   it("renders LocationOverrideButton as single button when alone and split button with party", () => {

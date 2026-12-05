@@ -613,7 +613,6 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
         characterStates={{ [SOLO.id]: { ...vexState, character_id: SOLO.id, movement_plan: null } }}
         expandedRouteKey={null}
         setExpandedRouteKey={() => {}}
-        setMoveTargets={() => {}}
         setBusyAction={() => {}}
         setLocalError={() => {}}
         activeLocationId={HUB.id}
@@ -627,8 +626,7 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
         playerReachableIds={new Set([HUB.id, DOCK.id])}
         isLocked={false}
         getCharCurrentLoc={() => HUB.id}
-        getMoveTarget={() => DOCK.id}
-        handleRelocateChar={async () => {}}
+        onOpenRelocateCharacter={() => {}}
         onOpenCharacterSchedule={() => {}}
       />
     );

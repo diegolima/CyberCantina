@@ -104,6 +104,7 @@ export interface SpatialTopologyViewProps {
   mode: "campaign" | "editor";
   worldContext?: WorldPromptContext;
   hasUnsavedChanges?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   isSavingMap?: boolean;
   onSaveMap?: (graph: GraphSnapshot) => Promise<boolean | void> | boolean | void;
   onSaveAndCloseMap?: (
@@ -214,6 +215,11 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     worldContext?.worldId || workingLocations[0]?.world_id || workingContainers[0]?.world_id || "world_draft";
   const effectiveDirty = isControlledExternally ? Boolean(props.hasUnsavedChanges) : internalDirty;
   const effectiveSaving = Boolean(props.isSavingMap) || internalSaving;
+  const onDirtyChangeRef = props.onDirtyChange;
+
+  useEffect(() => {
+    onDirtyChangeRef?.(effectiveDirty);
+  }, [effectiveDirty, onDirtyChangeRef]);
   const propBaseline = useMemo<GraphSnapshot>(
     () => ({ containers: propContainers, locations: propLocations, edges: propEdges }),
     [propContainers, propLocations, propEdges]

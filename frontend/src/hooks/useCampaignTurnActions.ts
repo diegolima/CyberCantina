@@ -576,121 +576,65 @@ export function useCampaignTurnActions({
     setPendingLocationOverrideId(locationId);
   };
 
-  const handleOverrideCharacterLocation = async (
+  const runCampaignAction = async (
+    action: (campaignId: string) => Promise<CampaignStateBundle>
+  ) => {
+    if (!bundle || isStreaming || isPhase4Running) return;
+    try {
+      const updated = await action(bundle.campaign.id);
+      setBundle(updated);
+    } catch (err) {
+      setStreamError({
+        kind: "action",
+        message: err instanceof Error ? err.message : String(err),
+        retryable: false,
+      });
+      throw err;
+    }
+  };
+
+  const handleOverrideCharacterLocation = (
     characterId: string,
     locationId: string
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    try {
-      const updated = await api.overrideCharacterLocation(
-        bundle.campaign.id,
-        characterId,
-        locationId
-      );
-      setBundle(updated);
-    } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
-      throw err;
-    }
-  };
+  ) =>
+    runCampaignAction((cid) =>
+      api.overrideCharacterLocation(cid, characterId, locationId)
+    );
 
-  const handleOverrideCharacterPhysicalState = async (
+  const handleOverridePartyLocation = (
+    partyId: string,
+    locationId: string
+  ) =>
+    runCampaignAction((cid) =>
+      api.overridePartyLocation(cid, partyId, locationId)
+    );
+
+  const handleOverrideCharacterPhysicalState = (
     characterId: string,
     payload: PhysicalStateOverridePayload
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    try {
-      const updated = await api.overrideCharacterPhysicalState(
-        bundle.campaign.id,
-        characterId,
-        payload
-      );
-      setBundle(updated);
-    } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
-      throw err;
-    }
-  };
+  ) =>
+    runCampaignAction((cid) =>
+      api.overrideCharacterPhysicalState(cid, characterId, payload)
+    );
 
-  const handleOverrideCharacterObjective = async (
+  const handleOverrideCharacterObjective = (
     characterId: string,
     payload: CharacterObjectiveOverridePayload
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    try {
-      const updated = await api.overrideCharacterObjective(
-        bundle.campaign.id,
-        characterId,
-        payload
-      );
-      setBundle(updated);
-    } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
-      throw err;
-    }
-  };
+  ) =>
+    runCampaignAction((cid) =>
+      api.overrideCharacterObjective(cid, characterId, payload)
+    );
 
-  const handleOverridePlayerPhysicalState = async (
+  const handleOverridePlayerPhysicalState = (
     payload: PhysicalStateOverridePayload
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    try {
-      const updated = await api.overridePlayerPhysicalState(
-        bundle.campaign.id,
-        payload
-      );
-      setBundle(updated);
-    } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
-      throw err;
-    }
-  };
+  ) =>
+    runCampaignAction((cid) => api.overridePlayerPhysicalState(cid, payload));
 
-  const handleCreateNpcParty = async (payload: CreateNpcPartyPayload) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    try {
-      const updated = await api.createNpcParty(bundle.campaign.id, payload);
-      setBundle(updated);
-    } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
-      throw err;
-    }
-  };
+  const handleCreateNpcParty = (payload: CreateNpcPartyPayload) =>
+    runCampaignAction((cid) => api.createNpcParty(cid, payload));
 
-  const handleDisbandParty = async (partyId: string) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    try {
-      const updated = await api.disbandParty(bundle.campaign.id, partyId);
-      setBundle(updated);
-    } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
-      throw err;
-    }
-  };
+  const handleDisbandParty = (partyId: string) =>
+    runCampaignAction((cid) => api.disbandParty(cid, partyId));
 
   const handlePatchPartyMovementPlan = async (
     partyId: string,
@@ -1046,6 +990,7 @@ export function useCampaignTurnActions({
     handleRetryPhase5,
     handleOverrideLocation,
     handleOverrideCharacterLocation,
+    handleOverridePartyLocation,
     handleOverrideCharacterPhysicalState,
     handleOverrideCharacterObjective,
     handleOverridePlayerPhysicalState,

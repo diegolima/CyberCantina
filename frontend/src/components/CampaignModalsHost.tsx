@@ -376,8 +376,12 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
                   partyAction: action,
                 });
               }}
+              onOverrideLocation={turnActions.handleOverrideLocation}
               onOverrideCharacterLocation={
                 turnActions.handleOverrideCharacterLocation
+              }
+              onOverridePartyLocation={
+                turnActions.handleOverridePartyLocation
               }
               onCreateNpcParty={turnActions.handleCreateNpcParty}
               onDisbandNpcParty={turnActions.handleDisbandParty}

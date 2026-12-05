@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Check, ChevronRight, FolderOpen, RotateCcw, Search, Trash2, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { AlertTriangle, ArrowRight, Check, ChevronRight, FolderOpen, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type {
   CompassDirection,
   LocationContainer,
@@ -7,6 +8,7 @@ import type {
   LocationNode,
   MovementLinkOverride,
 } from "../../types";
+import { useModalDialog } from "../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import { getViewportTier } from "../../utils/campaignLayout";
 import {
@@ -29,6 +31,9 @@ export interface MapLocationPickerModalProps {
   isOpen: boolean;
   pickerMode: "single" | "multi";
   title?: string;
+  confirmLabel?: string;
+  warningBanner?: React.ReactNode;
+  disallowOriginConfirmation?: boolean;
   originLocationId?: string | null;
   playerLocationId?: string | null;
   initialSelectedLocationIds?: string[];
@@ -52,6 +57,9 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   isOpen,
   pickerMode,
   title,
+  confirmLabel,
+  warningBanner,
+  disallowOriginConfirmation = false,
   originLocationId,
   playerLocationId,
   initialSelectedLocationIds = [],
@@ -72,6 +80,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     isOpen,
     onClose: onCancel,
     id: "map-location-picker",
+    priority: 20,
+  });
+  const pickerDialogRef = useRef<HTMLDivElement>(null);
+  useModalDialog({
+    isOpen,
+    onClose: requestClose,
+    dialogRef: pickerDialogRef,
   });
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -291,20 +306,23 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     setSearchQuery("");
   };
 
+  const canConfirmSingle = useCallback(
+    (locId: string | null): locId is string =>
+      Boolean(
+        locId &&
+          locById.has(locId) &&
+          (!disallowOriginConfirmation || locId !== safeOriginLocationId)
+      ),
+    [locById, disallowOriginConfirmation, safeOriginLocationId]
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation?.();
-        requestClose();
-        return;
-      }
       if (
         e.key === "Enter" &&
         pickerMode === "single" &&
-        selectedLocId &&
+        canConfirmSingle(selectedLocId) &&
         !(e.target instanceof HTMLInputElement && searchResults.length > 0)
       ) {
         e.preventDefault();
@@ -314,7 +332,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [isOpen, pickerMode, selectedLocId, searchResults.length, onConfirmSingle, requestClose]);
+  }, [isOpen, pickerMode, selectedLocId, searchResults.length, canConfirmSingle, onConfirmSingle]);
 
   const emptyOccupiedSlots = useMemo(() => new Map<string, Set<CompassDirection>>(), []);
 
@@ -322,11 +340,18 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
 
   const isMobileViewport =
     typeof window !== "undefined" && getViewportTier(window.innerWidth) === "mobile";
+  const isSameAsOriginBlocked = Boolean(
+    disallowOriginConfirmation &&
+      selectedSingleLoc &&
+      selectedSingleLoc.id === safeOriginLocationId
+  );
 
-  return (
+  const modalMarkup = (
     <div className="modal-backdrop map-picker-backdrop" onClick={requestClose}>
       <div
-        className="modal-card map-picker-modal"
+        ref={pickerDialogRef}
+        tabIndex={-1}
+        className="modal-panel map-picker-modal"
         role="dialog"
         aria-modal="true"
         aria-label={title || (pickerMode === "multi" ? "Pick Route Stops on Map" : "Select Location on Map")}
@@ -354,7 +379,11 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                     e.stopPropagation();
                     const topId = searchResults[0].id;
                     if (pickerMode === "single") {
-                      if (locById.has(topId)) onConfirmSingle?.(topId);
+                      if (canConfirmSingle(topId)) {
+                        onConfirmSingle?.(topId);
+                      } else {
+                        handlePickSearchResult(topId);
+                      }
                     } else {
                       handlePickSearchResult(topId);
                     }
@@ -402,6 +431,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             </nav>
           </div>
         </header>
+
+        {warningBanner && (
+          <div className="map-picker-warning-banner" role="note">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>{warningBanner}</span>
+          </div>
+        )}
 
         <div className="map-picker-canvas-wrap" ref={canvasWrapRef}>
           <SpatialTopologyCanvas
@@ -457,7 +493,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             onPickerLocationDoubleClick={
               pickerMode === "single"
                 ? (locId) => {
-                    if (locById.has(locId)) onConfirmSingle?.(locId);
+                    if (canConfirmSingle(locId)) onConfirmSingle?.(locId);
                   }
                 : undefined
             }
@@ -491,9 +527,15 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                   {selectedSingleLoc ? selectedSingleLoc.name : "Click any location or drill into an area"}
                 </span>
                 {singleEstimate && selectedSingleLoc && (
-                  <span className="map-picker-meta-eta">
+                  <span
+                    className={`map-picker-meta-eta${
+                      isSameAsOriginBlocked ? " map-picker-meta-eta--blocked" : ""
+                    }`}
+                  >
                     {selectedSingleLoc.id === safeOriginLocationId
-                      ? "Same location"
+                      ? disallowOriginConfirmation
+                        ? "Already here — select another location"
+                        : "Same location"
                       : singleEstimate.reachable
                       ? `~${formatTravelMinutesCompact(singleEstimate.travelMinutes)} · ${singleEstimate.hops} ${singleEstimate.hops === 1 ? "hop" : "hops"}`
                       : "No open passage (may block)"}
@@ -501,16 +543,16 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 )}
               </div>
               <div className="map-picker-actions">
-                <button type="button" className="btn-secondary btn-sm" onClick={requestClose}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>
                   Cancel
                 </button>
                 <button
                   type="button"
-                  className="btn-primary btn-sm"
-                  disabled={!selectedSingleLoc}
-                  onClick={() => selectedSingleLoc && onConfirmSingle?.(selectedSingleLoc.id)}
+                  className="btn btn-primary btn-sm"
+                  disabled={!canConfirmSingle(selectedLocId)}
+                  onClick={() => canConfirmSingle(selectedLocId) && onConfirmSingle?.(selectedLocId)}
                 >
-                  <Check size={13} /> Confirm Destination
+                  <Check size={13} /> {confirmLabel || "Confirm Destination"}
                 </button>
               </div>
             </div>
@@ -547,7 +589,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
               <div className="map-picker-actions">
                 <button
                   type="button"
-                  className="btn-secondary btn-sm"
+                  className="btn btn-secondary btn-sm"
                   disabled={pickedIds.length === 0}
                   onClick={() => setPickedIds((prev) => prev.slice(0, -1))}
                 >
@@ -555,18 +597,18 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary btn-sm"
+                  className="btn btn-secondary btn-sm"
                   disabled={pickedIds.length === 0}
                   onClick={() => setPickedIds([])}
                 >
                   <Trash2 size={12} /> Clear
                 </button>
-                <button type="button" className="btn-secondary btn-sm" onClick={requestClose}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>
                   Cancel
                 </button>
                 <button
                   type="button"
-                  className="btn-primary btn-sm"
+                  className="btn btn-primary btn-sm"
                   disabled={pickedIds.length === 0}
                   onClick={() => pickedIds.length > 0 && onConfirmMulti?.(pickedIds)}
                 >
@@ -579,4 +621,6 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalMarkup, document.body) : modalMarkup;
 };

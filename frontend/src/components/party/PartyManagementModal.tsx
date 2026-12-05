@@ -7,6 +7,7 @@ import type {
   LocationContainer,
   LocationEdge,
   LocationNode,
+  LocationOverrideOptions,
   MechanicsTopicId,
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
@@ -15,11 +16,13 @@ import type {
   PartyRecord,
 } from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
+import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { usePartyManagementState } from "./usePartyManagementState";
 import { PlayerPartySection } from "./PlayerPartySection";
 import { NpcPartiesSection } from "./NpcPartiesSection";
 import { SoloCharactersSection } from "./SoloCharactersSection";
 
+const EMPTY_CONTAINERS: LocationContainer[] = [];
 const EMPTY_EDGES: LocationEdge[] = [];
 const EMPTY_IDS: string[] = [];
 
@@ -42,8 +45,16 @@ export interface PartyManagementModalProps {
   personaName?: string | null;
   isMutatingLocked?: boolean;
   onSubmitPartyTurn: (action: PartyActionSpec) => void | Promise<void>;
+  onOverrideLocation?: (
+    locationId: string,
+    options?: LocationOverrideOptions
+  ) => void | Promise<void>;
   onOverrideCharacterLocation: (
     characterId: string,
+    locationId: string
+  ) => void | Promise<void>;
+  onOverridePartyLocation?: (
+    partyId: string,
     locationId: string
   ) => void | Promise<void>;
   onCreateNpcParty: (payload: CreateNpcPartyPayload) => void | Promise<void>;
@@ -71,7 +82,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   campaignId: _campaignId,
   parties,
   activeLocationId,
-  containers = [],
+  containers = EMPTY_CONTAINERS,
   locations,
   edges = EMPTY_EDGES,
   revealedEdgeIds = EMPTY_IDS,
@@ -84,7 +95,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   personaName,
   isMutatingLocked = false,
   onSubmitPartyTurn,
+  onOverrideLocation,
   onOverrideCharacterLocation,
+  onOverridePartyLocation,
   onCreateNpcParty,
   onDisbandNpcParty,
   onPatchPartyMovementPlan,
@@ -114,7 +127,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     initialFocusPartyId,
     focusNonce,
     onSubmitPartyTurn,
+    onOverrideLocation,
     onOverrideCharacterLocation,
+    onOverridePartyLocation,
     onCreateNpcParty,
     onDisbandNpcParty,
     onSuggestMovementPlan,
@@ -122,8 +137,35 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
 
   if (!isOpen) return null;
 
+  const picker = state.relocatePickerTarget;
+  const pickerOriginId =
+    picker?.kind === "builder_routine"
+      ? state.npcBuilderLocId || activeLocationId
+      : picker?.currentLocId ?? activeLocationId;
+  const pickerInitialIds =
+    picker?.kind === "builder_routine"
+      ? picker.initialLocId
+        ? [picker.initialLocId]
+        : []
+      : picker
+        ? [picker.currentLocId]
+        : [];
+  const pickerTitle =
+    picker?.kind === "character"
+      ? `Relocate ${picker.charName}`
+      : picker?.kind === "player_party" || picker?.kind === "npc_party"
+        ? `Move ${picker.partyName}`
+        : "Pick Stop Destination";
+  const pickerWarning =
+    picker?.kind === "character" && picker.partyName ? (
+      <>
+        Moving <strong>{picker.charName}</strong> to another location removes them from{" "}
+        <strong>{picker.partyName}</strong>.
+      </>
+    ) : undefined;
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={state.requestClose}>
       <div
         ref={state.dialogRef}
         role="dialog"
@@ -147,7 +189,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             type="button"
             className="btn"
             style={{ padding: "4px 6px" }}
-            onClick={onClose}
+            onClick={state.requestClose}
             aria-label="Close Party Management"
           >
             <X size={16} />
@@ -169,7 +211,6 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             playerLabel={state.playerLabel}
             playerPartyNpcIds={state.playerPartyNpcIds}
             activeLocationId={activeLocationId}
-            locations={locations}
             locNameById={state.locNameById}
             invitableCoLocatedNpcs={state.invitableCoLocatedNpcs}
             actionMessage={state.actionMessage}
@@ -178,12 +219,11 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             setSelectedInviteIds={state.setSelectedInviteIds}
             confirmDisbandId={state.confirmDisbandId}
             setConfirmDisbandId={state.setConfirmDisbandId}
-            setMoveTargets={state.setMoveTargets}
             isLocked={state.isLocked}
             getCharName={state.getCharName}
             getCharCurrentLoc={state.getCharCurrentLoc}
-            getMoveTarget={state.getMoveTarget}
-            handleRelocateChar={state.handleRelocateChar}
+            onOpenRelocateCharacter={state.openRelocateCharacterPicker}
+            onOpenMovePlayerParty={state.openMovePlayerPartyPicker}
             submitInCharacterAction={state.submitInCharacterAction}
           />
 
@@ -218,7 +258,6 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             setExpandedRouteKey={state.setExpandedRouteKey}
             confirmDisbandId={state.confirmDisbandId}
             setConfirmDisbandId={state.setConfirmDisbandId}
-            setMoveTargets={state.setMoveTargets}
             setBusyAction={state.setBusyAction}
             setLocalError={state.setLocalError}
             activeLocationId={activeLocationId}
@@ -234,8 +273,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             isLocked={state.isLocked}
             getCharName={state.getCharName}
             getCharCurrentLoc={state.getCharCurrentLoc}
-            getMoveTarget={state.getMoveTarget}
-            handleRelocateChar={state.handleRelocateChar}
+            onOpenRelocateCharacter={state.openRelocateCharacterPicker}
+            onOpenMoveNpcParty={state.openMoveNpcPartyPicker}
+            onPickBuilderLocation={state.openBuilderRoutinePicker}
             handleDisbandNpcGroup={state.handleDisbandNpcGroup}
             onPatchPartyMovementPlan={onPatchPartyMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
@@ -248,7 +288,6 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             characterStates={characterStates}
             expandedRouteKey={state.expandedRouteKey}
             setExpandedRouteKey={state.setExpandedRouteKey}
-            setMoveTargets={state.setMoveTargets}
             setBusyAction={state.setBusyAction}
             setLocalError={state.setLocalError}
             activeLocationId={activeLocationId}
@@ -262,14 +301,32 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             playerReachableIds={state.playerReachableIds}
             isLocked={state.isLocked}
             getCharCurrentLoc={state.getCharCurrentLoc}
-            getMoveTarget={state.getMoveTarget}
-            handleRelocateChar={state.handleRelocateChar}
+            onOpenRelocateCharacter={(charId) => state.openRelocateCharacterPicker(charId, null)}
             onPatchCharacterMovementPlan={onPatchCharacterMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
             onOpenCharacterSchedule={onOpenCharacterSchedule}
           />
         </div>
       </div>
+      <MapLocationPickerModal
+        isOpen={picker !== null}
+        pickerMode="single"
+        title={pickerTitle}
+        confirmLabel={picker?.kind === "builder_routine" ? "Confirm Destination" : "Move Here"}
+        warningBanner={pickerWarning}
+        disallowOriginConfirmation={picker !== null && picker.kind !== "builder_routine"}
+        originLocationId={pickerOriginId}
+        playerLocationId={activeLocationId}
+        initialSelectedLocationIds={pickerInitialIds}
+        locations={locations}
+        containers={containers}
+        edges={edges}
+        unlockLore={unlockLore}
+        revealedEdgeIds={revealedEdgeIds}
+        visitedLocationIds={visitedLocationIds}
+        onConfirmSingle={state.confirmRelocatePicker}
+        onCancel={state.closeRelocatePicker}
+      />
     </div>
   );
 };

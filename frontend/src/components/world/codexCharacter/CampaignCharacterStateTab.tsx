@@ -18,6 +18,8 @@ import {
   CharacterObjectiveOverridePayload,
   CharacterRecord,
   CharacterStateSnapshot,
+  LocationContainer,
+  LocationEdge,
   LocationNode,
   MapExternalFocusIntent,
   MechanicsTopicId,
@@ -27,6 +29,7 @@ import {
 } from "../../../types";
 import { MechanicsHelpButton } from "../../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../../shared/PhysicalStateControl";
+import { CampaignCharacterRelocateRow } from "./CampaignCharacterRelocateRow";
 import { CharacterLocationPill } from "./CharacterLocationPill";
 import { RelationalBondChart } from "./RelationalBondChart";
 import { extractBondHistorySeries } from "./relationalHistory";
@@ -46,6 +49,12 @@ export interface CampaignCharacterStateTabProps {
   schedulePill?: import("../../../utils/movementHelpers").SchedulePillInfo | null;
   routineScheduleSummary?: string | null;
   locations?: LocationNode[];
+  containers?: LocationContainer[];
+  edges?: LocationEdge[];
+  revealedEdgeIds?: string[];
+  visitedLocationIds?: string[];
+  unlockLore?: boolean;
+  playerLocationId?: string | null;
   isMutatingLocked?: boolean;
   onRelocateCharacter?: (
     characterId: string,
@@ -70,12 +79,12 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   mapFocusTarget = null, isCampaignMode = true, onOpenOnMap,
   partyRole = null, partyName = null, transitStatusLabel = null,
   schedulePill = null, routineScheduleSummary = null, locations = [],
+  containers, edges, revealedEdgeIds, visitedLocationIds, unlockLore = false,
+  playerLocationId = null,
   isMutatingLocked = false, onRelocateCharacter, onOverridePhysicalState,
   onOverrideObjective, characterNameMap, personaSnapshot = null,
   activeBranchTurns = [], initialExpandedBondTargets, onOpenMechanicsHelp, isActive,
 }) => {
-  const [targetLocId, setTargetLocId] = useState(state.current_location_id);
-  const [isRelocating, setIsRelocating] = useState(false);
   const [isEditingObjective, setIsEditingObjective] = useState(false);
   const [objSummaryDraft, setObjSummaryDraft] = useState(
     state.arc_objective?.summary ?? ""
@@ -87,10 +96,6 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   const [expandedBondTargets, setExpandedBondTargets] = useState<Set<string>>(
     () => new Set(initialExpandedBondTargets ?? [])
   );
-
-  useEffect(() => {
-    setTargetLocId(state.current_location_id);
-  }, [character.id, state.current_location_id]);
 
   useEffect(() => {
     setIsEditingObjective(false);
@@ -148,7 +153,7 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
             gap: 8,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div className="codex-state-status-pills">
             <CharacterLocationPill
               characterId={character.id}
               characterName={character.name}
@@ -239,66 +244,22 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
         />
 
         {onRelocateCharacter && locations.length > 0 && (
-          <div
-            style={{
-              marginTop: 10,
-              paddingTop: 10,
-              borderTop: "1px solid var(--border-subtle)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              flexWrap: "wrap",
-            }}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <span style={{ fontSize: "0.76rem", fontWeight: 600 }}>
-                Relocate Character (Override)
-              </span>
-              {partyRole && (
-                <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
-                  Moving away from their current room removes them from their party.
-                </span>
-              )}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <select
-                aria-label={`Relocate ${character.name}`}
-                className="field-select"
-                style={{ fontSize: "0.76rem", padding: "4px 8px" }}
-                value={targetLocId}
-                disabled={isMutatingLocked || isRelocating}
-                onChange={(e) => setTargetLocId(e.target.value)}
-              >
-                {locations.map((loc) => (
-                  <option key={loc.id} value={loc.id}>
-                    {loc.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ fontSize: "0.76rem", padding: "4px 10px" }}
-                disabled={
-                  isMutatingLocked ||
-                  isRelocating ||
-                  !targetLocId ||
-                  targetLocId === state.current_location_id
-                }
-                onClick={async () => {
-                  setIsRelocating(true);
-                  try {
-                    await onRelocateCharacter(character.id, targetLocId);
-                  } finally {
-                    setIsRelocating(false);
-                  }
-                }}
-              >
-                {isRelocating ? "Moving..." : "Move"}
-              </button>
-            </div>
-          </div>
+          <CampaignCharacterRelocateRow
+            characterId={character.id}
+            characterName={character.name}
+            currentLocationId={state.current_location_id}
+            partyRole={partyRole}
+            partyName={partyName}
+            locations={locations}
+            containers={containers}
+            edges={edges}
+            revealedEdgeIds={revealedEdgeIds}
+            visitedLocationIds={visitedLocationIds}
+            unlockLore={unlockLore}
+            playerLocationId={playerLocationId}
+            isMutatingLocked={isMutatingLocked}
+            onRelocateCharacter={onRelocateCharacter}
+          />
         )}
 
         {care?.outward_demeanor && (

@@ -6,6 +6,7 @@ import {
   type CreateNpcPartyPayload,
   type LocationEdge,
   type LocationNode,
+  type LocationOverrideOptions,
   type MovementPlanSuggestPayload,
   type MovementPlanSuggestResponse,
   type MovementPlanUpdatePayload,
@@ -13,6 +14,7 @@ import {
   type PartyRecord,
 } from "../../types";
 import { useModalDialog } from "../../hooks/useModalDialog";
+import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import {
   getCharacterParty,
   getNpcOnlyParties,
@@ -28,6 +30,31 @@ import {
   normalizeRoutineHhmm,
   sortRoutineEntries,
 } from "../../utils/movementHelpers";
+
+export type PartyRelocatePickerTarget =
+  | {
+      kind: "character";
+      charId: string;
+      charName: string;
+      currentLocId: string;
+      partyName: string | null;
+    }
+  | {
+      kind: "player_party";
+      partyName: string;
+      currentLocId: string;
+    }
+  | {
+      kind: "npc_party";
+      partyId: string;
+      partyName: string;
+      currentLocId: string;
+    }
+  | {
+      kind: "builder_routine";
+      initialLocId: string;
+      onSelect: (locId: string) => void;
+    };
 
 export interface UsePartyManagementStateParams {
   isOpen: boolean;
@@ -48,8 +75,16 @@ export interface UsePartyManagementStateParams {
   initialFocusPartyId?: string | null;
   focusNonce?: number;
   onSubmitPartyTurn: (action: PartyActionSpec) => void | Promise<void>;
+  onOverrideLocation?: (
+    locationId: string,
+    options?: LocationOverrideOptions
+  ) => void | Promise<void>;
   onOverrideCharacterLocation: (
     characterId: string,
+    locationId: string
+  ) => void | Promise<void>;
+  onOverridePartyLocation?: (
+    partyId: string,
     locationId: string
   ) => void | Promise<void>;
   onCreateNpcParty: (payload: CreateNpcPartyPayload) => void | Promise<void>;
@@ -78,7 +113,9 @@ export function usePartyManagementState({
   initialFocusPartyId = null,
   focusNonce = 0,
   onSubmitPartyTurn,
+  onOverrideLocation,
   onOverrideCharacterLocation,
+  onOverridePartyLocation,
   onCreateNpcParty,
   onDisbandNpcParty,
   onSuggestMovementPlan,
@@ -86,7 +123,8 @@ export function usePartyManagementState({
   const [actionMessage, setActionMessage] = useState("");
   const [selectedInviteIds, setSelectedInviteIds] = useState<string[]>([]);
   const [confirmDisbandId, setConfirmDisbandId] = useState<string | null>(null);
-  const [moveTargets, setMoveTargets] = useState<Record<string, string>>({});
+  const [relocatePickerTarget, setRelocatePickerTarget] =
+    useState<PartyRelocatePickerTarget | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -194,6 +232,7 @@ export function usePartyManagementState({
       setNpcBuilderSuggestError(null);
       setNpcBuilderSuggestRationale(null);
       setNpcBuilderSuggestSpeed("1");
+      setRelocatePickerTarget(null);
       return;
     }
     setConfirmDisbandId(null);
@@ -230,11 +269,18 @@ export function usePartyManagementState({
     }
   }, [isOpen, eligibleNpcLocations, freeNpcsByLocation, npcBuilderLocId]);
 
+  const { requestClose } = useOverlayBackHandler({
+    id: "party-management-modal",
+    isOpen,
+    priority: 0,
+    onClose,
+  });
+
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalDialog({
     isOpen,
-    onClose,
-    disableEscape: busyAction,
+    onClose: requestClose,
+    disableEscape: busyAction || relocatePickerTarget !== null,
     dialogRef,
   });
 
@@ -358,10 +404,7 @@ export function usePartyManagementState({
   const getCharCurrentLoc = (id: string) =>
     characterStates[id]?.current_location_id || activeLocationId;
 
-  const getMoveTarget = (id: string) => moveTargets[id] || getCharCurrentLoc(id);
-
-  const handleRelocateChar = async (charId: string) => {
-    const targetLocId = getMoveTarget(charId);
+  const handleRelocateCharacterTo = async (charId: string, targetLocId: string) => {
     if (!targetLocId || targetLocId === getCharCurrentLoc(charId)) return;
     setBusyAction(true);
     setLocalError(null);
@@ -371,6 +414,85 @@ export function usePartyManagementState({
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handleRelocatePlayerPartyTo = async (targetLocId: string) => {
+    if (!onOverrideLocation || !targetLocId || targetLocId === activeLocationId) return;
+    setBusyAction(true);
+    setLocalError(null);
+    try {
+      await onOverrideLocation(targetLocId, { move_mode: "party" });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRelocateNpcPartyTo = async (
+    partyId: string,
+    currentLocId: string,
+    targetLocId: string
+  ) => {
+    if (!onOverridePartyLocation || !targetLocId || targetLocId === currentLocId) return;
+    setBusyAction(true);
+    setLocalError(null);
+    try {
+      await onOverridePartyLocation(partyId, targetLocId);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const openRelocateCharacterPicker = (charId: string, partyName: string | null) =>
+    setRelocatePickerTarget({
+      kind: "character",
+      charId,
+      charName: getCharName(charId),
+      currentLocId: getCharCurrentLoc(charId),
+      partyName,
+    });
+
+  const openMovePlayerPartyPicker =
+    onOverrideLocation && playerParty
+      ? () =>
+          setRelocatePickerTarget({
+            kind: "player_party",
+            partyName: playerParty.name || "Your Party",
+            currentLocId: activeLocationId,
+          })
+      : undefined;
+
+  const openMoveNpcPartyPicker = onOverridePartyLocation
+    ? (party: PartyRecord) =>
+        setRelocatePickerTarget({
+          kind: "npc_party",
+          partyId: party.id,
+          partyName: party.name || "NPC Party",
+          currentLocId: party.location_id,
+        })
+    : undefined;
+
+  const openBuilderRoutinePicker = (initialLocId: string, onSelect: (locId: string) => void) =>
+    setRelocatePickerTarget({ kind: "builder_routine", initialLocId, onSelect });
+
+  const closeRelocatePicker = () => setRelocatePickerTarget(null);
+
+  const confirmRelocatePicker = (locId: string) => {
+    const current = relocatePickerTarget;
+    setRelocatePickerTarget(null);
+    if (!current) return;
+    if (current.kind === "character") {
+      void handleRelocateCharacterTo(current.charId, locId);
+    } else if (current.kind === "player_party") {
+      void handleRelocatePlayerPartyTo(locId);
+    } else if (current.kind === "npc_party") {
+      void handleRelocateNpcPartyTo(current.partyId, current.currentLocId, locId);
+    } else {
+      current.onSelect(locId);
     }
   };
 
@@ -492,13 +614,15 @@ export function usePartyManagementState({
 
   return {
     dialogRef,
+    requestClose,
     actionMessage,
     setActionMessage,
     selectedInviteIds,
     setSelectedInviteIds,
     confirmDisbandId,
     setConfirmDisbandId,
-    setMoveTargets,
+    relocatePickerTarget,
+    setRelocatePickerTarget,
     setBusyAction,
     localError,
     setLocalError,
@@ -541,8 +665,15 @@ export function usePartyManagementState({
     handleSuggestBuilderPlan,
     getCharName,
     getCharCurrentLoc,
-    getMoveTarget,
-    handleRelocateChar,
+    handleRelocateCharacterTo,
+    handleRelocatePlayerPartyTo,
+    handleRelocateNpcPartyTo,
+    openRelocateCharacterPicker,
+    openMovePlayerPartyPicker,
+    openMoveNpcPartyPicker,
+    openBuilderRoutinePicker,
+    closeRelocatePicker,
+    confirmRelocatePicker,
     submitInCharacterAction,
     handleDisbandNpcGroup,
     handleCreateNpcGroupSubmit,

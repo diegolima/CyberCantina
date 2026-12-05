@@ -17,6 +17,7 @@ from app.routers.campaign_routes.schemas_and_gate import (
     BranchCheckoutRequest,
     LocationOverrideRequest,
     CharacterLocationOverrideRequest,
+    PartyLocationOverrideRequest,
     PartyCreateRequest,
     ItemEquipToggleRequest,
     LinkedLocationCreateRequest,
@@ -60,6 +61,7 @@ from app.routers.campaign_routes.spatial_routes import (
     delete_campaign_major_event,
     update_campaign_location_lore,
     update_campaign_container_lore,
+    override_campaign_party_location,
 )
 from app.routers.campaign_routes.turn_streaming import (
     _StreamPacketItem,
@@ -100,6 +102,7 @@ __all__ = [
     "BranchCheckoutRequest",
     "LocationOverrideRequest",
     "CharacterLocationOverrideRequest",
+    "PartyLocationOverrideRequest",
     "PartyCreateRequest",
     "ItemEquipToggleRequest",
     "LinkedLocationCreateRequest",
@@ -139,6 +142,7 @@ __all__ = [
     "delete_campaign_major_event",
     "update_campaign_location_lore",
     "update_campaign_container_lore",
+    "override_campaign_party_location",
     "_StreamPacketItem",
     "_StreamErrorItem",
     "_StreamDoneSentinel",

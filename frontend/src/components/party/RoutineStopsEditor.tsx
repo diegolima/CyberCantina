@@ -308,13 +308,12 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                 {(allowEmpty || entries.length > 1) && (
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="icon-btn-sm routine-row-remove-btn"
                     disabled={disabled}
                     onClick={() => onChangeEntries(entries.filter((_, i) => i !== idx))}
                     aria-label={`Remove stop ${idx + 1}`}
-                    style={{ padding: "3px 5px" }}
                   >
-                    <X size={11} />
+                    <X size={12} />
                   </button>
                 )}
               </div>
@@ -413,10 +412,9 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
           </select>
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-secondary btn-sm routine-add-stop-btn"
             disabled={!canAdd}
             onClick={handleAdd}
-            style={{ fontSize: "0.73rem", padding: "4px 8px", whiteSpace: "nowrap" }}
           >
             <Plus size={12} />
             <span>Add Stop</span>

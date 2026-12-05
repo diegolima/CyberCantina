@@ -193,7 +193,7 @@ flowchart TD
 | `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 18 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
-| `components/world` | 31 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/world` | 33 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 11 | `api`, `providers`, `types`, `utils` |
 | `local` | 8 | `types` |
 | `main` | 1 | `App`, `styles.css` |

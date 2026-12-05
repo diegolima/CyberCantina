@@ -101,7 +101,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
           invalidWorldLoreCount={s.invalidWorldLoreCount}
           unsupportedKeysCount={s.unsupportedKeysCount}
           stagedUnsupportedDeletesCount={s.stagedUnsupportedDeletes.size}
-          onSelectTab={s.setActiveTab}
+          onSelectTab={s.handleSelectTab}
           onRequestClose={s.requestClose}
           onRequestSeedUpdate={onRequestSeedUpdate}
         />
@@ -158,6 +158,9 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             visitedContainerIds={visitedContainerIds}
             media={s.media}
             externalMapFocus={s.externalMapFocus}
+            mapReturnLabel={s.mapReturnContext?.label ?? null}
+            onReturnToCodex={s.handleReturnToCodex}
+            onCampaignMapDirtyChange={s.setCampaignMapDirty}
             isDirty={s.isDirty}
             saving={s.saving}
             onCreateStarterLocation={(loc) => {
@@ -212,7 +215,8 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             characterNameMap={s.characterNameMap}
             activeBranchTurns={activeBranchTurns}
             externalFocusRequest={s.codexFocusRequest}
-            onReturnToWorldTab={(tab) => s.setActiveTab(tab)}
+            onReturnToWorldTab={(tab) => s.handleSelectTab(tab)}
+            onScheduleDirtyChange={s.setCodexScheduleDirty}
             onItemAction={onToggleItemEquip}
             onSaveMemories={onUpdateCampaignMemories}
             onRelocateCharacter={onOverrideCharacterLocation}
@@ -244,21 +248,8 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onSaveCampaignLocationLore={onSaveCampaignLocationLore}
             onSaveCampaignContainerLore={onSaveCampaignContainerLore}
             onToggleLoreReveal={onToggleCampaignLoreReveal}
-            onOpenOnMap={(kind, id) => {
-              s.setExternalMapFocus({
-                kind,
-                id,
-                nonce: ++s.focusNonceRef.current,
-              });
-              s.setActiveTab("map");
-            }}
-            onFocusCharacterOnMap={(req) => {
-              s.setExternalMapFocus({
-                ...req,
-                nonce: ++s.focusNonceRef.current,
-              });
-              s.setActiveTab("map");
-            }}
+            onOpenOnMap={s.handleOpenOnMapFromCodex}
+            onFocusCharacterOnMap={s.handleFocusCharacterOnMapFromCodex}
           />
 
           <WorldInspectorSettingsTab

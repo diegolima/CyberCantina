@@ -644,6 +644,10 @@ export function useTopologyPreviewsAndPersistence({
   ]);
 
   const handleCloseClick = () => {
+    if (onRequestClose) {
+      onRequestClose();
+      return;
+    }
     if (!onClose) return;
     if (
       !isControlledExternally &&

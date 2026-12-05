@@ -1,5 +1,5 @@
 import React from "react";
-import { Plus, Sparkles } from "lucide-react";
+import { ArrowLeft, Plus, Sparkles } from "lucide-react";
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
@@ -159,6 +159,9 @@ export interface WorldInspectorMapTabProps {
   visitedContainerIds: string[];
   media: WorldMediaItem[];
   externalMapFocus: MapExternalFocusRequest | null;
+  mapReturnLabel?: string | null;
+  onReturnToCodex?: () => void;
+  onCampaignMapDirtyChange?: (dirty: boolean) => void;
   isDirty: boolean;
   saving: boolean;
   onCreateStarterLocation: (loc: LocationNode) => void;
@@ -233,6 +236,9 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   visitedContainerIds,
   media,
   externalMapFocus,
+  mapReturnLabel,
+  onReturnToCodex,
+  onCampaignMapDirtyChange,
   isDirty,
   saving,
   onCreateStarterLocation,
@@ -300,82 +306,96 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
         </div>
       </div>
     ) : (
-      <SpatialTopologyView
-        title={`${name} — Spatial Topology (${effectiveLocations.length} Locations, ${effectiveEdges.length} Passages)`}
-        containers={effectiveContainers}
-        locations={effectiveLocations}
-        edges={effectiveEdges}
-        activeLocationId={
-          activeLocationId ??
-          (effectiveLocations.find((l) => l.is_starting_location)?.id ??
-            effectiveLocations[0]?.id ??
-            "")
-        }
-        mode={isCampaignMode ? "campaign" : "editor"}
-        isMutatingLocked={
-          isCampaignMode && !campaignUnlockLore ? true : isMutatingLocked
-        }
-        unlockLore={isCampaignMode ? campaignUnlockLore : false}
-        revealedLoreIds={revealedLoreIds}
-        revealedEdgeIds={revealedEdgeIds}
-        revealedPropIds={revealedPropIds}
-        parties={parties}
-        characterStates={characterStates}
-        characterRecords={characterRecords}
-        worldTimestamp={worldTimestamp}
-        worldArtifactLore={loreNodes.filter((ln) => ln.category === "artifact")}
-        propTransferTargets={[
-          {
-            id: "player",
-            label: activePersona?.name ? `Player (${activePersona.name})` : "Player",
-          },
-          ...campaignCharacters.map((c) => ({
-            id: c.record.id,
-            label: c.record.name,
-          })),
-        ]}
-        onSaveCampaignLocationLore={onSaveCampaignLocationLore}
-        onSaveCampaignContainerLore={onSaveCampaignContainerLore}
-        onToggleLoreReveal={onToggleCampaignLoreReveal}
-        onToggleEdgeReveal={onToggleCampaignEdgeReveal}
-        onSaveCampaignLocationProps={onSaveCampaignLocationProps}
-        onTogglePropReveal={onToggleCampaignPropReveal}
-        onTransferProp={onTransferCampaignProp}
-        externalFocusRequest={externalMapFocus}
-        worldMedia={media}
-        visitedContainerIds={visitedContainerIds}
-        worldContext={{
-          worldId: activeWorldId,
-          worldName: name,
-          genre: globalRules.genre,
-          tone: globalRules.tone,
-          settingOverview: globalRules.setting_overview,
-        }}
-        hasUnsavedChanges={isDirty}
-        isSavingMap={saving}
-        onSaveMap={
-          isCampaignMode
-            ? onSaveCampaignMap
-            : mode === "wizard"
-            ? undefined
-            : () => onSaveMapEditor(false)
-        }
-        onSaveAndCloseMap={
-          isCampaignMode || mode === "wizard"
-            ? undefined
-            : () => onSaveMapEditor(true)
-        }
-        onRequestClose={isCampaignMode ? onRequestClose : undefined}
-        onChangeGraph={isCampaignMode ? undefined : onChangeGraph}
-        onReimagineMap={isCampaignMode ? undefined : onOpenReimagine}
-        onOpenMechanicsHelp={(topicId) =>
-          onOpenInternalMechanicsHelp(topicId, {
-            kind: "tab",
-            tab: "map",
-            label: "Map",
-          })
-        }
-      />
+      <>
+        {mapReturnLabel && onReturnToCodex && (
+          <div className="world-map-return-bar">
+            <button
+              type="button"
+              className="btn btn-sm btn-amber"
+              onClick={onReturnToCodex}
+            >
+              <ArrowLeft size={13} /> Return to {mapReturnLabel}
+            </button>
+          </div>
+        )}
+        <SpatialTopologyView
+          title={`${name} — Spatial Topology (${effectiveLocations.length} Locations, ${effectiveEdges.length} Passages)`}
+          containers={effectiveContainers}
+          locations={effectiveLocations}
+          edges={effectiveEdges}
+          activeLocationId={
+            activeLocationId ??
+            (effectiveLocations.find((l) => l.is_starting_location)?.id ??
+              effectiveLocations[0]?.id ??
+              "")
+          }
+          mode={isCampaignMode ? "campaign" : "editor"}
+          isMutatingLocked={
+            isCampaignMode && !campaignUnlockLore ? true : isMutatingLocked
+          }
+          unlockLore={isCampaignMode ? campaignUnlockLore : false}
+          revealedLoreIds={revealedLoreIds}
+          revealedEdgeIds={revealedEdgeIds}
+          revealedPropIds={revealedPropIds}
+          parties={parties}
+          characterStates={characterStates}
+          characterRecords={characterRecords}
+          worldTimestamp={worldTimestamp}
+          worldArtifactLore={loreNodes.filter((ln) => ln.category === "artifact")}
+          propTransferTargets={[
+            {
+              id: "player",
+              label: activePersona?.name ? `Player (${activePersona.name})` : "Player",
+            },
+            ...campaignCharacters.map((c) => ({
+              id: c.record.id,
+              label: c.record.name,
+            })),
+          ]}
+          onSaveCampaignLocationLore={onSaveCampaignLocationLore}
+          onSaveCampaignContainerLore={onSaveCampaignContainerLore}
+          onToggleLoreReveal={onToggleCampaignLoreReveal}
+          onToggleEdgeReveal={onToggleCampaignEdgeReveal}
+          onSaveCampaignLocationProps={onSaveCampaignLocationProps}
+          onTogglePropReveal={onToggleCampaignPropReveal}
+          onTransferProp={onTransferCampaignProp}
+          externalFocusRequest={externalMapFocus}
+          worldMedia={media}
+          visitedContainerIds={visitedContainerIds}
+          worldContext={{
+            worldId: activeWorldId,
+            worldName: name,
+            genre: globalRules.genre,
+            tone: globalRules.tone,
+            settingOverview: globalRules.setting_overview,
+          }}
+          hasUnsavedChanges={isDirty}
+          onDirtyChange={isCampaignMode ? onCampaignMapDirtyChange : undefined}
+          isSavingMap={saving}
+          onSaveMap={
+            isCampaignMode
+              ? onSaveCampaignMap
+              : mode === "wizard"
+              ? undefined
+              : () => onSaveMapEditor(false)
+          }
+          onSaveAndCloseMap={
+            isCampaignMode || mode === "wizard"
+              ? undefined
+              : () => onSaveMapEditor(true)
+          }
+          onRequestClose={isCampaignMode ? onRequestClose : undefined}
+          onChangeGraph={isCampaignMode ? undefined : onChangeGraph}
+          onReimagineMap={isCampaignMode ? undefined : onOpenReimagine}
+          onOpenMechanicsHelp={(topicId) =>
+            onOpenInternalMechanicsHelp(topicId, {
+              kind: "tab",
+              tab: "map",
+              label: "Map",
+            })
+          }
+        />
+      </>
     )}
   </div>
 );

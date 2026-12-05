@@ -1020,6 +1020,19 @@
     border-radius: 0;
   }
 
+  .routine-stop-row,
+  .routine-add-stop-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .routine-label-input {
+    grid-column: 1 / -1;
+  }
+
+  .routine-add-stop-btn {
+    width: 100%;
+  }
+
   .route-stops-table th:nth-child(3),
   .route-stops-table td:nth-child(3) {
     min-width: 90px;

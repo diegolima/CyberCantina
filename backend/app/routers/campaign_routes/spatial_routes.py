@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from app.auth import get_current_user
+from app.db.repository import ForbiddenMovementPlanError
 from app.dependencies import get_repo
 from app.schemas.auth import UserProfile
 from app.schemas.turn import (
@@ -18,8 +21,6 @@ from fastapi import (
     Depends,
     HTTPException,
 )
-from app.routers.campaign_routes.schemas_and_gate import _resolve_facade_attr
-
 from app.routers.campaign_routes.schemas_and_gate import (
     CampaignEdgeCreateRequest,
     CampaignEdgeDistanceUpdateRequest,
@@ -32,6 +33,9 @@ from app.routers.campaign_routes.schemas_and_gate import (
     CampaignWorldLoreEntryUpsertResponse,
     CampaignWorldLoreUpdateRequest,
     LinkedLocationCreateRequest,
+    PartyLocationOverrideRequest,
+    _resolve_facade_attr,
+    campaign_turn_gate,
     router,
 )
 
@@ -469,3 +473,40 @@ def transfer_campaign_prop(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/campaigns/{campaign_id}/parties/{party_id}/location-override",
+    response_model=CampaignStateBundle,
+)
+async def override_campaign_party_location(
+    campaign_id: str,
+    party_id: str,
+    req: PartyLocationOverrideRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Atomically relocate an NPC-only party and all members on the active leaf turn."""
+    async with campaign_turn_gate.lock_for(campaign_id):
+        try:
+            return await asyncio.to_thread(
+                _resolve_facade_attr("get_repo", get_repo)().override_party_location,
+                campaign_id,
+                party_id,
+                req.location_id,
+                owner_id=current_user.id,
+            )
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Campaign, party, or target location not found.",
+            ) from exc
+        except ForbiddenMovementPlanError as exc:
+            raise HTTPException(
+                status_code=403,
+                detail="Hidden locations require GM Mode.",
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid NPC party location override request.",
+            ) from exc

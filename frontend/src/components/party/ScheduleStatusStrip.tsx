@@ -1,5 +1,5 @@
 import React from "react";
-import { Clock, MapPin, Repeat, Route } from "lucide-react";
+import { ArrowUpRight, Clock, MapPin, Repeat, Route } from "lucide-react";
 import type { LocationEdge, LocationNode, MovementPlan } from "../../types";
 import { formatTransitStatusLabel } from "../../utils/movementHelpers";
 import {
@@ -60,6 +60,7 @@ export const ScheduleStatusStrip: React.FC<ScheduleStatusStripProps> = ({
           >
             <MapPin size={12} />
             <span>{locName}</span>
+            <ArrowUpRight size={11} aria-hidden="true" />
           </button>
         ) : (
           <span className="schedule-loc-pill">

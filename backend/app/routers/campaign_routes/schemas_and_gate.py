@@ -96,6 +96,10 @@ class CharacterLocationOverrideRequest(BaseModel):
     location_id: str
 
 
+class PartyLocationOverrideRequest(BaseModel):
+    location_id: str
+
+
 class MovementPlanUpdateRequest(BaseModel):
     clear: bool = False
     clear_route: bool = False

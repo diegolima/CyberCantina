@@ -15,10 +15,6 @@ import {
   Package,
   ScrollText,
   Sparkles,
-  Trash2,
-  User,
-  UserCheck,
-  Users,
 } from "lucide-react";
 import {
   CharacterObjectiveOverridePayload,
@@ -37,7 +33,6 @@ import {
   getTemperamentPresetMeta,
   splitLegacyWornItems,
 } from "../../types";
-import { getCharacterEmotionPortrait, getEntityPrimaryImage } from "../../utils/entityImages";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../shared/PhysicalStateControl";
@@ -51,7 +46,7 @@ import {
   type CodexCharacterScheduleContext,
 } from "./codexCharacter/CampaignCharacterScheduleTab";
 import { CampaignCharacterStateTab } from "./codexCharacter/CampaignCharacterStateTab";
-import { CharacterLocationPill } from "./codexCharacter/CharacterLocationPill";
+import { CodexDossierHeader } from "./codexCharacter/CodexDossierHeader";
 import type { CodexCampaignCharacterEntry } from "./codexHelpers";
 
 export type CodexPersonaSubtab =
@@ -100,6 +95,7 @@ interface CodexCharacterDetailProps {
   isCampaignMode?: boolean;
   onOpenOnMap?: (req: MapExternalFocusIntent) => void;
   scheduleContext?: CodexCharacterScheduleContext;
+  onScheduleDirtyChange?: (dirty: boolean) => void;
 }
 
 function resolveCharacterInitialTab(
@@ -119,7 +115,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
   onOverridePlayerPhysicalState, onOpenMechanicsHelp,
   canUndoRemove = false, onRemoveLeafAddedCharacter,
-  isCampaignMode = true, onOpenOnMap, scheduleContext,
+  isCampaignMode = true, onOpenOnMap, scheduleContext, onScheduleDirtyChange,
 }) => {
   const hasState = Boolean(characterEntry?.state);
   const [activeCharTab, setActiveCharTab] = useState<CodexCharacterSubtab>(() =>
@@ -134,18 +130,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   const [memoryCount, setMemoryCount] = useState<number>(
     characterEntry?.record.memory_shards.length ?? 0
   );
-  const [portraitBroken, setPortraitBroken] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-
-  const portraitUrl =
-    kind === "character" && characterEntry
-      ? getCharacterEmotionPortrait(
-          characterEntry.record,
-          characterEntry.state?.care_state?.active_emotion ?? "default"
-        )
-      : kind === "persona" && persona
-      ? getEntityPrimaryImage("personas", persona)
-      : null;
 
   const activeGallery: GalleryImage[] =
     kind === "persona" && persona
@@ -155,9 +140,8 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
       : [];
 
   useEffect(() => {
-    setPortraitBroken(false);
     setLightboxIndex(null);
-  }, [kind, characterEntry?.record.id, persona?.id, portraitUrl]);
+  }, [kind, characterEntry?.record.id, persona?.id]);
 
   useEffect(() => {
     if (kind !== "character" || !characterEntry) return;
@@ -231,64 +215,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
     return (
       <>
         <div className="codex-detail-stack">
-          {/* Persistent Identity Header */}
-          <div className="codex-detail-header codex-char-header">
-            <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0 }}>
-              {portraitUrl && !portraitBroken ? (
-                <img
-                  src={portraitUrl}
-                  alt={persona.name}
-                  className="codex-character-portrait"
-                  onError={() => setPortraitBroken(true)}
-                />
-              ) : (
-                <div className="codex-character-portrait codex-character-portrait--fallback">
-                  <UserCheck size={22} color="var(--accent-emerald)" />
-                </div>
-              )}
-
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="codex-detail-title-row">
-                  <h3 className="codex-detail-title">{persona.name}</h3>
-                </div>
-                {persona.tagline?.trim() && (
-                  <div className="codex-character-tagline">{persona.tagline}</div>
-                )}
-                {(persona.tags?.length ?? 0) > 0 && (
-                  <div className="codex-chip-list codex-char-header-tags">
-                    {persona.tags!.map((tag) => (
-                      <span key={tag} className="badge codex-tag-chip">
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <div className="codex-badge-row" style={{ marginTop: 6 }}>
-                  <span className="badge codex-badge--persona">Player Persona</span>
-                  {persona.species?.trim() && (
-                    <span className="badge codex-badge--muted">{persona.species}</span>
-                  )}
-                  {persona.sex?.trim() && (
-                    <span className="badge codex-badge--muted">{persona.sex}</span>
-                  )}
-                  {persona.pronouns?.trim() && (
-                    <span className="badge codex-badge--muted">{persona.pronouns}</span>
-                  )}
-                  {persona.age?.trim() && (
-                    <span className="badge codex-badge--muted">
-                      Age: {persona.age}
-                      {persona.age_is_secret && (
-                        <>
-                          {" "}
-                          <Lock size={10} />
-                        </>
-                      )}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          <CodexDossierHeader kind="persona" persona={persona} />
 
           {/* Live Campaign Physical State (when in campaign mode) */}
           {(personaTurnState || onOverridePlayerPhysicalState) && (
@@ -612,9 +539,6 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
     const totalInvCount = equippedList.length + inventoryList.length;
     const totalMediaCount =
       Object.keys(record.portraits ?? {}).length + (record.gallery ?? []).length;
-    const temperamentMeta = getTemperamentPresetMeta(
-      record.baseline_psyche.temperament?.archetype
-    );
     const hasCreatorNotes = Boolean(record.creator_notes?.trim());
     const hasOpeningScene = Boolean(record.initial_message?.trim());
     const hasCanonicalAppearance =
@@ -627,101 +551,29 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
       !hasCanonicalAppearance && record.physical_appearance?.trim()
         ? record.physical_appearance.trim()
         : "";
+    const temperamentMeta = getTemperamentPresetMeta(
+      record.baseline_psyche.temperament?.archetype
+    );
 
     return (
       <div className="codex-detail-stack">
-        {/* Persistent Identity Header */}
-        <div className="codex-detail-header codex-char-header">
-          <div style={{ display: "flex", alignItems: "flex-start", gap: 12, minWidth: 0 }}>
-            {portraitUrl && !portraitBroken ? (
-              <img
-                src={portraitUrl}
-                alt={record.name}
-                className="codex-character-portrait"
-                onError={() => setPortraitBroken(true)}
-              />
-            ) : (
-              <div className="codex-character-portrait codex-character-portrait--fallback">
-                <User size={22} color="var(--accent-cyan)" />
-              </div>
-            )}
-
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div className="codex-detail-title-row">
-                <h3 className="codex-detail-title">{record.name}</h3>
-                {canUndoRemove && onRemoveLeafAddedCharacter && (
-                  <button
-                    type="button"
-                    className="btn btn-sm codex-char-undo-btn"
-                    disabled={isMutatingLocked}
-                    onClick={() => void onRemoveLeafAddedCharacter(record.id)}
-                    title="Undo adding this character on the active leaf turn"
-                  >
-                    <Trash2 size={12} /> Remove (added this turn)
-                  </button>
-                )}
-              </div>
-              {record.tagline?.trim() && (
-                <div className="codex-character-tagline">{record.tagline}</div>
-              )}
-              {(record.tags?.length ?? 0) > 0 && (
-                <div className="codex-chip-list codex-char-header-tags">
-                  {record.tags!.map((tag) => (
-                    <span key={tag} className="badge codex-tag-chip">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div className="codex-badge-row" style={{ marginTop: 6 }}>
-                <span className="badge codex-badge--character">
-                  {isPrimary ? "Primary Character" : "Campaign Character"}
-                </span>
-                {typeof isPresent === "boolean" && (
-                  <CharacterLocationPill
-                    characterId={record.id}
-                    characterName={record.name}
-                    isPresent={isPresent}
-                    isInTransit={isInTransit}
-                    elsewhereLocationName={elsewhereLocationName}
-                    mapFocusTarget={mapFocusTarget}
-                    variant="header"
-                    isCampaignMode={isCampaignMode}
-                    onOpenOnMap={onOpenOnMap}
-                  />
-                )}
-                {partyRole === "player_party" && (
-                  <span className="party-pill party-pill--player">
-                    <Users size={10} />
-                    {partyName || "In Party"}
-                  </span>
-                )}
-                {(partyRole === "npc_party" || partyRole === "npc_leader") && (
-                  <span className="party-pill party-pill--npc">
-                    <Users size={10} />
-                    {partyName || "NPC Party"}
-                    {partyRole === "npc_leader" ? " · Leader" : ""}
-                  </span>
-                )}
-                <span className="badge codex-badge--muted" title={temperamentMeta.summary}>
-                  {temperamentMeta.label}
-                </span>
-                {record.species?.trim() && (
-                  <span className="badge codex-badge--muted">{record.species}</span>
-                )}
-                {record.sex?.trim() && (
-                  <span className="badge codex-badge--muted">{record.sex}</span>
-                )}
-                {record.pronouns?.trim() && (
-                  <span className="badge codex-badge--muted">{record.pronouns}</span>
-                )}
-                {record.age?.trim() && (
-                  <span className="badge codex-badge--muted">Age: {record.age}</span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <CodexDossierHeader
+          kind="character"
+          character={record}
+          activeEmotion={state?.care_state?.active_emotion ?? "default"}
+          isPrimary={isPrimary}
+          isPresent={isPresent}
+          isInTransit={isInTransit}
+          elsewhereLocationName={elsewhereLocationName}
+          mapFocusTarget={mapFocusTarget}
+          isCampaignMode={isCampaignMode}
+          onOpenOnMap={onOpenOnMap}
+          partyRole={partyRole}
+          partyName={partyName}
+          canUndoRemove={canUndoRemove}
+          isMutatingLocked={isMutatingLocked}
+          onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
+        />
 
         {/* Unified Two-Row Character Subtab Bar */}
         <div
@@ -1137,6 +989,12 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               schedulePill={schedulePill}
               routineScheduleSummary={routineScheduleSummary}
               locations={locations}
+              containers={scheduleContext?.containers}
+              edges={scheduleContext?.edges}
+              revealedEdgeIds={scheduleContext?.revealedEdgeIds}
+              visitedLocationIds={scheduleContext?.visitedLocationIds}
+              unlockLore={unlockLore}
+              playerLocationId={scheduleContext?.activeLocationId}
               isMutatingLocked={isMutatingLocked}
               onRelocateCharacter={onRelocateCharacter}
               onOverridePhysicalState={
@@ -1176,7 +1034,16 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               isMutatingLocked={isMutatingLocked}
               isActive={activeCharTab === "schedule"}
               scheduleContext={scheduleContext}
-              onClickCurrentLocation={mapFocusTarget && onOpenOnMap ? () => onOpenOnMap(mapFocusTarget) : undefined}
+              onDirtyChange={onScheduleDirtyChange}
+              onClickCurrentLocation={
+                mapFocusTarget && onOpenOnMap
+                  ? () =>
+                      onOpenOnMap({
+                        ...mapFocusTarget,
+                        highlightCharacterId: record.id,
+                      })
+                  : undefined
+              }
             />
           )}
 

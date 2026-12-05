@@ -3,8 +3,64 @@
   padding-bottom: 10px;
 }
 
-.codex-char-header-tags {
-  margin-top: 5px;
+.codex-char-header-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.codex-char-header-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.codex-char-header .codex-badge-row,
+.codex-char-header .codex-char-header-tags {
+  margin-top: 6px;
+}
+
+.codex-char-header .badge,
+.codex-char-header .party-pill,
+.codex-char-header .codex-tag-chip {
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 3px 8px;
+  min-height: 22px;
+  box-sizing: border-box;
+}
+
+.codex-badge-row--demographics .badge {
+  background: var(--bg-panel);
+  border-color: var(--border-subtle);
+  color: var(--text-soft);
+}
+
+.codex-char-header-tags .codex-tag-chip {
+  background: var(--surface-glass-1);
+  border-color: var(--border-glass-subtle);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.codex-state-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.codex-state-status-pills .badge,
+.codex-state-status-pills .party-pill,
+.codex-state-status-pills .movement-status-badge,
+.codex-state-status-pills .schedule-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 3px 8px;
+  min-height: 22px;
+  box-sizing: border-box;
 }
 
 .codex-char-tabs {
@@ -708,7 +764,7 @@
 
 .codex-location-pill-btn {
   cursor: pointer;
-  font: inherit;
+  font-family: inherit;
   transition: filter 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
 }
 
@@ -795,4 +851,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.world-map-return-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
 }

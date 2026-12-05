@@ -84,6 +84,7 @@ from app.routers.campaign_routes.schemas_and_gate import (  # noqa: F401
     BranchCheckoutRequest,
     LocationOverrideRequest,
     CharacterLocationOverrideRequest,
+    PartyLocationOverrideRequest,
     PartyCreateRequest,
     ItemEquipToggleRequest,
     LinkedLocationCreateRequest,
@@ -138,6 +139,7 @@ from app.routers.campaign_routes.spatial_routes import (  # noqa: F401
     delete_campaign_major_event,
     update_campaign_location_lore,
     update_campaign_container_lore,
+    override_campaign_party_location,
 )
 from app.routers.campaign_routes.turn_streaming import (  # noqa: F401
     _StreamPacketItem,

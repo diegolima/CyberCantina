@@ -155,6 +155,32 @@ body {
   cursor: not-allowed;
 }
 
+.btn-primary {
+  background: var(--cyan-bg);
+  border-color: var(--cyan-border);
+  color: var(--cyan-fg-bright);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--cyan-bg-hover);
+  border-color: var(--accent-cyan);
+}
+
+.btn-primary:focus-visible {
+  outline-color: var(--accent-cyan);
+}
+
+.btn-secondary {
+  background: var(--bg-card);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  border-color: var(--text-muted);
+}
+
 .btn-amber {
   background: var(--amber-bg);
   border-color: var(--amber-border);
@@ -201,6 +227,52 @@ body {
 .btn-purple:hover:not(:disabled) {
   background: var(--purple-bg-hover);
   border-color: var(--accent-purple);
+}
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  line-height: 1.25;
+  gap: 5px;
+}
+
+.btn-xs {
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+  gap: 4px;
+}
+
+.icon-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.icon-btn-sm:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  border-color: var(--text-muted);
+  color: var(--text-primary);
+}
+
+.icon-btn-sm:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.icon-btn-sm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .item-remove-btn {

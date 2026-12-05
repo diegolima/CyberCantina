@@ -1804,9 +1804,9 @@
           "meaning": "Re-anchors the active leaf turn from the mini-map or full map drawer; split menu preserves left-behind 2+ companions as an NPC party."
         },
         {
-          "label": "NPC Relocation",
+          "label": "NPC & Party Relocation",
           "range_or_tag": "Current Tab / Party Modal",
-          "meaning": "Moves one NPC cleanly to any visible location without relocating you or firing player arrival cards."
+          "meaning": "Use the 1-step Map Location Picker (Move… / Move Party) to relocate one NPC cleanly (auto-leaving any party) or move an entire NPC or Player party together without firing player arrival cards."
         },
         {
           "label": "Inventory Locks",
