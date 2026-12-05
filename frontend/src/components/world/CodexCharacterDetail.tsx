@@ -3,6 +3,7 @@ import {
   Activity,
   BookOpen,
   Brain,
+  CalendarClock,
   ChevronDown,
   ChevronUp,
   Database,
@@ -40,22 +41,18 @@ import { getCharacterEmotionPortrait, getEntityPrimaryImage } from "../../utils/
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../shared/PhysicalStateControl";
+import type { CodexCharacterSubtab } from "../../types/appShell";
+export type { CodexCharacterSubtab };
 import { CampaignCharacterInventoryTab } from "./codexCharacter/CampaignCharacterInventoryTab";
 import { CampaignCharacterMediaTab } from "./codexCharacter/CampaignCharacterMediaTab";
 import { CampaignCharacterMemoriesTab } from "./codexCharacter/CampaignCharacterMemoriesTab";
+import {
+  CampaignCharacterScheduleTab,
+  type CodexCharacterScheduleContext,
+} from "./codexCharacter/CampaignCharacterScheduleTab";
 import { CampaignCharacterStateTab } from "./codexCharacter/CampaignCharacterStateTab";
 import { CharacterLocationPill } from "./codexCharacter/CharacterLocationPill";
 import type { CodexCampaignCharacterEntry } from "./codexHelpers";
-
-export type CodexCharacterSubtab =
-  | "bio"
-  | "appearance"
-  | "personality"
-  | "voice"
-  | "memories"
-  | "inventory"
-  | "current"
-  | "media";
 
 export type CodexPersonaSubtab =
   | "bio"
@@ -102,6 +99,7 @@ interface CodexCharacterDetailProps {
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   isCampaignMode?: boolean;
   onOpenOnMap?: (req: MapExternalFocusIntent) => void;
+  scheduleContext?: CodexCharacterScheduleContext;
 }
 
 function resolveCharacterInitialTab(
@@ -109,7 +107,7 @@ function resolveCharacterInitialTab(
   hasState: boolean
 ): CodexCharacterSubtab {
   if (!requested) return "bio";
-  if (requested === "current" && !hasState) return "bio";
+  if ((requested === "current" || requested === "schedule") && !hasState) return "bio";
   return requested;
 }
 
@@ -121,7 +119,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
   onOverridePlayerPhysicalState, onOpenMechanicsHelp,
   canUndoRemove = false, onRemoveLeafAddedCharacter,
-  isCampaignMode = true, onOpenOnMap,
+  isCampaignMode = true, onOpenOnMap, scheduleContext,
 }) => {
   const hasState = Boolean(characterEntry?.state);
   const [activeCharTab, setActiveCharTab] = useState<CodexCharacterSubtab>(() =>
@@ -790,50 +788,39 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
             <span className="codex-char-tab-row-label">Live</span>
             {state && (
               <button
-                type="button"
-                role="tab"
-                aria-selected={activeCharTab === "current"}
-                className={`codex-char-tab codex-char-tab--live ${
-                  activeCharTab === "current" ? "active" : ""
-                }`}
+                type="button" role="tab" aria-selected={activeCharTab === "current"}
+                className={`codex-char-tab codex-char-tab--live ${activeCharTab === "current" ? "active" : ""}`}
                 onClick={() => setActiveCharTab("current")}
               >
-                <Activity
-                  size={12}
-                  color={activeCharTab === "current" ? "var(--accent-amber)" : undefined}
-                />
+                <Activity size={12} color={activeCharTab === "current" ? "var(--accent-amber)" : undefined} />
                 <span>Current</span>
-                <span className="codex-char-tab-badge codex-char-tab-badge--live">
-                  Live
-                </span>
+                <span className="codex-char-tab-badge codex-char-tab-badge--live">Live</span>
               </button>
             )}
             <button
-              type="button"
-              role="tab"
-              aria-selected={activeCharTab === "inventory"}
-              className={`codex-char-tab codex-char-tab--live ${
-                activeCharTab === "inventory" ? "active" : ""
-              }`}
+              type="button" role="tab" aria-selected={activeCharTab === "inventory"}
+              className={`codex-char-tab codex-char-tab--live ${activeCharTab === "inventory" ? "active" : ""}`}
               onClick={() => setActiveCharTab("inventory")}
             >
-              <Package size={12} />
-              <span>Inventory</span>
-              <span className="codex-char-tab-badge">{totalInvCount}</span>
+              <Package size={12} /><span>Inventory</span><span className="codex-char-tab-badge">{totalInvCount}</span>
             </button>
             <button
-              type="button"
-              role="tab"
-              aria-selected={activeCharTab === "memories"}
-              className={`codex-char-tab codex-char-tab--live ${
-                activeCharTab === "memories" ? "active" : ""
-              }`}
+              type="button" role="tab" aria-selected={activeCharTab === "memories"}
+              className={`codex-char-tab codex-char-tab--live ${activeCharTab === "memories" ? "active" : ""}`}
               onClick={() => setActiveCharTab("memories")}
             >
-              <Database size={12} />
-              <span>Memories</span>
-              <span className="codex-char-tab-badge">{memoryCount}</span>
+              <Database size={12} /><span>Memories</span><span className="codex-char-tab-badge">{memoryCount}</span>
             </button>
+            {state && (
+              <button
+                type="button" role="tab" aria-selected={activeCharTab === "schedule"}
+                className={`codex-char-tab codex-char-tab--live ${activeCharTab === "schedule" ? "active" : ""}`}
+                onClick={() => setActiveCharTab("schedule")}
+              >
+                <CalendarClock size={12} color={activeCharTab === "schedule" ? "var(--accent-amber)" : undefined} />
+                <span>Schedule</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1177,6 +1164,18 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                   : undefined
               }
               isActive={activeCharTab === "current"}
+            />
+          )}
+
+          {state && (
+            <CampaignCharacterScheduleTab
+              character={record}
+              state={state}
+              locations={locations}
+              unlockLore={unlockLore}
+              isMutatingLocked={isMutatingLocked}
+              isActive={activeCharTab === "schedule"}
+              scheduleContext={scheduleContext}
             />
           )}
 

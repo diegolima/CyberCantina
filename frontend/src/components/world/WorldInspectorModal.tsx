@@ -39,6 +39,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     revealedLoreIds = [],
     revealedEdgeIds = [],
     revealedPropIds = [],
+    visitedLocationIds = [],
     parties = [],
     characterStates = {},
     characterRecords = {},
@@ -65,6 +66,9 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     leafTurn,
     onOpenAddCharacterModal,
     onRemoveLeafAddedCharacter,
+    onPatchCharacterMovementPlan,
+    onSuggestMovementPlan,
+    onOpenPartyModal,
   } = props;
 
   const s = useWorldInspectorState(props);
@@ -219,6 +223,18 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             leafTurn={leafTurn}
             onOpenAddCharacterModal={onOpenAddCharacterModal}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
+            scheduleContext={{
+              containers: s.effectiveContainers,
+              edges: s.effectiveEdges,
+              revealedEdgeIds: [...revealedEdgeIds],
+              visitedLocationIds: [...visitedLocationIds],
+              parties,
+              worldTimestamp,
+              activeLocationId,
+              onPatchCharacterMovementPlan,
+              onSuggestMovementPlan,
+              onOpenPartyModal,
+            }}
             onUpdateLoreNodes={(updater) => {
               s.setLoreNodes(updater);
               if (s.isCampaignMode) s.setCampaignWorldLoreDirty(true);

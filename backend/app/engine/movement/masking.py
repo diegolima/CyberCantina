@@ -70,53 +70,57 @@ def mask_movement_plan_for_player(
             if ov.from_location_id in non_secret_reachable_ids
             and ov.to_location_id in non_secret_reachable_ids
         ]
-        if plan.mode == "routine":
-            has_secret_entry = any(
-                entry.location_id not in non_secret_reachable_ids for entry in plan.routine_entries
+        has_secret_routine = any(
+            entry.location_id not in non_secret_reachable_ids for entry in plan.routine_entries
+        )
+        masked_entries = [
+            entry.model_copy(
+                update={
+                    "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
+                    "label": None,
+                }
             )
-            masked_entries = [
-                entry.model_copy(
-                    update={
-                        "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
-                        "label": None,
-                    }
-                )
-                if entry.location_id not in non_secret_reachable_ids
-                else entry
-                for entry in plan.routine_entries
-            ]
-            delayed_is_secret = bool(
-                plan.delayed_target_location_id
-                and plan.delayed_target_location_id not in non_secret_reachable_ids
+            if entry.location_id not in non_secret_reachable_ids
+            else entry
+            for entry in plan.routine_entries
+        ]
+        has_secret_route = any(
+            stop.location_id not in non_secret_reachable_ids for stop in plan.route_stops
+        ) or any(tid not in non_secret_reachable_ids for tid in plan.target_location_ids)
+        masked_stops = [
+            stop.model_copy(
+                update={
+                    "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
+                    "label": None,
+                }
             )
-            masked_reason = plan.status_reason
-            if masked_reason and (has_secret_entry or "Target location '" in masked_reason):
-                masked_reason = "Route currently blocked."
-            update_fields["routine_entries"] = masked_entries
-            update_fields["target_index"] = (
-                min(plan.target_index, len(masked_entries) - 1) if masked_entries else 0
-            )
-            update_fields["bypass_blocked_links"] = filtered_bypass
-            update_fields["status_reason"] = masked_reason
-            if delayed_is_secret:
-                update_fields["delayed_target_location_id"] = None
-                update_fields["delayed_label"] = None
-        else:
-            filtered_targets = [
-                tid for tid in plan.target_location_ids if tid in non_secret_reachable_ids
-            ]
-            masked_reason = plan.status_reason
-            if masked_reason and (
-                any(tid not in non_secret_reachable_ids for tid in plan.target_location_ids)
-                or "Target location '" in masked_reason
-            ):
-                masked_reason = "Route currently blocked."
-            update_fields["target_location_ids"] = filtered_targets
-            update_fields["target_index"] = (
-                min(plan.target_index, len(filtered_targets) - 1) if filtered_targets else 0
-            )
-            update_fields["bypass_blocked_links"] = filtered_bypass
-            update_fields["status_reason"] = masked_reason
+            if stop.location_id not in non_secret_reachable_ids
+            else stop
+            for stop in plan.route_stops
+        ]
+        filtered_targets = [
+            tid for tid in plan.target_location_ids if tid in non_secret_reachable_ids
+        ]
+        delayed_is_secret = bool(
+            plan.delayed_target_location_id
+            and plan.delayed_target_location_id not in non_secret_reachable_ids
+        )
+        masked_reason = plan.status_reason
+        if masked_reason and (
+            has_secret_routine or has_secret_route or "Target location '" in masked_reason
+        ):
+            masked_reason = "Route currently blocked."
+
+        active_len = len(masked_stops) if masked_stops else len(masked_entries)
+        update_fields["routine_entries"] = masked_entries
+        update_fields["route_stops"] = masked_stops
+        update_fields["target_location_ids"] = filtered_targets
+        update_fields["target_index"] = min(plan.target_index, active_len - 1) if active_len else 0
+        update_fields["bypass_blocked_links"] = filtered_bypass
+        update_fields["status_reason"] = masked_reason
+        if delayed_is_secret:
+            update_fields["delayed_target_location_id"] = None
+            update_fields["delayed_label"] = None
 
     return plan.model_copy(update=update_fields)
 

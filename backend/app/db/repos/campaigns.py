@@ -653,19 +653,12 @@ class CampaignsMixin:
                 raise ValueError(
                     "Off-screen movement plans cannot be assigned when placing a character in the current room."
                 )
-            built_plan = self._validate_and_build_movement_plan(
+            built_plan = self._validate_and_build_movement_plan_from_spec(
                 world=world,
                 leaf_turn=leaf_turn,
                 unlock_lore=unlock_lore,
                 unit_location_id=target_loc_id,
-                mode=movement_plan_spec.get("mode", "manual"),
-                target_location_ids=list(movement_plan_spec.get("target_location_ids") or []),
-                routine_entries=list(movement_plan_spec.get("routine_entries") or []),
-                loop=bool(movement_plan_spec.get("loop", False)),
-                dwell_minutes=int(movement_plan_spec.get("dwell_minutes") or 0),
-                unit_speed_modifier=float(movement_plan_spec.get("unit_speed_modifier") or 1.0),
-                known_secret_links=movement_plan_spec.get("known_secret_links"),
-                bypass_blocked_links=movement_plan_spec.get("bypass_blocked_links"),
+                spec=movement_plan_spec,
             )
 
         if arc_objective_set:

@@ -2,6 +2,7 @@ import React from "react";
 import { Crown, Loader2, MapPin, Plus, Route, Sparkles, Trash2, X } from "lucide-react";
 import type {
   CharacterRecord,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   MovementPlanSuggestPayload,
@@ -10,7 +11,7 @@ import type {
   PartyRecord,
   RoutineEntry,
 } from "../../types";
-import { MovementPlanEditor } from "./MovementPlanEditor";
+import { ScheduleEditor } from "./ScheduleEditor";
 import { RoutineStopsEditor } from "./RoutineStopsEditor";
 import { PartyPlanSummary } from "./PartyPlanSummary";
 
@@ -51,6 +52,7 @@ export interface NpcPartiesSectionProps {
   setBusyAction: (next: boolean) => void;
   setLocalError: (next: string | null) => void;
   activeLocationId: string;
+  containers?: LocationContainer[];
   locations: LocationNode[];
   edges: LocationEdge[];
   revealedEdgeIds: string[];
@@ -109,6 +111,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
   setBusyAction,
   setLocalError,
   activeLocationId,
+  containers = [],
   locations,
   edges,
   revealedEdgeIds,
@@ -493,14 +496,14 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                     style={{ fontSize: "0.72rem", padding: "3px 8px" }}
                   >
                     <Route size={11} />
-                    <span>{party.movement_plan ? "Edit Route" : "Set Route"}</span>
+                    <span>{party.movement_plan ? "Edit Schedule" : "Set Schedule"}</span>
                   </button>
                 )}
               </div>
             </div>
 
             {expandedRouteKey === `party:${party.id}` && onPatchPartyMovementPlan && (
-              <MovementPlanEditor
+              <ScheduleEditor
                 unitKind="party"
                 unitId={party.id}
                 unitLabel={party.name || "NPC Party"}
@@ -508,6 +511,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                 playerLocationId={activeLocationId}
                 existingPlan={party.movement_plan}
                 locations={locations}
+                containers={containers}
                 edges={edges}
                 revealedEdgeIds={revealedEdgeIds}
                 visitedLocationIds={visitedLocationIds}
@@ -516,7 +520,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                 isLocked={isLocked}
                 onSuggest={
                   onSuggestMovementPlan
-                    ? (preferredMode) =>
+                    ? (preferredMode, preferredLayer) =>
                         onSuggestMovementPlan({
                           unit_kind: "party",
                           unit_id: party.id,
@@ -525,6 +529,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                           start_location_id: party.location_id,
                           shared_goal: party.shared_goal,
                           preferred_mode: preferredMode,
+                          preferred_layer: preferredLayer,
                         })
                     : undefined
                 }

@@ -130,6 +130,10 @@ export interface SpatialTopologyCanvasProps {
   } | null;
   onApplyReconcilePreview?: () => void;
   onCancelReconcilePreview?: () => void;
+  pickerMode?: boolean;
+  onPickerLocationClick?: (locationId: string) => void;
+  onPickerLocationDoubleClick?: (locationId: string) => void;
+  pickerPreviewOverlay?: React.ReactNode;
 }
 
 export type CanvasPendingTapTarget =

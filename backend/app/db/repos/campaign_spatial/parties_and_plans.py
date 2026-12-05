@@ -18,8 +18,12 @@ from app.schemas.party import (
     MovementLinkOverride,
     MovementPlan,
     MovementPlanMode,
+    RouteStop,
     RoutineEntry,
     USER_PARTY_MEMBER_ID,
+    _collapse_consecutive_route_stops,
+    is_plan_paused_in_party,
+    pause_plan_in_party,
 )
 from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import WorldRecord
@@ -52,6 +56,76 @@ class CampaignPartiesMixin:
             current_location_id=leaf_turn.world_snapshot.active_location_id,
         )
 
+    def _merge_movement_plan_inputs(
+        self,
+        *,
+        existing_plan: MovementPlan | None,
+        clear_route: bool,
+        clear_routine: bool,
+        mode: MovementPlanMode | None,
+        target_location_ids: list[str] | None,
+        route_stops: list[RouteStop] | None,
+        routine_entries: list[RoutineEntry] | None,
+        loop: bool | None,
+        dwell_minutes: int | None,
+        unit_speed_modifier: float | None,
+        known_secret_links: list[MovementLinkOverride] | None,
+        bypass_blocked_links: list[MovementLinkOverride] | None,
+    ) -> tuple[
+        list[RouteStop],
+        list[RoutineEntry],
+        bool,
+        int,
+        float,
+        list[MovementLinkOverride],
+        list[MovementLinkOverride],
+        bool,
+    ]:
+        eff_dwell = dwell_minutes if dwell_minutes is not None else (existing_plan.dwell_minutes if existing_plan else 0)
+        eff_speed = unit_speed_modifier if unit_speed_modifier is not None else (existing_plan.unit_speed_modifier if existing_plan else 1.0)
+        eff_loop = loop if loop is not None else (existing_plan.loop if existing_plan else False)
+        k_links = list(known_secret_links) if known_secret_links is not None else (list(existing_plan.known_secret_links) if existing_plan else [])
+        b_links = list(bypass_blocked_links) if bypass_blocked_links is not None else (list(existing_plan.bypass_blocked_links) if existing_plan else [])
+
+        if clear_route:
+            eff_stops: list[RouteStop] = []
+        elif route_stops is not None:
+            parsed_stops = [
+                s if isinstance(s, RouteStop) else RouteStop.model_validate(s)
+                for s in route_stops
+            ]
+            eff_stops = _collapse_consecutive_route_stops(parsed_stops)
+        elif target_location_ids is not None:
+            collapsed: list[str] = []
+            for raw in target_location_ids:
+                cid = str(raw or "").strip()
+                if cid and (not collapsed or collapsed[-1] != cid):
+                    collapsed.append(cid)
+            eff_stops = [
+                RouteStop(location_id=tid, linger_minutes=eff_dwell)
+                for tid in collapsed
+            ]
+        else:
+            eff_stops = list(existing_plan.route_stops) if existing_plan else []
+
+        if clear_routine:
+            eff_routine: list[RoutineEntry] = []
+        elif routine_entries is not None:
+            eff_routine = [
+                e if isinstance(e, RoutineEntry) else RoutineEntry.model_validate(e)
+                for e in routine_entries
+            ]
+        else:
+            eff_routine = list(existing_plan.routine_entries) if existing_plan else []
+
+        explicit_empty_clear = bool(
+            clear_route
+            or clear_routine
+            or (route_stops is not None and len(route_stops) == 0)
+            or (routine_entries is not None and len(routine_entries) == 0)
+        )
+        return eff_stops, eff_routine, eff_loop, eff_dwell, eff_speed, k_links, b_links, explicit_empty_clear
+
     def _validate_and_build_movement_plan(
         self,
         *,
@@ -59,97 +133,95 @@ class CampaignPartiesMixin:
         leaf_turn: Any,
         unlock_lore: bool,
         unit_location_id: str,
-        mode: MovementPlanMode = "manual",
-        target_location_ids: list[str] = (),
-        routine_entries: list[RoutineEntry] = (),
-        loop: bool = False,
-        dwell_minutes: int = 0,
-        unit_speed_modifier: float = 1.0,
+        existing_plan: MovementPlan | None = None,
+        clear_route: bool = False,
+        clear_routine: bool = False,
+        mode: MovementPlanMode | None = None,
+        target_location_ids: list[str] | None = None,
+        route_stops: list[RouteStop] | None = None,
+        routine_entries: list[RoutineEntry] | None = None,
+        loop: bool | None = None,
+        dwell_minutes: int | None = None,
+        unit_speed_modifier: float | None = None,
         known_secret_links: list[MovementLinkOverride] | None = None,
         bypass_blocked_links: list[MovementLinkOverride] | None = None,
-    ) -> MovementPlan:
+    ) -> MovementPlan | None:
         valid_ids = {loc.id for loc in world.locations}
-        k_links = list(known_secret_links or [])
-        b_links = list(bypass_blocked_links or [])
-        if not unlock_lore and k_links:
+        (
+            eff_stops,
+            eff_routine,
+            eff_loop,
+            eff_dwell,
+            eff_speed,
+            k_links,
+            b_links,
+            explicit_empty_clear,
+        ) = self._merge_movement_plan_inputs(
+            existing_plan=existing_plan,
+            clear_route=clear_route,
+            clear_routine=clear_routine,
+            mode=mode,
+            target_location_ids=target_location_ids,
+            route_stops=route_stops,
+            routine_entries=routine_entries,
+            loop=loop,
+            dwell_minutes=dwell_minutes,
+            unit_speed_modifier=unit_speed_modifier,
+            known_secret_links=known_secret_links,
+            bypass_blocked_links=bypass_blocked_links,
+        )
+        if not unlock_lore and known_secret_links:
             raise ForbiddenMovementPlanError(
                 "known_secret_links overrides require GM Mode (Unlock Lore)."
             )
-
+        if not unlock_lore and known_secret_links is None and (
+            clear_route or route_stops is not None or target_location_ids is not None
+        ):
+            k_links = []
         for ov in [*k_links, *b_links]:
             if ov.from_location_id not in valid_ids or ov.to_location_id not in valid_ids:
                 raise ValueError("Movement link override references unknown location ID.")
 
-        if mode == "routine":
-            world_ts = leaf_turn.world_snapshot.world_timestamp
+        if not eff_stops and not eff_routine:
+            if explicit_empty_clear:
+                return None
+            if mode == "routine":
+                raise ValueError("Daily routines require at least one scheduled stop.")
+            raise ValueError("Movement plan must include at least one route stop or routine entry.")
+
+        world_ts = leaf_turn.world_snapshot.world_timestamp
+        if eff_routine:
             if not is_world_clock_parseable(world_ts):
                 raise ValueError(
                     "Clock-driven routines require a canonical YYYY-MM-DD HH:MM world clock."
                 )
-            parsed_entries = [
-                e if isinstance(e, RoutineEntry) else RoutineEntry.model_validate(e)
-                for e in (routine_entries or [])
-            ]
-            if not parsed_entries:
-                raise ValueError("Daily routines require at least one scheduled stop.")
-            for entry in parsed_entries:
+            for entry in eff_routine:
                 if entry.location_id not in valid_ids:
                     raise ValueError(
                         f"Unknown location '{entry.location_id}' for world '{world.id}'."
                     )
-            if not unlock_lore:
-                reachable = self._resolve_player_reachable_ids(
-                    world=world,
-                    leaf_turn=leaf_turn,
-                )
-                for entry in parsed_entries:
-                    if entry.location_id not in reachable:
-                        raise ForbiddenMovementPlanError(
-                            f"Target location '{entry.location_id}' is gated behind an undiscovered secret passage."
-                        )
-                for ov in b_links:
-                    if ov.from_location_id not in reachable or ov.to_location_id not in reachable:
-                        raise ForbiddenMovementPlanError(
-                            "bypass_blocked_links overrides cannot reference secret-gated locations in Player Mode."
-                        )
-            return build_movement_plan(
-                current_location_id=unit_location_id,
-                edges=world.edges,
-                valid_location_ids=valid_ids,
-                unit_speed_modifier=unit_speed_modifier,
-                known_secret_links=k_links,
-                bypass_blocked_links=b_links,
-                player_location_id=leaf_turn.world_snapshot.active_location_id,
-                mode="routine",
-                routine_entries=parsed_entries,
-                world_timestamp=world_ts,
-            )
 
-        collapsed: list[str] = []
-        for raw in target_location_ids:
-            cid = str(raw or "").strip()
-            if cid and (not collapsed or collapsed[-1] != cid):
-                collapsed.append(cid)
-        if not collapsed:
-            raise ValueError("Movement plan must include at least one target location ID.")
-
-        for tid in collapsed:
-            if tid not in valid_ids:
-                raise ValueError(f"Unknown location '{tid}' for world '{world.id}'.")
-
-        unique_targets = list(dict.fromkeys(collapsed))
-        if loop and len(unique_targets) < 2:
-            raise ValueError("Cyclic patrol loops require at least 2 distinct target locations.")
+        if eff_stops:
+            for stop in eff_stops:
+                if stop.location_id not in valid_ids:
+                    raise ValueError(f"Unknown location '{stop.location_id}' for world '{world.id}'.")
+            unique_stops = list(dict.fromkeys(s.location_id for s in eff_stops))
+            if eff_loop and len(unique_stops) < 2:
+                if loop is True:
+                    raise ValueError("Cyclic patrol loops require at least 2 distinct target locations.")
+                eff_loop = False
 
         if not unlock_lore:
-            reachable = self._resolve_player_reachable_ids(
-                world=world,
-                leaf_turn=leaf_turn,
-            )
-            for tid in collapsed:
-                if tid not in reachable:
+            reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+            for entry in eff_routine:
+                if entry.location_id not in reachable:
                     raise ForbiddenMovementPlanError(
-                        f"Target location '{tid}' is gated behind an undiscovered secret passage."
+                        f"Target location '{entry.location_id}' is gated behind an undiscovered secret passage."
+                    )
+            for stop in eff_stops:
+                if stop.location_id not in reachable:
+                    raise ForbiddenMovementPlanError(
+                        f"Target location '{stop.location_id}' is gated behind an undiscovered secret passage."
                     )
             for ov in b_links:
                 if ov.from_location_id not in reachable or ov.to_location_id not in reachable:
@@ -159,16 +231,45 @@ class CampaignPartiesMixin:
 
         return build_movement_plan(
             current_location_id=unit_location_id,
-            target_location_ids=collapsed,
+            route_stops=eff_stops,
+            routine_entries=eff_routine,
             edges=world.edges,
             valid_location_ids=valid_ids,
-            loop=loop,
-            dwell_minutes=dwell_minutes,
-            unit_speed_modifier=unit_speed_modifier,
+            loop=eff_loop,
+            dwell_minutes=eff_dwell,
+            unit_speed_modifier=eff_speed,
             known_secret_links=k_links,
             bypass_blocked_links=b_links,
             player_location_id=leaf_turn.world_snapshot.active_location_id,
-            mode="manual",
+            mode="manual" if eff_stops else "routine",
+            world_timestamp=world_ts,
+        )
+
+    def _validate_and_build_movement_plan_from_spec(
+        self,
+        *,
+        world: WorldRecord,
+        leaf_turn: Any,
+        unlock_lore: bool,
+        unit_location_id: str,
+        spec: dict[str, Any],
+    ) -> MovementPlan | None:
+        return self._validate_and_build_movement_plan(
+            world=world,
+            leaf_turn=leaf_turn,
+            unlock_lore=unlock_lore,
+            unit_location_id=unit_location_id,
+            clear_route=bool(spec.get("clear_route", False)),
+            clear_routine=bool(spec.get("clear_routine", False)),
+            mode=spec.get("mode"),
+            target_location_ids=spec.get("target_location_ids"),
+            route_stops=spec.get("route_stops"),
+            routine_entries=spec.get("routine_entries"),
+            loop=spec.get("loop"),
+            dwell_minutes=spec.get("dwell_minutes"),
+            unit_speed_modifier=spec.get("unit_speed_modifier"),
+            known_secret_links=spec.get("known_secret_links"),
+            bypass_blocked_links=spec.get("bypass_blocked_links"),
         )
 
     def _resolve_npc_party_creation_plan(
@@ -183,30 +284,38 @@ class CampaignPartiesMixin:
     ) -> MovementPlan | None:
         """Validate/build an explicit or leader-inherited movement plan for a newly formed NPC party."""
         if movement_plan_spec is not None and not movement_plan_spec.get("clear", False):
-            raw_mode = movement_plan_spec.get("mode", "manual")
-            eff_mode: MovementPlanMode = "routine" if raw_mode == "routine" else "manual"
+            raw_mode = movement_plan_spec.get("mode")
+            raw_stops = movement_plan_spec.get("route_stops")
+            raw_targets = movement_plan_spec.get("target_location_ids")
+            raw_routine = movement_plan_spec.get("routine_entries")
             return self._validate_and_build_movement_plan(
                 world=world,
                 leaf_turn=leaf_turn,
                 unlock_lore=unlock_lore,
                 unit_location_id=created.location_id,
-                mode=eff_mode,
-                target_location_ids=list(movement_plan_spec.get("target_location_ids") or []),
+                clear_route=bool(movement_plan_spec.get("clear_route", False)),
+                clear_routine=bool(movement_plan_spec.get("clear_routine", False)),
+                mode=raw_mode,
+                target_location_ids=list(raw_targets) if raw_targets is not None else None,
+                route_stops=[
+                    RouteStop.model_validate(x)
+                    for x in raw_stops
+                ] if raw_stops is not None else None,
                 routine_entries=[
                     RoutineEntry.model_validate(x)
-                    for x in (movement_plan_spec.get("routine_entries") or [])
-                ],
-                loop=bool(movement_plan_spec.get("loop", False)),
-                dwell_minutes=int(movement_plan_spec.get("dwell_minutes", 0)),
-                unit_speed_modifier=float(movement_plan_spec.get("unit_speed_modifier", 1.0)),
+                    for x in raw_routine
+                ] if raw_routine is not None else None,
+                loop=movement_plan_spec.get("loop"),
+                dwell_minutes=movement_plan_spec.get("dwell_minutes"),
+                unit_speed_modifier=movement_plan_spec.get("unit_speed_modifier"),
                 known_secret_links=[
                     MovementLinkOverride.model_validate(x)
                     for x in (movement_plan_spec.get("known_secret_links") or [])
-                ],
+                ] if movement_plan_spec.get("known_secret_links") is not None else None,
                 bypass_blocked_links=[
                     MovementLinkOverride.model_validate(x)
                     for x in (movement_plan_spec.get("bypass_blocked_links") or [])
-                ],
+                ] if movement_plan_spec.get("bypass_blocked_links") is not None else None,
             )
         if not inherit_leader_movement_plan:
             return None
@@ -220,15 +329,15 @@ class CampaignPartiesMixin:
                     "Cannot inherit a route with secret links in Player Mode."
                 )
             reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
-            routine_locs = (
-                [e.location_id for e in raw_leader_plan.routine_entries]
-                if raw_leader_plan.mode == "routine"
-                else []
-            )
-            if raw_leader_plan.mode == "routine" and raw_leader_plan.delayed_target_location_id:
+            routine_locs = [e.location_id for e in raw_leader_plan.routine_entries]
+            if raw_leader_plan.delayed_target_location_id:
                 routine_locs.append(raw_leader_plan.delayed_target_location_id)
+            route_locs = [
+                *[s.location_id for s in raw_leader_plan.route_stops],
+                *raw_leader_plan.target_location_ids,
+            ]
             if (
-                any(tid not in reachable for tid in raw_leader_plan.target_location_ids)
+                any(tid not in reachable for tid in route_locs)
                 or any(tid not in reachable for tid in routine_locs)
                 or any(
                     ov.from_location_id not in reachable or ov.to_location_id not in reachable
@@ -323,10 +432,13 @@ class CampaignPartiesMixin:
                 (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
             )
             for mid in created.member_ids:
-                conn.execute(
-                    "UPDATE character_states SET movement_plan_json = NULL WHERE turn_id = ? AND character_id = ?",
-                    (leaf_turn.id, mid),
-                )
+                st = leaf_turn.character_states.get(mid)
+                if st is not None and st.movement_plan is not None:
+                    paused = pause_plan_in_party(st.movement_plan, "paused_in_npc_party")
+                    conn.execute(
+                        "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
+                        (_dump_movement_plan_json(paused), leaf_turn.id, mid),
+                    )
             conn.commit()
         finally:
             conn.close()
@@ -339,12 +451,15 @@ class CampaignPartiesMixin:
         party_id: str,
         *,
         clear: bool = False,
-        mode: MovementPlanMode = "manual",
+        clear_route: bool = False,
+        clear_routine: bool = False,
+        mode: MovementPlanMode | None = None,
         target_location_ids: list[str] | None = None,
+        route_stops: list[RouteStop] | None = None,
         routine_entries: list[RoutineEntry] | None = None,
-        loop: bool = False,
-        dwell_minutes: int = 0,
-        unit_speed_modifier: float = 1.0,
+        loop: bool | None = None,
+        dwell_minutes: int | None = None,
+        unit_speed_modifier: float | None = None,
         known_secret_links: list[MovementLinkOverride] | None = None,
         bypass_blocked_links: list[MovementLinkOverride] | None = None,
         owner_id: str | None = None,
@@ -377,9 +492,13 @@ class CampaignPartiesMixin:
                 leaf_turn=leaf_turn,
                 unlock_lore=bool(campaign.world_settings.unlock_lore),
                 unit_location_id=target.location_id,
+                existing_plan=target.movement_plan,
+                clear_route=clear_route,
+                clear_routine=clear_routine,
                 mode=mode,
-                target_location_ids=list(target_location_ids or []),
-                routine_entries=list(routine_entries or []),
+                target_location_ids=target_location_ids,
+                route_stops=route_stops,
+                routine_entries=routine_entries,
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,
@@ -413,17 +532,20 @@ class CampaignPartiesMixin:
         character_id: str,
         *,
         clear: bool = False,
-        mode: MovementPlanMode = "manual",
+        clear_route: bool = False,
+        clear_routine: bool = False,
+        mode: MovementPlanMode | None = None,
         target_location_ids: list[str] | None = None,
+        route_stops: list[RouteStop] | None = None,
         routine_entries: list[RoutineEntry] | None = None,
-        loop: bool = False,
-        dwell_minutes: int = 0,
-        unit_speed_modifier: float = 1.0,
+        loop: bool | None = None,
+        dwell_minutes: int | None = None,
+        unit_speed_modifier: float | None = None,
         known_secret_links: list[MovementLinkOverride] | None = None,
         bypass_blocked_links: list[MovementLinkOverride] | None = None,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
-        """Set, replace, or clear a solo NPC's MovementPlan on the active leaf turn."""
+        """Set, replace, or clear a character's personal MovementPlan (pausing cleanly if in a party)."""
         campaign = self.get_campaign(campaign_id, owner_id=owner_id)
         if not campaign.active_leaf_turn_id:
             raise ValueError(f"Campaign '{campaign_id}' has no active turn")
@@ -434,10 +556,6 @@ class CampaignPartiesMixin:
             raise KeyError(f"Character '{character_id}' not found on current turn")
 
         member_party = find_member_party(leaf_turn.world_snapshot.parties, character_id)
-        if member_party is not None:
-            raise ValueError(
-                f"Character '{character_id}' currently belongs to a party; set the route on that party or relocate them solo first."
-            )
 
         if clear:
             next_plan: MovementPlan | None = None
@@ -452,15 +570,26 @@ class CampaignPartiesMixin:
                 leaf_turn=leaf_turn,
                 unlock_lore=bool(campaign.world_settings.unlock_lore),
                 unit_location_id=st.current_location_id,
+                existing_plan=st.movement_plan,
+                clear_route=clear_route,
+                clear_routine=clear_routine,
                 mode=mode,
-                target_location_ids=list(target_location_ids or []),
-                routine_entries=list(routine_entries or []),
+                target_location_ids=target_location_ids,
+                route_stops=route_stops,
+                routine_entries=routine_entries,
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,
                 known_secret_links=known_secret_links,
                 bypass_blocked_links=bypass_blocked_links,
             )
+            if next_plan is not None and member_party is not None:
+                pause_status = (
+                    "paused_in_player_party"
+                    if USER_PARTY_MEMBER_ID in member_party.member_ids
+                    else "paused_in_npc_party"
+                )
+                next_plan = pause_plan_in_party(next_plan, pause_status)
 
         conn = self._connect()
         try:
@@ -505,6 +634,27 @@ class CampaignPartiesMixin:
         updated_parties, _delta = apply_party_disband(
             leaf_turn.world_snapshot.parties, party_id
         )
+        branch_turns = self.get_branch_turn_chain(leaf_turn.id)
+        world = self.get_world(
+            campaign.world_id, valid_turn_ids={t.id for t in branch_turns}, campaign_id=campaign.id
+        )
+        valid_ids = {loc.id for loc in world.locations}
+        resumed_plans: dict[str, MovementPlan | None] = {}
+        for mid in target.member_ids:
+            if mid == USER_PARTY_MEMBER_ID:
+                continue
+            st = leaf_turn.character_states.get(mid)
+            if st is not None and st.movement_plan is not None and is_plan_paused_in_party(st.movement_plan):
+                resumed_plans[mid] = reroute_movement_plan_after_relocation(
+                    st.movement_plan,
+                    st.current_location_id,
+                    world.edges,
+                    valid_location_ids=valid_ids,
+                    player_location_id=leaf_turn.world_snapshot.active_location_id,
+                    force_resume=True,
+                    world_timestamp=leaf_turn.world_snapshot.world_timestamp,
+                )
+
         conn = self._connect()
         try:
             conn.execute(
@@ -515,6 +665,15 @@ class CampaignPartiesMixin:
                 """,
                 (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
             )
+            for mid, resumed in resumed_plans.items():
+                conn.execute(
+                    """
+                    UPDATE character_states
+                    SET movement_plan_json = ?
+                    WHERE turn_id = ? AND character_id = ?
+                    """,
+                    (_dump_movement_plan_json(resumed), leaf_turn.id, mid),
+                )
             conn.commit()
         finally:
             conn.close()

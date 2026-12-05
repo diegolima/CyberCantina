@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 import math
 from typing import Literal
 
@@ -20,6 +20,7 @@ from app.schemas.party import (
     MovementPlan,
     RoutineEntry,
     SECRET_ROUTINE_LOCATION_SENTINEL,
+    _sort_and_validate_routine_entries,
     format_routine_hhmm,
     parse_routine_hhmm,
 )
@@ -46,21 +47,11 @@ class RoutineCueState:
 
 
 def _sort_dedup_routine_entries(entries: Sequence[RoutineEntry]) -> list[RoutineEntry]:
-    if not entries:
-        raise ValueError("Daily routines require at least one scheduled stop.")
-    seen_times: set[str] = set()
-    keyed: list[tuple[tuple[int, int], RoutineEntry]] = []
-    for raw in entries:
-        entry = raw if isinstance(raw, RoutineEntry) else RoutineEntry.model_validate(raw)
-        hm = parse_routine_hhmm(entry.target_time)
-        if entry.target_time in seen_times:
-            raise ValueError(
-                f"Duplicate routine time '{entry.target_time}'; each stop must have a unique HH:MM."
-            )
-        seen_times.add(entry.target_time)
-        keyed.append((hm, entry))
-    keyed.sort(key=lambda item: item[0])
-    return [item[1] for item in keyed]
+    validated = [
+        raw if isinstance(raw, RoutineEntry) else RoutineEntry.model_validate(raw)
+        for raw in entries
+    ]
+    return _sort_and_validate_routine_entries(validated)
 
 
 def _entry_time(entry: RoutineEntry) -> time:
@@ -68,17 +59,45 @@ def _entry_time(entry: RoutineEntry) -> time:
     return time(hour=hour, minute=minute)
 
 
+def _entry_matches_date(entry: RoutineEntry, target_date: date) -> bool:
+    if entry.days_of_week is None:
+        return True
+    return target_date.weekday() in entry.days_of_week
+
+
 def _find_earliest_occurrence_strictly_after(
     entries: Sequence[RoutineEntry],
     now_dt: datetime,
 ) -> tuple[int, datetime]:
     today = now_dt.date()
-    for idx, entry in enumerate(entries):
-        cand = datetime.combine(today, _entry_time(entry))
-        if cand > now_dt:
-            return idx, cand
+    for day_offset in range(8):
+        cand_date = today + timedelta(days=day_offset)
+        for idx, entry in enumerate(entries):
+            if not _entry_matches_date(entry, cand_date):
+                continue
+            cand = datetime.combine(cand_date, _entry_time(entry))
+            if cand > now_dt:
+                return idx, cand
     tomorrow = today + timedelta(days=1)
     return 0, datetime.combine(tomorrow, _entry_time(entries[0]))
+
+
+def _find_latest_occurrence_at_or_before(
+    entries: Sequence[RoutineEntry],
+    now_dt: datetime,
+) -> tuple[int, datetime] | None:
+    """Return the most recent matching routine occurrence at or before now_dt (scanning back 7 days)."""
+    today = now_dt.date()
+    for day_offset in range(8):
+        cand_date = today - timedelta(days=day_offset)
+        for idx in range(len(entries) - 1, -1, -1):
+            entry = entries[idx]
+            if not _entry_matches_date(entry, cand_date):
+                continue
+            cand = datetime.combine(cand_date, _entry_time(entry))
+            if cand <= now_dt:
+                return idx, cand
+    return None
 
 
 def _next_occurrence_after(
@@ -86,10 +105,20 @@ def _next_occurrence_after(
     current_idx: int,
     current_arrival_dt: datetime,
 ) -> tuple[int, datetime]:
-    if current_idx + 1 < len(entries):
-        nxt_idx = current_idx + 1
-        return nxt_idx, datetime.combine(current_arrival_dt.date(), _entry_time(entries[nxt_idx]))
-    tomorrow = current_arrival_dt.date() + timedelta(days=1)
+    cur_date = current_arrival_dt.date()
+    for idx in range(current_idx + 1, len(entries)):
+        entry = entries[idx]
+        if not _entry_matches_date(entry, cur_date):
+            continue
+        cand = datetime.combine(cur_date, _entry_time(entry))
+        if cand > current_arrival_dt:
+            return idx, cand
+    for day_offset in range(1, 8):
+        cand_date = cur_date + timedelta(days=day_offset)
+        for idx, entry in enumerate(entries):
+            if _entry_matches_date(entry, cand_date):
+                return idx, datetime.combine(cand_date, _entry_time(entry))
+    tomorrow = cur_date + timedelta(days=1)
     return 0, datetime.combine(tomorrow, _entry_time(entries[0]))
 
 
@@ -103,12 +132,23 @@ def _resolve_anchor_occurrence(
     parsed = parse_world_timestamp(raw_scheduled_arrival_at)
     if parsed is not None:
         exp_t = _entry_time(entries[eff_idx])
-        if parsed.hour == exp_t.hour and parsed.minute == exp_t.minute:
-            # Fast-shift multi-day lags within 24h of now_dt so rollover runs in O(len(entries)).
-            if now_dt > parsed + timedelta(days=1):
-                days_behind = int((now_dt - parsed).total_seconds() // 86400)
-                if days_behind > 0:
-                    parsed = parsed + timedelta(days=days_behind)
+        if (
+            parsed.hour == exp_t.hour
+            and parsed.minute == exp_t.minute
+            and _entry_matches_date(entries[eff_idx], parsed.date())
+        ):
+            if all(e.days_of_week is None for e in entries):
+                # Daily-only schedule: fast-shift within 24h of now_dt.
+                if now_dt > parsed + timedelta(days=1):
+                    days_behind = int((now_dt - parsed).total_seconds() // 86400)
+                    if days_behind > 0:
+                        parsed = parsed + timedelta(days=days_behind)
+            else:
+                # Weekday-scoped schedule: fast-shift strictly in 7-day multiples to preserve weekday parity.
+                if now_dt > parsed + timedelta(days=7):
+                    weeks_behind = int((now_dt - parsed).total_seconds() // (7 * 86400))
+                    if weeks_behind > 0:
+                        parsed = parsed + timedelta(days=weeks_behind * 7)
             return eff_idx, parsed
     return _find_earliest_occurrence_strictly_after(entries, now_dt)
 
@@ -207,7 +247,7 @@ def _roll_to_active_routine_occurrence(
     """Advance past fulfilled stops (when at stop) or superseded stops (when next departure passed)."""
     idx = initial_index
     arr_dt = initial_arrival_dt
-    for _ in range(len(entries) * 2 + 4):
+    for _ in range(len(entries) * 8 + 8):
         cur_entry = entries[idx]
         if current_location_id == cur_entry.location_id:
             if now_dt >= arr_dt:
@@ -271,7 +311,7 @@ def _find_upcoming_next_room_cue(
     if len(entries) < 2:
         return None
     scan_idx, scan_arr_dt = idx, arr_dt
-    for _ in range(len(entries) - 1):
+    for _ in range(len(entries)):
         scan_idx, scan_arr_dt = _next_occurrence_after(entries, scan_idx, scan_arr_dt)
         scan_entry = entries[scan_idx]
         if scan_entry.location_id == current_location_id:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import random
+from typing import Literal
 import uuid
 
 from app.engine.movement import (
@@ -20,6 +21,8 @@ from app.schemas.party import (
     PartyRecord,
     SECRET_ROUTINE_LOCATION_SENTINEL,
     USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
+    pause_plan_in_party,
 )
 from app.schemas.turn import ChoiceResolution, PreTurnAnalysis
 from app.schemas.world import LocationEdge
@@ -106,9 +109,10 @@ def is_unit_eligible_for_excused_departure(
     """Return (eligible, live_cue) when a non-player-party Mode 2 unit is >= 15m overdue and can depart."""
     if (
         plan is None
+        or bool(plan.route_stops)
         or plan.mode != "routine"
         or plan.in_transit
-        or plan.status == "paused_in_player_party"
+        or is_plan_paused_in_party(plan)
         or not plan.routine_entries
         or not world_timestamp
         or parse_routine_world_timestamp(world_timestamp) is None
@@ -226,25 +230,17 @@ def resolve_character_travel_intent_enum(
     return ["default", "excuse_self"] if eligible else None
 
 
+def _pause_plan_in_party(
+    plan: MovementPlan | None,
+    party_status: Literal["paused_in_player_party", "paused_in_npc_party"] = "paused_in_player_party",
+) -> MovementPlan | None:
+    """Pause an active solo MovementPlan cleanly while its owner belongs to a party."""
+    return pause_plan_in_party(plan, party_status)
+
+
 def _pause_plan_in_player_party(plan: MovementPlan | None) -> MovementPlan | None:
-    """Pause an active solo MovementPlan cleanly while its owner travels in Your Party."""
-    if plan is None:
-        return None
-    if plan.mode != "routine" and plan.status == "arrived" and not plan.loop:
-        return plan
-    return plan.model_copy(
-        update={
-            "status": "paused_in_player_party",
-            "in_transit": False,
-            "leg_elapsed_minutes": 0.0,
-            "dwell_remaining_minutes": 0.0,
-            "delayed_target_location_id": None,
-            "delayed_target_time": None,
-            "delayed_label": None,
-            "intended_departure_time": None,
-            "late_by_minutes": 0,
-        }
-    )
+    """Compatibility wrapper pausing a solo MovementPlan while its owner travels in Your Party."""
+    return pause_plan_in_party(plan, "paused_in_player_party")
 
 
 def reconcile_parties_strict_colocation(

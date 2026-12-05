@@ -340,9 +340,9 @@ describe("Clock-Driven Routines Frontend Helpers & UI", () => {
         onSave={() => {}}
       />
     );
-    expect(lockedHtml).toContain("movement-mode-switcher");
-    expect(lockedHtml).toContain("movement-clock-lock-note");
-    expect(lockedHtml).toContain("Manual Waypoints remain active");
+    expect(lockedHtml).toContain("schedule-editor");
+    expect(lockedHtml).toContain("Requires a YYYY-MM-DD HH:MM world clock");
+    expect(lockedHtml).toContain("Daily clock routines are disabled on custom non-timestamp calendars");
 
     // Player Mode editing Mode 2 routine with a redacted __secret__ stop surfaces notice cleanly
     const secretEditHtml = renderToStaticMarkup(
@@ -774,7 +774,7 @@ describe("Clock-Driven Routines Frontend Helpers & UI", () => {
         onSave={() => {}}
       />
     );
-    expect(invalidSaveHtml).toMatch(/disabled=""[^>]*>Save Route</);
+    expect(invalidSaveHtml).toMatch(/disabled=""[^>]*>(?:<svg[^>]*>.*?<\/svg>)?<span>Save Schedule<\/span>/);
 
     // 2. GM Mode editing a deleted destination does NOT render Player-Mode secret redaction notice
     const deletedStopPlan: MovementPlan = {

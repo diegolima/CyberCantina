@@ -329,7 +329,8 @@ describe("Mid-Campaign Add Character UI SSR contracts", () => {
         onSubmit={async () => {}}
       />
     );
-    expect(htmlOffscreenChecked).toContain("Autonomous Solo Route");
+    expect(htmlOffscreenChecked).toContain("schedule-editor");
+    expect(htmlOffscreenChecked).toContain("New Route on Map");
     expect(htmlOffscreenChecked).toContain("add-char-route-hint");
   });
 

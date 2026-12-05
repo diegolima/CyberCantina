@@ -224,17 +224,24 @@ describe("Off-Screen Movement Engine UI & Helpers", () => {
         onSave={() => {}}
       />
     );
-    expect(playerHtml).toContain("Autonomous Solo Route");
+    expect(playerHtml).toContain("schedule-editor");
+    expect(playerHtml).toContain("Route");
     expect(playerHtml).not.toContain("Secret Vault");
     expect(playerHtml).not.toContain("Known secret links");
     expect(playerHtml.toLowerCase()).not.toContain("party");
 
+    const secretExistingPlan: MovementPlan = {
+      ...PLAN_IN_TRANSIT,
+      target_location_ids: [VAULT.id],
+      route_stops: [{ location_id: VAULT.id, label: "Vault Run", linger_minutes: 0 }],
+    };
     const gmHtml = renderToStaticMarkup(
       <MovementPlanEditor
         unitKind="solo"
         unitId={SOLIS.id}
         unitLabel="Solis"
         currentLocationId={HUB.id}
+        existingPlan={secretExistingPlan}
         locations={[HUB, ALLEY, VAULT]}
         edges={EDGES}
         revealedEdgeIds={[]}
@@ -244,7 +251,7 @@ describe("Off-Screen Movement Engine UI & Helpers", () => {
       />
     );
     expect(gmHtml).toContain("Secret Vault");
-    expect(gmHtml).toContain("Known secret links");
+    expect(gmHtml).toContain("Travel &amp; Passage Settings");
 
     const modalHtml = renderToStaticMarkup(
       <PartyManagementModal

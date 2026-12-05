@@ -1,0 +1,341 @@
+import React, { useMemo } from "react";
+import { ArrowDown, ArrowUp, Loader2, MapPin, Plus, Repeat, Route, Sparkles, Trash2, X } from "lucide-react";
+import type {
+  LocationEdge,
+  LocationNode,
+  MovementLinkOverride,
+  MovementPlan,
+  RouteStop,
+} from "../../types";
+import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
+import {
+  LINGER_PRESETS,
+  computeRouteLegEstimate,
+  formatLingerMinutes,
+  formatTravelMinutesCompact,
+} from "../../utils/scheduleHelpers";
+
+export interface RouteStopsTableProps {
+  unitLabel: string;
+  stops: RouteStop[];
+  existingPlan?: MovementPlan | null;
+  currentLocationId: string;
+  locations: LocationNode[];
+  edges: LocationEdge[];
+  revealedEdgeIds?: string[];
+  unlockLore: boolean;
+  knownSecretLinks: MovementLinkOverride[];
+  bypassBlockedLinks: MovementLinkOverride[];
+  unitSpeedModifier: number;
+  loop: boolean;
+  isLocked: boolean;
+  suggesting?: boolean;
+  hasRoutineFallback: boolean;
+  onChangeStops: (next: RouteStop[]) => void;
+  onToggleLoop: (next: boolean) => void;
+  onClearRoute: () => void;
+  onPickMultiStops: () => void;
+  onPickSingleStop: (index: number) => void;
+  onSuggestRoute?: () => void;
+}
+
+export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
+  unitLabel,
+  stops,
+  existingPlan,
+  currentLocationId,
+  locations,
+  edges,
+  revealedEdgeIds,
+  unlockLore,
+  knownSecretLinks,
+  bypassBlockedLinks,
+  unitSpeedModifier,
+  loop,
+  isLocked,
+  suggesting = false,
+  hasRoutineFallback,
+  onChangeStops,
+  onToggleLoop,
+  onClearRoute,
+  onPickMultiStops,
+  onPickSingleStop,
+  onSuggestRoute,
+}) => {
+  const locNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const l of locations) map[l.id] = l.name;
+    return map;
+  }, [locations]);
+
+  const distinctLocationsCount = useMemo(
+    () => new Set(stops.map((s) => s.location_id).filter((id) => id && !isSecretRoutineLocationId(id))).size,
+    [stops]
+  );
+
+  const legEstimates = useMemo(() => {
+    return stops.map((stop, idx) => {
+      const fromId = idx === 0 ? currentLocationId : stops[idx - 1].location_id;
+      if (isSecretRoutineLocationId(stop.location_id) || isSecretRoutineLocationId(fromId)) {
+        return { hidden: true, reachable: false, travelMinutes: 0, hops: 0 };
+      }
+      const est = computeRouteLegEstimate({
+        fromId,
+        toId: stop.location_id,
+        edges,
+        unlockLore,
+        revealedEdgeIds,
+        knownSecretLinks,
+        bypassBlockedLinks,
+        unitSpeedModifier,
+      });
+      return { hidden: false, ...est };
+    });
+  }, [stops, currentLocationId, edges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+
+  const getStopStatus = (idx: number): { label: string; tone: string } => {
+    if (!existingPlan || (existingPlan.route_stops?.length ?? 0) === 0 && existingPlan.target_location_ids.length === 0) {
+      return { label: idx === 0 ? "Next" : "Queued", tone: idx === 0 ? "active" : "queued" };
+    }
+    const targetIdx = existingPlan.target_index ?? 0;
+    if (idx === targetIdx) {
+      if (existingPlan.status === "dwelling") return { label: "Dwelling", tone: "dwelling" };
+      if (existingPlan.in_transit || existingPlan.status === "moving") return { label: "Active", tone: "active" };
+      if (existingPlan.status === "arrived") return { label: "Done", tone: "done" };
+      return { label: "Queued", tone: "queued" };
+    }
+    if (!existingPlan.loop && idx < targetIdx) {
+      return { label: "Done", tone: "done" };
+    }
+    return { label: "Queued", tone: "queued" };
+  };
+
+  const moveStop = (idx: number, delta: -1 | 1) => {
+    const swapIdx = idx + delta;
+    if (swapIdx < 0 || swapIdx >= stops.length) return;
+    const next = [...stops];
+    [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+    onChangeStops(next);
+  };
+
+  const buildLingerOptions = (currentMins: number): number[] => {
+    const set = new Set(LINGER_PRESETS.map((p) => p.minutes));
+    set.add(Math.max(0, Math.min(10080, Math.round(currentMins))));
+    return Array.from(set).sort((a, b) => a - b);
+  };
+
+  return (
+    <section className="schedule-section" aria-label={`Active Route for ${unitLabel}`}>
+      <div className="schedule-section-header">
+        <div className="schedule-section-title-group">
+          <Route size={14} />
+          <h4>Route</h4>
+          <span className="schedule-section-subtitle">
+            {stops.length > 0
+              ? loop
+                ? "Looping patrol (overrides Routine until cleared)"
+                : hasRoutineFallback
+                ? "Overrides Routine until finished, then resumes Routine"
+                : "Ordered one-off journey"
+              : "No active Route — unit follows Routine or stays put"}
+          </span>
+        </div>
+        <div className="schedule-section-actions">
+          {onSuggestRoute && (
+            <button
+              type="button"
+              className="btn-ai-assist btn-sm"
+              disabled={isLocked || suggesting || locations.length === 0}
+              onClick={onSuggestRoute}
+              title="Draft an ordered Route with AI"
+            >
+              {suggesting ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+              <span>AI Suggest</span>
+            </button>
+          )}
+          {stops.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-danger-subtle"
+              disabled={isLocked}
+              onClick={onClearRoute}
+              title="Clear active Route"
+            >
+              <Trash2 size={11} />
+              <span>Clear Route</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {stops.length === 0 ? (
+        <div className="schedule-empty-route">
+          <p className="muted" style={{ margin: 0, fontSize: "0.76rem" }}>
+            Queue one or more destinations on the map to temporarily override {unitLabel}&apos;s routine.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={isLocked || locations.length === 0}
+            onClick={onPickMultiStops}
+          >
+            <Plus size={12} />
+            <span>New Route on Map</span>
+          </button>
+        </div>
+      ) : (
+        <div className="route-stops-table-wrap">
+          <table className="route-stops-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Destination</th>
+                <th>Activity</th>
+                <th>Travel</th>
+                <th>Linger</th>
+                <th>Status</th>
+                <th aria-label="Row actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {stops.map((stop, idx) => {
+                const isSecret = isSecretRoutineLocationId(stop.location_id);
+                const locLabel = isSecret
+                  ? "Hidden / Unrevealed"
+                  : locNameById[stop.location_id] || stop.location_id;
+                const est = legEstimates[idx];
+                const st = getStopStatus(idx);
+                const lingerChoices = buildLingerOptions(stop.linger_minutes);
+
+                return (
+                  <tr key={`${stop.location_id}-${idx}`}>
+                    <td className="route-stop-num">{idx + 1}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="schedule-dest-btn"
+                        disabled={isLocked || isSecret}
+                        onClick={() => onPickSingleStop(idx)}
+                        title={isSecret ? "Requires GM Mode to inspect" : "Pick destination on map"}
+                      >
+                        <MapPin size={11} />
+                        <span>{locLabel}</span>
+                      </button>
+                    </td>
+                    <td>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        className="field-input route-activity-input"
+                        placeholder={isSecret ? "Hidden" : "Task / activity..."}
+                        value={stop.label ?? ""}
+                        disabled={isLocked || isSecret}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          onChangeStops(
+                            stops.map((s, i) => (i === idx ? { ...s, label: val || null } : s))
+                          );
+                        }}
+                      />
+                    </td>
+                    <td className="route-travel-cell">
+                      {est.hidden ? (
+                        <span className="muted">Hidden</span>
+                      ) : stop.location_id === (idx === 0 ? currentLocationId : stops[idx - 1].location_id) ? (
+                        <span className="muted">Here</span>
+                      ) : est.reachable ? (
+                        <span>
+                          {formatTravelMinutesCompact(est.travelMinutes)} · {est.hops}h
+                        </span>
+                      ) : (
+                        <span className="route-travel-blocked">Blocked</span>
+                      )}
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Stop ${idx + 1} linger duration`}
+                        className="field-select route-linger-select"
+                        value={String(stop.linger_minutes)}
+                        disabled={isLocked}
+                        onChange={(e) => {
+                          const mins = Number(e.target.value) || 0;
+                          onChangeStops(
+                            stops.map((s, i) => (i === idx ? { ...s, linger_minutes: mins } : s))
+                          );
+                        }}
+                      >
+                        {lingerChoices.map((m) => (
+                          <option key={m} value={String(m)}>
+                            {formatLingerMinutes(m)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <span className={`route-status-pill route-status-pill--${st.tone}`}>
+                        {st.label}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="route-row-actions">
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          disabled={isLocked || idx === 0}
+                          onClick={() => moveStop(idx, -1)}
+                          aria-label={`Move stop ${idx + 1} up`}
+                        >
+                          <ArrowUp size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          disabled={isLocked || idx === stops.length - 1}
+                          onClick={() => moveStop(idx, 1)}
+                          aria-label={`Move stop ${idx + 1} down`}
+                        >
+                          <ArrowDown size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          disabled={isLocked}
+                          onClick={() => onChangeStops(stops.filter((_, i) => i !== idx))}
+                          aria-label={`Remove stop ${idx + 1}`}
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          <div className="route-table-footer">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={isLocked || locations.length === 0}
+              onClick={onPickMultiStops}
+            >
+              <Plus size={12} />
+              <span>Edit / Pick Stops on Map</span>
+            </button>
+            <label className="route-loop-toggle">
+              <input
+                type="checkbox"
+                checked={loop}
+                disabled={isLocked || distinctLocationsCount < 2}
+                onChange={(e) => onToggleLoop(e.target.checked)}
+              />
+              <Repeat size={11} />
+              <span>Loop Patrol</span>
+            </label>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

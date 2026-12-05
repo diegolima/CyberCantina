@@ -1,0 +1,516 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, Check, ChevronRight, FolderOpen, RotateCcw, Search, Trash2, X } from "lucide-react";
+import type {
+  CompassDirection,
+  LocationContainer,
+  LocationEdge,
+  LocationNode,
+  MovementLinkOverride,
+} from "../../types";
+import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
+import { getViewportTier } from "../../utils/campaignLayout";
+import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
+import { computeRouteLegEstimate, formatTravelMinutesCompact } from "../../utils/scheduleHelpers";
+import { filterAndRankMapSearchResults } from "./mapSearch";
+import { CONTAINER_CARD_HALF_H, CONTAINER_CARD_HALF_W } from "./mapGeometry";
+import {
+  computeFullMapCoords,
+  computeGhostNodeCoords,
+  projectTopologyForDepth,
+} from "./topologyProjection";
+import { SpatialTopologyCanvas } from "./SpatialTopologyCanvas";
+import { CanvasPickerPreviewLayer } from "./canvas/CanvasPickerPreviewLayer";
+
+export interface MapLocationPickerModalProps {
+  isOpen: boolean;
+  pickerMode: "single" | "multi";
+  title?: string;
+  originLocationId?: string | null;
+  initialSelectedLocationIds?: string[];
+  unitSpeedModifier?: number;
+  locations: LocationNode[];
+  containers: LocationContainer[];
+  edges: LocationEdge[];
+  unlockLore: boolean;
+  revealedEdgeIds?: string[];
+  visitedLocationIds?: string[];
+  knownSecretLinks?: MovementLinkOverride[];
+  bypassBlockedLinks?: MovementLinkOverride[];
+  onConfirmSingle?: (locationId: string) => void;
+  onConfirmMulti?: (locationIds: string[]) => void;
+  onCancel: () => void;
+}
+
+const NOOP = () => {};
+
+export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
+  isOpen,
+  pickerMode,
+  title,
+  originLocationId,
+  initialSelectedLocationIds = [],
+  unitSpeedModifier = 1.0,
+  locations,
+  containers,
+  edges,
+  unlockLore,
+  revealedEdgeIds = [],
+  visitedLocationIds = [],
+  knownSecretLinks = [],
+  bypassBlockedLinks = [],
+  onConfirmSingle,
+  onConfirmMulti,
+  onCancel,
+}) => {
+  const { requestClose } = useOverlayBackHandler({
+    isOpen,
+    onClose: onCancel,
+    id: "map-location-picker",
+  });
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [currentContainerId, setCurrentContainerId] = useState<string | null>(null);
+  const [selectedLocId, setSelectedLocId] = useState<string | null>(
+    pickerMode === "single" ? (initialSelectedLocationIds[0] ?? null) : null
+  );
+  const [pickedIds, setPickedIds] = useState<string[]>(
+    pickerMode === "multi" ? initialSelectedLocationIds : []
+  );
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [hoveredNodeKey, setHoveredNodeKey] = useState<string | null>(null);
+
+  const svgRef = useRef<SVGSVGElement>(null!);
+  const canvasWrapRef = useRef<HTMLDivElement>(null!);
+  const viewportGroupRef = useRef<SVGGElement>(null!);
+  const panDragRef = useRef({
+    active: false,
+    moved: false,
+    button: 0,
+    startClientX: 0,
+    startClientY: 0,
+    origPanX: 0,
+    origPanY: 0,
+  });
+
+  // Reset picker session when opened
+  useEffect(() => {
+    if (!isOpen) return;
+    setSearchQuery("");
+    if (pickerMode === "single") {
+      const initId = initialSelectedLocationIds[0] ?? null;
+      setSelectedLocId(initId);
+      const initLoc = locations.find((l) => l.id === initId);
+      setCurrentContainerId(initLoc?.container_id ?? null);
+      setPickedIds([]);
+    } else {
+      setPickedIds(initialSelectedLocationIds);
+      const focusLoc = locations.find(
+        (l) => l.id === (initialSelectedLocationIds[initialSelectedLocationIds.length - 1] ?? originLocationId)
+      );
+      setCurrentContainerId(focusLoc?.container_id ?? null);
+      setSelectedLocId(null);
+    }
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [isOpen]);
+
+  const { filteredLocations, filteredContainers, filteredEdges } = useMemo(() => {
+    if (unlockLore) {
+      return { filteredLocations: locations, filteredContainers: containers, filteredEdges: edges };
+    }
+    const reachable = computeNonSecretReachableLocationIds(locations, edges, {
+      startLocationId: originLocationId,
+      revealedEdgeIds,
+      visitedLocationIds,
+      currentLocationId: originLocationId,
+    });
+    const locs = locations.filter((l) => reachable.has(l.id));
+    const allowedLocIds = new Set(locs.map((l) => l.id));
+    const contById = new Map(containers.map((c) => [c.id, c]));
+    const visibleContIds = new Set<string>();
+    for (const loc of locs) {
+      let cid = loc.container_id ?? null;
+      while (cid && !visibleContIds.has(cid)) {
+        visibleContIds.add(cid);
+        cid = contById.get(cid)?.parent_container_id ?? null;
+      }
+    }
+    return {
+      filteredLocations: locs,
+      filteredContainers: containers.filter((c) => visibleContIds.has(c.id)),
+      filteredEdges: edges.filter(
+        (e) =>
+          allowedLocIds.has(e.from_location_id) &&
+          allowedLocIds.has(e.to_location_id) &&
+          (!e.is_secret || revealedEdgeIds.includes(e.id))
+      ),
+    };
+  }, [locations, containers, edges, unlockLore, originLocationId, revealedEdgeIds, visitedLocationIds]);
+
+  const locById = useMemo(() => new Map(filteredLocations.map((l) => [l.id, l])), [filteredLocations]);
+
+  const projectedTopology = useMemo(
+    () =>
+      projectTopologyForDepth(
+        currentContainerId,
+        filteredContainers,
+        filteredLocations,
+        filteredEdges,
+        originLocationId ?? undefined,
+        undefined,
+        { mode: "campaign", unlockLore, revealedEdgeIds }
+      ),
+    [currentContainerId, filteredContainers, filteredLocations, filteredEdges, originLocationId, unlockLore, revealedEdgeIds]
+  );
+
+  const fullMapCoords = useMemo(() => {
+    const pseudoNodes: LocationNode[] = [
+      ...projectedTopology.visibleLocations,
+      ...projectedTopology.visibleSupernodes.map((sn) => ({
+        id: sn.container.id,
+        world_id: sn.container.world_id,
+        name: sn.container.name,
+        summary: sn.container.description,
+        description: sn.container.description,
+        environmental_tags: sn.container.environmental_tags,
+        is_starting_location: false,
+        ui_x: sn.container.ui_x ?? null,
+        ui_y: sn.container.ui_y ?? null,
+      })),
+    ];
+    const pseudoEdges: LocationEdge[] = projectedTopology.projectedEdges.map((pe) => ({
+      ...pe.rawEdge,
+      id: pe.id,
+      from_location_id: pe.sourceNodeId,
+      to_location_id: pe.targetNodeId,
+    }));
+    return computeFullMapCoords(pseudoNodes, pseudoEdges, projectedTopology.anchorNodeId);
+  }, [projectedTopology]);
+
+  const ghostCoords = useMemo(() => {
+    const footprints: Record<string, { halfW: number; halfH: number }> = {};
+    for (const sn of projectedTopology.visibleSupernodes) {
+      footprints[sn.container.id] = { halfW: CONTAINER_CARD_HALF_W, halfH: CONTAINER_CARD_HALF_H };
+    }
+    return computeGhostNodeCoords(
+      projectedTopology.ghostExternalNodes,
+      projectedTopology.ghostEdges,
+      fullMapCoords,
+      projectedTopology.currentContainer?.ghost_coords,
+      footprints
+    );
+  }, [projectedTopology, fullMapCoords]);
+
+  const searchResults = useMemo(
+    () =>
+      filterAndRankMapSearchResults({
+        query: searchQuery,
+        locations: filteredLocations,
+        containers: filteredContainers,
+      }).filter((m) => m.kind === "location"),
+    [searchQuery, filteredLocations, filteredContainers]
+  );
+
+  const selectedSingleLoc = selectedLocId ? (locById.get(selectedLocId) ?? null) : null;
+  const activePreviewIds = pickerMode === "multi" ? pickedIds : selectedLocId ? [selectedLocId] : [];
+  const legFromId =
+    pickerMode === "multi"
+      ? (pickedIds[pickedIds.length - 1] ?? originLocationId)
+      : originLocationId;
+  const singleEstimate = useMemo(() => {
+    if (pickerMode !== "single" || !selectedLocId) return null;
+    return computeRouteLegEstimate({
+      fromId: originLocationId,
+      toId: selectedLocId,
+      edges: filteredEdges,
+      unlockLore,
+      revealedEdgeIds,
+      knownSecretLinks,
+      bypassBlockedLinks,
+      unitSpeedModifier,
+    });
+  }, [pickerMode, originLocationId, selectedLocId, filteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+
+  const handleSelectOrAppendLocation = (locationId: string) => {
+    if (!locById.has(locationId)) return;
+    setSelectedLocId(locationId);
+    if (pickerMode === "multi") {
+      setPickedIds((prev) =>
+        prev[prev.length - 1] === locationId ? prev : [...prev, locationId]
+      );
+    }
+  };
+
+  const handlePickSearchResult = (locationId: string) => {
+    const loc = locById.get(locationId);
+    if (!loc) return;
+    setCurrentContainerId(loc.container_id ?? null);
+    setPan({ x: 0, y: 0 });
+    handleSelectOrAppendLocation(locationId);
+    setSearchQuery("");
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        requestClose();
+        return;
+      }
+      if (
+        e.key === "Enter" &&
+        pickerMode === "single" &&
+        selectedLocId &&
+        !(e.target instanceof HTMLInputElement && searchResults.length > 0)
+      ) {
+        e.preventDefault();
+        onConfirmSingle?.(selectedLocId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, pickerMode, selectedLocId, searchResults.length, onConfirmSingle, requestClose]);
+
+  const emptyOccupiedSlots = useMemo(() => new Map<string, Set<CompassDirection>>(), []);
+
+  if (!isOpen) return null;
+
+  const isMobileViewport =
+    typeof window !== "undefined" && getViewportTier(window.innerWidth) === "mobile";
+
+  return (
+    <div className="modal-backdrop map-picker-backdrop" onClick={requestClose}>
+      <div
+        className="modal-card map-picker-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || (pickerMode === "multi" ? "Pick Route Stops on Map" : "Select Location on Map")}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="map-picker-header">
+          <div className="map-picker-title-row">
+            <h3>{title || (pickerMode === "multi" ? "Pick Route Stops" : "Pick Destination")}</h3>
+            <button type="button" className="icon-btn-sm" onClick={requestClose} aria-label="Close map picker">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="map-picker-controls">
+            <div className="map-picker-search-wrap">
+              <Search size={14} />
+              <input
+                type="search"
+                className="map-picker-search-input"
+                placeholder="Search locations by name..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && searchResults.length > 0) {
+                    e.preventDefault();
+                    handlePickSearchResult(searchResults[0].id);
+                  }
+                }}
+              />
+              {searchResults.length > 0 && (
+                <div className="map-picker-search-results" role="listbox">
+                  {searchResults.slice(0, 12).map((res) => (
+                    <button
+                      key={res.key}
+                      type="button"
+                      className="map-picker-search-item"
+                      onClick={() => handlePickSearchResult(res.id)}
+                    >
+                      <span className="map-picker-search-name">{res.name}</span>
+                      {res.breadcrumb && (
+                        <span className="map-picker-search-crumb">{res.breadcrumb}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <nav className="map-picker-breadcrumbs" aria-label="Map hierarchy">
+              <button
+                type="button"
+                className={`map-picker-crumb ${currentContainerId === null ? "is-active" : ""}`}
+                onClick={() => setCurrentContainerId(null)}
+              >
+                <FolderOpen size={12} /> World
+              </button>
+              {projectedTopology.breadcrumbs.map((crumb) => (
+                <React.Fragment key={crumb.id}>
+                  <ChevronRight size={12} className="muted" />
+                  <button
+                    type="button"
+                    className={`map-picker-crumb ${currentContainerId === crumb.id ? "is-active" : ""}`}
+                    onClick={() => setCurrentContainerId(crumb.id)}
+                  >
+                    {crumb.name}
+                  </button>
+                </React.Fragment>
+              ))}
+            </nav>
+          </div>
+        </header>
+
+        <div className="map-picker-canvas-wrap" ref={canvasWrapRef}>
+          <SpatialTopologyCanvas
+            mode="campaign"
+            canvasWrapRef={canvasWrapRef}
+            svgRef={svgRef}
+            viewportGroupRef={viewportGroupRef}
+            panDragRef={panDragRef}
+            zoom={zoom}
+            setZoom={setZoom}
+            pan={pan}
+            setPan={setPan}
+            nodeDrag={null}
+            setNodeDrag={NOOP}
+            linkDrag={null}
+            setLinkDrag={NOOP}
+            hoveredNodeKey={hoveredNodeKey}
+            setHoveredNodeKey={setHoveredNodeKey}
+            projectedTopology={projectedTopology}
+            workingEdges={filteredEdges}
+            locationMap={locById}
+            fullMapCoords={fullMapCoords}
+            ghostCoords={ghostCoords}
+            selectedContainer={null}
+            selectedLocation={selectedSingleLoc}
+            activeLoc={originLocationId ? locById.get(originLocationId) : undefined}
+            activeNeighborIds={new Set()}
+            unreachableSet={new Set()}
+            occupiedSlotsByLocId={emptyOccupiedSlots}
+            isMutatingLocked={true}
+            inlineEdgeEdit={null}
+            setInlineEdgeEdit={NOOP}
+            statusNotice={null}
+            setStatusNotice={NOOP}
+            setSelectedLocId={(val) => {
+              const next = typeof val === "function" ? val(selectedLocId) : val;
+              setSelectedLocId(next);
+            }}
+            setSelectedContainerId={NOOP}
+            setContextMenu={NOOP}
+            openContextMenuAt={NOOP}
+            handleUpdateEdgeDistance={NOOP}
+            handleDeleteEdge={NOOP}
+            handleDeleteEdgeGroup={NOOP}
+            drillIntoContainer={(cid) => {
+              setCurrentContainerId(cid);
+              setPan({ x: 0, y: 0 });
+            }}
+            isMobileViewport={isMobileViewport}
+            unlockLore={unlockLore}
+            pickerMode={true}
+            onPickerLocationClick={handleSelectOrAppendLocation}
+            onPickerLocationDoubleClick={
+              pickerMode === "single"
+                ? (locId) => {
+                    if (locById.has(locId)) onConfirmSingle?.(locId);
+                  }
+                : undefined
+            }
+            pickerPreviewOverlay={
+              <CanvasPickerPreviewLayer
+                originLocationId={originLocationId}
+                pickedLocationIds={activePreviewIds}
+                edges={filteredEdges}
+                unlockLore={unlockLore}
+                revealedEdgeIds={revealedEdgeIds}
+                knownSecretLinks={knownSecretLinks}
+                bypassBlockedLinks={bypassBlockedLinks}
+                unitSpeedModifier={unitSpeedModifier}
+                projectedTopology={projectedTopology}
+                fullMapCoords={fullMapCoords}
+                ghostCoords={ghostCoords}
+              />
+            }
+          />
+        </div>
+
+        <footer className="map-picker-footer">
+          {pickerMode === "single" ? (
+            <div className="map-picker-single-summary">
+              <div className="map-picker-selection-meta">
+                <span className="map-picker-meta-label">
+                  From <strong>{(originLocationId && locById.get(originLocationId)?.name) || "Current"}</strong>
+                </span>
+                <ArrowRight size={13} />
+                <span className="map-picker-meta-target">
+                  {selectedSingleLoc ? selectedSingleLoc.name : "Click any location or drill into an area"}
+                </span>
+                {singleEstimate && selectedSingleLoc && (
+                  <span className="map-picker-meta-eta">
+                    {selectedSingleLoc.id === originLocationId
+                      ? "Same location"
+                      : singleEstimate.reachable
+                      ? `~${formatTravelMinutesCompact(singleEstimate.travelMinutes)} · ${singleEstimate.hops} ${singleEstimate.hops === 1 ? "hop" : "hops"}`
+                      : "No open passage (may block)"}
+                  </span>
+                )}
+              </div>
+              <div className="map-picker-actions">
+                <button type="button" className="btn-secondary btn-sm" onClick={requestClose}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={!selectedSingleLoc}
+                  onClick={() => selectedSingleLoc && onConfirmSingle?.(selectedSingleLoc.id)}
+                >
+                  <Check size={13} /> Confirm Destination
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="map-picker-multi-summary">
+              <div className="map-picker-tray">
+                {pickedIds.length === 0 ? (
+                  <span className="muted">Click locations on the map in order to queue stops (next leg starts from {(legFromId && locById.get(legFromId)?.name) || "origin"}).</span>
+                ) : (
+                  pickedIds.map((lid, idx) => (
+                    <span key={`${idx}:${lid}`} className="map-picker-stop-chip">
+                      <strong>{idx + 1}.</strong> {locById.get(lid)?.name || lid}
+                    </span>
+                  ))
+                )}
+              </div>
+              <div className="map-picker-actions">
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={pickedIds.length === 0}
+                  onClick={() => setPickedIds((prev) => prev.slice(0, -1))}
+                >
+                  <RotateCcw size={12} /> Undo Last
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={pickedIds.length === 0}
+                  onClick={() => setPickedIds([])}
+                >
+                  <Trash2 size={12} /> Clear
+                </button>
+                <button type="button" className="btn-secondary btn-sm" onClick={requestClose}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  disabled={pickedIds.length === 0}
+                  onClick={() => pickedIds.length > 0 && onConfirmMulti?.(pickedIds)}
+                >
+                  <Check size={13} /> Confirm {pickedIds.length} {pickedIds.length === 1 ? "Stop" : "Stops"}
+                </button>
+              </div>
+            </div>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+};

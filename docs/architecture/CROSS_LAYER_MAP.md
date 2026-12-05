@@ -1062,6 +1062,7 @@ erDiagram
 | `frontend/src/components/map/MapDetailsDrawer.tsx` |
 | `frontend/src/components/map/MapDialogs.tsx` |
 | `frontend/src/components/map/MapLinkInspectorSection.tsx` |
+| `frontend/src/components/map/MapLocationPickerModal.tsx` |
 | `frontend/src/components/map/MapLoreSection.tsx` |
 | `frontend/src/components/map/MapPaletteBar.tsx` |
 | `frontend/src/components/map/MapPropsSection.tsx` |
@@ -1074,6 +1075,7 @@ erDiagram
 | `frontend/src/components/map/canvas/CanvasLocationNodes.tsx` |
 | `frontend/src/components/map/canvas/CanvasMovementOverlay.tsx` |
 | `frontend/src/components/map/canvas/CanvasNodesLayer.tsx` |
+| `frontend/src/components/map/canvas/CanvasPickerPreviewLayer.tsx` |
 | `frontend/src/components/map/canvas/CanvasPresenceBadge.tsx` |
 | `frontend/src/components/map/canvas/canvasTypes.ts` |
 | `frontend/src/components/map/canvas/useCanvasPointerGestures.ts` |
@@ -1156,8 +1158,12 @@ erDiagram
 | `frontend/src/components/party/PartyManagementModal.tsx` |
 | `frontend/src/components/party/PartyPlanSummary.tsx` |
 | `frontend/src/components/party/PlayerPartySection.tsx` |
+| `frontend/src/components/party/RouteStopsTable.tsx` |
 | `frontend/src/components/party/RoutineStopsEditor.tsx` |
+| `frontend/src/components/party/ScheduleEditor.tsx` |
+| `frontend/src/components/party/ScheduleStatusStrip.tsx` |
 | `frontend/src/components/party/SoloCharactersSection.tsx` |
+| `frontend/src/components/party/TravelSettingsPanel.tsx` |
 | `frontend/src/components/party/usePartyManagementState.ts` |
 
 #### `components/prompts`
@@ -1269,6 +1275,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMemoriesTab.tsx` |
+| `frontend/src/components/world/codexCharacter/CampaignCharacterScheduleTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterStateTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CharacterLocationPill.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
@@ -1384,6 +1391,7 @@ erDiagram
 | `frontend/src/utils/profilePreferences.ts` |
 | `frontend/src/utils/promptGovernance.ts` |
 | `frontend/src/utils/pwa.ts` |
+| `frontend/src/utils/scheduleHelpers.ts` |
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |
 | `frontend/src/utils/spatialDistance.ts` |

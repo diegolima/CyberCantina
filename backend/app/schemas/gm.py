@@ -12,6 +12,7 @@ from app.schemas.party import (
     MAX_UNIT_SPEED_MODIFIER,
     MIN_UNIT_SPEED_MODIFIER,
     MovementPlanMode,
+    RouteStop,
     RoutineEntry,
 )
 from app.schemas.world import (
@@ -25,7 +26,7 @@ GmModelRole = Literal["primary", "clerk"]
 GmMentionKind = Literal["character", "persona", "lore", "location", "container", "turn", "mechanic"]
 GmMentionCategory = Literal["characters", "lore", "locations", "containers", "turns", "mechanics"]
 GmCodexProposalStatus = Literal["pending", "confirmed", "cancelled"]
-GmMovementPlanAction = Literal["set", "clear"]
+GmMovementPlanAction = Literal["set", "clear", "clear_route", "clear_routine"]
 
 _CODEX_REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad")
 
@@ -265,6 +266,7 @@ class GmMovementPlanProposalDraft(BaseModel):
     action: GmMovementPlanAction = "set"
     mode: MovementPlanMode = "routine"
     target_location_ids: list[str] = Field(default_factory=list, max_length=16)
+    route_stops: list[RouteStop] = Field(default_factory=list, max_length=16)
     routine_entries: list[RoutineEntry] = Field(default_factory=list, max_length=24)
     loop: bool = False
     dwell_minutes: int = Field(default=DEFAULT_DWELL_MINUTES, ge=0, le=MAX_DWELL_MINUTES)
@@ -274,6 +276,47 @@ class GmMovementPlanProposalDraft(BaseModel):
         le=MAX_UNIT_SPEED_MODIFIER,
     )
     rationale: str = Field(default="", max_length=400)
+
+    def normalized_for_confirmation(self) -> tuple[GmMovementPlanProposalDraft, dict[str, Any]]:
+        """Normalize a draft on confirmation and return `(normalized_draft, repo_update_kwargs)`."""
+        clear_flag = self.action == "clear"
+        clear_route_flag = self.action == "clear_route"
+        clear_routine_flag = self.action == "clear_routine"
+        if clear_flag:
+            norm = self.model_copy(
+                update={"target_location_ids": [], "route_stops": [], "routine_entries": [], "loop": False}
+            )
+        elif clear_route_flag:
+            norm = self.model_copy(update={"target_location_ids": [], "route_stops": [], "loop": False})
+        elif clear_routine_flag:
+            norm = self.model_copy(update={"routine_entries": []})
+        else:
+            hydrated_stops = list(self.route_stops) or [
+                RouteStop(location_id=tid, linger_minutes=self.dwell_minutes)
+                for tid in self.target_location_ids
+            ]
+            norm = self.model_copy(
+                update={
+                    "route_stops": hydrated_stops,
+                    "target_location_ids": [s.location_id for s in hydrated_stops],
+                    "mode": "manual" if hydrated_stops else "routine",
+                }
+            )
+        repo_kwargs: dict[str, Any] = {
+            "clear": clear_flag,
+            "clear_route": clear_route_flag,
+            "clear_routine": clear_routine_flag,
+            "mode": norm.mode,
+            "target_location_ids": None,
+            "route_stops": list(norm.route_stops) if norm.route_stops else None,
+            "routine_entries": list(norm.routine_entries) if norm.routine_entries else None,
+            "loop": norm.loop,
+            "dwell_minutes": norm.dwell_minutes,
+            "unit_speed_modifier": norm.unit_speed_modifier,
+            "known_secret_links": [],
+            "bypass_blocked_links": [],
+        }
+        return norm, repo_kwargs
 
 
 class GmMovementProposal(BaseModel):

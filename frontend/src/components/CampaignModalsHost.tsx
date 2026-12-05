@@ -215,6 +215,9 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             revealedPropIds={
               bundle.current_world_snapshot.revealed_prop_ids ?? []
             }
+            visitedLocationIds={
+              bundle.current_world_snapshot.visited_location_ids ?? []
+            }
             parties={getActiveParties(bundle)}
             characterStates={resolveActiveCampaignCharacterStates(
               bundle,
@@ -273,6 +276,13 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               shellModals.setIsAddCharacterModalOpen(true)
             }
             onRemoveLeafAddedCharacter={catalog.handleRemoveLeafAddedCharacter}
+            onPatchCharacterMovementPlan={
+              turnActions.handlePatchCharacterMovementPlan
+            }
+            onSuggestMovementPlan={(payload) =>
+              api.suggestCampaignMovementPlan(bundle.campaign.id, payload)
+            }
+            onOpenPartyModal={shellModals.handleOpenPartyModal}
             onClose={() => {
               shellModals.setCampaignWorldSheetTab(null);
               shellModals.setCodexFocusRequest(null);
@@ -327,6 +337,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               campaignId={bundle.campaign.id}
               parties={activeParties}
               activeLocationId={bundle.active_location.id}
+              containers={campaignWorld.containers ?? []}
               locations={bundle.visible_locations}
               edges={bundle.visible_edges}
               revealedEdgeIds={
@@ -365,6 +376,9 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               onSuggestMovementPlan={(payload) =>
                 api.suggestCampaignMovementPlan(bundle.campaign.id, payload)
               }
+              initialFocusPartyId={shellModals.partyModalFocusPartyId}
+              focusNonce={shellModals.partyModalFocusNonce}
+              onOpenCharacterSchedule={shellModals.handleOpenCharacterSchedule}
               onOpenMechanicsHelp={shellModals.handleOpenMechanicsGuide}
             />
           );

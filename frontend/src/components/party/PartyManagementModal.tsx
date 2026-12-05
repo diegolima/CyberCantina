@@ -4,6 +4,7 @@ import type {
   CharacterRecord,
   CharacterStateSnapshot,
   CreateNpcPartyPayload,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   MechanicsTopicId,
@@ -28,6 +29,7 @@ export interface PartyManagementModalProps {
   campaignId?: string;
   parties: PartyRecord[];
   activeLocationId: string;
+  containers?: LocationContainer[];
   locations: LocationNode[];
   edges?: LocationEdge[];
   revealedEdgeIds?: string[];
@@ -57,6 +59,9 @@ export interface PartyManagementModalProps {
   onSuggestMovementPlan?: (
     payload: MovementPlanSuggestPayload
   ) => Promise<MovementPlanSuggestResponse>;
+  initialFocusPartyId?: string | null;
+  focusNonce?: number;
+  onOpenCharacterSchedule?: (characterId: string) => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
 }
 
@@ -66,6 +71,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   campaignId: _campaignId,
   parties,
   activeLocationId,
+  containers = [],
   locations,
   edges = EMPTY_EDGES,
   revealedEdgeIds = EMPTY_IDS,
@@ -84,6 +90,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   onPatchPartyMovementPlan,
   onPatchCharacterMovementPlan,
   onSuggestMovementPlan,
+  initialFocusPartyId = null,
+  focusNonce = 0,
+  onOpenCharacterSchedule,
   onOpenMechanicsHelp,
 }) => {
   const state = usePartyManagementState({
@@ -102,6 +111,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     worldTimestamp,
     personaName,
     isMutatingLocked,
+    initialFocusPartyId,
+    focusNonce,
     onSubmitPartyTurn,
     onOverrideCharacterLocation,
     onCreateNpcParty,
@@ -211,6 +222,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             setBusyAction={state.setBusyAction}
             setLocalError={state.setLocalError}
             activeLocationId={activeLocationId}
+            containers={containers}
             locations={locations}
             edges={edges}
             revealedEdgeIds={revealedEdgeIds}
@@ -254,6 +266,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             handleRelocateChar={state.handleRelocateChar}
             onPatchCharacterMovementPlan={onPatchCharacterMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
+            onOpenCharacterSchedule={onOpenCharacterSchedule}
           />
         </div>
       </div>

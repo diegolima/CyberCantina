@@ -1,0 +1,171 @@
+import React, { useState } from "react";
+import { AlertTriangle, ArrowRight, Users } from "lucide-react";
+import {
+  USER_PARTY_MEMBER_ID,
+  type CharacterRecord,
+  type CharacterStateSnapshot,
+  type LocationContainer,
+  type LocationEdge,
+  type LocationNode,
+  type MovementPlanSuggestPayload,
+  type MovementPlanSuggestResponse,
+  type MovementPlanUpdatePayload,
+  type PartyRecord,
+} from "../../../types";
+import { findCharacterParty } from "../../../utils/scheduleHelpers";
+import { ScheduleEditor } from "../../party/ScheduleEditor";
+
+export interface CodexCharacterScheduleContext {
+  containers: LocationContainer[];
+  edges: LocationEdge[];
+  revealedEdgeIds: string[];
+  visitedLocationIds: string[];
+  parties: PartyRecord[];
+  worldTimestamp: string | null;
+  activeLocationId?: string;
+  onPatchCharacterMovementPlan?: (
+    characterId: string,
+    payload: MovementPlanUpdatePayload
+  ) => void | Promise<void>;
+  onSuggestMovementPlan?: (
+    payload: MovementPlanSuggestPayload
+  ) => Promise<MovementPlanSuggestResponse>;
+  onOpenPartyModal?: (focusPartyId?: string) => void;
+}
+
+export interface CampaignCharacterScheduleTabProps {
+  character: CharacterRecord;
+  state: CharacterStateSnapshot;
+  locations: LocationNode[];
+  unlockLore: boolean;
+  isMutatingLocked: boolean;
+  isActive: boolean;
+  scheduleContext?: CodexCharacterScheduleContext;
+}
+
+export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTabProps> = ({
+  character,
+  state,
+  locations,
+  unlockLore,
+  isMutatingLocked,
+  isActive,
+  scheduleContext,
+}) => {
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [confirmLeaveForParty, setConfirmLeaveForParty] = useState(false);
+
+  if (!isActive) return null;
+
+  const parties = scheduleContext?.parties ?? [];
+  const party = findCharacterParty(character.id, parties);
+  const inPlayerParty = Boolean(party && party.member_ids.includes(USER_PARTY_MEMBER_ID));
+  const partyLabel = party?.name || (inPlayerParty ? "Player Party" : "NPC Party");
+
+  const handleQuickLink = () => {
+    if (!scheduleContext?.onOpenPartyModal) return;
+    if (hasUnsavedChanges) {
+      setConfirmLeaveForParty(true);
+      return;
+    }
+    scheduleContext.onOpenPartyModal(party?.id);
+  };
+
+  const warningBanner = party ? (
+    <div className="schedule-party-warning" role="status">
+      <div className="schedule-party-warning-body">
+        <AlertTriangle size={15} />
+        <div>
+          <strong>
+            {inPlayerParty
+              ? "In Player Party — Personal Schedule Paused"
+              : `In NPC Party (${partyLabel}) — Personal Schedule Paused`}
+          </strong>
+          <p>
+            {inPlayerParty
+              ? `${character.name}'s personal Routine and Route are ignored while traveling with your party. You can still edit and save changes now; they automatically resume when leaving.`
+              : `${character.name} follows ${partyLabel}'s group schedule while in this party. Personal edits saved here stay paused until they leave or the party disbands.`}
+          </p>
+        </div>
+      </div>
+      {scheduleContext?.onOpenPartyModal && (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm schedule-party-jump-btn"
+          onClick={handleQuickLink}
+        >
+          <Users size={12} />
+          <span>{inPlayerParty ? "Open Player Party" : "Manage Party Schedule"}</span>
+          <ArrowRight size={12} />
+        </button>
+      )}
+    </div>
+  ) : undefined;
+
+  return (
+    <div className="codex-char-schedule-tab">
+      {confirmLeaveForParty && scheduleContext?.onOpenPartyModal && (
+        <div className="schedule-dirty-guard-bar" role="alertdialog" aria-label="Unsaved schedule changes">
+          <span>You have unsaved schedule edits. Discard them and switch to Party Management?</span>
+          <div className="schedule-dirty-guard-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setConfirmLeaveForParty(false)}
+            >
+              Stay
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm btn-danger-subtle"
+              onClick={() => {
+                setConfirmLeaveForParty(false);
+                scheduleContext.onOpenPartyModal?.(party?.id);
+              }}
+            >
+              Discard &amp; Open
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ScheduleEditor
+        unitKind="solo"
+        unitId={character.id}
+        unitLabel={character.name}
+        currentLocationId={state.current_location_id}
+        playerLocationId={scheduleContext?.activeLocationId}
+        existingPlan={state.movement_plan ?? null}
+        locations={locations}
+        containers={scheduleContext?.containers ?? []}
+        edges={scheduleContext?.edges ?? []}
+        revealedEdgeIds={scheduleContext?.revealedEdgeIds ?? []}
+        visitedLocationIds={scheduleContext?.visitedLocationIds ?? []}
+        unlockLore={unlockLore}
+        isLocked={isMutatingLocked}
+        worldTimestamp={scheduleContext?.worldTimestamp ?? null}
+        warningBanner={warningBanner}
+        onDirtyChange={setHasUnsavedChanges}
+        onSave={
+          scheduleContext?.onPatchCharacterMovementPlan
+            ? (payload) =>
+                scheduleContext.onPatchCharacterMovementPlan!(character.id, payload)
+            : undefined
+        }
+        onSuggest={
+          scheduleContext?.onSuggestMovementPlan
+            ? (preferredMode, preferredLayer) =>
+                scheduleContext.onSuggestMovementPlan!({
+                  unit_kind: "character",
+                  unit_id: character.id,
+                  unit_name: character.name,
+                  start_location_id: state.current_location_id,
+                  preferred_mode: preferredMode,
+                  preferred_layer: preferredLayer,
+                })
+            : undefined
+        }
+      />
+    </div>
+  );
+};

@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import ModelProfile, settings
 from app.engine.llm_client import (
@@ -33,7 +33,10 @@ from app.schemas.party import (
     MAX_UNIT_SPEED_MODIFIER,
     MIN_UNIT_SPEED_MODIFIER,
     MovementPlanMode,
+    RouteStop,
     RoutineEntry,
+    _collapse_consecutive_route_stops,
+    _sort_and_validate_routine_entries,
     format_routine_hhmm,
     parse_routine_hhmm,
 )
@@ -71,6 +74,33 @@ class ExtractedRoutineStopSchema(BaseModel):
         default="",
         description="Concise 2-6 word activity label at this stop (optional).",
     )
+    days_of_week: list[int] | None = Field(
+        default=None,
+        description="Optional weekday integers (0=Mon..6=Sun); omit or null for Every Day.",
+    )
+
+
+class ExtractedRouteStopSchema(BaseModel):
+    """Single ordered waypoint produced by constrained LLM output."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.update(
+            required=list(schema.get("properties", {}).keys())
+        )
+    )
+
+    location_id: str = Field(
+        ...,
+        description="Exact allowed location ID from Allowed Locations.",
+    )
+    label: str = Field(
+        default="",
+        description="Concise 2-6 word activity label at this waypoint (optional).",
+    )
+    linger_minutes: int = Field(
+        default=DEFAULT_DWELL_MINUTES,
+        description="Minutes to linger at this stop before continuing (0-10080).",
+    )
 
 
 class ExtractedMovementPlanLLMOutput(BaseModel):
@@ -88,11 +118,15 @@ class ExtractedMovementPlanLLMOutput(BaseModel):
     )
     mode: MovementPlanMode = Field(
         ...,
-        description="Strictly 'routine' (Mode 2 clock schedule) or 'manual' (Mode 1 waypoints).",
+        description="Strictly 'routine' (Mode 2 clock schedule) or 'manual' (ordered route stops).",
     )
     routine_entries: list[ExtractedRoutineStopSchema] = Field(
         default_factory=list,
-        description="Chronological Mode 2 stops when mode == 'routine' (2-6 distinct checkpoints).",
+        description="Chronological Mode 2 stops when drafting a daily routine (2-6 distinct checkpoints).",
+    )
+    route_stops: list[ExtractedRouteStopSchema] = Field(
+        default_factory=list,
+        description="Ordered route stops with optional labels & linger_minutes when drafting a temporary Route.",
     )
     waypoint_location_ids: list[str] = Field(
         default_factory=list,
@@ -100,11 +134,11 @@ class ExtractedMovementPlanLLMOutput(BaseModel):
     )
     loop: bool = Field(
         default=True,
-        description="Whether Mode 1 patrol loops repeatedly between waypoints.",
+        description="Whether Route loops repeatedly between waypoints.",
     )
     dwell_minutes: int = Field(
         default=DEFAULT_DWELL_MINUTES,
-        description="Minutes to dwell at each Mode 1 waypoint (0-10080).",
+        description="Minutes to dwell at each Route stop (0-10080).",
     )
     unit_speed_modifier: float = Field(
         default=1.0,
@@ -112,17 +146,18 @@ class ExtractedMovementPlanLLMOutput(BaseModel):
     )
     rationale: str = Field(
         default="",
-        description="One concise sentence explaining why this route fits the unit's goal or scene.",
+        description="One concise sentence explaining why this schedule fits the unit's goal or scene.",
     )
 
 
 @dataclass
 class ExtractedRoutineResult:
-    """Validated, allowlist-clamped Mode 1 or Mode 2 movement draft."""
+    """Validated, allowlist-clamped Route or Routine movement draft."""
 
     has_routine: bool
     mode: MovementPlanMode
     routine_entries: list[RoutineEntry] = field(default_factory=list)
+    route_stops: list[RouteStop] = field(default_factory=list)
     target_location_ids: list[str] = field(default_factory=list)
     loop: bool = False
     dwell_minutes: int = DEFAULT_DWELL_MINUTES
@@ -176,12 +211,103 @@ def _clamp_dwell(val: Any) -> int:
     return max(0, min(MAX_DWELL_MINUTES, num))
 
 
+def _parse_extracted_routine_entries(
+    raw: ExtractedMovementPlanLLMOutput,
+    allowed_locations: Sequence[LocationNode],
+) -> list[RoutineEntry]:
+    accepted: list[RoutineEntry] = []
+    for stop in raw.routine_entries[: MAX_EXTRACTED_STOPS * 2]:
+        loc_id = _resolve_allowed_location_id(stop.location_id, allowed_locations)
+        if not loc_id:
+            continue
+        try:
+            hour, minute = parse_routine_hhmm(stop.target_time)
+        except ValueError:
+            continue
+        clean_label = _clean_text(stop.label, max_len=120) or None
+        raw_days = [int(d) for d in (stop.days_of_week or []) if isinstance(d, int) and 0 <= d <= 6]
+        try:
+            candidate = RoutineEntry(
+                target_time=format_routine_hhmm(hour, minute),
+                location_id=loc_id,
+                label=clean_label,
+                days_of_week=raw_days or None,
+            )
+            accepted = _sort_and_validate_routine_entries([*accepted, candidate])
+        except (ValueError, ValidationError):
+            continue
+        if len(accepted) >= MAX_EXTRACTED_STOPS:
+            break
+
+    # Bridge route waypoints to synthetic routine checkpoints if LLM emitted route stops instead
+    if not accepted and (raw.route_stops or raw.waypoint_location_ids):
+        base_mins = [8 * 60, 13 * 60, 18 * 60, 22 * 60]
+        seen_wps: list[tuple[str, str | None]] = []
+        source_items = (
+            [(s.location_id, _clean_text(s.label, max_len=120) or None) for s in raw.route_stops]
+            if raw.route_stops
+            else [(wp, None) for wp in raw.waypoint_location_ids]
+        )
+        for raw_loc, lbl in source_items:
+            loc_id = _resolve_allowed_location_id(raw_loc, allowed_locations)
+            if loc_id and (not seen_wps or seen_wps[-1][0] != loc_id):
+                seen_wps.append((loc_id, lbl))
+        for idx, (loc_id, lbl) in enumerate(seen_wps[: len(base_mins)]):
+            mk = base_mins[idx]
+            accepted.append(
+                RoutineEntry(
+                    target_time=format_routine_hhmm(mk // 60, mk % 60),
+                    location_id=loc_id,
+                    label=lbl,
+                )
+            )
+    return _sort_and_validate_routine_entries(accepted)
+
+
+def _parse_extracted_route_stops(
+    raw: ExtractedMovementPlanLLMOutput,
+    allowed_locations: Sequence[LocationNode],
+    *,
+    dwell: int,
+) -> list[RouteStop]:
+    stops: list[RouteStop] = []
+    for item in raw.route_stops[: MAX_EXTRACTED_STOPS * 2]:
+        loc_id = _resolve_allowed_location_id(item.location_id, allowed_locations)
+        if not loc_id:
+            continue
+        stops.append(
+            RouteStop(
+                location_id=loc_id,
+                label=_clean_text(item.label, max_len=120) or None,
+                linger_minutes=_clamp_dwell(item.linger_minutes),
+            )
+        )
+    if not stops:
+        for raw_wp in raw.waypoint_location_ids[: MAX_EXTRACTED_STOPS * 2]:
+            loc_id = _resolve_allowed_location_id(raw_wp, allowed_locations)
+            if loc_id:
+                stops.append(RouteStop(location_id=loc_id, linger_minutes=dwell))
+    if not stops and raw.routine_entries:
+        for stop in raw.routine_entries[: MAX_EXTRACTED_STOPS * 2]:
+            loc_id = _resolve_allowed_location_id(stop.location_id, allowed_locations)
+            if loc_id:
+                stops.append(
+                    RouteStop(
+                        location_id=loc_id,
+                        label=_clean_text(stop.label, max_len=120) or None,
+                        linger_minutes=dwell,
+                    )
+                )
+    return _collapse_consecutive_route_stops(stops)[:MAX_EXTRACTED_STOPS]
+
+
 def _normalize_extracted_output(
     raw: ExtractedMovementPlanLLMOutput,
     *,
     allowed_locations: Sequence[LocationNode],
     clock_parseable: bool,
     preferred_mode: MovementPlanMode | None,
+    preferred_layer: Literal["routine", "route"] | None = None,
     force_mode_if_unparseable: MovementPlanMode = "manual",
     require_routine_flag: bool = False,
 ) -> ExtractedRoutineResult:
@@ -192,58 +318,22 @@ def _normalize_extracted_output(
             rationale=_clean_text(raw.rationale, max_len=360),
         )
 
-    eff_mode: MovementPlanMode = preferred_mode or raw.mode
+    base_mode: MovementPlanMode = (
+        "manual"
+        if preferred_layer == "route"
+        else ("routine" if preferred_layer == "routine" else (preferred_mode or raw.mode))
+    )
     if not clock_parseable:
-        eff_mode = force_mode_if_unparseable
+        base_mode = force_mode_if_unparseable
 
     speed = _clamp_speed(raw.unit_speed_modifier)
     dwell = _clamp_dwell(raw.dwell_minutes)
     rationale = _clean_text(raw.rationale, max_len=360)
 
-    if eff_mode == "routine":
-        entries_by_min: dict[int, RoutineEntry] = {}
-        for stop in raw.routine_entries[: MAX_EXTRACTED_STOPS * 2]:
-            loc_id = _resolve_allowed_location_id(stop.location_id, allowed_locations)
-            if not loc_id:
-                continue
-            try:
-                hour, minute = parse_routine_hhmm(stop.target_time)
-            except ValueError:
-                continue
-            minute_key = hour * 60 + minute
-            if minute_key in entries_by_min:
-                continue
-            clean_label = _clean_text(stop.label, max_len=120) or None
-            entries_by_min[minute_key] = RoutineEntry(
-                target_time=format_routine_hhmm(hour, minute),
-                location_id=loc_id,
-                label=clean_label,
-            )
-            if len(entries_by_min) >= MAX_EXTRACTED_STOPS:
-                break
-
-        # Bridge manual waypoints to synthetic routine checkpoints if LLM emitted waypoints instead
-        if not entries_by_min and raw.waypoint_location_ids:
-            base_mins = [8 * 60, 13 * 60, 18 * 60, 22 * 60]
-            seen_wps: list[str] = []
-            for wp in raw.waypoint_location_ids:
-                loc_id = _resolve_allowed_location_id(wp, allowed_locations)
-                if loc_id and (not seen_wps or seen_wps[-1] != loc_id):
-                    seen_wps.append(loc_id)
-            for idx, loc_id in enumerate(seen_wps[: len(base_mins)]):
-                mk = base_mins[idx]
-                entries_by_min[mk] = RoutineEntry(
-                    target_time=format_routine_hhmm(mk // 60, mk % 60),
-                    location_id=loc_id,
-                )
-
-        sorted_entries = [entries_by_min[k] for k in sorted(entries_by_min.keys())]
+    if base_mode == "routine":
+        sorted_entries = _parse_extracted_routine_entries(raw, allowed_locations)
         if not sorted_entries:
-            return ExtractedRoutineResult(
-                has_routine=False,
-                mode="routine",
-                rationale=rationale,
-            )
+            return ExtractedRoutineResult(has_routine=False, mode="routine", rationale=rationale)
         return ExtractedRoutineResult(
             has_routine=True,
             mode="routine",
@@ -252,32 +342,15 @@ def _normalize_extracted_output(
             rationale=rationale,
         )
 
-    # Mode 1 (manual)
-    waypoints: list[str] = []
-    for raw_wp in raw.waypoint_location_ids:
-        loc_id = _resolve_allowed_location_id(raw_wp, allowed_locations)
-        if loc_id and (not waypoints or waypoints[-1] != loc_id):
-            waypoints.append(loc_id)
-        if len(waypoints) >= MAX_EXTRACTED_STOPS:
-            break
-    if not waypoints and raw.routine_entries:
-        for stop in raw.routine_entries:
-            loc_id = _resolve_allowed_location_id(stop.location_id, allowed_locations)
-            if loc_id and (not waypoints or waypoints[-1] != loc_id):
-                waypoints.append(loc_id)
-            if len(waypoints) >= MAX_EXTRACTED_STOPS:
-                break
-
-    if not waypoints:
-        return ExtractedRoutineResult(
-            has_routine=False,
-            mode="manual",
-            rationale=rationale,
-        )
-    eff_loop = bool(raw.loop and len({w for w in waypoints}) >= 2)
+    stops = _parse_extracted_route_stops(raw, allowed_locations, dwell=dwell)
+    if not stops:
+        return ExtractedRoutineResult(has_routine=False, mode="manual", rationale=rationale)
+    waypoints = [s.location_id for s in stops]
+    eff_loop = bool(raw.loop and len(set(waypoints)) >= 2)
     return ExtractedRoutineResult(
         has_routine=True,
         mode="manual",
+        route_stops=stops,
         target_location_ids=waypoints,
         loop=eff_loop,
         dwell_minutes=dwell,
@@ -293,6 +366,7 @@ def _build_offline_suggestion(
     world_timestamp: str | None,
     clock_parseable: bool,
     preferred_mode: MovementPlanMode | None,
+    preferred_layer: Literal["routine", "route"] | None = None,
     unit_label: str,
     goal_hint: str | None = None,
 ) -> ExtractedRoutineResult:
@@ -307,9 +381,9 @@ def _build_offline_suggestion(
         return ExtractedRoutineResult(has_routine=False, mode=preferred_mode or "manual")
 
     chosen_mode: MovementPlanMode = (
-        preferred_mode
-        if preferred_mode is not None
-        else ("routine" if clock_parseable else "manual")
+        "manual"
+        if preferred_layer == "route"
+        else ("routine" if preferred_layer == "routine" else (preferred_mode or ("routine" if clock_parseable else "manual")))
     )
     if not clock_parseable:
         chosen_mode = "manual"
@@ -348,11 +422,14 @@ def _build_offline_suggestion(
         )
 
     targets = [first.id]
+    route_stops = [RouteStop(location_id=first.id, label=f"Travel to {first.name}", linger_minutes=30)]
     if second and second.id != first.id:
         targets.append(second.id)
+        route_stops.append(RouteStop(location_id=second.id, label=f"Continue to {second.name}", linger_minutes=30))
     return ExtractedRoutineResult(
         has_routine=True,
         mode="manual",
+        route_stops=route_stops,
         target_location_ids=targets,
         loop=len(set(targets)) >= 2,
         dwell_minutes=30,
@@ -412,19 +489,25 @@ async def suggest_unit_movement_plan(
     shared_goal: str | None = None,
     world_timestamp: str | None = None,
     preferred_mode: MovementPlanMode | None = None,
+    preferred_layer: Literal["routine", "route"] | None = None,
     user_hint: str | None = None,
     clerk_profile: ModelProfile | None = None,
     llm_client_override: Any | None = None,
     prompt_template: str | None = None,
 ) -> ExtractedRoutineResult:
-    """Generate a constrained Mode 1 or Mode 2 route suggestion via the Clerk model without mutating state."""
+    """Generate a constrained Route or Routine suggestion via the Clerk model without mutating state."""
     if not allowed_locations:
         raise ValueError("No allowed locations available to suggest a movement plan.")
 
     clock_parseable = is_world_clock_parseable(world_timestamp)
-    eff_mode: MovementPlanMode = preferred_mode or ("routine" if clock_parseable else "manual")
+    eff_layer: Literal["routine", "route"] = preferred_layer or (
+        "manual" == (preferred_mode or ("routine" if clock_parseable else "manual"))
+        and "route"
+        or "routine"
+    )
     if not clock_parseable:
-        eff_mode = "manual"
+        eff_layer = "route"
+    eff_mode: MovementPlanMode = "routine" if eff_layer == "routine" else "manual"
 
     active_llm = llm_client_override or llm_client
     active_profile = clerk_profile or settings.clerk_profile
@@ -438,15 +521,16 @@ async def suggest_unit_movement_plan(
     hint_line = f"Player/GM Hint: {_clean_text(user_hint, max_len=240)}\n" if user_hint else ""
     start_line = f"Starting/Current Location ID: {start_location_id}\n" if start_location_id else ""
     clock_line = (
-        f"Current World Clock: {world_timestamp} (Mode 2 'routine' HH:MM checkpoints supported)\n"
+        f"Current World Clock: {world_timestamp} (Clock routines with optional weekday days_of_week supported)\n"
         if clock_parseable
-        else f"Current World Clock: {world_timestamp or 'Custom calendar'} (Unparseable custom clock -> use Mode 1 'manual' ONLY)\n"
+        else f"Current World Clock: {world_timestamp or 'Custom calendar'} (Unparseable custom clock -> use Route `route_stops` ONLY)\n"
     )
     mode_instruction = (
-        "Produce a realistic 2-5 stop Mode 2 daily schedule (`mode='routine'`) with unique ascending HH:MM target_times "
-        "and short activity labels, returning to or rotating naturally through their haunts/posts."
-        if eff_mode == "routine"
-        else "Produce a realistic 2-4 stop Mode 1 patrol/route (`mode='manual'`) in `waypoint_location_ids`, setting `loop=true` if cyclical."
+        "Produce a realistic 2-5 stop daily Routine (`mode='routine'`) in `routine_entries` with ascending HH:MM "
+        "target_time checkpoints, short activity labels, and optional `days_of_week` (0=Mon..6=Sun or omit for Every Day)."
+        if eff_layer == "routine"
+        else "Produce a realistic 2-4 stop ordered Route (`mode='manual'`) in `route_stops` with `location_id`, short `label`, "
+        "and `linger_minutes` per stop (setting `loop=true` if cyclical, or `loop=false` for a one-off journey)."
     )
 
     system_prompt = render_template(
@@ -480,6 +564,7 @@ async def suggest_unit_movement_plan(
             allowed_locations=allowed_locations,
             clock_parseable=clock_parseable,
             preferred_mode=eff_mode,
+            preferred_layer=eff_layer,
             require_routine_flag=False,
         )
         if normalized.has_routine:
@@ -501,6 +586,7 @@ async def suggest_unit_movement_plan(
         world_timestamp=world_timestamp,
         clock_parseable=clock_parseable,
         preferred_mode=eff_mode,
+        preferred_layer=eff_layer,
         unit_label=_clean_text(unit_name, max_len=120) or "Unit",
         goal_hint=_clean_text(shared_goal or user_hint, max_len=120) or None,
     )

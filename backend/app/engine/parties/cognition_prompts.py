@@ -19,6 +19,7 @@ from app.schemas.party import (
     PartyRecord,
     SECRET_ROUTINE_LOCATION_SENTINEL,
     USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
 )
 from app.schemas.turn import CanonicalOutcomeTier, ChoiceResolution, PreTurnAnalysis
 from app.schemas.world import LocationEdge
@@ -119,9 +120,9 @@ def _format_routine_schedule_cue_line(
     subject_prefix: str,
 ) -> str | None:
     """Format an upcoming or overdue Mode 2 schedule-pressure cue with strict secret redaction."""
-    if plan is None or plan.mode != "routine" or plan.in_transit or not plan.routine_entries:
+    if plan is None or bool(plan.route_stops) or plan.mode != "routine" or plan.in_transit or not plan.routine_entries:
         return None
-    if plan.status == "paused_in_player_party":
+    if is_plan_paused_in_party(plan):
         return None
 
     loc_names = location_names or {}

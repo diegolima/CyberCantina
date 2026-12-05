@@ -91,6 +91,8 @@ export interface CanvasNodesLayerProps {
   onReassignEdgeSlot?: (edgeId: string, nextSlot: CompassDirection) => boolean | void;
   projectedPresence?: ProjectedMapPresenceModel;
   externalFocusHighlight?: ExternalMapFocusHighlight | null;
+  pickerMode?: boolean;
+  onPickerLocationDoubleClick?: (locationId: string) => void;
 }
 
 export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
@@ -450,6 +452,8 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
         onSelectEdgePair={onSelectEdgePair}
         locationOccupantsById={projectedPresence?.locationOccupantsById}
         externalFocusHighlight={externalFocusHighlight}
+        pickerMode={props.pickerMode}
+        onPickerLocationDoubleClick={props.onPickerLocationDoubleClick}
       />
 
               {/* Shared External Ghost Nodes (Cross-Boundary Portal Destinations) */}

@@ -1,5 +1,5 @@
 import React from "react";
-import { ChevronDown, ChevronRight, Route } from "lucide-react";
+import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, Route } from "lucide-react";
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
@@ -42,6 +42,7 @@ export interface SoloCharactersSectionProps {
   onSuggestMovementPlan?: (
     payload: MovementPlanSuggestPayload
   ) => Promise<MovementPlanSuggestResponse>;
+  onOpenCharacterSchedule?: (characterId: string) => void;
 }
 
 export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
@@ -69,6 +70,7 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
   handleRelocateChar,
   onPatchCharacterMovementPlan,
   onSuggestMovementPlan,
+  onOpenCharacterSchedule,
 }) => {
   if (soloCharacters.length === 0) return null;
 
@@ -116,21 +118,35 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
                       )}
                     </span>
                     <div className="party-member-actions">
-                      {onPatchCharacterMovementPlan && (
+                      {onOpenCharacterSchedule ? (
                         <button
                           type="button"
                           className="btn btn-secondary"
                           disabled={isLocked}
-                          onClick={() =>
-                            setExpandedRouteKey((prev) =>
-                              prev === `solo:${ch.id}` ? null : `solo:${ch.id}`
-                            )
-                          }
+                          onClick={() => onOpenCharacterSchedule(ch.id)}
                           style={{ fontSize: "0.72rem", padding: "3px 8px" }}
                         >
-                          <Route size={11} />
-                          <span>{soloPlan ? "Edit Route" : "Set Route"}</span>
+                          <CalendarClock size={11} />
+                          <span>Manage Schedule</span>
+                          <ArrowRight size={11} />
                         </button>
+                      ) : (
+                        onPatchCharacterMovementPlan && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={isLocked}
+                            onClick={() =>
+                              setExpandedRouteKey((prev) =>
+                                prev === `solo:${ch.id}` ? null : `solo:${ch.id}`
+                              )
+                            }
+                            style={{ fontSize: "0.72rem", padding: "3px 8px" }}
+                          >
+                            <Route size={11} />
+                            <span>{soloPlan ? "Edit Route" : "Set Route"}</span>
+                          </button>
+                        )
                       )}
                       <select
                         aria-label={`Relocate ${ch.name}`}

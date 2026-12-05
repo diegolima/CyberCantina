@@ -45,6 +45,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
     onOverridePlayerPhysicalState,
     onOpenAddCharacterModal,
     onRemoveLeafAddedCharacter,
+    scheduleContext,
   } = props;
 
   const s = useWorldCodexState(props);
@@ -296,6 +297,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             onOverrideCharacterObjective={onOverrideCharacterObjective}
             onOverridePlayerPhysicalState={onOverridePlayerPhysicalState}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
+            scheduleContext={scheduleContext}
           />
         </div>
       )}

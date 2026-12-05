@@ -207,8 +207,9 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
     LlmToolDefinition(
         name="propose_movement_plan",
         description=(
-            "Present a tentative confirmation card to set, update, or clear a Mode 1 ('manual') route or "
-            "Mode 2 ('routine') daily clock schedule for a solo NPC or NPC party. Never mutates campaign state until confirmed."
+            "Present a tentative confirmation card to set, update, or clear a layered schedule: "
+            "weekly/daily Routine (`routine_entries`) and/or ordered Route stops (`route_stops` with per-stop linger) "
+            "for a character or NPC party. Never mutates campaign state until confirmed."
         ),
         parameters={
             "type": "object",
@@ -216,23 +217,23 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
                 "unit_kind": {
                     "type": "string",
                     "enum": ["party", "character"],
-                    "description": "Target unit type ('party' for an NPC-only group, 'character' for a solo NPC).",
+                    "description": "Target unit type ('party' for an NPC-only group, 'character' for a character's personal schedule).",
                 },
                 "unit_id_or_name": {
                     "type": "string",
-                    "description": "Exact ID or name of the NPC party or solo character.",
+                    "description": "Exact ID or name of the NPC party or character.",
                 },
                 "action": {
                     "type": "string",
-                    "enum": ["set", "clear"],
+                    "enum": ["set", "clear", "clear_route", "clear_routine"],
                     "default": "set",
-                    "description": "'set' to create/replace a route or routine; 'clear' to remove it.",
+                    "description": "'set' to create/update route and/or routine; 'clear' to remove all; 'clear_route'/'clear_routine' to clear one layer.",
                 },
                 "mode": {
                     "type": "string",
                     "enum": ["routine", "manual"],
                     "default": "routine",
-                    "description": "'routine' (Mode 2 HH:MM daily schedule) or 'manual' (Mode 1 waypoints).",
+                    "description": "'routine' (baseline HH:MM schedule) or 'manual' (active Route override).",
                 },
                 "routine_entries": {
                     "type": "array",
@@ -242,20 +243,38 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
                             "target_time": {"type": "string", "description": "HH:MM 24-hour time."},
                             "location_id": {"type": "string", "description": "Permitted destination location ID."},
                             "label": {"type": "string", "description": "Optional short activity label."},
+                            "days_of_week": {
+                                "type": "array",
+                                "items": {"type": "integer", "minimum": 0, "maximum": 6},
+                                "description": "Optional weekday indices 0=Mon..6=Sun; omit for Every Day.",
+                            },
                         },
                         "required": ["target_time", "location_id"],
                     },
-                    "description": "Chronological stops when action == 'set' and mode == 'routine'.",
+                    "description": "Chronological daily/weekly routine stops.",
+                },
+                "route_stops": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "location_id": {"type": "string", "description": "Permitted waypoint location ID."},
+                            "label": {"type": "string", "description": "Optional activity label at this stop."},
+                            "linger_minutes": {"type": "integer", "minimum": 0, "maximum": 10080, "default": 0},
+                        },
+                        "required": ["location_id"],
+                    },
+                    "description": "Ordered active Route stops (overrides Routine while active).",
                 },
                 "target_location_ids": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Ordered waypoint location IDs when action == 'set' and mode == 'manual'.",
+                    "description": "Legacy ordered waypoint location IDs when `route_stops` is omitted.",
                 },
                 "loop": {"type": "boolean", "default": False},
                 "dwell_minutes": {"type": "integer", "minimum": 0, "maximum": 10080, "default": 0},
                 "unit_speed_modifier": {"type": "number", "minimum": 0.25, "maximum": 10.0, "default": 1.0},
-                "rationale": {"type": "string", "description": "Concise 1-sentence note explaining this route proposal."},
+                "rationale": {"type": "string", "description": "Concise 1-sentence note explaining this schedule proposal."},
             },
             "required": ["unit_kind", "unit_id_or_name", "action"],
         },

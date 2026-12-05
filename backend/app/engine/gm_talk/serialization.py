@@ -16,6 +16,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
 )
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.gm import GmMentionRef, GmSourceRef
+from app.schemas.party import is_plan_paused_in_party
 from app.schemas.physical import format_physical_state_prompt_value
 from app.schemas.turn import TurnNodeRecord
 
@@ -87,8 +88,8 @@ def _format_movement_plan_summary(
             )
             dep_suffix = f", next depart {mp.scheduled_departure_at}" if mp.scheduled_departure_at else ""
             return f"{mp.status} (routine: {stops_str}{dep_suffix}{late_suffix})"
-        if mp.status == "paused_in_player_party":
-            return "paused in player party"
+        if is_plan_paused_in_party(mp):
+            return mp.status.replace("_", " ")
         if mp.late_by_minutes > 0 and mp.delayed_target_time:
             if (
                 mp.delayed_target_location_id

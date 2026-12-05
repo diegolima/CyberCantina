@@ -85,6 +85,9 @@ def _plan_has_secret_stops(
     for entry in plan.routine_entries:
         if entry.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or entry.location_id not in non_secret_reachable_ids:
             return True
+    for stop in plan.route_stops:
+        if stop.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or stop.location_id not in non_secret_reachable_ids:
+            return True
     for tid in plan.target_location_ids:
         if tid not in non_secret_reachable_ids:
             return True
@@ -118,20 +121,35 @@ def mask_gm_movement_proposals_for_player(
             or e.location_id not in non_secret_reachable_ids
             for e in d.routine_entries
         )
+        has_secret_route_stop = any(
+            s.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+            or s.location_id not in non_secret_reachable_ids
+            for s in d.route_stops
+        )
         has_secret_target = any(
             tid == SECRET_ROUTINE_LOCATION_SENTINEL
             or tid not in non_secret_reachable_ids
             for tid in d.target_location_ids
         )
-        has_secret = bool(prop.has_hidden_secret_stops or has_secret_entry or has_secret_target)
+        has_secret = bool(
+            prop.has_hidden_secret_stops
+            or has_secret_entry
+            or has_secret_route_stop
+            or has_secret_target
+        )
         if not has_secret:
             masked_list.append(prop)
             continue
         if d.action == "clear":
             masked_draft = d.model_copy(
-                update={"routine_entries": [], "target_location_ids": [], "rationale": ""}
+                update={
+                    "routine_entries": [],
+                    "route_stops": [],
+                    "target_location_ids": [],
+                    "rationale": "",
+                }
             )
-        elif d.mode == "routine":
+        else:
             masked_entries = [
                 e.model_copy(update={"location_id": SECRET_ROUTINE_LOCATION_SENTINEL, "label": None})
                 if (
@@ -141,17 +159,27 @@ def mask_gm_movement_proposals_for_player(
                 else e
                 for e in d.routine_entries
             ]
-            masked_draft = d.model_copy(
-                update={"routine_entries": masked_entries, "target_location_ids": [], "rationale": ""}
-            )
-        else:
+            masked_stops = [
+                s.model_copy(update={"location_id": SECRET_ROUTINE_LOCATION_SENTINEL, "label": None})
+                if (
+                    s.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+                    or s.location_id not in non_secret_reachable_ids
+                )
+                else s
+                for s in d.route_stops
+            ]
             filtered_targets = [
                 tid
                 for tid in d.target_location_ids
                 if tid != SECRET_ROUTINE_LOCATION_SENTINEL and tid in non_secret_reachable_ids
             ]
             masked_draft = d.model_copy(
-                update={"routine_entries": [], "target_location_ids": filtered_targets, "rationale": ""}
+                update={
+                    "routine_entries": masked_entries,
+                    "route_stops": masked_stops,
+                    "target_location_ids": filtered_targets,
+                    "rationale": "",
+                }
             )
         masked_list.append(
             prop.model_copy(update={"draft": masked_draft, "has_hidden_secret_stops": True})
@@ -268,14 +296,15 @@ def _tool_get_movement_plans(
     solos_out: list[dict[str, Any]] = []
     for cid, char in char_records.items():
         c_party = find_member_party(raw_parties, cid)
-        if c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids:
+        st = raw_states.get(cid)
+        raw_mp = st.movement_plan if st is not None else None
+        in_npc_party = bool(c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids)
+        if in_npc_party and raw_mp is None:
             continue
         if unit_query and unit_query not in cid.lower() and unit_query not in char.name.lower():
             continue
-        st = raw_states.get(cid)
         cur_loc = st.current_location_id if st is not None else active_loc_id
         loc_hidden = not vis.unlock_lore and cur_loc not in reachable_ids
-        raw_mp = st.movement_plan if st is not None else None
         masked_mp = (
             raw_mp
             if (raw_mp is None or vis.unlock_lore)
@@ -292,6 +321,10 @@ def _tool_get_movement_plans(
                 "character_id": cid,
                 "name": char.name,
                 "in_player_party": bool(c_party is not None and USER_PARTY_MEMBER_ID in c_party.member_ids),
+                "in_npc_party": in_npc_party,
+                "paused_in_party": c_party is not None,
+                "party_id": c_party.id if c_party is not None else None,
+                "party_name": (c_party.name or c_party.id) if c_party is not None else None,
                 "location_id": SECRET_ROUTINE_LOCATION_SENTINEL if loc_hidden else cur_loc,
                 "location_name": "Unknown location" if loc_hidden else loc_names.get(cur_loc, cur_loc),
                 "movement_plan": masked_mp.model_dump() if masked_mp is not None else None,

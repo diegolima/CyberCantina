@@ -25,7 +25,7 @@ from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
     is_world_clock_parseable,
 )
-from app.engine.parties import default_party_name, find_member_party
+from app.engine.parties import default_party_name
 from app.engine.phase5_clerk import summarize_turn_for_bookmark
 from app.engine.routine_extractor import suggest_unit_movement_plan
 from app.providers.local_relay import (
@@ -670,15 +670,7 @@ async def update_campaign_party_movement_plan(
                 _resolve_facade_attr("get_repo", get_repo)().update_party_movement_plan,
                 campaign_id,
                 party_id,
-                clear=req.clear,
-                mode=req.mode,
-                target_location_ids=req.target_location_ids,
-                routine_entries=req.routine_entries,
-                loop=req.loop,
-                dwell_minutes=req.dwell_minutes,
-                unit_speed_modifier=req.unit_speed_modifier,
-                known_secret_links=req.known_secret_links,
-                bypass_blocked_links=req.bypass_blocked_links,
+                **req.to_repo_kwargs(),
                 owner_id=current_user.id,
             )
         except KeyError as exc:
@@ -712,15 +704,7 @@ async def update_campaign_character_movement_plan(
                 _resolve_facade_attr("get_repo", get_repo)().update_character_movement_plan,
                 campaign_id,
                 character_id,
-                clear=req.clear,
-                mode=req.mode,
-                target_location_ids=req.target_location_ids,
-                routine_entries=req.routine_entries,
-                loop=req.loop,
-                dwell_minutes=req.dwell_minutes,
-                unit_speed_modifier=req.unit_speed_modifier,
-                known_secret_links=req.known_secret_links,
-                bypass_blocked_links=req.bypass_blocked_links,
+                **req.to_repo_kwargs(),
                 owner_id=current_user.id,
             )
         except KeyError as exc:
@@ -927,12 +911,6 @@ async def suggest_campaign_movement_plan(
                     detail="Archived or deleted characters cannot be routed.",
                 )
         if ch is not None:
-            c_party = find_member_party(snap.parties or [], ch.id)
-            if c_party is not None and USER_PARTY_MEMBER_ID in c_party.member_ids:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Cannot generate an autonomous route for a player-party companion.",
-                )
             unit_name = unit_name or ch.name
             char_summaries.append(f"{ch.name}: {ch.tagline or ch.core_persona[:160]}")
         st = bundle.character_states.get(cid)
@@ -958,6 +936,7 @@ async def suggest_campaign_movement_plan(
             shared_goal=shared_goal,
             world_timestamp=world_ts,
             preferred_mode=req.preferred_mode,
+            preferred_layer=req.preferred_layer,
             user_hint=req.hint,
             clerk_profile=eff.clerk,
             prompt_template=eff_prompts.get("movement_plan_suggest_system"),
@@ -965,6 +944,7 @@ async def suggest_campaign_movement_plan(
         return MovementPlanSuggestResponse(
             mode=res.mode,
             routine_entries=res.routine_entries,
+            route_stops=res.route_stops,
             target_location_ids=res.target_location_ids,
             loop=res.loop,
             dwell_minutes=res.dwell_minutes,

@@ -617,7 +617,8 @@ async def suggest_world_movement_plan(
             start_location_id=start_loc_id,
             shared_goal=(req.shared_goal or "").strip() or None,
             world_timestamp=world_ts,
-            preferred_mode="routine",
+            preferred_mode=req.preferred_mode or "routine",
+            preferred_layer=req.preferred_layer,
             user_hint=req.hint,
             clerk_profile=eff.clerk,
             prompt_template=effective_prompts.get("movement_plan_suggest_system"),
@@ -625,6 +626,7 @@ async def suggest_world_movement_plan(
         return MovementPlanSuggestResponse(
             mode=res.mode,
             routine_entries=res.routine_entries,
+            route_stops=res.route_stops,
             target_location_ids=res.target_location_ids,
             loop=res.loop,
             dwell_minutes=res.dwell_minutes,

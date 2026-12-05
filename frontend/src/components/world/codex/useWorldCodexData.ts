@@ -19,6 +19,7 @@ import type {
   CodexFocusRequest,
   MapExternalFocusIntent,
 } from "../../../types/appShell";
+import type { CodexCharacterScheduleContext } from "../codexCharacter/CampaignCharacterScheduleTab";
 import {
   CODEX_SECTIONS,
   buildCodexLocationTree,
@@ -106,6 +107,7 @@ export interface WorldCodexTabProps {
   leafTurn?: TurnNodeRecord | null;
   onOpenAddCharacterModal?: () => void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
+  scheduleContext?: CodexCharacterScheduleContext;
 }
 
 export interface UseWorldCodexDataInput {

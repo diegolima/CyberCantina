@@ -915,19 +915,26 @@
           "meaning": "Groups of 2+ co-located NPCs traveling together under an elected leader (formed in New Campaign Step 3, via Party modal, or when you leave 2+ companions behind)."
         },
         {
-          "label": "Daily Routines & Excused Departures",
+          "label": "Layered Schedules (Routine + Route)",
+          "range_or_tag": "Weekdays · Waypoints · Linger",
+          "meaning": "Characters and NPC parties can combine an optional weekday-aware Routine (Every Day, Weekdays, Weekends, or Custom Mon–Sun checkpoints) with one active ordered Route (with per-stop linger duration and optional Loop patrol). Active Routes take precedence until completed, then hand back seamlessly to the Routine via smart catch-up."
+        },
+        {
+          "label": "Overdue Routine Excused Departures",
           "range_or_tag": "HH:MM Clock · >= 15m Late",
-          "meaning": "Timed daily stops (requires YYYY-MM-DD HH:MM clock) pause while chatting until 15+ minutes overdue, when unrestrained solo NPCs or NPC-party leaders can choose excuse_self during Phase 3 to depart politely; followers may still choose stay_behind to split off cleanly."
+          "meaning": "Timed Routine stops (when no active Route is running) pause while chatting until 15+ minutes overdue, when unrestrained solo NPCs or NPC-party leaders can choose excuse_self during Phase 3 to depart politely."
         }
       ],
       "how_it_changes": [
+        "Open any character's Dossier -> Schedule tab (Current | Inventory | Memories | Schedule) or expand an NPC Party in the Party Management modal to manage both their recurring Routine and temporary/looping Route in a unified editor with live Map Location Picker selection (including container drill-down and live cross-depth search).",
+        "Joining a Player Party or NPC Party preserves and pauses that character's personal Routine and Route without erasing them; edits remain allowed while paused in their Dossier, and personal schedules automatically resume (catching up cleanly) when the character leaves or the party disbands.",
         "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader, optional goal, and (on parseable YYYY-MM-DD HH:MM clocks) a Daily Routine drafted manually or via the Sparkles Magic Wand ('Suggest Routine') when 2+ non-secret spawn locations exist.",
         "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
-        "If a party splits across rooms—or an NPC-party leader excuses themselves while a follower picks stay_behind—any 2+ cluster remaining together stays an NPC-only party while isolated singletons leave cleanly (and 2-member NPC parties splitting down to 1 transfer any active route or routine to that remaining solo character).",
-        "On static stay turns when an overdue (late by 15+ minutes) solo NPC or NPC-party leader is unrestrained, Phase 3 cognition unlocks excuse_self so Phase 4 narrates a grounded farewell and Phase 5 steps them onto their next stop without double-advancing.",
-        "In the Party Management modal, use the Sparkles Magic Wand ('Suggest Route/Routine') to ask Clerk for a room-grounded route or daily routine, or ask Neuromancer in GM Talk to propose an interactive confirmable movement plan card; an opt-in World Settings toggle can also auto-extract routines when new NPC parties form.",
-        "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret departure destinations, transit waypoints, and secret routine stop labels in Player Mode.",
-        "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically and re-anchors active routes cleanly.",
+        "If a party splits across rooms—or an NPC-party leader excuses themselves while a follower picks stay_behind—any 2+ cluster remaining together stays an NPC-only party while isolated singletons resume their personal schedules cleanly (and 2-member NPC parties splitting down to 1 transfer any active group route or routine when the survivor had none).",
+        "On static stay turns when an overdue (late by 15+ minutes) solo NPC or NPC-party leader on a Routine (no active Route) is unrestrained, Phase 3 cognition unlocks excuse_self so Phase 4 narrates a grounded farewell and Phase 5 steps them onto their next stop without double-advancing.",
+        "In the Character Schedule tab or NPC Party editor, use the Sparkles Magic Wand ('AI Suggest') to draft either a weekday-aware Routine or ordered Route, or ask Neuromancer in GM Talk to propose an interactive confirmable movement plan card; an opt-in World Settings toggle can also auto-extract routines when new NPC parties form.",
+        "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret departure destinations, transit waypoints, Map Location Picker targets, and secret routine stop labels in Player Mode.",
+        "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically, unpausing and re-anchoring personal schedules cleanly.",
         "Off-screen character visibility: emerald map badges mark stationary occupants (User icon for 1, Users icon for 2+ or parties) on visible minimap nodes, full-map locations, container supernodes (with numeric count rollups including intra-container transit), and ghost portals; mid-link emerald pins mark active visible in-transit characters and NPC parties in both Player and GM modes.",
         "Hovering or focusing a character in Here or Elsewhere highlights their 1-hop minimap node/transit ray or shows a cyan dashed route-to exit cue toward reachable distant characters; clicking Present, Elsewhere, or In Transit pills in the World Codex character detail jumps straight to the Full Map centered on that location or transit leg."
       ],
@@ -1710,7 +1717,7 @@
       "how_it_changes": [
         "Type @ inside GM Mode to browse or live-search Characters, Lore, Locations, Containers, Turns, and Game Mechanics (@mechanics:).",
         "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
-        "Ask Neuromancer to inspect active patrols/schedules (get_movement_plans) or stage a new route, daily routine, or plan removal (propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply.",
+        "Ask Neuromancer to inspect active routes, routines, and paused in-party schedules (get_movement_plans) or stage a new Route with per-stop linger, a weekday-aware Routine, or targeted clearing (clear / clear_route / clear_routine via propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply.",
         "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card."
       ],
       "effect_on_play": [

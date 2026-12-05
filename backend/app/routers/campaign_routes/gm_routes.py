@@ -660,6 +660,7 @@ async def confirm_campaign_gm_movement_proposal(
             )
         if eff_draft.action == "set" and (
             any(e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for e in eff_draft.routine_entries)
+            or any(s.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for s in eff_draft.route_stops)
             or any(tid == SECRET_ROUTINE_LOCATION_SENTINEL for tid in eff_draft.target_location_ids)
         ):
             raise HTTPException(
@@ -667,58 +668,20 @@ async def confirm_campaign_gm_movement_proposal(
                 detail="Masked secret stops require GM Mode to edit or save.",
             )
 
-        clear_flag = eff_draft.action == "clear"
-        if clear_flag:
-            eff_draft = eff_draft.model_copy(
-                update={
-                    "target_location_ids": [],
-                    "routine_entries": [],
-                    "loop": False,
-                }
-            )
-        elif eff_draft.mode == "routine":
-            eff_draft = eff_draft.model_copy(
-                update={
-                    "target_location_ids": [],
-                    "loop": False,
-                }
-            )
-        else:
-            eff_draft = eff_draft.model_copy(update={"routine_entries": []})
-
+        eff_draft, repo_kwargs = eff_draft.normalized_for_confirmation()
         try:
-            if eff_draft.unit_kind == "party":
-                updated_bundle = await asyncio.to_thread(
-                    repo.update_party_movement_plan,
-                    campaign_id,
-                    eff_draft.unit_id,
-                    clear=clear_flag,
-                    mode=eff_draft.mode,
-                    target_location_ids=list(eff_draft.target_location_ids),
-                    routine_entries=list(eff_draft.routine_entries),
-                    loop=eff_draft.loop,
-                    dwell_minutes=eff_draft.dwell_minutes,
-                    unit_speed_modifier=eff_draft.unit_speed_modifier,
-                    known_secret_links=[],
-                    bypass_blocked_links=[],
-                    owner_id=current_user.id,
-                )
-            else:
-                updated_bundle = await asyncio.to_thread(
-                    repo.update_character_movement_plan,
-                    campaign_id,
-                    eff_draft.unit_id,
-                    clear=clear_flag,
-                    mode=eff_draft.mode,
-                    target_location_ids=list(eff_draft.target_location_ids),
-                    routine_entries=list(eff_draft.routine_entries),
-                    loop=eff_draft.loop,
-                    dwell_minutes=eff_draft.dwell_minutes,
-                    unit_speed_modifier=eff_draft.unit_speed_modifier,
-                    known_secret_links=[],
-                    bypass_blocked_links=[],
-                    owner_id=current_user.id,
-                )
+            target_fn = (
+                repo.update_party_movement_plan
+                if eff_draft.unit_kind == "party"
+                else repo.update_character_movement_plan
+            )
+            updated_bundle = await asyncio.to_thread(
+                target_fn,
+                campaign_id,
+                eff_draft.unit_id,
+                **repo_kwargs,
+                owner_id=current_user.id,
+            )
         except KeyError:
             raise HTTPException(
                 status_code=404,

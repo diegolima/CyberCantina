@@ -16,7 +16,13 @@ from app.engine.parties import (
     resolve_location_override_movement,
 )
 from app.schemas.character import CharacterObjective, CognitionBlock
-from app.schemas.party import LocationOverrideMoveMode, MovementPlan, USER_PARTY_MEMBER_ID
+from app.schemas.party import (
+    LocationOverrideMoveMode,
+    MovementPlan,
+    USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
+    pause_plan_in_party,
+)
 from app.schemas.physical import (
     PhysicalStance,
     normalize_physical_stance,
@@ -436,13 +442,33 @@ class CampaignOverridesMixin:
             world_timestamp=leaf_turn.world_snapshot.world_timestamp,
         )
 
+        for rem_cid in list(split_transfers.keys()):
+            rem_st = leaf_turn.character_states.get(rem_cid)
+            if rem_st is not None and rem_st.movement_plan is not None:
+                resumed_rem = reroute_movement_plan_after_relocation(
+                    rem_st.movement_plan,
+                    rem_st.current_location_id,
+                    world.edges,
+                    valid_location_ids=valid_location_ids,
+                    player_location_id=leaf_turn.world_snapshot.active_location_id,
+                    force_resume=True,
+                    world_timestamp=leaf_turn.world_snapshot.world_timestamp,
+                )
+                if resumed_rem is not None:
+                    split_transfers[rem_cid] = resumed_rem
+
         prev_st = leaf_turn.character_states.get(character_id)
         updated_char_plan: MovementPlan | None = None
         has_updated_char_plan = False
         reconciled_party_for_char = find_member_party(reconciled_parties, character_id)
         if prev_st is not None and prev_st.movement_plan is not None:
-            if reconciled_party_for_char is not None and USER_PARTY_MEMBER_ID not in reconciled_party_for_char.member_ids:
-                updated_char_plan = None
+            if reconciled_party_for_char is not None:
+                party_pause_status = (
+                    "paused_in_player_party"
+                    if USER_PARTY_MEMBER_ID in reconciled_party_for_char.member_ids
+                    else "paused_in_npc_party"
+                )
+                updated_char_plan = pause_plan_in_party(prev_st.movement_plan, party_pause_status)
                 has_updated_char_plan = True
             else:
                 updated_char_plan = reroute_movement_plan_after_relocation(
@@ -453,7 +479,7 @@ class CampaignOverridesMixin:
                     player_location_id=leaf_turn.world_snapshot.active_location_id,
                     force_resume=(
                         reconciled_party_for_char is None
-                        and prev_st.movement_plan.status == "paused_in_player_party"
+                        and is_plan_paused_in_party(prev_st.movement_plan)
                     ),
                     world_timestamp=leaf_turn.world_snapshot.world_timestamp,
                 )

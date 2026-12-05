@@ -36,7 +36,7 @@ import {
   getEligibleAddCharacters,
 } from "../../utils/midCampaignCharacter";
 import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
-import { MovementPlanEditor } from "../party/MovementPlanEditor";
+import { ScheduleEditor } from "../party/ScheduleEditor";
 import { CharacterWorldBadge } from "../shared/CharacterWorldBadge";
 import { WorldFilterSelect } from "../shared/WorldFilterSelect";
 
@@ -618,7 +618,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
 
                       {assignMovementPlan && (
                         <div className="add-char-route-editor-wrap">
-                          <MovementPlanEditor
+                          <ScheduleEditor
                             draftMode
                             unitKind="solo"
                             unitId={selectedCharacter?.id ?? "draft_character"}
@@ -626,6 +626,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                             currentLocationId={locationId}
                             playerLocationId={activeLocationId}
                             locations={visibleLocations}
+                            containers={worldMap.get(bundle.campaign.world_id)?.containers ?? []}
                             edges={visibleEdges}
                             revealedEdgeIds={worldState?.revealed_edge_ids}
                             visitedLocationIds={worldState?.visited_location_ids}
@@ -635,13 +636,14 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                             onDraftChange={setDraftMovementPlan}
                             onSuggest={
                               onSuggestMovementPlan && selectedCharacter
-                                ? (preferredMode) =>
+                                ? (preferredMode, preferredLayer) =>
                                     onSuggestMovementPlan({
                                       unit_kind: "character",
                                       unit_id: selectedCharacter.id,
                                       unit_name: selectedCharacter.name,
                                       start_location_id: locationId,
                                       preferred_mode: preferredMode,
+                                      preferred_layer: preferredLayer,
                                     })
                                 : undefined
                             }

@@ -644,7 +644,7 @@ def test_lifecycle_join_leave_splits_disband_and_teleports(
     assert left_plans_out[kira.id] is not None
     assert left_plans_out[kira.id].status == "moving"
 
-    # 2) create_npc_party with inherit_leader_movement_plan + clearing member solo plans
+    # 2) create_npc_party with inherit_leader_movement_plan preserves & pauses member solo plans in NPC party
     empty_repo.update_character_movement_plan(camp.id, nyx.id, target_location_ids=[market.id], owner_id=user.id)
     empty_repo.update_character_movement_plan(camp.id, vik.id, target_location_ids=[market.id], owner_id=user.id)
     b_npc = empty_repo.create_npc_party(
@@ -657,17 +657,22 @@ def test_lifecycle_join_leave_splits_disband_and_teleports(
     npc_party = next(p for p in b_npc.current_world_snapshot.parties if USER_PARTY_MEMBER_ID not in p.member_ids)
     assert npc_party.movement_plan is not None
     assert npc_party.movement_plan.target_location_ids == [market.id]
-    assert b_npc.character_states[nyx.id].movement_plan is None
-    assert b_npc.character_states[vik.id].movement_plan is None
+    assert b_npc.character_states[nyx.id].movement_plan is not None
+    assert b_npc.character_states[nyx.id].movement_plan.status == "paused_in_npc_party"
+    assert b_npc.character_states[vik.id].movement_plan is not None
+    assert b_npc.character_states[vik.id].movement_plan.status == "paused_in_npc_party"
 
-    # 3) 2 -> 1 partial split via override_character_location transfers party plan onto remaining solo NPC
+    # 3) 2 -> 1 partial split via override_character_location resumes remaining solo NPC's schedule
     b_split = empty_repo.override_character_location(camp.id, nyx.id, market.id, owner_id=user.id)
     assert [p for p in b_split.current_world_snapshot.parties if USER_PARTY_MEMBER_ID not in p.member_ids] == []
     assert b_split.character_states[vik.id].movement_plan is not None
     assert b_split.character_states[vik.id].movement_plan.target_location_ids == [market.id]
+    assert b_split.character_states[vik.id].movement_plan.status != "paused_in_npc_party"
 
-    # 4) Explicit OOC Disband clears party plan cleanly (and does NOT leave solo plans behind)
+    # 4) Explicit OOC Disband clears party plan cleanly (does NOT copy [hub.id]) and unpauses member schedules (None if none prior)
+    empty_repo.update_character_movement_plan(camp.id, nyx.id, clear=True, owner_id=user.id)
     b_moved = empty_repo.override_character_location(camp.id, nyx.id, alley.id, owner_id=user.id)
+    assert b_moved.character_states[nyx.id].movement_plan is None
     b_npc2 = empty_repo.create_npc_party(
         camp.id,
         [nyx.id, vik.id],
@@ -679,7 +684,9 @@ def test_lifecycle_join_leave_splits_disband_and_teleports(
     b_disbanded = empty_repo.disband_party(camp.id, pid2, owner_id=user.id)
     assert b_disbanded.current_world_snapshot.parties == []
     assert b_disbanded.character_states[nyx.id].movement_plan is None
-    assert b_disbanded.character_states[vik.id].movement_plan is None
+    assert b_disbanded.character_states[vik.id].movement_plan is not None
+    assert b_disbanded.character_states[vik.id].movement_plan.target_location_ids == [market.id]
+    assert b_disbanded.character_states[vik.id].movement_plan.status != "paused_in_npc_party"
 
     # 5) Player OOC teleport onto a stationary moving solo NPC pauses it (paused_on_scene)
     empty_repo.update_character_movement_plan(camp.id, nyx.id, target_location_ids=[hub.id], owner_id=user.id)

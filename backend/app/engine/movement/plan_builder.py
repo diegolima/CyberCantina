@@ -23,7 +23,10 @@ from app.schemas.party import (
     MovementPlan,
     MovementPlanMode,
     MovementPlanStatus,
+    RouteStop,
     RoutineEntry,
+    _collapse_consecutive_route_stops,
+    is_plan_paused_in_party,
 )
 from app.schemas.world import LocationEdge
 
@@ -32,8 +35,11 @@ def _make_static_routed_plan(
     *,
     mode: MovementPlanMode,
     target_location_ids: list[str],
+    route_stops: list[RouteStop] | None = None,
+    routine_entries: list[RoutineEntry] = (),
     loop: bool,
     dwell_minutes: int,
+    dwell_remaining_minutes: float = 0.0,
     unit_speed_modifier: float,
     known_secret_links: list[MovementLinkOverride],
     bypass_blocked_links: list[MovementLinkOverride],
@@ -45,6 +51,8 @@ def _make_static_routed_plan(
     return MovementPlan(
         mode=mode,
         target_location_ids=target_location_ids,
+        route_stops=list(route_stops or []),
+        routine_entries=list(routine_entries),
         loop=loop,
         dwell_minutes=dwell_minutes,
         unit_speed_modifier=unit_speed_modifier,
@@ -55,7 +63,7 @@ def _make_static_routed_plan(
         target_index=target_index,
         waypoints=waypoints,
         leg_elapsed_minutes=0.0,
-        dwell_remaining_minutes=0.0,
+        dwell_remaining_minutes=float(dwell_remaining_minutes),
         in_transit=False,
     )
 
@@ -82,10 +90,50 @@ def _advance_target_beyond_current_room(
     return eff_idx, goal, False
 
 
+def _routed_plan_at_current_room(
+    *,
+    current_location_id: str,
+    target_location_ids: list[str],
+    eff_route_stops: list[RouteStop],
+    routine_entries: list[RoutineEntry],
+    eff_idx: int,
+    dwell_minutes: int,
+    unit_speed_modifier: float,
+    known_secret_links: list[MovementLinkOverride],
+    bypass_blocked_links: list[MovementLinkOverride],
+    player_location_id: str | None,
+    mode: MovementPlanMode,
+) -> MovementPlan:
+    linger_here = (
+        eff_route_stops[eff_idx].linger_minutes
+        if len(eff_route_stops) == 1 and eff_idx < len(eff_route_stops)
+        else 0
+    )
+    on_scene = bool(player_location_id and current_location_id == player_location_id)
+    return _make_static_routed_plan(
+        mode=mode,
+        target_location_ids=target_location_ids,
+        route_stops=eff_route_stops,
+        routine_entries=routine_entries,
+        loop=False,
+        dwell_minutes=dwell_minutes,
+        dwell_remaining_minutes=float(linger_here) if linger_here > 0 else 0.0,
+        unit_speed_modifier=unit_speed_modifier,
+        known_secret_links=known_secret_links,
+        bypass_blocked_links=bypass_blocked_links,
+        status=("paused_on_scene" if on_scene else "dwelling") if linger_here > 0 else "arrived",
+        status_reason=None,
+        target_index=eff_idx,
+        waypoints=[current_location_id],
+    )
+
+
 def _build_routed_plan_fields(
     *,
     current_location_id: str,
     target_location_ids: list[str],
+    route_stops: list[RouteStop] | None = None,
+    routine_entries: list[RoutineEntry] = (),
     target_index: int,
     loop: bool,
     dwell_minutes: int,
@@ -97,12 +145,19 @@ def _build_routed_plan_fields(
     player_location_id: str | None,
     mode: MovementPlanMode,
 ) -> MovementPlan:
+    eff_route_stops = (
+        list(route_stops)
+        if route_stops is not None
+        else [RouteStop(location_id=tid, linger_minutes=dwell_minutes) for tid in target_location_ids]
+    )
     eff_idx = target_index % len(target_location_ids)
     goal = target_location_ids[eff_idx]
     if valid_location_ids is not None and goal not in valid_location_ids:
         return _make_static_routed_plan(
             mode=mode,
             target_location_ids=target_location_ids,
+            route_stops=eff_route_stops,
+            routine_entries=routine_entries,
             loop=loop,
             dwell_minutes=dwell_minutes,
             unit_speed_modifier=unit_speed_modifier,
@@ -115,18 +170,18 @@ def _build_routed_plan_fields(
         )
 
     if current_location_id == goal and not loop and eff_idx >= len(target_location_ids) - 1:
-        return _make_static_routed_plan(
-            mode=mode,
+        return _routed_plan_at_current_room(
+            current_location_id=current_location_id,
             target_location_ids=target_location_ids,
-            loop=False,
+            eff_route_stops=eff_route_stops,
+            routine_entries=routine_entries,
+            eff_idx=eff_idx,
             dwell_minutes=dwell_minutes,
             unit_speed_modifier=unit_speed_modifier,
             known_secret_links=known_secret_links,
             bypass_blocked_links=bypass_blocked_links,
-            status="arrived",
-            status_reason=None,
-            target_index=eff_idx,
-            waypoints=[current_location_id],
+            player_location_id=player_location_id,
+            mode=mode,
         )
 
     if current_location_id == goal and len(target_location_ids) >= 2:
@@ -140,6 +195,8 @@ def _build_routed_plan_fields(
             return _make_static_routed_plan(
                 mode=mode,
                 target_location_ids=target_location_ids,
+                route_stops=eff_route_stops,
+                routine_entries=routine_entries,
                 loop=False,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,
@@ -154,6 +211,8 @@ def _build_routed_plan_fields(
             return _make_static_routed_plan(
                 mode=mode,
                 target_location_ids=target_location_ids,
+                route_stops=eff_route_stops,
+                routine_entries=routine_entries,
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,
@@ -177,6 +236,8 @@ def _build_routed_plan_fields(
         return _make_static_routed_plan(
             mode=mode,
             target_location_ids=target_location_ids,
+            route_stops=eff_route_stops,
+            routine_entries=routine_entries,
             loop=loop,
             dwell_minutes=dwell_minutes,
             unit_speed_modifier=unit_speed_modifier,
@@ -193,6 +254,8 @@ def _build_routed_plan_fields(
     return _make_static_routed_plan(
         mode=mode,
         target_location_ids=target_location_ids,
+        route_stops=eff_route_stops,
+        routine_entries=routine_entries,
         loop=loop,
         dwell_minutes=dwell_minutes,
         unit_speed_modifier=unit_speed_modifier,
@@ -332,6 +395,7 @@ def build_movement_plan(
     *,
     current_location_id: str,
     target_location_ids: Sequence[str] = (),
+    route_stops: Sequence[RouteStop] = (),
     edges: Sequence[LocationEdge],
     valid_location_ids: set[str] | None = None,
     loop: bool = False,
@@ -344,7 +408,7 @@ def build_movement_plan(
     routine_entries: Sequence[RoutineEntry] = (),
     world_timestamp: str | None = None,
 ) -> MovementPlan:
-    """Construct an initialized MovementPlan (Mode 1 waypoints or Mode 2 daily clock routine)."""
+    """Construct an initialized MovementPlan (Route override, Routine baseline, or layered)."""
     speed_raw = float(unit_speed_modifier)
     if not math.isfinite(speed_raw):
         raise ValueError("unit_speed_modifier must be finite.")
@@ -353,8 +417,25 @@ def build_movement_plan(
     k_links = _dedupe_link_overrides(known_secret_links)
     b_links = _dedupe_link_overrides(bypass_blocked_links)
 
-    if mode == "routine":
-        entries = _sort_dedup_routine_entries(routine_entries)
+    validated_routine = _sort_dedup_routine_entries(routine_entries) if routine_entries else []
+
+    if route_stops:
+        parsed_stops = [
+            s if isinstance(s, RouteStop) else RouteStop.model_validate(s)
+            for s in route_stops
+        ]
+        eff_route_stops = _collapse_consecutive_route_stops(parsed_stops)
+    elif target_location_ids and (mode != "routine" or not validated_routine):
+        collapsed_targets = _collapse_consecutive_targets(target_location_ids)
+        eff_route_stops = [
+            RouteStop(location_id=tid, linger_minutes=eff_dwell)
+            for tid in collapsed_targets
+        ]
+    else:
+        eff_route_stops = []
+
+    if not eff_route_stops:
+        entries = validated_routine if validated_routine else _sort_dedup_routine_entries(routine_entries)
         return _build_routine_plan_fields(
             current_location_id=current_location_id,
             routine_entries=entries,
@@ -369,9 +450,7 @@ def build_movement_plan(
             use_strict_forward_anchor=True,
         )
 
-    targets = _collapse_consecutive_targets(target_location_ids)
-    if not targets:
-        raise ValueError("target_location_ids must include at least one location ID.")
+    targets = [stop.location_id for stop in eff_route_stops]
     unique_count = len(dict.fromkeys(targets))
     eff_loop = bool(loop and unique_count >= 2)
 
@@ -385,6 +464,8 @@ def build_movement_plan(
     return _build_routed_plan_fields(
         current_location_id=current_location_id,
         target_location_ids=targets,
+        route_stops=eff_route_stops,
+        routine_entries=validated_routine,
         target_index=start_idx,
         loop=eff_loop,
         dwell_minutes=eff_dwell,
@@ -394,7 +475,7 @@ def build_movement_plan(
         edges=edges,
         valid_location_ids=valid_location_ids,
         player_location_id=player_location_id,
-        mode=mode,
+        mode="manual",
     )
 
 
@@ -411,7 +492,7 @@ def reroute_movement_plan_after_relocation(
     """Reset transit state and deterministically reroute an existing plan after relocation or resume."""
     if plan is None:
         return None
-    if plan.status == "paused_in_player_party" and not force_resume:
+    if is_plan_paused_in_party(plan) and not force_resume:
         return plan.model_copy(
             update={
                 "waypoints": [new_location_id],
@@ -425,7 +506,7 @@ def reroute_movement_plan_after_relocation(
                 "late_by_minutes": 0,
             }
         )
-    if plan.mode == "routine":
+    if not plan.route_stops and (plan.mode == "routine" or plan.routine_entries):
         if not plan.routine_entries:
             return None
         if parse_world_timestamp(world_timestamp) is None:
@@ -469,11 +550,15 @@ def reroute_movement_plan_after_relocation(
         )
 
     targets = list(plan.target_location_ids)
+    if not targets:
+        return None
     eff_loop = bool(plan.loop and len(dict.fromkeys(targets)) >= 2)
     idx = plan.target_index if 0 <= plan.target_index < len(targets) else 0
     return _build_routed_plan_fields(
         current_location_id=new_location_id,
         target_location_ids=targets,
+        route_stops=list(plan.route_stops),
+        routine_entries=list(plan.routine_entries),
         target_index=idx,
         loop=eff_loop,
         dwell_minutes=plan.dwell_minutes,
@@ -483,5 +568,5 @@ def reroute_movement_plan_after_relocation(
         edges=edges,
         valid_location_ids=valid_location_ids,
         player_location_id=player_location_id,
-        mode=plan.mode,
+        mode="manual",
     )

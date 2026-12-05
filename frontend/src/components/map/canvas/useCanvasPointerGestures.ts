@@ -74,6 +74,9 @@ export interface UseCanvasPointerGesturesParams {
   onSelectEdgePair?: (edgeId: string) => void;
   onSelectEdgeBundle?: (edgeIds: string[]) => void;
   handleUpdateEdgeDistance: (edgeId: string, distanceMeters: number) => void;
+  pickerMode?: boolean;
+  onPickerLocationClick?: (locationId: string) => void;
+  drillIntoContainer?: (contId: string | null) => void;
 }
 
 export function useCanvasPointerGestures({
@@ -105,6 +108,9 @@ export function useCanvasPointerGestures({
   onSelectEdgePair,
   onSelectEdgeBundle,
   handleUpdateEdgeDistance,
+  pickerMode = false,
+  onPickerLocationClick,
+  drillIntoContainer,
 }: UseCanvasPointerGesturesParams) {
   const [isPanning, setIsPanning] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
@@ -356,10 +362,20 @@ export function useCanvasPointerGestures({
             setSelectedContainerId(null);
             setSelectedGhostLocId?.(null);
             setSelectedLocId(pendingTap.id);
+            if (pickerMode) {
+              onPickerLocationClick?.(pendingTap.id);
+            }
           } else if (pendingTap.kind === "container") {
-            setSelectedGhostLocId?.(null);
-            setSelectedLocId(null);
-            setSelectedContainerId(pendingTap.id);
+            if (pickerMode && drillIntoContainer) {
+              setSelectedGhostLocId?.(null);
+              setSelectedLocId(null);
+              setSelectedContainerId(null);
+              drillIntoContainer(pendingTap.id);
+            } else {
+              setSelectedGhostLocId?.(null);
+              setSelectedLocId(null);
+              setSelectedContainerId(pendingTap.id);
+            }
           } else if (pendingTap.kind === "ghost") {
             setSelectedContainerId(null);
             setSelectedLocId(null);
@@ -458,6 +474,9 @@ export function useCanvasPointerGestures({
     onClearEdgeSelection,
     setContextMenu,
     setInlineEdgeEdit,
+    pickerMode,
+    onPickerLocationClick,
+    drillIntoContainer,
   ]);
 
   const selectRenderedEdge = (

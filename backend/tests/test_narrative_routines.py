@@ -1612,11 +1612,11 @@ async def test_adversarial_audit_regression_fixes(
     )
     assert res_cancel_again.status_code == 409
 
-    # 3. propose_movement_plan & /movement-plan/suggest reject player-party members and unknown parties
+    # 3. propose_movement_plan warns (paused) for player-party members while unknown/player-party suggest still 404/422
     bundle_now = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
     vis_now = _compute_branch_visibility(bundle_now)
     player_party = next(p for p in bundle_now.current_world_snapshot.parties if USER_PARTY_MEMBER_ID in p.member_ids)
-    err_dict, _, err_prop = await execute_gm_tool(
+    ok_dict, _, paused_prop = await execute_gm_tool(
         repo,
         bundle=bundle_now,
         vis=vis_now,
@@ -1634,8 +1634,10 @@ async def test_adversarial_audit_regression_fixes(
         ),
         emitted_proposals=[],
     )
-    assert err_prop is None
-    assert err_dict["status"] == "validation_error"
+    assert paused_prop is not None
+    assert ok_dict["status"] == "proposal_ready"
+    assert paused_prop.validation_warning is not None
+    assert "paused" in paused_prop.validation_warning.lower()
 
     res_unk_party = client.post(
         f"/api/campaigns/{camp.id}/movement-plan/suggest",

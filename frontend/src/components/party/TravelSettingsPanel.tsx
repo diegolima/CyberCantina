@@ -1,0 +1,151 @@
+import React, { useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Lock, Unlock } from "lucide-react";
+import type { LocationEdge, LocationNode, MovementLinkOverride } from "../../types";
+
+export interface TravelSettingsPanelProps {
+  speedInput: string;
+  onChangeSpeed: (val: string) => void;
+  onBlurSpeed: () => void;
+  edges: LocationEdge[];
+  locations: LocationNode[];
+  unlockLore: boolean;
+  knownSecretLinks: MovementLinkOverride[];
+  bypassBlockedLinks: MovementLinkOverride[];
+  onToggleSecretLink: (edge: LocationEdge) => void;
+  onToggleBlockedLink: (edge: LocationEdge) => void;
+  isLocked: boolean;
+}
+
+export const TravelSettingsPanel: React.FC<TravelSettingsPanelProps> = ({
+  speedInput,
+  onChangeSpeed,
+  onBlurSpeed,
+  edges,
+  locations,
+  unlockLore,
+  knownSecretLinks,
+  bypassBlockedLinks,
+  onToggleSecretLink,
+  onToggleBlockedLink,
+  isLocked,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+
+  const locNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const l of locations) map[l.id] = l.name;
+    return map;
+  }, [locations]);
+
+  const secretEdges = useMemo(
+    () => (unlockLore ? edges.filter((e) => e.is_secret) : []),
+    [edges, unlockLore]
+  );
+  const blockedEdges = useMemo(
+    () => edges.filter((e) => e.is_blocked),
+    [edges]
+  );
+
+  const hasOverrideEdge = (list: MovementLinkOverride[], e: LocationEdge) =>
+    list.some(
+      (ov) =>
+        (ov.from_location_id === e.from_location_id && ov.to_location_id === e.to_location_id) ||
+        (ov.bidirectional &&
+          ov.from_location_id === e.to_location_id &&
+          ov.to_location_id === e.from_location_id)
+    );
+
+  const activeOverrideCount = knownSecretLinks.length + bypassBlockedLinks.length;
+
+  return (
+    <div className="schedule-settings-accordion">
+      <button
+        type="button"
+        className="schedule-settings-toggle"
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span>Travel &amp; Passage Settings</span>
+        <span className="schedule-settings-summary">
+          Pace {speedInput || "1"}×{activeOverrideCount > 0 ? ` · ${activeOverrideCount} overrides` : ""}
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="schedule-settings-body">
+          <div className="schedule-pace-row">
+            <label className="movement-number-label">
+              <span>Unit Pace Multiplier (0.25× – 10×):</span>
+              <input
+                type="number"
+                min={0.25}
+                max={10}
+                step={0.25}
+                className="field-input"
+                value={speedInput}
+                disabled={isLocked}
+                onChange={(e) => onChangeSpeed(e.target.value)}
+                onBlur={onBlurSpeed}
+                style={{ width: 72, fontSize: "0.75rem", padding: "3px 6px" }}
+              />
+            </label>
+          </div>
+
+          {secretEdges.length > 0 && (
+            <div className="schedule-overrides-group">
+              <div className="schedule-overrides-heading">
+                <Lock size={11} /> Known Secret Passages (GM Override)
+              </div>
+              <div className="schedule-overrides-chips">
+                {secretEdges.map((edge) => {
+                  const checked = hasOverrideEdge(knownSecretLinks, edge);
+                  return (
+                    <label key={edge.id} className="schedule-override-chip">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isLocked}
+                        onChange={() => onToggleSecretLink(edge)}
+                      />
+                      <span>
+                        {locNameById[edge.from_location_id] || edge.from_location_id} →{" "}
+                        {locNameById[edge.to_location_id] || edge.to_location_id}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {blockedEdges.length > 0 && (
+            <div className="schedule-overrides-group">
+              <div className="schedule-overrides-heading">
+                <Unlock size={11} /> Bypass Blocked Passages
+              </div>
+              <div className="schedule-overrides-chips">
+                {blockedEdges.map((edge) => {
+                  const checked = hasOverrideEdge(bypassBlockedLinks, edge);
+                  return (
+                    <label key={edge.id} className="schedule-override-chip">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isLocked}
+                        onChange={() => onToggleBlockedLink(edge)}
+                      />
+                      <span>
+                        {locNameById[edge.from_location_id] || edge.from_location_id} →{" "}
+                        {locNameById[edge.to_location_id] || edge.to_location_id}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

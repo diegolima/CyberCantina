@@ -14,6 +14,7 @@ from app.engine.movement import (
     reroute_movement_plan_after_relocation,
 )
 from app.engine.parties.lifecycle import (
+    _pause_plan_in_party,
     _pause_plan_in_player_party,
     apply_party_disband,
     apply_party_invite_acceptances,
@@ -36,6 +37,7 @@ from app.schemas.party import (
     PartyInviteOutcome,
     PartyRecord,
     USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
 )
 from app.schemas.world import LocationEdge
 
@@ -531,18 +533,20 @@ def _reroute_phase5_movement_plans(
                     if prior_plan is not None:
                         updated_char_plans_out[cid] = _pause_plan_in_player_party(prior_plan)
                 elif prior_plan is not None:
-                    updated_char_plans_out[cid] = None
-            elif cid in split_transfers:
-                updated_char_plans_out[cid] = _reroute_plan(
-                    split_transfers[cid],
-                    state.end_locs.get(cid, state.new_player_location_id),
-                    state,
-                    force_resume=True,
-                )
-            elif prior_plan is not None and prior_plan.status == "paused_in_player_party":
+                    updated_char_plans_out[cid] = _pause_plan_in_party(
+                        prior_plan, "paused_in_npc_party"
+                    )
+            elif prior_plan is not None and is_plan_paused_in_party(prior_plan):
                 updated_char_plans_out[cid] = _reroute_plan(
                     prior_plan,
                     state.end_locs.get(cid, state.start_location_id),
+                    state,
+                    force_resume=True,
+                )
+            elif cid in split_transfers and prior_plan is None:
+                updated_char_plans_out[cid] = _reroute_plan(
+                    split_transfers[cid],
+                    state.end_locs.get(cid, state.new_player_location_id),
                     state,
                     force_resume=True,
                 )

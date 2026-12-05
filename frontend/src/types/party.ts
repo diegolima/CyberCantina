@@ -13,7 +13,19 @@ export type MovementPlanStatus =
   | "arrived"
   | "paused_on_scene"
   | "paused_in_player_party"
+  | "paused_in_npc_party"
   | "blocked";
+
+export const PAUSED_IN_PARTY_STATUSES: readonly MovementPlanStatus[] = [
+  "paused_in_player_party",
+  "paused_in_npc_party",
+];
+
+export function isPlanPausedInParty(
+  plan: Pick<MovementPlan, "status"> | null | undefined
+): boolean {
+  return Boolean(plan && PAUSED_IN_PARTY_STATUSES.includes(plan.status));
+}
 export type MovementEventKind =
   | "moved"
   | "in_transit"
@@ -34,6 +46,13 @@ export interface RoutineEntry {
   target_time: string;
   location_id: string;
   label?: string | null;
+  days_of_week?: number[] | null;
+}
+
+export interface RouteStop {
+  location_id: string;
+  label?: string | null;
+  linger_minutes: number;
 }
 
 export interface StartingRoutineSpec {
@@ -44,6 +63,7 @@ export interface StartingRoutineSpec {
 export interface MovementPlan {
   mode?: MovementPlanMode;
   target_location_ids: string[];
+  route_stops?: RouteStop[];
   loop: boolean;
   dwell_minutes: number;
   unit_speed_modifier: number;
@@ -82,8 +102,11 @@ export interface MovementEvent {
 
 export interface MovementPlanUpdatePayload {
   clear?: boolean;
+  clear_route?: boolean;
+  clear_routine?: boolean;
   mode?: MovementPlanMode;
   target_location_ids?: string[];
+  route_stops?: RouteStop[];
   routine_entries?: RoutineEntry[];
   loop?: boolean;
   dwell_minutes?: number;
@@ -161,12 +184,14 @@ export interface MovementPlanSuggestPayload {
   start_location_id?: string | null;
   shared_goal?: string | null;
   preferred_mode?: MovementPlanMode | null;
+  preferred_layer?: "routine" | "route" | null;
   hint?: string | null;
 }
 
 export interface MovementPlanSuggestResponse {
   mode: MovementPlanMode;
   routine_entries: RoutineEntry[];
+  route_stops?: RouteStop[];
   target_location_ids: string[];
   loop: boolean;
   dwell_minutes: number;

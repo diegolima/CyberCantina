@@ -602,8 +602,8 @@ describe("Feature #4: Narrative Routine Intent & Excused Departures UI", () => {
         })}
       />
     );
-    expect(editorWithWand).toContain("movement-suggest-wand-btn");
-    expect(editorWithWand).toContain("Suggest Route/Routine");
+    expect(editorWithWand).toContain("btn-ai-assist");
+    expect(editorWithWand).toContain("AI Suggest");
 
     const editorWithoutWand = renderToStaticMarkup(
       <MovementPlanEditor
@@ -618,7 +618,7 @@ describe("Feature #4: Narrative Routine Intent & Excused Departures UI", () => {
         onSave={async () => {}}
       />
     );
-    expect(editorWithoutWand).not.toContain("Suggest Route/Routine");
+    expect(editorWithoutWand).not.toContain("AI Suggest");
 
     const npcParty: PartyRecord = {
       id: "p_npc",

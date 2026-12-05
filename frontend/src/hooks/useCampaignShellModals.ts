@@ -57,6 +57,8 @@ export function useCampaignShellModals({
     useState<ScrollTargetTurnRequest | null>(null);
   const [focusComposerNonce, setFocusComposerNonce] = useState(0);
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
+  const [partyModalFocusPartyId, setPartyModalFocusPartyId] = useState<string | null>(null);
+  const [partyModalFocusNonce, setPartyModalFocusNonce] = useState(0);
   const [isAddCharacterModalOpen, setIsAddCharacterModalOpen] = useState(false);
   const [exportingCampaign, setExportingCampaign] =
     useState<CampaignRecord | null>(null);
@@ -192,6 +194,33 @@ export function useCampaignShellModals({
     []
   );
 
+  const handleOpenPartyModal = useCallback(
+    (focusPartyId?: string) => {
+      layout.closeOverlays();
+      setCampaignWorldSheetTab(null);
+      setCodexFocusRequest(null);
+      setPartyModalFocusPartyId(focusPartyId ?? null);
+      setPartyModalFocusNonce((n) => n + 1);
+      setIsPartyModalOpen(true);
+    },
+    [layout.closeOverlays]
+  );
+
+  const handleOpenCharacterSchedule = useCallback(
+    (characterId: string) => {
+      layout.closeOverlays();
+      setIsPartyModalOpen(false);
+      setCodexFocusRequest({
+        kind: "character",
+        characterId,
+        initialSubtab: "schedule",
+        nonce: ++codexFocusNonceRef.current,
+      });
+      setCampaignWorldSheetTab("codex");
+    },
+    [layout.closeOverlays]
+  );
+
   return {
     campaignWorldSheetTab,
     setCampaignWorldSheetTab,
@@ -214,6 +243,10 @@ export function useCampaignShellModals({
     setFocusComposerNonce,
     isPartyModalOpen,
     setIsPartyModalOpen,
+    partyModalFocusPartyId,
+    partyModalFocusNonce,
+    handleOpenPartyModal,
+    handleOpenCharacterSchedule,
     isAddCharacterModalOpen,
     setIsAddCharacterModalOpen,
     exportingCampaign,

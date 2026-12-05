@@ -91,33 +91,71 @@ def _remap_movement_plan_dict(
     plan: dict[str, Any], id_remap: dict[str, str]
 ) -> dict[str, Any] | None:
     mp_copy = dict(plan)
-    if isinstance(mp_copy.get("target_location_ids"), list):
+    remapped_stops: list[dict[str, Any]] = []
+    route_index_map: dict[int, int] = {}
+    has_route_stops = isinstance(mp_copy.get("route_stops"), list) and len(mp_copy["route_stops"]) > 0
+    if has_route_stops:
+        for orig_idx, stop in enumerate(mp_copy["route_stops"]):
+            if not isinstance(stop, dict):
+                continue
+            raw_loc = str(stop.get("location_id") or "").strip()
+            if not raw_loc or raw_loc not in id_remap:
+                continue
+            route_index_map[orig_idx] = len(remapped_stops)
+            s_copy = dict(stop)
+            s_copy["location_id"] = id_remap[raw_loc]
+            remapped_stops.append(s_copy)
+        mp_copy["route_stops"] = remapped_stops
+        mp_copy["target_location_ids"] = [s["location_id"] for s in remapped_stops]
+    elif isinstance(mp_copy.get("target_location_ids"), list):
         mp_copy["target_location_ids"] = [
-            _remap_id(str(loc_id), id_remap) for loc_id in mp_copy["target_location_ids"]
+            _remap_id(str(loc_id), id_remap)
+            for loc_id in mp_copy["target_location_ids"]
+            if str(loc_id) in id_remap
         ]
-    dropped_active_stop = False
-    if mp_copy.get("mode") == "routine" and isinstance(mp_copy.get("routine_entries"), list):
-        remapped_entries: list[Any] = []
-        index_map: dict[int, int] = {}
+
+    remapped_entries: list[Any] = []
+    routine_index_map: dict[int, int] = {}
+    has_routine_entries = (
+        isinstance(mp_copy.get("routine_entries"), list) and len(mp_copy["routine_entries"]) > 0
+    )
+    if has_routine_entries:
         for orig_idx, entry in enumerate(mp_copy["routine_entries"]):
             if not isinstance(entry, dict):
                 continue
             raw_loc = str(entry.get("location_id") or "").strip()
             if not raw_loc or raw_loc not in id_remap:
                 continue
-            index_map[orig_idx] = len(remapped_entries)
+            routine_index_map[orig_idx] = len(remapped_entries)
             e_copy = dict(entry)
             e_copy["location_id"] = id_remap[raw_loc]
             remapped_entries.append(e_copy)
-        if not remapped_entries:
-            return None
         mp_copy["routine_entries"] = remapped_entries
-        try:
-            raw_target_idx = int(mp_copy.get("target_index", 0) or 0)
-        except (TypeError, ValueError):
-            raw_target_idx = 0
-        if raw_target_idx in index_map:
-            mp_copy["target_index"] = index_map[raw_target_idx]
+
+    has_any_route = bool(remapped_stops or mp_copy.get("target_location_ids"))
+    if not has_any_route and not remapped_entries:
+        if has_route_stops or has_routine_entries:
+            return None
+
+    dropped_active_stop = False
+    try:
+        raw_target_idx = int(mp_copy.get("target_index", 0) or 0)
+    except (TypeError, ValueError):
+        raw_target_idx = 0
+
+    if remapped_stops:
+        if raw_target_idx in route_index_map:
+            mp_copy["target_index"] = route_index_map[raw_target_idx]
+        else:
+            dropped_active_stop = True
+            mp_copy["target_index"] = 0
+            mp_copy["in_transit"] = False
+            mp_copy["leg_elapsed_minutes"] = 0.0
+            mp_copy["dwell_remaining_minutes"] = 0.0
+            mp_copy["waypoints"] = []
+    elif remapped_entries:
+        if raw_target_idx in routine_index_map:
+            mp_copy["target_index"] = routine_index_map[raw_target_idx]
         else:
             dropped_active_stop = True
             mp_copy["target_index"] = 0

@@ -45,6 +45,8 @@ export interface UsePartyManagementStateParams {
   worldTimestamp: string | null;
   personaName?: string | null;
   isMutatingLocked: boolean;
+  initialFocusPartyId?: string | null;
+  focusNonce?: number;
   onSubmitPartyTurn: (action: PartyActionSpec) => void | Promise<void>;
   onOverrideCharacterLocation: (
     characterId: string,
@@ -73,6 +75,8 @@ export function usePartyManagementState({
   worldTimestamp,
   personaName,
   isMutatingLocked,
+  initialFocusPartyId = null,
+  focusNonce = 0,
   onSubmitPartyTurn,
   onOverrideCharacterLocation,
   onCreateNpcParty,
@@ -99,7 +103,9 @@ export function usePartyManagementState({
   const [npcBuilderSuggestRationale, setNpcBuilderSuggestRationale] = useState<string | null>(null);
   const [npcBuilderSuggestSpeed, setNpcBuilderSuggestSpeed] = useState("1");
   const npcBuilderSuggestTokenRef = useRef(0);
-  const [expandedRouteKey, setExpandedRouteKey] = useState<string | null>(null);
+  const [expandedRouteKey, setExpandedRouteKey] = useState<string | null>(() =>
+    isOpen && initialFocusPartyId ? `party:${initialFocusPartyId}` : null
+  );
   const [showSoloSection, setShowSoloSection] = useState(false);
 
   const playerLabel = (personaName || "").trim() || "You";
@@ -167,6 +173,12 @@ export function usePartyManagementState({
     () => Object.values(characterRecords).filter((ch) => !getCharacterParty(parties, ch.id)),
     [characterRecords, parties]
   );
+
+  useEffect(() => {
+    if (isOpen && initialFocusPartyId) {
+      setExpandedRouteKey(`party:${initialFocusPartyId}`);
+    }
+  }, [isOpen, initialFocusPartyId, focusNonce]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -289,6 +301,7 @@ export function usePartyManagementState({
               target_time: normalizeRoutineHhmm(e.target_time)!,
               location_id: e.location_id,
               label: e.label ?? null,
+              days_of_week: e.days_of_week ?? null,
             }))
         );
         if (cleaned.length > 0) {
@@ -307,12 +320,18 @@ export function usePartyManagementState({
       const cleanedTargets = (res.target_location_ids ?? []).filter((id) =>
         allowedSet.has(id)
       );
-      if (cleanedTargets.length > 0) {
+      const cleanedStops = (res.route_stops ?? [])
+        .filter((s) => allowedSet.has(s.location_id))
+        .map((s) => ({ ...s }));
+      if (cleanedStops.length > 0 || cleanedTargets.length > 0) {
+        const effTargets =
+          cleanedStops.length > 0 ? cleanedStops.map((s) => s.location_id) : cleanedTargets;
         setNpcBuilderMovementPlan({
           clear: false,
           mode: "manual",
-          target_location_ids: cleanedTargets,
-          loop: Boolean(res.loop && new Set(cleanedTargets).size >= 2),
+          route_stops: cleanedStops.length > 0 ? cleanedStops : undefined,
+          target_location_ids: effTargets,
+          loop: Boolean(res.loop && new Set(effTargets).size >= 2),
           dwell_minutes: Math.max(0, Math.min(10080, Math.round(res.dwell_minutes ?? 0))),
           unit_speed_modifier: speedVal,
         });

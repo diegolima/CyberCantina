@@ -44,8 +44,44 @@ MovementPlanStatus = Literal[
     "arrived",
     "paused_on_scene",
     "paused_in_player_party",
+    "paused_in_npc_party",
     "blocked",
 ]
+PAUSED_IN_PARTY_STATUSES: tuple[MovementPlanStatus, ...] = (
+    "paused_in_player_party",
+    "paused_in_npc_party",
+)
+
+
+def is_plan_paused_in_party(plan: MovementPlan | None) -> bool:
+    """Return True when a MovementPlan is currently paused because its owner is in a party."""
+    return bool(plan is not None and plan.status in PAUSED_IN_PARTY_STATUSES)
+
+
+def pause_plan_in_party(
+    plan: MovementPlan | None,
+    party_status: Literal["paused_in_player_party", "paused_in_npc_party"] = "paused_in_player_party",
+) -> MovementPlan | None:
+    """Pause a character's personal MovementPlan cleanly while belonging to a party."""
+    if plan is None:
+        return None
+    if not plan.route_stops and not plan.routine_entries:
+        return plan
+    if plan.status == party_status and not plan.in_transit and plan.leg_elapsed_minutes == 0.0 and plan.dwell_remaining_minutes == 0.0 and plan.late_by_minutes == 0:
+        return plan
+    return plan.model_copy(
+        update={
+            "status": party_status,
+            "in_transit": False,
+            "leg_elapsed_minutes": 0.0,
+            "dwell_remaining_minutes": 0.0,
+            "delayed_target_location_id": None,
+            "delayed_target_time": None,
+            "delayed_label": None,
+            "intended_departure_time": None,
+            "late_by_minutes": 0,
+        }
+    )
 MovementEventKind = Literal[
     "moved",
     "in_transit",
@@ -77,11 +113,12 @@ class MovementLinkOverride(BaseModel):
 
 
 class RoutineEntry(BaseModel):
-    """Single chronological daily checkpoint in a Mode 2 clock-driven routine."""
+    """Single chronological daily/weekly checkpoint in a Mode 2 clock-driven routine."""
 
     target_time: str
     location_id: str
     label: str | None = Field(default=None, max_length=120)
+    days_of_week: list[int] | None = None
 
     @model_validator(mode="after")
     def _normalize_entry(self) -> RoutineEntry:
@@ -93,22 +130,77 @@ class RoutineEntry(BaseModel):
         if self.label is not None:
             cleaned = " ".join(str(self.label).replace("\r", " ").replace("\n", " ").split()).strip()
             self.label = cleaned[:120] if cleaned else None
+        if self.days_of_week is not None:
+            normalized_days: list[int] = []
+            seen: set[int] = set()
+            for raw_day in self.days_of_week:
+                if isinstance(raw_day, bool) or not isinstance(raw_day, int) or not (0 <= raw_day <= 6):
+                    raise ValueError("RoutineEntry days_of_week values must be integers 0..6 (Mon..Sun).")
+                if raw_day not in seen:
+                    seen.add(raw_day)
+                    normalized_days.append(raw_day)
+            normalized_days.sort()
+            # Normalize empty or full 7-day masks to None (canonical Every Day).
+            self.days_of_week = None if (not normalized_days or len(normalized_days) == 7) else normalized_days
         return self
+
+
+def _entry_day_set(entry: RoutineEntry) -> set[int]:
+    return set(entry.days_of_week) if entry.days_of_week is not None else {0, 1, 2, 3, 4, 5, 6}
 
 
 def _sort_and_validate_routine_entries(entries: list[RoutineEntry]) -> list[RoutineEntry]:
     if not entries:
         raise ValueError("Daily routines require at least one scheduled stop.")
-    seen_times: set[str] = set()
-    keyed: list[tuple[tuple[int, int], RoutineEntry]] = []
+    seen_days_by_time: dict[str, set[int]] = {}
+    keyed: list[tuple[tuple[int, int, int], RoutineEntry]] = []
     for entry in entries:
         hm = parse_routine_hhmm(entry.target_time)
-        if entry.target_time in seen_times:
-            raise ValueError(f"Duplicate routine time '{entry.target_time}'; each stop must have a unique HH:MM.")
-        seen_times.add(entry.target_time)
-        keyed.append((hm, entry))
+        norm = format_routine_hhmm(*hm)
+        days = _entry_day_set(entry)
+        prev_days = seen_days_by_time.get(norm, set())
+        overlap = prev_days & days
+        if overlap:
+            if entry.days_of_week is None and prev_days == {0, 1, 2, 3, 4, 5, 6}:
+                raise ValueError(
+                    f"Duplicate routine time '{norm}'; each stop must have a unique HH:MM or non-overlapping days."
+                )
+            raise ValueError(
+                f"Duplicate routine time '{norm}' on overlapping days of the week; stops at the same time cannot share days."
+            )
+        seen_days_by_time[norm] = prev_days | days
+        min_day = min(days)
+        keyed.append(((hm[0], hm[1], min_day), entry))
     keyed.sort(key=lambda item: item[0])
     return [item[1] for item in keyed]
+
+
+class RouteStop(BaseModel):
+    """Single ordered waypoint stop in an active Route override."""
+
+    location_id: str
+    label: str | None = Field(default=None, max_length=120)
+    linger_minutes: int = Field(default=DEFAULT_DWELL_MINUTES, ge=0, le=MAX_DWELL_MINUTES)
+
+    @model_validator(mode="after")
+    def _normalize_stop(self) -> RouteStop:
+        self.location_id = str(self.location_id or "").strip()
+        if not self.location_id:
+            raise ValueError("RouteStop location_id must be a non-empty location ID.")
+        if self.label is not None:
+            cleaned = " ".join(str(self.label).replace("\r", " ").replace("\n", " ").split()).strip()
+            self.label = cleaned[:120] if cleaned else None
+        return self
+
+
+def _collapse_consecutive_route_stops(stops: list[RouteStop]) -> list[RouteStop]:
+    collapsed: list[RouteStop] = []
+    for stop in stops:
+        if not stop.location_id:
+            continue
+        if not collapsed or collapsed[-1].location_id != stop.location_id:
+            collapsed.append(stop)
+    return collapsed[:64]
 
 
 class StartingRoutineSpec(BaseModel):
@@ -124,10 +216,11 @@ class StartingRoutineSpec(BaseModel):
 
 
 class MovementPlan(BaseModel):
-    """Deterministic multi-turn navigation route and live transit state for an NPC party or solo NPC."""
+    """Deterministic multi-turn navigation route and baseline routine for an NPC party or solo NPC."""
 
     mode: MovementPlanMode = "manual"
     target_location_ids: list[str] = Field(default_factory=list, max_length=64)
+    route_stops: list[RouteStop] = Field(default_factory=list, max_length=64)
     loop: bool = False
     dwell_minutes: int = Field(default=0, ge=0, le=10080)
     unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
@@ -158,9 +251,44 @@ class MovementPlan(BaseModel):
             sr = self.status_reason.strip()
             self.status_reason = sr or None
 
-        if self.mode == "routine":
+        if self.routine_entries:
             self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
-            self.target_location_ids = []
+
+        if self.route_stops:
+            self.route_stops = _collapse_consecutive_route_stops(list(self.route_stops))
+        elif self.target_location_ids and (self.mode != "routine" or not self.routine_entries):
+            collapsed: list[str] = []
+            for raw_loc in self.target_location_ids:
+                loc_id = str(raw_loc or "").strip()
+                if not loc_id:
+                    continue
+                if not collapsed or collapsed[-1] != loc_id:
+                    collapsed.append(loc_id)
+            self.route_stops = [
+                RouteStop(location_id=tid, linger_minutes=self.dwell_minutes)
+                for tid in collapsed[:64]
+            ]
+
+        self.target_location_ids = [stop.location_id for stop in self.route_stops]
+
+        if self.route_stops:
+            self.mode = "manual"
+            if self.target_index >= len(self.route_stops):
+                self.target_index = 0
+            self.scheduled_departure_at = None
+            self.scheduled_arrival_at = None
+            self.delayed_target_location_id = None
+            self.delayed_target_time = None
+            self.delayed_label = None
+            self.intended_departure_time = None
+            self.late_by_minutes = 0
+            return self
+
+        if self.mode == "routine" and not self.routine_entries:
+            _sort_and_validate_routine_entries([])
+
+        if self.routine_entries:
+            self.mode = "routine"
             self.loop = True
             if self.target_index >= len(self.routine_entries):
                 self.target_index = 0
@@ -183,17 +311,7 @@ class MovementPlan(BaseModel):
                         setattr(self, hhmm_attr, None)
             return self
 
-        collapsed: list[str] = []
-        for raw_loc in self.target_location_ids:
-            loc_id = str(raw_loc or "").strip()
-            if not loc_id:
-                continue
-            if not collapsed or collapsed[-1] != loc_id:
-                collapsed.append(loc_id)
-        self.target_location_ids = collapsed[:64]
-        if not self.target_location_ids or self.target_index >= len(self.target_location_ids):
-            self.target_index = 0
-        self.routine_entries = []
+        self.target_index = 0
         self.scheduled_departure_at = None
         self.scheduled_arrival_at = None
         self.delayed_target_location_id = None
@@ -353,6 +471,7 @@ class MovementPlanSuggestRequest(BaseModel):
     start_location_id: str | None = Field(default=None, max_length=128)
     shared_goal: str | None = Field(default=None, max_length=300)
     preferred_mode: MovementPlanMode | None = None
+    preferred_layer: Literal["routine", "route"] | None = None
     hint: str | None = Field(default=None, max_length=300)
 
 
@@ -361,6 +480,7 @@ class MovementPlanSuggestResponse(BaseModel):
 
     mode: MovementPlanMode
     routine_entries: list[RoutineEntry] = Field(default_factory=list)
+    route_stops: list[RouteStop] = Field(default_factory=list)
     target_location_ids: list[str] = Field(default_factory=list)
     loop: bool = False
     dwell_minutes: int = Field(default=DEFAULT_DWELL_MINUTES, ge=0, le=MAX_DWELL_MINUTES)

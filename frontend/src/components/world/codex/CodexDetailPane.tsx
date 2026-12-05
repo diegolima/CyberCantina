@@ -24,6 +24,7 @@ import type {
 } from "../../../types/appShell";
 import { canUndoLeafAddedCharacter } from "../../../utils/midCampaignCharacter";
 import { CodexCharacterDetail } from "../CodexCharacterDetail";
+import type { CodexCharacterScheduleContext } from "../codexCharacter/CampaignCharacterScheduleTab";
 import { CodexLocationDetail } from "../CodexLocationDetail";
 import { CodexLoreEditor } from "../CodexLoreEditor";
 import {
@@ -128,6 +129,7 @@ export interface CodexDetailPaneProps {
     payload: PhysicalStateOverridePayload
   ) => Promise<void> | void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
+  scheduleContext?: CodexCharacterScheduleContext;
 }
 
 export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
@@ -195,6 +197,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onOverrideCharacterObjective,
     onOverridePlayerPhysicalState,
     onRemoveLeafAddedCharacter,
+    scheduleContext,
   } = props;
 
   const handleFocusCharacterMap =
@@ -518,6 +521,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
           isCampaignMode={isCampaignMode}
           onOpenOnMap={handleFocusCharacterMap}
+          scheduleContext={scheduleContext}
         />
       );
     }

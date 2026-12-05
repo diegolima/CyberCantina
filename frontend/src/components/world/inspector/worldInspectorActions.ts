@@ -16,6 +16,9 @@ import {
   type LocationProp,
   type LoreNode,
   type MemoryShard,
+  type MovementPlanSuggestPayload,
+  type MovementPlanSuggestResponse,
+  type MovementPlanUpdatePayload,
   type PartyRecord,
   type PersonaRecord,
   type PersonaTurnStateSnapshot,
@@ -87,6 +90,7 @@ export interface WorldInspectorModalProps {
   revealedLoreIds?: readonly string[];
   revealedEdgeIds?: readonly string[];
   revealedPropIds?: readonly string[];
+  visitedLocationIds?: readonly string[];
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
   characterRecords?: Record<string, CharacterRecord>;
@@ -136,6 +140,14 @@ export interface WorldInspectorModalProps {
   leafTurn?: TurnNodeRecord | null;
   onOpenAddCharacterModal?: () => void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
+  onPatchCharacterMovementPlan?: (
+    characterId: string,
+    payload: MovementPlanUpdatePayload
+  ) => void | Promise<void>;
+  onSuggestMovementPlan?: (
+    payload: MovementPlanSuggestPayload
+  ) => Promise<MovementPlanSuggestResponse>;
+  onOpenPartyModal?: (focusPartyId?: string) => void;
 }
 
 export function createInitialWorldGlobalRules(

@@ -1,0 +1,277 @@
+import {
+  PAUSED_IN_PARTY_STATUSES,
+  type LocationEdge,
+  type MovementLinkOverride,
+  type MovementPlan,
+  type PartyRecord,
+  type RouteStop,
+  type RoutineEntry,
+} from "../types";
+import {
+  buildRevealedEdgeSetAndPairs,
+  computeShortestPathForPlan,
+  isMovementEdgeRevealed,
+  normalizeRoutineHhmm,
+  parseRoutineTimeMinutes,
+  parseWorldTimestamp,
+} from "./movementHelpers";
+
+export const ROUTINE_DAY_SHORT_LABELS = [
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+  "Sun",
+] as const;
+
+export const ROUTINE_DAY_INITIALS = ["M", "T", "W", "T", "F", "S", "S"] as const;
+
+export type RoutineDaysPreset = "every_day" | "weekdays" | "weekends" | "custom";
+
+export const LINGER_PRESETS: ReadonlyArray<{ label: string; minutes: number }> = [
+  { label: "Pass through (0m)", minutes: 0 },
+  { label: "10m", minutes: 10 },
+  { label: "30m", minutes: 30 },
+  { label: "1h", minutes: 60 },
+  { label: "2h", minutes: 120 },
+  { label: "24h", minutes: 1440 },
+];
+
+const WEEKDAY_LIST = [0, 1, 2, 3, 4] as const;
+const WEEKEND_LIST = [5, 6] as const;
+
+/** Normalize a weekday list (`0=Mon..6=Sun`); empty or all 7 days returns `null` (Every Day). */
+export function normalizeRoutineDays(days?: readonly number[] | null): number[] | null {
+  if (!days || days.length === 0) return null;
+  const cleaned = Array.from(
+    new Set(days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+  ).sort((a, b) => a - b);
+  if (cleaned.length === 0 || cleaned.length === 7) return null;
+  return cleaned;
+}
+
+/** Map a `RoutineEntry.days_of_week` value to its dropdown preset key. */
+export function detectRoutineDaysPreset(days?: readonly number[] | null): RoutineDaysPreset {
+  const norm = normalizeRoutineDays(days);
+  if (!norm) return "every_day";
+  if (norm.length === 5 && WEEKDAY_LIST.every((d, i) => norm[i] === d)) return "weekdays";
+  if (norm.length === 2 && WEEKEND_LIST.every((d, i) => norm[i] === d)) return "weekends";
+  return "custom";
+}
+
+export function daysForRoutinePreset(preset: RoutineDaysPreset): number[] | null {
+  if (preset === "every_day") return null;
+  if (preset === "weekdays") return [...WEEKDAY_LIST];
+  if (preset === "weekends") return [...WEEKEND_LIST];
+  return [0];
+}
+
+/** Check whether a RoutineEntry's weekday filter matches a JS Date or `0=Mon..6=Sun` day index. */
+export function matchesRoutineDayOfWeek(
+  days: readonly number[] | null | undefined,
+  dateOrMonZeroDay: Date | number
+): boolean {
+  const norm = normalizeRoutineDays(days);
+  if (!norm) return true;
+  const monDay =
+    typeof dateOrMonZeroDay === "number"
+      ? dateOrMonZeroDay
+      : (dateOrMonZeroDay.getUTCDay() + 6) % 7;
+  return norm.includes(monDay);
+}
+
+/** Return concise UI copy for weekday recurrence (`Every Day`, `Weekdays`, `Weekends`, `Sundays`, `Mon, Wed, Fri`). */
+export function formatRoutineDaysLabel(days?: readonly number[] | null): string {
+  const preset = detectRoutineDaysPreset(days);
+  if (preset === "every_day") return "Every Day";
+  if (preset === "weekdays") return "Weekdays";
+  if (preset === "weekends") return "Weekends";
+  const norm = normalizeRoutineDays(days) ?? [];
+  if (norm.length === 1) {
+    const singleNames = [
+      "Mondays",
+      "Tuesdays",
+      "Wednesdays",
+      "Thursdays",
+      "Fridays",
+      "Saturdays",
+      "Sundays",
+    ];
+    return singleNames[norm[0]] ?? "Custom";
+  }
+  return norm.map((d) => ROUTINE_DAY_SHORT_LABELS[d]).join(", ");
+}
+
+/** Check whether two routine entries collide on the same HH:MM and at least one shared day of week. */
+export function routineEntriesOverlap(a: RoutineEntry, b: RoutineEntry): boolean {
+  const ta = normalizeRoutineHhmm(a.target_time);
+  const tb = normalizeRoutineHhmm(b.target_time);
+  if (!ta || !tb || ta !== tb) return false;
+  const da = normalizeRoutineDays(a.days_of_week) ?? [0, 1, 2, 3, 4, 5, 6];
+  const db = new Set(normalizeRoutineDays(b.days_of_week) ?? [0, 1, 2, 3, 4, 5, 6]);
+  return da.some((d) => db.has(d));
+}
+
+/** Return row indices that collide with another row on overlapping `(target_time, days_of_week)`. */
+export function findRoutineScheduleOverlaps(entries: readonly RoutineEntry[]): Set<number> {
+  const overlapping = new Set<number>();
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      if (routineEntriesOverlap(entries[i], entries[j])) {
+        overlapping.add(i);
+        overlapping.add(j);
+      }
+    }
+  }
+  return overlapping;
+}
+
+/** Sort routine entries deterministically by `(hour, minute, earliestDay)`. */
+export function sortRoutineEntriesWithDays(entries: readonly RoutineEntry[]): RoutineEntry[] {
+  return [...entries].sort((a, b) => {
+    const ma = parseRoutineTimeMinutes(a.target_time) ?? 0;
+    const mb = parseRoutineTimeMinutes(b.target_time) ?? 0;
+    if (ma !== mb) return ma - mb;
+    const da = normalizeRoutineDays(a.days_of_week)?.[0] ?? -1;
+    const db = normalizeRoutineDays(b.days_of_week)?.[0] ?? -1;
+    return da - db;
+  });
+}
+
+/** Format linger minutes into readable text (`Pass through`, `10m`, `1h 30m`, `24h`). */
+export function formatLingerMinutes(minutes: number): string {
+  const m = Math.max(0, Math.min(10080, Math.round(minutes || 0)));
+  if (m === 0) return "Pass through";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
+}
+
+/** Parse user-typed linger input (`0`, `10m`, `1h 30m`, `01:30`, `24h`) into minutes `[0, 10080]`. */
+export function parseLingerInput(raw: string): number | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === "pass through" || trimmed === "none") return 0;
+  const hhmm = /^(\d{1,3}):([0-5]\d)$/.exec(trimmed);
+  if (hhmm) {
+    return Math.max(0, Math.min(10080, Number(hhmm[1]) * 60 + Number(hhmm[2])));
+  }
+  const hm = /^(?:(\d{1,3})\s*h)?\s*(?:(\d{1,4})\s*m)?$/.exec(trimmed);
+  if (hm && (hm[1] || hm[2])) {
+    const mins = (hm[1] ? Number(hm[1]) * 60 : 0) + (hm[2] ? Number(hm[2]) : 0);
+    return Math.max(0, Math.min(10080, mins));
+  }
+  const plain = Number(trimmed);
+  if (Number.isFinite(plain) && plain >= 0) {
+    return Math.max(0, Math.min(10080, Math.round(plain)));
+  }
+  return null;
+}
+
+/** Extract `RouteStop[]` from a MovementPlan (hydrating legacy `target_location_ids` + `dwell_minutes`). */
+export function getRouteStopsFromPlan(plan: MovementPlan | null | undefined): RouteStop[] {
+  if (!plan) return [];
+  if (plan.route_stops && plan.route_stops.length > 0) {
+    return plan.route_stops;
+  }
+  if (plan.target_location_ids.length > 0) {
+    const fallbackDwell = Math.max(0, plan.dwell_minutes ?? 0);
+    return plan.target_location_ids.map((location_id) => ({
+      location_id,
+      label: null,
+      linger_minutes: fallbackDwell,
+    }));
+  }
+  return [];
+}
+
+export function hasActiveRouteStops(plan: MovementPlan | null | undefined): boolean {
+  return getRouteStopsFromPlan(plan).length > 0;
+}
+
+export function isPlanInPartyStatus(plan: MovementPlan | null | undefined): boolean {
+  return Boolean(plan && PAUSED_IN_PARTY_STATUSES.includes(plan.status));
+}
+
+export function parseClockWeekdayIndex(worldTimestamp?: string | null): number | null {
+  const dt = parseWorldTimestamp(worldTimestamp);
+  if (!dt) return null;
+  return (dt.getUTCDay() + 6) % 7;
+}
+
+export function formatWorldClockWithWeekday(worldTimestamp?: string | null): string {
+  const dt = parseWorldTimestamp(worldTimestamp);
+  if (!dt) return (worldTimestamp || "").trim() || "Custom calendar";
+  const monDay = (dt.getUTCDay() + 6) % 7;
+  const dayLabel = ROUTINE_DAY_SHORT_LABELS[monDay] ?? "";
+  const hh = String(dt.getUTCHours()).padStart(2, "0");
+  const mm = String(dt.getUTCMinutes()).padStart(2, "0");
+  const datePart = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  return `${dayLabel} ${hh}:${mm} · ${datePart}`;
+}
+
+export function formatTravelMinutesCompact(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return "0m";
+  if (minutes < 1) return "< 1m";
+  const rounded = Math.round(minutes);
+  if (rounded < 60) return `${rounded}m`;
+  const h = Math.floor(rounded / 60);
+  const rem = rounded % 60;
+  return rem === 0 ? `${h}h` : `${h}h ${rem}m`;
+}
+
+export interface RouteLegEstimate {
+  reachable: boolean;
+  travelMinutes: number;
+  hops: number;
+  pathLocationIds: string[];
+}
+
+export function computeRouteLegEstimate(params: {
+  fromId: string | null | undefined;
+  toId: string | null | undefined;
+  edges: LocationEdge[];
+  unlockLore: boolean;
+  revealedEdgeIds?: string[];
+  knownSecretLinks?: MovementLinkOverride[];
+  bypassBlockedLinks?: MovementLinkOverride[];
+  unitSpeedModifier?: number;
+}): RouteLegEstimate {
+  const { fromId, toId, edges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier } =
+    params;
+  if (!fromId || !toId) {
+    return { reachable: false, travelMinutes: 0, hops: 0, pathLocationIds: [] };
+  }
+  if (fromId === toId) {
+    return { reachable: true, travelMinutes: 0, hops: 0, pathLocationIds: [fromId] };
+  }
+  const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(edges, revealedEdgeIds);
+  const filteredEdges = unlockLore
+    ? edges
+    : edges.filter((edge) => isMovementEdgeRevealed(edge, revealedIds, revealedPairs));
+  const res = computeShortestPathForPlan(fromId, toId, filteredEdges, {
+    unitSpeedModifier: unitSpeedModifier ?? 1.0,
+    knownSecretLinks: unlockLore ? knownSecretLinks : [],
+    bypassBlockedLinks,
+  });
+  if (!res) {
+    return { reachable: false, travelMinutes: 0, hops: 0, pathLocationIds: [] };
+  }
+  return {
+    reachable: true,
+    travelMinutes: res.minutes,
+    hops: Math.max(0, res.waypoints.length - 1),
+    pathLocationIds: res.waypoints,
+  };
+}
+
+/** Find the party belonging to `characterId`, prioritizing any non-empty party. */
+export function findCharacterParty(
+  characterId: string,
+  parties: readonly PartyRecord[]
+): PartyRecord | null {
+  return parties.find((p) => p.member_ids.includes(characterId)) ?? null;
+}

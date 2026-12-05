@@ -84,6 +84,8 @@ export interface CanvasLocationNodesProps {
   onSelectEdgePair?: (edgeId: string) => void;
   locationOccupantsById?: Record<string, MapOccupantItem[]>;
   externalFocusHighlight?: ExternalMapFocusHighlight | null;
+  pickerMode?: boolean;
+  onPickerLocationDoubleClick?: (locationId: string) => void;
 }
 
 export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
@@ -95,6 +97,7 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
   portHitCircleRadius, pendingTapTargetRef, setNodeDrag, setLinkDrag, setPortReassignDrag,
   svgRef, viewportGroupRef, pan, zoom, viewBox, handleSvgContextMenu,
   onReassignEdgeSlot, onSelectEdgePair, locationOccupantsById, externalFocusHighlight,
+  pickerMode = false, onPickerLocationDoubleClick,
 }) => (
   <>
               {/* Visible Level 0 Location & Passage Hub Nodes */}
@@ -265,6 +268,12 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                       onContextMenu={(e) =>
                         handleSvgContextMenu(e, { kind: "location", id: loc.id })
                       }
+                      onDoubleClick={(e) => {
+                        if (pickerMode && onPickerLocationDoubleClick) {
+                          e.stopPropagation();
+                          onPickerLocationDoubleClick(loc.id);
+                        }
+                      }}
                     >
                       {isFocusHighlighted && (
                         <circle

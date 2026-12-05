@@ -93,6 +93,10 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
   reconcilePreview = null,
   onApplyReconcilePreview,
   onCancelReconcilePreview,
+  pickerMode = false,
+  onPickerLocationClick,
+  onPickerLocationDoubleClick,
+  pickerPreviewOverlay,
 }) => {
   const {
     isPanning,
@@ -150,6 +154,9 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
     onSelectEdgePair,
     onSelectEdgeBundle,
     handleUpdateEdgeDistance,
+    pickerMode,
+    onPickerLocationClick,
+    drillIntoContainer,
   });
 
   const {
@@ -407,6 +414,8 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
             onReassignEdgeSlot={onReassignEdgeSlot}
             projectedPresence={effectiveProjectedPresence}
             externalFocusHighlight={externalFocusHighlight}
+            pickerMode={pickerMode}
+            onPickerLocationDoubleClick={onPickerLocationDoubleClick}
           />
 
           <CanvasEdgeQuickDeleteLayer
@@ -435,6 +444,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
             renderedEdges={renderedEdges}
             externalFocusHighlight={externalFocusHighlight}
           />
+          {pickerPreviewOverlay}
         </g>
       </svg>
 

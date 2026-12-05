@@ -1,4 +1,5 @@
 import {
+  isPlanPausedInParty,
   SECRET_ROUTINE_LOCATION_SENTINEL,
   USER_PARTY_MEMBER_ID,
   type CharacterRecord,
@@ -554,11 +555,14 @@ export function evaluateRoutinePlanDisplay(params: {
     };
   }
 
-  if (plan.status === "paused_in_player_party") {
+  if (isPlanPausedInParty(plan)) {
+    const inPlayer = plan.status === "paused_in_player_party";
     return {
       ...empty,
-      elsewhereLabel: "Paused (in your party)",
-      codexSummary: "Routine paused while traveling in your party",
+      elsewhereLabel: inPlayer ? "Paused (in your party)" : "Paused (in NPC party)",
+      codexSummary: inPlayer
+        ? "Routine paused while traveling in your party"
+        : "Routine paused while traveling in an NPC party",
     };
   }
 
@@ -788,7 +792,8 @@ export function formatTransitStatusLabel(
   edges?: LocationEdge[]
 ): string {
   if (!plan) return "";
-  if (plan.mode === "routine" && (plan.routine_entries?.length ?? 0) > 0) {
+  const routeStops = plan.route_stops ?? [];
+  if (routeStops.length === 0 && plan.target_location_ids.length === 0 && (plan.routine_entries?.length ?? 0) > 0) {
     return evaluateRoutinePlanDisplay({
       plan,
       currentLocationId,
@@ -808,7 +813,9 @@ export function formatTransitStatusLabel(
   switch (plan.status) {
     case "moving": {
       const targetId =
-        plan.target_location_ids[plan.target_index] ?? plan.target_location_ids[0];
+        routeStops[plan.target_index]?.location_id ??
+        plan.target_location_ids[plan.target_index] ??
+        plan.target_location_ids[0];
       if (targetId && (!allowedLocationIds || allowedLocationIds.has(targetId))) {
         return `Heading to ${locNameById[targetId] || targetId}`;
       }
@@ -820,6 +827,8 @@ export function formatTransitStatusLabel(
       return "Paused (on scene)";
     case "paused_in_player_party":
       return "Paused (in your party)";
+    case "paused_in_npc_party":
+      return "Paused (in NPC party)";
     case "arrived":
       return "Arrived";
     case "blocked":
@@ -893,54 +902,45 @@ export interface UnitMovementOverlayData {
   waypointPairs: Array<{ fromId: string; toId: string }>;
 }
 
-function collectOverlayWaypointPairs(
+function pushShortestLegPairs(
+  fromId: string,
+  toId: string,
+  edges: LocationEdge[],
   plan: MovementPlan,
-  currentLocationId: string,
-  edges: LocationEdge[]
-): Array<{ fromId: string; toId: string }> {
+  pushPair: (a: string, b: string) => void
+) {
+  if (!fromId || !toId || fromId === toId) return;
+  const res = computeShortestPathForPlan(fromId, toId, edges, {
+    unitSpeedModifier: plan.unit_speed_modifier,
+    bypassBlockedLinks: plan.bypass_blocked_links,
+    knownSecretLinks: plan.known_secret_links,
+  });
+  if (res) {
+    for (let i = 0; i < res.waypoints.length - 1; i++) pushPair(res.waypoints[i], res.waypoints[i + 1]);
+  }
+}
+
+function collectOverlayWaypointPairs(plan: MovementPlan, currentLocationId: string, edges: LocationEdge[]) {
   const pairs: Array<{ fromId: string; toId: string }> = [];
   const seen = new Set<string>();
   const pushPair = (fromId: string, toId: string) => {
     if (!fromId || !toId || fromId === toId) return;
     const key = `${fromId}->${toId}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      pairs.push({ fromId, toId });
-    }
+    if (!seen.has(key)) { seen.add(key); pairs.push({ fromId, toId }); }
   };
-  for (let i = 0; i < plan.waypoints.length - 1; i++) {
-    pushPair(plan.waypoints[i], plan.waypoints[i + 1]);
-  }
-  if (plan.mode === "routine" && plan.routine_entries && plan.routine_entries.length > 0) {
-    const validStops = plan.routine_entries
-      .map((e) => e.location_id)
-      .filter((lid) => lid && !isSecretRoutineLocationId(lid));
-    if (validStops.length === 1 && currentLocationId && currentLocationId !== validStops[0]) {
-      const res = computeShortestPathForPlan(currentLocationId, validStops[0], edges, {
-        unitSpeedModifier: plan.unit_speed_modifier,
-        bypassBlockedLinks: plan.bypass_blocked_links,
-        knownSecretLinks: plan.known_secret_links,
-      });
-      if (res) {
-        for (let i = 0; i < res.waypoints.length - 1; i++) {
-          pushPair(res.waypoints[i], res.waypoints[i + 1]);
-        }
-      }
+  for (let i = 0; i < plan.waypoints.length - 1; i++) pushPair(plan.waypoints[i], plan.waypoints[i + 1]);
+  const activeRouteIds = (plan.route_stops?.length ? plan.route_stops.map((s) => s.location_id) : plan.target_location_ids)
+    .filter((lid) => lid && !isSecretRoutineLocationId(lid));
+  if (activeRouteIds.length > 0) {
+    const seq = [currentLocationId, ...activeRouteIds].filter(Boolean);
+    for (let i = 0; i < seq.length - 1; i++) pushShortestLegPairs(seq[i], seq[i + 1], edges, plan, pushPair);
+  } else if (plan.routine_entries && plan.routine_entries.length > 0) {
+    const validStops = plan.routine_entries.map((e) => e.location_id).filter((lid) => lid && !isSecretRoutineLocationId(lid));
+    if (validStops.length === 1 && currentLocationId) {
+      pushShortestLegPairs(currentLocationId, validStops[0], edges, plan, pushPair);
     } else if (validStops.length >= 2) {
       for (let i = 0; i < validStops.length; i++) {
-        const src = validStops[i];
-        const dst = validStops[(i + 1) % validStops.length];
-        if (src === dst) continue;
-        const res = computeShortestPathForPlan(src, dst, edges, {
-          unitSpeedModifier: plan.unit_speed_modifier,
-          bypassBlockedLinks: plan.bypass_blocked_links,
-          knownSecretLinks: plan.known_secret_links,
-        });
-        if (res) {
-          for (let j = 0; j < res.waypoints.length - 1; j++) {
-            pushPair(res.waypoints[j], res.waypoints[j + 1]);
-          }
-        }
+        pushShortestLegPairs(validStops[i], validStops[(i + 1) % validStops.length], edges, plan, pushPair);
       }
     }
   }
@@ -981,7 +981,7 @@ export function buildUnitMovementOverlays(
   }
 
   for (const [cid, st] of Object.entries(characterStates)) {
-    if (partyMemberIds.has(cid) || !st.movement_plan) continue;
+    if (partyMemberIds.has(cid) || !st.movement_plan || isPlanPausedInParty(st.movement_plan)) continue;
     const plan = st.movement_plan;
     const inTransitEdge =
       plan.in_transit && plan.waypoints.length >= 2
@@ -1005,26 +1005,23 @@ export function buildUnitMovementOverlays(
   return overlays;
 }
 
-export function getPlayerArrivalEventsFromTurn(
+export const getPlayerArrivalEventsFromTurn = (
   postTurn: PostTurnStateDelta | null | undefined
-): MovementEvent[] {
-  const events = postTurn?.party_event_delta?.movement_events;
-  if (!events || events.length === 0) return [];
-  return events.filter((ev) => ev.kind === "arrived_at_player_location");
-}
+): MovementEvent[] =>
+  (postTurn?.party_event_delta?.movement_events ?? []).filter(
+    (ev) => ev.kind === "arrived_at_player_location"
+  );
 
-export function getExcusedDepartureEventsFromTurn(
+export const getExcusedDepartureEventsFromTurn = (
   postTurn: PostTurnStateDelta | null | undefined
-): MovementEvent[] {
-  const events = postTurn?.party_event_delta?.movement_events;
-  if (!events || events.length === 0) return [];
-  return events.filter((ev) => ev.kind === "excused_departure");
-}
+): MovementEvent[] =>
+  (postTurn?.party_event_delta?.movement_events ?? []).filter(
+    (ev) => ev.kind === "excused_departure"
+  );
 
-export function getAutoExtractedRoutineEventsFromTurn(
+export const getAutoExtractedRoutineEventsFromTurn = (
   postTurn: PostTurnStateDelta | null | undefined
-): MovementEvent[] {
-  const events = postTurn?.party_event_delta?.movement_events;
-  if (!events || events.length === 0) return [];
-  return events.filter((ev) => ev.kind === "auto_extracted_routine");
-}
+): MovementEvent[] =>
+  (postTurn?.party_event_delta?.movement_events ?? []).filter(
+    (ev) => ev.kind === "auto_extracted_routine"
+  );

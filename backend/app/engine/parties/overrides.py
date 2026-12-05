@@ -13,7 +13,14 @@ from app.engine.parties.lifecycle import (
     get_co_located_player_party_npcs,
     reconcile_parties_strict_colocation,
 )
-from app.schemas.party import LocationOverrideMoveMode, MovementPlan, PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import (
+    LocationOverrideMoveMode,
+    MovementPlan,
+    PartyRecord,
+    USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
+    pause_plan_in_party,
+)
 from app.schemas.world import LocationEdge
 
 
@@ -206,28 +213,18 @@ def resolve_location_override_movement(
 
     if updated_char_plans_out is not None:
         for npc_cid in npc_party_member_ids:
-            if (prior_char_movement_plans or {}).get(npc_cid) is not None:
-                updated_char_plans_out[npc_cid] = None
+            prior_npc_plan = (prior_char_movement_plans or {}).get(npc_cid)
+            if prior_npc_plan is not None:
+                updated_char_plans_out[npc_cid] = pause_plan_in_party(
+                    prior_npc_plan, "paused_in_npc_party"
+                )
         all_solo_cids = set(prior_char_movement_plans or {}) | set(split_transfers) | set(end_locs)
         for cid in all_solo_cids:
             if cid in reconciled_member_ids:
                 continue
-            if cid in split_transfers:
-                updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
-                    split_transfers[cid],
-                    end_locs.get(cid, old_loc_id),
-                    eff_edges,
-                    valid_location_ids=eff_valid,
-                    player_location_id=target_loc_id,
-                    force_resume=True,
-                    world_timestamp=world_timestamp,
-                )
-                continue
             prior_plan = (prior_char_movement_plans or {}).get(cid)
-            if prior_plan is None:
-                continue
             c_loc = end_locs.get(cid, old_loc_id)
-            if prior_plan.status == "paused_in_player_party":
+            if prior_plan is not None and is_plan_paused_in_party(prior_plan):
                 updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
                     prior_plan,
                     c_loc,
@@ -237,7 +234,21 @@ def resolve_location_override_movement(
                     force_resume=True,
                     world_timestamp=world_timestamp,
                 )
-            elif not prior_plan.in_transit:
+                continue
+            if cid in split_transfers and prior_plan is None:
+                updated_char_plans_out[cid] = reroute_movement_plan_after_relocation(
+                    split_transfers[cid],
+                    c_loc,
+                    eff_edges,
+                    valid_location_ids=eff_valid,
+                    player_location_id=target_loc_id,
+                    force_resume=True,
+                    world_timestamp=world_timestamp,
+                )
+                continue
+            if prior_plan is None:
+                continue
+            if not prior_plan.in_transit:
                 matched_s, synced_solo_plan = _sync_relocated_non_transit_plan(
                     prior_plan,
                     unit_location_id=c_loc,

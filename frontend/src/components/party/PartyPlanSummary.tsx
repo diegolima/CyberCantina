@@ -6,6 +6,7 @@ import {
   formatTransitStatusLabel,
   isSecretRoutineLocationId,
 } from "../../utils/movementHelpers";
+import { getRouteStopsFromPlan } from "../../utils/scheduleHelpers";
 
 export interface PartyPlanSummaryProps {
   plan: NonNullable<PartyRecord["movement_plan"]>;
@@ -26,8 +27,11 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
   locNameById,
   playerReachableIds,
 }) => {
-  const isRoutine = plan.mode === "routine" && (plan.routine_entries?.length ?? 0) > 0;
-  const display = isRoutine
+  const routeStops = getRouteStopsFromPlan(plan);
+  const hasRoute = routeStops.length > 0;
+  const routineEntries = plan.routine_entries ?? [];
+  const isRoutineActive = !hasRoute && routineEntries.length > 0;
+  const display = isRoutineActive
     ? evaluateRoutinePlanDisplay({
         plan,
         currentLocationId,
@@ -60,9 +64,14 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <span className="movement-status-badge">
-          {isRoutine ? <Clock size={10} /> : <Route size={10} />}
+          {isRoutineActive ? <Clock size={10} /> : <Route size={10} />}
           <span>{statusText}</span>
         </span>
+        {hasRoute && routineEntries.length > 0 && (
+          <span className="schedule-mini-chip" title="Resumes Routine once this Route finishes">
+            then Routine ({routineEntries.length})
+          </span>
+        )}
         {display?.herePill && (
           <span
             className={`schedule-pill ${
@@ -76,9 +85,9 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
           </span>
         )}
       </div>
-      {isRoutine && (
+      {isRoutineActive && (
         <div className="routine-stop-chips">
-          {(plan.routine_entries ?? []).map((entry, idx) => {
+          {routineEntries.map((entry, idx) => {
             const hiddenStop =
               isSecretRoutineLocationId(entry.location_id) ||
               (playerReachableIds !== undefined && !playerReachableIds.has(entry.location_id));

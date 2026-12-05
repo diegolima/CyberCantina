@@ -21,7 +21,13 @@ from app.engine.movement.routing import (
     compute_shortest_path,
 )
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
-from app.schemas.party import MovementEvent, MovementPlan, MovementPlanStatus, RoutineEntry
+from app.schemas.party import (
+    MovementEvent,
+    MovementPlan,
+    MovementPlanStatus,
+    RoutineEntry,
+    is_plan_paused_in_party,
+)
 from app.schemas.world import LocationEdge
 
 RoutineEventKind = Literal[
@@ -414,7 +420,11 @@ def _step_routine_tick(
                 new_player_location_id,
                 active_target_index=state.target_index,
             ):
-                excess_days = max(0, int(span_minutes // 1440.0) - 1)
+                if all(e.days_of_week is None for e in entries):
+                    excess_days = max(0, int(span_minutes // 1440.0) - 1)
+                else:
+                    excess_weeks = max(0, int(span_minutes // 10080.0) - 1)
+                    excess_days = excess_weeks * 7
                 if excess_days > 0:
                     state.cur_clock = state.cur_clock + timedelta(days=excess_days)
                     state.arr_dt = state.arr_dt + timedelta(days=excess_days)
@@ -650,7 +660,7 @@ def advance_routine_movement_plan(
     allow_initial_co_located_departure: bool = False,
 ) -> tuple[str, MovementPlan, list[MovementEvent]]:
     """Advance one Mode 2 daily clock routine unit deterministically."""
-    if plan.status == "paused_in_player_party":
+    if is_plan_paused_in_party(plan):
         return current_location_id, plan, []
     entries = list(plan.routine_entries)
     if not entries:

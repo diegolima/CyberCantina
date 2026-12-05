@@ -25,6 +25,7 @@ export type CodexCharacterSubtab =
   | "memories"
   | "inventory"
   | "current"
+  | "schedule"
   | "media";
 
 export type CodexFocusRequest =

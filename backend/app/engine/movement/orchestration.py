@@ -16,7 +16,14 @@ from app.engine.movement.routing import (
 )
 from app.engine.world_clock import parse_world_timestamp
 from app.schemas.character import CharacterStateSnapshot
-from app.schemas.party import MovementEvent, MovementPlan, PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import (
+    MovementEvent,
+    MovementPlan,
+    PartyRecord,
+    USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
+    pause_plan_in_party,
+)
 from app.schemas.world import LocationEdge, LocationNode
 
 
@@ -38,7 +45,7 @@ def execute_excused_departure_step(
     new_world_timestamp: str | None,
 ) -> tuple[str, MovementPlan, list[MovementEvent]]:
     """Deterministically execute smart catch-up and step off-scene when an overdue Mode 2 unit excuses itself."""
-    if plan.mode != "routine" or not plan.routine_entries or plan.status == "paused_in_player_party":
+    if plan.route_stops or plan.mode != "routine" or not plan.routine_entries or is_plan_paused_in_party(plan):
         return current_location_id, plan, []
     anchor_ts = prev_world_timestamp or new_world_timestamp
     if parse_world_timestamp(anchor_ts) is None:
@@ -153,7 +160,11 @@ def get_in_transit_character_ids(
                 if mid != USER_PARTY_MEMBER_ID:
                     in_transit_ids.add(mid)
     for cid, st in (character_states or {}).items():
-        if st.movement_plan is not None and st.movement_plan.in_transit:
+        if (
+            st.movement_plan is not None
+            and st.movement_plan.in_transit
+            and not is_plan_paused_in_party(st.movement_plan)
+        ):
             in_transit_ids.add(cid)
     return in_transit_ids
 
@@ -294,7 +305,7 @@ def _advance_solo_units(
     for cid, snap in character_states.items():
         if cid in npc_party_member_ids or cid in player_party_member_ids:
             continue
-        if snap.movement_plan is None:
+        if snap.movement_plan is None or is_plan_paused_in_party(snap.movement_plan):
             continue
         skip_now, is_delay_hold = _resolve_unit_skip_or_hold(
             snap.movement_plan,
@@ -407,11 +418,19 @@ def advance_all_offscreen_movements(
         all_events=all_events,
     )
 
-    # Clear stray solo plans ONLY for members currently belonging to an NPC party.
+    # Preserve and pause personal schedules while members belong to any party (never wipe).
     for mid in npc_party_member_ids:
         prev_st = character_states.get(mid)
         if prev_st is not None and prev_st.movement_plan is not None:
-            updated_char_plans[mid] = None
+            paused = pause_plan_in_party(prev_st.movement_plan, "paused_in_npc_party")
+            if paused != prev_st.movement_plan:
+                updated_char_plans[mid] = paused
+    for mid in player_party_member_ids:
+        prev_st = character_states.get(mid)
+        if prev_st is not None and prev_st.movement_plan is not None:
+            paused = pause_plan_in_party(prev_st.movement_plan, "paused_in_player_party")
+            if paused != prev_st.movement_plan:
+                updated_char_plans[mid] = paused
 
     _advance_solo_units(
         character_states=character_states,

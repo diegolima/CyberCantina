@@ -1004,6 +1004,26 @@
   .character-world-badge-label {
     max-width: 140px;
   }
+
+  .schedule-status-strip,
+  .schedule-save-bar,
+  .schedule-party-warning,
+  .map-picker-single-summary,
+  .map-picker-multi-summary {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .map-picker-modal {
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  .route-stops-table th:nth-child(3),
+  .route-stops-table td:nth-child(3) {
+    min-width: 90px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

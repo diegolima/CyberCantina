@@ -23,11 +23,11 @@ from app.schemas.party import (
     LocationOverrideMoveMode,
     MovementLinkOverride,
     MovementPlanMode,
+    RouteStop,
     RoutineEntry,
     StartingNpcPartySpec,
     StartingRoutineSpec,
-    format_routine_hhmm,
-    parse_routine_hhmm,
+    _sort_and_validate_routine_entries,
 )
 from fastapi import APIRouter
 from pydantic import (
@@ -98,35 +98,50 @@ class CharacterLocationOverrideRequest(BaseModel):
 
 class MovementPlanUpdateRequest(BaseModel):
     clear: bool = False
-    mode: MovementPlanMode = "manual"
-    target_location_ids: list[str] = Field(default_factory=list, max_length=64)
-    routine_entries: list[RoutineEntry] = Field(default_factory=list, max_length=48)
-    loop: bool = False
-    dwell_minutes: int = Field(default=0, ge=0, le=10080)
-    unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
-    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
-    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+    clear_route: bool = False
+    clear_routine: bool = False
+    mode: MovementPlanMode | None = None
+    target_location_ids: list[str] | None = Field(default=None, max_length=64)
+    route_stops: list[RouteStop] | None = Field(default=None, max_length=64)
+    routine_entries: list[RoutineEntry] | None = Field(default=None, max_length=48)
+    loop: bool | None = None
+    dwell_minutes: int | None = Field(default=None, ge=0, le=10080)
+    unit_speed_modifier: float | None = Field(default=None, ge=0.25, le=10.0)
+    known_secret_links: list[MovementLinkOverride] | None = Field(default=None, max_length=64)
+    bypass_blocked_links: list[MovementLinkOverride] | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def _validate_routine_mode(self) -> MovementPlanUpdateRequest:
-        if self.clear or self.mode != "routine":
+        if self.clear:
             return self
-        if not self.routine_entries:
+        if self.routine_entries:
+            self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
+        if (
+            self.mode == "routine"
+            and self.route_stops is None
+            and self.target_location_ids is None
+            and not self.routine_entries
+            and not self.clear_route
+            and not self.clear_routine
+        ):
             raise ValueError("Daily routines require at least one scheduled stop.")
-        seen_times: set[str] = set()
-        keyed: list[tuple[tuple[int, int], RoutineEntry]] = []
-        for entry in self.routine_entries:
-            hm = parse_routine_hhmm(entry.target_time)
-            norm = format_routine_hhmm(*hm)
-            if norm in seen_times:
-                raise ValueError(
-                    f"Duplicate routine time '{norm}'; each stop must have a unique HH:MM."
-                )
-            seen_times.add(norm)
-            keyed.append((hm, entry))
-        keyed.sort(key=lambda item: item[0])
-        self.routine_entries = [item[1] for item in keyed]
         return self
+
+    def to_repo_kwargs(self) -> dict[str, Any]:
+        return {
+            "clear": self.clear,
+            "clear_route": self.clear_route,
+            "clear_routine": self.clear_routine,
+            "mode": self.mode,
+            "target_location_ids": self.target_location_ids,
+            "route_stops": self.route_stops,
+            "routine_entries": self.routine_entries,
+            "loop": self.loop,
+            "dwell_minutes": self.dwell_minutes,
+            "unit_speed_modifier": self.unit_speed_modifier,
+            "known_secret_links": self.known_secret_links,
+            "bypass_blocked_links": self.bypass_blocked_links,
+        }
 
 
 class PartyCreateRequest(BaseModel):

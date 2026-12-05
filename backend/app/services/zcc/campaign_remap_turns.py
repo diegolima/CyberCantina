@@ -318,6 +318,19 @@ def _remap_gm_movement_proposals_json(raw_json: Any, id_remap: dict[str, str]) -
                 if mapped_tid:
                     new_targets.append(str(mapped_tid))
             draft_copy["target_location_ids"] = new_targets
+        raw_stops = draft_copy.get("route_stops")
+        if isinstance(raw_stops, list):
+            new_stops: list[Any] = []
+            for st_item in raw_stops:
+                if not isinstance(st_item, dict):
+                    continue
+                st_copy = dict(st_item)
+                raw_loc = str(st_copy.get("location_id") or "")
+                mapped_loc = "__secret__" if raw_loc == "__secret__" else id_remap.get(raw_loc)
+                if mapped_loc:
+                    st_copy["location_id"] = str(mapped_loc)
+                    new_stops.append(st_copy)
+            draft_copy["route_stops"] = new_stops
         raw_entries = draft_copy.get("routine_entries")
         if isinstance(raw_entries, list):
             new_entries: list[Any] = []

@@ -21,17 +21,22 @@ import type {
   LocationNode,
   MovementPlanMode,
   PartyRecord,
+  RouteStop,
   RoutineEntry,
 } from "../../types";
 import {
   computeNonSecretReachableLocationIds,
-  hasDuplicateRoutineTimes,
   hasInvalidRoutineTimes,
   isSecretRoutineLocationId,
   isWorldClockParseable,
   normalizeRoutineHhmm,
-  sortRoutineEntries,
 } from "../../utils/movementHelpers";
+import {
+  LINGER_PRESETS,
+  findRoutineScheduleOverlaps,
+  formatLingerMinutes,
+  sortRoutineEntriesWithDays,
+} from "../../utils/scheduleHelpers";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 
 const EMPTY_LOCATIONS: LocationNode[] = [];
@@ -75,10 +80,19 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   onCancel,
   onOpenPartyModal,
 }) => {
+  const hydrateRouteStops = (draft: GmMovementPlanProposalDraft): RouteStop[] =>
+    draft.route_stops && draft.route_stops.length > 0
+      ? draft.route_stops.map((s) => ({ ...s }))
+      : (draft.target_location_ids ?? []).map((id) => ({
+          location_id: id,
+          label: null,
+          linger_minutes: draft.dwell_minutes ?? 0,
+        }));
+
   const [action, setAction] = useState<GmMovementPlanAction>(proposal.draft.action);
   const [mode, setMode] = useState<MovementPlanMode>(proposal.draft.mode);
-  const [targetLocationIds, setTargetLocationIds] = useState<string[]>(
-    proposal.draft.target_location_ids ?? []
+  const [routeStops, setRouteStops] = useState<RouteStop[]>(() =>
+    hydrateRouteStops(proposal.draft)
   );
   const [routineEntries, setRoutineEntries] = useState<RoutineEntry[]>(
     proposal.draft.routine_entries ?? []
@@ -96,7 +110,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   useEffect(() => {
     setAction(proposal.draft.action);
     setMode(proposal.draft.mode);
-    setTargetLocationIds(proposal.draft.target_location_ids ?? []);
+    setRouteStops(hydrateRouteStops(proposal.draft));
     setRoutineEntries(proposal.draft.routine_entries ?? []);
     setLoop(Boolean(proposal.draft.loop));
     setDwellMinutes(String(proposal.draft.dwell_minutes ?? 0));
@@ -176,13 +190,13 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     if (pendingWaypointId && allowedLocationIds.has(pendingWaypointId)) {
       return pendingWaypointId;
     }
-    const lastId = targetLocationIds[targetLocationIds.length - 1];
+    const lastId = routeStops[routeStops.length - 1]?.location_id;
     return (
       allowedLocations.find((l) => l.id !== lastId)?.id ??
       allowedLocations[0]?.id ??
       ""
     );
-  }, [pendingWaypointId, allowedLocationIds, allowedLocations, targetLocationIds]);
+  }, [pendingWaypointId, allowedLocationIds, allowedLocations, routeStops]);
 
   if (proposal.status === "confirmed") {
     return (
@@ -225,7 +239,8 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     );
   }
 
-  const isClearAction = action === "clear";
+  const isClearAction =
+    action === "clear" || action === "clear_route" || action === "clear_routine";
   const hasSecretStopsInDraft =
     !isClearAction &&
     (routineEntries.some(
@@ -235,12 +250,12 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
           visibleLocations.length > 0 &&
           !allowedLocationIds.has(e.location_id))
     ) ||
-      targetLocationIds.some(
-        (id) =>
-          isSecretRoutineLocationId(id) ||
+      routeStops.some(
+        (s) =>
+          isSecretRoutineLocationId(s.location_id) ||
           (!unlockLore &&
             visibleLocations.length > 0 &&
-            !allowedLocationIds.has(id))
+            !allowedLocationIds.has(s.location_id))
       ));
   const isHiddenRedacted = Boolean(
     !unlockLore && (proposal.has_hidden_secret_stops || hasSecretStopsInDraft)
@@ -261,16 +276,17 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     if (hasSecretStopsInDraft) {
       validationProblem =
         "Draft references hidden/unrevealed locations. Replace or remove redacted stops (or enable GM Mode) before applying.";
-    } else if (mode === "routine") {
-      if (routineEntries.length === 0) {
-        validationProblem = "At least 1 daily routine stop is required.";
-      } else if (hasInvalidRoutineTimes(routineEntries)) {
+    } else if (routineEntries.length === 0 && routeStops.length === 0) {
+      validationProblem =
+        mode === "routine"
+          ? "At least 1 daily routine stop is required."
+          : "At least 1 route stop is required.";
+    } else if (routineEntries.length > 0) {
+      if (hasInvalidRoutineTimes(routineEntries)) {
         validationProblem = "All routine stop times must be valid 24-hour HH:MM values.";
-      } else if (hasDuplicateRoutineTimes(routineEntries)) {
-        validationProblem = "Duplicate routine stop times are not allowed.";
+      } else if (findRoutineScheduleOverlaps(routineEntries).size > 0) {
+        validationProblem = "Overlapping routine time and weekday stops are not allowed.";
       }
-    } else if (targetLocationIds.length === 0) {
-      validationProblem = "At least 1 waypoint location is required.";
     }
   }
 
@@ -278,12 +294,12 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
 
   const handleMoveWaypoint = (idx: number, delta: -1 | 1) => {
     const nextIdx = idx + delta;
-    if (nextIdx < 0 || nextIdx >= targetLocationIds.length) return;
-    const copy = [...targetLocationIds];
+    if (nextIdx < 0 || nextIdx >= routeStops.length) return;
+    const copy = [...routeStops];
     const tmp = copy[idx];
     copy[idx] = copy[nextIdx];
     copy[nextIdx] = tmp;
-    setTargetLocationIds(copy);
+    setRouteStops(copy);
     if (localError) setLocalError(null);
   };
 
@@ -295,25 +311,28 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     }
     setLocalError(null);
     const cleanedRoutine =
-      !isClearAction && mode === "routine"
-        ? sortRoutineEntries(
+      action !== "clear" && action !== "clear_routine" && routineEntries.length > 0
+        ? sortRoutineEntriesWithDays(
             routineEntries.map((entry) => ({
               target_time: normalizeRoutineHhmm(entry.target_time) ?? entry.target_time.trim(),
               location_id: entry.location_id,
               label: entry.label?.trim() ? entry.label.trim() : null,
+              days_of_week: entry.days_of_week ?? null,
             }))
           )
         : [];
-    const cleanedWaypoints =
-      !isClearAction && mode === "manual" ? [...targetLocationIds] : [];
+    const cleanedStops =
+      action !== "clear" && action !== "clear_route" ? routeStops.map((s) => ({ ...s })) : [];
+    const cleanedWaypoints = cleanedStops.map((s) => s.location_id);
     onConfirm?.({
       ...proposal.draft,
       action,
-      mode: !isClearAction ? mode : proposal.draft.mode,
+      mode: !isClearAction ? (cleanedStops.length > 0 ? "manual" : "routine") : proposal.draft.mode,
       target_location_ids: cleanedWaypoints,
+      route_stops: cleanedStops,
       routine_entries: cleanedRoutine,
-      loop: !isClearAction && mode === "manual" ? loop : false,
-      dwell_minutes: !isClearAction && mode === "manual" ? clampedDwell : 0,
+      loop: cleanedStops.length > 0 ? loop : false,
+      dwell_minutes: cleanedStops[0]?.linger_minutes ?? clampedDwell,
       unit_speed_modifier: clampedSpeed,
     });
   };
@@ -334,11 +353,15 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
             <Route size={14} color="var(--accent-amber)" />
           )}
           <strong>
-            {isClearAction
-              ? "Proposed Movement Plan Removal"
+            {action === "clear"
+              ? "Proposed Schedule Removal"
+              : action === "clear_route"
+              ? "Proposed Route Removal"
+              : action === "clear_routine"
+              ? "Proposed Routine Removal"
               : mode === "routine"
-                ? "Proposed Daily Routine"
-                : "Proposed Waypoint Route"}
+              ? "Proposed Daily Routine"
+              : "Proposed Waypoint Route"}
           </strong>
         </div>
         <span className="gm-movement-unit-pill">
@@ -425,9 +448,11 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
 
       {isClearAction ? (
         <div className="gm-movement-clear-summary">
-          Clearing the active movement plan leaves{" "}
-          <strong>{proposal.draft.unit_name}</strong> stationary at their current
-          location until assigned a new route or schedule.
+          {action === "clear_route"
+            ? `Clearing the active Route returns ${proposal.draft.unit_name} to their underlying Routine.`
+            : action === "clear_routine"
+            ? `Clearing the underlying Routine removes recurring checkpoints for ${proposal.draft.unit_name}.`
+            : `Clearing the schedule leaves ${proposal.draft.unit_name} stationary at their current location until assigned a new route or routine.`}
         </div>
       ) : mode === "routine" ? (
         <RoutineStopsEditor
@@ -452,22 +477,44 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
         />
       ) : (
         <div className="gm-movement-waypoints-editor">
-          {targetLocationIds.length > 0 ? (
+          {routeStops.length > 0 ? (
             <div className="gm-movement-waypoints-list">
-              {targetLocationIds.map((locId, idx) => {
-                const isHidden = isSecretRoutineLocationId(locId);
+              {routeStops.map((stop, idx) => {
+                const isHidden = isSecretRoutineLocationId(stop.location_id);
                 const locLabel = isHidden
                   ? "Hidden / Unrevealed Location"
-                  : locNameById[locId] ?? locId;
+                  : locNameById[stop.location_id] ?? stop.location_id;
                 return (
                   <div
-                    key={`${locId}-${idx}`}
+                    key={`${stop.location_id}-${idx}`}
                     className={`gm-movement-waypoint-row${
                       isHidden ? " gm-movement-waypoint-row--redacted" : ""
                     }`}
                   >
                     <span className="gm-movement-waypoint-idx">{idx + 1}.</span>
-                    <span className="gm-movement-waypoint-name">{locLabel}</span>
+                    <span className="gm-movement-waypoint-name">
+                      {locLabel}
+                      {stop.label ? ` · ${stop.label}` : ""} ({formatLingerMinutes(stop.linger_minutes)})
+                    </span>
+                    <select
+                      aria-label={`Waypoint ${idx + 1} linger`}
+                      className="field-select"
+                      style={{ width: "auto", fontSize: "0.72rem", padding: "2px 4px" }}
+                      value={String(stop.linger_minutes)}
+                      disabled={isBusy}
+                      onChange={(e) => {
+                        const mins = Number(e.target.value) || 0;
+                        setRouteStops((prev) =>
+                          prev.map((s, i) => (i === idx ? { ...s, linger_minutes: mins } : s))
+                        );
+                      }}
+                    >
+                      {LINGER_PRESETS.map((p) => (
+                        <option key={p.minutes} value={String(p.minutes)}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
                     <div className="gm-movement-waypoint-actions">
                       <button
                         type="button"
@@ -481,7 +528,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
                       <button
                         type="button"
                         className="btn gm-movement-icon-btn"
-                        disabled={isBusy || idx === targetLocationIds.length - 1}
+                        disabled={isBusy || idx === routeStops.length - 1}
                         aria-label={`Move waypoint ${idx + 1} down`}
                         onClick={() => handleMoveWaypoint(idx, 1)}
                       >
@@ -493,9 +540,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
                         disabled={isBusy}
                         aria-label={`Remove waypoint ${idx + 1}`}
                         onClick={() => {
-                          setTargetLocationIds(
-                            targetLocationIds.filter((_, i) => i !== idx)
-                          );
+                          setRouteStops(routeStops.filter((_, i) => i !== idx));
                           if (localError) setLocalError(null);
                         }}
                       >
@@ -507,7 +552,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
               })}
             </div>
           ) : (
-            <div className="gm-movement-empty-hint">No waypoints staged yet.</div>
+            <div className="gm-movement-empty-hint">No route stops staged yet.</div>
           )}
 
           {allowedLocations.length > 0 && (
@@ -530,9 +575,9 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
                 disabled={isBusy || !effectivePendingWaypointId}
                 onClick={() => {
                   if (!effectivePendingWaypointId) return;
-                  setTargetLocationIds([
-                    ...targetLocationIds,
-                    effectivePendingWaypointId,
+                  setRouteStops([
+                    ...routeStops,
+                    { location_id: effectivePendingWaypointId, label: null, linger_minutes: clampedDwell },
                   ]);
                   if (localError) setLocalError(null);
                 }}
