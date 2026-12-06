@@ -13,7 +13,7 @@ import {
   type PartyRecord,
 } from "../../../types";
 import { findCharacterParty } from "../../../utils/scheduleHelpers";
-import { ScheduleEditor } from "../../party/ScheduleEditor";
+import { ScheduleEditor, type ScheduleSaveResult } from "../../party/ScheduleEditor";
 
 export interface CodexCharacterScheduleContext {
   containers: LocationContainer[];
@@ -23,6 +23,7 @@ export interface CodexCharacterScheduleContext {
   parties: PartyRecord[];
   worldTimestamp: string | null;
   activeLocationId?: string;
+  scheduleSaveRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onPatchCharacterMovementPlan?: (
     characterId: string,
     payload: MovementPlanUpdatePayload
@@ -168,6 +169,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         isLocked={isMutatingLocked}
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}
         warningBanner={warningBanner}
+        saveHandleRef={scheduleContext?.scheduleSaveRef}
         onClickCurrentLocation={onClickCurrentLocation}
         onDirtyChange={handleDirtyChange}
         onSave={

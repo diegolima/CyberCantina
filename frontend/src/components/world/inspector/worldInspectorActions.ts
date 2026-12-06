@@ -30,6 +30,7 @@ import {
   type WorldRecord,
 } from "../../../types";
 import type { CodexFocusRequest, WorldTab } from "../../../types/appShell";
+import type { ScheduleSaveResult } from "../../party/ScheduleEditor";
 import { normalizeTagList } from "../../TagChipsInput";
 import {
   computeUnreachableLocationIds,
@@ -279,6 +280,11 @@ export async function saveWorldInspectorChanges(params: {
   stagedUnsupportedDeletes: Set<string>;
   campaignUnlockLore: boolean;
   campaignWorldLoreDirty: boolean;
+  campaignMapDirty: boolean;
+  codexScheduleDirty: boolean;
+  isDirty: boolean;
+  codexScheduleSaveRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
+  campaignMapSaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   campaignDescribeFirstVisit: boolean;
   campaignAutoSpawnOnSearchCrit: boolean;
   campaignAutoExtractPartyRoutines: boolean;
@@ -303,6 +309,8 @@ export async function saveWorldInspectorChanges(params: {
   setError: (err: string | null) => void;
   setSaving: (val: boolean) => void;
   setCampaignWorldLoreDirty: (val: boolean) => void;
+  setCampaignMapDirty: (val: boolean) => void;
+  setCodexScheduleDirty: (val: boolean) => void;
   setPendingWorldLoreTagDrafts: (drafts: Record<string, string>) => void;
   setIsDirty: (val: boolean) => void;
   setJustSaved: (val: boolean) => void;
@@ -330,6 +338,11 @@ export async function saveWorldInspectorChanges(params: {
     stagedUnsupportedDeletes,
     campaignUnlockLore,
     campaignWorldLoreDirty,
+    campaignMapDirty,
+    codexScheduleDirty,
+    isDirty,
+    codexScheduleSaveRef,
+    campaignMapSaveRef,
     campaignDescribeFirstVisit,
     campaignAutoSpawnOnSearchCrit,
     campaignAutoExtractPartyRoutines,
@@ -343,6 +356,8 @@ export async function saveWorldInspectorChanges(params: {
     setError,
     setSaving,
     setCampaignWorldLoreDirty,
+    setCampaignMapDirty,
+    setCodexScheduleDirty,
     setPendingWorldLoreTagDrafts,
     setIsDirty,
     setJustSaved,
@@ -390,10 +405,48 @@ export async function saveWorldInspectorChanges(params: {
       flushedCampaignLore = flushed;
     }
 
+    if (codexScheduleDirty && !codexScheduleSaveRef?.current) {
+      setActiveTab("codex");
+      setError(
+        "Unable to save character schedule right now. Return to the character's Schedule tab and click Save Schedule."
+      );
+      return false;
+    }
+    if (campaignMapDirty && !campaignMapSaveRef?.current) {
+      setActiveTab("map");
+      setError(
+        "Unable to save map changes right now. Switch to the Map tab and click Save Map."
+      );
+      return false;
+    }
+
     setSaving(true);
     setError(null);
     try {
-      if (onSaveCampaignWorldSettings) {
+      if (codexScheduleDirty) {
+        const scheduleRes = await codexScheduleSaveRef!.current!();
+        if (!scheduleRes.ok) {
+          setActiveTab("codex");
+          setError(
+            scheduleRes.error ||
+              "Fix the highlighted character schedule issue before saving."
+          );
+          return false;
+        }
+        setCodexScheduleDirty(false);
+      }
+      if (campaignMapDirty) {
+        const mapSaved = await campaignMapSaveRef!.current!();
+        if (!mapSaved) {
+          setActiveTab("map");
+          setError(
+            "Unable to save map changes. Review the error banner on the Map tab."
+          );
+          return false;
+        }
+        setCampaignMapDirty(false);
+      }
+      if (isDirty && onSaveCampaignWorldSettings) {
         await onSaveCampaignWorldSettings({
           describe_on_first_visit: campaignDescribeFirstVisit,
           unlock_lore: campaignUnlockLore,

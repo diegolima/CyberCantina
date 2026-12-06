@@ -161,6 +161,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             mapReturnLabel={s.mapReturnContext?.label ?? null}
             onReturnToCodex={s.handleReturnToCodex}
             onCampaignMapDirtyChange={s.setCampaignMapDirty}
+            campaignMapSaveRef={s.campaignMapSaveRef}
             isDirty={s.isDirty}
             saving={s.saving}
             onCreateStarterLocation={(loc) => {
@@ -235,6 +236,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
               parties,
               worldTimestamp,
               activeLocationId,
+              scheduleSaveRef: s.codexScheduleSaveRef,
               onPatchCharacterMovementPlan,
               onSuggestMovementPlan,
               onOpenPartyModal,
@@ -321,6 +323,9 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
           isCampaignMode={s.isCampaignMode}
           isDirty={s.isDirty}
           effectiveIsDirty={s.effectiveIsDirty}
+          hasSubEditorDirty={
+            s.campaignWorldLoreDirty || s.campaignMapDirty || s.codexScheduleDirty
+          }
           justSaved={s.justSaved}
           saving={s.saving}
           exportingWorld={s.exportingWorld}

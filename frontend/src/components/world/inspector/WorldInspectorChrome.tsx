@@ -254,6 +254,7 @@ export interface WorldInspectorFooterProps {
   isCampaignMode: boolean;
   isDirty: boolean;
   effectiveIsDirty: boolean;
+  hasSubEditorDirty?: boolean;
   justSaved: boolean;
   saving: boolean;
   exportingWorld: boolean;
@@ -272,6 +273,7 @@ export const WorldInspectorFooter: React.FC<WorldInspectorFooterProps> = ({
   isCampaignMode,
   isDirty,
   effectiveIsDirty,
+  hasSubEditorDirty = false,
   justSaved,
   saving,
   exportingWorld,
@@ -286,7 +288,7 @@ export const WorldInspectorFooter: React.FC<WorldInspectorFooterProps> = ({
 }) => (
   <div
     className={`modal-footer${
-      isCampaignMode && !isDirty && activeTab === "codex"
+      isCampaignMode && !effectiveIsDirty && activeTab === "codex"
         ? " modal-footer--hide-mobile-readonly"
         : ""
     }`}
@@ -337,7 +339,9 @@ export const WorldInspectorFooter: React.FC<WorldInspectorFooterProps> = ({
         <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
           {isCampaignMode
             ? effectiveIsDirty
-              ? "Unsaved campaign setting change ready. Applies from future turns only."
+              ? hasSubEditorDirty
+                ? "Unsaved campaign changes ready to save."
+                : "Unsaved campaign setting change ready. Applies from future turns only."
               : justSaved
               ? "Changes saved."
               : "Adjust World Settings to customize this campaign independently."

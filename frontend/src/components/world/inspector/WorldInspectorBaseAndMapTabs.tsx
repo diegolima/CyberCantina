@@ -162,6 +162,7 @@ export interface WorldInspectorMapTabProps {
   mapReturnLabel?: string | null;
   onReturnToCodex?: () => void;
   onCampaignMapDirtyChange?: (dirty: boolean) => void;
+  campaignMapSaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   isDirty: boolean;
   saving: boolean;
   onCreateStarterLocation: (loc: LocationNode) => void;
@@ -239,6 +240,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   mapReturnLabel,
   onReturnToCodex,
   onCampaignMapDirtyChange,
+  campaignMapSaveRef,
   isDirty,
   saving,
   onCreateStarterLocation,
@@ -371,6 +373,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
           }}
           hasUnsavedChanges={isDirty}
           onDirtyChange={isCampaignMode ? onCampaignMapDirtyChange : undefined}
+          saveHandleRef={isCampaignMode ? campaignMapSaveRef : undefined}
           isSavingMap={saving}
           onSaveMap={
             isCampaignMode

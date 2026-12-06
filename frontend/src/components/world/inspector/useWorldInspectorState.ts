@@ -22,6 +22,7 @@ import {
   appendLegacyText,
   buildWorldUnsupportedFieldsState,
 } from "../../../utils/unsupportedFields";
+import type { ScheduleSaveResult } from "../../party/ScheduleEditor";
 import { mapDraftToNodesAndEdges } from "../worldDraftMappers";
 import {
   cloneWorldContainers,
@@ -79,6 +80,8 @@ export function useWorldInspectorState({
   const [campaignWorldLoreDirty, setCampaignWorldLoreDirty] = useState(false);
   const [campaignMapDirty, setCampaignMapDirty] = useState(false);
   const [codexScheduleDirty, setCodexScheduleDirty] = useState(false);
+  const codexScheduleSaveRef = useRef<(() => Promise<ScheduleSaveResult>) | null>(null);
+  const campaignMapSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const [mapReturnContext, setMapReturnContext] = useState<{
     fromTab: "codex";
     label: string;
@@ -360,6 +363,12 @@ export function useWorldInspectorState({
       ? isDirty || campaignWorldLoreDirty || campaignMapDirty || codexScheduleDirty
       : isDirty;
 
+  useEffect(() => {
+    if (effectiveIsDirty && justSaved) {
+      setJustSaved(false);
+    }
+  }, [effectiveIsDirty, justSaved]);
+
   useOverlayBackHandler({
     id: "world-sheet-map-return",
     isOpen: activeTab === "map" && Boolean(mapReturnContext),
@@ -488,6 +497,11 @@ export function useWorldInspectorState({
       stagedUnsupportedDeletes,
       campaignUnlockLore,
       campaignWorldLoreDirty,
+      campaignMapDirty,
+      codexScheduleDirty,
+      isDirty,
+      codexScheduleSaveRef,
+      campaignMapSaveRef,
       campaignDescribeFirstVisit,
       campaignAutoSpawnOnSearchCrit,
       campaignAutoExtractPartyRoutines,
@@ -501,6 +515,8 @@ export function useWorldInspectorState({
       setError,
       setSaving,
       setCampaignWorldLoreDirty,
+      setCampaignMapDirty,
+      setCodexScheduleDirty,
       setPendingWorldLoreTagDrafts,
       setIsDirty,
       setJustSaved,
@@ -557,6 +573,11 @@ export function useWorldInspectorState({
     setCampaignAutoExtractPartyRoutines,
     campaignUnlockLore,
     savingGmToggle,
+    campaignWorldLoreDirty,
+    campaignMapDirty,
+    codexScheduleDirty,
+    codexScheduleSaveRef,
+    campaignMapSaveRef,
     setCampaignWorldLoreDirty,
     setCampaignMapDirty,
     setCodexScheduleDirty,

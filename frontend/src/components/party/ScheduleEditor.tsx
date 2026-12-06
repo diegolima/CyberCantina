@@ -32,6 +32,11 @@ import { TravelSettingsPanel } from "./TravelSettingsPanel";
 const EMPTY_CONTAINERS: LocationContainer[] = [];
 const EMPTY_IDS: string[] = [];
 
+export interface ScheduleSaveResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface ScheduleEditorProps {
   unitKind: "party" | "solo";
   unitId: string;
@@ -49,6 +54,7 @@ export interface ScheduleEditorProps {
   worldTimestamp?: string | null;
   draftMode?: boolean;
   warningBanner?: React.ReactNode;
+  saveHandleRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onClickCurrentLocation?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onDraftChange?: (plan: MovementPlanUpdatePayload | null) => void;
@@ -93,6 +99,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   worldTimestamp = null,
   draftMode = false,
   warningBanner,
+  saveHandleRef,
   onClickCurrentLocation,
   onDirtyChange,
   onDraftChange,
@@ -212,8 +219,12 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   }, [isDirty, onDirtyChange]);
 
   const buildValidatedPayload = (): MovementPlanUpdatePayload | null => {
-    const visibleRoutine = routineEntries.filter((e) => !isSecretRoutineLocationId(e.location_id));
-    const visibleStops = routeStops.filter((s) => !isSecretRoutineLocationId(s.location_id));
+    const visibleRoutine = routineEntries
+      .filter((e) => !isSecretRoutineLocationId(e.location_id))
+      .map((e) => ({ ...e, label: e.label?.trim() || null }));
+    const visibleStops = routeStops
+      .filter((s) => !isSecretRoutineLocationId(s.location_id))
+      .map((s) => ({ ...s, label: s.label?.trim() || null }));
     if (visibleRoutine.length === 0 && visibleStops.length === 0) {
       return null;
     }
@@ -279,38 +290,57 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     onCancel?.();
   };
 
-  const handleSave = async () => {
-    if (!onSave || isLocked) return;
+  const handleSave = async (): Promise<ScheduleSaveResult> => {
+    if (!onSave) {
+      return { ok: false, error: "Schedule saving is unavailable right now." };
+    }
+    if (isLocked) {
+      const msg = "Wait for the active turn to finish before saving the schedule.";
+      setErrorMsg(msg);
+      return { ok: false, error: msg };
+    }
     if (routineEntries.length > 0) {
       if (hasInvalidRoutineTimes(routineEntries)) {
-        setErrorMsg("Every Routine stop must have a valid HH:MM time.");
-        return;
+        const msg = "Every Routine stop must have a valid HH:MM time.";
+        setErrorMsg(msg);
+        return { ok: false, error: msg };
       }
       if (findRoutineScheduleOverlaps(routineEntries).size > 0) {
-        setErrorMsg("Resolve overlapping weekday/time entries in Routine before saving.");
-        return;
+        const msg = "Resolve overlapping weekday/time entries in Routine before saving.";
+        setErrorMsg(msg);
+        return { ok: false, error: msg };
       }
     }
     const visibleStops = routeStops.filter((s) => !isSecretRoutineLocationId(s.location_id));
     const visibleRoutine = routineEntries.filter((e) => !isSecretRoutineLocationId(e.location_id));
     if (visibleStops.length === 0 && visibleRoutine.length === 0) {
-      if (!existingPlan) return;
+      if (!existingPlan) {
+        const msg = "Add at least one Routine or Route stop before saving.";
+        setErrorMsg(msg);
+        return { ok: false, error: msg };
+      }
       setSaving(true);
       setErrorMsg(null);
       try {
         await onSave({ clear: true });
+        return { ok: true };
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Failed to clear schedule.");
+        const msg = err instanceof Error ? err.message : "Failed to clear schedule.";
+        setErrorMsg(msg);
+        return { ok: false, error: msg };
       } finally {
         setSaving(false);
       }
-      return;
     }
 
     const hadRoute = getRouteStopsFromPlan(existingPlan).length > 0;
     const hadRoutine = (existingPlan?.routine_entries?.length ?? 0) > 0;
     const payload = buildValidatedPayload();
-    if (!payload) return;
+    if (!payload) {
+      const msg = "Add at least one Routine or Route stop before saving.";
+      setErrorMsg(msg);
+      return { ok: false, error: msg };
+    }
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -319,12 +349,30 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         clear_route: visibleStops.length === 0 && hadRoute,
         clear_routine: visibleRoutine.length === 0 && hadRoutine,
       });
+      setRoutineEntries(payload.routine_entries ?? []);
+      setRouteStops(payload.route_stops ?? []);
+      return { ok: true };
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save schedule.");
+      const msg = err instanceof Error ? err.message : "Failed to save schedule.";
+      setErrorMsg(msg);
+      return { ok: false, error: msg };
     } finally {
       setSaving(false);
     }
   };
+
+  const latestSaveRef = useRef(handleSave);
+  latestSaveRef.current = handleSave;
+  useEffect(() => {
+    if (!saveHandleRef) return;
+    const runner = () => latestSaveRef.current();
+    saveHandleRef.current = runner;
+    return () => {
+      if (saveHandleRef.current === runner) {
+        saveHandleRef.current = null;
+      }
+    };
+  }, [saveHandleRef]);
 
   const handleSuggestLayer = async (layer: "routine" | "route") => {
     if (!onSuggest || isLocked) return;
@@ -522,7 +570,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={isLocked || saving || !isDirty || hasValidationBlockers}
-              onClick={handleSave}
+              onClick={() => {
+                void handleSave();
+              }}
             >
               {saving ? <Loader2 size={12} className="spin" /> : <Save size={12} />}
               <span>Save Schedule</span>

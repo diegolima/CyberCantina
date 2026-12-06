@@ -105,6 +105,7 @@ export interface SpatialTopologyViewProps {
   worldContext?: WorldPromptContext;
   hasUnsavedChanges?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  saveHandleRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   isSavingMap?: boolean;
   onSaveMap?: (graph: GraphSnapshot) => Promise<boolean | void> | boolean | void;
   onSaveAndCloseMap?: (
@@ -220,6 +221,12 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
   useEffect(() => {
     onDirtyChangeRef?.(effectiveDirty);
   }, [effectiveDirty, onDirtyChangeRef]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef?.(false);
+    };
+  }, [onDirtyChangeRef]);
   const propBaseline = useMemo<GraphSnapshot>(
     () => ({ containers: propContainers, locations: propLocations, edges: propEdges }),
     [propContainers, propLocations, propEdges]
@@ -514,6 +521,20 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     setIsMobileSheetExpanded: vp.setIsMobileSheetExpanded, onSaveMap: props.onSaveMap,
     onSaveAndCloseMap: props.onSaveAndCloseMap, onClose: props.onClose, onRequestClose: props.onRequestClose,
   });
+
+  const latestMapSaveRef = useRef(actions.handleSaveClick);
+  latestMapSaveRef.current = actions.handleSaveClick;
+  const saveHandleRef = props.saveHandleRef;
+  useEffect(() => {
+    if (!saveHandleRef) return;
+    const runner = () => latestMapSaveRef.current();
+    saveHandleRef.current = runner;
+    return () => {
+      if (saveHandleRef.current === runner) {
+        saveHandleRef.current = null;
+      }
+    };
+  }, [saveHandleRef]);
 
   const sharedGraph = {
     mode, unlockLore, workingEdges, locationMap: proj.locationMap, projectedTopology: proj.projectedTopology,
