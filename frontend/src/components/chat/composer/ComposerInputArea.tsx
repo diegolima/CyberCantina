@@ -25,10 +25,18 @@ import { GmMentionPopover } from "../GmMentionPopover";
 import { SlashCommandIcon, SlashCommandPicker } from "../SlashCommandPicker";
 import type { ChatComposerGmProps } from "./composerHelpers";
 import {
+  computeComposerTextareaHeight,
   formatGmComposerPlaceholder,
   getComposerPlaceholder,
   isCoarsePointerDevice,
+  parseCssPixelValue,
 } from "./composerHelpers";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+const DEFAULT_TEXTAREA_MIN_HEIGHT_PX = 48;
+const DEFAULT_TEXTAREA_MAX_HEIGHT_PX = 220;
 
 export interface ComposerInputAreaProps {
   textareaRef: React.RefObject<HTMLTextAreaElement>;
@@ -137,6 +145,62 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
   partySlashWarning,
   choiceSlashWarning,
 }) => {
+  const activeDraftText = isGmActive ? (gmMode?.draftText ?? "") : inputText;
+
+  const syncTextareaHeight = React.useCallback(() => {
+    const el = textareaRef.current;
+    if (!el || typeof window === "undefined") return;
+
+    const prevScrollTop = el.scrollTop;
+    const isFocusedAtEnd =
+      typeof document !== "undefined" &&
+      document.activeElement === el &&
+      el.selectionStart === el.value.length &&
+      el.selectionEnd === el.value.length;
+
+    const computed = window.getComputedStyle(el);
+    const minHeightPx = parseCssPixelValue(
+      computed.minHeight,
+      DEFAULT_TEXTAREA_MIN_HEIGHT_PX
+    );
+    const maxHeightPx = parseCssPixelValue(
+      computed.maxHeight,
+      DEFAULT_TEXTAREA_MAX_HEIGHT_PX
+    );
+
+    el.style.height = "auto";
+    const { heightPx, isOverflowing } = computeComposerTextareaHeight(
+      el.scrollHeight,
+      minHeightPx,
+      maxHeightPx
+    );
+    el.style.height = `${heightPx}px`;
+    el.style.overflowY = isOverflowing ? "auto" : "hidden";
+
+    if (isOverflowing) {
+      if (isFocusedAtEnd) {
+        el.scrollTop = el.scrollHeight;
+      } else {
+        el.scrollTop = prevScrollTop;
+      }
+    }
+  }, [textareaRef]);
+
+  useIsomorphicLayoutEffect(() => {
+    syncTextareaHeight();
+  }, [syncTextareaHeight, activeDraftText, isGmActive, activeSlash]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const vv = window.visualViewport;
+    window.addEventListener("resize", syncTextareaHeight);
+    vv?.addEventListener("resize", syncTextareaHeight);
+    return () => {
+      window.removeEventListener("resize", syncTextareaHeight);
+      vv?.removeEventListener("resize", syncTextareaHeight);
+    };
+  }, [syncTextareaHeight]);
+
   const handleGmKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!gmMode) return;
     if (gmMode.mentionPopoverOpen && gmMode.mentionTrigger) {
@@ -459,6 +523,7 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
             <div className="composer-plain-input-row">
               <textarea
                 ref={textareaRef}
+                rows={1}
                 className="composer-textarea composer-textarea--gm"
                 placeholder={formatGmComposerPlaceholder()}
                 value={gmMode.draftText}
@@ -542,6 +607,7 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
               )}
               <textarea
                 ref={textareaRef}
+                rows={1}
                 className={
                   activeSlashSpec
                     ? "composer-textarea composer-textarea--with-pill"

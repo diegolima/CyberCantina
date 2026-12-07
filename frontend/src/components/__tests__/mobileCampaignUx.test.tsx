@@ -44,6 +44,18 @@ import {
   computeDrawerSwipeOffset,
   shouldDismissDrawerSwipe,
 } from "../../utils/drawerSwipe";
+import {
+  computeComposerTextareaHeight,
+  parseCssPixelValue,
+} from "../chat/composer/composerHelpers";
+
+async function readFrontendTextFile(relPathFromSrc: string): Promise<string> {
+  const fsSpec = "node:fs";
+  const fs = (await import(/* @vite-ignore */ fsSpec)) as {
+    readFileSync: (path: URL, encoding: string) => string;
+  };
+  return fs.readFileSync(new URL(relPathFromSrc, import.meta.url), "utf8");
+}
 
 const LOC_HUB: LocationNode = {
   id: "loc-hub",
@@ -873,5 +885,82 @@ describe("v0.43.0 Mobile Campaign UX & Responsive Controls", () => {
     expect(shouldDismissDrawerSwipe("left", -36, 60)).toBe(true);
     expect(shouldDismissDrawerSwipe("right", DRAWER_SWIPE_DISMISS_PX, 400)).toBe(true);
     expect(shouldDismissDrawerSwipe("right", -DRAWER_SWIPE_DISMISS_PX, 50)).toBe(false);
+  });
+
+  it("supports mobile virtual-keyboard viewport contracts and bounded composer textarea auto-resize", async () => {
+    expect(parseCssPixelValue("132px", 220)).toBe(132);
+    expect(parseCssPixelValue("none", 220)).toBe(220);
+    expect(parseCssPixelValue("", 220)).toBe(220);
+    expect(parseCssPixelValue("0px", 220)).toBe(220);
+
+    // Short prompt clamps to minHeightPx without overflowing
+    expect(computeComposerTextareaHeight(32, 48, 132)).toEqual({
+      heightPx: 48,
+      isOverflowing: false,
+    });
+    // Medium prompt expands cleanly within maxHeightPx
+    expect(computeComposerTextareaHeight(96, 48, 132)).toEqual({
+      heightPx: 96,
+      isOverflowing: false,
+    });
+    // Long prompt caps at maxHeightPx and enables internal scrolling
+    expect(computeComposerTextareaHeight(240, 48, 132)).toEqual({
+      heightPx: 132,
+      isOverflowing: true,
+    });
+    // Guards when maxHeightPx < minHeightPx
+    expect(computeComposerTextareaHeight(90, 64, 48)).toEqual({
+      heightPx: 64,
+      isOverflowing: true,
+    });
+
+    const storyComposerHtml = renderToStaticMarkup(
+      <ChatComposer {...makeComposerProps()} />
+    );
+    expect(storyComposerHtml).toContain('rows="1"');
+
+    const gmComposerHtml = renderToStaticMarkup(
+      <ChatComposer
+        {...makeComposerProps()}
+        gmMode={{
+          isActive: true,
+          isStreaming: false,
+          isCampaignStreaming: false,
+          draftText: "Check scene pacing",
+          pinnedMentions: [],
+          mentionTrigger: null,
+          mentionPopoverOpen: false,
+          mentionItems: [],
+          mentionLoading: false,
+          mentionSelectedIndex: 0,
+          onHoverMentionIndex: vi.fn(),
+          onDraftChange: vi.fn(),
+          onDraftCursorChange: vi.fn(),
+          onSelectMentionCategory: vi.fn(),
+          onSelectMentionCandidate: vi.fn(),
+          onPopCategoryToBrowse: vi.fn(() => false),
+          onDismissMentionPopover: vi.fn(),
+          onRemovePinnedMention: vi.fn(),
+          onInsertAtTrigger: vi.fn(),
+          onSend: vi.fn(),
+          onStop: vi.fn(),
+          onToggleOpen: vi.fn(),
+          onMinimize: vi.fn(),
+        }}
+      />
+    );
+    expect(gmComposerHtml).toContain('rows="1"');
+
+    const indexHtml = await readFrontendTextFile("../../../index.html");
+    expect(indexHtml).toContain("interactive-widget=resizes-content");
+
+    const composerCss = await readFrontendTextFile("../../styles/05a-composer-mentions-and-slash.css");
+    expect(composerCss).toContain("flex: 0 0 auto");
+    expect(composerCss).toContain("var(--app-viewport-height, 100dvh)");
+
+    const responsiveCss = await readFrontendTextFile("../../styles/15-responsive.css");
+    expect(responsiveCss).toContain('html[data-keyboard-open="true"] .studio-shell');
+    expect(responsiveCss).toContain("var(--app-viewport-offset-top, 0px)");
+    expect(responsiveCss).toContain("var(--app-viewport-height, 100dvh)");
   });
 });

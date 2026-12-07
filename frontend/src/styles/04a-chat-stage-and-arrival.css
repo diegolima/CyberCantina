@@ -6,7 +6,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-viewport-height, 100dvh);
   min-width: 0;
   background: var(--theme-chat-fallback, var(--bg-deep));
   overflow: hidden;
@@ -15,6 +15,7 @@
 .stage-header {
   position: relative;
   z-index: 2;
+  flex-shrink: 0;
   padding: 13px 22px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-dark-deep);

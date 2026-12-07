@@ -1322,6 +1322,7 @@ erDiagram
 | `frontend/src/hooks/useOverlayBackHandler.ts` |
 | `frontend/src/hooks/usePwaLifecycle.ts` |
 | `frontend/src/hooks/useResponsiveCampaignLayout.ts` |
+| `frontend/src/hooks/useVisualViewport.ts` |
 | `frontend/src/hooks/useWorkspaceCatalogAndNotes.ts` |
 
 #### `local`
@@ -1415,6 +1416,7 @@ erDiagram
 | `frontend/src/utils/themeRuntime.ts` |
 | `frontend/src/utils/turnDelta.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
+| `frontend/src/utils/visualViewport.ts` |
 | `frontend/src/utils/webgpuProfileSwitch.ts` |
 
 #### `vite-env.d`

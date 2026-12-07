@@ -184,3 +184,30 @@ export function formatRouteButtonLabel({
 export function formatGmComposerPlaceholder(): string {
   return `Ask ${GM_NAME} (OOC) — type @ to browse Characters, Lore, Locations, Containers, or Turns...`;
 }
+
+export function parseCssPixelValue(
+  raw: string | null | undefined,
+  fallbackPx: number
+): number {
+  if (!raw) return fallbackPx;
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallbackPx;
+  }
+  return parsed;
+}
+
+export function computeComposerTextareaHeight(
+  scrollHeight: number,
+  minHeightPx: number,
+  maxHeightPx: number
+): { heightPx: number; isOverflowing: boolean } {
+  const safeMin = Math.max(0, minHeightPx);
+  const safeMax = Math.max(safeMin, maxHeightPx);
+  const safeScroll = Number.isFinite(scrollHeight) ? scrollHeight : safeMin;
+  const clamped = Math.min(safeMax, Math.max(safeMin, safeScroll));
+  return {
+    heightPx: Math.ceil(clamped),
+    isOverflowing: safeScroll > safeMax + 1,
+  };
+}

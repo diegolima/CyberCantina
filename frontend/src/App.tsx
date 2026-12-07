@@ -15,6 +15,7 @@ import { useCampaignShellModals } from "./hooks/useCampaignShellModals";
 import { useCampaignTurnActions } from "./hooks/useCampaignTurnActions";
 import { usePwaLifecycle } from "./hooks/usePwaLifecycle";
 import { useResponsiveCampaignLayout } from "./hooks/useResponsiveCampaignLayout";
+import { useVisualViewport } from "./hooks/useVisualViewport";
 import { useWorkspaceCatalogAndNotes } from "./hooks/useWorkspaceCatalogAndNotes";
 import { LocalRelayProvider } from "./providers/LocalRelayContext";
 import {
@@ -34,6 +35,7 @@ import { getShellClassNames } from "./utils/campaignLayout";
 import { getActiveParties } from "./utils/partyHelpers";
 
 const AppShell: React.FC = () => {
+  useVisualViewport();
   const nav = useNavigationHistory();
   const pwa = usePwaLifecycle();
   const campaignLoadSeqRef = useRef(0);

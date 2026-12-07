@@ -121,6 +121,8 @@
   --provider-bronze-fg: #e0a982;
 
   /* Typography, Radii, Elevation & Stacking */
+  --app-viewport-height: 100dvh;
+  --app-viewport-offset-top: 0px;
   --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

@@ -194,10 +194,10 @@ flowchart TD
 | `components/story` | 18 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 33 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
-| `hooks` | 11 | `api`, `providers`, `types`, `utils` |
+| `hooks` | 12 | `api`, `providers`, `types`, `utils` |
 | `local` | 8 | `types` |
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 24 | *(leaf)* |
-| `utils` | 32 | `local`, `types` |
+| `utils` | 33 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |
