@@ -129,10 +129,19 @@ export const SaveWorldFromCampaignModalContent: React.FC<
                   : `Saved "${savedResult.world.name}" to World Library`}
               </div>
               <div className="save-world-success-subtext">
-                {savedResult.world.locations.length} locations,{" "}
-                {savedResult.world.edges.length} passages, and{" "}
-                {savedResult.world.lore_nodes.length} world lore entries are ready
-                for future campaigns.
+                {preview && !preview.unlock_lore ? (
+                  <>
+                    Ready for future campaigns. Any unrevealed secrets from this
+                    world were preserved in the saved copy.
+                  </>
+                ) : (
+                  <>
+                    {savedResult.world.locations.length} locations,{" "}
+                    {savedResult.world.edges.length} passages, and{" "}
+                    {savedResult.world.lore_nodes.length} world lore entries are
+                    ready for future campaigns.
+                  </>
+                )}
                 {savedResult.major_events_included > 0 &&
                   ` Included ${savedResult.major_events_included} Major Event${
                     savedResult.major_events_included === 1 ? "" : "s"
@@ -520,7 +529,15 @@ export const SaveWorldFromCampaignModal: React.FC<
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedName = worldName.trim();
-    if (!cleanedName || saving) return;
+    if (
+      !preview ||
+      preview.validation_errors.length > 0 ||
+      (mode === "update_existing" && !preview.can_update_existing) ||
+      !cleanedName ||
+      saving
+    ) {
+      return;
+    }
     setSaving(true);
     setSubmitError(null);
     try {
@@ -530,8 +547,12 @@ export const SaveWorldFromCampaignModal: React.FC<
         include_major_events: includeMajorEvents,
         use_current_clock: useCurrentClock,
       });
-      await onWorldSaved(res);
       setSavedResult(res);
+      try {
+        await onWorldSaved(res);
+      } catch {
+        // Non-fatal catalog refresh error; world save already succeeded.
+      }
     } catch (err: any) {
       setSubmitError(err?.message || "Failed to save world to library.");
     } finally {

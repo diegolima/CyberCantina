@@ -12,7 +12,7 @@ from app.db.repos.base import (
     _location_lore_vector_fields,
 )
 from app.db.repos.worlds.read import _worlds_now_iso
-from app.db.vector_store import combine_entry_text
+from app.db.vector_store import combine_entry_text, current_embedding_fingerprint
 from app.schemas.world import WorldRecord, WorldUpdatePayload
 
 
@@ -23,7 +23,8 @@ class WorldsUpdateMixin:
     def _load_existing_world_lore_blobs_conn(
         conn: sqlite3.Connection, world_id: str
     ) -> dict[tuple[str, str, str], bytes]:
-        """Cache existing world, location, and container lore vector blobs."""
+        """Cache existing world, location, and container lore vector blobs matching active fingerprint."""
+        active_fp = current_embedding_fingerprint()
         vec_rows = conn.execute(
             """
             SELECT title, content, keywords_json, embedding_blob
@@ -31,8 +32,9 @@ class WorldsUpdateMixin:
             WHERE world_id = ?
               AND source_type IN ('lore', 'location_lore', 'container_lore')
               AND (campaign_id IS NULL OR campaign_id = '')
+              AND (embedding_fingerprint IS NULL OR embedding_fingerprint = ?)
             """,
-            (world_id,),
+            (world_id, active_fp),
         ).fetchall()
         return {
             (r["title"], r["content"], r["keywords_json"]): bytes(r["embedding_blob"])

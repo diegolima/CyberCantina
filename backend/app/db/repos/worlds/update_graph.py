@@ -13,6 +13,7 @@ from app.db.repos.base import (
     _remap_character_items_for_world_update,
 )
 from app.db.repos.worlds.read import _world_payload_differs
+from app.db.vector_store import current_embedding_fingerprint
 from app.schemas.world import (
     MAX_EDGE_DISTANCE_METERS,
     LocationContainer,
@@ -390,11 +391,19 @@ class WorldsUpdateGraphMixin:
                     """
                     INSERT INTO vector_entries (
                         id, source_type, world_id, location_id, character_id, campaign_id,
-                        anchor_turn_id, title, content, keywords_json, embedding_blob
+                        anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint
                     )
-                    VALUES (?, 'lore', ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?)
+                    VALUES (?, 'lore', ?, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?)
                     """,
-                    (lore_id, target_world_id, lore.title, lore.content, tags_json, existing_lore_blobs[blob_key]),
+                    (
+                        lore_id,
+                        target_world_id,
+                        lore.title,
+                        lore.content,
+                        tags_json,
+                        existing_lore_blobs[blob_key],
+                        current_embedding_fingerprint(),
+                    ),
                 )
             else:
                 precomputed = (
@@ -506,11 +515,20 @@ class WorldsUpdateGraphMixin:
                             """
                             INSERT INTO vector_entries (
                                 id, source_type, world_id, location_id, character_id, campaign_id,
-                                anchor_turn_id, title, content, keywords_json, embedding_blob
+                                anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint
                             )
-                            VALUES (?, 'location_lore', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)
+                            VALUES (?, 'location_lore', ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)
                             """,
-                            (loc_lore_id, target_world_id, mapped_loc_id, vec_title, loc_lore.content, vec_kw_json, existing_lore_blobs[blob_key]),
+                            (
+                                loc_lore_id,
+                                target_world_id,
+                                mapped_loc_id,
+                                vec_title,
+                                loc_lore.content,
+                                vec_kw_json,
+                                existing_lore_blobs[blob_key],
+                                current_embedding_fingerprint(),
+                            ),
                         )
                     else:
                         pre_vec = precomputed_embeddings.get(blob_key) if precomputed_embeddings else None
@@ -573,11 +591,20 @@ class WorldsUpdateGraphMixin:
                             """
                             INSERT INTO vector_entries (
                                 id, source_type, world_id, location_id, container_id, character_id, campaign_id,
-                                anchor_turn_id, title, content, keywords_json, embedding_blob
+                                anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint
                             )
-                            VALUES (?, 'container_lore', ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?)
+                            VALUES (?, 'container_lore', ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)
                             """,
-                            (cont_lore_id, target_world_id, mapped_cont_id, vec_title, cont_lore.content, vec_kw_json, existing_lore_blobs[blob_key]),
+                            (
+                                cont_lore_id,
+                                target_world_id,
+                                mapped_cont_id,
+                                vec_title,
+                                cont_lore.content,
+                                vec_kw_json,
+                                existing_lore_blobs[blob_key],
+                                current_embedding_fingerprint(),
+                            ),
                         )
                     else:
                         pre_vec = precomputed_embeddings.get(blob_key) if precomputed_embeddings else None

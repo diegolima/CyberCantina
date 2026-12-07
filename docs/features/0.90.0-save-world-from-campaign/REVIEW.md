@@ -1,8 +1,8 @@
 ---
 feature: save-world-from-campaign
-target_version: TBD
+target_version: 0.90.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-07
 ---
 

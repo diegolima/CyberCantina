@@ -216,6 +216,63 @@ describe("Save World from Campaign helpers & UI", () => {
     expect(dirtyToolbarHtml).toContain(
       "Save unsaved map edits first before saving world to library"
     );
+    expect(dirtyToolbarHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*aria-label="Save World to Library"/
+    );
+
+    const lockedToolbarHtml = renderToStaticMarkup(
+      <TopologyHeaderToolbar
+        locationsCount={1}
+        edgesCount={0}
+        containersCount={0}
+        hasSaveMap={true}
+        effectiveDirty={false}
+        hasBlockingErrors={false}
+        effectiveSaving={false}
+        isMutatingLocked={false}
+        validationSummary={null}
+        handleSaveClick={vi.fn()}
+        handleCloseClick={vi.fn()}
+        currentContainerId={null}
+        projectedTopology={projected}
+        drillIntoContainer={vi.fn()}
+        onSaveWorldToLibrary={vi.fn()}
+        isSaveWorldLocked={true}
+      />
+    );
+    expect(lockedToolbarHtml).toContain(
+      "Wait for the active turn to finish before saving the world"
+    );
+    expect(lockedToolbarHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*aria-label="Save World to Library"/
+    );
+
+    const enabledToolbarHtml = renderToStaticMarkup(
+      <TopologyHeaderToolbar
+        locationsCount={1}
+        edgesCount={0}
+        containersCount={0}
+        hasSaveMap={true}
+        effectiveDirty={false}
+        hasBlockingErrors={false}
+        effectiveSaving={false}
+        isMutatingLocked={false}
+        validationSummary={null}
+        handleSaveClick={vi.fn()}
+        handleCloseClick={vi.fn()}
+        currentContainerId={null}
+        projectedTopology={projected}
+        drillIntoContainer={vi.fn()}
+        onSaveWorldToLibrary={vi.fn()}
+        isSaveWorldLocked={false}
+      />
+    );
+    expect(enabledToolbarHtml).toContain(
+      "Save campaign world snapshot to World Library"
+    );
+    expect(enabledToolbarHtml).not.toMatch(
+      /<button[^>]*disabled=""[^>]*aria-label="Save World to Library"/
+    );
   });
 
   it("renders loading, Save As spoiler notice, seeded/frozen disabled, update impact, validation error, and success CTAs", () => {
@@ -268,6 +325,20 @@ describe("Save World from Campaign helpers & UI", () => {
     );
     expect(seededHtml).toContain("Built-in worlds always save as a new user-owned copy");
 
+    const frozenAndNotOwnerHtml = renderToStaticMarkup(
+      <SaveWorldFromCampaignModalContent
+        {...commonProps}
+        preview={{
+          ...BASE_PREVIEW,
+          can_update_existing: false,
+          update_disabled_reason: "frozen_cow",
+          counts: { ...BASE_PREVIEW.counts, major_events: 0 },
+        }}
+      />
+    );
+    expect(frozenAndNotOwnerHtml).toContain("pinned to an older world snapshot");
+    expect(frozenAndNotOwnerHtml).toContain("Include Major Events as World History (0)");
+
     const updateImpactHtml = renderToStaticMarkup(
       <SaveWorldFromCampaignModalContent
         {...commonProps}
@@ -290,16 +361,48 @@ describe("Save World from Campaign helpers & UI", () => {
       />
     );
     expect(validationErrHtml).toContain("Disconnected location detected.");
+    expect(validationErrHtml).toMatch(/<button type="submit"[^>]*disabled=""/);
 
-    const successHtml = renderToStaticMarkup(
+    const loadAndSubmitErrorHtml = renderToStaticMarkup(
+      <SaveWorldFromCampaignModalContent
+        {...commonProps}
+        preview={null}
+        loadError="Preview timeout"
+      />
+    );
+    expect(loadAndSubmitErrorHtml).toContain("Preview timeout");
+
+    // Player Mode (unlock_lore = false) MUST redact raw location/edge counts in post-save banner
+    const playerSuccessHtml = renderToStaticMarkup(
       <SaveWorldFromCampaignModalContent
         {...commonProps}
         savedResult={SAVED_RESPONSE}
       />
     );
-    expect(successHtml).toContain("Saved &quot;Neo Veridia (Campaign Copy)&quot; to World Library");
-    expect(successHtml).toContain("Edit in World Editor");
-    expect(successHtml).toContain("Start New Campaign");
-    expect(successHtml).toContain("Done");
+    expect(playerSuccessHtml).toContain(
+      "Saved &quot;Neo Veridia (Campaign Copy)&quot; to World Library"
+    );
+    expect(playerSuccessHtml).toContain(
+      "Any unrevealed secrets from this world were preserved in the saved copy."
+    );
+    expect(playerSuccessHtml).not.toContain("1 locations, 0 passages");
+    expect(playerSuccessHtml).toContain("Edit in World Editor");
+    expect(playerSuccessHtml).toContain("Start New Campaign");
+    expect(playerSuccessHtml).toContain("Done");
+
+    // GM Mode (unlock_lore = true) displays full world counts + update wording
+    const gmUpdateSuccessHtml = renderToStaticMarkup(
+      <SaveWorldFromCampaignModalContent
+        {...commonProps}
+        preview={{ ...BASE_PREVIEW, unlock_lore: true }}
+        savedResult={{ ...SAVED_RESPONSE, mode: "update_existing", major_events_included: 0 }}
+      />
+    );
+    expect(gmUpdateSuccessHtml).toContain(
+      "Updated &quot;Neo Veridia (Campaign Copy)&quot; in World Library"
+    );
+    expect(gmUpdateSuccessHtml).toContain(
+      "1 locations, 0 passages, and 0 world lore entries are ready for future campaigns."
+    );
   });
 });

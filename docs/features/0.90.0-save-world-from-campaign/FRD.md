@@ -1,15 +1,15 @@
 ---
 feature: save-world-from-campaign
-target_version: TBD
+target_version: 0.90.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-07
 ---
 
 # Feature Requirements Document (FRD)
 ## Save World to Library from a Running Campaign
 
-**Status:** Under Review (`TBD`)
+**Status:** Completed (`v0.90.0`)
 
 ---
 

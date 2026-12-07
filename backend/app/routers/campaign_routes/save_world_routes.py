@@ -59,6 +59,15 @@ async def save_world_from_campaign(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignSaveWorldResponse:
     """Materialize the campaign's active branch world via Save As or CoW Update Existing."""
+    repo = _resolve_facade_attr("get_repo", get_repo)()
+    try:
+        repo.get_campaign(campaign_id, owner_id=current_user.id)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="Campaign or source world not found.",
+        ) from exc
+
     gate = _resolve_facade_attr("campaign_turn_gate", campaign_turn_gate)
     lock = gate.lock_for(campaign_id)
     if lock.locked():
