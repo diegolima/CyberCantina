@@ -15,13 +15,16 @@ from app.engine.movement import (
 )
 from app.engine.parties import apply_party_disband, create_npc_only_party, find_member_party
 from app.schemas.party import (
+    AppointmentEntry,
     MovementLinkOverride,
     MovementPlan,
     MovementPlanMode,
     RouteStop,
     RoutineEntry,
+    SECRET_ROUTINE_LOCATION_SENTINEL,
     USER_PARTY_MEMBER_ID,
     _collapse_consecutive_route_stops,
+    _sort_and_validate_appointments,
     is_plan_paused_in_party,
     pause_plan_in_party,
 )
@@ -62,10 +65,12 @@ class CampaignPartiesMixin:
         existing_plan: MovementPlan | None,
         clear_route: bool,
         clear_routine: bool,
+        clear_appointments: bool,
         mode: MovementPlanMode | None,
         target_location_ids: list[str] | None,
         route_stops: list[RouteStop] | None,
         routine_entries: list[RoutineEntry] | None,
+        appointments: list[AppointmentEntry] | None,
         loop: bool | None,
         dwell_minutes: int | None,
         unit_speed_modifier: float | None,
@@ -74,6 +79,7 @@ class CampaignPartiesMixin:
     ) -> tuple[
         list[RouteStop],
         list[RoutineEntry],
+        list[AppointmentEntry],
         bool,
         int,
         float,
@@ -118,13 +124,78 @@ class CampaignPartiesMixin:
         else:
             eff_routine = list(existing_plan.routine_entries) if existing_plan else []
 
+        if clear_appointments:
+            eff_appointments: list[AppointmentEntry] = []
+        elif appointments is not None:
+            eff_appointments = [
+                a if isinstance(a, AppointmentEntry) else AppointmentEntry.model_validate(a)
+                for a in appointments
+            ]
+        else:
+            eff_appointments = list(existing_plan.appointments) if existing_plan else []
+
         explicit_empty_clear = bool(
             clear_route
             or clear_routine
+            or clear_appointments
             or (route_stops is not None and len(route_stops) == 0)
             or (routine_entries is not None and len(routine_entries) == 0)
+            or (appointments is not None and len(appointments) == 0)
         )
-        return eff_stops, eff_routine, eff_loop, eff_dwell, eff_speed, k_links, b_links, explicit_empty_clear
+        return (
+            eff_stops,
+            eff_routine,
+            eff_appointments,
+            eff_loop,
+            eff_dwell,
+            eff_speed,
+            k_links,
+            b_links,
+            explicit_empty_clear,
+        )
+
+    def _validate_appointments_and_preserve_secrets(
+        self,
+        *,
+        world: WorldRecord,
+        valid_ids: set[str],
+        reachable: set[str] | None,
+        unlock_lore: bool,
+        world_ts: str | None,
+        existing_plan: MovementPlan | None,
+        incoming_appointments: list[AppointmentEntry] | None,
+        eff_appointments: list[AppointmentEntry],
+    ) -> list[AppointmentEntry]:
+        if not unlock_lore and reachable is not None:
+            if incoming_appointments is not None:
+                for raw_appt in incoming_appointments:
+                    appt = raw_appt if isinstance(raw_appt, AppointmentEntry) else AppointmentEntry.model_validate(raw_appt)
+                    if appt.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or appt.location_id not in reachable:
+                        raise ForbiddenMovementPlanError(
+                            f"Target location '{appt.location_id}' is gated behind an undiscovered secret passage."
+                        )
+            if existing_plan is not None and existing_plan.appointments:
+                hidden_existing = [
+                    a for a in existing_plan.appointments if a.location_id not in reachable
+                ]
+                if hidden_existing:
+                    eff_ids = {a.id for a in eff_appointments}
+                    eff_appointments = [
+                        *eff_appointments,
+                        *(a for a in hidden_existing if a.id not in eff_ids),
+                    ]
+        if not eff_appointments:
+            return []
+        if not is_world_clock_parseable(world_ts):
+            raise ValueError(
+                "Dated appointments require a canonical YYYY-MM-DD HH:MM world clock."
+            )
+        for appt in eff_appointments:
+            if appt.location_id not in valid_ids:
+                raise ValueError(
+                    f"Unknown location '{appt.location_id}' for world '{world.id}'."
+                )
+        return _sort_and_validate_appointments(eff_appointments)
 
     def _validate_and_build_movement_plan(
         self,
@@ -136,10 +207,12 @@ class CampaignPartiesMixin:
         existing_plan: MovementPlan | None = None,
         clear_route: bool = False,
         clear_routine: bool = False,
+        clear_appointments: bool = False,
         mode: MovementPlanMode | None = None,
         target_location_ids: list[str] | None = None,
         route_stops: list[RouteStop] | None = None,
         routine_entries: list[RoutineEntry] | None = None,
+        appointments: list[AppointmentEntry] | None = None,
         loop: bool | None = None,
         dwell_minutes: int | None = None,
         unit_speed_modifier: float | None = None,
@@ -150,6 +223,7 @@ class CampaignPartiesMixin:
         (
             eff_stops,
             eff_routine,
+            eff_appointments,
             eff_loop,
             eff_dwell,
             eff_speed,
@@ -160,10 +234,12 @@ class CampaignPartiesMixin:
             existing_plan=existing_plan,
             clear_route=clear_route,
             clear_routine=clear_routine,
+            clear_appointments=clear_appointments,
             mode=mode,
             target_location_ids=target_location_ids,
             route_stops=route_stops,
             routine_entries=routine_entries,
+            appointments=appointments,
             loop=loop,
             dwell_minutes=dwell_minutes,
             unit_speed_modifier=unit_speed_modifier,
@@ -182,14 +258,30 @@ class CampaignPartiesMixin:
             if ov.from_location_id not in valid_ids or ov.to_location_id not in valid_ids:
                 raise ValueError("Movement link override references unknown location ID.")
 
-        if not eff_stops and not eff_routine:
+        world_ts = leaf_turn.world_snapshot.world_timestamp
+        reachable = (
+            None
+            if unlock_lore
+            else self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+        )
+        eff_appointments = self._validate_appointments_and_preserve_secrets(
+            world=world,
+            valid_ids=valid_ids,
+            reachable=reachable,
+            unlock_lore=unlock_lore,
+            world_ts=world_ts,
+            existing_plan=existing_plan,
+            incoming_appointments=appointments,
+            eff_appointments=eff_appointments,
+        )
+
+        if not eff_stops and not eff_routine and not eff_appointments:
             if explicit_empty_clear:
                 return None
             if mode == "routine":
                 raise ValueError("Daily routines require at least one scheduled stop.")
-            raise ValueError("Movement plan must include at least one route stop or routine entry.")
+            raise ValueError("Movement plan must include at least one route stop, routine entry, or appointment.")
 
-        world_ts = leaf_turn.world_snapshot.world_timestamp
         if eff_routine:
             if not is_world_clock_parseable(world_ts):
                 raise ValueError(
@@ -211,8 +303,7 @@ class CampaignPartiesMixin:
                     raise ValueError("Cyclic patrol loops require at least 2 distinct target locations.")
                 eff_loop = False
 
-        if not unlock_lore:
-            reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+        if not unlock_lore and reachable is not None:
             for entry in eff_routine:
                 if entry.location_id not in reachable:
                     raise ForbiddenMovementPlanError(
@@ -233,6 +324,7 @@ class CampaignPartiesMixin:
             current_location_id=unit_location_id,
             route_stops=eff_stops,
             routine_entries=eff_routine,
+            appointments=eff_appointments,
             edges=world.edges,
             valid_location_ids=valid_ids,
             loop=eff_loop,
@@ -261,10 +353,12 @@ class CampaignPartiesMixin:
             unit_location_id=unit_location_id,
             clear_route=bool(spec.get("clear_route", False)),
             clear_routine=bool(spec.get("clear_routine", False)),
+            clear_appointments=bool(spec.get("clear_appointments", False)),
             mode=spec.get("mode"),
             target_location_ids=spec.get("target_location_ids"),
             route_stops=spec.get("route_stops"),
             routine_entries=spec.get("routine_entries"),
+            appointments=spec.get("appointments"),
             loop=spec.get("loop"),
             dwell_minutes=spec.get("dwell_minutes"),
             unit_speed_modifier=spec.get("unit_speed_modifier"),
@@ -288,6 +382,7 @@ class CampaignPartiesMixin:
             raw_stops = movement_plan_spec.get("route_stops")
             raw_targets = movement_plan_spec.get("target_location_ids")
             raw_routine = movement_plan_spec.get("routine_entries")
+            raw_appts = movement_plan_spec.get("appointments")
             return self._validate_and_build_movement_plan(
                 world=world,
                 leaf_turn=leaf_turn,
@@ -295,6 +390,7 @@ class CampaignPartiesMixin:
                 unit_location_id=created.location_id,
                 clear_route=bool(movement_plan_spec.get("clear_route", False)),
                 clear_routine=bool(movement_plan_spec.get("clear_routine", False)),
+                clear_appointments=bool(movement_plan_spec.get("clear_appointments", False)),
                 mode=raw_mode,
                 target_location_ids=list(raw_targets) if raw_targets is not None else None,
                 route_stops=[
@@ -305,6 +401,10 @@ class CampaignPartiesMixin:
                     RoutineEntry.model_validate(x)
                     for x in raw_routine
                 ] if raw_routine is not None else None,
+                appointments=[
+                    AppointmentEntry.model_validate(x)
+                    for x in raw_appts
+                ] if raw_appts is not None else None,
                 loop=movement_plan_spec.get("loop"),
                 dwell_minutes=movement_plan_spec.get("dwell_minutes"),
                 unit_speed_modifier=movement_plan_spec.get("unit_speed_modifier"),
@@ -330,6 +430,7 @@ class CampaignPartiesMixin:
                 )
             reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
             routine_locs = [e.location_id for e in raw_leader_plan.routine_entries]
+            appt_locs = [a.location_id for a in raw_leader_plan.appointments]
             if raw_leader_plan.delayed_target_location_id:
                 routine_locs.append(raw_leader_plan.delayed_target_location_id)
             route_locs = [
@@ -339,6 +440,7 @@ class CampaignPartiesMixin:
             if (
                 any(tid not in reachable for tid in route_locs)
                 or any(tid not in reachable for tid in routine_locs)
+                or any(tid not in reachable for tid in appt_locs)
                 or any(
                     ov.from_location_id not in reachable or ov.to_location_id not in reachable
                     for ov in raw_leader_plan.bypass_blocked_links
@@ -453,10 +555,12 @@ class CampaignPartiesMixin:
         clear: bool = False,
         clear_route: bool = False,
         clear_routine: bool = False,
+        clear_appointments: bool = False,
         mode: MovementPlanMode | None = None,
         target_location_ids: list[str] | None = None,
         route_stops: list[RouteStop] | None = None,
         routine_entries: list[RoutineEntry] | None = None,
+        appointments: list[AppointmentEntry] | None = None,
         loop: bool | None = None,
         dwell_minutes: int | None = None,
         unit_speed_modifier: float | None = None,
@@ -495,10 +599,12 @@ class CampaignPartiesMixin:
                 existing_plan=target.movement_plan,
                 clear_route=clear_route,
                 clear_routine=clear_routine,
+                clear_appointments=clear_appointments,
                 mode=mode,
                 target_location_ids=target_location_ids,
                 route_stops=route_stops,
                 routine_entries=routine_entries,
+                appointments=appointments,
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,
@@ -534,10 +640,12 @@ class CampaignPartiesMixin:
         clear: bool = False,
         clear_route: bool = False,
         clear_routine: bool = False,
+        clear_appointments: bool = False,
         mode: MovementPlanMode | None = None,
         target_location_ids: list[str] | None = None,
         route_stops: list[RouteStop] | None = None,
         routine_entries: list[RoutineEntry] | None = None,
+        appointments: list[AppointmentEntry] | None = None,
         loop: bool | None = None,
         dwell_minutes: int | None = None,
         unit_speed_modifier: float | None = None,
@@ -573,10 +681,12 @@ class CampaignPartiesMixin:
                 existing_plan=st.movement_plan,
                 clear_route=clear_route,
                 clear_routine=clear_routine,
+                clear_appointments=clear_appointments,
                 mode=mode,
                 target_location_ids=target_location_ids,
                 route_stops=route_stops,
                 routine_entries=routine_entries,
+                appointments=appointments,
                 loop=loop,
                 dwell_minutes=dwell_minutes,
                 unit_speed_modifier=unit_speed_modifier,

@@ -64,6 +64,10 @@ class WorldGlobalRules(BaseModel):
         default=False,
         description="Default campaign setting: opt-in Phase 5 Clerk extraction to draft a cyclical routine when a turn newly forms or converts an NPC-only party without a movement plan.",
     )
+    auto_extract_appointments: bool = Field(
+        default=False,
+        description="Default campaign setting: opt-in Phase 5 Clerk extraction to add, reschedule, or cancel one-time dated appointments agreed in dialogue.",
+    )
 
     @model_validator(mode="before")
     @classmethod

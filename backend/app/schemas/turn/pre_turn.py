@@ -455,6 +455,7 @@ class CampaignWorldSettings(BaseModel):
     unlock_lore: bool = False
     auto_spawn_props_on_search_crit: bool = False
     auto_extract_party_routines: bool = False
+    auto_extract_appointments: bool = False
     narrative_voice: NarrativeVoice = "first_person"
     routing_mode: CampaignRoutingMode = "auto"
     pinned_routing_rule_id: str | None = None

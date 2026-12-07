@@ -132,9 +132,40 @@ def _remap_movement_plan_dict(
             remapped_entries.append(e_copy)
         mp_copy["routine_entries"] = remapped_entries
 
+    remapped_appointments: list[Any] = []
+    valid_appointment_ids: set[str] = set()
+    has_appointments = (
+        isinstance(mp_copy.get("appointments"), list) and len(mp_copy["appointments"]) > 0
+    )
+    if has_appointments:
+        for appt in mp_copy["appointments"]:
+            if not isinstance(appt, dict):
+                continue
+            raw_loc = str(appt.get("location_id") or "").strip()
+            if not raw_loc or raw_loc not in id_remap:
+                continue
+            a_copy = dict(appt)
+            a_copy["location_id"] = id_remap[raw_loc]
+            remapped_appointments.append(a_copy)
+            if a_copy.get("id"):
+                valid_appointment_ids.add(str(a_copy["id"]))
+        mp_copy["appointments"] = remapped_appointments
+    active_appt_id = mp_copy.get("active_appointment_id")
+    active_appt_dropped = bool(active_appt_id and str(active_appt_id) not in valid_appointment_ids)
+    if active_appt_dropped:
+        mp_copy["active_appointment_id"] = None
+        if not remapped_stops:
+            dropped_active_stop = True
+            mp_copy["scheduled_arrival_at"] = None
+            mp_copy["scheduled_departure_at"] = None
+            mp_copy["in_transit"] = False
+            mp_copy["leg_elapsed_minutes"] = 0.0
+            mp_copy["dwell_remaining_minutes"] = 0.0
+            mp_copy["waypoints"] = []
+
     has_any_route = bool(remapped_stops or mp_copy.get("target_location_ids"))
-    if not has_any_route and not remapped_entries:
-        if has_route_stops or has_routine_entries:
+    if not has_any_route and not remapped_entries and not remapped_appointments:
+        if has_route_stops or has_routine_entries or has_appointments:
             return None
 
     dropped_active_stop = False

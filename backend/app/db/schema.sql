@@ -329,7 +329,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     persona_snapshot_json TEXT NULL,
     active_leaf_turn_id TEXT NULL,
     prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL,
-    world_settings_json TEXT NOT NULL DEFAULT '{"describe_on_first_visit": true, "unlock_lore": false, "auto_spawn_props_on_search_crit": false, "auto_extract_party_routines": false}',
+    world_settings_json TEXT NOT NULL DEFAULT '{"describe_on_first_visit": true, "unlock_lore": false, "auto_spawn_props_on_search_crit": false, "auto_extract_party_routines": false, "auto_extract_appointments": false}',
     created_at TEXT NOT NULL
 );
 

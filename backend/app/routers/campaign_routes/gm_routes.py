@@ -660,6 +660,7 @@ async def confirm_campaign_gm_movement_proposal(
             )
         if eff_draft.action == "set" and (
             any(e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for e in eff_draft.routine_entries)
+            or any(a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for a in eff_draft.appointments)
             or any(s.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for s in eff_draft.route_stops)
             or any(tid == SECRET_ROUTINE_LOCATION_SENTINEL for tid in eff_draft.target_location_ids)
         ):

@@ -3,12 +3,31 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
+from app.engine.movement.appointments import (
+    AppointmentUnitMeta,
+    appointment_miss_dt,
+    reconcile_held_plan_appointments,
+    step_appointment_tick,
+)
+from app.engine.movement.routine_support import (
+    RoutineEventKind,
+    _RoutineTickState,
+    _emit_routine_event,
+    _finalize_routine_plan,
+    _make_invalid_clock_routine_plan,
+    _resolve_active_routine_edge,
+    _routine_cycle_touches_player,
+    _should_hold_routine_on_scene,
+    _sync_routine_hold_plan,
+    _unit_meta,
+)
 from app.engine.movement.routines import (
     _evaluate_stop_departure,
+    _find_earliest_occurrence_strictly_after,
+    _find_latest_occurrence_at_or_before,
     _next_occurrence_after,
     _resolve_anchor_occurrence,
     _roll_to_active_routine_occurrence,
@@ -16,9 +35,7 @@ from app.engine.movement.routines import (
 )
 from app.engine.movement.routing import (
     MAX_TICK_STEPS,
-    _select_best_traversable_edge,
     compute_leg_duration_minutes,
-    compute_shortest_path,
 )
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
@@ -30,282 +47,11 @@ from app.schemas.party import (
 )
 from app.schemas.world import LocationEdge
 
-RoutineEventKind = Literal[
-    "moved",
-    "in_transit",
-    "arrived_destination",
-    "arrived_at_player_location",
-    "rerouted",
-    "blocked",
+__all__ = [
+    "RoutineEventKind",
+    "_routine_cycle_touches_player",
+    "advance_routine_movement_plan",
 ]
-
-
-@dataclass
-class _RoutineTickState:
-    unit_kind: Literal["party", "solo"]
-    unit_id: str
-    unit_name: str
-    party_id: str | None
-    character_id: str | None
-    loc: str
-    initial_loc: str
-    cur_clock: datetime
-    eff_end_dt: datetime
-    target_index: int
-    arr_dt: datetime
-    waypoints: list[str]
-    leg_elapsed: float
-    in_transit: bool
-    status: MovementPlanStatus
-    status_reason: str | None
-    stored_dep_at: str | None
-    did_multiday_fast_forward: bool = False
-    events: list[MovementEvent] = field(default_factory=list)
-
-
-def _emit_routine_event(
-    state: _RoutineTickState,
-    kind: RoutineEventKind,
-    *,
-    from_loc: str,
-    to_loc: str,
-    next_wp: str | None = None,
-    ratio: float | None = None,
-    note: str = "",
-) -> None:
-    state.events.append(
-        MovementEvent(
-            unit_kind=state.unit_kind,
-            unit_id=state.unit_id,
-            unit_name=state.unit_name,
-            party_id=state.party_id,
-            character_id=state.character_id,
-            kind=kind,
-            from_location_id=from_loc,
-            to_location_id=to_loc,
-            next_waypoint_id=next_wp,
-            progress_ratio=ratio,
-            note=note,
-        )
-    )
-
-
-def _routine_cycle_touches_player(
-    plan: MovementPlan,
-    current_location_id: str,
-    edges: Sequence[LocationEdge],
-    valid_location_ids: set[str],
-    new_player_location_id: str | None,
-    *,
-    active_target_index: int | None = None,
-) -> bool:
-    """Return True if player sits on any routine stop or cycle shortest-path leg."""
-    if not new_player_location_id:
-        return False
-    entries = plan.routine_entries
-    if not entries:
-        return True
-    raw_idx = active_target_index if active_target_index is not None else plan.target_index
-    idx = raw_idx if 0 <= raw_idx < len(entries) else 0
-    if current_location_id == new_player_location_id:
-        return True
-    stops = [e.location_id for e in entries]
-    if new_player_location_id in stops:
-        return True
-    check_pairs: list[tuple[str, str]] = [(current_location_id, stops[idx])]
-    if any(e.days_of_week is not None for e in entries):
-        week_stops = [
-            e.location_id
-            for wd in range(7)
-            for e in entries
-            if e.days_of_week is None or wd in e.days_of_week
-        ]
-        wn = len(week_stops)
-        for i in range(wn):
-            src, dst = week_stops[i], week_stops[(i + 1) % wn]
-            if src != dst and (src, dst) not in check_pairs:
-                check_pairs.append((src, dst))
-    else:
-        n = len(stops)
-        for i in range(n):
-            nxt = (i + 1) % n
-            if stops[i] != stops[nxt]:
-                check_pairs.append((stops[i], stops[nxt]))
-    for src, dst in check_pairs:
-        if src not in valid_location_ids or dst not in valid_location_ids:
-            return True
-        if src == dst:
-            continue
-        path_res = compute_shortest_path(
-            src,
-            dst,
-            edges,
-            known_secret_links=plan.known_secret_links,
-            bypass_blocked_links=plan.bypass_blocked_links,
-            unit_speed_modifier=plan.unit_speed_modifier,
-        )
-        if path_res is None or new_player_location_id in path_res[0]:
-            return True
-    return False
-
-
-def _sync_routine_hold_plan(
-    cur_loc: str,
-    base_plan: MovementPlan,
-    ref_ts: str,
-    *,
-    edges: Sequence[LocationEdge],
-    valid_location_ids: set[str],
-) -> MovementPlan:
-    cue = evaluate_routine_schedule_state(
-        base_plan,
-        current_location_id=cur_loc,
-        world_timestamp=ref_ts,
-        edges=edges,
-        valid_location_ids=valid_location_ids,
-    )
-    if cue.blocked_reason and not base_plan.in_transit:
-        return base_plan.model_copy(
-            update={
-                "status": "blocked",
-                "status_reason": cue.blocked_reason,
-                "target_index": cue.target_index,
-                "waypoints": [cur_loc],
-                "leg_elapsed_minutes": 0.0,
-                "dwell_remaining_minutes": 0.0,
-                "in_transit": False,
-                "scheduled_arrival_at": cue.scheduled_arrival_at,
-                "scheduled_departure_at": None,
-                "delayed_target_location_id": None,
-                "delayed_target_time": None,
-                "delayed_label": None,
-                "intended_departure_time": None,
-                "late_by_minutes": 0,
-            }
-        )
-    is_overdue = cue.cue_kind == "overdue"
-    return base_plan.model_copy(
-        update={
-            "status": "paused_on_scene",
-            "status_reason": None,
-            "target_index": cue.target_index,
-            "waypoints": [cur_loc],
-            "leg_elapsed_minutes": 0.0,
-            "dwell_remaining_minutes": 0.0,
-            "in_transit": False,
-            "scheduled_arrival_at": cue.scheduled_arrival_at,
-            "scheduled_departure_at": cue.scheduled_departure_at,
-            "delayed_target_location_id": cue.target_location_id if is_overdue else None,
-            "delayed_target_time": cue.target_time if is_overdue else None,
-            "delayed_label": cue.label if is_overdue else None,
-            "intended_departure_time": cue.intended_departure_time if is_overdue else None,
-            "late_by_minutes": cue.late_by_minutes if is_overdue else 0,
-        }
-    )
-
-
-def _should_hold_routine_on_scene(
-    *,
-    current_location_id: str,
-    plan: MovementPlan,
-    start_player_location_id: str | None,
-    new_player_location_id: str | None,
-    co_located_hold: bool,
-    allow_initial_co_located_departure: bool,
-) -> bool:
-    if allow_initial_co_located_departure:
-        return False
-    is_on_scene_start = bool(
-        not plan.in_transit
-        and start_player_location_id
-        and current_location_id == start_player_location_id
-    )
-    is_on_scene_hold = bool(
-        not plan.in_transit
-        and new_player_location_id
-        and current_location_id == new_player_location_id
-        and (co_located_hold or plan.status == "paused_on_scene")
-    )
-    return bool(co_located_hold or is_on_scene_start or is_on_scene_hold)
-
-
-def _resolve_active_routine_edge(
-    state: _RoutineTickState,
-    plan: MovementPlan,
-    goal: str,
-    edges: Sequence[LocationEdge],
-    new_player_location_id: str | None,
-) -> tuple[Literal["ready", "continue", "break"], LocationEdge | None]:
-    active_edge: LocationEdge | None = None
-    if len(state.waypoints) >= 2 and state.waypoints[0] == state.loc:
-        active_edge = _select_best_traversable_edge(
-            state.waypoints[0],
-            state.waypoints[1],
-            edges,
-            known_secret_links=plan.known_secret_links,
-            bypass_blocked_links=plan.bypass_blocked_links,
-            unit_speed_modifier=plan.unit_speed_modifier,
-        )
-    if active_edge is not None and (state.in_transit or state.waypoints[-1] == goal):
-        return "ready", active_edge
-
-    was_in_transit = state.in_transit
-    if was_in_transit:
-        state.in_transit = False
-        state.leg_elapsed = 0.0
-        if new_player_location_id and state.loc == new_player_location_id:
-            state.status = "paused_on_scene"
-            state.waypoints = [state.loc]
-            return "break", None
-    path_res = compute_shortest_path(
-        state.loc,
-        goal,
-        edges,
-        known_secret_links=plan.known_secret_links,
-        bypass_blocked_links=plan.bypass_blocked_links,
-        unit_speed_modifier=plan.unit_speed_modifier,
-    )
-    if path_res is None:
-        was_blocked = state.status == "blocked"
-        state.status = "blocked"
-        state.status_reason = "No passable route to destination."
-        state.waypoints = [state.loc]
-        state.in_transit = False
-        state.leg_elapsed = 0.0
-        if not was_blocked:
-            _emit_routine_event(
-                state,
-                "blocked",
-                from_loc=state.loc,
-                to_loc=goal,
-                note=f"{state.unit_name} blocked: no passable route.",
-            )
-        return "break", None
-    if was_in_transit:
-        _emit_routine_event(
-            state,
-            "rerouted",
-            from_loc=state.loc,
-            to_loc=goal,
-            note=f"{state.unit_name} rerouted around a disrupted path.",
-        )
-    state.waypoints = path_res[0]
-    if len(state.waypoints) < 2:
-        return "continue", None
-    active_edge = _select_best_traversable_edge(
-        state.waypoints[0],
-        state.waypoints[1],
-        edges,
-        known_secret_links=plan.known_secret_links,
-        bypass_blocked_links=plan.bypass_blocked_links,
-        unit_speed_modifier=plan.unit_speed_modifier,
-    )
-    if active_edge is None:
-        state.status = "blocked"
-        state.status_reason = "No passable route to destination."
-        state.waypoints = [state.loc]
-        return "break", None
-    return "ready", active_edge
 
 
 def _prepare_routine_departure_for_step(
@@ -315,8 +61,9 @@ def _prepare_routine_departure_for_step(
     goal: str,
     edges: Sequence[LocationEdge],
     valid_location_ids: set[str],
-) -> Literal["ready", "break"]:
-    """Evaluate departure deadline when stationary; return 'break' to pause/halt tick loop."""
+    max_dwell_cap_dt: datetime | None = None,
+) -> Literal["ready", "cap_hit", "break"]:
+    """Evaluate departure deadline when stationary; return 'break' to pause or 'cap_hit' at appt deadline."""
     dep_dt, ok, route_wps, err = _evaluate_stop_departure(
         current_location_id=state.loc,
         entry=entries[state.target_index],
@@ -342,13 +89,19 @@ def _prepare_routine_departure_for_step(
             )
         return "break"
     if state.cur_clock < dep_dt:
-        if state.eff_end_dt <= dep_dt:
+        wait_until = min(dep_dt, max_dwell_cap_dt) if max_dwell_cap_dt is not None else dep_dt
+        if state.eff_end_dt <= wait_until:
             state.cur_clock = state.eff_end_dt
             state.status = "dwelling"
             state.status_reason = None
             state.waypoints = [state.loc]
             return "break"
-        state.cur_clock = dep_dt
+        state.cur_clock = wait_until
+        if max_dwell_cap_dt is not None and wait_until < dep_dt:
+            state.status = "dwelling"
+            state.status_reason = None
+            state.waypoints = [state.loc]
+            return "cap_hit"
     state.waypoints = route_wps
     state.stored_dep_at = format_world_timestamp(dep_dt)
     state.status = "moving"
@@ -374,12 +127,17 @@ def _complete_routine_leg(
     state.waypoints = state.waypoints[1:] if len(state.waypoints) > 1 else [state.loc]
     state.status_reason = None
 
+    is_appt_goal = bool(
+        state.active_appointment_id and state.appointments and state.appointments[0].id == state.active_appointment_id
+    )
     if new_player_location_id and state.loc == new_player_location_id:
         state.status = "paused_on_scene"
-        if state.loc == goal and state.cur_clock >= state.arr_dt:
-            state.target_index, state.arr_dt = _next_occurrence_after(
-                entries, state.target_index, state.arr_dt
-            )
+        if is_appt_goal:
+            appt0 = state.appointments[0]
+            if state.loc == goal and appt0.arrived_at is None and state.cur_clock <= appointment_miss_dt(appt0):
+                state.appointments[0] = appt0.model_copy(update={"arrived_at": format_world_timestamp(state.cur_clock)})
+        elif state.loc == goal and state.cur_clock >= state.arr_dt and entries:
+            state.target_index, state.arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
         room_name = location_names.get(state.loc, state.loc)
         _emit_routine_event(
             state,
@@ -391,24 +149,109 @@ def _complete_routine_leg(
         return False
 
     if state.loc == goal:
+        if is_appt_goal:
+            appt0 = state.appointments[0]
+            if appt0.arrived_at is None and state.cur_clock <= appointment_miss_dt(appt0):
+                state.appointments[0] = appt0.model_copy(
+                    update={"arrived_at": format_world_timestamp(state.cur_clock)}
+                )
+            state.waypoints = [state.loc]
+            state.status = "dwelling"
+            return True
         if state.cur_clock < state.arr_dt:
             if state.eff_end_dt < state.arr_dt:
                 state.cur_clock = state.eff_end_dt
                 state.status = "dwelling"
-                state.status_reason = None
                 state.waypoints = [state.loc]
                 return False
             state.cur_clock = state.arr_dt
-        state.target_index, state.arr_dt = _next_occurrence_after(
-            entries, state.target_index, state.arr_dt
-        )
+        if entries:
+            state.target_index, state.arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
         state.waypoints = [state.loc]
         state.status = "dwelling"
-        state.status_reason = None
         return True
 
     state.status = "moving"
     return True
+
+
+def _apply_appt_outcome_and_prepare_goal(
+    state: _RoutineTickState,
+    plan: MovementPlan,
+    entries: list[RoutineEntry],
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+) -> tuple[Literal["continue", "break", "move_to_goal", "delegate_routine"], str | None, datetime | None]:
+    next_r_loc: str | None = None
+    next_r_dep_dt: datetime | None = None
+    if entries and not state.in_transit:
+        r_entry = entries[state.target_index]
+        next_r_loc = r_entry.location_id
+        if state.loc == next_r_loc:
+            next_r_dep_dt = state.arr_dt
+        else:
+            next_r_dep_dt, _, _, _ = _evaluate_stop_departure(
+                current_location_id=state.loc,
+                entry=r_entry,
+                arrival_dt=state.arr_dt,
+                edges=edges,
+                valid_location_ids=valid_location_ids,
+                known_secret_links=plan.known_secret_links,
+                bypass_blocked_links=plan.bypass_blocked_links,
+                unit_speed_modifier=plan.unit_speed_modifier,
+            )
+    prev_len = len(state.appointments)
+    out = step_appointment_tick(
+        appointments=state.appointments,
+        active_appointment_id=state.active_appointment_id,
+        has_routine_entries=bool(entries),
+        next_routine_location_id=next_r_loc,
+        next_routine_dep_dt=next_r_dep_dt,
+        loc=state.loc,
+        cur_clock=state.cur_clock,
+        eff_end_dt=state.eff_end_dt,
+        waypoints=state.waypoints,
+        leg_elapsed=state.leg_elapsed,
+        in_transit=state.in_transit,
+        status=state.status,
+        plan=plan,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        meta=_unit_meta(state),
+        events=state.events,
+    )
+    if out.appointments is not None:
+        state.appointments = out.appointments
+    state.active_appointment_id = out.active_appointment_id
+    if out.cur_clock is not None:
+        state.cur_clock = out.cur_clock
+    if out.status is not None:
+        state.status = out.status
+    state.status_reason = out.status_reason
+    if out.waypoints is not None:
+        state.waypoints = out.waypoints
+    if out.in_transit is not None:
+        state.in_transit = out.in_transit
+    if out.leg_elapsed is not None:
+        state.leg_elapsed = out.leg_elapsed
+    if out.stored_dep_at is not None:
+        state.stored_dep_at = out.stored_dep_at
+    if out.action == "continue" and entries and out.active_appointment_id is None and len(state.appointments) < prev_len:
+        state.target_index, state.arr_dt = _roll_to_active_routine_occurrence(
+            entries=entries,
+            initial_index=state.target_index,
+            initial_arrival_dt=state.arr_dt,
+            now_dt=state.cur_clock,
+            current_location_id=state.loc,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            known_secret_links=plan.known_secret_links,
+            bypass_blocked_links=plan.bypass_blocked_links,
+            unit_speed_modifier=plan.unit_speed_modifier,
+        )
+    return out.action, out.goal_location_id, out.max_dwell_cap_dt
 
 
 def _step_routine_tick(
@@ -421,7 +264,7 @@ def _step_routine_tick(
     new_player_location_id: str | None,
 ) -> bool:
     """Execute one iteration of the Mode 2 tick loop. Return True to continue, False to break."""
-    if not state.did_multiday_fast_forward and not state.in_transit:
+    if not state.did_multiday_fast_forward and not state.in_transit and not state.appointments and entries:
         span_minutes = (state.eff_end_dt - state.cur_clock).total_seconds() / 60.0
         if span_minutes >= 2880.0:
             state.did_multiday_fast_forward = True
@@ -436,62 +279,77 @@ def _step_routine_tick(
                 if all(e.days_of_week is None for e in entries):
                     excess_days = max(0, int(span_minutes // 1440.0) - 1)
                 else:
-                    excess_weeks = max(0, int(span_minutes // 10080.0) - 1)
-                    excess_days = excess_weeks * 7
+                    excess_days = max(0, int(span_minutes // 10080.0) - 1) * 7
                 if excess_days > 0:
                     state.cur_clock = state.cur_clock + timedelta(days=excess_days)
                     state.arr_dt = state.arr_dt + timedelta(days=excess_days)
 
-    goal = entries[state.target_index].location_id
-    if goal not in valid_location_ids:
-        was_blocked = state.status == "blocked"
-        state.status = "blocked"
-        state.status_reason = f"Target location '{goal}' no longer exists."
-        state.in_transit = False
-        state.leg_elapsed = 0.0
-        state.waypoints = [state.loc]
-        if not was_blocked:
-            _emit_routine_event(
-                state,
-                "blocked",
-                from_loc=state.loc,
-                to_loc=goal,
-                note=f"{state.unit_name} stopped: {state.status_reason}",
-            )
-        return False
-
-    if state.loc == goal and not state.in_transit:
-        if state.cur_clock < state.arr_dt:
-            if state.eff_end_dt < state.arr_dt:
-                state.cur_clock = state.eff_end_dt
-                state.status = "dwelling"
-                state.status_reason = None
-                state.waypoints = [state.loc]
-                return False
-            state.cur_clock = state.arr_dt
-        state.target_index, state.arr_dt = _next_occurrence_after(
-            entries, state.target_index, state.arr_dt
+    goal: str | None = None
+    cap_dt: datetime | None = None
+    if state.appointments:
+        appt_act, appt_goal, cap_dt = _apply_appt_outcome_and_prepare_goal(
+            state, plan, entries, edges, valid_location_ids, location_names
         )
-        state.status = "dwelling"
-        state.status_reason = None
-        state.waypoints = [state.loc]
-        return True
+        if appt_act == "continue":
+            return bool(entries or state.appointments)
+        if appt_act == "break":
+            return False
+        if appt_act == "move_to_goal":
+            goal = appt_goal
 
-    if not state.in_transit and _prepare_routine_departure_for_step(
-        state, plan, entries, goal, edges, valid_location_ids
-    ) == "break":
-        return False
+    if goal is None:
+        if not entries:
+            return False
+        goal = entries[state.target_index].location_id
+        if goal not in valid_location_ids:
+            was_blocked = state.status == "blocked"
+            state.status = "blocked"
+            state.status_reason = f"Target location '{goal}' no longer exists."
+            state.in_transit = False
+            state.leg_elapsed = 0.0
+            state.waypoints = [state.loc]
+            if not was_blocked:
+                _emit_routine_event(
+                    state, "blocked", from_loc=state.loc, to_loc=goal, note=f"{state.unit_name} stopped: {state.status_reason}"
+                )
+            return False
 
-    action, active_edge = _resolve_active_routine_edge(
-        state, plan, goal, edges, new_player_location_id
-    )
+        if state.loc == goal and not state.in_transit:
+            if state.cur_clock < state.arr_dt:
+                wait_until = min(state.arr_dt, cap_dt) if cap_dt is not None else state.arr_dt
+                if state.eff_end_dt < wait_until:
+                    state.cur_clock = state.eff_end_dt
+                    state.status = "dwelling"
+                    state.status_reason = None
+                    state.waypoints = [state.loc]
+                    return False
+                state.cur_clock = wait_until
+                if cap_dt is not None and wait_until < state.arr_dt:
+                    state.status = "dwelling"
+                    state.waypoints = [state.loc]
+                    return True
+            state.target_index, state.arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
+            state.status = "dwelling"
+            state.status_reason = None
+            state.waypoints = [state.loc]
+            return True
+
+        if not state.in_transit:
+            prep = _prepare_routine_departure_for_step(
+                state, plan, entries, goal, edges, valid_location_ids, max_dwell_cap_dt=cap_dt
+            )
+            if prep == "break":
+                return False
+            if prep == "cap_hit":
+                return True
+
+    action, active_edge = _resolve_active_routine_edge(state, plan, goal, edges, new_player_location_id)
     if action == "break":
         return False
     if action == "continue" or active_edge is None:
         return True
 
-    u = state.waypoints[0]
-    v = state.waypoints[1]
+    u, v = state.waypoints[0], state.waypoints[1]
     leg_duration = compute_leg_duration_minutes(active_edge, plan.unit_speed_modifier)
     needed = max(0.0, leg_duration - state.leg_elapsed)
     avail_minutes = max(0.0, (state.eff_end_dt - state.cur_clock).total_seconds() / 60.0)
@@ -515,141 +373,7 @@ def _step_routine_tick(
         )
         return False
 
-    return _complete_routine_leg(
-        state, entries, u, v, goal, needed, location_names, new_player_location_id
-    )
-
-
-def _finalize_routine_plan(
-    state: _RoutineTickState,
-    plan: MovementPlan,
-    entries: list[RoutineEntry],
-    edges: Sequence[LocationEdge],
-    valid_location_ids: set[str],
-    location_names: Mapping[str, str],
-    new_player_location_id: str | None,
-) -> tuple[str, MovementPlan, list[MovementEvent]]:
-    if state.loc != state.initial_loc and not any(
-        ev.kind in ("arrived_at_player_location", "arrived_destination", "moved")
-        for ev in state.events
-    ):
-        loc_name = location_names.get(state.loc, state.loc)
-        state.events.insert(
-            0,
-            MovementEvent(
-                unit_kind=state.unit_kind,
-                unit_id=state.unit_id,
-                unit_name=state.unit_name,
-                party_id=state.party_id,
-                character_id=state.character_id,
-                kind="moved",
-                from_location_id=state.initial_loc,
-                to_location_id=state.loc,
-                note=f"{state.unit_name} moved to {loc_name}.",
-            ),
-        )
-
-    eff_ts_str = format_world_timestamp(state.eff_end_dt)
-    sched_arr_str = format_world_timestamp(state.arr_dt)
-    if state.status == "blocked":
-        final_plan = plan.model_copy(
-            update={
-                "status": "blocked",
-                "status_reason": state.status_reason,
-                "target_index": state.target_index,
-                "waypoints": state.waypoints or [state.loc],
-                "leg_elapsed_minutes": 0.0,
-                "dwell_remaining_minutes": 0.0,
-                "in_transit": False,
-                "scheduled_arrival_at": sched_arr_str,
-                "scheduled_departure_at": None,
-                "delayed_target_location_id": None,
-                "delayed_target_time": None,
-                "delayed_label": None,
-                "intended_departure_time": None,
-                "late_by_minutes": 0,
-            }
-        )
-        return state.loc, final_plan, state.events
-
-    if state.status == "paused_on_scene" or (
-        not state.in_transit and new_player_location_id and state.loc == new_player_location_id
-    ):
-        hold_seed = plan.model_copy(
-            update={
-                "status": "paused_on_scene",
-                "target_index": state.target_index,
-                "waypoints": [state.loc],
-                "leg_elapsed_minutes": 0.0,
-                "dwell_remaining_minutes": 0.0,
-                "in_transit": False,
-                "scheduled_arrival_at": sched_arr_str,
-                "scheduled_departure_at": state.stored_dep_at,
-            }
-        )
-        return (
-            state.loc,
-            _sync_routine_hold_plan(
-                state.loc, hold_seed, eff_ts_str, edges=edges, valid_location_ids=valid_location_ids
-            ),
-            state.events,
-        )
-
-    if state.in_transit:
-        sched_dep_str = state.stored_dep_at
-    else:
-        dep_dt, ok, _, _ = _evaluate_stop_departure(
-            current_location_id=state.loc,
-            entry=entries[state.target_index],
-            arrival_dt=state.arr_dt,
-            edges=edges,
-            valid_location_ids=valid_location_ids,
-            known_secret_links=plan.known_secret_links,
-            bypass_blocked_links=plan.bypass_blocked_links,
-            unit_speed_modifier=plan.unit_speed_modifier,
-        )
-        sched_dep_str = format_world_timestamp(dep_dt) if (ok and dep_dt is not None) else None
-
-    next_plan = MovementPlan(
-        mode="routine",
-        routine_entries=entries,
-        unit_speed_modifier=plan.unit_speed_modifier,
-        known_secret_links=list(plan.known_secret_links),
-        bypass_blocked_links=list(plan.bypass_blocked_links),
-        status=state.status,
-        status_reason=state.status_reason,
-        target_index=state.target_index,
-        waypoints=state.waypoints or [state.loc],
-        leg_elapsed_minutes=round(max(0.0, state.leg_elapsed), 4),
-        dwell_remaining_minutes=0.0,
-        in_transit=state.in_transit,
-        scheduled_arrival_at=sched_arr_str,
-        scheduled_departure_at=sched_dep_str,
-        delayed_target_location_id=None,
-        delayed_target_time=None,
-        delayed_label=None,
-        intended_departure_time=None,
-        late_by_minutes=0,
-    )
-    return state.loc, next_plan, state.events
-
-
-def _make_invalid_clock_routine_plan(plan: MovementPlan, current_location_id: str) -> MovementPlan:
-    return plan.model_copy(
-        update={
-            "status": "blocked",
-            "status_reason": "World clock does not support timed routines.",
-            "in_transit": False,
-            "leg_elapsed_minutes": 0.0,
-            "dwell_remaining_minutes": 0.0,
-            "waypoints": [current_location_id],
-            "delayed_target_location_id": None,
-            "delayed_target_time": None,
-            "delayed_label": None,
-            "intended_departure_time": None,
-            "late_by_minutes": 0,
-        }
-    )
+    return _complete_routine_leg(state, entries, u, v, goal, needed, location_names, new_player_location_id)
 
 
 def advance_routine_movement_plan(
@@ -671,12 +395,13 @@ def advance_routine_movement_plan(
     new_world_timestamp: str | None = None,
     co_located_hold: bool = False,
     allow_initial_co_located_departure: bool = False,
-) -> tuple[str, MovementPlan, list[MovementEvent]]:
-    """Advance one Mode 2 daily clock routine unit deterministically."""
+) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
+    """Advance one Mode 2 daily clock routine or appointment unit deterministically."""
     if is_plan_paused_in_party(plan):
         return current_location_id, plan, []
     entries = list(plan.routine_entries)
-    if not entries:
+    appointments = list(plan.appointments)
+    if not entries and not appointments:
         return current_location_id, plan, []
 
     new_dt = parse_world_timestamp(new_world_timestamp)
@@ -690,6 +415,7 @@ def advance_routine_movement_plan(
         prev_dt = new_dt - timedelta(minutes=max(0.0, float(elapsed_minutes)))
 
     ref_ts = new_world_timestamp or format_world_timestamp(new_dt)
+    meta = AppointmentUnitMeta(unit_kind, unit_id, unit_name, party_id, character_id)
     if _should_hold_routine_on_scene(
         current_location_id=current_location_id,
         plan=plan,
@@ -698,64 +424,72 @@ def advance_routine_movement_plan(
         co_located_hold=co_located_hold,
         allow_initial_co_located_departure=allow_initial_co_located_departure,
     ):
+        rec_plan, rec_evs = reconcile_held_plan_appointments(
+            plan,
+            current_location_id=current_location_id,
+            world_timestamp=ref_ts,
+            meta=meta,
+            location_names=location_names,
+            valid_location_ids=valid_location_ids,
+        )
+        if rec_plan is None:
+            return current_location_id, None, rec_evs
         return (
             current_location_id,
-            _sync_routine_hold_plan(
-                current_location_id, plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids
-            ),
-            [],
+            _sync_routine_hold_plan(current_location_id, rec_plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
+            rec_evs,
         )
 
     if elapsed_minutes <= 0 and new_dt <= prev_dt:
-        if (
-            not plan.in_transit
-            and new_player_location_id
-            and current_location_id == new_player_location_id
-            and plan.status != "blocked"
-        ):
+        if not plan.in_transit and new_player_location_id and current_location_id == new_player_location_id and plan.status != "blocked":
+            rec_plan, rec_evs = reconcile_held_plan_appointments(
+                plan,
+                current_location_id=current_location_id,
+                world_timestamp=ref_ts,
+                meta=meta,
+                location_names=location_names,
+                valid_location_ids=valid_location_ids,
+            )
+            if rec_plan is None:
+                return current_location_id, None, rec_evs
             return (
                 current_location_id,
-                _sync_routine_hold_plan(
-                    current_location_id,
-                    plan,
-                    ref_ts,
-                    edges=edges,
-                    valid_location_ids=valid_location_ids,
-                ),
-                [],
+                _sync_routine_hold_plan(current_location_id, rec_plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
+                rec_evs,
             )
         return current_location_id, plan, []
 
-    if plan.status == "blocked" and (
-        entries[plan.target_index if 0 <= plan.target_index < len(entries) else 0].location_id
-        not in valid_location_ids
+    if (
+        plan.status == "blocked"
+        and entries
+        and not appointments
+        and entries[plan.target_index if 0 <= plan.target_index < len(entries) else 0].location_id not in valid_location_ids
     ):
         return current_location_id, plan, []
 
-    eff_end_dt = (
-        new_dt if new_dt > prev_dt else prev_dt + timedelta(minutes=max(0.0, float(elapsed_minutes)))
-    )
-    target_index, arr_dt = _resolve_anchor_occurrence(
-        entries, plan.target_index, prev_dt, plan.scheduled_arrival_at
-    )
+    eff_end_dt = new_dt if new_dt > prev_dt else prev_dt + timedelta(minutes=max(0.0, float(elapsed_minutes)))
     status = plan.status
     status_reason = plan.status_reason
-    if status == "paused_on_scene" or not plan.in_transit:
-        target_index, arr_dt = _roll_to_active_routine_occurrence(
-            entries=entries,
-            initial_index=target_index,
-            initial_arrival_dt=arr_dt,
-            now_dt=prev_dt,
-            current_location_id=current_location_id,
-            edges=edges,
-            valid_location_ids=valid_location_ids,
-            known_secret_links=plan.known_secret_links,
-            bypass_blocked_links=plan.bypass_blocked_links,
-            unit_speed_modifier=plan.unit_speed_modifier,
-        )
-        if status == "paused_on_scene":
-            status = "dwelling"
-            status_reason = None
+    if entries:
+        target_index, arr_dt = _resolve_anchor_occurrence(entries, plan.target_index, prev_dt, plan.scheduled_arrival_at)
+        if status == "paused_on_scene" or not plan.in_transit:
+            target_index, arr_dt = _roll_to_active_routine_occurrence(
+                entries=entries,
+                initial_index=target_index,
+                initial_arrival_dt=arr_dt,
+                now_dt=prev_dt,
+                current_location_id=current_location_id,
+                edges=edges,
+                valid_location_ids=valid_location_ids,
+                known_secret_links=plan.known_secret_links,
+                bypass_blocked_links=plan.bypass_blocked_links,
+                unit_speed_modifier=plan.unit_speed_modifier,
+            )
+    else:
+        target_index, arr_dt = 0, eff_end_dt
+    if status == "paused_on_scene":
+        status = "dwelling"
+        status_reason = None
 
     state = _RoutineTickState(
         unit_kind=unit_kind,
@@ -775,16 +509,200 @@ def advance_routine_movement_plan(
         status=status,
         status_reason=status_reason,
         stored_dep_at=plan.scheduled_departure_at,
+        appointments=appointments,
+        active_appointment_id=plan.active_appointment_id,
     )
 
     steps = 0
     while state.cur_clock < state.eff_end_dt and steps < MAX_TICK_STEPS:
         steps += 1
-        if not _step_routine_tick(
-            state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id
-        ):
+        if not _step_routine_tick(state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id):
             break
 
-    return _finalize_routine_plan(
-        state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id
+    return _finalize_routine_plan(state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id)
+
+
+def _sync_handoff_clock_plan(
+    *,
+    handoff_plan: MovementPlan,
+    loc: str,
+    handoff_dt: datetime,
+    sync_ts: str,
+    on_scene: bool,
+    rolled_arr_dt: datetime,
+    entries: list[RoutineEntry],
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    meta: AppointmentUnitMeta,
+) -> tuple[MovementPlan | None, list[MovementEvent]]:
+    rec_plan, rec_evs = reconcile_held_plan_appointments(
+        handoff_plan,
+        current_location_id=loc,
+        world_timestamp=sync_ts,
+        meta=meta,
+        location_names=location_names,
+        valid_location_ids=valid_location_ids,
     )
+    if rec_plan is None:
+        return None, rec_evs
+    cue = evaluate_routine_schedule_state(
+        rec_plan, current_location_id=loc, world_timestamp=sync_ts, edges=edges, valid_location_ids=valid_location_ids
+    )
+    if cue.blocked_reason:
+        return (
+            rec_plan.model_copy(
+                update={
+                    "status": "blocked",
+                    "status_reason": cue.blocked_reason,
+                    "target_index": cue.target_index,
+                    "scheduled_arrival_at": cue.scheduled_arrival_at,
+                    "scheduled_departure_at": None,
+                }
+            ),
+            rec_evs,
+        )
+    if entries and not cue.is_appointment:
+        eff_arr_dt = parse_world_timestamp(cue.scheduled_arrival_at) or rolled_arr_dt
+        dep_dt, _, wps, _ = _evaluate_stop_departure(
+            current_location_id=loc,
+            entry=entries[cue.target_index],
+            arrival_dt=eff_arr_dt,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            known_secret_links=rec_plan.known_secret_links,
+            bypass_blocked_links=rec_plan.bypass_blocked_links,
+            unit_speed_modifier=rec_plan.unit_speed_modifier,
+        )
+    else:
+        dep_dt = parse_world_timestamp(cue.scheduled_departure_at)
+        wps = [loc]
+    is_overdue = on_scene and cue.cue_kind == "overdue"
+    next_status: MovementPlanStatus = (
+        "paused_on_scene"
+        if on_scene
+        else ("moving" if (not cue.is_at_target_room and dep_dt is not None and handoff_dt >= dep_dt) else "dwelling")
+    )
+    synced = rec_plan.model_copy(
+        update={
+            "status": next_status,
+            "target_index": cue.target_index,
+            "waypoints": wps or [loc],
+            "scheduled_arrival_at": cue.scheduled_arrival_at,
+            "scheduled_departure_at": cue.scheduled_departure_at,
+            "delayed_target_location_id": cue.target_location_id if is_overdue else None,
+            "delayed_target_time": cue.target_time if is_overdue else None,
+            "delayed_label": cue.label if is_overdue else None,
+            "intended_departure_time": cue.intended_departure_time if is_overdue else None,
+            "late_by_minutes": cue.late_by_minutes if is_overdue else 0,
+        }
+    )
+    return synced, rec_evs
+
+
+def handoff_completed_route_to_clock_plan(
+    *,
+    meta: AppointmentUnitMeta,
+    loc: str,
+    remaining_minutes: float,
+    prior_events: list[MovementEvent],
+    plan: MovementPlan,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    elapsed_minutes: float,
+    new_player_location_id: str | None,
+    prev_world_timestamp: str | None,
+    new_world_timestamp: str | None,
+) -> tuple[str, MovementPlan | None, list[MovementEvent]] | None:
+    """Clear a completed non-looping Route and resume any Appointments/Routine via smart catch-up."""
+    if not plan.routine_entries and not plan.appointments:
+        return None
+    end_dt = parse_world_timestamp(new_world_timestamp)
+    prev_dt = parse_world_timestamp(prev_world_timestamp)
+    if end_dt is None and prev_dt is None:
+        return None
+    if end_dt is not None:
+        handoff_dt = end_dt - timedelta(seconds=round(max(0.0, remaining_minutes) * 60.0))
+    else:
+        assert prev_dt is not None
+        consumed = max(0.0, float(elapsed_minutes) - max(0.0, remaining_minutes))
+        handoff_dt = prev_dt + timedelta(seconds=round(consumed * 60.0))
+        end_dt = prev_dt + timedelta(seconds=round(float(elapsed_minutes) * 60.0))
+
+    entries = list(plan.routine_entries)
+    if entries:
+        prior_occ = _find_latest_occurrence_at_or_before(entries, handoff_dt)
+        seed_idx, seed_arr_dt = (
+            prior_occ if prior_occ is not None else _find_earliest_occurrence_strictly_after(entries, handoff_dt)
+        )
+        rolled_idx, rolled_arr_dt = _roll_to_active_routine_occurrence(
+            entries=entries,
+            initial_index=seed_idx,
+            initial_arrival_dt=seed_arr_dt,
+            now_dt=handoff_dt,
+            current_location_id=loc,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            known_secret_links=plan.known_secret_links,
+            bypass_blocked_links=plan.bypass_blocked_links,
+            unit_speed_modifier=plan.unit_speed_modifier,
+        )
+        sched_arr_str = format_world_timestamp(rolled_arr_dt)
+    else:
+        rolled_idx, rolled_arr_dt = 0, handoff_dt
+        sched_arr_str = plan.appointments[0].scheduled_arrival_at
+
+    handoff_ts, end_ts = format_world_timestamp(handoff_dt), format_world_timestamp(end_dt)
+    on_scene = bool(new_player_location_id and loc == new_player_location_id)
+    handoff_plan = MovementPlan(
+        mode="routine",
+        route_stops=[],
+        target_location_ids=[],
+        loop=bool(entries),
+        dwell_minutes=0,
+        unit_speed_modifier=plan.unit_speed_modifier,
+        known_secret_links=list(plan.known_secret_links),
+        bypass_blocked_links=list(plan.bypass_blocked_links),
+        routine_entries=entries,
+        appointments=list(plan.appointments),
+        status="paused_on_scene" if on_scene else "dwelling",
+        target_index=rolled_idx,
+        waypoints=[loc],
+        scheduled_arrival_at=sched_arr_str,
+    )
+    if remaining_minutes > 1e-9 and not on_scene:
+        r_loc, r_plan, r_evs = advance_routine_movement_plan(
+            unit_kind=meta.unit_kind,
+            unit_id=meta.unit_id,
+            unit_name=meta.unit_name,
+            party_id=meta.party_id,
+            character_id=meta.character_id,
+            current_location_id=loc,
+            plan=handoff_plan,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            location_names=location_names,
+            elapsed_minutes=remaining_minutes,
+            start_player_location_id=None,
+            new_player_location_id=new_player_location_id,
+            prev_world_timestamp=handoff_ts,
+            new_world_timestamp=end_ts,
+            co_located_hold=False,
+        )
+        return r_loc, r_plan, [*prior_events, *r_evs]
+
+    synced, rec_evs = _sync_handoff_clock_plan(
+        handoff_plan=handoff_plan,
+        loc=loc,
+        handoff_dt=handoff_dt,
+        sync_ts=end_ts if on_scene else handoff_ts,
+        on_scene=on_scene,
+        rolled_arr_dt=rolled_arr_dt,
+        entries=entries,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        meta=meta,
+    )
+    return loc, synced, [*prior_events, *rec_evs]

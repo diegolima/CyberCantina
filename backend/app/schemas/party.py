@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
 import re
 from typing import Literal
+import uuid
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -13,7 +16,33 @@ DEFAULT_DWELL_MINUTES = 0
 MAX_DWELL_MINUTES = 10080
 MIN_UNIT_SPEED_MODIFIER = 0.25
 MAX_UNIT_SPEED_MODIFIER = 10.0
+DEFAULT_APPOINTMENT_LINGER_MINUTES = 30
+MAX_APPOINTMENT_LINGER_MINUTES = 1440
+DEFAULT_APPOINTMENT_GRACE_MINUTES = 60
+MIN_APPOINTMENT_GRACE_MINUTES = 15
+MAX_APPOINTMENT_GRACE_MINUTES = 180
+MAX_APPOINTMENTS_PER_PLAN = 24
 _HHMM_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
+_CANONICAL_TS_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
+_CANONICAL_TS_OUTPUT_FORMAT = "%Y-%m-%d %H:%M"
+
+
+def parse_canonical_world_timestamp(raw: str | None) -> datetime | None:
+    """Parse canonical YYYY-MM-DD HH:MM timestamps using stdlib only (tach leaf-safe)."""
+    if not raw:
+        return None
+    cleaned = str(raw).strip()
+    for fmt in _CANONICAL_TS_FORMATS:
+        try:
+            return datetime.strptime(cleaned, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def format_canonical_world_timestamp(dt: datetime) -> str:
+    """Format a datetime as canonical 'YYYY-MM-DD HH:MM'."""
+    return dt.strftime(_CANONICAL_TS_OUTPUT_FORMAT)
 
 
 def parse_routine_hhmm(raw: str) -> tuple[int, int]:
@@ -65,9 +94,16 @@ def pause_plan_in_party(
     """Pause a character's personal MovementPlan cleanly while belonging to a party."""
     if plan is None:
         return None
-    if not plan.route_stops and not plan.routine_entries:
+    if not plan.route_stops and not plan.routine_entries and not plan.appointments:
         return plan
-    if plan.status == party_status and not plan.in_transit and plan.leg_elapsed_minutes == 0.0 and plan.dwell_remaining_minutes == 0.0 and plan.late_by_minutes == 0:
+    if (
+        plan.status == party_status
+        and not plan.in_transit
+        and plan.leg_elapsed_minutes == 0.0
+        and plan.dwell_remaining_minutes == 0.0
+        and plan.late_by_minutes == 0
+        and plan.active_appointment_id is None
+    ):
         return plan
     return plan.model_copy(
         update={
@@ -80,6 +116,7 @@ def pause_plan_in_party(
             "delayed_label": None,
             "intended_departure_time": None,
             "late_by_minutes": 0,
+            "active_appointment_id": None,
         }
     )
 MovementEventKind = Literal[
@@ -89,6 +126,9 @@ MovementEventKind = Literal[
     "arrived_at_player_location",
     "excused_departure",
     "auto_extracted_routine",
+    "auto_extracted_appointment",
+    "appointment_completed",
+    "appointment_missed",
     "rerouted",
     "blocked",
 ]
@@ -215,8 +255,85 @@ class StartingRoutineSpec(BaseModel):
         return self
 
 
+class AppointmentEntry(BaseModel):
+    """Single dated one-time commitment on a clock-governed MovementPlan."""
+
+    id: str = Field(default="", max_length=64)
+    scheduled_arrival_at: str
+    location_id: str
+    label: str | None = Field(default=None, max_length=120)
+    linger_minutes: int = Field(
+        default=DEFAULT_APPOINTMENT_LINGER_MINUTES,
+        ge=0,
+        le=MAX_APPOINTMENT_LINGER_MINUTES,
+    )
+    grace_minutes: int = Field(
+        default=DEFAULT_APPOINTMENT_GRACE_MINUTES,
+        ge=MIN_APPOINTMENT_GRACE_MINUTES,
+        le=MAX_APPOINTMENT_GRACE_MINUTES,
+    )
+    arrived_at: str | None = None
+
+    @model_validator(mode="after")
+    def _normalize_appointment(self) -> AppointmentEntry:
+        clean_id = " ".join(str(self.id or "").replace("\r", " ").replace("\n", " ").split()).strip()
+        self.id = clean_id[:64] if clean_id else f"appt_{uuid.uuid4().hex[:8]}"
+
+        parsed_sched = parse_canonical_world_timestamp(self.scheduled_arrival_at)
+        if parsed_sched is None:
+            raise ValueError(
+                f"Invalid appointment scheduled_arrival_at '{self.scheduled_arrival_at}'; expected YYYY-MM-DD HH:MM."
+            )
+        self.scheduled_arrival_at = format_canonical_world_timestamp(parsed_sched)
+
+        self.location_id = str(self.location_id or "").strip()
+        if not self.location_id:
+            raise ValueError("AppointmentEntry location_id must be a non-empty location ID.")
+
+        if self.label is not None:
+            cleaned_lbl = " ".join(str(self.label).replace("\r", " ").replace("\n", " ").split()).strip()
+            self.label = cleaned_lbl[:120] if cleaned_lbl else None
+
+        if self.arrived_at is not None:
+            raw_arr = str(self.arrived_at).strip()
+            if not raw_arr:
+                self.arrived_at = None
+            else:
+                parsed_arr = parse_canonical_world_timestamp(raw_arr)
+                if parsed_arr is None:
+                    raise ValueError(
+                        f"Invalid appointment arrived_at '{self.arrived_at}'; expected YYYY-MM-DD HH:MM."
+                    )
+                self.arrived_at = format_canonical_world_timestamp(parsed_arr)
+        return self
+
+
+def _sort_and_validate_appointments(entries: Sequence[AppointmentEntry]) -> list[AppointmentEntry]:
+    """Validate uniqueness, enforce cap, and sort appointments chronologically ascending."""
+    if len(entries) > MAX_APPOINTMENTS_PER_PLAN:
+        raise ValueError(f"Appointments list cannot exceed {MAX_APPOINTMENTS_PER_PLAN} entries.")
+    seen_times: set[str] = set()
+    seen_ids: set[str] = set()
+    keyed: list[tuple[datetime, AppointmentEntry]] = []
+    for entry in entries:
+        if entry.id in seen_ids:
+            raise ValueError(f"Duplicate appointment id '{entry.id}'.")
+        seen_ids.add(entry.id)
+        if entry.scheduled_arrival_at in seen_times:
+            raise ValueError(
+                f"Duplicate appointment timestamp '{entry.scheduled_arrival_at}'; each appointment must have a unique date and time."
+            )
+        seen_times.add(entry.scheduled_arrival_at)
+        parsed = parse_canonical_world_timestamp(entry.scheduled_arrival_at)
+        if parsed is None:
+            raise ValueError(f"Invalid appointment timestamp '{entry.scheduled_arrival_at}'.")
+        keyed.append((parsed, entry))
+    keyed.sort(key=lambda item: item[0])
+    return [item[1] for item in keyed]
+
+
 class MovementPlan(BaseModel):
-    """Deterministic multi-turn navigation route and baseline routine for an NPC party or solo NPC."""
+    """Deterministic multi-turn navigation route, appointments, and baseline routine for an NPC party or solo NPC."""
 
     mode: MovementPlanMode = "manual"
     target_location_ids: list[str] = Field(default_factory=list, max_length=64)
@@ -227,6 +344,10 @@ class MovementPlan(BaseModel):
     known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
     bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
     routine_entries: list[RoutineEntry] = Field(default_factory=list, max_length=48)
+    appointments: list[AppointmentEntry] = Field(
+        default_factory=list, max_length=MAX_APPOINTMENTS_PER_PLAN
+    )
+    active_appointment_id: str | None = None
 
     status: MovementPlanStatus = "moving"
     status_reason: str | None = None
@@ -253,10 +374,19 @@ class MovementPlan(BaseModel):
 
         if self.routine_entries:
             self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
+        if self.appointments:
+            self.appointments = _sort_and_validate_appointments(list(self.appointments))
+
+        if self.active_appointment_id is not None:
+            clean_aid = str(self.active_appointment_id or "").strip()
+            valid_aids = {a.id for a in self.appointments}
+            self.active_appointment_id = clean_aid if clean_aid in valid_aids else None
 
         if self.route_stops:
             self.route_stops = _collapse_consecutive_route_stops(list(self.route_stops))
-        elif self.target_location_ids and (self.mode != "routine" or not self.routine_entries):
+        elif self.target_location_ids and (
+            self.mode != "routine" or (not self.routine_entries and not self.appointments)
+        ):
             collapsed: list[str] = []
             for raw_loc in self.target_location_ids:
                 loc_id = str(raw_loc or "").strip()
@@ -275,6 +405,7 @@ class MovementPlan(BaseModel):
             self.mode = "manual"
             if self.target_index >= len(self.route_stops):
                 self.target_index = 0
+            self.active_appointment_id = None
             self.scheduled_departure_at = None
             self.scheduled_arrival_at = None
             self.delayed_target_location_id = None
@@ -284,13 +415,16 @@ class MovementPlan(BaseModel):
             self.late_by_minutes = 0
             return self
 
-        if self.mode == "routine" and not self.routine_entries:
+        if self.mode == "routine" and not self.routine_entries and not self.appointments:
             _sort_and_validate_routine_entries([])
 
-        if self.routine_entries:
+        if self.routine_entries or self.appointments:
             self.mode = "routine"
-            self.loop = True
-            if self.target_index >= len(self.routine_entries):
+            self.loop = bool(self.routine_entries)
+            if self.routine_entries:
+                if self.target_index >= len(self.routine_entries):
+                    self.target_index = 0
+            else:
                 self.target_index = 0
             for attr in ("scheduled_departure_at", "scheduled_arrival_at", "delayed_target_location_id"):
                 val = getattr(self, attr)
@@ -312,6 +446,7 @@ class MovementPlan(BaseModel):
             return self
 
         self.target_index = 0
+        self.active_appointment_id = None
         self.scheduled_departure_at = None
         self.scheduled_arrival_at = None
         self.delayed_target_location_id = None

@@ -9,6 +9,7 @@ from typing import Any
 
 from app.config import AgentDispatchMode, ModelProfile
 from app.db.repository import CantinaRepository
+from app.engine.appointment_extractor import extract_and_apply_dialogue_appointments
 from app.engine.character_agent import run_character_post_turn_agent
 from app.engine.clerk.episodic import summarize_turn_chunk_structured
 from app.engine.llm_client import llm_client
@@ -60,6 +61,20 @@ def resolve_routine_extractor_fn():
         if fn is not None and fn is not extract_party_routine_from_turn:
             return fn
     return extract_party_routine_from_turn
+
+
+def resolve_appointment_extractor_fn():
+    """Resolve `extract_and_apply_dialogue_appointments` honoring clerk.pipeline / facade monkeypatches."""
+    for mod_name in (
+        "app.engine.clerk.pipeline",
+        "app.engine.phase5_clerk",
+        "app.engine.phase4_clerk",
+    ):
+        mod = sys.modules.get(mod_name)
+        fn = getattr(mod, "extract_and_apply_dialogue_appointments", None) if mod else None
+        if fn is not None and fn is not extract_and_apply_dialogue_appointments:
+            return fn
+    return extract_and_apply_dialogue_appointments
 
 
 def resolve_summarize_chunk_structured_fn():
@@ -158,6 +173,7 @@ class ClerkTurnContext:
     summary_prompt_template: str | None = None
     memory_compaction_prompt_template: str | None = None
     routine_extractor_prompt_template: str | None = None
+    appointment_extractor_prompt_template: str | None = None
     persona_snapshot: PersonaRecord | None = None
     current_player_state: PersonaTurnStateSnapshot | None = None
     newly_discovered_edge_ids: set[str] | None = None
@@ -189,6 +205,7 @@ class ClerkTurnContext:
     world_for_secrets: Any = None
     gm_unlocked_spatial: bool = False
     auto_extract_enabled: bool = False
+    auto_extract_appointments_enabled: bool = False
     candidate_known_locations: list[CandidateKnownLocation] = field(default_factory=list)
     visible_room_props: list[LocationProp] = field(default_factory=list)
     visible_prop_by_id: dict[str, LocationProp] = field(default_factory=dict)
@@ -245,6 +262,7 @@ class ClerkTurnContext:
     physical_reset_reasons: dict[str, PhysicalStateResetReason] = field(default_factory=dict)
     objective_transitions: dict[str, ObjectiveTransitionRecord] = field(default_factory=dict)
     verified_gossip: list[PersonaGossipEvent] = field(default_factory=list)
+    appointment_miss_memory_char_ids: set[str] = field(default_factory=set)
 
     async def emit_progress(self, event: Phase4ProgressEvent) -> None:
         """Emit a Phase 4/5 progress event when an `on_progress` hook is registered."""

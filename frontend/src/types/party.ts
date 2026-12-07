@@ -32,7 +32,10 @@ export type MovementEventKind =
   | "arrived_destination"
   | "arrived_at_player_location"
   | "excused_departure"
+  | "appointment_completed"
+  | "appointment_missed"
   | "auto_extracted_routine"
+  | "auto_extracted_appointment"
   | "rerouted"
   | "blocked";
 
@@ -47,6 +50,16 @@ export interface RoutineEntry {
   location_id: string;
   label?: string | null;
   days_of_week?: number[] | null;
+}
+
+export interface AppointmentEntry {
+  id: string;
+  scheduled_arrival_at: string;
+  location_id: string;
+  label?: string | null;
+  linger_minutes?: number;
+  grace_minutes?: number;
+  arrived_at?: string | null;
 }
 
 export interface RouteStop {
@@ -70,6 +83,8 @@ export interface MovementPlan {
   known_secret_links: MovementLinkOverride[];
   bypass_blocked_links: MovementLinkOverride[];
   routine_entries?: RoutineEntry[];
+  appointments?: AppointmentEntry[];
+  active_appointment_id?: string | null;
   status: MovementPlanStatus;
   status_reason?: string | null;
   target_index: number;
@@ -104,10 +119,12 @@ export interface MovementPlanUpdatePayload {
   clear?: boolean;
   clear_route?: boolean;
   clear_routine?: boolean;
+  clear_appointments?: boolean;
   mode?: MovementPlanMode;
   target_location_ids?: string[];
   route_stops?: RouteStop[];
   routine_entries?: RoutineEntry[];
+  appointments?: AppointmentEntry[];
   loop?: boolean;
   dwell_minutes?: number;
   unit_speed_modifier?: number;

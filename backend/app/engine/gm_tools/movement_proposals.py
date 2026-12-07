@@ -24,9 +24,15 @@ from app.schemas.gm import (
     GmSourceRef,
 )
 from app.schemas.party import (
+    AppointmentEntry,
+    DEFAULT_APPOINTMENT_GRACE_MINUTES,
+    DEFAULT_APPOINTMENT_LINGER_MINUTES,
     DEFAULT_DWELL_MINUTES,
+    MAX_APPOINTMENT_GRACE_MINUTES,
+    MAX_APPOINTMENT_LINGER_MINUTES,
     MAX_DWELL_MINUTES,
     MAX_UNIT_SPEED_MODIFIER,
+    MIN_APPOINTMENT_GRACE_MINUTES,
     MIN_UNIT_SPEED_MODIFIER,
     MovementPlan,
     MovementPlanMode,
@@ -35,8 +41,11 @@ from app.schemas.party import (
     RoutineEntry,
     USER_PARTY_MEMBER_ID,
     _collapse_consecutive_route_stops,
+    _sort_and_validate_appointments,
     _sort_and_validate_routine_entries,
+    format_canonical_world_timestamp,
     format_routine_hhmm,
+    parse_canonical_world_timestamp,
     parse_routine_hhmm,
 )
 from app.schemas.turn import CampaignStateBundle
@@ -160,6 +169,81 @@ def _parse_routine_entries_for_proposal(
         return None, {"status": "validation_error", "error": str(exc)}
 
 
+def _parse_appointments_for_proposal(
+    raw_appts: Any,
+    *,
+    allowed_locs: dict[str, LocationNode],
+) -> tuple[list[AppointmentEntry] | None, dict[str, Any] | None]:
+    if not isinstance(raw_appts, list) or not raw_appts:
+        return None, None
+    parsed: list[AppointmentEntry] = []
+    rejected_locs: list[str] = []
+    for item in raw_appts[:24]:
+        if not isinstance(item, dict):
+            continue
+        raw_loc = item.get("location_id")
+        resolved_loc = _resolve_allowed_location(raw_loc, allowed_locs)
+        if not resolved_loc:
+            rejected_locs.append(str(raw_loc or ""))
+            continue
+        raw_ts = str(item.get("scheduled_arrival_at") or "").strip()
+        ts_tuple = parse_canonical_world_timestamp(raw_ts)
+        if ts_tuple is None:
+            return None, {
+                "status": "validation_error",
+                "error": f"Invalid appointment scheduled_arrival_at '{raw_ts}'; expected 'YYYY-MM-DD HH:MM'.",
+            }
+        lbl = " ".join(str(item.get("label") or "").split())[:120] or None
+        try:
+            linger_val = item.get("linger_minutes")
+            linger = max(
+                0,
+                min(
+                    MAX_APPOINTMENT_LINGER_MINUTES,
+                    int(round(float(linger_val if linger_val is not None else DEFAULT_APPOINTMENT_LINGER_MINUTES))),
+                ),
+            )
+        except (TypeError, ValueError):
+            linger = DEFAULT_APPOINTMENT_LINGER_MINUTES
+        try:
+            grace_val = item.get("grace_minutes")
+            grace = max(
+                MIN_APPOINTMENT_GRACE_MINUTES,
+                min(
+                    MAX_APPOINTMENT_GRACE_MINUTES,
+                    int(round(float(grace_val if grace_val is not None else DEFAULT_APPOINTMENT_GRACE_MINUTES))),
+                ),
+            )
+        except (TypeError, ValueError):
+            grace = DEFAULT_APPOINTMENT_GRACE_MINUTES
+        appt_kwargs: dict[str, Any] = {
+            "scheduled_arrival_at": format_canonical_world_timestamp(ts_tuple),
+            "location_id": resolved_loc,
+            "label": lbl,
+            "linger_minutes": linger,
+            "grace_minutes": grace,
+        }
+        if item.get("id"):
+            appt_kwargs["id"] = str(item["id"]).strip()
+        try:
+            parsed.append(AppointmentEntry(**appt_kwargs))
+        except ValueError as exc:
+            return None, {"status": "validation_error", "error": str(exc)}
+    if rejected_locs:
+        return None, {
+            "status": "validation_error",
+            "error": "One or more appointment locations are unknown or locked behind secret passages in Player Mode.",
+            "rejected_locations": rejected_locs,
+            "available_locations": [{"id": lid, "name": loc.name} for lid, loc in allowed_locs.items()],
+        }
+    if not parsed:
+        return None, {"status": "validation_error", "error": "No valid appointments remained after validation."}
+    try:
+        return _sort_and_validate_appointments(parsed), None
+    except ValueError as exc:
+        return None, {"status": "validation_error", "error": str(exc)}
+
+
 def _parse_route_stops_for_proposal(
     args: dict[str, Any],
     *,
@@ -231,11 +315,18 @@ def _build_validated_set_draft(
     allowed_locs: dict[str, LocationNode],
 ) -> tuple[GmMovementPlanProposalDraft | None, dict[str, Any] | None]:
     has_raw_routine = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
+    has_raw_appts = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
     has_raw_route = (
         isinstance(args.get("route_stops"), list) and len(args.get("route_stops") or []) > 0
     ) or (
         isinstance(args.get("target_location_ids"), list) and len(args.get("target_location_ids") or []) > 0
     )
+
+    if has_raw_appts and not clock_parseable:
+        return None, {
+            "status": "validation_error",
+            "error": "One-time appointments require a parseable world clock (YYYY-MM-DD HH:MM).",
+        }
 
     routine_entries: list[RoutineEntry] = []
     if has_raw_routine and clock_parseable:
@@ -245,6 +336,15 @@ def _build_validated_set_draft(
         if err_r is not None:
             return None, err_r
         routine_entries = parsed_r or []
+
+    appointments: list[AppointmentEntry] = []
+    if has_raw_appts and clock_parseable:
+        parsed_a, err_a = _parse_appointments_for_proposal(
+            args.get("appointments"), allowed_locs=allowed_locs
+        )
+        if err_a is not None:
+            return None, err_a
+        appointments = parsed_a or []
 
     route_stops: list[RouteStop] = []
     if has_raw_route or (eff_mode == "manual" and has_raw_routine):
@@ -258,9 +358,12 @@ def _build_validated_set_draft(
             return None, err_s
         route_stops = parsed_s or []
 
-    if not routine_entries and not route_stops:
+    if not routine_entries and not appointments and not route_stops:
         if eff_mode == "routine":
-            return None, {"status": "validation_error", "error": "Mode 2 routine proposals require non-empty `routine_entries`."}
+            return None, {
+                "status": "validation_error",
+                "error": "Mode 2 clock schedule proposals require non-empty `routine_entries` or `appointments`.",
+            }
         return None, {"status": "validation_error", "error": "Route proposals require non-empty `route_stops` or `target_location_ids`."}
 
     target_ids = [s.location_id for s in route_stops]
@@ -276,12 +379,53 @@ def _build_validated_set_draft(
             target_location_ids=target_ids,
             route_stops=route_stops,
             routine_entries=routine_entries,
+            appointments=appointments,
             loop=eff_loop,
             dwell_minutes=dwell,
             unit_speed_modifier=speed,
             rationale=rationale,
         ),
         None,
+    )
+
+
+def _build_clear_movement_draft(
+    *,
+    unit_kind: str,
+    unit_id: str,
+    unit_name: str,
+    action: GmMovementPlanAction,
+    existing_raw_plan: MovementPlan | None,
+    clock_parseable: bool,
+    rationale: str,
+) -> GmMovementPlanProposalDraft:
+    if action == "clear_route":
+        has_clock_layer = bool(
+            existing_raw_plan is not None
+            and (existing_raw_plan.routine_entries or existing_raw_plan.appointments)
+        )
+        clear_mode: MovementPlanMode = (
+            "routine" if has_clock_layer else ("routine" if clock_parseable else "manual")
+        )
+    elif action == "clear_routine":
+        clear_mode = (
+            "routine"
+            if (existing_raw_plan is not None and existing_raw_plan.appointments and not existing_raw_plan.route_stops)
+            else "manual"
+        )
+    else:
+        clear_mode = (
+            existing_raw_plan.mode
+            if existing_raw_plan is not None
+            else ("routine" if clock_parseable else "manual")
+        )
+    return GmMovementPlanProposalDraft(
+        unit_kind=unit_kind,  # type: ignore[arg-type]
+        unit_id=unit_id,
+        unit_name=unit_name,
+        action=action,
+        mode=clear_mode,
+        rationale=rationale,
     )
 
 
@@ -316,7 +460,7 @@ def _tool_propose_movement_plan(
         return {"status": "validation_error", "error": "unit_kind must be 'party' or 'character'."}, sources, None
     if not unit_q or unit_q.lower() == USER_PARTY_MEMBER_ID:
         return {"status": "validation_error", "error": "Must name a valid NPC party or solo character."}, sources, None
-    if action_raw not in ("set", "clear", "clear_route", "clear_routine"):
+    if action_raw not in ("set", "clear", "clear_route", "clear_routine", "clear_appointments"):
         action_raw = "set"
     action: GmMovementPlanAction = action_raw  # type: ignore[assignment]
 
@@ -339,37 +483,25 @@ def _tool_propose_movement_plan(
     clock_parseable = is_world_clock_parseable(raw_snap.world_timestamp)
     validation_warning: str | None = party_warning
 
-    if action in ("clear", "clear_route", "clear_routine"):
-        if action == "clear_route":
-            clear_mode: MovementPlanMode = (
-                "routine"
-                if (existing_raw_plan is not None and existing_raw_plan.routine_entries)
-                else ("routine" if clock_parseable else "manual")
-            )
-        elif action == "clear_routine":
-            clear_mode = "manual"
-        else:
-            clear_mode = (
-                existing_raw_plan.mode
-                if existing_raw_plan is not None
-                else ("routine" if clock_parseable else "manual")
-            )
-        draft = GmMovementPlanProposalDraft(
-            unit_kind=unit_kind,  # type: ignore[arg-type]
+    if action in ("clear", "clear_route", "clear_routine", "clear_appointments"):
+        draft = _build_clear_movement_draft(
+            unit_kind=unit_kind,
             unit_id=unit_id,
             unit_name=unit_name,
             action=action,
-            mode=clear_mode,
+            existing_raw_plan=existing_raw_plan,
+            clock_parseable=clock_parseable,
             rationale=rationale,
         )
     else:
         has_routine_arg = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
+        has_appt_arg = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
         has_route_arg = (
             isinstance(args.get("route_stops"), list) and len(args.get("route_stops") or []) > 0
         ) or (
             isinstance(args.get("target_location_ids"), list) and len(args.get("target_location_ids") or []) > 0
         )
-        default_mode: MovementPlanMode = "manual" if has_route_arg and not has_routine_arg else ("routine" if clock_parseable else "manual")
+        default_mode: MovementPlanMode = "manual" if has_route_arg and not has_routine_arg and not has_appt_arg else ("routine" if clock_parseable else "manual")
         req_mode_raw = str(args.get("mode") or default_mode).strip().lower()
         eff_mode: MovementPlanMode = "manual" if req_mode_raw == "manual" else "routine"
         if eff_mode == "routine" and not clock_parseable:

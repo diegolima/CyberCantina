@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 import math
 
+from app.engine.movement.appointments import evaluate_appointment_departure
 from app.engine.movement.routines import (
+    RoutineCueState,
     _evaluate_stop_departure,
     _find_earliest_occurrence_strictly_after,
     _resolve_anchor_occurrence,
@@ -19,6 +21,7 @@ from app.engine.movement.routing import (
 )
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
+    AppointmentEntry,
     MovementLinkOverride,
     MovementPlan,
     MovementPlanMode,
@@ -26,6 +29,7 @@ from app.schemas.party import (
     RouteStop,
     RoutineEntry,
     _collapse_consecutive_route_stops,
+    _sort_and_validate_appointments,
     is_plan_paused_in_party,
 )
 from app.schemas.world import LocationEdge
@@ -37,6 +41,7 @@ def _make_static_routed_plan(
     target_location_ids: list[str],
     route_stops: list[RouteStop] | None = None,
     routine_entries: list[RoutineEntry] = (),
+    appointments: list[AppointmentEntry] = (),
     loop: bool,
     dwell_minutes: int,
     dwell_remaining_minutes: float = 0.0,
@@ -53,6 +58,7 @@ def _make_static_routed_plan(
         target_location_ids=target_location_ids,
         route_stops=list(route_stops or []),
         routine_entries=list(routine_entries),
+        appointments=list(appointments),
         loop=loop,
         dwell_minutes=dwell_minutes,
         unit_speed_modifier=unit_speed_modifier,
@@ -96,6 +102,7 @@ def _routed_plan_at_current_room(
     target_location_ids: list[str],
     eff_route_stops: list[RouteStop],
     routine_entries: list[RoutineEntry],
+    appointments: list[AppointmentEntry] = (),
     eff_idx: int,
     dwell_minutes: int,
     unit_speed_modifier: float,
@@ -115,6 +122,7 @@ def _routed_plan_at_current_room(
         target_location_ids=target_location_ids,
         route_stops=eff_route_stops,
         routine_entries=routine_entries,
+        appointments=appointments,
         loop=False,
         dwell_minutes=dwell_minutes,
         dwell_remaining_minutes=float(linger_here) if linger_here > 0 else 0.0,
@@ -134,6 +142,7 @@ def _build_routed_plan_fields(
     target_location_ids: list[str],
     route_stops: list[RouteStop] | None = None,
     routine_entries: list[RoutineEntry] = (),
+    appointments: list[AppointmentEntry] = (),
     target_index: int,
     loop: bool,
     dwell_minutes: int,
@@ -158,6 +167,7 @@ def _build_routed_plan_fields(
         "target_location_ids": target_location_ids,
         "route_stops": eff_route_stops,
         "routine_entries": routine_entries,
+        "appointments": appointments,
         "loop": loop,
         "dwell_minutes": dwell_minutes,
         "unit_speed_modifier": unit_speed_modifier,
@@ -195,6 +205,7 @@ def _build_routed_plan_fields(
             target_location_ids=target_location_ids,
             eff_route_stops=eff_route_stops,
             routine_entries=routine_entries,
+            appointments=appointments,
             eff_idx=eff_idx,
             dwell_minutes=dwell_minutes,
             unit_speed_modifier=unit_speed_modifier,
@@ -255,10 +266,60 @@ def _build_routed_plan_fields(
     )
 
 
+def _resolve_clock_plan_departure(
+    *,
+    cue: RoutineCueState,
+    current_location_id: str,
+    entries: list[RoutineEntry],
+    appts: list[AppointmentEntry],
+    arr_dt: object,
+    now_dt: object,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str] | None,
+    known_secret_links: list[MovementLinkOverride],
+    bypass_blocked_links: list[MovementLinkOverride],
+    unit_speed_modifier: float,
+) -> tuple[object, list[str], str | None]:
+    if cue.is_appointment or not entries:
+        target_appt = next((a for a in appts if a.id == cue.appointment_id), appts[0]) if appts else None
+        if target_appt is None:
+            return None, [current_location_id], None
+        dep_dt, _, waypoints, _ = evaluate_appointment_departure(
+            current_location_id=current_location_id,
+            appt=target_appt,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            known_secret_links=known_secret_links,
+            bypass_blocked_links=bypass_blocked_links,
+            unit_speed_modifier=unit_speed_modifier,
+        )
+        active_id = (
+            target_appt.id
+            if (cue.is_at_target_room or (dep_dt is not None and now_dt >= dep_dt))  # type: ignore[operator]
+            else None
+        )
+        return dep_dt, waypoints, active_id
+
+    eff_entry = entries[cue.target_index]
+    eff_arr_dt = parse_world_timestamp(cue.scheduled_arrival_at) or arr_dt
+    dep_dt, _, waypoints, _ = _evaluate_stop_departure(
+        current_location_id=current_location_id,
+        entry=eff_entry,
+        arrival_dt=eff_arr_dt,  # type: ignore[arg-type]
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        known_secret_links=known_secret_links,
+        bypass_blocked_links=bypass_blocked_links,
+        unit_speed_modifier=unit_speed_modifier,
+    )
+    return dep_dt, waypoints, None
+
+
 def _build_routine_plan_fields(
     *,
     current_location_id: str,
     routine_entries: list[RoutineEntry],
+    appointments: list[AppointmentEntry] = (),
     target_index: int,
     unit_speed_modifier: float,
     known_secret_links: list[MovementLinkOverride],
@@ -270,23 +331,31 @@ def _build_routine_plan_fields(
     existing_scheduled_arrival_at: str | None = None,
     use_strict_forward_anchor: bool = True,
 ) -> MovementPlan:
-    entries = _sort_dedup_routine_entries(routine_entries)
+    entries = _sort_dedup_routine_entries(routine_entries) if routine_entries else []
+    appts = _sort_and_validate_appointments(appointments) if appointments else []
+    if not entries and not appts:
+        _sort_dedup_routine_entries([])
     now_dt = parse_world_timestamp(world_timestamp)
     if now_dt is None:
         raise ValueError("Clock-driven routines require a canonical YYYY-MM-DD HH:MM world clock.")
 
-    if use_strict_forward_anchor or not existing_scheduled_arrival_at:
-        eff_idx, arr_dt = _find_earliest_occurrence_strictly_after(entries, now_dt)
-        seed_arr_str = format_world_timestamp(arr_dt)
+    if entries:
+        if use_strict_forward_anchor or not existing_scheduled_arrival_at:
+            eff_idx, arr_dt = _find_earliest_occurrence_strictly_after(entries, now_dt)
+            seed_arr_str = format_world_timestamp(arr_dt)
+        else:
+            eff_idx, arr_dt = _resolve_anchor_occurrence(
+                entries, target_index, now_dt, existing_scheduled_arrival_at
+            )
+            seed_arr_str = format_world_timestamp(arr_dt)
     else:
-        eff_idx, arr_dt = _resolve_anchor_occurrence(
-            entries, target_index, now_dt, existing_scheduled_arrival_at
-        )
-        seed_arr_str = format_world_timestamp(arr_dt)
+        eff_idx, arr_dt = 0, now_dt
+        seed_arr_str = appts[0].scheduled_arrival_at
 
     seed_plan = MovementPlan(
         mode="routine",
         routine_entries=entries,
+        appointments=appts,
         unit_speed_modifier=unit_speed_modifier,
         known_secret_links=known_secret_links,
         bypass_blocked_links=bypass_blocked_links,
@@ -302,11 +371,12 @@ def _build_routine_plan_fields(
         edges=edges,
         valid_location_ids=valid_location_ids,
     )
-    eff_entry = entries[cue.target_index]
     if cue.blocked_reason:
         return MovementPlan(
             mode="routine",
             routine_entries=entries,
+            appointments=appts,
+            active_appointment_id=cue.appointment_id if cue.is_appointment else None,
             unit_speed_modifier=unit_speed_modifier,
             known_secret_links=known_secret_links,
             bypass_blocked_links=bypass_blocked_links,
@@ -326,11 +396,13 @@ def _build_routine_plan_fields(
             late_by_minutes=0,
         )
 
-    eff_arr_dt = parse_world_timestamp(cue.scheduled_arrival_at) or arr_dt
-    dep_dt, _, waypoints, _ = _evaluate_stop_departure(
+    dep_dt, waypoints, eff_active_appt_id = _resolve_clock_plan_departure(
+        cue=cue,
         current_location_id=current_location_id,
-        entry=eff_entry,
-        arrival_dt=eff_arr_dt,
+        entries=entries,
+        appts=appts,
+        arr_dt=arr_dt,
+        now_dt=now_dt,
         edges=edges,
         valid_location_ids=valid_location_ids,
         known_secret_links=known_secret_links,
@@ -358,6 +430,8 @@ def _build_routine_plan_fields(
     return MovementPlan(
         mode="routine",
         routine_entries=entries,
+        appointments=appts,
+        active_appointment_id=eff_active_appt_id,
         unit_speed_modifier=unit_speed_modifier,
         known_secret_links=known_secret_links,
         bypass_blocked_links=bypass_blocked_links,
@@ -393,9 +467,10 @@ def build_movement_plan(
     player_location_id: str | None = None,
     mode: MovementPlanMode = "manual",
     routine_entries: Sequence[RoutineEntry] = (),
+    appointments: Sequence[AppointmentEntry] = (),
     world_timestamp: str | None = None,
 ) -> MovementPlan:
-    """Construct an initialized MovementPlan (Route override, Routine baseline, or layered)."""
+    """Construct an initialized MovementPlan (Route override, Appointments, Routine baseline, or layered)."""
     speed_raw = float(unit_speed_modifier)
     if not math.isfinite(speed_raw):
         raise ValueError("unit_speed_modifier must be finite.")
@@ -405,6 +480,13 @@ def build_movement_plan(
     b_links = _dedupe_link_overrides(bypass_blocked_links)
 
     validated_routine = _sort_dedup_routine_entries(routine_entries) if routine_entries else []
+    validated_appointments = (
+        _sort_and_validate_appointments(
+            [a if isinstance(a, AppointmentEntry) else AppointmentEntry.model_validate(a) for a in appointments]
+        )
+        if appointments
+        else []
+    )
 
     explicit_stops = bool(route_stops)
     if route_stops:
@@ -413,7 +495,7 @@ def build_movement_plan(
             for s in route_stops
         ]
         eff_route_stops = _collapse_consecutive_route_stops(parsed_stops)
-    elif target_location_ids and (mode != "routine" or not validated_routine):
+    elif target_location_ids and (mode != "routine" or (not validated_routine and not validated_appointments)):
         collapsed_targets = _collapse_consecutive_targets(target_location_ids)
         eff_route_stops = [
             RouteStop(location_id=tid, linger_minutes=eff_dwell)
@@ -423,10 +505,10 @@ def build_movement_plan(
         eff_route_stops = []
 
     if not eff_route_stops:
-        entries = validated_routine if validated_routine else _sort_dedup_routine_entries(routine_entries)
         return _build_routine_plan_fields(
             current_location_id=current_location_id,
-            routine_entries=entries,
+            routine_entries=validated_routine,
+            appointments=validated_appointments,
             target_index=0,
             unit_speed_modifier=eff_speed,
             known_secret_links=k_links,
@@ -459,6 +541,7 @@ def build_movement_plan(
         target_location_ids=targets,
         route_stops=eff_route_stops,
         routine_entries=validated_routine,
+        appointments=validated_appointments,
         target_index=start_idx,
         loop=eff_loop,
         dwell_minutes=eff_dwell,
@@ -500,8 +583,8 @@ def reroute_movement_plan_after_relocation(
                 "late_by_minutes": 0,
             }
         )
-    if not plan.route_stops and (plan.mode == "routine" or plan.routine_entries):
-        if not plan.routine_entries:
+    if not plan.route_stops and (plan.mode == "routine" or plan.routine_entries or plan.appointments):
+        if not plan.routine_entries and not plan.appointments:
             return None
         if parse_world_timestamp(world_timestamp) is None:
             return plan.model_copy(
@@ -522,6 +605,7 @@ def reroute_movement_plan_after_relocation(
         return _build_routine_plan_fields(
             current_location_id=new_location_id,
             routine_entries=list(plan.routine_entries),
+            appointments=list(plan.appointments),
             target_index=plan.target_index,
             unit_speed_modifier=plan.unit_speed_modifier,
             known_secret_links=list(plan.known_secret_links),
@@ -559,6 +643,7 @@ def reroute_movement_plan_after_relocation(
         target_location_ids=targets,
         route_stops=list(plan.route_stops),
         routine_entries=list(plan.routine_entries),
+        appointments=list(plan.appointments),
         target_index=idx,
         loop=eff_loop,
         dwell_minutes=plan.dwell_minutes,

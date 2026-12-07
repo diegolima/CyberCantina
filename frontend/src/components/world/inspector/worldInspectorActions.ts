@@ -159,6 +159,7 @@ export function createInitialWorldGlobalRules(
     describe_on_first_visit: true,
     auto_spawn_props_on_search_crit: false,
     auto_extract_party_routines: false,
+    auto_extract_appointments: false,
     ...globalRules,
   };
 }
@@ -289,6 +290,7 @@ export async function saveWorldInspectorChanges(params: {
   campaignDescribeFirstVisit: boolean;
   campaignAutoSpawnOnSearchCrit: boolean;
   campaignAutoExtractPartyRoutines: boolean;
+  campaignAutoExtractAppointments?: boolean;
   focusNonceRef: React.MutableRefObject<number>;
   onSaveCampaignWorldSettings?: (
     settings: CampaignWorldSettings
@@ -347,6 +349,7 @@ export async function saveWorldInspectorChanges(params: {
     campaignDescribeFirstVisit,
     campaignAutoSpawnOnSearchCrit,
     campaignAutoExtractPartyRoutines,
+    campaignAutoExtractAppointments = false,
     focusNonceRef,
     onSaveCampaignWorldSettings,
     onSaveCampaignWorldLore,
@@ -453,6 +456,7 @@ export async function saveWorldInspectorChanges(params: {
           unlock_lore: campaignUnlockLore,
           auto_spawn_props_on_search_crit: campaignAutoSpawnOnSearchCrit,
           auto_extract_party_routines: campaignAutoExtractPartyRoutines,
+          auto_extract_appointments: campaignAutoExtractAppointments,
         });
       }
       if (flushedCampaignLore !== null && onSaveCampaignWorldLore) {

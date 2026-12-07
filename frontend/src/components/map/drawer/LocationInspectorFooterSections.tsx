@@ -273,6 +273,10 @@ export const LocationInspectorFooterSections: React.FC<
                 (entry) => entry.location_id === selectedLocation.id
               ) ??
                 false) ||
+              (ov.plan.appointments?.some(
+                (appt) => appt.location_id === selectedLocation.id
+              ) ??
+                false) ||
               ov.plan.waypoints.includes(selectedLocation.id) ||
               ov.inTransitEdge?.fromId === selectedLocation.id ||
               ov.inTransitEdge?.toId === selectedLocation.id
@@ -296,6 +300,20 @@ export const LocationInspectorFooterSections: React.FC<
                       allEdges
                     )}
                   </div>
+                  {ov.plan.mode === "routine" && (ov.plan.appointments?.length ?? 0) > 0 && (
+                    <div className="routine-stop-chips" style={{ marginTop: 2, paddingLeft: 10 }}>
+                      {(ov.plan.appointments ?? []).map((appt, idx) => (
+                        <span
+                          key={appt.id || `appt-${idx}`}
+                          className={`routine-stop-chip${appt.id === ov.plan.active_appointment_id ? " routine-stop-chip--active" : ""}`}
+                        >
+                          {appt.scheduled_arrival_at}{" "}
+                          {locNameMap[appt.location_id] || appt.location_id}
+                          {appt.label ? ` (${appt.label})` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {ov.plan.mode === "routine" && (ov.plan.routine_entries?.length ?? 0) > 0 && (
                     <div className="routine-stop-chips" style={{ marginTop: 2, paddingLeft: 10 }}>
                       {(ov.plan.routine_entries ?? []).map((entry, idx) => (

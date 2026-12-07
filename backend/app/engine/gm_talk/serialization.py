@@ -75,11 +75,17 @@ def _format_movement_plan_summary(
         return "In transit"
 
     if mp.mode == "routine":
+        appts = list(getattr(mp, "appointments", ()) or ())
         if vis.unlock_lore:
             stops_str = ", ".join(
                 f"{e.target_time} {vis.loc_by_id[e.location_id].name if e.location_id in vis.loc_by_id else e.location_id}"
                 + (f" ({e.label})" if e.label else "")
                 for e in (mp.routine_entries or ())
+            )
+            appts_str = ", ".join(
+                f"{a.scheduled_arrival_at} {vis.loc_by_id[a.location_id].name if a.location_id in vis.loc_by_id else a.location_id}"
+                + (f" ({a.label})" if a.label else "")
+                for a in appts
             )
             late_suffix = (
                 f", late {mp.late_by_minutes}m for due {mp.delayed_target_time}"
@@ -87,7 +93,13 @@ def _format_movement_plan_summary(
                 else ""
             )
             dep_suffix = f", next depart {mp.scheduled_departure_at}" if mp.scheduled_departure_at else ""
-            return f"{mp.status} (routine: {stops_str}{dep_suffix}{late_suffix})"
+            parts: list[str] = []
+            if stops_str:
+                parts.append(f"routine: {stops_str}")
+            if appts_str:
+                parts.append(f"appointments: {appts_str}")
+            body = "; ".join(parts) or "clock schedule"
+            return f"{mp.status} ({body}{dep_suffix}{late_suffix})"
         if is_plan_paused_in_party(mp):
             return mp.status.replace("_", " ")
         if mp.late_by_minutes > 0 and mp.delayed_target_time:
@@ -100,6 +112,18 @@ def _format_movement_plan_summary(
                 lbl = f"{mp.delayed_label} at {t_name}" if mp.delayed_label else t_name
                 return f"Running {mp.late_by_minutes}m late for {lbl} (due {mp.delayed_target_time})"
             return f"Running {mp.late_by_minutes}m late (due {mp.delayed_target_time})"
+        active_appt = next(
+            (a for a in appts if mp.active_appointment_id and a.id == mp.active_appointment_id),
+            appts[0] if appts and not mp.routine_entries else None,
+        )
+        if active_appt is not None:
+            if (
+                active_appt.location_id in vis.non_secret_reachable_ids
+                and active_appt.location_id in vis.loc_by_id
+            ):
+                t_name = vis.loc_by_id[active_appt.location_id].name
+                return f"Appointment: {t_name} due {active_appt.scheduled_arrival_at}"
+            return f"Scheduled engagement due {active_appt.scheduled_arrival_at}"
         active_entry = (
             mp.routine_entries[mp.target_index]
             if mp.routine_entries and 0 <= mp.target_index < len(mp.routine_entries)

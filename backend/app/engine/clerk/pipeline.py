@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from app.config import AgentDispatchMode, ModelProfile
 from app.db.repository import CantinaRepository
+from app.engine.appointment_extractor import extract_and_apply_dialogue_appointments
 from app.engine.character_agent import run_character_post_turn_agent
 from app.engine.clerk.context import (
     ClerkTurnContext,
+    resolve_appointment_extractor_fn as _resolve_appointment_extractor_fn,
     resolve_character_agent_fn as _resolve_character_agent_fn,
     resolve_routine_extractor_fn as _resolve_routine_extractor_fn,
     should_fast_path_passive_bystander,
@@ -44,8 +46,10 @@ from app.schemas.world import LocationNode, NeighborLocationView
 __all__ = [
     "_arc_objective_content_tokens",
     "_is_character_objective_disrupted",
+    "_resolve_appointment_extractor_fn",
     "_resolve_character_agent_fn",
     "_resolve_routine_extractor_fn",
+    "extract_and_apply_dialogue_appointments",
     "extract_party_routine_from_turn",
     "llm_client",
     "resolve_post_turn_arc_objective",
@@ -79,6 +83,7 @@ async def run_phase5_post_turn_clerk(
     summary_prompt_template: str | None = None,
     memory_compaction_prompt_template: str | None = None,
     routine_extractor_prompt_template: str | None = None,
+    appointment_extractor_prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
     current_player_state: PersonaTurnStateSnapshot | None = None,
     newly_discovered_edge_ids: set[str] | None = None,
@@ -107,6 +112,7 @@ async def run_phase5_post_turn_clerk(
         summary_prompt_template=summary_prompt_template,
         memory_compaction_prompt_template=memory_compaction_prompt_template,
         routine_extractor_prompt_template=routine_extractor_prompt_template,
+        appointment_extractor_prompt_template=appointment_extractor_prompt_template,
         persona_snapshot=persona_snapshot,
         current_player_state=current_player_state,
         newly_discovered_edge_ids=newly_discovered_edge_ids,

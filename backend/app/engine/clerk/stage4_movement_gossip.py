@@ -9,7 +9,11 @@ from app.engine.affective_engine import (
     materialize_snapshot_with_care,
     project_care_to_minute,
 )
-from app.engine.clerk.context import ClerkTurnContext, resolve_routine_extractor_fn
+from app.engine.clerk.context import (
+    ClerkTurnContext,
+    resolve_appointment_extractor_fn,
+    resolve_routine_extractor_fn,
+)
 from app.engine.clerk.gossip import (
     apply_turn_persona_state_and_gossip,
     verify_prose_gossip_exchanges,
@@ -18,8 +22,10 @@ from app.engine.movement import (
     advance_all_offscreen_movements,
     build_movement_plan,
     compute_non_secret_reachable_location_ids,
+    is_world_clock_parseable,
 )
-from app.schemas.character import CharacterStateSnapshot
+from app.engine.parties import find_member_party
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
 from app.schemas.party import MovementEvent, MovementPlan, PartyEventDelta, USER_PARTY_MEMBER_ID
 from app.schemas.physical import resolve_post_turn_physical_state
 from app.schemas.world import LocationNode, resolve_revealed_edge_pairs
@@ -256,6 +262,147 @@ def _sync_touched_character_movement_states(
             )
 
 
+def _record_missed_appointment_memories(
+    ctx: ClerkTurnContext,
+    movement_events: list[MovementEvent],
+) -> None:
+    missed_events = [ev for ev in movement_events if ev.kind == "appointment_missed"]
+    if not missed_events:
+        return
+    loc_name_map = (
+        {loc.id: loc.name for loc in ctx.world_rec.locations}
+        if ctx.world_rec is not None
+        else {}
+    )
+    parties_by_id = {
+        p.id: p
+        for p in (
+            *(ctx.completed_turn.world_snapshot.parties or []),
+            *(ctx.updated_world_snapshot.parties or []),
+        )
+    }
+    for idx, ev in enumerate(missed_events):
+        if ev.unit_kind == "solo" and ev.character_id:
+            target_cids = [ev.character_id]
+        elif ev.unit_kind == "party" and ev.party_id and ev.party_id in parties_by_id:
+            target_cids = [
+                m for m in parties_by_id[ev.party_id].member_ids if m != USER_PARTY_MEMBER_ID
+            ]
+        else:
+            continue
+        loc_label = loc_name_map.get(ev.to_location_id, ev.to_location_id)
+        title = f"Missed appointment at {loc_label}"[:80]
+        content = (ev.note or f"Missed a scheduled appointment at {loc_label}.").strip()
+        keywords = list(dict.fromkeys([k for k in ("appointment", "missed", loc_label) if k]))[:6]
+        for cid in target_cids:
+            if cid not in ctx.raw_shards_by_char:
+                ctx.raw_shards_by_char[cid] = list(
+                    ctx.repo.get_raw_campaign_character_memories(ctx.campaign_id, cid)
+                )
+            shard_id = f"mem_appt_miss_{cid}_{ctx.completed_turn.id}_{idx}"
+            existing_ids = {s.id for s in ctx.raw_shards_by_char[cid]}
+            if shard_id not in existing_ids:
+                ctx.raw_shards_by_char[cid].append(
+                    MemoryShard(
+                        id=shard_id,
+                        title=title,
+                        content=content,
+                        keywords=keywords,
+                        emotional_weight=0.55,
+                        origin="clerk_ephemeral",
+                        significance="commitment",
+                        anchor_turn_id=ctx.completed_turn.id,
+                        created_at_depth=ctx.completed_turn.depth_index,
+                        superseded_at_turn_id=None,
+                    )
+                )
+                ctx.appointment_miss_memory_char_ids.add(cid)
+
+
+async def _extract_auto_appointments_from_dialogue(
+    ctx: ClerkTurnContext,
+    movement_events: list[MovementEvent],
+) -> None:
+    if not (
+        ctx.world_rec is not None
+        and ctx.auto_extract_appointments_enabled
+        and is_world_clock_parseable(ctx.new_timestamp)
+    ):
+        return
+
+    allowed_locs = _resolve_allowed_routine_locations(ctx)
+    if not allowed_locs:
+        return
+
+    effective_states: dict[str, CharacterStateSnapshot] = {
+        **(ctx.completed_turn.character_states or {}),
+        **ctx.updated_states_by_char,
+    }
+    parties = list(ctx.updated_world_snapshot.parties or [])
+    co_present_npc_parties = [
+        p
+        for p in parties
+        if USER_PARTY_MEMBER_ID not in p.member_ids and p.location_id == ctx.new_location_id
+    ]
+    chars_by_id: dict[str, CharacterRecord] = {}
+    for ch in (*ctx.known_participants, *ctx.scene_characters):
+        chars_by_id.setdefault(ch.id, ch)
+    co_present_chars: list[CharacterRecord] = []
+    for cid, ch in chars_by_id.items():
+        st = effective_states.get(cid)
+        if st is None or st.current_location_id != ctx.new_location_id:
+            continue
+        c_party = find_member_party(parties, cid)
+        if c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids:
+            continue
+        co_present_chars.append(ch)
+    if not co_present_chars and not co_present_npc_parties:
+        return
+
+    extract_fn = resolve_appointment_extractor_fn()
+    kwargs: dict[str, object] = dict(
+        world_timestamp=ctx.new_timestamp,
+        user_message=ctx.completed_turn.user_message or "",
+        turn_prose=ctx.completed_turn.raw_prose or "",
+        edges=ctx.world_rec.edges,
+        allowed_locations=allowed_locs,
+        co_present_characters=co_present_chars,
+        character_states=effective_states,
+        co_present_npc_parties=co_present_npc_parties,
+        player_location_id=ctx.new_location_id,
+        clerk_profile=ctx.clerk_prof,
+    )
+    if ctx.appointment_extractor_prompt_template is not None:
+        try:
+            sig = inspect.signature(extract_fn)
+            has_varkw = any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in sig.parameters.values()
+            )
+            if has_varkw or "prompt_template" in sig.parameters:
+                kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template
+        except (TypeError, ValueError):
+            pass
+
+    ext_res = await extract_fn(**kwargs)
+    if ext_res.updated_party_plans:
+        ctx.updated_world_snapshot.parties = [
+            p.model_copy(update={"movement_plan": ext_res.updated_party_plans[p.id]})
+            if p.id in ext_res.updated_party_plans
+            else p
+            for p in parties
+        ]
+    if ext_res.updated_char_plans:
+        for cid, next_plan in ext_res.updated_char_plans.items():
+            cur_st = ctx.updated_states_by_char.get(cid) or effective_states.get(cid)
+            if cur_st is not None:
+                ctx.updated_states_by_char[cid] = cur_st.model_copy(
+                    update={"turn_id": ctx.completed_turn.id, "movement_plan": next_plan}
+                )
+    if ext_res.movement_events:
+        movement_events.extend(ext_res.movement_events)
+
+
 async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
     """Advance off-screen movements, extract opt-in routines, and apply prose gossip protocol."""
     tick_char_plans: dict[str, MovementPlan | None] = {}
@@ -300,13 +447,15 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
         await _extract_auto_routines_for_new_parties(ctx, movement_events)
 
     _sync_touched_character_movement_states(ctx, tick_char_plans, moved_char_locs)
+    await _extract_auto_appointments_from_dialogue(ctx, movement_events)
+    _record_missed_appointment_memories(ctx, movement_events)
 
     if movement_events:
         if ctx.party_event_delta is None:
             ctx.party_event_delta = PartyEventDelta()
         ctx.party_event_delta.movement_events.extend(movement_events)
         for mv_ev in movement_events:
-            if mv_ev.kind == "arrived_at_player_location" and mv_ev.note:
+            if mv_ev.kind in ("arrived_at_player_location", "auto_extracted_appointment") and mv_ev.note:
                 ctx.party_event_delta.notes.append(mv_ev.note)
 
     ctx.verified_gossip = []

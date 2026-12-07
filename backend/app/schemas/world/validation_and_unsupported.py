@@ -184,6 +184,7 @@ CANONICAL_WORLD_GLOBAL_RULE_KEYS: frozenset[str] = frozenset(
         "describe_on_first_visit",
         "auto_spawn_props_on_search_crit",
         "auto_extract_party_routines",
+        "auto_extract_appointments",
     }
 )
 

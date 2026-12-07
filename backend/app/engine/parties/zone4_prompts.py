@@ -6,7 +6,10 @@ from collections.abc import Mapping, Sequence
 import html
 
 from app.engine.movement import RoutineCueState
-from app.engine.parties.cognition_prompts import _format_routine_schedule_cue_line
+from app.engine.parties.cognition_prompts import (
+    _format_player_party_appointment_reminder,
+    _format_routine_schedule_cue_line,
+)
 from app.engine.parties.lifecycle import (
     _is_character_excuse_suppressed_by_turn,
     find_member_party,
@@ -353,11 +356,35 @@ def render_zone4_party_and_movement_blocks(
         if p_cue:
             sched_lines.append(f"    - {p_cue}")
     if character_states:
+        player_party_member_ids = {
+            m
+            for p in co_located_parties
+            if USER_PARTY_MEMBER_ID in p.member_ids
+            for m in p.member_ids
+            if m != USER_PARTY_MEMBER_ID
+        }
         for ch in present_characters:
+            st = character_states.get(ch.id)
+            if st is None:
+                continue
+            if ch.id in player_party_member_ids:
+                rem = _format_player_party_appointment_reminder(
+                    st.movement_plan,
+                    current_location_id=active_location_id,
+                    world_timestamp=world_timestamp,
+                    world_edges=world_edges,
+                    location_names=location_names,
+                    non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                    subject_prefix=f"{ch.name}'s personal appointment reminder (traveling in party):",
+                )
+                if rem:
+                    sched_lines.append(
+                        f"    - {rem} (mention naturally in dialogue without autonomously leaving the party)"
+                    )
+                continue
             if ch.id in party_member_ids or ch.id in departing_solo_ids:
                 continue
-            st = character_states.get(ch.id)
-            if st is None or st.current_location_id != active_location_id:
+            if st.current_location_id != active_location_id:
                 continue
             s_cue = _format_routine_schedule_cue_line(
                 st.movement_plan,

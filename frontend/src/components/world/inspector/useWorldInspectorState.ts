@@ -73,6 +73,12 @@ export function useWorldInspectorState({
         world.global_rules.auto_extract_party_routines ??
         false
     );
+  const [campaignAutoExtractAppointments, setCampaignAutoExtractAppointments] =
+    useState<boolean>(
+      campaignWorldSettings?.auto_extract_appointments ??
+        world.global_rules.auto_extract_appointments ??
+        false
+    );
   const [campaignUnlockLore, setCampaignUnlockLore] = useState<boolean>(
     Boolean(campaignWorldSettings?.unlock_lore)
   );
@@ -121,6 +127,11 @@ export function useWorldInspectorState({
           world.global_rules.auto_extract_party_routines ??
           false
       );
+      setCampaignAutoExtractAppointments(
+        campaignWorldSettings?.auto_extract_appointments ??
+          world.global_rules.auto_extract_appointments ??
+          false
+      );
     }
   }, [
     isCampaignMode,
@@ -128,9 +139,11 @@ export function useWorldInspectorState({
     campaignWorldSettings?.describe_on_first_visit,
     campaignWorldSettings?.auto_spawn_props_on_search_crit,
     campaignWorldSettings?.auto_extract_party_routines,
+    campaignWorldSettings?.auto_extract_appointments,
     world.global_rules.describe_on_first_visit,
     world.global_rules.auto_spawn_props_on_search_crit,
     world.global_rules.auto_extract_party_routines,
+    world.global_rules.auto_extract_appointments,
   ]);
 
   useEffect(() => {
@@ -505,6 +518,7 @@ export function useWorldInspectorState({
       campaignDescribeFirstVisit,
       campaignAutoSpawnOnSearchCrit,
       campaignAutoExtractPartyRoutines,
+      campaignAutoExtractAppointments,
       focusNonceRef,
       onSaveCampaignWorldSettings,
       onSaveCampaignWorldLore,
@@ -543,6 +557,7 @@ export function useWorldInspectorState({
           unlock_lore: nextVal,
           auto_spawn_props_on_search_crit: campaignAutoSpawnOnSearchCrit,
           auto_extract_party_routines: campaignAutoExtractPartyRoutines,
+          auto_extract_appointments: campaignAutoExtractAppointments,
         });
       } catch (err) {
         setCampaignUnlockLore(!nextVal);
@@ -571,6 +586,8 @@ export function useWorldInspectorState({
     setCampaignAutoSpawnOnSearchCrit,
     campaignAutoExtractPartyRoutines,
     setCampaignAutoExtractPartyRoutines,
+    campaignAutoExtractAppointments,
+    setCampaignAutoExtractAppointments,
     campaignUnlockLore,
     savingGmToggle,
     campaignWorldLoreDirty,

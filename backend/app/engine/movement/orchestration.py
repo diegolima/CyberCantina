@@ -6,6 +6,10 @@ from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from app.engine.movement.advancement import advance_movement_plan
+from app.engine.movement.appointments import (
+    AppointmentUnitMeta,
+    reconcile_held_plan_appointments,
+)
 from app.engine.movement.plan_builder import reroute_movement_plan_after_relocation
 from app.engine.movement.routine_advancement import advance_routine_movement_plan
 from app.engine.movement.routines import evaluate_routine_schedule_state
@@ -43,9 +47,14 @@ def execute_excused_departure_step(
     player_location_id: str | None,
     prev_world_timestamp: str | None,
     new_world_timestamp: str | None,
-) -> tuple[str, MovementPlan, list[MovementEvent]]:
+) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
     """Deterministically execute smart catch-up and step off-scene when an overdue Mode 2 unit excuses itself."""
-    if plan.route_stops or plan.mode != "routine" or not plan.routine_entries or is_plan_paused_in_party(plan):
+    if (
+        plan.route_stops
+        or plan.mode != "routine"
+        or (not plan.routine_entries and not plan.appointments)
+        or is_plan_paused_in_party(plan)
+    ):
         return current_location_id, plan, []
     anchor_ts = prev_world_timestamp or new_world_timestamp
     if parse_world_timestamp(anchor_ts) is None:
@@ -102,6 +111,8 @@ def execute_excused_departure_step(
         co_located_hold=False,
         allow_initial_co_located_departure=True,
     )
+    if stepped_plan is None:
+        return stepped_loc, None, sub_events
     if stepped_loc == current_location_id and not stepped_plan.in_transit:
         return stepped_loc, stepped_plan, sub_events
 
@@ -223,23 +234,33 @@ def _advance_party_units(
             new_player_location_id=new_player_location_id,
         )
         if skip_now:
+            eff_p_plan: MovementPlan | None = p.movement_plan
+            if eff_p_plan.appointments and new_world_timestamp:
+                eff_p_plan, appt_evs = reconcile_held_plan_appointments(
+                    eff_p_plan,
+                    current_location_id=p.location_id,
+                    world_timestamp=new_world_timestamp,
+                    meta=AppointmentUnitMeta("party", p.id, p.name or "NPC Group", p.id, None),
+                    location_names=location_names,
+                    valid_location_ids=valid_location_ids,
+                )
+                all_events.extend(appt_evs)
             if (
-                p.movement_plan.mode == "routine"
-                and p.movement_plan.status == "paused_on_scene"
+                eff_p_plan is not None
+                and eff_p_plan.mode == "routine"
+                and eff_p_plan.status == "paused_on_scene"
                 and new_player_location_id is not None
                 and p.location_id != new_player_location_id
             ):
-                cleared_p_plan = reroute_movement_plan_after_relocation(
-                    p.movement_plan,
+                eff_p_plan = reroute_movement_plan_after_relocation(
+                    eff_p_plan,
                     p.location_id,
                     edges,
                     valid_location_ids=valid_location_ids,
                     player_location_id=new_player_location_id,
                     world_timestamp=new_world_timestamp,
                 )
-                updated_parties.append(p.model_copy(update={"movement_plan": cleared_p_plan}))
-            else:
-                updated_parties.append(p)
+            updated_parties.append(p.model_copy(update={"movement_plan": eff_p_plan}))
             continue
         unit = _MovementUnit(
             unit_kind="party",
@@ -315,20 +336,36 @@ def _advance_solo_units(
             new_player_location_id=new_player_location_id,
         )
         if skip_now:
+            eff_s_plan: MovementPlan | None = snap.movement_plan
+            if eff_s_plan.appointments and new_world_timestamp:
+                eff_s_plan, appt_evs = reconcile_held_plan_appointments(
+                    eff_s_plan,
+                    current_location_id=snap.current_location_id,
+                    world_timestamp=new_world_timestamp,
+                    meta=AppointmentUnitMeta(
+                        "solo", cid, character_names.get(cid, cid), None, cid
+                    ),
+                    location_names=location_names,
+                    valid_location_ids=valid_location_ids,
+                )
+                all_events.extend(appt_evs)
             if (
-                snap.movement_plan.mode == "routine"
-                and snap.movement_plan.status == "paused_on_scene"
+                eff_s_plan is not None
+                and eff_s_plan.mode == "routine"
+                and eff_s_plan.status == "paused_on_scene"
                 and new_player_location_id is not None
                 and snap.current_location_id != new_player_location_id
             ):
-                updated_char_plans[cid] = reroute_movement_plan_after_relocation(
-                    snap.movement_plan,
+                eff_s_plan = reroute_movement_plan_after_relocation(
+                    eff_s_plan,
                     snap.current_location_id,
                     edges,
                     valid_location_ids=valid_location_ids,
                     player_location_id=new_player_location_id,
                     world_timestamp=new_world_timestamp,
                 )
+            if eff_s_plan != snap.movement_plan:
+                updated_char_plans[cid] = eff_s_plan
             continue
         unit = _MovementUnit(
             unit_kind="solo",
@@ -419,16 +456,31 @@ def advance_all_offscreen_movements(
     )
 
     # Preserve and pause personal schedules while members belong to any party (never wipe).
-    for mid in npc_party_member_ids:
-        prev_st = character_states.get(mid)
-        if prev_st is not None and prev_st.movement_plan is not None:
-            paused = pause_plan_in_party(prev_st.movement_plan, "paused_in_npc_party")
-            if paused != prev_st.movement_plan:
-                updated_char_plans[mid] = paused
-    for mid in player_party_member_ids:
-        prev_st = character_states.get(mid)
-        if prev_st is not None and prev_st.movement_plan is not None:
-            paused = pause_plan_in_party(prev_st.movement_plan, "paused_in_player_party")
+    for mid_set, pause_status in (
+        (npc_party_member_ids, "paused_in_npc_party"),
+        (player_party_member_ids, "paused_in_player_party"),
+    ):
+        for mid in mid_set:
+            prev_st = character_states.get(mid)
+            if prev_st is None or prev_st.movement_plan is None:
+                continue
+            paused: MovementPlan | None = pause_plan_in_party(
+                prev_st.movement_plan,
+                pause_status,  # type: ignore[arg-type]
+            )
+            if paused is not None and paused.appointments and new_world_timestamp:
+                live_loc = moved_char_locations.get(mid, prev_st.current_location_id)
+                paused, appt_evs = reconcile_held_plan_appointments(
+                    paused,
+                    current_location_id=live_loc,
+                    world_timestamp=new_world_timestamp,
+                    meta=AppointmentUnitMeta(
+                        "solo", mid, character_names.get(mid, mid), None, mid
+                    ),
+                    location_names=location_names,
+                    valid_location_ids=valid_location_ids,
+                )
+                all_events.extend(appt_evs)
             if paused != prev_st.movement_plan:
                 updated_char_plans[mid] = paused
 

@@ -130,9 +130,13 @@ def _collect_candidate_secrets_and_locations(ctx: ClerkTurnContext) -> None:
         ctx.auto_extract_enabled = bool(
             getattr(camp_for_spatial.world_settings, "auto_extract_party_routines", False)
         )
+        ctx.auto_extract_appointments_enabled = bool(
+            getattr(camp_for_spatial.world_settings, "auto_extract_appointments", False)
+        )
     except Exception:
         ctx.gm_unlocked_spatial = False
         ctx.auto_extract_enabled = False
+        ctx.auto_extract_appointments_enabled = False
 
     candidate_known: list[CandidateKnownLocation] = []
     try:
@@ -286,6 +290,10 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
             re_ov = ctx.repo.get_system_prompt_override("routine_extractor_system")
             if re_ov is not None:
                 ctx.routine_extractor_prompt_template = re_ov.template
+        if ctx.appointment_extractor_prompt_template is None:
+            ae_ov = ctx.repo.get_system_prompt_override("appointment_extractor_system")
+            if ae_ov is not None:
+                ctx.appointment_extractor_prompt_template = ae_ov.template
     _resolve_scene_and_participants(ctx)
 
     roster = [Phase4RosterEntry(agent_key="clerk", kind="world_clerk", label="clerk")]

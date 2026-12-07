@@ -173,6 +173,8 @@ async def _process_character_memories_and_compaction(
             )
 
     await _run_and_apply_compaction_jobs(ctx, recompaction_jobs, modified_char_ids)
+    if ctx.appointment_miss_memory_char_ids:
+        modified_char_ids |= ctx.appointment_miss_memory_char_ids
     return (
         all_extracted_memories,
         modified_char_ids,

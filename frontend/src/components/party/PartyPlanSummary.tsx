@@ -1,11 +1,8 @@
 import React from "react";
-import { Clock, Route } from "lucide-react";
+import { CalendarCheck, Clock, Route } from "lucide-react";
 import type { LocationEdge, PartyRecord } from "../../types";
-import {
-  evaluateRoutinePlanDisplay,
-  formatTransitStatusLabel,
-  isSecretRoutineLocationId,
-} from "../../utils/movementHelpers";
+import { evaluateClockPlanDisplay, sortAppointments } from "../../utils/appointmentHelpers";
+import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
 import { getRouteStopsFromPlan } from "../../utils/scheduleHelpers";
 
 export interface PartyPlanSummaryProps {
@@ -30,27 +27,17 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
   const routeStops = getRouteStopsFromPlan(plan);
   const hasRoute = routeStops.length > 0;
   const routineEntries = plan.routine_entries ?? [];
-  const isRoutineActive = !hasRoute && routineEntries.length > 0;
-  const display = isRoutineActive
-    ? evaluateRoutinePlanDisplay({
-        plan,
-        currentLocationId,
-        worldTimestamp,
-        edges,
-        locNameById,
-        allowedLocationIds: playerReachableIds,
-      })
-    : null;
-  const statusText = display
-    ? display.elsewhereLabel
-    : formatTransitStatusLabel(
-        plan,
-        locNameById,
-        playerReachableIds,
-        worldTimestamp,
-        currentLocationId,
-        edges
-      );
+  const appointments = sortAppointments(plan.appointments ?? []);
+  const hasAppts = appointments.length > 0;
+  const isClockMode = !hasRoute && (hasAppts || routineEntries.length > 0);
+  const clockDisplay = evaluateClockPlanDisplay({
+    plan,
+    currentLocationId,
+    worldTimestamp,
+    edges,
+    locNameById,
+    allowedLocationIds: playerReachableIds,
+  });
 
   return (
     <div
@@ -64,28 +51,54 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <span className="movement-status-badge">
-          {isRoutineActive ? <Clock size={10} /> : <Route size={10} />}
-          <span>{statusText}</span>
+          {!hasRoute && hasAppts ? <CalendarCheck size={10} /> : isClockMode ? <Clock size={10} /> : <Route size={10} />}
+          <span>{clockDisplay.statusLabel}</span>
         </span>
+        {hasRoute && hasAppts && (
+          <span className="schedule-mini-chip" title="Resumes appointments once this Route finishes">
+            then Appts ({appointments.length})
+          </span>
+        )}
         {hasRoute && routineEntries.length > 0 && (
           <span className="schedule-mini-chip" title="Resumes Routine once this Route finishes">
             then Routine ({routineEntries.length})
           </span>
         )}
-        {display?.herePill && (
+        {clockDisplay.herePill && (
           <span
             className={`schedule-pill ${
-              display.herePill.tone === "overdue"
+              clockDisplay.herePill.tone === "overdue"
                 ? "schedule-pill--overdue"
                 : "schedule-pill--upcoming"
             }`}
-            title={display.herePill.title}
+            title={clockDisplay.herePill.title}
           >
-            {display.herePill.label}
+            {clockDisplay.herePill.label}
           </span>
         )}
       </div>
-      {isRoutineActive && (
+      {!hasRoute && hasAppts && (
+        <div className="routine-stop-chips">
+          {appointments.map((appt, idx) => {
+            const hiddenStop =
+              isSecretRoutineLocationId(appt.location_id) ||
+              (playerReachableIds !== undefined && !playerReachableIds.has(appt.location_id));
+            return (
+              <span
+                key={appt.id || `appt-${idx}`}
+                className={`routine-stop-chip${
+                  plan.active_appointment_id === appt.id ? " routine-stop-chip--active" : ""
+                }`}
+              >
+                {appt.scheduled_arrival_at}{" "}
+                {hiddenStop ? "Secret" : locNameById[appt.location_id] || appt.location_id}
+                {!hiddenStop && appt.label ? ` · ${appt.label}` : ""}
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {!hasRoute && routineEntries.length > 0 && (
         <div className="routine-stop-chips">
           {routineEntries.map((entry, idx) => {
             const hiddenStop =

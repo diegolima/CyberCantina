@@ -312,6 +312,7 @@ depends_on = [
     "app.config",
     "app.db",
     "app.engine.affective_engine",
+    "app.engine.appointment_extractor",
     "app.engine.character_agent",
     "app.engine.llm_client",
     "app.engine.mentions",
@@ -333,6 +334,7 @@ depends_on = [
     "app.config",
     "app.db",
     "app.engine.affective_engine",
+    "app.engine.appointment_extractor",
     "app.engine.character_agent",
     "app.engine.clerk",
     "app.engine.llm_client",
@@ -372,6 +374,18 @@ depends_on = [
     "app.engine.telemetry",
     "app.prompts",
     "app.schemas",
+]
+
+[[modules]]
+path = "app.engine.appointment_extractor"
+depends_on = [
+    "app.config",
+    "app.engine.llm_client",
+    "app.engine.movement",
+    "app.engine.telemetry",
+    "app.prompts",
+    "app.schemas",
+    "app.security",
 ]
 
 [[modules]]

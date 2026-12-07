@@ -466,6 +466,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/affective_engine.py` | CARE-v1 Affective Mathematics, Lexical Rendering, Hydration & Post-Turn Appraisal Engine. |
 
+#### `app.engine.appointment_extractor`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/appointment_extractor.py` | Opt-in Phase 5 Clerk extraction for explicitly agreed dialogue appointments. |
+
 #### `app.engine.chapter_novelizer`
 
 | File | Summary |
@@ -617,10 +623,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/movement/__init__.py` | Deterministic off-screen shortest-path routing, multi-turn movement stepping, and spoiler masking. |
 | `backend/app/engine/movement/advancement.py` | Mode 1 manual/patrol single-unit advancement and Mode 2 dispatch wrapper. |
+| `backend/app/engine/movement/appointments.py` | One-time dated appointment scheduling, lookahead conflict checks, and chronological tick logic. |
 | `backend/app/engine/movement/masking.py` | Player-mode spoiler masking for movement plans, events, and recent arrivals. |
 | `backend/app/engine/movement/orchestration.py` | Batch off-screen unit movement advancement, excused departures, and in-transit queries. |
 | `backend/app/engine/movement/plan_builder.py` | MovementPlan construction and relocation rerouting. |
 | `backend/app/engine/movement/routine_advancement.py` | Mode 2 daily clock routine single-unit advancement. |
+| `backend/app/engine/movement/routine_support.py` | Shared Mode 2 tick state, on-scene hold helpers, and edge resolution for routine advancement. |
 | `backend/app/engine/movement/routines.py` | Mode 2 daily clock routine schedule evaluation and occurrence rolling. |
 | `backend/app/engine/movement/routing.py` | Leaf graph routing primitives, traversability rules, and unit representations. |
 
@@ -1174,6 +1182,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/party/AppointmentsSection.tsx` |
 | `frontend/src/components/party/MovementPlanEditor.tsx` |
 | `frontend/src/components/party/NpcPartiesSection.tsx` |
 | `frontend/src/components/party/PartyManagementModal.tsx` |
@@ -1395,6 +1404,7 @@ erDiagram
 | :--- |
 | `frontend/src/utils/adminMessageState.ts` |
 | `frontend/src/utils/appShellHelpers.ts` |
+| `frontend/src/utils/appointmentHelpers.ts` |
 | `frontend/src/utils/campaignLayout.ts` |
 | `frontend/src/utils/characterWorldFilter.ts` |
 | `frontend/src/utils/choiceCommand.ts` |

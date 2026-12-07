@@ -1,4 +1,9 @@
-import type { MovementPlanMode, RouteStop, RoutineEntry } from "./party";
+import type {
+  AppointmentEntry,
+  MovementPlanMode,
+  RouteStop,
+  RoutineEntry,
+} from "./party";
 import type { CampaignStateBundle } from "./turn";
 import type { WorldLoreCategory, WorldLoreNodeDraft } from "./world";
 
@@ -73,7 +78,12 @@ export interface GmStreamCodexProposalEvent {
   proposal: GmCodexProposal;
 }
 
-export type GmMovementPlanAction = "set" | "clear" | "clear_route" | "clear_routine";
+export type GmMovementPlanAction =
+  | "set"
+  | "clear"
+  | "clear_route"
+  | "clear_routine"
+  | "clear_appointments";
 
 export interface GmMovementPlanProposalDraft {
   unit_kind: "party" | "character";
@@ -84,6 +94,7 @@ export interface GmMovementPlanProposalDraft {
   target_location_ids: string[];
   route_stops?: RouteStop[];
   routine_entries: RoutineEntry[];
+  appointments?: AppointmentEntry[];
   loop: boolean;
   dwell_minutes: number;
   unit_speed_modifier: number;

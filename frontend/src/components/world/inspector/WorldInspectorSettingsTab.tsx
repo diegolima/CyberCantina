@@ -18,10 +18,12 @@ export interface WorldInspectorSettingsTabProps {
   campaignDescribeFirstVisit: boolean;
   campaignAutoSpawnOnSearchCrit: boolean;
   campaignAutoExtractPartyRoutines: boolean;
+  campaignAutoExtractAppointments?: boolean;
   campaignUnlockLore: boolean;
   onChangeCampaignDescribeFirstVisit: (val: boolean) => void;
   onChangeCampaignAutoSpawnOnSearchCrit: (val: boolean) => void;
   onChangeCampaignAutoExtractPartyRoutines: (val: boolean) => void;
+  onChangeCampaignAutoExtractAppointments?: (val: boolean) => void;
   onChangeGlobalRules: (rules: WorldGlobalRules) => void;
   onToggleUnlockLore: (val: boolean) => Promise<void>;
   onMarkDirty: () => void;
@@ -43,10 +45,12 @@ export const WorldInspectorSettingsTab: React.FC<
   campaignDescribeFirstVisit,
   campaignAutoSpawnOnSearchCrit,
   campaignAutoExtractPartyRoutines,
+  campaignAutoExtractAppointments = false,
   campaignUnlockLore,
   onChangeCampaignDescribeFirstVisit,
   onChangeCampaignAutoSpawnOnSearchCrit,
   onChangeCampaignAutoExtractPartyRoutines,
+  onChangeCampaignAutoExtractAppointments,
   onChangeGlobalRules,
   onToggleUnlockLore,
   onMarkDirty,
@@ -283,6 +287,63 @@ export const WorldInspectorSettingsTab: React.FC<
           }}
         >
           Off by default. When a new off-screen NPC party forms (or splits from the player party without an active plan), runs one Clerk extraction pass to infer a grounded daily routine or route from the turn context.
+        </span>
+      </div>
+    </label>
+
+    <label
+      style={{
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 10,
+        background: "var(--bg-card)",
+        border: "1px solid var(--border-subtle)",
+        borderRadius: 8,
+        padding: "12px 14px",
+        cursor: isCampaignMode && isMutatingLocked ? "not-allowed" : "pointer",
+        opacity: isCampaignMode && isMutatingLocked ? 0.6 : 1,
+      }}
+    >
+      <input
+        type="checkbox"
+        style={{ marginTop: 3 }}
+        disabled={isCampaignMode && isMutatingLocked}
+        checked={
+          isCampaignMode
+            ? campaignAutoExtractAppointments
+            : Boolean(globalRules.auto_extract_appointments)
+        }
+        onChange={(e) => {
+          const nextVal = e.target.checked;
+          if (isCampaignMode) {
+            onChangeCampaignAutoExtractAppointments?.(nextVal);
+          } else {
+            onChangeGlobalRules({
+              ...globalRules,
+              auto_extract_appointments: nextVal,
+            });
+          }
+          onMarkDirty();
+        }}
+      />
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <span
+          style={{
+            fontWeight: 600,
+            fontSize: "0.85rem",
+            color: "var(--text-primary)",
+          }}
+        >
+          Auto-extract appointments from dialogue
+        </span>
+        <span
+          style={{
+            fontSize: "0.76rem",
+            color: "var(--text-secondary)",
+            lineHeight: 1.45,
+          }}
+        >
+          Off by default. When enabled on a parseable world clock, inspects co-present dialogue that signals a scheduled commitment, reschedule, or cancellation and updates one-time appointments automatically.
         </span>
       </div>
     </label>

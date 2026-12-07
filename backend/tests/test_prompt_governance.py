@@ -51,15 +51,15 @@ from tests.factories import seed_character, seed_world
 
 
 def test_authoritative_prompt_partition_and_expected_variables() -> None:
-    """Verify exact 15 preset + 13 system = 28 prompt partition with unique keys."""
+    """Verify exact 15 preset + 14 system = 29 prompt partition with unique keys."""
     assert len(PRESET_PROMPT_KEYS) == 15
-    assert len(SYSTEM_PROMPT_KEYS) == 13
-    assert len(ALL_PROMPT_KEYS) == 28
+    assert len(SYSTEM_PROMPT_KEYS) == 14
+    assert len(ALL_PROMPT_KEYS) == 29
     assert set(PRESET_PROMPT_KEYS).isdisjoint(set(SYSTEM_PROMPT_KEYS))
     assert set(FACTORY_DEFAULT_PROMPTS.keys()) == set(ALL_PROMPT_KEYS)
     assert len(PRESET_PROMPTS_METADATA) == 15
-    assert len(SYSTEM_PROMPTS_METADATA) == 13
-    assert len(PROMPTS_METADATA) == 28
+    assert len(SYSTEM_PROMPTS_METADATA) == 14
+    assert len(PROMPTS_METADATA) == 29
     assert {m["key"] for m in PRESET_PROMPTS_METADATA} == set(PRESET_PROMPT_KEYS)
     assert {m["key"] for m in SYSTEM_PROMPTS_METADATA} == set(SYSTEM_PROMPT_KEYS)
 
@@ -550,6 +550,7 @@ def test_phase5_optional_prompt_kwargs_signature_guard() -> None:
         improvise_location_prompt_template=None,
         memory_compaction_prompt_template=None,
         routine_extractor_prompt_template=None,
+        appointment_extractor_prompt_template=None,
     ):
         return None
 
@@ -557,6 +558,7 @@ def test_phase5_optional_prompt_kwargs_signature_guard() -> None:
         "clerk_improvise_location_system": "IMP",
         "clerk_memory_compaction_system": "MEM",
         "routine_extractor_system": "ROU",
+        "appointment_extractor_system": "APP",
     }
     kw_narrow: dict[str, Any] = {}
     _attach_optional_prompt_kwargs(_narrow_runner, kw_narrow, prompts)
@@ -568,6 +570,7 @@ def test_phase5_optional_prompt_kwargs_signature_guard() -> None:
         "improvise_location_prompt_template": "IMP",
         "memory_compaction_prompt_template": "MEM",
         "routine_extractor_prompt_template": "ROU",
+        "appointment_extractor_prompt_template": "APP",
     }
 
 

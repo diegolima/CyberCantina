@@ -94,6 +94,7 @@ export interface CampaignWorldSettings {
   unlock_lore?: boolean;
   auto_spawn_props_on_search_crit?: boolean;
   auto_extract_party_routines?: boolean;
+  auto_extract_appointments?: boolean;
   narrative_voice?: NarrativeVoice;
   routing_mode?: CampaignRoutingMode;
   pinned_routing_rule_id?: string | null;

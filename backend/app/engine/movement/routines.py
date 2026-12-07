@@ -8,6 +8,10 @@ from datetime import date, datetime, time, timedelta
 import math
 from typing import Literal
 
+from app.engine.movement.appointments import (
+    AppointmentCueData,
+    evaluate_appointment_schedule_state,
+)
 from app.engine.movement.routing import (
     UPCOMING_ROUTINE_WINDOW_MINUTES,
     _select_best_traversable_edge,
@@ -44,6 +48,8 @@ class RoutineCueState:
     is_at_target_room: bool
     is_secret_target: bool
     blocked_reason: str | None = None
+    is_appointment: bool = False
+    appointment_id: str | None = None
 
 
 def _sort_dedup_routine_entries(entries: Sequence[RoutineEntry]) -> list[RoutineEntry]:
@@ -419,6 +425,44 @@ def _build_routine_cue_from_departure(
     )
 
 
+def _cue_from_appointment_data(appt_cue: AppointmentCueData) -> RoutineCueState:
+    return RoutineCueState(
+        cue_kind=appt_cue.cue_kind,
+        target_index=0,
+        scheduled_arrival_at=appt_cue.scheduled_arrival_at,
+        scheduled_departure_at=appt_cue.scheduled_departure_at,
+        intended_departure_time=appt_cue.intended_departure_time,
+        target_location_id=appt_cue.target_location_id,
+        target_time=appt_cue.target_time,
+        label=appt_cue.label,
+        late_by_minutes=appt_cue.late_by_minutes,
+        approaching_minutes=appt_cue.approaching_minutes,
+        is_at_target_room=appt_cue.is_at_target_room,
+        is_secret_target=appt_cue.is_secret_target,
+        blocked_reason=appt_cue.blocked_reason,
+        is_appointment=True,
+        appointment_id=appt_cue.appointment_id,
+    )
+
+
+def _empty_routine_cue(*, blocked_reason: str | None = None) -> RoutineCueState:
+    return RoutineCueState(
+        cue_kind="none",
+        target_index=0,
+        scheduled_arrival_at=None,
+        scheduled_departure_at=None,
+        intended_departure_time=None,
+        target_location_id=None,
+        target_time=None,
+        label=None,
+        late_by_minutes=0,
+        approaching_minutes=None,
+        is_at_target_room=False,
+        is_secret_target=False,
+        blocked_reason=blocked_reason,
+    )
+
+
 def evaluate_routine_schedule_state(
     plan: MovementPlan,
     *,
@@ -429,24 +473,13 @@ def evaluate_routine_schedule_state(
     non_secret_reachable_ids: set[str] | None = None,
 ) -> RoutineCueState:
     """Deterministically evaluate live Mode 2 deadline, upcoming reminder, or schedule pressure."""
-    if plan.mode != "routine" or not plan.routine_entries:
-        return RoutineCueState(
-            cue_kind="none",
-            target_index=0,
-            scheduled_arrival_at=None,
-            scheduled_departure_at=None,
-            intended_departure_time=None,
-            target_location_id=None,
-            target_time=None,
-            label=None,
-            late_by_minutes=0,
-            approaching_minutes=None,
-            is_at_target_room=False,
-            is_secret_target=False,
-        )
+    if plan.mode != "routine" or (not plan.routine_entries and not plan.appointments):
+        return _empty_routine_cue()
 
     now_dt = parse_world_timestamp(world_timestamp)
     if now_dt is None:
+        if not plan.routine_entries:
+            return _empty_routine_cue(blocked_reason="World clock does not support timed routines.")
         safe_idx = max(0, min(plan.target_index, len(plan.routine_entries) - 1))
         raw_entry = plan.routine_entries[safe_idx]
         raw_is_secret = _is_secret_routine_location(
@@ -467,6 +500,19 @@ def evaluate_routine_schedule_state(
             is_secret_target=raw_is_secret,
             blocked_reason="World clock does not support timed routines.",
         )
+
+    appt_cue = evaluate_appointment_schedule_state(
+        plan,
+        current_location_id=current_location_id,
+        now_dt=now_dt,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        non_secret_reachable_ids=non_secret_reachable_ids,
+    )
+    if appt_cue is not None and (appt_cue.suppress_routine_cues or not plan.routine_entries):
+        return _cue_from_appointment_data(appt_cue)
+    if not plan.routine_entries:
+        return _empty_routine_cue()
 
     entries = plan.routine_entries
     idx, arr_dt = _resolve_anchor_occurrence(

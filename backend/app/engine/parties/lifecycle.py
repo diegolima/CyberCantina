@@ -116,7 +116,7 @@ def is_unit_eligible_for_excused_departure(
         or plan.mode != "routine"
         or plan.in_transit
         or is_plan_paused_in_party(plan)
-        or not plan.routine_entries
+        or (not plan.routine_entries and not plan.appointments)
         or not world_timestamp
         or parse_routine_world_timestamp(world_timestamp) is None
     ):
@@ -136,9 +136,13 @@ def is_unit_eligible_for_excused_departure(
         or cue.blocked_reason
     ):
         return False, cue
-    if cue.target_index < 0 or cue.target_index >= len(plan.routine_entries):
-        return False, cue
-    raw_target = plan.routine_entries[cue.target_index].location_id
+    if cue.is_appointment:
+        matched_appt = next((a for a in plan.appointments if a.id == cue.appointment_id), None)
+        raw_target = matched_appt.location_id if matched_appt is not None else ""
+    else:
+        if cue.target_index < 0 or cue.target_index >= len(plan.routine_entries):
+            return False, cue
+        raw_target = plan.routine_entries[cue.target_index].location_id
     if not raw_target or raw_target == current_location_id or raw_target == SECRET_ROUTINE_LOCATION_SENTINEL:
         return False, cue
     return True, cue

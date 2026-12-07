@@ -1,0 +1,1158 @@
+"""Comprehensive test suite for Character & Party Appointments."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import settings
+from app.db.repository import CantinaRepository
+from app.engine.appointment_extractor import (
+    AppointmentExtractionOp,
+    AppointmentExtractionResult,
+    extract_and_apply_dialogue_appointments,
+    should_run_appointment_extractor,
+)
+from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.stage4_movement_gossip import advance_movements_routines_and_gossip
+from app.engine.clerk.stage5_memories_events_indexing import (
+    persist_and_index_turn_post_clerk,
+)
+from app.engine.gm_talk import _compute_branch_visibility
+from app.engine.gm_tools import execute_gm_tool, mask_gm_movement_proposals_for_player
+from app.engine.movement import (
+    advance_all_offscreen_movements,
+    build_movement_plan,
+    mask_movement_events_for_player,
+    mask_movement_plan_for_player,
+)
+from app.engine.parties import (
+    is_unit_eligible_for_excused_departure,
+    render_zone4_party_and_movement_blocks,
+)
+from app.schemas.character import (
+    BaselinePsyche,
+    CharacterRecord,
+    CharacterStateSnapshot,
+    MemoryShard,
+)
+from app.schemas.gm import GmMovementPlanProposalDraft, GmMovementProposal
+from app.schemas.llm_tools import LlmToolCall
+from app.schemas.party import (
+    AppointmentEntry,
+    MovementEvent,
+    MovementPlan,
+    PartyRecord,
+    RouteStop,
+    RoutineEntry,
+    SECRET_ROUTINE_LOCATION_SENTINEL,
+    USER_PARTY_MEMBER_ID,
+    _sort_and_validate_appointments,
+    pause_plan_in_party,
+)
+from app.schemas.persona import PersonaCreatePayload
+from app.schemas.turn import (
+    PreTurnAnalysis,
+    WorldPostTurnDelta,
+    WorldStateSnapshot,
+)
+from app.schemas.world import (
+    CANONICAL_WORLD_GLOBAL_RULE_KEYS,
+    LocationEdge,
+    LocationEdgeDraft,
+    LocationNode,
+    LocationNodeDraft,
+    WorldGlobalRules,
+)
+from app.services.zcc.campaign_remap_core import _remap_movement_plan_dict
+from app.services.zcc.campaign_remap_turns import _remap_gm_movement_proposals_json
+from tests.factories import seed_character, seed_world
+
+
+def _loc(lid: str, name: str | None = None, *, is_start: bool = False) -> LocationNode:
+    return LocationNode(
+        id=lid,
+        world_id="w1",
+        name=name or lid,
+        summary="",
+        description="",
+        environmental_tags=[],
+        is_starting_location=is_start,
+        is_visited=True,
+    )
+
+
+def _edge(
+    eid: str,
+    src: str,
+    dst: str,
+    *,
+    distance: float = 700.0,
+    is_secret: bool = False,
+    is_blocked: bool = False,
+) -> LocationEdge:
+    return LocationEdge(
+        id=eid,
+        world_id="w1",
+        from_location_id=src,
+        to_location_id=dst,
+        direction_label="to",
+        distance_meters=distance,
+        is_secret=is_secret,
+        is_blocked=is_blocked,
+    )
+
+
+def _snap(
+    char_id: str,
+    loc_id: str,
+    plan: MovementPlan | None = None,
+    *,
+    turn_id: str = "t0",
+) -> CharacterStateSnapshot:
+    return CharacterStateSnapshot(
+        character_id=char_id,
+        turn_id=turn_id,
+        current_location_id=loc_id,
+        mood_label="calm",
+        active_want="Wait",
+        active_plan="Observe",
+        movement_plan=plan,
+    )
+
+
+class _FakeLLM:
+    def __init__(self, result: AppointmentExtractionResult | Exception) -> None:
+        self._result = result
+        self.calls = 0
+
+    async def complete_structured(self, messages, schema_cls, *, profile=None, **kwargs):
+        self.calls += 1
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+# ---------------------------------------------------------------------------
+# 1. Schema Validation, Canonical Rules & Pause Preservation
+# ---------------------------------------------------------------------------
+
+
+def test_appointment_schema_validation_sorting_and_party_pause() -> None:
+    assert "auto_extract_appointments" in CANONICAL_WORLD_GLOBAL_RULE_KEYS
+
+    a2 = AppointmentEntry(
+        id="appt_b",
+        scheduled_arrival_at="2084-06-15T18:00",
+        location_id="plaza",
+        label="  Dinner  ",
+        linger_minutes=45,
+        grace_minutes=90,
+    )
+    a1 = AppointmentEntry(
+        id="appt_a",
+        scheduled_arrival_at="2084-06-15 11:30",
+        location_id="cafe",
+    )
+    assert a2.scheduled_arrival_at == "2084-06-15 18:00"
+    assert a2.label == "Dinner"
+    assert a1.linger_minutes == 30
+    assert a1.grace_minutes == 60
+
+    sorted_entries = _sort_and_validate_appointments([a2, a1])
+    assert [e.id for e in sorted_entries] == ["appt_a", "appt_b"]
+
+    # Appointment-only plan is allowed with mode="routine"
+    plan = MovementPlan(mode="routine", appointments=sorted_entries)
+    assert plan.mode == "routine"
+    assert len(plan.appointments) == 2
+
+    # Duplicate timestamp rejected
+    with pytest.raises(ValueError, match="Duplicate appointment"):
+        _sort_and_validate_appointments(
+            [a1, AppointmentEntry(id="appt_dup", scheduled_arrival_at="2084-06-15 11:30", location_id="plaza")]
+        )
+
+    # Duplicate ID rejected
+    with pytest.raises(ValueError, match="Duplicate appointment id"):
+        _sort_and_validate_appointments(
+            [a1, AppointmentEntry(id="appt_a", scheduled_arrival_at="2084-06-15 12:30", location_id="plaza")]
+        )
+
+    # 24-entry cap
+    many = [
+        AppointmentEntry(
+            id=f"appt_{i}",
+            scheduled_arrival_at=f"2084-06-{(i // 2) + 1:02d} {10 + (i % 2) * 5:02d}:00",
+            location_id="plaza",
+        )
+        for i in range(25)
+    ]
+    with pytest.raises(ValueError, match="24"):
+        _sort_and_validate_appointments(many)
+
+    # pause_plan_in_party preserves appointments & active_appointment_id
+    active_plan = MovementPlan(
+        mode="routine",
+        appointments=[a1],
+        active_appointment_id="appt_a",
+        in_transit=True,
+        waypoints=["hub", "cafe"],
+    )
+    paused = pause_plan_in_party(active_plan, "paused_in_player_party")
+    assert paused is not None
+    assert paused.status == "paused_in_player_party"
+    assert paused.appointments == [a1]
+    assert paused.active_appointment_id is None
+
+
+# ---------------------------------------------------------------------------
+# 2. Engine Precedence, Lookahead, Linger & Chronological Grace Expiry
+# ---------------------------------------------------------------------------
+
+
+def test_appointment_precedence_route_then_appointment_then_routine() -> None:
+    locs = [_loc("hub", "Hub", is_start=True), _loc("plaza", "Plaza"), _loc("vault", "Vault"), _loc("other", "Lounge")]
+    # 700m => 10 minutes walking per leg
+    edges = [
+        _edge("e1", "hub", "plaza", distance=700),
+        _edge("e2", "plaza", "hub", distance=700),
+        _edge("e3", "hub", "vault", distance=700),
+        _edge("e4", "vault", "hub", distance=700),
+    ]
+    plan = build_movement_plan(
+        mode="manual",
+        current_location_id="hub",
+        route_stops=[RouteStop(location_id="plaza", linger_minutes=0)],
+        routine_entries=[RoutineEntry(target_time="14:00", location_id="hub", label="Shift")],
+        appointments=[
+            AppointmentEntry(
+                id="appt_1",
+                scheduled_arrival_at="2084-06-15 11:00",
+                location_id="vault",
+                linger_minutes=15,
+                grace_minutes=60,
+            )
+        ],
+        edges=edges,
+        valid_location_ids={"hub", "plaza", "vault", "other"},
+        player_location_id="other",
+        world_timestamp="2084-06-15 10:40",
+    )
+    assert plan.mode == "manual"
+
+    # Tick 1 (10:40 -> 10:50, 10m): finishes manual Route to Plaza AND hands over to Clock!
+    _, next_plans, next_locs, evs = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c1": _snap("c1", "hub", plan)},
+        character_names={"c1": "Mira"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="other",
+        new_player_location_id="other",
+        elapsed_minutes=10,
+        prev_world_timestamp="2084-06-15 10:40",
+        new_world_timestamp="2084-06-15 10:50",
+    )
+    assert next_locs.get("c1") == "plaza"
+    handed_plan = next_plans["c1"]
+    assert handed_plan is not None
+    assert handed_plan.mode == "routine"
+    assert len(handed_plan.appointments) == 1
+
+    # Tick 2 (10:50 -> 11:10, 20m): from Plaza -> Hub (10m) -> Vault (10m) = 20m, arrives at Vault by 11:10 (within grace 60m)
+    _, next_plans2, next_locs2, _ = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c1": _snap("c1", "plaza", handed_plan)},
+        character_names={"c1": "Mira"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="other",
+        new_player_location_id="other",
+        elapsed_minutes=20,
+        prev_world_timestamp="2084-06-15 10:50",
+        new_world_timestamp="2084-06-15 11:10",
+    )
+    assert next_locs2.get("c1") == "vault"
+    arrived_plan = next_plans2["c1"]
+    assert arrived_plan is not None
+    assert arrived_plan.appointments[0].arrived_at == "2084-06-15 11:10"
+
+    # Tick 3 (11:10 -> 11:25, 15m): finishes 15m linger -> appointment removed & completed!
+    _, next_plans3, _, evs3 = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c1": _snap("c1", "vault", arrived_plan)},
+        character_names={"c1": "Mira"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="other",
+        new_player_location_id="other",
+        elapsed_minutes=15,
+        prev_world_timestamp="2084-06-15 11:10",
+        new_world_timestamp="2084-06-15 11:25",
+    )
+    done_plan = next_plans3["c1"]
+    assert done_plan is not None
+    assert done_plan.appointments == []
+    assert any(e.kind == "appointment_completed" and e.to_location_id == "vault" for e in evs3)
+
+
+def test_routine_lookahead_conflict_suppression_with_unreachable_return() -> None:
+    locs = [_loc("hub", "Hub", is_start=True), _loc("trap", "Trap Room"), _loc("plaza", "Plaza")]
+    # One-way edge hub -> trap (cannot return from trap!) plus hub <-> plaza (10m)
+    edges = [
+        _edge("e_trap", "hub", "trap", distance=700),
+        _edge("e_plaza", "hub", "plaza", distance=700),
+        _edge("e_back", "plaza", "hub", distance=700),
+    ]
+    plan = build_movement_plan(
+        mode="routine",
+        current_location_id="hub",
+        routine_entries=[
+            RoutineEntry(target_time="09:00", location_id="trap", label="Risky Errand"),
+        ],
+        appointments=[
+            AppointmentEntry(
+                id="appt_plaza",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="plaza",
+            )
+        ],
+        edges=edges,
+        valid_location_ids={"hub", "trap", "plaza"},
+        player_location_id="plaza",
+        world_timestamp="2084-06-15 08:40",
+    )
+    # 08:40 -> 09:00: because 'trap' cannot reach 'plaza' cleanly after 09:00, the 09:00 routine is suppressed!
+    _, plans1, locs1, _ = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c1": _snap("c1", "hub", plan)},
+        character_names={"c1": "Mira"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="plaza",
+        new_player_location_id="plaza",
+        elapsed_minutes=20,
+        prev_world_timestamp="2084-06-15 08:40",
+        new_world_timestamp="2084-06-15 09:00",
+    )
+    assert locs1.get("c1", "hub") == "hub"
+    assert plans1["c1"] is not None
+    assert plans1["c1"].in_transit is False
+
+
+def test_appointment_grace_expiry_sleep_rollback_and_held_states() -> None:
+    locs = [_loc("hub", "Hub", is_start=True), _loc("far", "Far Wing"), _loc("alley", "Alley")]
+    # Long 120-min edge (8400m) + blocked 10-min alley
+    edges = [
+        _edge("e_far", "hub", "far", distance=8400),
+        _edge("e_far_b", "far", "hub", distance=8400),
+        _edge("e_alley", "hub", "alley", distance=700, is_blocked=True),
+    ]
+
+    # Case A: Multi-hour jump while overdue mid-transit keeps baseline Routine intact & expires missed appointment
+    plan_a = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(target_time="18:00", location_id="hub", label="Home")],
+        appointments=[
+            AppointmentEntry(
+                id="appt_mid",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="far",
+                grace_minutes=30,
+            )
+        ],
+        active_appointment_id="appt_mid",
+        in_transit=True,
+        waypoints=["hub", "far"],
+        leg_elapsed_minutes=15.0,
+        status="moving",
+    )
+    _, plans_a, _, evs_a = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c_a": _snap("c_a", "hub", plan_a)},
+        character_names={"c_a": "Rook"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="alley",
+        new_player_location_id="alley",
+        elapsed_minutes=120,
+        prev_world_timestamp="2084-06-15 09:30",
+        new_world_timestamp="2084-06-15 11:30",
+    )
+    assert plans_a["c_a"] is not None
+    assert plans_a["c_a"].appointments == []
+    assert plans_a["c_a"].in_transit is False
+    assert any(e.kind == "appointment_missed" for e in evs_a)
+
+    # Case B: Blocked destination expires after grace_minutes passes (sole appointment -> plan clears to None)
+    plan_b = MovementPlan(
+        mode="routine",
+        appointments=[
+            AppointmentEntry(
+                id="appt_blk",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="alley",
+                grace_minutes=20,
+            )
+        ],
+    )
+    _, plans_b, _, evs_b = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c_b": _snap("c_b", "hub", plan_b)},
+        character_names={"c_b": "Rook"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="far",
+        new_player_location_id="far",
+        elapsed_minutes=45,
+        prev_world_timestamp="2084-06-15 09:45",
+        new_world_timestamp="2084-06-15 10:30",
+    )
+    assert plans_b["c_b"] is None
+    assert any(e.kind == "appointment_missed" for e in evs_b)
+
+    # Case C: On-scene hold & paused_in_player_party reconciliation past grace
+    plan_c = MovementPlan(
+        mode="routine",
+        status="paused_in_player_party",
+        appointments=[
+            AppointmentEntry(
+                id="appt_party",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="far",
+                grace_minutes=30,
+            )
+        ],
+    )
+    party_player = PartyRecord(
+        id="party_player",
+        name="Player Crew",
+        member_ids=[USER_PARTY_MEMBER_ID, "c_c"],
+        leader_id=USER_PARTY_MEMBER_ID,
+        location_id="hub",
+    )
+    _, plans_c, _, evs_c = advance_all_offscreen_movements(
+        parties=[party_player],
+        character_states={"c_c": _snap("c_c", "hub", plan_c)},
+        character_names={"c_c": "Vex"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        elapsed_minutes=40,
+        prev_world_timestamp="2084-06-15 10:00",
+        new_world_timestamp="2084-06-15 10:40",
+    )
+    assert plans_c["c_c"] is None or plans_c["c_c"].appointments == []
+    assert any(e.kind == "appointment_missed" and e.character_id == "c_c" for e in evs_c)
+
+
+# ---------------------------------------------------------------------------
+# 3. Phase 3/Zone 4 Prompts, Excused Departures & Player-Party Reminders
+# ---------------------------------------------------------------------------
+
+
+def test_excused_departure_and_zone4_appointment_cues() -> None:
+    locs = [_loc("hub", "Hub", is_start=True), _loc("plaza", "Plaza")]
+    edges = [_edge("e1", "hub", "plaza", distance=700), _edge("e2", "plaza", "hub", distance=700)]
+
+    solo_plan = MovementPlan(
+        mode="routine",
+        appointments=[
+            AppointmentEntry(
+                id="appt_due",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="plaza",
+                label="Bribe Broker",
+                grace_minutes=60,
+            )
+        ],
+    )
+    eligible, cue = is_unit_eligible_for_excused_departure(
+        solo_plan,
+        current_location_id="hub",
+        world_timestamp="2084-06-15 10:20",
+        world_edges=edges,
+        valid_location_ids={"hub", "plaza"},
+    )
+    assert eligible is True
+    assert cue is not None and cue.is_appointment is True and cue.appointment_id == "appt_due"
+
+    # Companion in player party receives reminder without excuse_self eligibility
+    companion_plan = pause_plan_in_party(solo_plan, "paused_in_player_party")
+    assert companion_plan is not None
+    vex_char = CharacterRecord(
+        id="c_comp",
+        owner_id="u1",
+        world_id="w1",
+        name="Vex",
+        tagline="Scout",
+        core_persona="Scout",
+        core_drive="Explore",
+        core_fear="Traps",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Explore",
+            core_fear="Traps",
+            default_want="Scout",
+            default_plan="Move",
+        ),
+        voice_lines=["Eyes open."],
+        created_at="2026-01-01T00:00:00Z",
+    )
+    block_text = render_zone4_party_and_movement_blocks(
+        active_parties=[
+            PartyRecord(
+                id="p_player",
+                name="Group",
+                member_ids=[USER_PARTY_MEMBER_ID, "c_comp"],
+                leader_id=USER_PARTY_MEMBER_ID,
+                location_id="hub",
+            )
+        ],
+        active_location_id="hub",
+        active_location_name="Hub",
+        present_characters=[vex_char],
+        pre_turn=PreTurnAnalysis(spatial_intent="stay"),
+        character_name_map={"c_comp": "Vex"},
+        character_states={"c_comp": _snap("c_comp", "hub", companion_plan)},
+        world_timestamp="2084-06-15 10:20",
+        world_edges=edges,
+        location_names={"hub": "Hub", "plaza": "Plaza"},
+    )
+    assert "Vex" in block_text
+    assert "personal appointment" in block_text.lower() or "Bribe Broker" in block_text
+    assert "excuse_self" not in block_text.lower()
+
+
+# ---------------------------------------------------------------------------
+# 4. Branch-Safe Missed-Appointment Memories & Off-Screen Hydration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_missed_appointment_records_branch_safe_memory_preserving_offscreen_shards(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    _client, repo, _ = api_env
+    _, user_id, _ = api_user_factory("memuser")
+    persona = repo.create_persona(PersonaCreatePayload(name="Runner"), user_id)
+    w = seed_world(
+        repo,
+        owner_id=user_id,
+        locations=[
+            LocationNodeDraft(
+                key="hub",
+                name="Hub",
+                summary="Main hub",
+                description="Hub.",
+                is_starting_location=True,
+                is_hub=True,
+            ),
+            LocationNodeDraft(
+                key="plaza",
+                name="Plaza",
+                summary="Market",
+                description="Plaza.",
+                is_character_starting_location=True,
+            ),
+        ],
+        edges=[
+            LocationEdgeDraft(
+                from_key="hub",
+                to_key="plaza",
+                direction_label="E",
+                distance_meters=700,
+                is_blocked=True,
+            ),
+            LocationEdgeDraft(
+                from_key="plaza",
+                to_key="hub",
+                direction_label="W",
+                distance_meters=700,
+                is_blocked=True,
+            ),
+        ],
+        global_rules=WorldGlobalRules(
+            genre="Cyberpunk",
+            tone="Noir",
+            setting_overview="Rain",
+            tech_or_magic_rules="Tech",
+            starting_timestamp="2084-06-15 09:30",
+        ),
+    )
+    hub_id, plaza_id = w.locations[0].id, w.locations[1].id
+    c_off = seed_character(repo, owner_id=user_id, world_id=w.id, name="Offscreen Mira")
+    camp = repo.create_campaign(
+        name="Memory Miss Campaign",
+        world_id=w.id,
+        character_id=c_off.id,
+        persona_id=persona.id,
+        owner_id=user_id,
+    )
+    root_turn = repo.get_turn_node(camp.active_leaf_turn_id)  # type: ignore[arg-type]
+    # Give Offscreen Mira a pre-existing MemoryShard AND an overdue blocked appointment!
+    prior_shard = MemoryShard(
+        id="mem_existing_mira",
+        title="Owed a favor",
+        content="Rook still owes Mira fifty credits.",
+        origin="backstory",
+        anchor_turn_id=root_turn.id,
+        created_at_depth=0,
+    )
+    repo.update_campaign_character_memories(camp.id, c_off.id, [prior_shard])
+
+    next_turn = repo.save_turn_node(
+        turn_id="turn_miss_1",
+        campaign_id=camp.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        actor_id="__narrator__",
+        user_message="Wait around.",
+        cognition=root_turn.cognition,
+        raw_prose="The rain keeps falling at the Hub.",
+        pre_turn=PreTurnAnalysis(time_elapsed_minutes=90),
+        world_snapshot=WorldStateSnapshot(
+            turn_id="turn_miss_1",
+            active_location_id=hub_id,
+            world_timestamp="2084-06-15 11:00",
+            visited_location_ids=[hub_id],
+            parties=[],
+        ),
+        character_state=_snap(
+            c_off.id,
+            hub_id,
+            MovementPlan(
+                mode="routine",
+                appointments=[
+                    AppointmentEntry(
+                        id="appt_miss",
+                        scheduled_arrival_at="2084-06-15 10:00",
+                        location_id=plaza_id,
+                        label="Dock Meet",
+                        grace_minutes=30,
+                    )
+                ],
+            ),
+            turn_id="turn_miss_1",
+        ),
+        recalled_items=[],
+    )
+
+    loc_hub = w.locations[0]
+    ctx = ClerkTurnContext(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=w.id,
+        character=c_off,
+        completed_turn=next_turn,
+        active_location=loc_hub,
+        neighbors=[],
+        present_characters=[],
+        all_participants=[c_off],
+    )
+    ctx.world_rec = w
+    ctx.updated_world_snapshot = next_turn.world_snapshot.model_copy(deep=True)
+    ctx.new_location_id = hub_id
+    ctx.turn_elapsed = 90
+    ctx.current_timestamp = "2084-06-15 09:30"
+    ctx.new_timestamp = "2084-06-15 11:00"
+    ctx.char_name_map = {c_off.id: c_off.name}
+    ctx.pre_on_scene_char_ids = set()  # offscreen miss allowed!
+    ctx.world_delta = WorldPostTurnDelta(
+        elapsed_minutes=90,
+        new_world_timestamp="2084-06-15 11:00",
+    )
+
+    await advance_movements_routines_and_gossip(ctx)
+    assert c_off.id in ctx.appointment_miss_memory_char_ids
+
+    await persist_and_index_turn_post_clerk(ctx)
+
+    all_shards = repo.get_raw_campaign_character_memories(camp.id, c_off.id)
+    ids = {s.id for s in all_shards}
+    # Both pre-existing shard AND branch-scoped missed-appointment shard exist!
+    assert "mem_existing_mira" in ids
+    miss_shards = [s for s in all_shards if s.id.startswith("mem_appt_miss_")]
+    assert len(miss_shards) == 1
+    assert miss_shards[0].anchor_turn_id == "turn_miss_1"
+    assert miss_shards[0].origin == "clerk_ephemeral"
+
+    # Rewind/branch check: filtering by root branch [root_turn.id] hides the missed shard
+    root_only = [s for s in all_shards if s.anchor_turn_id in {root_turn.id}]
+    assert [s.id for s in root_only] == ["mem_existing_mira"]
+
+
+# ---------------------------------------------------------------------------
+# 5. Opt-In Dialogue Appointment Extractor
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_dialogue_appointment_extractor_prefilter_ops_and_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert should_run_appointment_extractor("I check my datapad.", "You inspect the screen.", False) is False
+    assert should_run_appointment_extractor("Let's meet tomorrow at noon by the plaza.", "Mira nods.", False) is True
+    assert should_run_appointment_extractor("We have to cancel our plan.", "She sighs.", True) is True
+
+    locs = [_loc("hub", "Hub", is_start=True), _loc("plaza", "Plaza")]
+    edges = [_edge("e1", "hub", "plaza", distance=700), _edge("e2", "plaza", "hub", distance=700)]
+    mira = CharacterRecord(
+        id="c_mira",
+        owner_id="u1",
+        world_id="w1",
+        name="Mira",
+        tagline="Streetwise broker",
+        core_persona="Broker",
+        core_drive="Trade",
+        core_fear="Loss",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Trade",
+            core_fear="Loss",
+            default_want="Make a deal",
+            default_plan="Meet clients",
+        ),
+        voice_lines=["Watch the clock."],
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    # Skips LLM when pre-filter doesn't match
+    fake_skip = _FakeLLM(AppointmentExtractionResult(operations=[]))
+    res_skip = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2084-06-15 10:00",
+        user_message="How is business?",
+        turn_prose="Mira cleans a glass.",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[mira],
+        character_states={"c_mira": _snap("c_mira", "hub")},
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=fake_skip,
+    )
+    assert res_skip.source == "skipped_prefilter"
+    assert fake_skip.calls == 0
+
+    # Add -> Reschedule -> Cancel validation
+    fake_add = _FakeLLM(
+        AppointmentExtractionResult(
+            operations=[
+                # Rejected because explicitly_agreed=False
+                AppointmentExtractionOp(
+                    op="add",
+                    explicitly_agreed=False,
+                    unit_kind="character",
+                    unit_id="c_mira",
+                    scheduled_arrival_at="2084-06-15 18:00",
+                    location_id="plaza",
+                    label="Ignored",
+                ),
+                # Rejected because timestamp in the past
+                AppointmentExtractionOp(
+                    op="add",
+                    explicitly_agreed=True,
+                    unit_kind="character",
+                    unit_id="c_mira",
+                    scheduled_arrival_at="2084-06-15 09:00",
+                    location_id="plaza",
+                    label="Past",
+                ),
+                # Accepted
+                AppointmentExtractionOp(
+                    op="add",
+                    explicitly_agreed=True,
+                    unit_kind="character",
+                    unit_id="c_mira",
+                    scheduled_arrival_at="2084-06-15 16:00",
+                    location_id="plaza",
+                    label="Exchange Data",
+                ),
+            ]
+        )
+    )
+    res_add = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2084-06-15 10:00",
+        user_message="Meet me at Plaza at 16:00?",
+        turn_prose="Mira agrees, 'See you at 16:00 at the Plaza.'",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[mira],
+        character_states={"c_mira": _snap("c_mira", "hub")},
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=fake_add,
+    )
+    assert fake_add.calls == 1
+    assert "c_mira" in res_add.updated_char_plans
+    added_plan = res_add.updated_char_plans["c_mira"]
+    assert added_plan is not None and len(added_plan.appointments) == 1
+    appt_id = added_plan.appointments[0].id
+    assert any(ev.kind == "auto_extracted_appointment" for ev in res_add.movement_events)
+
+    # Reschedule then cancel
+    fake_resched = _FakeLLM(
+        AppointmentExtractionResult(
+            operations=[
+                AppointmentExtractionOp(
+                    op="reschedule",
+                    explicitly_agreed=True,
+                    unit_kind="character",
+                    unit_id="c_mira",
+                    appointment_id=appt_id,
+                    scheduled_arrival_at="2084-06-15 19:00",
+                    location_id="",
+                    label="Evening Exchange",
+                ),
+            ]
+        )
+    )
+    res_rs = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2084-06-15 10:30",
+        user_message="Can we reschedule to 19:00?",
+        turn_prose="Mira nods, '19:00 works.'",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[mira],
+        character_states={"c_mira": _snap("c_mira", "hub", added_plan)},
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=fake_resched,
+    )
+    rs_plan = res_rs.updated_char_plans["c_mira"]
+    assert rs_plan is not None and rs_plan.appointments[0].scheduled_arrival_at == "2084-06-15 19:00"
+
+    fake_cancel = _FakeLLM(
+        AppointmentExtractionResult(
+            operations=[
+                AppointmentExtractionOp(
+                    op="cancel",
+                    explicitly_agreed=True,
+                    unit_kind="character",
+                    unit_id="c_mira",
+                    appointment_id=appt_id,
+                )
+            ]
+        )
+    )
+    res_can = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2084-06-15 11:00",
+        user_message="Actually, call off tonight's meeting.",
+        turn_prose="Mira crosses it off her calendar.",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[mira],
+        character_states={"c_mira": _snap("c_mira", "hub", rs_plan)},
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=fake_cancel,
+    )
+    assert res_can.updated_char_plans["c_mira"] is None
+    assert any(ev.kind == "auto_extracted_appointment" for ev in res_can.movement_events)
+
+    # Offline fallback returns clean empty no-op
+    monkeypatch.setattr(settings, "allow_offline_fallback", True)
+    fake_err = _FakeLLM(RuntimeError("offline"))
+    res_off = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2084-06-15 10:00",
+        user_message="See you at 16:00.",
+        turn_prose="Mira agrees.",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[mira],
+        character_states={"c_mira": _snap("c_mira", "hub")},
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=fake_err,
+    )
+    assert res_off.source == "offline_fallback"
+    assert res_off.updated_char_plans == {}
+
+
+# ---------------------------------------------------------------------------
+# 6. Masking, API Preservation, Party Inheritance, GM Talk & .zcc Remap
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_api_masking_secret_preservation_party_inherit_gm_tools_and_zcc(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("appt_api")
+    persona = repo.create_persona(PersonaCreatePayload(name="Runner"), user_id)
+    w = seed_world(
+        repo,
+        owner_id=user_id,
+        locations=[
+            LocationNodeDraft(
+                key="hub",
+                name="Hub",
+                summary="Main hub",
+                description="Hub.",
+                is_starting_location=True,
+                is_hub=True,
+            ),
+            LocationNodeDraft(
+                key="plaza",
+                name="Plaza",
+                summary="Public plaza",
+                description="Plaza.",
+                is_character_starting_location=True,
+            ),
+            LocationNodeDraft(
+                key="vault",
+                name="Secret Vault",
+                summary="Hidden bunker",
+                description="Vault.",
+                is_character_starting_location=True,
+            ),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="hub", to_key="plaza", direction_label="E", distance_meters=700),
+            LocationEdgeDraft(from_key="plaza", to_key="hub", direction_label="W", distance_meters=700),
+            LocationEdgeDraft(from_key="hub", to_key="vault", direction_label="D", distance_meters=700, is_secret=True),
+            LocationEdgeDraft(from_key="vault", to_key="hub", direction_label="U", distance_meters=700, is_secret=True),
+        ],
+        global_rules=WorldGlobalRules(
+            genre="Cyberpunk",
+            tone="Noir",
+            setting_overview="Rain",
+            tech_or_magic_rules="Tech",
+            starting_timestamp="2084-06-15 08:00",
+            auto_extract_appointments=True,
+        ),
+    )
+    hub_id, plaza_id, vault_id = w.locations[0].id, w.locations[1].id, w.locations[2].id
+    c1 = seed_character(repo, owner_id=user_id, world_id=w.id, name="Mira")
+    c2 = seed_character(repo, owner_id=user_id, world_id=w.id, name="Rook")
+    camp = repo.create_campaign(
+        name="Appt Full Stack",
+        world_id=w.id,
+        character_id=c1.id,
+        character_ids=[c1.id, c2.id],
+        persona_id=persona.id,
+        owner_id=user_id,
+    )
+    assert camp.world_settings.auto_extract_appointments is True
+
+    # Set both public & secret appointments in GM Mode
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": True})
+    res_set = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+        headers=headers,
+        json={
+            "mode": "routine",
+            "appointments": [
+                {"id": "a_pub", "scheduled_arrival_at": "2084-06-15 10:00", "location_id": plaza_id, "label": "Cafe"},
+                {"id": "a_sec", "scheduled_arrival_at": "2084-06-15 14:00", "location_id": vault_id, "label": "Secret Drop"},
+            ],
+        },
+    )
+    assert res_set.status_code == 200
+
+    # Turn off GM Mode -> GET masks a_sec location & label
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": False})
+    state_res = client.get(f"/api/campaigns/{camp.id}/state", headers=headers)
+    assert state_res.status_code == 200
+    mira_plan = state_res.json()["character_states"][c1.id]["movement_plan"]
+    by_id = {a["id"]: a for a in mira_plan["appointments"]}
+    assert by_id["a_pub"]["location_id"] == plaza_id
+    assert by_id["a_sec"]["location_id"] == SECRET_ROUTINE_LOCATION_SENTINEL
+    assert by_id["a_sec"]["label"] is None
+
+    # Player-Mode direct 403 when trying to target unrevealed vault directly
+    bad_set = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+        headers=headers,
+        json={
+            "mode": "routine",
+            "appointments": [{"scheduled_arrival_at": "2084-06-15 12:00", "location_id": vault_id}],
+        },
+    )
+    assert bad_set.status_code == 403
+
+    # Player-Mode non-clear edit adds visible appointment while PRESERVING a_sec!
+    keep_sec = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+        headers=headers,
+        json={
+            "mode": "routine",
+            "appointments": [
+                {"id": "a_pub", "scheduled_arrival_at": "2084-06-15 10:30", "location_id": plaza_id},
+            ],
+        },
+    )
+    assert keep_sec.status_code == 200
+    raw_bundle = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    raw_mira_appts = raw_bundle.character_states[c1.id].movement_plan.appointments  # type: ignore[union-attr]
+    assert {a.id for a in raw_mira_appts} == {"a_pub", "a_sec"}
+
+    # Unit masking helper + MovementEvent masking helper
+    masked_plan = mask_movement_plan_for_player(
+        raw_bundle.character_states[c1.id].movement_plan,
+        edges=w.edges,
+        revealed_edge_ids=set(),
+        revealed_edge_pairs=set(),
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    assert masked_plan is not None
+    assert any(a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for a in masked_plan.appointments)
+    masked_evs = mask_movement_events_for_player(
+        [
+            MovementEvent(
+                unit_kind="solo",
+                unit_id=c1.id,
+                unit_name="Mira",
+                character_id=c1.id,
+                kind="appointment_missed",
+                from_location_id=hub_id,
+                to_location_id=vault_id,
+                note="Mira missed her appointment at Secret Vault (scheduled 2084-06-15 14:00).",
+            )
+        ],
+        edges=w.edges,
+        revealed_edge_ids=set(),
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    assert masked_evs[0].to_location_id == hub_id
+    assert "Secret Vault" not in masked_evs[0].note
+    assert masked_evs[0].note == "Mira missed a scheduled appointment."
+
+    # GM Talk get_movement_plans + propose_movement_plan + 403 guard on masked sentinel
+    vis_player = _compute_branch_visibility(raw_bundle)
+    tool_res, _, _ = await execute_gm_tool(
+        repo,
+        bundle=raw_bundle,
+        vis=vis_player,
+        base_world_ids=set(),
+        call=LlmToolCall(id="tc1", name="get_movement_plans", arguments={"unit_query": "Mira"}),
+        emitted_proposals=[],
+    )
+    assert tool_res["solo_characters"][0]["routine_state"]["is_appointment"] is True
+
+    emitted: list[Any] = []
+    prop_res, _, mprop = await execute_gm_tool(
+        repo,
+        bundle=raw_bundle,
+        vis=vis_player,
+        base_world_ids=set(),
+        call=LlmToolCall(
+            id="tc2",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "character",
+                "unit_id_or_name": "Rook",
+                "action": "set",
+                "appointments": [{"scheduled_arrival_at": "2084-06-15 15:00", "location_id": plaza_id, "label": "Meet"}],
+            },
+        ),
+        emitted_proposals=emitted,
+    )
+    assert prop_res["status"] == "proposal_ready"
+    assert mprop is not None and len(mprop.draft.appointments) == 1
+
+    # Persisted GM proposal 403 guard when Player submits __secret__ appointment on confirm
+    secret_prop = GmMovementProposal(
+        id="mprop_sec_1",
+        status="pending",
+        draft=GmMovementPlanProposalDraft(
+            unit_kind="character",
+            unit_id=c2.id,
+            unit_name="Rook",
+            action="set",
+            mode="routine",
+            appointments=[
+                AppointmentEntry(
+                    id="sec_gm",
+                    scheduled_arrival_at="2084-06-15 16:00",
+                    location_id=vault_id,
+                )
+            ],
+        ),
+    )
+    masked_props = mask_gm_movement_proposals_for_player(
+        [secret_prop],
+        unlock_lore=False,
+        edges=w.edges,
+        revealed_edge_ids=set(),
+        revealed_edge_pairs=set(),
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    assert masked_props[0].draft.appointments[0].location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+    _, asst_msg = repo.append_gm_message_pair(
+        camp.id,
+        raw_bundle.active_branch_turns[-1].id,
+        "Schedule Rook",
+        [],
+        "Proposal",
+        [],
+        assistant_movement_proposals=[secret_prop],
+    )
+    confirm_403 = client.post(
+        f"/api/campaigns/{camp.id}/gm/movement-proposals/{secret_prop.id}/confirm",
+        headers=headers,
+        json={"proposal_message_id": asst_msg.id, "draft": masked_props[0].draft.model_dump()},
+    )
+    assert confirm_403.status_code == 403
+
+    # NPC party creation with inherit_leader_movement_plan=True blocks secret leader plan in Player Mode (403)
+    party_403 = client.post(
+        f"/api/campaigns/{camp.id}/parties",
+        headers=headers,
+        json={"member_ids": [c1.id, c2.id], "name": "Pair", "inherit_leader_movement_plan": True},
+    )
+    assert party_403.status_code == 403
+
+    # With GM Mode enabled, inherit_leader_movement_plan=True carries Mira's appointments
+    client.patch(f"/api/campaigns/{camp.id}/world-settings", headers=headers, json={"unlock_lore": True})
+    party_res = client.post(
+        f"/api/campaigns/{camp.id}/parties",
+        headers=headers,
+        json={"member_ids": [c1.id, c2.id], "name": "Pair", "inherit_leader_movement_plan": True},
+    )
+    assert party_res.status_code == 200
+    created_party = next(p for p in party_res.json()["current_world_snapshot"]["parties"] if p["name"] == "Pair")
+    assert len(created_party["movement_plan"]["appointments"]) >= 1
+
+    # .zcc remap remaps appointments & active_appointment_id and preserves appointment-only plans
+    remapped_plan = _remap_movement_plan_dict(
+        {
+            "mode": "routine",
+            "appointments": [
+                {"id": "a1", "scheduled_arrival_at": "2084-06-15 10:00", "location_id": plaza_id},
+                {"id": "a_drop", "scheduled_arrival_at": "2084-06-15 12:00", "location_id": "missing"},
+            ],
+            "active_appointment_id": "a_drop",
+            "in_transit": True,
+        },
+        {plaza_id: "plaza_new"},
+    )
+    assert remapped_plan is not None
+    assert len(remapped_plan["appointments"]) == 1
+    assert remapped_plan["appointments"][0]["location_id"] == "plaza_new"
+    assert remapped_plan["active_appointment_id"] is None
+    assert remapped_plan["in_transit"] is False
+
+    remapped_gm_json = _remap_gm_movement_proposals_json(
+        [
+            {
+                "id": "old",
+                "draft": {
+                    "unit_kind": "character",
+                    "unit_id": "c1",
+                    "unit_name": "Mira",
+                    "action": "set",
+                    "mode": "routine",
+                    "appointments": [{"id": "a1", "scheduled_arrival_at": "2084-06-15 10:00", "location_id": plaza_id}],
+                },
+            }
+        ],
+        {"c1": "c1_new", plaza_id: "plaza_new"},
+    )
+    assert "plaza_new" in remapped_gm_json

@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from app.engine.movement.advancement import advance_movement_plan
+from app.engine.movement.appointments import (
+    AppointmentCueData,
+    evaluate_appointment_departure,
+    evaluate_appointment_schedule_state,
+)
 from app.engine.movement.masking import (
     format_recent_arrivals_cue,
     mask_movement_events_for_player,
@@ -36,6 +41,7 @@ from app.engine.movement.routing import (
 )
 
 __all__ = [
+    "AppointmentCueData",
     "MAX_TICK_STEPS",
     "MIN_EFFECTIVE_LEG_MINUTES",
     "RoutineCueState",
@@ -48,6 +54,8 @@ __all__ = [
     "compute_leg_duration_minutes",
     "compute_non_secret_reachable_location_ids",
     "compute_shortest_path",
+    "evaluate_appointment_departure",
+    "evaluate_appointment_schedule_state",
     "evaluate_routine_schedule_state",
     "execute_excused_departure_step",
     "format_recent_arrivals_cue",

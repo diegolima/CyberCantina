@@ -54,6 +54,7 @@ def _attach_optional_prompt_kwargs(
         ("improvise_location_prompt_template", "clerk_improvise_location_system"),
         ("memory_compaction_prompt_template", "clerk_memory_compaction_system"),
         ("routine_extractor_prompt_template", "routine_extractor_system"),
+        ("appointment_extractor_prompt_template", "appointment_extractor_system"),
     )
     prompts = effective_prompts or {}
     try:

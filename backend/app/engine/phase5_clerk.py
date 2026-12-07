@@ -133,6 +133,8 @@ from app.engine.clerk.heuristics import (  # noqa: F401
     heuristic_world_post_turn_delta,
 )
 from app.engine.clerk.pipeline import (  # noqa: F401
+    _resolve_appointment_extractor_fn,
+    extract_and_apply_dialogue_appointments,
     resolve_post_turn_arc_objective,
     should_fast_path_passive_bystander,
     run_phase5_post_turn_clerk,

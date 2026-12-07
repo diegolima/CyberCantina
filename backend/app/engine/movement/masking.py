@@ -101,19 +101,42 @@ def mask_movement_plan_for_player(
         filtered_targets = [
             tid for tid in plan.target_location_ids if tid in non_secret_reachable_ids
         ]
+        has_secret_appts = any(
+            appt.location_id not in non_secret_reachable_ids for appt in plan.appointments
+        )
+        masked_appts = [
+            appt.model_copy(
+                update={
+                    "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
+                    "label": None,
+                }
+            )
+            if appt.location_id not in non_secret_reachable_ids
+            else appt
+            for appt in plan.appointments
+        ]
         delayed_is_secret = bool(
             plan.delayed_target_location_id
             and plan.delayed_target_location_id not in non_secret_reachable_ids
         )
         masked_reason = plan.status_reason
         if masked_reason and (
-            has_secret_routine or has_secret_route or "Target location '" in masked_reason
+            has_secret_routine
+            or has_secret_route
+            or has_secret_appts
+            or "Target location '" in masked_reason
         ):
             masked_reason = "Route currently blocked."
 
         active_len = len(masked_stops) if masked_stops else len(masked_entries)
         update_fields["routine_entries"] = masked_entries
         update_fields["route_stops"] = masked_stops
+        update_fields["appointments"] = masked_appts
+        if plan.active_appointment_id and any(
+            a.id == plan.active_appointment_id and a.location_id not in non_secret_reachable_ids
+            for a in plan.appointments
+        ):
+            update_fields["active_appointment_id"] = None
         update_fields["target_location_ids"] = filtered_targets
         update_fields["target_index"] = min(plan.target_index, active_len - 1) if active_len else 0
         update_fields["bypass_blocked_links"] = filtered_bypass
@@ -190,6 +213,12 @@ def mask_movement_events_for_player(
                 masked_note = f"{ev.unit_name} excused themselves and left."
             elif ev.kind == "auto_extracted_routine":
                 masked_note = f"{ev.unit_name} adopted a scheduled routine."
+            elif ev.kind == "auto_extracted_appointment":
+                masked_note = f"{ev.unit_name} updated a scheduled appointment."
+            elif ev.kind == "appointment_completed":
+                masked_note = f"{ev.unit_name} completed a scheduled appointment."
+            elif ev.kind == "appointment_missed":
+                masked_note = f"{ev.unit_name} missed a scheduled appointment."
             else:
                 masked_note = f"{ev.unit_name} is moving off-screen."
             masked.append(

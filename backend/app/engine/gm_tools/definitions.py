@@ -29,7 +29,7 @@ GM_TOOLS_SYSTEM_ADDENDUM = (
     "- You also have `propose_world_lore_entry` and `propose_movement_plan`, which present editable confirmation cards to the player (neither saves automatically).\n"
     "- Call `search_world_codex` before proposing a new Codex entry so you avoid duplicates; call `get_movement_plans` before proposing a movement/routine change so you see valid location IDs and current plans.\n"
     "- ONLY call `propose_world_lore_entry` when the player explicitly asks to add, save, create, draft, or update a World Codex entry. "
-    "ONLY call `propose_movement_plan` when the player explicitly asks to create, set, adjust, or clear an NPC or party route/routine. "
+    "ONLY call `propose_movement_plan` when the player explicitly asks to create, set, adjust, or clear an NPC or party route, routine, or appointment. "
     "Do NOT call either proposal tool for purely exploratory questions.\n"
     "- Never write OOC turn numbers inside `content` (use `source_turns` instead). After calling a proposal tool, "
     "tell the player the draft card is ready for review and confirmation—never claim it is already saved."
@@ -208,7 +208,8 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
         name="propose_movement_plan",
         description=(
             "Present a tentative confirmation card to set, update, or clear a layered schedule: "
-            "weekly/daily Routine (`routine_entries`) and/or ordered Route stops (`route_stops` with per-stop linger) "
+            "weekly/daily Routine (`routine_entries`), one-time dated Appointments (`appointments`), "
+            "and/or ordered Route stops (`route_stops` with per-stop linger) "
             "for a character or NPC party. Never mutates campaign state until confirmed."
         ),
         parameters={
@@ -225,15 +226,18 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
                 },
                 "action": {
                     "type": "string",
-                    "enum": ["set", "clear", "clear_route", "clear_routine"],
+                    "enum": ["set", "clear", "clear_route", "clear_routine", "clear_appointments"],
                     "default": "set",
-                    "description": "'set' to create/update route and/or routine; 'clear' to remove all; 'clear_route'/'clear_routine' to clear one layer.",
+                    "description": (
+                        "'set' to create/update route, routine, and/or appointments; "
+                        "'clear' to remove all; 'clear_route'/'clear_routine'/'clear_appointments' to clear one layer."
+                    ),
                 },
                 "mode": {
                     "type": "string",
                     "enum": ["routine", "manual"],
                     "default": "routine",
-                    "description": "'routine' (baseline HH:MM schedule) or 'manual' (active Route override).",
+                    "description": "'routine' (baseline HH:MM schedule / appointments) or 'manual' (active Route override).",
                 },
                 "routine_entries": {
                     "type": "array",
@@ -252,6 +256,24 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
                         "required": ["target_time", "location_id"],
                     },
                     "description": "Chronological daily/weekly routine stops.",
+                },
+                "appointments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "scheduled_arrival_at": {
+                                "type": "string",
+                                "description": "Canonical timestamp 'YYYY-MM-DD HH:MM'.",
+                            },
+                            "location_id": {"type": "string", "description": "Permitted destination location ID."},
+                            "label": {"type": "string", "description": "Optional short appointment purpose."},
+                            "linger_minutes": {"type": "integer", "minimum": 0, "maximum": 1440, "default": 30},
+                            "grace_minutes": {"type": "integer", "minimum": 15, "maximum": 180, "default": 60},
+                        },
+                        "required": ["scheduled_arrival_at", "location_id"],
+                    },
+                    "description": "One-time dated appointments (interrupt Routine when due; sorted chronologically).",
                 },
                 "route_stops": {
                     "type": "array",

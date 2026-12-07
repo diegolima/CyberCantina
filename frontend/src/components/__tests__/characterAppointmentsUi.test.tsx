@@ -1,0 +1,337 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import {
+  SECRET_ROUTINE_LOCATION_SENTINEL,
+  type AppointmentEntry,
+  type CampaignWorldSettings,
+  type GmMovementProposal,
+  type LocationEdge,
+  type LocationNode,
+  type MovementPlan,
+  type WorldGlobalRules,
+} from "../../types";
+import {
+  addDaysToWorldDate,
+  evaluateAppointmentDisplay,
+  evaluateClockPlanDisplay,
+  findDuplicateAppointmentIndexes,
+  findPastAppointmentIndexes,
+  getAppointmentValidationError,
+  joinAppointmentTimestamp,
+  sortAppointments,
+  splitAppointmentTimestamp,
+} from "../../utils/appointmentHelpers";
+import { AppointmentsSection } from "../party/AppointmentsSection";
+import { PartyPlanSummary } from "../party/PartyPlanSummary";
+import { ScheduleEditor } from "../party/ScheduleEditor";
+import { ScheduleStatusStrip } from "../party/ScheduleStatusStrip";
+import { GmMovementProposalCard } from "../chat/GmMovementProposalCard";
+import { WorldInspectorSettingsTab } from "../world/inspector/WorldInspectorSettingsTab";
+import { MECHANICS_ARTICLES } from "../world/mechanics/mechanicsCatalog";
+
+const HUB: LocationNode = {
+  id: "loc_hub",
+  world_id: "w1",
+  name: "Station Hub",
+  summary: "Main plaza",
+  description: "Busy hub.",
+  environmental_tags: [],
+  is_starting_location: true,
+  is_visited: true,
+};
+
+const PLAZA: LocationNode = {
+  id: "loc_plaza",
+  world_id: "w1",
+  name: "East Plaza",
+  summary: "Market",
+  description: "Crowded market.",
+  environmental_tags: [],
+  is_starting_location: false,
+  is_character_starting_location: true,
+  is_visited: true,
+};
+
+const EDGES: LocationEdge[] = [
+  {
+    id: "e_hub_plaza",
+    world_id: "w1",
+    from_location_id: HUB.id,
+    to_location_id: PLAZA.id,
+    direction_label: "East",
+    compass_direction: "E",
+    distance_meters: 700,
+    speed_modifier: 1,
+    obstacles: [],
+    is_blocked: false,
+    is_secret: false,
+  },
+];
+
+const LOC_NAMES = {
+  [HUB.id]: HUB.name,
+  [PLAZA.id]: PLAZA.name,
+};
+
+describe("Character Appointments Helpers & UI", () => {
+  it("parses, formats, sorts, and validates appointment timestamps", () => {
+    expect(addDaysToWorldDate("2084-06-15 09:00", 1)).toBe("2084-06-16");
+    expect(splitAppointmentTimestamp("2084-06-15 14:30")).toEqual({
+      date: "2084-06-15",
+      time: "14:30",
+    });
+    expect(joinAppointmentTimestamp("2084-06-15", "9:05")).toBe("2084-06-15 09:05");
+
+    const later: AppointmentEntry = {
+      id: "b",
+      scheduled_arrival_at: "2084-06-16 10:00",
+      location_id: PLAZA.id,
+      linger_minutes: 30,
+      grace_minutes: 60,
+    };
+    const earlier: AppointmentEntry = {
+      id: "a",
+      scheduled_arrival_at: "2084-06-15 11:00",
+      location_id: PLAZA.id,
+      label: "Client Meet",
+      linger_minutes: 30,
+      grace_minutes: 60,
+    };
+    expect(sortAppointments([later, earlier]).map((x) => x.id)).toEqual(["a", "b"]);
+    expect(findDuplicateAppointmentIndexes([earlier, { ...later, scheduled_arrival_at: earlier.scheduled_arrival_at }]).size).toBe(2);
+    expect(findPastAppointmentIndexes([earlier], "2084-06-15 12:00").size).toBe(1);
+    expect(getAppointmentValidationError([earlier], "2084-06-15 12:00", false)).toContain("strictly after");
+
+    const plan: MovementPlan = {
+      mode: "routine",
+      target_location_ids: [],
+      loop: false,
+      dwell_minutes: 0,
+      unit_speed_modifier: 1,
+      known_secret_links: [],
+      bypass_blocked_links: [],
+      appointments: [earlier],
+      active_appointment_id: "a",
+      in_transit: true,
+      waypoints: [HUB.id, PLAZA.id],
+      status: "moving",
+      target_index: 0,
+      leg_elapsed_minutes: 2,
+      dwell_remaining_minutes: 0,
+    };
+    const disp = evaluateAppointmentDisplay({
+      plan,
+      currentLocationId: HUB.id,
+      worldTimestamp: "2084-06-15 10:55",
+      edges: EDGES,
+      locNameById: LOC_NAMES,
+    });
+    expect(disp?.statusLabel).toContain("En route -> East Plaza");
+    expect(evaluateClockPlanDisplay({
+      plan,
+      currentLocationId: HUB.id,
+      worldTimestamp: "2084-06-15 10:55",
+      edges: EDGES,
+      locNameById: LOC_NAMES,
+    }).codexSummary).toContain("East Plaza");
+  });
+
+  it("renders AppointmentsSection above Routine in ScheduleEditor with masking and custom-clock fallback", () => {
+    const html = renderToStaticMarkup(
+      <ScheduleEditor
+        unitKind="solo"
+        unitId="c1"
+        unitLabel="Mira"
+        currentLocationId={HUB.id}
+        locations={[HUB, PLAZA]}
+        edges={EDGES}
+        worldTimestamp="2084-06-15 09:00"
+        existingPlan={{
+          mode: "routine",
+          target_location_ids: [],
+          loop: false,
+          dwell_minutes: 0,
+          unit_speed_modifier: 1,
+          known_secret_links: [],
+          bypass_blocked_links: [],
+          appointments: [
+            {
+              id: "a_pub",
+              scheduled_arrival_at: "2084-06-15 12:00",
+              location_id: PLAZA.id,
+              label: "Market Drop",
+              linger_minutes: 30,
+              grace_minutes: 60,
+            },
+            {
+              id: "a_sec",
+              scheduled_arrival_at: "2084-06-15 16:00",
+              location_id: SECRET_ROUTINE_LOCATION_SENTINEL,
+              linger_minutes: 30,
+              grace_minutes: 60,
+            },
+          ],
+          status: "dwelling",
+          target_index: 0,
+          waypoints: [],
+          leg_elapsed_minutes: 0,
+          dwell_remaining_minutes: 0,
+          in_transit: false,
+        }}
+        onSave={vi.fn()}
+      />
+    );
+    expect(html.indexOf("Appointments")).toBeLessThan(html.indexOf("Routine"));
+    expect(html).toContain("Today");
+    expect(html).toContain("Tomorrow");
+    expect(html).toContain("Miss after");
+    expect(html).toContain("Hidden in Player Mode");
+
+    const customClockHtml = renderToStaticMarkup(
+      <AppointmentsSection
+        unitLabel="Mira"
+        appointments={[]}
+        clockParseable={false}
+        locations={[HUB]}
+        onChangeAppointments={vi.fn()}
+      />
+    );
+    expect(customClockHtml).toContain("Dated appointments are disabled on custom non-timestamp calendars");
+  });
+
+  it("renders PartyPlanSummary, ScheduleStatusStrip, GmMovementProposalCard, WorldInspectorSettingsTab, and mechanicsCatalog", () => {
+    const planWithRouteAndAppt: MovementPlan = {
+      mode: "manual",
+      target_location_ids: [PLAZA.id],
+      route_stops: [{ location_id: PLAZA.id, linger_minutes: 10 }],
+      loop: false,
+      dwell_minutes: 10,
+      unit_speed_modifier: 1,
+      known_secret_links: [],
+      bypass_blocked_links: [],
+      appointments: [
+        {
+          id: "a1",
+          scheduled_arrival_at: "2084-06-15 15:00",
+          location_id: SECRET_ROUTINE_LOCATION_SENTINEL,
+        },
+      ],
+      status: "moving",
+      target_index: 0,
+      waypoints: [HUB.id, PLAZA.id],
+      leg_elapsed_minutes: 0,
+      dwell_remaining_minutes: 0,
+      in_transit: true,
+    };
+    const summaryHtml = renderToStaticMarkup(
+      <PartyPlanSummary
+        plan={planWithRouteAndAppt}
+        currentLocationId={HUB.id}
+        worldTimestamp="2084-06-15 10:00"
+        edges={EDGES}
+        locNameById={LOC_NAMES}
+        playerReachableIds={new Set([HUB.id, PLAZA.id])}
+      />
+    );
+    expect(summaryHtml).toContain("then Appts (1)");
+
+    const stripHtml = renderToStaticMarkup(
+      <ScheduleStatusStrip
+        currentLocationId={HUB.id}
+        worldTimestamp="2084-06-15 10:00"
+        existingPlan={{ ...planWithRouteAndAppt, mode: "routine", route_stops: [], target_location_ids: [], in_transit: false }}
+        edges={EDGES}
+        locNameById={LOC_NAMES}
+        allowedLocationIds={new Set([HUB.id, PLAZA.id])}
+      />
+    );
+    expect(stripHtml).toContain("2084-06-15 15:00");
+
+    const proposal: GmMovementProposal = {
+      id: "mprop_1",
+      status: "pending",
+      created_at: "2026-01-01",
+      draft: {
+        unit_kind: "character",
+        unit_id: "c1",
+        unit_name: "Mira",
+        action: "set",
+        mode: "routine",
+        target_location_ids: [],
+        routine_entries: [],
+        appointments: [
+          {
+            id: "a_gm",
+            scheduled_arrival_at: "2084-06-15 18:00",
+            location_id: PLAZA.id,
+            label: "Briefing",
+            linger_minutes: 30,
+            grace_minutes: 60,
+          },
+        ],
+        loop: false,
+        dwell_minutes: 0,
+        unit_speed_modifier: 1,
+        rationale: "Schedule a briefing at East Plaza.",
+      },
+    };
+    const gmCardHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={proposal}
+        unlockLore={false}
+        visibleLocations={[HUB, PLAZA]}
+        visibleEdges={EDGES}
+        worldTimestamp="2084-06-15 10:00"
+      />
+    );
+    expect(gmCardHtml).toContain("Proposed Appointments");
+    expect(gmCardHtml).toContain("Briefing");
+
+    const gmClearApptHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={{ ...proposal, draft: { ...proposal.draft, action: "clear_appointments" } }}
+        unlockLore={false}
+        visibleLocations={[HUB, PLAZA]}
+        visibleEdges={EDGES}
+      />
+    );
+    expect(gmClearApptHtml).toContain("Proposed Appointments Removal");
+
+    const settingsHtml = renderToStaticMarkup(
+      <WorldInspectorSettingsTab
+        activeTab="settings"
+        isCampaignMode={true}
+        isMutatingLocked={false}
+        savingGmToggle={false}
+        globalRules={{
+          genre: "Cyberpunk",
+          tone: "Noir",
+          setting_overview: "Rain",
+          tech_or_magic_rules: "Tech",
+          starting_timestamp: "2084-06-15 09:00",
+          auto_extract_appointments: false,
+        } as WorldGlobalRules}
+        campaignWorldSettings={{ describe_on_first_visit: true } as CampaignWorldSettings}
+        campaignDescribeFirstVisit={true}
+        campaignAutoSpawnOnSearchCrit={false}
+        campaignAutoExtractPartyRoutines={false}
+        campaignAutoExtractAppointments={true}
+        campaignUnlockLore={false}
+        onChangeCampaignDescribeFirstVisit={vi.fn()}
+        onChangeCampaignAutoSpawnOnSearchCrit={vi.fn()}
+        onChangeCampaignAutoExtractPartyRoutines={vi.fn()}
+        onChangeCampaignAutoExtractAppointments={vi.fn()}
+        onChangeGlobalRules={vi.fn()}
+        onToggleUnlockLore={vi.fn(async () => {})}
+        onMarkDirty={vi.fn()}
+        onOpenInternalMechanicsHelp={vi.fn()}
+      />
+    );
+    expect(settingsHtml).toContain("Auto-extract appointments from dialogue");
+
+    const spatial = MECHANICS_ARTICLES.find((a) => a.id === "spatial-parties");
+    const gm = MECHANICS_ARTICLES.find((a) => a.id === "gm-neuromancer");
+    expect(JSON.stringify(spatial)).toContain("Route > Appointment > Routine");
+    expect(JSON.stringify(gm)).toContain("clear_appointments");
+  });
+});

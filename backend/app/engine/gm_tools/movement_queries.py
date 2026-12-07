@@ -85,6 +85,9 @@ def _plan_has_secret_stops(
     for entry in plan.routine_entries:
         if entry.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or entry.location_id not in non_secret_reachable_ids:
             return True
+    for appt in plan.appointments:
+        if appt.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or appt.location_id not in non_secret_reachable_ids:
+            return True
     for stop in plan.route_stops:
         if stop.location_id == SECRET_ROUTINE_LOCATION_SENTINEL or stop.location_id not in non_secret_reachable_ids:
             return True
@@ -121,6 +124,11 @@ def mask_gm_movement_proposals_for_player(
             or e.location_id not in non_secret_reachable_ids
             for e in d.routine_entries
         )
+        has_secret_appointment = any(
+            a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+            or a.location_id not in non_secret_reachable_ids
+            for a in d.appointments
+        )
         has_secret_route_stop = any(
             s.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
             or s.location_id not in non_secret_reachable_ids
@@ -134,6 +142,7 @@ def mask_gm_movement_proposals_for_player(
         has_secret = bool(
             prop.has_hidden_secret_stops
             or has_secret_entry
+            or has_secret_appointment
             or has_secret_route_stop
             or has_secret_target
         )
@@ -144,6 +153,7 @@ def mask_gm_movement_proposals_for_player(
             masked_draft = d.model_copy(
                 update={
                     "routine_entries": [],
+                    "appointments": [],
                     "route_stops": [],
                     "target_location_ids": [],
                     "rationale": "",
@@ -158,6 +168,15 @@ def mask_gm_movement_proposals_for_player(
                 )
                 else e
                 for e in d.routine_entries
+            ]
+            masked_appts = [
+                a.model_copy(update={"location_id": SECRET_ROUTINE_LOCATION_SENTINEL, "label": None})
+                if (
+                    a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
+                    or a.location_id not in non_secret_reachable_ids
+                )
+                else a
+                for a in d.appointments
             ]
             masked_stops = [
                 s.model_copy(update={"location_id": SECRET_ROUTINE_LOCATION_SENTINEL, "label": None})
@@ -176,6 +195,7 @@ def mask_gm_movement_proposals_for_player(
             masked_draft = d.model_copy(
                 update={
                     "routine_entries": masked_entries,
+                    "appointments": masked_appts,
                     "route_stops": masked_stops,
                     "target_location_ids": filtered_targets,
                     "rationale": "",
@@ -196,7 +216,7 @@ def _format_live_routine_state(
     valid_location_ids: set[str],
     non_secret_reachable_ids: set[str] | None,
 ) -> dict[str, Any] | None:
-    if plan is None or plan.mode != "routine" or not plan.routine_entries:
+    if plan is None or plan.mode != "routine" or not (plan.routine_entries or plan.appointments):
         return None
     cue = evaluate_routine_schedule_state(
         plan,
@@ -216,6 +236,8 @@ def _format_live_routine_state(
         "approaching_minutes": cue.approaching_minutes,
         "is_at_target_room": cue.is_at_target_room,
         "is_secret_target": cue.is_secret_target,
+        "is_appointment": cue.is_appointment,
+        "active_appointment_id": cue.appointment_id,
         "blocked_reason": cue.blocked_reason,
     }
 

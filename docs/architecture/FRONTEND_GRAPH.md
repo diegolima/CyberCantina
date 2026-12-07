@@ -187,7 +187,7 @@ flowchart TD
 | `components/map` | 62 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |
 | `components/newCampaign` | 6 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
-| `components/party` | 12 | `components/map`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/party` | 13 | `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
@@ -199,5 +199,5 @@ flowchart TD
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 24 | *(leaf)* |
-| `utils` | 33 | `local`, `types` |
+| `utils` | 34 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

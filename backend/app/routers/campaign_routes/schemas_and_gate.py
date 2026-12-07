@@ -20,6 +20,7 @@ from app.schemas.world import (
     WorldLoreNodeDraft,
 )
 from app.schemas.party import (
+    AppointmentEntry,
     LocationOverrideMoveMode,
     MovementLinkOverride,
     MovementPlanMode,
@@ -27,6 +28,7 @@ from app.schemas.party import (
     RoutineEntry,
     StartingNpcPartySpec,
     StartingRoutineSpec,
+    _sort_and_validate_appointments,
     _sort_and_validate_routine_entries,
 )
 from fastapi import APIRouter
@@ -104,10 +106,12 @@ class MovementPlanUpdateRequest(BaseModel):
     clear: bool = False
     clear_route: bool = False
     clear_routine: bool = False
+    clear_appointments: bool = False
     mode: MovementPlanMode | None = None
     target_location_ids: list[str] | None = Field(default=None, max_length=64)
     route_stops: list[RouteStop] | None = Field(default=None, max_length=64)
     routine_entries: list[RoutineEntry] | None = Field(default=None, max_length=48)
+    appointments: list[AppointmentEntry] | None = Field(default=None, max_length=24)
     loop: bool | None = None
     dwell_minutes: int | None = Field(default=None, ge=0, le=10080)
     unit_speed_modifier: float | None = Field(default=None, ge=0.25, le=10.0)
@@ -120,13 +124,17 @@ class MovementPlanUpdateRequest(BaseModel):
             return self
         if self.routine_entries:
             self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
+        if self.appointments:
+            self.appointments = _sort_and_validate_appointments(list(self.appointments))
         if (
             self.mode == "routine"
             and self.route_stops is None
             and self.target_location_ids is None
             and not self.routine_entries
+            and not self.appointments
             and not self.clear_route
             and not self.clear_routine
+            and not self.clear_appointments
         ):
             raise ValueError("Daily routines require at least one scheduled stop.")
         return self
@@ -136,10 +144,12 @@ class MovementPlanUpdateRequest(BaseModel):
             "clear": self.clear,
             "clear_route": self.clear_route,
             "clear_routine": self.clear_routine,
+            "clear_appointments": self.clear_appointments,
             "mode": self.mode,
             "target_location_ids": self.target_location_ids,
             "route_stops": self.route_stops,
             "routine_entries": self.routine_entries,
+            "appointments": self.appointments,
             "loop": self.loop,
             "dwell_minutes": self.dwell_minutes,
             "unit_speed_modifier": self.unit_speed_modifier,
@@ -270,6 +280,7 @@ class CampaignWorldSettingsPatchRequest(BaseModel):
     unlock_lore: bool | None = None
     auto_spawn_props_on_search_crit: bool | None = None
     auto_extract_party_routines: bool | None = None
+    auto_extract_appointments: bool | None = None
     routing_mode: CampaignRoutingMode | None = None
     pinned_routing_rule_id: str | None = Field(default=None, max_length=64)
 

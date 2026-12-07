@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import html
 
-from app.engine.movement import evaluate_routine_schedule_state
+from app.engine.movement import (
+    evaluate_appointment_schedule_state,
+    evaluate_routine_schedule_state,
+    parse_routine_world_timestamp,
+)
 from app.engine.parties.lifecycle import (
     find_member_party,
     is_unit_eligible_for_excused_departure,
@@ -119,13 +123,20 @@ def _format_routine_schedule_cue_line(
     non_secret_reachable_location_ids: set[str] | None,
     subject_prefix: str,
 ) -> str | None:
-    """Format an upcoming or overdue Mode 2 schedule-pressure cue with strict secret redaction."""
-    if plan is None or bool(plan.route_stops) or plan.mode != "routine" or plan.in_transit or not plan.routine_entries:
+    """Format an upcoming or overdue Mode 2 schedule/appointment cue with strict secret redaction."""
+    if (
+        plan is None
+        or bool(plan.route_stops)
+        or plan.mode != "routine"
+        or plan.in_transit
+        or (not plan.routine_entries and not plan.appointments)
+    ):
         return None
     if is_plan_paused_in_party(plan):
         return None
 
     loc_names = location_names or {}
+    is_appt = False
     if world_timestamp:
         cue = evaluate_routine_schedule_state(
             plan,
@@ -144,6 +155,7 @@ def _format_routine_schedule_cue_line(
         late_mins = cue.late_by_minutes
         approaching_mins = cue.approaching_minutes
         is_secret = cue.is_secret_target
+        is_appt = cue.is_appointment
     elif plan.late_by_minutes > 0 and plan.delayed_target_time:
         raw_loc = plan.delayed_target_location_id
         is_secret = bool(
@@ -165,18 +177,19 @@ def _format_routine_schedule_cue_line(
         return None
 
     safe_prefix = html.escape(subject_prefix, quote=False)
+    kind_tag = "Appointment — " if is_appt else ""
     if is_secret or not target_loc_id:
-        dest_obj = f"an urgent engagement — due by {target_time}"
-        dest_late = "an urgent engagement"
+        dest_obj = f"{kind_tag}an urgent engagement — due by {target_time}"
+        dest_late = f"{kind_tag}an urgent engagement"
     else:
         loc_label = html.escape(loc_names.get(target_loc_id, target_loc_id), quote=False)
         safe_label = html.escape(label, quote=False) if label else None
         if safe_label:
-            dest_obj = f"{safe_label} at {loc_label} — due by {target_time}"
-            dest_late = f"{safe_label} at {loc_label}"
+            dest_obj = f"{kind_tag}{safe_label} at {loc_label} — due by {target_time}"
+            dest_late = f"{kind_tag}{safe_label} at {loc_label}"
         else:
-            dest_obj = f"Go to {loc_label} — due by {target_time}"
-            dest_late = loc_label
+            dest_obj = f"{kind_tag}Go to {loc_label} — due by {target_time}"
+            dest_late = f"{kind_tag}{loc_label}"
 
     if cue_kind == "upcoming":
         dep_hint = (
@@ -192,6 +205,51 @@ def _format_routine_schedule_cue_line(
         f"{safe_prefix} Running {late_mins}m late for {dest_late} "
         f"(due by {target_time}{dep_clause})."
     )
+
+
+def _format_player_party_appointment_reminder(
+    plan: MovementPlan | None,
+    *,
+    current_location_id: str,
+    world_timestamp: str | None,
+    world_edges: Sequence[LocationEdge],
+    location_names: Mapping[str, str] | None,
+    non_secret_reachable_location_ids: set[str] | None,
+    subject_prefix: str,
+) -> str | None:
+    """Format a non-departing personal appointment reminder for a companion in the player's party."""
+    if (
+        plan is None
+        or bool(plan.route_stops)
+        or not plan.appointments
+        or plan.status != "paused_in_player_party"
+        or not world_timestamp
+    ):
+        return None
+    now_dt = parse_routine_world_timestamp(world_timestamp)
+    if now_dt is None:
+        return None
+    cue = evaluate_appointment_schedule_state(
+        plan,
+        current_location_id=current_location_id,
+        now_dt=now_dt,
+        edges=world_edges,
+        non_secret_reachable_ids=non_secret_reachable_location_ids,
+    )
+    if cue is None or cue.cue_kind == "none" or cue.is_at_target_room or cue.blocked_reason:
+        return None
+    loc_names = location_names or {}
+    safe_prefix = html.escape(subject_prefix, quote=False)
+    if cue.is_secret_target or not cue.target_location_id:
+        dest = "a personal engagement"
+    else:
+        loc_label = html.escape(loc_names.get(cue.target_location_id, cue.target_location_id), quote=False)
+        safe_label = html.escape(cue.label, quote=False) if cue.label else None
+        dest = f"{safe_label} at {loc_label}" if safe_label else loc_label
+    if cue.cue_kind == "upcoming":
+        dep_note = f", leave in ~{cue.approaching_minutes}m" if cue.approaching_minutes is not None else ""
+        return f"{safe_prefix} {dest} — due by {cue.target_time}{dep_note}."
+    return f"{safe_prefix} Running {cue.late_by_minutes}m overdue for {dest} (due by {cue.target_time})."
 
 
 def _render_cognition_party_status_and_schedule(
@@ -238,7 +296,25 @@ def _render_cognition_party_status_and_schedule(
         sections.append(f"Party Status: You are NOT in {player_label}'s party (independent actor here).")
 
     if char_party is not None and char_party.location_id == active_location_id:
-        if USER_PARTY_MEMBER_ID not in char_party.member_ids:
+        if USER_PARTY_MEMBER_ID in char_party.member_ids:
+            if character_state is not None:
+                rem_line = _format_player_party_appointment_reminder(
+                    character_state.movement_plan,
+                    current_location_id=char_party.location_id,
+                    world_timestamp=world_timestamp,
+                    world_edges=world_edges,
+                    location_names=location_names,
+                    non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                    subject_prefix=f"Personal Appointment Reminder (traveling with {player_label}):",
+                )
+                if rem_line:
+                    sections.append(
+                        "<routine_schedule>\n"
+                        f"- {rem_line}\n"
+                        f"- You may mention or remind {player_label} in dialogue if relevant, but do NOT autonomously leave the party.\n"
+                        "</routine_schedule>"
+                    )
+        else:
             routine_line = _format_routine_schedule_cue_line(
                 char_party.movement_plan,
                 current_location_id=char_party.location_id,

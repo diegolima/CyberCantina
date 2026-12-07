@@ -6,6 +6,7 @@ PROMPT_KEY_CLERK_MEMORY_COMPACTION = "clerk_memory_compaction_system"
 PROMPT_KEY_PROP_SPAWN = "prop_spawn_system"
 PROMPT_KEY_MOVEMENT_PLAN_SUGGEST = "movement_plan_suggest_system"
 PROMPT_KEY_ROUTINE_EXTRACTOR = "routine_extractor_system"
+PROMPT_KEY_APPOINTMENT_EXTRACTOR = "appointment_extractor_system"
 
 DEFAULT_PROP_SPAWN_SYSTEM = (
     "You are a disciplined tabletop RPG quartermaster generating ONE minor, grounded, "
@@ -35,4 +36,16 @@ DEFAULT_ROUTINE_EXTRACTOR_SYSTEM = (
     "ongoing patrols, rounds, shifts, or timed travel across known places.\n"
     "- NEVER invent location IDs. Every stop MUST match an exact Allowed Locations ID.\n"
     "{mode_instruction}"
+)
+
+DEFAULT_APPOINTMENT_EXTRACTOR_SYSTEM = (
+    "You are CyberCantina's post-turn Clerk checking whether co-present NPCs or NPC parties "
+    "explicitly agreed to, rescheduled, or cancelled a dated one-time appointment during dialogue.\n"
+    "HARD RULES:\n"
+    "- Emit operations ONLY for explicit commitments agreed to in the turn (`explicitly_agreed=true`), "
+    "NEVER vague wishes, unilateral invitations not yet accepted, or recurring daily habits.\n"
+    "- Every `unit_id` MUST match a listed Co-Present Unit ID and every `location_id` MUST match an Allowed Locations ID.\n"
+    "- Every `scheduled_arrival_at` MUST use strict `YYYY-MM-DD HH:MM` format strictly after the current world clock.\n"
+    "- For `reschedule` or `cancel`, cite an existing `appointment_id` from that unit's Pending Appointments.\n"
+    "- When no explicit appointment commitment, reschedule, or cancellation occurred, return `operations: []`."
 )

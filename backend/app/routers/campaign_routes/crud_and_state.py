@@ -787,6 +787,11 @@ def update_campaign_world_settings(
                 if req.auto_extract_party_routines is not None
                 else existing.auto_extract_party_routines
             ),
+            auto_extract_appointments=(
+                req.auto_extract_appointments
+                if req.auto_extract_appointments is not None
+                else existing.auto_extract_appointments
+            ),
             narrative_voice=existing.narrative_voice,
             routing_mode=next_routing_mode,
             pinned_routing_rule_id=next_pinned_rule_id,

@@ -8,6 +8,7 @@ import {
   type LocationContainer,
   type LocationNode,
   type LoreNode,
+  type MovementPlan,
   type PersonaRecord,
   type WorldLoreCategory,
 } from "../../types";
@@ -16,13 +17,9 @@ import {
   computeBundleMapPresence,
   resolveCharacterMapVisibility,
 } from "../../utils/mapPresence";
-import {
-  evaluateRoutinePlanDisplay,
-  formatTransitStatusLabel,
-  getCharacterEffectiveMovementPlan,
-  type SchedulePillInfo,
-} from "../../utils/movementHelpers";
-import type { MovementPlan } from "../../types";
+import { evaluateClockPlanDisplay } from "../../utils/appointmentHelpers";
+import { getCharacterEffectiveMovementPlan } from "../../utils/movementHelpers";
+import type { SchedulePillInfo } from "../../utils/movementHelpers";
 import { containerHasVisitedDescendants } from "../map/mapValidation";
 import { CONTAINER_DEPTH_LABELS } from "../map/topologyProjection";
 
@@ -998,29 +995,19 @@ export function buildCampaignCharacterEntries(
       effectiveStates
     );
     const worldTs = bundle.current_world_snapshot.world_timestamp;
-    const routineEval =
-      movementPlan?.mode === "routine" && (movementPlan.routine_entries?.length ?? 0) > 0
-        ? evaluateRoutinePlanDisplay({
-            plan: movementPlan,
-            currentLocationId: state.current_location_id,
-            worldTimestamp: worldTs,
-            edges: bundle.visible_edges ?? [],
-            locNameById: locNameRecord,
-            allowedLocationIds: playerReachableIds,
-          })
-        : null;
-    const transitStatusLabel = routineEval
-      ? routineEval.elsewhereLabel
-      : movementPlan
-      ? formatTransitStatusLabel(
-          movementPlan,
-          locNameRecord,
-          playerReachableIds,
-          worldTs,
-          state.current_location_id,
-          bundle.visible_edges ?? []
-        )
+    const clockEval = movementPlan
+      ? evaluateClockPlanDisplay({
+          plan: movementPlan,
+          currentLocationId: state.current_location_id,
+          worldTimestamp: worldTs,
+          edges: bundle.visible_edges ?? [],
+          locNameById: locNameRecord,
+          allowedLocationIds: playerReachableIds,
+        })
       : null;
+    const transitStatusLabel = clockEval?.statusLabel ?? null;
+    const schedulePill = isPresent ? clockEval?.herePill ?? null : null;
+    const routineScheduleSummary = clockEval?.codexSummary ?? null;
     const partyRole = cParty
       ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)
         ? "player_party"
@@ -1041,8 +1028,8 @@ export function buildCampaignCharacterEntries(
         partyName: cParty?.name ?? null,
         movementPlan,
         transitStatusLabel,
-        schedulePill: isPresent ? routineEval?.herePill ?? null : null,
-        routineScheduleSummary: routineEval?.codexSummary ?? null,
+        schedulePill,
+        routineScheduleSummary,
       },
     ];
   });

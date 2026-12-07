@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.prompts.system_defaults import (
+    PROMPT_KEY_APPOINTMENT_EXTRACTOR,
     PROMPT_KEY_CLERK_MEMORY_COMPACTION,
     PROMPT_KEY_MOVEMENT_PLAN_SUGGEST,
     PROMPT_KEY_PROP_SPAWN,
@@ -66,6 +67,7 @@ SYSTEM_PROMPT_KEYS: list[str] = [
     PROMPT_KEY_PROP_SPAWN,
     PROMPT_KEY_MOVEMENT_PLAN_SUGGEST,
     PROMPT_KEY_ROUTINE_EXTRACTOR,
+    PROMPT_KEY_APPOINTMENT_EXTRACTOR,
     PROMPT_KEY_CHAPTER_METADATA,
     PROMPT_KEY_WIZARD_CHARACTER,
 ]
@@ -436,6 +438,18 @@ SYSTEM_PROMPTS_METADATA: list[dict[str, Any]] = [
             {"name": "mode_instruction", "description": "Clock-dependent Mode 1 ('manual') or Mode 2 ('routine') schedule directive"},
         ],
         "required_tags": ["has_routine"],
+    },
+    {
+        "key": PROMPT_KEY_APPOINTMENT_EXTRACTOR,
+        "scope": "system",
+        "category": "spatial_and_memory",
+        "title": "Post-Turn Dialogue Appointment Extractor",
+        "description": (
+            "Inspects co-present turn dialogue when opt-in appointment extraction is enabled to add, "
+            "reschedule, or cancel explicitly agreed dated appointments."
+        ),
+        "available_variables": [],
+        "required_tags": ["explicitly_agreed"],
     },
     {
         "key": PROMPT_KEY_CHAPTER_METADATA,

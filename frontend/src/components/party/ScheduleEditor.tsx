@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Loader2, Save, Sparkles, Trash2 } from "lucide-react";
 import type {
+  AppointmentEntry,
   LocationContainer,
   LocationEdge,
   LocationNode,
@@ -13,6 +14,10 @@ import type {
   RoutineEntry,
 } from "../../types";
 import {
+  getAppointmentValidationError,
+  sortAppointments,
+} from "../../utils/appointmentHelpers";
+import {
   computeNonSecretReachableLocationIds,
   hasInvalidRoutineTimes,
   isSecretRoutineLocationId,
@@ -24,6 +29,7 @@ import {
   sortRoutineEntriesWithDays,
 } from "../../utils/scheduleHelpers";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
+import { AppointmentsSection } from "./AppointmentsSection";
 import { RouteStopsTable } from "./RouteStopsTable";
 import { RoutineStopsEditor } from "./RoutineStopsEditor";
 import { ScheduleStatusStrip } from "./ScheduleStatusStrip";
@@ -67,6 +73,7 @@ export interface ScheduleEditorProps {
 }
 
 type ActivePickerState =
+  | { kind: "appointment"; initialLocId: string; onSelect: (locId: string) => void }
   | { kind: "routine"; initialLocId: string; onSelect: (locId: string) => void }
   | { kind: "route_single"; stopIdx: number }
   | { kind: "route_multi" }
@@ -113,6 +120,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   );
 
   const hydrateState = (plan: MovementPlan | null | undefined) => ({
+    appointments: sortAppointments(plan?.appointments ?? []),
     routine: sortRoutineEntriesWithDays(plan?.routine_entries ?? []),
     route: getRouteStopsFromPlan(plan),
     loop: Boolean(plan?.loop),
@@ -121,6 +129,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     blocked: [...(plan?.bypass_blocked_links ?? [])],
   });
 
+  const [appointments, setAppointments] = useState<AppointmentEntry[]>(
+    () => hydrateState(existingPlan).appointments
+  );
   const [routineEntries, setRoutineEntries] = useState<RoutineEntry[]>(
     () => hydrateState(existingPlan).routine
   );
@@ -151,6 +162,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     if (prevIdentityRef.current === currentIdentity) return;
     prevIdentityRef.current = currentIdentity;
     const h = hydrateState(existingPlan);
+    setAppointments(h.appointments);
     setRoutineEntries(h.routine);
     setRouteStops(h.route);
     setLoop(h.loop);
@@ -196,6 +208,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     if (draftMode) return false;
     const baseline = hydrateState(existingPlan);
     const snapCurrent = JSON.stringify({
+      appointments,
       routine: routineEntries,
       route: routeStops,
       loop,
@@ -204,6 +217,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       blocked: bypassBlockedLinks,
     });
     const snapBaseline = JSON.stringify({
+      appointments: baseline.appointments,
       routine: baseline.routine,
       route: baseline.route,
       loop: baseline.loop,
@@ -212,20 +226,33 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       blocked: baseline.blocked,
     });
     return snapCurrent !== snapBaseline;
-  }, [draftMode, existingPlan, routineEntries, routeStops, loop, parsedSpeed, knownSecretLinks, bypassBlockedLinks]);
+  }, [
+    draftMode,
+    existingPlan,
+    appointments,
+    routineEntries,
+    routeStops,
+    loop,
+    parsedSpeed,
+    knownSecretLinks,
+    bypassBlockedLinks,
+  ]);
 
   useEffect(() => {
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
   const buildValidatedPayload = (): MovementPlanUpdatePayload | null => {
+    const visibleAppts = appointments
+      .filter((a) => !isSecretRoutineLocationId(a.location_id))
+      .map((a) => ({ ...a, label: a.label?.trim() || null }));
     const visibleRoutine = routineEntries
       .filter((e) => !isSecretRoutineLocationId(e.location_id))
       .map((e) => ({ ...e, label: e.label?.trim() || null }));
     const visibleStops = routeStops
       .filter((s) => !isSecretRoutineLocationId(s.location_id))
       .map((s) => ({ ...s, label: s.label?.trim() || null }));
-    if (visibleRoutine.length === 0 && visibleStops.length === 0) {
+    if (visibleAppts.length === 0 && visibleRoutine.length === 0 && visibleStops.length === 0) {
       return null;
     }
     const cleanTargetIds = visibleStops.map((s) => s.location_id);
@@ -235,6 +262,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       route_stops: visibleStops,
       target_location_ids: cleanTargetIds,
       routine_entries: visibleRoutine.length > 0 ? sortRoutineEntriesWithDays(visibleRoutine) : [],
+      appointments: visibleAppts.length > 0 ? sortAppointments(visibleAppts) : [],
       loop: effLoop,
       dwell_minutes: visibleStops[0]?.linger_minutes ?? 0,
       unit_speed_modifier: parsedSpeed,
@@ -245,12 +273,27 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
 
   useEffect(() => {
     if (!draftMode || !onDraftChange) return;
-    if (hasInvalidRoutineTimes(routineEntries) || findRoutineScheduleOverlaps(routineEntries).size > 0) {
+    if (
+      hasInvalidRoutineTimes(routineEntries) ||
+      findRoutineScheduleOverlaps(routineEntries).size > 0 ||
+      Boolean(getAppointmentValidationError(appointments, worldTimestamp, true))
+    ) {
       onDraftChange(null);
       return;
     }
     onDraftChange(buildValidatedPayload());
-  }, [draftMode, onDraftChange, routineEntries, routeStops, loop, parsedSpeed, knownSecretLinks, bypassBlockedLinks]);
+  }, [
+    draftMode,
+    onDraftChange,
+    appointments,
+    routineEntries,
+    routeStops,
+    loop,
+    parsedSpeed,
+    knownSecretLinks,
+    bypassBlockedLinks,
+    worldTimestamp,
+  ]);
 
   const handleToggleOverride = (
     list: MovementLinkOverride[],
@@ -280,6 +323,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
 
   const handleDiscard = () => {
     const h = hydrateState(existingPlan);
+    setAppointments(h.appointments);
     setRoutineEntries(h.routine);
     setRouteStops(h.route);
     setLoop(h.loop);
@@ -299,6 +343,11 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       setErrorMsg(msg);
       return { ok: false, error: msg };
     }
+    const apptErr = getAppointmentValidationError(appointments, worldTimestamp, draftMode);
+    if (apptErr) {
+      setErrorMsg(apptErr);
+      return { ok: false, error: apptErr };
+    }
     if (routineEntries.length > 0) {
       if (hasInvalidRoutineTimes(routineEntries)) {
         const msg = "Every Routine stop must have a valid HH:MM time.";
@@ -311,18 +360,36 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         return { ok: false, error: msg };
       }
     }
+    const visibleAppts = appointments.filter((a) => !isSecretRoutineLocationId(a.location_id));
     const visibleStops = routeStops.filter((s) => !isSecretRoutineLocationId(s.location_id));
     const visibleRoutine = routineEntries.filter((e) => !isSecretRoutineLocationId(e.location_id));
-    if (visibleStops.length === 0 && visibleRoutine.length === 0) {
+    const hasSecretOnly =
+      appointments.some((a) => isSecretRoutineLocationId(a.location_id)) ||
+      routineEntries.some((e) => isSecretRoutineLocationId(e.location_id)) ||
+      routeStops.some((s) => isSecretRoutineLocationId(s.location_id));
+
+    const hadRoute = getRouteStopsFromPlan(existingPlan).length > 0;
+    const hadRoutine = (existingPlan?.routine_entries?.length ?? 0) > 0;
+    const hadAppts = (existingPlan?.appointments?.length ?? 0) > 0;
+
+    if (visibleStops.length === 0 && visibleRoutine.length === 0 && visibleAppts.length === 0) {
       if (!existingPlan) {
-        const msg = "Add at least one Routine or Route stop before saving.";
+        const msg = "Add at least one Appointment, Routine, or Route stop before saving.";
         setErrorMsg(msg);
         return { ok: false, error: msg };
       }
       setSaving(true);
       setErrorMsg(null);
       try {
-        await onSave({ clear: true });
+        await onSave(
+          hasSecretOnly
+            ? {
+                clear_route: hadRoute && visibleStops.length === 0 && !routeStops.some((s) => isSecretRoutineLocationId(s.location_id)),
+                clear_routine: hadRoutine && visibleRoutine.length === 0 && !routineEntries.some((e) => isSecretRoutineLocationId(e.location_id)),
+                clear_appointments: hadAppts && visibleAppts.length === 0 && !appointments.some((a) => isSecretRoutineLocationId(a.location_id)),
+              }
+            : { clear: true }
+        );
         return { ok: true };
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to clear schedule.";
@@ -333,11 +400,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       }
     }
 
-    const hadRoute = getRouteStopsFromPlan(existingPlan).length > 0;
-    const hadRoutine = (existingPlan?.routine_entries?.length ?? 0) > 0;
     const payload = buildValidatedPayload();
     if (!payload) {
-      const msg = "Add at least one Routine or Route stop before saving.";
+      const msg = "Add at least one Appointment, Routine, or Route stop before saving.";
       setErrorMsg(msg);
       return { ok: false, error: msg };
     }
@@ -348,7 +413,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         ...payload,
         clear_route: visibleStops.length === 0 && hadRoute,
         clear_routine: visibleRoutine.length === 0 && hadRoutine,
+        clear_appointments: visibleAppts.length === 0 && hadAppts,
       });
+      setAppointments(payload.appointments ?? []);
       setRoutineEntries(payload.routine_entries ?? []);
       setRouteStops(payload.route_stops ?? []);
       return { ok: true };
@@ -405,11 +472,13 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     }
   };
 
+  const hasSecretAppointments = appointments.some((a) => isSecretRoutineLocationId(a.location_id));
   const hasSecretRoutine = routineEntries.some((e) => isSecretRoutineLocationId(e.location_id));
 
   const hasValidationBlockers =
-    routineEntries.length > 0 &&
-    (hasInvalidRoutineTimes(routineEntries) || findRoutineScheduleOverlaps(routineEntries).size > 0);
+    Boolean(getAppointmentValidationError(appointments, worldTimestamp, draftMode)) ||
+    (routineEntries.length > 0 &&
+      (hasInvalidRoutineTimes(routineEntries) || findRoutineScheduleOverlaps(routineEntries).size > 0));
 
   return (
     <div className="schedule-editor">
@@ -432,6 +501,24 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
           <span>{suggestRationale}</span>
         </div>
       )}
+
+      {/* Section 0: One-Time Dated Appointments */}
+      <AppointmentsSection
+        unitLabel={unitLabel}
+        appointments={appointments}
+        activeAppointmentId={existingPlan?.active_appointment_id}
+        worldTimestamp={worldTimestamp}
+        clockParseable={clockParseable}
+        locations={allowedLocations}
+        isLocked={isLocked}
+        draftMode={draftMode}
+        hasSecretRedacted={hasSecretAppointments}
+        onChangeAppointments={setAppointments}
+        onClearAppointments={() => setAppointments([])}
+        onPickLocation={(initialLocId, onSelect) =>
+          setPickerState({ kind: "appointment", initialLocId, onSelect })
+        }
+      />
 
       {/* Section 1: Daily / Recurring Routine */}
       <section className="schedule-section" aria-label={`Routine for ${unitLabel}`}>
@@ -596,7 +683,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
             ? routeStops.map((s) => s.location_id).filter((id) => !isSecretRoutineLocationId(id))
             : pickerState?.kind === "route_single"
             ? [routeStops[pickerState.stopIdx]?.location_id ?? ""]
-            : pickerState?.kind === "routine"
+            : pickerState?.kind === "routine" || pickerState?.kind === "appointment"
             ? [pickerState.initialLocId]
             : []
         }
@@ -611,7 +698,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         bypassBlockedLinks={bypassBlockedLinks}
         onCancel={() => setPickerState(null)}
         onConfirmSingle={(locId) => {
-          if (pickerState?.kind === "routine") {
+          if (pickerState?.kind === "routine" || pickerState?.kind === "appointment") {
             pickerState.onSelect(locId);
           } else if (pickerState?.kind === "route_single") {
             setRouteStops((prev) =>

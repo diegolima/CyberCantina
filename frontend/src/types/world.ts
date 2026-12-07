@@ -9,6 +9,7 @@ export interface WorldGlobalRules {
   describe_on_first_visit?: boolean;
   auto_spawn_props_on_search_crit?: boolean;
   auto_extract_party_routines?: boolean;
+  auto_extract_appointments?: boolean;
 }
 
 export interface LocationProp {

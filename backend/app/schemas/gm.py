@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.party import (
+    AppointmentEntry,
     DEFAULT_DWELL_MINUTES,
     MAX_DWELL_MINUTES,
     MAX_UNIT_SPEED_MODIFIER,
@@ -26,7 +27,7 @@ GmModelRole = Literal["primary", "clerk"]
 GmMentionKind = Literal["character", "persona", "lore", "location", "container", "turn", "mechanic"]
 GmMentionCategory = Literal["characters", "lore", "locations", "containers", "turns", "mechanics"]
 GmCodexProposalStatus = Literal["pending", "confirmed", "cancelled"]
-GmMovementPlanAction = Literal["set", "clear", "clear_route", "clear_routine"]
+GmMovementPlanAction = Literal["set", "clear", "clear_route", "clear_routine", "clear_appointments"]
 
 _CODEX_REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad")
 
@@ -268,6 +269,7 @@ class GmMovementPlanProposalDraft(BaseModel):
     target_location_ids: list[str] = Field(default_factory=list, max_length=16)
     route_stops: list[RouteStop] = Field(default_factory=list, max_length=16)
     routine_entries: list[RoutineEntry] = Field(default_factory=list, max_length=24)
+    appointments: list[AppointmentEntry] = Field(default_factory=list, max_length=24)
     loop: bool = False
     dwell_minutes: int = Field(default=DEFAULT_DWELL_MINUTES, ge=0, le=MAX_DWELL_MINUTES)
     unit_speed_modifier: float = Field(
@@ -282,14 +284,24 @@ class GmMovementPlanProposalDraft(BaseModel):
         clear_flag = self.action == "clear"
         clear_route_flag = self.action == "clear_route"
         clear_routine_flag = self.action == "clear_routine"
+        clear_appointments_flag = self.action == "clear_appointments"
+        partial_clear = clear_route_flag or clear_routine_flag or clear_appointments_flag
         if clear_flag:
             norm = self.model_copy(
-                update={"target_location_ids": [], "route_stops": [], "routine_entries": [], "loop": False}
+                update={
+                    "target_location_ids": [],
+                    "route_stops": [],
+                    "routine_entries": [],
+                    "appointments": [],
+                    "loop": False,
+                }
             )
         elif clear_route_flag:
             norm = self.model_copy(update={"target_location_ids": [], "route_stops": [], "loop": False})
         elif clear_routine_flag:
             norm = self.model_copy(update={"routine_entries": []})
+        elif clear_appointments_flag:
+            norm = self.model_copy(update={"appointments": []})
         else:
             hydrated_stops = list(self.route_stops) or [
                 RouteStop(location_id=tid, linger_minutes=self.dwell_minutes)
@@ -306,15 +318,17 @@ class GmMovementPlanProposalDraft(BaseModel):
             "clear": clear_flag,
             "clear_route": clear_route_flag,
             "clear_routine": clear_routine_flag,
+            "clear_appointments": clear_appointments_flag,
             "mode": norm.mode,
             "target_location_ids": None,
             "route_stops": list(norm.route_stops) if norm.route_stops else None,
             "routine_entries": list(norm.routine_entries) if norm.routine_entries else None,
-            "loop": (False if clear_route_flag else None) if (clear_route_flag or clear_routine_flag) else norm.loop,
-            "dwell_minutes": None if (clear_route_flag or clear_routine_flag) else norm.dwell_minutes,
-            "unit_speed_modifier": None if (clear_route_flag or clear_routine_flag) else norm.unit_speed_modifier,
-            "known_secret_links": None if (clear_route_flag or clear_routine_flag) else [],
-            "bypass_blocked_links": None if (clear_route_flag or clear_routine_flag) else [],
+            "appointments": list(norm.appointments) if norm.appointments else None,
+            "loop": (False if clear_route_flag else None) if partial_clear else norm.loop,
+            "dwell_minutes": None if partial_clear else norm.dwell_minutes,
+            "unit_speed_modifier": None if partial_clear else norm.unit_speed_modifier,
+            "known_secret_links": None if partial_clear else [],
+            "bypass_blocked_links": None if partial_clear else [],
         }
         return norm, repo_kwargs
 

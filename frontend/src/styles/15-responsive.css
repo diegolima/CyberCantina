@@ -1048,6 +1048,18 @@
   .route-stops-table td:nth-child(3) {
     min-width: 90px;
   }
+
+  .appointment-date-input,
+  .appointment-time-input {
+    width: auto;
+    flex: 1 1 120px;
+    font-size: 16px;
+  }
+
+  .appointment-label-input {
+    width: 100%;
+    font-size: 16px;
+  }
 }
 
 /* Pin shell and overlays to the active visual viewport when a mobile virtual keyboard overlays the layout viewport (e.g. iOS Safari/PWA). */

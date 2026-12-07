@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowUpRight, Clock, MapPin, Repeat, Route } from "lucide-react";
 import type { LocationEdge, LocationNode, MovementPlan } from "../../types";
-import { formatTransitStatusLabel } from "../../utils/movementHelpers";
+import { evaluateClockPlanDisplay } from "../../utils/appointmentHelpers";
 import {
   formatWorldClockWithWeekday,
   getRouteStopsFromPlan,
@@ -37,14 +37,14 @@ export const ScheduleStatusStrip: React.FC<ScheduleStatusStripProps> = ({
   const clockLabel = formatWorldClockWithWeekday(worldTimestamp);
   const routeStops = getRouteStopsFromPlan(existingPlan);
   const statusText = existingPlan
-    ? formatTransitStatusLabel(
-        existingPlan,
+    ? evaluateClockPlanDisplay({
+        plan: existingPlan,
+        currentLocationId,
+        worldTimestamp: worldTimestamp ?? null,
+        edges,
         locNameById,
         allowedLocationIds,
-        worldTimestamp,
-        currentLocationId,
-        edges
-      )
+      }).statusLabel
     : "No active schedule";
 
   return (
