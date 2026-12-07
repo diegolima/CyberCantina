@@ -1,19 +1,18 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { CalendarCheck, Lock, MapPin, Plus, Trash2 } from "lucide-react";
 import type { AppointmentEntry, LocationNode } from "../../types";
 import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
 import {
-  APPOINTMENT_GRACE_PRESETS,
-  APPOINTMENT_LINGER_PRESETS,
   DEFAULT_APPOINTMENT_GRACE_MINUTES,
   DEFAULT_APPOINTMENT_LINGER_MINUTES,
   MAX_APPOINTMENTS_PER_UNIT,
   QUICK_DATE_OFFSETS,
   addDaysToWorldDate,
+  computeAppointmentEndTime,
+  computeLingerFromTimeRange,
   findDuplicateAppointmentIndexes,
   findPastAppointmentIndexes,
   formatAppointmentStatusLabel,
-  formatDurationCompact,
   getAppointmentValidationError,
   joinAppointmentTimestamp,
   splitAppointmentTimestamp,
@@ -51,6 +50,12 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
   onClearAppointments,
   onPickLocation,
 }) => {
+  const locNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const l of locations) map[l.id] = l.name;
+    return map;
+  }, [locations]);
+
   const duplicateIndexes = findDuplicateAppointmentIndexes(appointments);
   const pastIndexes = draftMode
     ? new Set<number>()
@@ -111,7 +116,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
               onClick={handleAdd}
             >
               <Plus size={12} />
-              <span>+ New</span>
+              <span>New</span>
             </button>
           )}
           {appointments.length > 0 && (
@@ -180,7 +185,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                   activeAppointmentId
                 );
                 const lingerVal = appt.linger_minutes ?? DEFAULT_APPOINTMENT_LINGER_MINUTES;
-                const graceVal = appt.grace_minutes ?? DEFAULT_APPOINTMENT_GRACE_MINUTES;
+                const { endTime, crossesMidnight } = computeAppointmentEndTime(time, lingerVal);
 
                 return (
                   <div
@@ -188,6 +193,115 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                     className={`appointment-row${isDupe || isPast ? " appointment-row--invalid" : ""}`}
                   >
                     <div className="appointment-row-top">
+                      <input
+                        type="date"
+                        aria-label={`Appointment ${idx + 1} date`}
+                        className="field-input appointment-date-input"
+                        value={date}
+                        disabled={isLocked}
+                        onChange={(e) =>
+                          updateRow(idx, {
+                            scheduled_arrival_at: joinAppointmentTimestamp(e.target.value, time),
+                          })
+                        }
+                      />
+
+                      <div className="appointment-time-range">
+                        <input
+                          type="time"
+                          aria-label={`Appointment ${idx + 1} start time`}
+                          title="Start time"
+                          className="field-input appointment-time-input"
+                          value={time}
+                          disabled={isLocked}
+                          onChange={(e) =>
+                            updateRow(idx, {
+                              scheduled_arrival_at: joinAppointmentTimestamp(date, e.target.value),
+                            })
+                          }
+                        />
+                        <span className="appointment-time-sep" aria-hidden="true">
+                          –
+                        </span>
+                        <input
+                          type="time"
+                          aria-label={`Appointment ${idx + 1} end time`}
+                          title="End time"
+                          className="field-input appointment-time-input"
+                          value={endTime}
+                          disabled={isLocked}
+                          onChange={(e) => {
+                            const nextLinger = computeLingerFromTimeRange(time, e.target.value);
+                            if (nextLinger !== null) {
+                              updateRow(idx, { linger_minutes: nextLinger });
+                            }
+                          }}
+                        />
+                        {crossesMidnight && (
+                          <span
+                            className="appointment-next-day-badge"
+                            title="Ends the following day"
+                          >
+                            +1d
+                          </span>
+                        )}
+                      </div>
+
+                      {onPickLocation ? (
+                        <button
+                          type="button"
+                          className="schedule-dest-btn appointment-location-btn"
+                          aria-label={`Appointment ${idx + 1} location`}
+                          title="Pick destination on map"
+                          disabled={isLocked || locations.length === 0}
+                          onClick={() =>
+                            onPickLocation(appt.location_id || locations[0]?.id || "", (locId) =>
+                              updateRow(idx, { location_id: locId })
+                            )
+                          }
+                        >
+                          <MapPin size={11} />
+                          <span>{locNameById[appt.location_id] || appt.location_id}</span>
+                        </button>
+                      ) : (
+                        <select
+                          aria-label={`Appointment ${idx + 1} location`}
+                          className="field-select appointment-location-select"
+                          value={appt.location_id}
+                          disabled={isLocked}
+                          onChange={(e) => updateRow(idx, { location_id: e.target.value })}
+                        >
+                          {!locations.some((l) => l.id === appt.location_id) && appt.location_id && (
+                            <option value={appt.location_id}>{appt.location_id}</option>
+                          )}
+                          {locations.map((loc) => (
+                            <option key={loc.id} value={loc.id}>
+                              {loc.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      <span
+                        className={`appointment-status-pill appointment-status-pill--${
+                          isDupe || isPast ? "overdue" : statusInfo.tone
+                        }`}
+                      >
+                        {isDupe ? "Duplicate time" : isPast ? "Past time" : statusInfo.label}
+                      </span>
+
+                      <button
+                        type="button"
+                        className="icon-btn-sm schedule-row-delete-btn appointment-delete-btn"
+                        aria-label={`Delete appointment ${idx + 1}`}
+                        disabled={isLocked}
+                        onClick={() => removeRow(idx)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+
+                    <div className="appointment-row-bottom">
                       {!draftMode && (
                         <div className="appointment-quick-dates" role="group" aria-label="Quick date offsets">
                           {QUICK_DATE_OFFSETS.map((q) => {
@@ -215,86 +329,6 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                       )}
 
                       <input
-                        type="date"
-                        aria-label={`Appointment ${idx + 1} date`}
-                        className="field-input appointment-date-input"
-                        value={date}
-                        disabled={isLocked}
-                        onChange={(e) =>
-                          updateRow(idx, {
-                            scheduled_arrival_at: joinAppointmentTimestamp(e.target.value, time),
-                          })
-                        }
-                      />
-                      <input
-                        type="time"
-                        aria-label={`Appointment ${idx + 1} time`}
-                        className="field-input appointment-time-input"
-                        value={time}
-                        disabled={isLocked}
-                        onChange={(e) =>
-                          updateRow(idx, {
-                            scheduled_arrival_at: joinAppointmentTimestamp(date, e.target.value),
-                          })
-                        }
-                      />
-
-                      <div className="appointment-location-wrap">
-                        <select
-                          aria-label={`Appointment ${idx + 1} location`}
-                          className="field-select appointment-location-select"
-                          value={appt.location_id}
-                          disabled={isLocked}
-                          onChange={(e) => updateRow(idx, { location_id: e.target.value })}
-                        >
-                          {!locations.some((l) => l.id === appt.location_id) && appt.location_id && (
-                            <option value={appt.location_id}>{appt.location_id}</option>
-                          )}
-                          {locations.map((loc) => (
-                            <option key={loc.id} value={loc.id}>
-                              {loc.name}
-                            </option>
-                          ))}
-                        </select>
-                        {onPickLocation && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm appointment-map-pick-btn"
-                            title="Pick location on map"
-                            aria-label={`Pick location on map for appointment ${idx + 1}`}
-                            disabled={isLocked || locations.length === 0}
-                            onClick={() =>
-                              onPickLocation(appt.location_id || locations[0]?.id || "", (locId) =>
-                                updateRow(idx, { location_id: locId })
-                              )
-                            }
-                          >
-                            <MapPin size={12} />
-                          </button>
-                        )}
-                      </div>
-
-                      <span
-                        className={`appointment-status-pill appointment-status-pill--${
-                          isDupe || isPast ? "overdue" : statusInfo.tone
-                        }`}
-                      >
-                        {isDupe ? "Duplicate time" : isPast ? "Past time" : statusInfo.label}
-                      </span>
-
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm appointment-delete-btn"
-                        aria-label={`Delete appointment ${idx + 1}`}
-                        disabled={isLocked}
-                        onClick={() => removeRow(idx)}
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-
-                    <div className="appointment-row-bottom">
-                      <input
                         type="text"
                         aria-label={`Appointment ${idx + 1} activity`}
                         className="field-input appointment-label-input"
@@ -304,46 +338,6 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                         disabled={isLocked}
                         onChange={(e) => updateRow(idx, { label: e.target.value || null })}
                       />
-                      <label className="appointment-inline-select">
-                        <span>Linger</span>
-                        <select
-                          aria-label={`Appointment ${idx + 1} linger`}
-                          className="field-select"
-                          value={String(lingerVal)}
-                          disabled={isLocked}
-                          onChange={(e) =>
-                            updateRow(idx, { linger_minutes: Number(e.target.value) || 0 })
-                          }
-                        >
-                          {Array.from(new Set([...APPOINTMENT_LINGER_PRESETS.map((p) => p.minutes), lingerVal]))
-                            .sort((a, b) => a - b)
-                            .map((m) => (
-                              <option key={m} value={String(m)}>
-                                {formatDurationCompact(m)}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <label className="appointment-inline-select">
-                        <span>Miss after</span>
-                        <select
-                          aria-label={`Appointment ${idx + 1} grace`}
-                          className="field-select"
-                          value={String(graceVal)}
-                          disabled={isLocked}
-                          onChange={(e) =>
-                            updateRow(idx, { grace_minutes: Number(e.target.value) || 60 })
-                          }
-                        >
-                          {Array.from(new Set([...APPOINTMENT_GRACE_PRESETS.map((p) => p.minutes), graceVal]))
-                            .sort((a, b) => a - b)
-                            .map((m) => (
-                              <option key={m} value={String(m)}>
-                                {formatDurationCompact(m)}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
                     </div>
                   </div>
                 );

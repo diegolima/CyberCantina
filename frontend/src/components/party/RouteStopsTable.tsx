@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { ArrowDown, ArrowUp, Loader2, MapPin, Plus, Repeat, Route, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2, MapPin, Plus, Repeat, Route, Sparkles, Trash2 } from "lucide-react";
 import type {
   LocationEdge,
   LocationNode,
@@ -312,12 +312,12 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
                         </button>
                         <button
                           type="button"
-                          className="icon-btn-sm"
+                          className="icon-btn-sm schedule-row-delete-btn"
                           disabled={isLocked}
                           onClick={() => onChangeStops(stops.filter((_, i) => i !== idx))}
                           aria-label={`Remove stop ${idx + 1}`}
                         >
-                          <X size={11} />
+                          <Trash2 size={12} />
                         </button>
                       </div>
                     </td>

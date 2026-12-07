@@ -1052,7 +1052,17 @@
   .appointment-date-input,
   .appointment-time-input {
     width: auto;
-    flex: 1 1 120px;
+    flex: 1 1 110px;
+    font-size: 16px;
+  }
+
+  .appointment-time-range {
+    width: 100%;
+  }
+
+  .appointment-location-btn,
+  .appointment-location-select {
+    flex: 1 1 140px;
     font-size: 16px;
   }
 

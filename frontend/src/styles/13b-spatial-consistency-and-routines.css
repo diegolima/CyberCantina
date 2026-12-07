@@ -760,6 +760,12 @@
   justify-self: end;
 }
 
+.schedule-row-delete-btn:hover:not(:disabled) {
+  background: var(--rose-bg-subtle);
+  border-color: var(--rose-border);
+  color: var(--accent-rose);
+}
+
 .routine-weekday-chips {
   display: flex;
   align-items: center;
@@ -1062,30 +1068,60 @@
 .appointment-time-input,
 .appointment-location-select,
 .appointment-label-input {
-  height: 28px;
-  font-size: 0.73rem;
-  padding: 3px 7px;
+  height: 30px;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  padding: 4px 8px;
+  box-sizing: border-box;
 }
 
 .appointment-date-input {
-  width: 132px;
+  width: 128px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.appointment-time-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .appointment-time-input {
   width: 96px;
+  font-variant-numeric: tabular-nums;
 }
 
-.appointment-location-wrap {
+.appointment-time-sep {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.appointment-next-day-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex: 1 1 150px;
-  min-width: 130px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
+  white-space: nowrap;
+}
+
+.appointment-location-btn {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 120px;
 }
 
 .appointment-location-select {
-  width: 100%;
-  min-width: 0;
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 120px;
 }
 
 .appointment-label-input {
@@ -1093,18 +1129,22 @@
   min-width: 130px;
 }
 
-.appointment-inline-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.7rem;
-  color: var(--text-muted);
+.appointment-delete-btn {
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
 }
 
-.appointment-inline-select select {
-  height: 26px;
-  font-size: 0.72rem;
-  padding: 2px 6px;
+.appointments-section--compact .appointment-row {
+  padding: 6px 8px;
+}
+
+.appointments-section--compact .appointment-date-input {
+  width: 120px;
+}
+
+.appointments-section--compact .appointment-time-input {
+  width: 90px;
 }
 
 .appointment-status-pill {

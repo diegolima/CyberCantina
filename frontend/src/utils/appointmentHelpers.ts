@@ -12,6 +12,7 @@ import {
   formatUtcTimestamp,
   isSecretRoutineLocationId,
   normalizeRoutineHhmm,
+  parseRoutineTimeMinutes,
   parseWorldTimestamp,
   type SchedulePillInfo,
 } from "./movementHelpers";
@@ -66,6 +67,43 @@ export function joinAppointmentTimestamp(date: string, time: string): string {
   const cleanDate = (date || "").trim().slice(0, 10);
   const normTime = normalizeRoutineHhmm(time) ?? ((time || "").trim().slice(0, 5) || "12:00");
   return cleanDate ? `${cleanDate} ${normTime}` : "";
+}
+
+export function computeAppointmentEndTime(
+  startTimeHhmm: string,
+  lingerMinutes?: number | null
+): { endTime: string; crossesMidnight: boolean } {
+  const normStart = normalizeRoutineHhmm(startTimeHhmm) ?? "12:00";
+  const startMins = parseRoutineTimeMinutes(normStart) ?? 12 * 60;
+  const linger = Math.max(
+    0,
+    Math.min(
+      MAX_APPOINTMENT_LINGER_MINUTES,
+      Math.round(lingerMinutes ?? DEFAULT_APPOINTMENT_LINGER_MINUTES)
+    )
+  );
+  const totalMins = startMins + linger;
+  const crossesMidnight = totalMins >= 1440;
+  const endMins = totalMins % 1440;
+  const h = Math.floor(endMins / 60);
+  const m = endMins % 60;
+  return {
+    endTime: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`,
+    crossesMidnight,
+  };
+}
+
+export function computeLingerFromTimeRange(
+  fromTimeHhmm: string,
+  toTimeHhmm: string
+): number | null {
+  const normFrom = normalizeRoutineHhmm(fromTimeHhmm);
+  const normTo = normalizeRoutineHhmm(toTimeHhmm);
+  if (!normFrom || !normTo) return null;
+  const fromMins = parseRoutineTimeMinutes(normFrom);
+  const toMins = parseRoutineTimeMinutes(normTo);
+  if (fromMins === null || toMins === null) return null;
+  return (toMins - fromMins + 1440) % 1440;
 }
 
 export function addDaysToWorldDate(worldTimestamp: string | null | undefined, days: number): string {

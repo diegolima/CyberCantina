@@ -104,6 +104,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   const svgRef = useRef<SVGSVGElement>(null!);
   const canvasWrapRef = useRef<HTMLDivElement>(null!);
   const viewportGroupRef = useRef<SVGGElement>(null!);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const panDragRef = useRef({
     active: false,
     moved: false,
@@ -174,6 +175,11 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     }
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    const isMobile =
+      typeof window !== "undefined" && getViewportTier(window.innerWidth) === "mobile";
+    if (!isMobile) {
+      searchInputRef.current?.focus({ preventScroll: true });
+    }
   }, [isOpen]);
 
   const projectedTopology = useMemo(
@@ -369,6 +375,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             <div className="map-picker-search-wrap">
               <Search size={14} />
               <input
+                ref={searchInputRef}
                 type="search"
                 className="map-picker-search-input"
                 placeholder="Search locations by name..."

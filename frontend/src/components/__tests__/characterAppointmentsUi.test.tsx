@@ -12,6 +12,8 @@ import {
 } from "../../types";
 import {
   addDaysToWorldDate,
+  computeAppointmentEndTime,
+  computeLingerFromTimeRange,
   evaluateAppointmentDisplay,
   evaluateClockPlanDisplay,
   findDuplicateAppointmentIndexes,
@@ -23,11 +25,14 @@ import {
 } from "../../utils/appointmentHelpers";
 import { AppointmentsSection } from "../party/AppointmentsSection";
 import { PartyPlanSummary } from "../party/PartyPlanSummary";
+import { RouteStopsTable } from "../party/RouteStopsTable";
+import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { ScheduleEditor } from "../party/ScheduleEditor";
 import { ScheduleStatusStrip } from "../party/ScheduleStatusStrip";
 import { GmMovementProposalCard } from "../chat/GmMovementProposalCard";
 import { WorldInspectorSettingsTab } from "../world/inspector/WorldInspectorSettingsTab";
 import { MECHANICS_ARTICLES } from "../world/mechanics/mechanicsCatalog";
+import mapLocationPickerSource from "../map/MapLocationPickerModal.tsx?raw";
 
 const HUB: LocationNode = {
   id: "loc_hub",
@@ -81,6 +86,30 @@ describe("Character Appointments Helpers & UI", () => {
       time: "14:30",
     });
     expect(joinAppointmentTimestamp("2084-06-15", "9:05")).toBe("2084-06-15 09:05");
+    expect(computeAppointmentEndTime("14:00", 30)).toEqual({
+      endTime: "14:30",
+      crossesMidnight: false,
+    });
+    expect(computeAppointmentEndTime("15:15", 30)).toEqual({
+      endTime: "15:45",
+      crossesMidnight: false,
+    });
+    expect(computeAppointmentEndTime("14:00", 0)).toEqual({
+      endTime: "14:00",
+      crossesMidnight: false,
+    });
+    expect(computeAppointmentEndTime("23:00", 120)).toEqual({
+      endTime: "01:00",
+      crossesMidnight: true,
+    });
+    expect(computeAppointmentEndTime("14:00", 1440)).toEqual({
+      endTime: "14:00",
+      crossesMidnight: true,
+    });
+    expect(computeLingerFromTimeRange("14:00", "14:30")).toBe(30);
+    expect(computeLingerFromTimeRange("14:00", "14:00")).toBe(0);
+    expect(computeLingerFromTimeRange("23:00", "01:00")).toBe(120);
+    expect(computeLingerFromTimeRange("bad", "14:00")).toBeNull();
 
     const later: AppointmentEntry = {
       id: "b",
@@ -184,9 +213,82 @@ describe("Character Appointments Helpers & UI", () => {
     expect(html.indexOf("Appointments")).toBeLessThan(html.indexOf("Routine"));
     expect(html).toContain("Today");
     expect(html).toContain("Tomorrow");
-    expect(html).toContain("Miss after");
+    expect(html).toContain("Appointment 1 start time");
+    expect(html).toContain("Appointment 1 end time");
+    expect(html).toContain('value="12:30"');
+    expect(html).toContain("schedule-dest-btn appointment-location-btn");
+    expect(html).toContain("schedule-row-delete-btn appointment-delete-btn");
+    expect(html).toContain("lucide-trash-2");
+    expect(html).not.toContain("+ New");
+    expect(html).not.toContain("Miss after");
     expect(html).toContain("Hidden in Player Mode");
     expect(html).toContain("Hidden secret appointments exist in Player Mode");
+
+    const midnightAndFallbackHtml = renderToStaticMarkup(
+      <AppointmentsSection
+        unitLabel="Mira"
+        appointments={[
+          {
+            id: "a_night",
+            scheduled_arrival_at: "2084-06-15 23:00",
+            location_id: PLAZA.id,
+            linger_minutes: 120,
+            grace_minutes: 60,
+          },
+        ]}
+        clockParseable={true}
+        locations={[HUB, PLAZA]}
+        onChangeAppointments={vi.fn()}
+      />
+    );
+    expect(midnightAndFallbackHtml).toContain('value="01:00"');
+    expect(midnightAndFallbackHtml).toContain("appointment-next-day-badge");
+    expect(midnightAndFallbackHtml).toContain("+1d");
+    expect(midnightAndFallbackHtml).toContain("appointment-location-select");
+
+    const routineHtml = renderToStaticMarkup(
+      <RoutineStopsEditor
+        unitLabel="Mira"
+        entries={[
+          { target_time: "08:00", location_id: HUB.id, label: "Morning", days_of_week: null },
+          { target_time: "18:00", location_id: PLAZA.id, label: "Evening", days_of_week: null },
+        ]}
+        speedInput="1"
+        onChangeEntries={vi.fn()}
+        onChangeSpeed={vi.fn()}
+        locations={[HUB, PLAZA]}
+        onPickLocation={vi.fn()}
+      />
+    );
+    expect(routineHtml).toContain("routine-row-remove-btn schedule-row-delete-btn");
+    expect(routineHtml).toContain("lucide-trash-2");
+
+    const routeHtml = renderToStaticMarkup(
+      <RouteStopsTable
+        unitLabel="Mira"
+        stops={[{ location_id: PLAZA.id, label: "Patrol", linger_minutes: 15 }]}
+        currentLocationId={HUB.id}
+        locations={[HUB, PLAZA]}
+        edges={EDGES}
+        unlockLore={true}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={[]}
+        unitSpeedModifier={1}
+        loop={false}
+        isLocked={false}
+        hasRoutineFallback={false}
+        onChangeStops={vi.fn()}
+        onToggleLoop={vi.fn()}
+        onClearRoute={vi.fn()}
+        onPickMultiStops={vi.fn()}
+        onPickSingleStop={vi.fn()}
+      />
+    );
+    expect(routeHtml).toContain("schedule-row-delete-btn");
+    expect(routeHtml).toContain("lucide-trash-2");
+
+    expect(mapLocationPickerSource).toContain("searchInputRef");
+    expect(mapLocationPickerSource).toContain("searchInputRef.current?.focus");
 
     const customClockHtml = renderToStaticMarkup(
       <AppointmentsSection

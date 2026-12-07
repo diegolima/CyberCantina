@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { AlertTriangle, Clock, MapPin, Plus, X } from "lucide-react";
+import { AlertTriangle, Clock, MapPin, Plus, Trash2 } from "lucide-react";
 import type {
   LocationEdge,
   LocationNode,
@@ -308,12 +308,12 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                 {(allowEmpty || entries.length > 1) && (
                   <button
                     type="button"
-                    className="icon-btn-sm routine-row-remove-btn"
+                    className="icon-btn-sm routine-row-remove-btn schedule-row-delete-btn"
                     disabled={disabled}
                     onClick={() => onChangeEntries(entries.filter((_, i) => i !== idx))}
                     aria-label={`Remove stop ${idx + 1}`}
                   >
-                    <X size={12} />
+                    <Trash2 size={12} />
                   </button>
                 )}
               </div>
