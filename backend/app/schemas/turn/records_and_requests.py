@@ -211,6 +211,11 @@ class TurnSubmitRequest(BaseModel):
         le=MAX_TURN_ELAPSED_MINUTES_SANITY,
         description="Optional explicit minutes to advance the in-game clock when narrative_mode is 'advance'.",
     )
+    target_world_timestamp: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Optional explicit target canonical timestamp ('YYYY-MM-DD HH:MM') when narrative_mode is 'advance'.",
+    )
     character_choices: dict[str, CharacterChoiceSet] = Field(
         default_factory=dict,
         description="Optional director choices keyed by character_id to guide Phase 3 planning.",

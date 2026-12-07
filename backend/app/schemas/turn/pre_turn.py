@@ -8,6 +8,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
 from app.schemas.character import CanonicalOutcomeTier
 from app.schemas.party import PartyActionSpec, PartyRecord
 from app.schemas.routing import CampaignRoutingMode, RuleClassificationScore
@@ -353,6 +354,12 @@ class PreTurnAnalysis(PreTurnLLMOutput):
     prose_guidance: str | None = Field(
         default=None,
         description="Ephemeral single-turn Phase 4 prose guidance stripped from user_message (never persisted into LLM context).",
+    )
+    locked_elapsed_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_TURN_ELAPSED_MINUTES_SANITY,
+        description="Deterministic elapsed minutes locked before Phase 4 (e.g. explicit /wait duration or target time).",
     )
 
     @model_validator(mode="before")

@@ -27,7 +27,11 @@ from app.engine.spatial_geometry import (
     select_candidate_known_locations,
 )
 from app.engine.telemetry import telemetry_phase_scope
-from app.engine.world_clock import describe_world_timestamp
+from app.engine.world_clock import (
+    advance_world_timestamp,
+    describe_world_timestamp,
+    parse_world_timestamp,
+)
 from app.prompts import get_default_prompt, render_template
 from app.schemas.character import CharacterRecord
 from app.schemas.physical import (
@@ -255,12 +259,28 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"Pre-Turn Spatial Intent Hint (non-binding; actual turn prose takes precedence): "
         f"{pre_spatial_intent}{pre_hint_suffix}\n"
     )
+    locked_wait = (
+        ctx.completed_turn.pre_turn.locked_elapsed_minutes
+        if ctx.is_narrator_turn
+        else None
+    )
+    locked_wait_line = ""
+    if locked_wait is not None and locked_wait > 0:
+        end_clock_note = ""
+        if parse_world_timestamp(ctx.current_timestamp) is not None:
+            end_ts = advance_world_timestamp(ctx.current_timestamp, int(locked_wait))
+            end_clock_note = f" (End Clock: {describe_world_timestamp(end_ts)})"
+        locked_wait_line = (
+            f"Locked Elapsed Time (deterministic /wait): {int(locked_wait)} minutes"
+            f"{end_clock_note}. Do NOT alter elapsed time; evaluate only scene_flags and notable_event_summary.\n"
+        )
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
         character_name=ctx.character.name,
     )
     ctx.world_user_prompt = (
         f"Current In-Game Time (start of this turn): {ctx.current_time_str}\n"
+        f"{locked_wait_line}"
         f"Current Location: {ctx.active_location.name} (id='{ctx.active_location.id}')\n"
         f"Current Location Description: {ctx.active_location.description}\n"
         f"Current Location Environmental Tags: {active_loc_env_str}\n"

@@ -132,6 +132,7 @@ export interface PreTurnAnalysis {
   search_focus?: string | null;
   roll_was_pinned?: boolean;
   prose_guidance?: string | null;
+  locked_elapsed_minutes?: number | null;
 }
 
 export type MechanicsSubcategoryId =

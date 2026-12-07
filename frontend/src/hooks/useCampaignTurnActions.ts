@@ -146,6 +146,9 @@ export function useCampaignTurnActions({
           narrative_mode: opts.narrativeMode,
           narrator_directive: opts.narratorDirective,
           duration_minutes: opts.durationMinutes,
+          ...(opts.targetWorldTimestamp
+            ? { target_world_timestamp: opts.targetWorldTimestamp }
+            : {}),
           character_choices: opts.characterChoices,
           ...(opts.partyAction ? { party_action: opts.partyAction } : {}),
           ...(opts.searchAction ? { search_action: true } : {}),

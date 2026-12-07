@@ -1045,7 +1045,9 @@ erDiagram
 | `frontend/src/components/chat/composer/ComposerFooterControls.tsx` |
 | `frontend/src/components/chat/composer/ComposerInputArea.tsx` |
 | `frontend/src/components/chat/composer/ComposerRoutingAndSubmitControls.tsx` |
+| `frontend/src/components/chat/composer/PassTimeDrawer.tsx` |
 | `frontend/src/components/chat/composer/composerHelpers.ts` |
+| `frontend/src/components/chat/composer/passTimeHelpers.ts` |
 | `frontend/src/components/chat/contextHealthHelpers.ts` |
 | `frontend/src/components/chat/hooks/useChatStageEffects.ts` |
 | `frontend/src/components/chat/hooks/useComposerSlashAndMentions.ts` |

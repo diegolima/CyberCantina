@@ -35,6 +35,7 @@ from app.engine.phase3_cognition import run_phase3_multi_cognition
 from app.engine.phase4_prose import stream_phase4_prose
 from app.engine.phase5_clerk import run_phase5_post_turn_clerk
 from app.engine.telemetry import TurnTelemetryCollector, active_turn_telemetry
+from app.engine.world_clock import WaitValidationError
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger, router
 from app.routers.campaign_routes.turn_exec.context_setup import prepare_turn_context
 from app.routers.campaign_routes.turn_exec.phase1_to_3 import (
@@ -225,6 +226,11 @@ async def submit_campaign_turn_sync(
         raise HTTPException(
             status_code=422,
             detail="The selected model's safety filter blocked this turn.",
+        ) from exc
+    except WaitValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.user_message,
         ) from exc
     except KeyError as exc:
         logger.warning(

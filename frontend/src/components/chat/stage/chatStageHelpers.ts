@@ -132,8 +132,7 @@ export function inferNarratorTurnOptions(
     lower.includes("wait for") ||
     lower.includes("minutes elapse")
   ) {
-    const minMatch = msg.match(/(\d+)\s*minutes?/i);
-    const durationMinutes = minMatch ? parseInt(minMatch[1], 10) : undefined;
+    const durationMinutes = parseReadableWaitMinutes(msg);
     const directiveMatch = msg.match(/^\[Advance the story:\s*(.*?)\]$/i);
     const directive = directiveMatch ? directiveMatch[1].trim() : undefined;
     return {
@@ -173,14 +172,27 @@ export function inferNarratorTurnOptions(
   };
 }
 
-export function parseWaitSlashDurationMinutes(arg: string): number | undefined {
-  let dur: number | undefined;
-  if (arg.endsWith("m") || arg.endsWith("min") || arg.endsWith("minutes")) {
-    dur = parseInt(arg, 10);
-  } else if (arg.endsWith("h") || arg.endsWith("hr") || arg.endsWith("hours")) {
-    dur = parseInt(arg, 10) * 60;
+function parseReadableWaitMinutes(msg: string): number | undefined {
+  const legacyMatch = /\b(\d+)\s*minutes?\b/i.exec(msg);
+  if (legacyMatch) {
+    const parsed = parseInt(legacyMatch[1], 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
   }
-  return dur !== undefined && !isNaN(dur) ? dur : undefined;
+  const compactMatch = /(?:wait\s+for\s+|\()((?:\d+[dhm]\s*)+)(?:\)|\]|$)/i.exec(
+    msg
+  );
+  if (!compactMatch) return undefined;
+  let total = 0;
+  let matchedAny = false;
+  const tokRe = /(\d+)([dhm])/gi;
+  let tok: RegExpExecArray | null;
+  while ((tok = tokRe.exec(compactMatch[1])) !== null) {
+    matchedAny = true;
+    const val = parseInt(tok[1], 10);
+    const unit = tok[2].toLowerCase();
+    total += val * (unit === "d" ? 1440 : unit === "h" ? 60 : 1);
+  }
+  return matchedAny && total > 0 ? total : undefined;
 }
 
 export function computeTurnTreeMeta(

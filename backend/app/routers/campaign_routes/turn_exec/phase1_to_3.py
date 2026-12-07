@@ -38,6 +38,7 @@ from app.engine.phase2_context import (
 from app.engine.phase3_cognition import run_phase3_multi_cognition
 from app.engine.prop_spawn import generate_crit_auto_spawn_prop, is_crit_auto_spawn_eligible
 from app.engine.spatial_geometry import select_candidate_known_locations
+from app.engine.world_clock import format_wait_duration_label
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
     _PhaseQueueItem,
@@ -245,9 +246,10 @@ def _build_narrator_pre_turn(ctx: TurnExecutionContext) -> None:
             [ctx.req.narrator_directive] if ctx.req.narrator_directive else []
         )
     elif ctx.req.narrative_mode == "advance":
+        wait_mins = ctx.locked_wait_minutes or ctx.req.duration_minutes
         subtext = (
-            f"Depict the passage of time ({ctx.req.duration_minutes} minutes)"
-            if ctx.req.duration_minutes
+            f"Depict the passage of time ({format_wait_duration_label(wait_mins)})"
+            if wait_mins
             else "Depict the passage of time and shifting ambient conditions"
         )
         queries = [ctx.active_location.name, "time", "routine"]
@@ -273,6 +275,7 @@ def _build_narrator_pre_turn(ctx: TurnExecutionContext) -> None:
         mechanics_check=MechanicsTrigger(requires_roll=False),
         character_rolls={},
         resolved_roll=None,
+        locked_elapsed_minutes=ctx.locked_wait_minutes,
     )
     ctx.character = ctx.primary_character
     ctx.actor_id = "__narrator__"
@@ -563,7 +566,7 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         episodic_chunks=ctx.episodic_chunks,
         is_narrator=ctx.is_narrator,
         narrative_mode=ctx.req.narrative_mode if ctx.is_narrator else None,
-        narrator_directive=ctx.req.narrator_directive if ctx.is_narrator else None,
+        narrator_directive=ctx.effective_narrator_directive if ctx.is_narrator else None,
         working_memory_turns=ctx.eff_wm_turns,
         actor_system_prompt_template=ctx.effective_zone1_template,
         rag_top_k=settings.memory_config.rag_top_k,

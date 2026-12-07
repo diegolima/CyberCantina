@@ -37,6 +37,15 @@ from app.engine.parties import (
     validate_party_action,
 )
 from app.engine.phase2_context import append_pending_join_arrival_cues
+from app.engine.world_clock import (
+    WaitValidationError,
+    advance_world_timestamp,
+    describe_world_timestamp,
+    format_wait_duration_label,
+    parse_wait_interval_minutes,
+    parse_world_timestamp,
+    resolve_target_timestamp_minutes,
+)
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
     assert_parent_turn_finalized,
@@ -391,11 +400,6 @@ def _detect_auto_narrator_and_search(ctx: TurnExecutionContext) -> bool:
             and ("wait for" in lower_msg or "minutes elapse" in lower_msg)
         ):
             ctx.req.narrative_mode = "advance"
-            if not ctx.req.duration_minutes:
-                for m in re.finditer(r"\d+", lower_msg):
-                    if lower_msg[m.end() :].lstrip().startswith("minute"):
-                        ctx.req.duration_minutes = int(m.group(0))
-                        break
         elif lower_msg.startswith("[introduce a complication") or lower_msg.startswith(
             "[introduce an unexpected complication"
         ):
@@ -526,10 +530,19 @@ def _validate_and_finalize_user_message(
         elif ctx.req.narrative_mode == "describe":
             effective_user_message = "[Describe the current scene]"
         elif ctx.req.narrative_mode == "advance":
-            if ctx.req.duration_minutes:
-                effective_user_message = (
-                    f"[Advance the story: wait for {ctx.req.duration_minutes} minutes]"
-                )
+            if ctx.locked_wait_minutes:
+                span_lbl = format_wait_duration_label(ctx.locked_wait_minutes)
+                if ctx.req.target_world_timestamp and ctx.locked_wait_target_timestamp:
+                    target_disp = (
+                        ctx.locked_wait_target_timestamp
+                        if ctx.locked_wait_minutes >= 1440
+                        else ctx.locked_wait_target_timestamp.split()[-1]
+                    )
+                    effective_user_message = (
+                        f"[Advance the story: wait until {target_disp} ({span_lbl})]"
+                    )
+                else:
+                    effective_user_message = f"[Advance the story: wait for {span_lbl}]"
             elif ctx.req.narrator_directive:
                 effective_user_message = f"[Advance the story: {ctx.req.narrator_directive}]"
             else:
@@ -555,11 +568,73 @@ def _validate_and_finalize_user_message(
     ctx.effective_party_action = effective_party_action
 
 
+def _extract_advance_directive_candidate(ctx: TurnExecutionContext) -> str:
+    directive = (ctx.req.narrator_directive or "").strip()
+    if directive:
+        return directive
+    msg = (ctx.effective_user_message or "").strip()
+    lower = msg.lower()
+    if lower.startswith("[advance the story:") and msg.endswith("]"):
+        return msg[len("[advance the story:") : -1].strip()
+    return ""
+
+
+def _resolve_deterministic_wait(ctx: TurnExecutionContext) -> None:
+    parent_ts = ctx.parent_turn.world_snapshot.world_timestamp
+    raw_target = (ctx.req.target_world_timestamp or "").strip() or None
+    if raw_target is not None:
+        if ctx.req.narrative_mode != "advance":
+            raise WaitValidationError(
+                "target_world_timestamp is only supported when narrative_mode is 'advance'."
+            )
+        if ctx.req.duration_minutes is not None:
+            raise WaitValidationError(
+                "Provide either duration_minutes or target_world_timestamp, not both."
+            )
+        res = resolve_target_timestamp_minutes(raw_target, parent_ts)
+        if res.kind == "invalid":
+            raise WaitValidationError(res.error_message or "Invalid target timestamp.")
+        ctx.locked_wait_minutes = res.minutes
+        ctx.locked_wait_target_timestamp = res.target_timestamp
+    elif ctx.req.narrative_mode == "advance":
+        if ctx.req.duration_minutes is not None:
+            ctx.locked_wait_minutes = int(ctx.req.duration_minutes)
+            if parse_world_timestamp(parent_ts) is not None:
+                ctx.locked_wait_target_timestamp = advance_world_timestamp(
+                    parent_ts, ctx.locked_wait_minutes
+                )
+        else:
+            candidate = _extract_advance_directive_candidate(ctx)
+            res = parse_wait_interval_minutes(candidate, parent_ts)
+            if res.kind == "invalid":
+                raise WaitValidationError(res.error_message or "Invalid wait duration.")
+            if res.minutes is not None:
+                ctx.locked_wait_minutes = res.minutes
+                ctx.locked_wait_target_timestamp = res.target_timestamp
+
+    ctx.effective_narrator_directive = ctx.req.narrator_directive
+    if ctx.req.narrative_mode == "advance" and ctx.locked_wait_minutes is not None:
+        span_lbl = format_wait_duration_label(ctx.locked_wait_minutes)
+        if ctx.locked_wait_target_timestamp and parse_world_timestamp(parent_ts) is not None:
+            ctx.effective_narrator_directive = (
+                f"Depict the passage of time ({span_lbl}): clock advances from "
+                f"{describe_world_timestamp(parent_ts)} to "
+                f"{describe_world_timestamp(ctx.locked_wait_target_timestamp)}. "
+                "Detail environmental shifts, ambient sounds, lighting cycles, weather, or routine ambience across this exact span without player character actions."
+            )
+        else:
+            ctx.effective_narrator_directive = (
+                f"Depict the passage of time ({span_lbl}). "
+                "Detail environmental shifts, ambient sounds, lighting cycles, weather, or routine ambience without player character actions."
+            )
+
+
 async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[str, Any]]:
     """Load branch context, validate commands/choices, and yield `choices_adjusted` if filtered."""
     _load_branch_participants_and_location(ctx)
     _populate_scene_visibility_and_entities(ctx)
     saw_narrator_line = _detect_auto_narrator_and_search(ctx)
+    _resolve_deterministic_wait(ctx)
 
     if ctx.is_search_action and ctx.is_narrator:
         raise HTTPException(

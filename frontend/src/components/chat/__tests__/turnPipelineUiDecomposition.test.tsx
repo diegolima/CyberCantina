@@ -30,7 +30,6 @@ import {
   computeTurnTreeMeta,
   formatCollapsedPresenceLabel,
   inferNarratorTurnOptions,
-  parseWaitSlashDurationMinutes,
 } from "../stage/chatStageHelpers";
 import { TurnCard } from "../TurnCard";
 import {
@@ -370,7 +369,32 @@ describe("Increment #3 UI & App Shell Decomposition Helpers", () => {
       narrativeMode: "advance",
       durationMinutes: 30,
     });
-    expect(parseWaitSlashDurationMinutes("2h")).toBe(120);
+    expect(
+      inferNarratorTurnOptions(
+        makeTurn({
+          id: "turn-n-readable",
+          actor_id: "__narrator__",
+          user_message: "[Advance the story: wait for 1h 30m]",
+        })
+      )
+    ).toMatchObject({
+      isNarrator: true,
+      narrativeMode: "advance",
+      durationMinutes: 90,
+    });
+    expect(
+      inferNarratorTurnOptions(
+        makeTurn({
+          id: "turn-n-until",
+          actor_id: "__narrator__",
+          user_message: "[Advance the story: wait until 08:00 (8h 45m)]",
+        })
+      )
+    ).toMatchObject({
+      isNarrator: true,
+      narrativeMode: "advance",
+      durationMinutes: 525,
+    });
     expect(computeChoiceSlashWarning("/choice Kael: short")).toBeNull();
     expect(formatCollapsedPresenceLabel(0)).toBe("Alone");
     expect(formatCollapsedPresenceLabel(2)).toBe("2 here");

@@ -21,10 +21,10 @@ import {
   validateSlashCommandInput,
   type SlashCommandAvailabilityContext,
 } from "../../../utils/slashCommands";
+import { formatWaitUserMessage } from "../composer/passTimeHelpers";
 import {
   cleanStagedChoicesForSend,
   inferNarratorTurnOptions,
-  parseWaitSlashDurationMinutes,
   type StashedComposerDraft,
 } from "../stage/chatStageHelpers";
 
@@ -71,6 +71,7 @@ export interface UseTurnSubmissionParams {
   partyCommandState: { action: CampaignTurnSendOptions["partyAction"] | null; error: string | null };
   presentCharacters: CharacterRecord[];
   coLocatedPartyNpcs: string[];
+  worldTimestamp?: string | null;
   resetMagicWand: () => void;
   openGmTalk: (initialPrompt?: string | null) => void;
 }
@@ -118,6 +119,7 @@ export function useTurnSubmission({
   partyCommandState,
   presentCharacters,
   coLocatedPartyNpcs,
+  worldTimestamp = null,
   resetMagicWand,
   openGmTalk,
 }: UseTurnSubmissionParams) {
@@ -152,7 +154,8 @@ export function useTurnSubmission({
     mode: NarrativeMode,
     directive?: string,
     durationMinutes?: number,
-    proseGuidance?: string | null
+    proseGuidance?: string | null,
+    targetWorldTimestamp?: string | null
   ) => {
     setActivePopover("none");
     setActiveTray("none");
@@ -171,16 +174,22 @@ export function useTurnSubmission({
         ...(proseGuidance ? { proseGuidance } : {}),
       });
     } else if (mode === "advance") {
-      const durMsg = durationMinutes
-        ? `wait for ${durationMinutes} minutes`
-        : directive || "wait for a few moments";
       resetMagicWand();
+      const userMessage = formatWaitUserMessage({
+        durationMinutes,
+        targetWorldTimestamp,
+        directive,
+        currentWorldTimestamp: worldTimestamp,
+      });
       sendTurnWithRouting({
-        userMessage: `[Advance the story: ${durMsg}]`,
+        userMessage,
         diceMode: "disabled",
         narrativeMode: "advance",
-        narratorDirective: durMsg,
-        durationMinutes: durationMinutes ?? null,
+        narratorDirective: targetWorldTimestamp
+          ? undefined
+          : directive || undefined,
+        durationMinutes: targetWorldTimestamp ? null : (durationMinutes ?? null),
+        targetWorldTimestamp: targetWorldTimestamp ?? null,
         ...(proseGuidance ? { proseGuidance } : {}),
       });
     } else if (mode === "complication") {
@@ -353,7 +362,7 @@ export function useTurnSubmission({
         handleInvokeNarrator(
           "advance",
           arg || "a few moments",
-          parseWaitSlashDurationMinutes(arg),
+          undefined,
           proseGuidance
         );
         return;

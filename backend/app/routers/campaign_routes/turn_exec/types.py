@@ -21,6 +21,7 @@ from app.engine.model_router import (
 )
 from app.engine.spatial_geometry import CandidateKnownLocation
 from app.engine.telemetry import TurnTelemetryCollector
+from app.engine.world_clock import WaitValidationError
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.routers.campaign_routes.schemas_and_gate import logger
 from app.schemas.character import (
@@ -149,6 +150,12 @@ def format_sse_error_event(campaign_id: str, exc: BaseException) -> str | None:
             sanitize_log_value(campaign_id),
         )
         msg = RELAY_ERROR_MESSAGES.get(exc.code, RELAY_ERROR_MESSAGES["inference_failed"])
+    elif isinstance(exc, WaitValidationError):
+        logger.warning(
+            "Turn stream wait validation failed for campaign '%s'",
+            sanitize_log_value(campaign_id),
+        )
+        msg = exc.user_message
     elif isinstance(exc, HTTPException):
         logger.warning(
             "Turn stream HTTP validation (%d) for campaign '%s'",
@@ -239,6 +246,9 @@ class TurnExecutionContext:
     # User message, modes, slash commands
     effective_user_message: str = ""
     effective_prose_guidance: str | None = None
+    effective_narrator_directive: str | None = None
+    locked_wait_minutes: int | None = None
+    locked_wait_target_timestamp: str | None = None
     is_search_action: bool = False
     search_focus: str | None = None
     applied_choices: dict[str, str] = field(default_factory=dict)

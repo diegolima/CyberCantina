@@ -416,7 +416,12 @@ def heuristic_world_post_turn_delta(
         if user_message.strip().lower().startswith("[describe")
         else legacy.elapsed_minutes
     )
-    if current_timestamp is not None:
+    locked_wait = getattr(pre_turn, "locked_elapsed_minutes", None)
+    if locked_wait is not None and int(locked_wait) > 0:
+        elapsed = min(int(locked_wait), MAX_TURN_ELAPSED_MINUTES_SANITY)
+        if current_timestamp is not None and parse_world_timestamp(current_timestamp) is not None:
+            new_ts = advance_world_timestamp(current_timestamp, elapsed)
+    elif current_timestamp is not None:
         hint_minutes = extract_time_hint_minutes(user_message, current_timestamp)
         if hint_minutes is not None and hint_minutes > 0:
             if parse_world_timestamp(current_timestamp) is not None:

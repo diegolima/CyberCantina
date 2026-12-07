@@ -540,6 +540,7 @@ export interface TurnSubmitOptions {
   narrative_mode?: NarrativeMode;
   narrator_directive?: string | null;
   duration_minutes?: number | null;
+  target_world_timestamp?: string | null;
   character_choices?: Record<string, CharacterChoiceSet>;
   whispers?: CharacterWhisper[];
   party_action?: PartyActionSpec | null;
@@ -741,6 +742,7 @@ export interface CampaignTurnSendOptions {
   narrativeMode?: NarrativeMode;
   narratorDirective?: string | null;
   durationMinutes?: number | null;
+  targetWorldTimestamp?: string | null;
   characterChoices?: Record<string, CharacterChoiceSet>;
   partyAction?: PartyActionSpec | null;
   searchAction?: boolean;

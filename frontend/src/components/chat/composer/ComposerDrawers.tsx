@@ -1,5 +1,5 @@
 import React from "react";
-import { Clock, Edit3, GitBranch, Send, Sparkles, X } from "lucide-react";
+import { Edit3, GitBranch, Send, Sparkles, X } from "lucide-react";
 import {
   ActiveSlashCommand,
   CharacterChoiceOption,
@@ -17,7 +17,7 @@ import type { SlashCommandAvailabilityContext } from "../../../utils/slashComman
 import { DirectorChoicesDrawer } from "../DirectorChoicesDrawer";
 import { SlashHelpTray } from "../SlashHelpTray";
 import { formatStickyRouteStatusText } from "../routingHelpers";
-import { PASS_TIME_DURATION_PRESETS } from "./composerHelpers";
+import { PassTimeDrawer } from "./PassTimeDrawer";
 
 export interface ComposerDrawersProps {
   isGmActive: boolean;
@@ -27,10 +27,13 @@ export interface ComposerDrawersProps {
   customDirectiveText: string;
   setCustomDirectiveText: React.Dispatch<React.SetStateAction<string>>;
   isBusy: boolean;
+  worldTimestamp?: string | null;
   handleInvokeNarrator: (
     mode: NarrativeMode,
     customText?: string,
-    elapsedMinutes?: number
+    elapsedMinutes?: number,
+    proseGuidance?: string | null,
+    targetWorldTimestamp?: string | null
   ) => void;
   handleSendCustomDirective: () => void;
   presentCharacters: CharacterRecord[];
@@ -68,6 +71,7 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
   customDirectiveText,
   setCustomDirectiveText,
   isBusy,
+  worldTimestamp = null,
   handleInvokeNarrator,
   handleSendCustomDirective,
   presentCharacters,
@@ -110,49 +114,12 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
 
       {/* Quick Duration Picker Bar */}
       {activeTray === "pass_time" && (
-        <div className="narrator-duration-picker">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span
-              style={{
-                fontSize: "0.74rem",
-                color: "var(--accent-amber)",
-                fontWeight: 600,
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-              }}
-            >
-              <Clock size={13} />
-              How much in-game time should elapse without player actions?
-            </span>
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "1px 6px", border: "none" }}
-              onClick={() => setActiveTray("none")}
-            >
-              <X size={12} />
-            </button>
-          </div>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-            {PASS_TIME_DURATION_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                className="btn btn-duration"
-                onClick={() =>
-                  handleInvokeNarrator(
-                    "advance",
-                    preset.customText,
-                    preset.elapsedMinutes
-                  )
-                }
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <PassTimeDrawer
+          worldTimestamp={worldTimestamp}
+          isBusy={isBusy}
+          handleInvokeNarrator={handleInvokeNarrator}
+          onClose={() => setActiveTray("none")}
+        />
       )}
 
       {/* Custom Director Directive Drawer */}

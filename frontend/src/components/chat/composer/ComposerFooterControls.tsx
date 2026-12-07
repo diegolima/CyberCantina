@@ -48,7 +48,9 @@ export interface ComposerFooterControlsProps {
   handleInvokeNarrator: (
     mode: NarrativeMode,
     customText?: string,
-    elapsedMinutes?: number
+    elapsedMinutes?: number,
+    proseGuidance?: string | null,
+    targetWorldTimestamp?: string | null
   ) => void;
   handleInvokeSearch?: (focus?: string) => void;
   searchCooldownRemaining: number;

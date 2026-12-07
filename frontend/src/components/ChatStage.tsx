@@ -418,6 +418,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     partyCommandState: slashMentions.partyCommandState,
     presentCharacters,
     coLocatedPartyNpcs: slashMentions.coLocatedPartyNpcs,
+    worldTimestamp: bundle.current_world_snapshot.world_timestamp,
     resetMagicWand: magicWand.reset,
     openGmTalk: gmTalk.open,
   });
@@ -593,6 +594,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onStopTurn={onStopTurn}
         magicWand={magicWand}
         activeLocationName={bundle.active_location.name}
+        worldTimestamp={bundle.current_world_snapshot.world_timestamp}
         neighborLocations={bundle.neighbor_locations}
         handleSelectMention={slashMentions.handleSelectMention}
         handleRemoveMentionChip={slashMentions.handleRemoveMentionChip}

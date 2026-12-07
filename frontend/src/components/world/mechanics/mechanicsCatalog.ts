@@ -993,19 +993,19 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     howItChanges: [
       "Trigger via the Narrator menu in the composer footer or type /look, /wait, /event, or /narrate directly.",
       `/${LOOK_SPEC.name} stays strictly neutral and highlights visible tracked Location Props without rolling; use ${SEARCH_SPEC.syntax} (DC ${DEFAULT_GATE_DC}, ${SEARCH_COOLDOWN_TURNS}-turn room cooldown) for an active character inspection roll.`,
-      "On normal dialogue/action turns, Phase 5 Clerk estimates elapsed minutes; on /wait or map travel, explicit durations advance the World Clock deterministically.",
+      "On normal dialogue/action turns, Phase 5 Clerk estimates elapsed minutes; on /wait or map travel, explicit intervals (and the Pass Time tray presets or Custom Until time / Duration selector) lock the World Clock deterministically before Phase 4 while unparseable narrative cues (/wait until Yulia arrives) fall back to the Clerk.",
     ],
     effectOnPlay: [
       "Narrator turns never trigger d20 checks and use a neutral narrator prefix rather than adopting an NPC persona.",
-      "Advancing the clock with /wait 2h or long travel relaxes NPC Arousal, acute Threat, Valence, and Composure along CARE's real half-life curves.",
+      "Advancing the clock with /wait 2h, /wait until 08:00, or long travel relaxes NPC Arousal, acute Threat, Valence, and Composure along CARE's real half-life curves.",
     ],
     underTheHood: {
       summary:
-        "Narrator turns bypass character <cognition> unless NPCs react to an external complication, and stamp the updated world_timestamp onto the new turn node.",
+        "Narrator turns bypass character <cognition> unless NPCs react to an external complication, inject the exact start → end clock transition for deterministic waits, and hard-lock the updated world_timestamp onto the new turn node.",
       items: [
         {
           label: "Supported /wait Formats",
-          value: "30m, 2h, minutes/hours, or free-form pause cues",
+          value: "Spans (30m, 1h 30m, 1.5h, 2d), clock targets (until 18:00, until 5pm, until dawn, tomorrow 08:00), Pass Time Custom picker, or narrative cues (Clerk decides)",
         },
         {
           label: "Dice Rule",

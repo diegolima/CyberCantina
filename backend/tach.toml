@@ -514,6 +514,7 @@ depends_on = [
     "app.engine.routine_extractor",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
+    "app.engine.world_clock",
     "app.housekeeping",
     "app.prompts",
     "app.providers",

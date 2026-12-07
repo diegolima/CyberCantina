@@ -49,7 +49,6 @@ export const PASS_TIME_DURATION_PRESETS: PassTimePreset[] = [
   { label: "30 min", elapsedMinutes: 30 },
   { label: "1 hour", elapsedMinutes: 60 },
   { label: "4 hours", elapsedMinutes: 240 },
-  { label: "Until Morning", customText: "wait until dawn / morning" },
 ];
 
 export function isCoarsePointerDevice(): boolean {

@@ -214,7 +214,11 @@ export function useTurnEditAndActions({
         diceMode: "disabled",
         narrativeMode: narratorOpts.narrativeMode,
         narratorDirective: narratorOpts.narratorDirective,
-        durationMinutes: narratorOpts.durationMinutes,
+        durationMinutes:
+          narratorOpts.narrativeMode === "advance"
+            ? turn.pre_turn?.locked_elapsed_minutes ??
+              narratorOpts.durationMinutes
+            : narratorOpts.durationMinutes,
         ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
         proseGuidance: savedGuidance,
       };

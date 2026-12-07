@@ -902,3 +902,172 @@
   border-color: var(--accent-amber);
 }
 
+.btn-duration--active {
+  background: var(--amber-bg-hover);
+  border-color: var(--accent-amber);
+  color: var(--amber-fg);
+}
+
+.pass-time-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pass-time-title {
+  font-size: 0.74rem;
+  color: var(--accent-amber);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pass-time-close-btn {
+  padding: 1px 6px;
+  border: none;
+}
+
+.pass-time-presets-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pass-time-custom-panel {
+  border-top: 1px solid var(--amber-border-subtle);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pass-time-custom-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pass-time-mode-toggle {
+  display: inline-flex;
+  border: 1px solid var(--amber-border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.pass-time-mode-btn {
+  border: none;
+  border-radius: 0;
+  padding: 3px 9px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.pass-time-mode-btn.active {
+  background: var(--amber-bg-hover);
+  color: var(--amber-fg-soft);
+}
+
+.pass-time-day-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pass-time-day-chip {
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  border-radius: 4px;
+  border: 1px solid var(--slate-border-muted);
+  background: var(--surface-dark-med);
+  color: var(--text-secondary);
+}
+
+.pass-time-day-chip.active {
+  border-color: var(--accent-amber);
+  background: var(--amber-bg);
+  color: var(--amber-fg-soft);
+}
+
+.pass-time-inputs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.pass-time-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+}
+
+.pass-time-field--num {
+  width: 68px;
+}
+
+.pass-time-input {
+  height: 28px;
+  padding: 2px 7px;
+  font-size: 0.75rem;
+}
+
+.pass-time-date-input,
+.pass-time-time-input {
+  color-scheme: dark;
+}
+
+.pass-time-num-input {
+  width: 100%;
+  text-align: center;
+}
+
+.pass-time-preview-wrap {
+  flex: 1 1 180px;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+}
+
+.pass-time-preview {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--amber-fg-soft);
+}
+
+.pass-time-error-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pass-time-error {
+  font-size: 0.72rem;
+  color: var(--rose-fg);
+}
+
+.pass-time-fix-btn {
+  padding: 2px 7px;
+  font-size: 0.69rem;
+  border: 1px solid var(--amber-border);
+  background: var(--amber-bg);
+  color: var(--amber-fg-soft);
+  border-radius: 4px;
+}
+
+.pass-time-confirm-btn {
+  height: 28px;
+  padding: 2px 14px;
+  white-space: nowrap;
+}
+

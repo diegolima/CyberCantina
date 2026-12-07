@@ -9,39 +9,64 @@ from app.engine.clerk.context import ClerkTurnContext
 from app.engine.clerk.gossip import merge_scene_flags
 from app.engine.world_clock import (
     advance_world_timestamp,
+    parse_world_timestamp,
     resolve_bounded_turn_elapsed_minutes,
     resolve_turn_timestamp,
 )
+from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
 from app.schemas.turn import PropClaim, WorldStateSnapshot
 from app.schemas.world import LocationProp
 
 
 def _advance_clock_and_scene_flags(ctx: ClerkTurnContext) -> list[str]:
     world_delta = ctx.world_delta
-    requested_elapsed_minutes = max(int(world_delta.elapsed_minutes), ctx.min_travel_minutes)
-    new_timestamp = resolve_turn_timestamp(
-        ctx.current_timestamp,
-        requested_elapsed_minutes,
-        world_delta.new_world_timestamp,
+    locked_wait = (
+        ctx.completed_turn.pre_turn.locked_elapsed_minutes
+        if ctx.is_narrator_turn
+        else None
     )
-    is_static_describe = (
-        ctx.is_narrator_turn
-        and ctx.completed_turn.user_message.strip().lower().startswith("[describe")
-        and not world_delta.new_world_timestamp
-    )
-    turn_elapsed = (
-        0
-        if is_static_describe
-        else resolve_bounded_turn_elapsed_minutes(
-            prev_timestamp=ctx.current_timestamp,
-            new_timestamp=new_timestamp,
-            clerk_elapsed_minutes=requested_elapsed_minutes,
-            raw_turn_text=f"{ctx.completed_turn.user_message}\n{ctx.completed_turn.raw_prose}",
+    if locked_wait is not None and locked_wait > 0:
+        turn_elapsed = min(
+            max(int(locked_wait), ctx.min_travel_minutes),
+            MAX_TURN_ELAPSED_MINUTES_SANITY,
         )
-    )
-    if not is_static_describe and turn_elapsed < ctx.min_travel_minutes:
-        turn_elapsed = ctx.min_travel_minutes
-        new_timestamp = advance_world_timestamp(ctx.current_timestamp, turn_elapsed)
+        if parse_world_timestamp(ctx.current_timestamp) is not None:
+            new_timestamp = advance_world_timestamp(ctx.current_timestamp, turn_elapsed)
+        else:
+            clerk_explicit = (world_delta.new_world_timestamp or "").strip()
+            new_timestamp = (
+                clerk_explicit
+                if clerk_explicit
+                else advance_world_timestamp(ctx.current_timestamp, turn_elapsed)
+            )
+        is_static_describe = False
+    else:
+        requested_elapsed_minutes = max(
+            int(world_delta.elapsed_minutes), ctx.min_travel_minutes
+        )
+        new_timestamp = resolve_turn_timestamp(
+            ctx.current_timestamp,
+            requested_elapsed_minutes,
+            world_delta.new_world_timestamp,
+        )
+        is_static_describe = (
+            ctx.is_narrator_turn
+            and ctx.completed_turn.user_message.strip().lower().startswith("[describe")
+            and not world_delta.new_world_timestamp
+        )
+        turn_elapsed = (
+            0
+            if is_static_describe
+            else resolve_bounded_turn_elapsed_minutes(
+                prev_timestamp=ctx.current_timestamp,
+                new_timestamp=new_timestamp,
+                clerk_elapsed_minutes=requested_elapsed_minutes,
+                raw_turn_text=f"{ctx.completed_turn.user_message}\n{ctx.completed_turn.raw_prose}",
+            )
+        )
+        if not is_static_describe and turn_elapsed < ctx.min_travel_minutes:
+            turn_elapsed = ctx.min_travel_minutes
+            new_timestamp = advance_world_timestamp(ctx.current_timestamp, turn_elapsed)
 
     ctx.is_static_describe = is_static_describe
     ctx.turn_elapsed = turn_elapsed

@@ -104,11 +104,18 @@ export interface ChatComposerProps {
   onStopTurn?: () => void;
   magicWand: ReturnType<typeof useMagicWand>;
   activeLocationName?: string;
+  worldTimestamp?: string | null;
   neighborLocations: NeighborLocationView[];
   handleSelectMention: (char: CharacterRecord) => void;
   handleRemoveMentionChip: (charName: string) => void;
   checkAndTriggerMention: (newText: string, cursorOffset?: number) => void;
-  handleInvokeNarrator: (mode: NarrativeMode, customText?: string, elapsedMinutes?: number) => void;
+  handleInvokeNarrator: (
+    mode: NarrativeMode,
+    customText?: string,
+    elapsedMinutes?: number,
+    proseGuidance?: string | null,
+    targetWorldTimestamp?: string | null
+  ) => void;
   handleInvokeSearch?: (focus?: string) => void;
   searchCooldownRemaining?: number;
   isGmMode?: boolean;
@@ -205,6 +212,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onStopTurn,
   magicWand,
   activeLocationName,
+  worldTimestamp = null,
   neighborLocations,
   handleSelectMention,
   handleRemoveMentionChip,
@@ -296,6 +304,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         customDirectiveText={customDirectiveText}
         setCustomDirectiveText={setCustomDirectiveText}
         isBusy={isBusy}
+        worldTimestamp={worldTimestamp}
         handleInvokeNarrator={handleInvokeNarrator}
         handleSendCustomDirective={handleSendCustomDirective}
         presentCharacters={presentCharacters}
