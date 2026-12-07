@@ -35,6 +35,11 @@ from app.engine.parties.overrides import (
     resolve_location_override_movement,
 )
 from app.engine.parties.reconciliation import resolve_phase5_spatial_and_parties
+from app.engine.parties.schedule_insight import (
+    cognition_references_schedule,
+    render_cognition_schedule_awareness,
+    render_zone4_schedule_context_block,
+)
 from app.engine.parties.zone4_prompts import render_zone4_party_and_movement_blocks
 from app.schemas.party import EXCUSED_DEPARTURE_MIN_LATE_MINUTES
 
@@ -45,6 +50,7 @@ __all__ = [
     "apply_party_kick",
     "apply_party_leave",
     "build_party_invite_roll_directives",
+    "cognition_references_schedule",
     "create_npc_only_party",
     "default_party_name",
     "elect_party_leader",
@@ -59,7 +65,9 @@ __all__ = [
     "parse_party_slash_command",
     "reconcile_parties_strict_colocation",
     "render_cognition_party_context",
+    "render_cognition_schedule_awareness",
     "render_zone4_party_and_movement_blocks",
+    "render_zone4_schedule_context_block",
     "resolve_character_location_override",
     "resolve_character_travel_intent_enum",
     "resolve_location_override_movement",

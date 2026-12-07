@@ -18,6 +18,7 @@ from app.engine.phase1_pre.disclosures_and_dice import (
 from app.engine.phase1_pre.heuristics import (
     PHASE1_KNOWN_ENTITIES_LIMIT,
     _build_heuristic_llm_output,
+    detect_schedule_query_heuristic,
     heuristic_pre_turn_analysis,
     select_prioritized_known_entities,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "classify_outcome_tier",
     "detect_persona_disclosures",
     "detect_persona_disclosures_token_matching",
+    "detect_schedule_query_heuristic",
     "heuristic_pre_turn_analysis",
     "llm_client",
     "random",

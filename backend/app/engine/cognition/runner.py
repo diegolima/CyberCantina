@@ -507,7 +507,7 @@ async def run_character_cognition_agent(
         character_name_map=party_name_map,
         character_state=previous_state,
         persona_name=known_persona.name if known_persona is not None else None,
-        world_timestamp=world_timestamp,
+        world_timestamp=eff_world_time or None,
         world_edges=world.edges,
         location_names={loc.id: loc.name for loc in world.locations},
         valid_location_ids={loc.id for loc in world.locations},

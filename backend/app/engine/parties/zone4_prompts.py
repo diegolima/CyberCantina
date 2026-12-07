@@ -15,6 +15,7 @@ from app.engine.parties.lifecycle import (
     find_member_party,
     is_unit_eligible_for_excused_departure,
 )
+from app.engine.parties.schedule_insight import render_zone4_schedule_context_block
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import PartyActionSpec, PartyRecord, USER_PARTY_MEMBER_ID
 from app.schemas.turn import PreTurnAnalysis
@@ -288,57 +289,20 @@ def _render_zone4_movement_resolution_block(
     )
 
 
-def render_zone4_party_and_movement_blocks(
+def _render_zone4_schedule_pressure_block(
     *,
     active_parties: Sequence[PartyRecord],
+    co_located_parties: Sequence[PartyRecord],
     active_location_id: str,
-    active_location_name: str,
     present_characters: Sequence[CharacterRecord],
-    pre_turn: PreTurnAnalysis,
-    established_cognitions: Mapping[str, CognitionBlock] | None = None,
-    character_name_map: Mapping[str, str] | None = None,
-    persona_name: str | None = None,
-    character_states: Mapping[str, CharacterStateSnapshot] | None = None,
-    world_timestamp: str | None = None,
-    world_edges: Sequence[LocationEdge] = (),
-    location_names: Mapping[str, str] | None = None,
-    non_secret_reachable_location_ids: set[str] | None = None,
-) -> str:
-    """Render conditional Zone 4 <active_parties>, <schedule_pressure>, party events, and <movement_resolution> directives."""
-    blocks: list[str] = []
-    names = {c.id: c.name for c in present_characters}
-    if character_name_map:
-        names.update(character_name_map)
-    player_label = (persona_name or "Player").strip() or "Player"
-    cogs = established_cognitions or {}
-    loc_names = location_names or {}
-
-    co_located_parties = [
-        p
-        for p in active_parties
-        if p.location_id == active_location_id
-        and not (p.movement_plan is not None and p.movement_plan.in_transit)
-    ]
-    active_parties_block = _render_zone4_active_parties_block(co_located_parties, names, player_label)
-    if active_parties_block:
-        blocks.append(active_parties_block)
-
-    excused_lines, departing_party_ids, departing_solo_ids = _collect_zone4_excused_departures(
-        active_parties=active_parties,
-        co_located_parties=co_located_parties,
-        active_location_id=active_location_id,
-        active_location_name=active_location_name,
-        present_characters=present_characters,
-        pre_turn=pre_turn,
-        cogs=cogs,
-        names=names,
-        character_states=character_states,
-        world_timestamp=world_timestamp,
-        world_edges=world_edges,
-        loc_names=loc_names,
-        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
-    )
-
+    character_states: Mapping[str, CharacterStateSnapshot] | None,
+    departing_party_ids: set[str],
+    departing_solo_ids: set[str],
+    world_timestamp: str | None,
+    world_edges: Sequence[LocationEdge],
+    location_names: Mapping[str, str] | None,
+    non_secret_reachable_location_ids: set[str] | None,
+) -> str | None:
     sched_lines: list[str] = []
     party_member_ids = {m for p in active_parties for m in p.member_ids}
     for p in co_located_parties:
@@ -397,13 +361,86 @@ def render_zone4_party_and_movement_blocks(
             )
             if s_cue:
                 sched_lines.append(f"    - {s_cue}")
-    if sched_lines:
-        blocks.append(
-            "  <schedule_pressure>\n"
-            + "\n".join(sched_lines)
-            + "\n    *(Reflect schedule urgency naturally in character reactions/tone without overriding current room presence unless resolved in dialogue.)*\n"
-            "  </schedule_pressure>"
-        )
+    if not sched_lines:
+        return None
+    return (
+        "  <schedule_pressure>\n"
+        + "\n".join(sched_lines)
+        + "\n    *(Reflect schedule urgency naturally in character reactions/tone without overriding current room presence unless resolved in dialogue.)*\n"
+        "  </schedule_pressure>"
+    )
+
+
+def render_zone4_party_and_movement_blocks(
+    *,
+    active_parties: Sequence[PartyRecord],
+    active_location_id: str,
+    active_location_name: str,
+    present_characters: Sequence[CharacterRecord],
+    pre_turn: PreTurnAnalysis,
+    established_cognitions: Mapping[str, CognitionBlock] | None = None,
+    character_name_map: Mapping[str, str] | None = None,
+    persona_name: str | None = None,
+    character_states: Mapping[str, CharacterStateSnapshot] | None = None,
+    world_timestamp: str | None = None,
+    world_edges: Sequence[LocationEdge] = (),
+    location_names: Mapping[str, str] | None = None,
+    non_secret_reachable_location_ids: set[str] | None = None,
+    is_narrator: bool = False,
+    is_solo: bool = False,
+    user_message: str | None = None,
+    addressed_character_ids: set[str] | None = None,
+) -> str:
+    """Render conditional Zone 4 <active_parties>, <schedule_pressure>, party events, and <movement_resolution> directives."""
+    blocks: list[str] = []
+    names = {c.id: c.name for c in present_characters}
+    if character_name_map:
+        names.update(character_name_map)
+    player_label = (persona_name or "Player").strip() or "Player"
+    cogs = established_cognitions or {}
+    loc_names = location_names or {}
+
+    co_located_parties = [
+        p
+        for p in active_parties
+        if p.location_id == active_location_id
+        and not (p.movement_plan is not None and p.movement_plan.in_transit)
+    ]
+    active_parties_block = _render_zone4_active_parties_block(co_located_parties, names, player_label)
+    if active_parties_block:
+        blocks.append(active_parties_block)
+
+    excused_lines, departing_party_ids, departing_solo_ids = _collect_zone4_excused_departures(
+        active_parties=active_parties,
+        co_located_parties=co_located_parties,
+        active_location_id=active_location_id,
+        active_location_name=active_location_name,
+        present_characters=present_characters,
+        pre_turn=pre_turn,
+        cogs=cogs,
+        names=names,
+        character_states=character_states,
+        world_timestamp=world_timestamp,
+        world_edges=world_edges,
+        loc_names=loc_names,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+    )
+
+    pressure_block = _render_zone4_schedule_pressure_block(
+        active_parties=active_parties,
+        co_located_parties=co_located_parties,
+        active_location_id=active_location_id,
+        present_characters=present_characters,
+        character_states=character_states,
+        departing_party_ids=departing_party_ids,
+        departing_solo_ids=departing_solo_ids,
+        world_timestamp=world_timestamp,
+        world_edges=world_edges,
+        location_names=location_names,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+    )
+    if pressure_block:
+        blocks.append(pressure_block)
     if excused_lines:
         blocks.append(
             "  <excused_departure>\n"
@@ -411,6 +448,27 @@ def render_zone4_party_and_movement_blocks(
             + "\n    CRITICAL: Depict each departing character/group excusing themselves in character and leaving the room by the end of the turn.\n"
             "  </excused_departure>"
         )
+
+    schedule_ctx_block = render_zone4_schedule_context_block(
+        active_parties=active_parties,
+        active_location_id=active_location_id,
+        present_characters=present_characters,
+        pre_turn=pre_turn,
+        cogs=cogs,
+        character_states=character_states,
+        player_label=player_label,
+        world_timestamp=world_timestamp,
+        location_names=location_names,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        is_narrator=is_narrator,
+        is_solo=is_solo,
+        user_message=user_message,
+        addressed_character_ids=addressed_character_ids,
+        departing_party_ids=departing_party_ids,
+        departing_solo_ids=departing_solo_ids,
+    )
+    if schedule_ctx_block:
+        blocks.append(schedule_ctx_block)
 
     action_block = _render_zone4_party_action_block(
         pre_turn.party_action, names=names, cogs=cogs, player_label=player_label

@@ -15,6 +15,7 @@ from app.engine.parties.lifecycle import (
     is_unit_eligible_for_excused_departure,
     resolve_character_travel_intent_enum,
 )
+from app.engine.parties.schedule_insight import render_cognition_schedule_awareness
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     EXCUSED_DEPARTURE_MIN_LATE_MINUTES,
@@ -592,6 +593,23 @@ def render_cognition_party_context(
         location_names=location_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
     )
+    expanded_schedule = bool(
+        pre_turn.touches_schedule
+        or (pre_turn.party_action is not None and pre_turn.party_action.kind == "invite")
+    )
+    schedule_awareness = render_cognition_schedule_awareness(
+        character_id=character_id,
+        char_party=char_party,
+        character_state=character_state,
+        active_location_id=active_location_id,
+        player_label=player_label,
+        world_timestamp=world_timestamp,
+        location_names=location_names,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        expanded=expanded_schedule,
+    )
+    if schedule_awareness:
+        sections.append(schedule_awareness)
     sections.extend(
         _render_cognition_party_action_section(
             p_action=pre_turn.party_action,

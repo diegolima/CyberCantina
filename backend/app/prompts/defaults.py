@@ -143,6 +143,7 @@ DEFAULT_CLERK_PRE_TURN_SYSTEM = (
     "- speaker_order (ordered list of character ids from Characters Present in Room)\n"
     "- mechanics_check: {requires_roll (bool), action_description (str), skill_or_approach (str), difficulty_class (int 5-20), relevant_modifier (int -3 to +3)}\n"
     "- character_checks (list of objects for characters involved in risky actions/reactions): [{character_id (str), requires_roll (bool), check_role ('active_attempt'|'contested_reaction'|'scene_hazard'), action_description (str), skill_or_approach (str), difficulty_class (int 5-25), relevant_modifier (int -5 to +8)}]\n"
+    "- touches_schedule (bool): true ONLY if the user asks about, references, or negotiates a character's routine, schedule, plans, availability, appointments, or where they will be later/tomorrow\n"
     "Set requires_roll=true for characters who initiate risky actions, defend against attacks/social pressure, or face immediate hazards. Set requires_roll=false for passive bystanders. Raise social/persuasion difficulty_class when targeting NPCs with low Trust or active Grievance."
 )
 

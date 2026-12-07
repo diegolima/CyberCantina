@@ -730,11 +730,7 @@ def build_zone4_ephemeral_tail_frame(
             "  </directed_character_cues>"
         )
 
-    eff_parties = (
-        list(active_parties)
-        if active_parties is not None
-        else list(world_snapshot.parties or [])
-    )
+    eff_parties = list(active_parties) if active_parties is not None else list(world_snapshot.parties or [])
     eff_reachable_ids = non_secret_reachable_location_ids
     if eff_reachable_ids is None and world is not None:
         z4_rev_ids = set(world_snapshot.revealed_edge_ids or ())
@@ -752,16 +748,9 @@ def build_zone4_ephemeral_tail_frame(
             visited_location_ids=world_snapshot.visited_location_ids or (),
             current_location_id=active_location.id,
         )
-    z4_states = (
-        all_character_states
-        if all_character_states is not None
-        else {character.id: character_state}
-    )
-    eff_cognitions = (
-        established_cognitions
-        if established_cognitions
-        else ({character.id: established_cognition} if established_cognition is not None else None)
-    )
+    z4_states = all_character_states if all_character_states is not None else {character.id: character_state}
+    eff_cognitions = established_cognitions if established_cognitions else ({character.id: established_cognition} if established_cognition is not None else None)
+    addressed_ids = {w.character_id for w in decomposed_message.whispers if w.target_scope.value == "local"} if decomposed_message and decomposed_message.whispers else None
     party_and_movement_section = render_zone4_party_and_movement_blocks(
         active_parties=eff_parties,
         active_location_id=active_location.id,
@@ -776,6 +765,10 @@ def build_zone4_ephemeral_tail_frame(
         world_edges=world.edges if world is not None else (),
         location_names={loc.id: loc.name for loc in world.locations} if world is not None else {active_location.id: active_location.name},
         non_secret_reachable_location_ids=eff_reachable_ids,
+        is_narrator=is_narrator,
+        is_solo=is_solo,
+        user_message=user_message,
+        addressed_character_ids=addressed_ids,
     )
 
     rev_prop_ids = newly_revealed_prop_ids or set()

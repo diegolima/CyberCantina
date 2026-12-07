@@ -642,6 +642,7 @@ erDiagram
 | `backend/app/engine/parties/lifecycle.py` | Core party queries, co-location strictness reconciliation, and membership lifecycle mutations. |
 | `backend/app/engine/parties/overrides.py` | Manual location override resolvers for player and individual NPC relocation. |
 | `backend/app/engine/parties/reconciliation.py` | Phase 5 spatial destination resolution, party action commit, and movement rerouting. |
+| `backend/app/engine/parties/schedule_insight.py` | Two-tier passive schedule insight formatting, redaction, and Zone 4 scoping. |
 | `backend/app/engine/parties/zone4_prompts.py` | Zone 4 prose-stage party, schedule-pressure, excused-departure, and movement-resolution rendering. |
 
 #### `app.engine.phase1_pre`

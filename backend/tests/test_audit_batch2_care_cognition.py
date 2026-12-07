@@ -348,6 +348,7 @@ async def test_cc10_preturn_and_inventory_arbitration_emit_required_lists(
         "mechanics_check",
         "character_checks",
         "revealed_persona_keys",
+        "touches_schedule",
     ):
         assert key in pre_req
     assert InventoryArbitrationResult.model_json_schema().get("required") == ["decisions"]

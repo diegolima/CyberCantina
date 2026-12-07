@@ -1140,6 +1140,13 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
           "Timed Routine stops (or overdue Appointments) pause while chatting until overdue, when unrestrained solo NPCs or NPC-party leaders can choose excuse_self during Phase 3 (while player-party companions receive non-departing personal appointment reminders). Missing an appointment past its grace window expires it, rolls back mid-transit trips safely, and records a branch-scoped episodic MemoryShard.",
         accent: "amber",
       },
+      {
+        label: "Schedule Insight in Thought & Dialogue",
+        rangeOrTag: "Cognition · Zone 4 · Privacy",
+        meaning:
+          "Characters maintain compact passive awareness of their active Routes, upcoming Appointments, and daily/weekly Routines (including paused schedules while traveling with you) so they can answer questions about their day or plans naturally in-genre without double-booking, while keeping secret destinations undisclosed and respecting personal privacy or deception.",
+        accent: "cyan",
+      },
     ],
     howItChanges: [
       "Open any character's Dossier -> Schedule tab (Current | Inventory | Memories | Schedule) or expand an NPC Party in the Party Management modal to manage their one-time Appointments (top section), recurring Routine, and temporary/looping Route in a unified editor with Map Location Picker selection and Today/+1d/+2d quick date chips (Appointments require a parseable YYYY-MM-DD HH:MM world clock).",

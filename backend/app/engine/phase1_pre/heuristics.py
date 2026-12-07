@@ -85,6 +85,68 @@ _MOVE_VERBS = (
     "mezzanine", "tunnels", "hatch",
 )
 
+_SCHEDULE_QUERY_PHRASES: tuple[str, ...] = (
+    "routine",
+    "schedule",
+    "timetable",
+    "itinerary",
+    "appointment",
+    "what are your plans",
+    "got plans",
+    "have plans",
+    "any plans",
+    "your plans",
+    "plans later",
+    "plans tonight",
+    "plans tomorrow",
+    "plans for today",
+    "plans for the day",
+    "plans for tonight",
+    "plans for tomorrow",
+    "free later",
+    "free tonight",
+    "free tomorrow",
+    "are you free",
+    "busy later",
+    "busy tonight",
+    "busy tomorrow",
+    "where will you be",
+    "where can i find you",
+    "where are you going",
+    "where are you headed",
+    "when do you leave",
+    "when are you leaving",
+    "what time do you",
+    "off work",
+    "on shift",
+    "your shift",
+    "work shift",
+    "meet at",
+    "meet up at",
+    "every day",
+    "usually do",
+    "normally do",
+)
+_SCHEDULE_WEEKDAY_PHRASE_RE = re.compile(
+    r"\b(?:on|every)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b",
+    re.I,
+)
+_SCHEDULE_CLOCK_TIME_RE = re.compile(r"\b\d{1,2}:\d{2}\b")
+
+
+def detect_schedule_query_heuristic(user_message: str) -> bool:
+    """Linear O(n) fallback detector for schedule, plan, availability, or appointment queries."""
+    cleaned = (user_message or "").strip().lower()
+    if not cleaned:
+        return False
+    if any(phrase in cleaned for phrase in _SCHEDULE_QUERY_PHRASES):
+        return True
+    if _SCHEDULE_CLOCK_TIME_RE.search(cleaned):
+        return True
+    if _SCHEDULE_WEEKDAY_PHRASE_RE.search(cleaned):
+        return True
+    return False
+
 
 def _infer_heuristic_sentiment(
     msg_lower: str,
@@ -294,6 +356,7 @@ def _build_heuristic_llm_output(
         mechanics_check=mechanics,
         character_checks=char_checks,
         revealed_persona_keys=revealed_keys,
+        touches_schedule=detect_schedule_query_heuristic(user_message),
     )
 
 

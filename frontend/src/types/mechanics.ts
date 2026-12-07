@@ -127,6 +127,7 @@ export interface PreTurnAnalysis {
   character_choices?: Record<string, CharacterChoiceSet>;
   choice_resolutions?: Record<string, ChoiceResolution>;
   dice_mode_promoted?: boolean;
+  touches_schedule?: boolean;
   party_action?: PartyActionSpec | null;
   is_search_action?: boolean;
   search_focus?: string | null;

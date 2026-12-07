@@ -259,6 +259,7 @@ _PRE_TURN_LLM_REQUIRED_KEYS: tuple[str, ...] = (
     "mechanics_check",
     "character_checks",
     "revealed_persona_keys",
+    "touches_schedule",
 )
 
 
@@ -306,6 +307,10 @@ class PreTurnLLMOutput(BaseModel):
     revealed_persona_keys: list[str] = Field(
         default_factory=list,
         description="Secret persona keys explicitly revealed by the player's message this turn.",
+    )
+    touches_schedule: bool = Field(
+        default=False,
+        description="True ONLY if the user's message asks about, references, or negotiates a character's daily routine, schedule, availability, plans, appointments, meeting times, or where they will be later/tomorrow.",
     )
 
 
