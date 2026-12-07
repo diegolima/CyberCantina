@@ -7,7 +7,11 @@ import re
 from app.config import settings
 from app.engine.affective_engine import ensure_snapshot_care_state
 from app.engine.mentions import CharacterWhisper
-from app.engine.parties import find_member_party, resolve_character_travel_intent_enum
+from app.engine.parties import (
+    find_member_party,
+    is_character_mentioned_word_bounded,
+    resolve_character_travel_intent_enum,
+)
 from app.engine.phase2_context import (
     DiscoveredPersonaView,
     pack_recalled_items_to_budget,
@@ -113,10 +117,7 @@ def _compute_heuristic_travel_intent(
 ) -> TravelIntent:
     msg_low = (user_message or "").lower()
     char_first = character.name.strip().split()[0].lower() if character.name.strip() else ""
-    mentions_self = bool(
-        character.name.strip().lower() in msg_low
-        or (len(char_first) >= 3 and re.search(rf"\b{re.escape(char_first)}\b", msg_low))
-    )
+    mentions_self = is_character_mentioned_word_bounded(character.name, user_message or "")
     has_whisper = bool(char_whisper and char_whisper.raw_lines)
 
     if "stay_behind" in allowed_enum:
@@ -136,7 +137,11 @@ def _compute_heuristic_travel_intent(
             re.search(r"\b(?:follow me|come with me|come along|tag along|walk with me|join me)\b", pub_low)
         )
         addressed_follow = (mentions_self or has_whisper) and bool(
-            re.search(r"\b(?:follow|come with|with me|after them|after him|after her)\b", msg_low)
+            re.search(
+                r"\b(?:follow|come with|with me|after them|after him|after her|"
+                r"lead the way|show me to|show me the way|take me to|guide me)\b",
+                msg_low,
+            )
         )
         if explicit_follow or addressed_follow:
             return "follow_player"

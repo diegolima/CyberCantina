@@ -122,6 +122,11 @@ class CognitionBlock(BaseModel):
             low = v.strip().lower()
             if low in ("default", "stay_behind", "follow_player", "excuse_self"):
                 return low  # type: ignore[return-value]
+            if any(
+                kw in low
+                for kw in ("follow", "lead", "guid", "escort", "accompan", "together")
+            ):
+                return "follow_player"
         return "default"
 
     @field_validator("party_invite_decision", mode="before")

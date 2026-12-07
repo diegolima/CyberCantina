@@ -21,6 +21,7 @@ from app.schemas.turn import (
     LocationDisambiguationResult,
     WorldPostTurnDelta,
 )
+from app.schemas.turn.post_turn_world import strip_leaked_location_id_suffix
 from app.schemas.world import (
     DEFAULT_EDGE_SPEED_MODIFIER,
     DEFAULT_EXTERIOR_DISTANCE_METERS,
@@ -211,12 +212,14 @@ def build_fallback_improvised_location(
     entered_name: str | None = None,
 ) -> ImprovisedLocationSpec:
     """Construct a deterministic valid ImprovisedLocationSpec when Step 2 LLM hydration fails."""
-    raw_name = (entered_name or "").strip()
+    raw_name = strip_leaked_location_id_suffix(entered_name or "")
     if not raw_name:
-        raw_name = (ctx.completed_turn.pre_turn.target_location_hint or "").strip()
+        raw_name = strip_leaked_location_id_suffix(
+            ctx.completed_turn.pre_turn.target_location_hint or ""
+        )
     if not raw_name:
         raw_name = "Uncharted Annex"
-    name = " ".join(raw_name.split())[:120]
+    name = raw_name[:120]
 
     combined = f"{ctx.completed_turn.user_message}\n{ctx.completed_turn.raw_prose}"
     cues = extract_travel_cues(combined)

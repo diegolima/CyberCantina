@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import random
+import re
 from typing import Literal
 import uuid
 
@@ -12,11 +13,13 @@ from app.engine.movement import (
     evaluate_routine_schedule_state,
     parse_routine_world_timestamp,
 )
-from app.schemas.character import CharacterStateSnapshot
+from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import (
     EXCUSED_DEPARTURE_MIN_LATE_MINUTES,
     MovementPlan,
+    PartyActionSpec,
     PartyEventDelta,
+    PartyInviteDecision,
     PartyInviteOutcome,
     PartyRecord,
     SECRET_ROUTINE_LOCATION_SENTINEL,
@@ -600,3 +603,149 @@ def create_npc_only_party(
         movement_plan=movement_plan,
     )
     return [*parties, created], created
+
+
+_ESCORT_VERB_RE = re.compile(
+    r"\b(?:lead(?:s|ing)?|led|guide(?:s|d|ing)?|escort(?:s|ed|ing)?|"
+    r"accompan(?:y|ies|ied|ying)|follow(?:s|ed|ing)?)\b",
+    re.IGNORECASE,
+)
+_TOGETHER_MOVE_VERB_RE = re.compile(
+    r"\b(?:walk(?:s|ed|ing)?|head(?:s|ed|ing)?|step(?:s|ped|ping)?|"
+    r"duck(?:s|ed|ing)?|slip(?:s|ped|ping)?|move(?:s|d|ing)?|go(?:es|ing)?|went)\b",
+    re.IGNORECASE,
+)
+_PLAYER_COMPANION_RE = re.compile(
+    r"\b(?:with|beside|alongside|ahead\s+of|behind)\s+(?:you|me|us)\b|\btogether\b",
+    re.IGNORECASE,
+)
+_STAY_RE = re.compile(
+    r"\b(?:stay(?:s|ed|ing)?\s+(?:here|behind|put)|remain(?:s|ed|ing)?\s+(?:here|behind)|wait(?:s|ed|ing)?\s+(?:here|behind))\b",
+    re.IGNORECASE,
+)
+_USER_ASK_LEAD_RE = re.compile(
+    r"\b(?:lead\s+the\s+way|show\s+me\s+(?:to|the\s+way)|take\s+me\s+(?:to|there)|guide\s+me)\b",
+    re.IGNORECASE,
+)
+
+
+def is_character_mentioned_word_bounded(character_name: str, text: str) -> bool:
+    """Return True when full name (whole-word) or >=3-char first name appears in text."""
+    clean = " ".join((character_name or "").strip().split()).lower()
+    if not clean or not text:
+        return False
+    text_low = text.lower()
+    if re.search(rf"\b{re.escape(clean)}\b", text_low):
+        return True
+    first_tok = clean.split()[0]
+    return len(first_tok) >= 3 and bool(re.search(rf"\b{re.escape(first_tok)}\b", text_low))
+
+
+def is_character_escorting_in_text(
+    character_name: str,
+    user_message: str,
+    raw_prose: str,
+) -> bool:
+    """Return True when text depicts character leading, escorting, or moving with the player."""
+    combined = f"{user_message or ''}\n{raw_prose or ''}"
+    if not is_character_mentioned_word_bounded(character_name, combined):
+        return False
+    clean = " ".join((character_name or "").strip().split()).lower()
+    first_tok = clean.split()[0]
+    pats = [re.escape(clean)] + ([re.escape(first_tok)] if len(first_tok) >= 3 and first_tok != clean else [])
+    name_alt = "|".join(pats)
+
+    if re.search(rf"\b(?:follow|following|behind|after)\s+(?:{name_alt})\b", combined, re.I):
+        return True
+    if is_character_mentioned_word_bounded(character_name, user_message or "") and _USER_ASK_LEAD_RE.search(
+        user_message or ""
+    ):
+        return True
+
+    for seg in re.split(r"(?<=[.!?])\s+|\n+", combined):
+        s_clean = seg.strip()
+        if not s_clean or not is_character_mentioned_word_bounded(character_name, s_clean):
+            continue
+        if _STAY_RE.search(s_clean):
+            continue
+        if _ESCORT_VERB_RE.search(s_clean):
+            return True
+        if _TOGETHER_MOVE_VERB_RE.search(s_clean) and _PLAYER_COMPANION_RE.search(s_clean):
+            return True
+    return False
+
+
+def apply_phase5_party_action(
+    working_parties: list[PartyRecord],
+    *,
+    party_action: PartyActionSpec | None,
+    all_character_locations: Mapping[str, str],
+    start_location_id: str,
+    in_transit_ids: set[str],
+    cognitions: Mapping[str, CognitionBlock],
+    names: Mapping[str, str],
+    turn_id: str,
+    rng: random.Random | None,
+    split_transfers: dict[str, MovementPlan],
+) -> tuple[list[PartyRecord], PartyEventDelta | None]:
+    """Execute Phase 5 invite/leave/kick/disband party action on working parties."""
+    if party_action is None:
+        return working_parties, None
+    if party_action.kind == "invite":
+        current_player_party = get_player_party(working_parties)
+        already_in_party = set(current_player_party.member_ids) if current_player_party else set()
+        target_ids = list(party_action.target_character_ids) or [
+            cid
+            for cid, loc_id in all_character_locations.items()
+            if loc_id == start_location_id
+            and cid not in already_in_party
+            and cid not in in_transit_ids
+        ]
+        outcomes: list[PartyInviteOutcome] = []
+        accepted_ids: list[str] = []
+        for tid in target_ids:
+            if tid in already_in_party or tid in in_transit_ids:
+                continue
+            cog = cognitions.get(tid)
+            decision: PartyInviteDecision = (
+                "accept"
+                if cog is not None and not cog.skipped and cog.party_invite_decision == "accept"
+                else "refuse"
+            )
+            reason = (cog.want or cog.feeling or "").strip()[:160] if cog else ""
+            outcomes.append(
+                PartyInviteOutcome(
+                    character_id=tid,
+                    character_name=names.get(tid, tid),
+                    decision=decision,
+                    reason=reason,
+                )
+            )
+            if decision == "accept":
+                accepted_ids.append(tid)
+        return apply_party_invite_acceptances(
+            working_parties,
+            accepted_ids=accepted_ids,
+            outcomes=outcomes,
+            active_location_id=start_location_id,
+            turn_id=turn_id,
+            name_map=names,
+            rng=rng,
+            split_plan_transfers_out=split_transfers,
+        )
+    if party_action.kind == "leave":
+        return apply_party_leave(
+            working_parties,
+            active_location_id=start_location_id,
+            turn_id=turn_id,
+            name_map=names,
+            rng=rng,
+        )
+    if party_action.kind == "kick":
+        return apply_party_kick(
+            working_parties, party_action.target_character_ids, name_map=names
+        )
+    player_party = get_player_party(working_parties)
+    if player_party is not None:
+        return apply_party_disband(working_parties, player_party.id)
+    return working_parties, PartyEventDelta(action_kind="disband")

@@ -224,7 +224,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
     )
     involved_roster_parts = [
         *([f"Player Persona: {ctx.eff_persona_name}"] if ctx.eff_persona_name else ["Player"]),
-        *[c.name for c in ctx.scene_characters],
+        *[f"{c.name} (id='{c.id}')" for c in ctx.scene_characters],
     ]
     involved_roster_str = ", ".join(dict.fromkeys(involved_roster_parts))
 

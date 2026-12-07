@@ -2,15 +2,74 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from app.engine.character_agent import (
     arbitrate_inventory_disputes_detailed,
     detect_inventory_disputes,
     enforce_permanent_item_locks,
 )
 from app.engine.clerk.context import ClerkTurnContext
-from app.engine.parties import resolve_phase5_spatial_and_parties
+from app.engine.parties import (
+    is_character_mentioned_word_bounded,
+    resolve_phase5_spatial_and_parties,
+)
+from app.schemas.character import CharacterRecord
 from app.schemas.party import MovementPlan, USER_PARTY_MEMBER_ID
 from app.schemas.turn import Phase4ProgressEvent
+
+
+def _normalize_world_accompanying_ids(
+    raw_entries: Sequence[str] | None,
+    scene_characters: Sequence[CharacterRecord],
+) -> set[str]:
+    if not raw_entries or not scene_characters:
+        return set()
+    by_id = {c.id: c.id for c in scene_characters}
+    by_full_low = {
+        " ".join(c.name.strip().split()).lower(): c.id
+        for c in scene_characters
+        if c.name.strip()
+    }
+    first_tok_counts: dict[str, int] = {}
+    by_first_low: dict[str, str] = {}
+    for ch in scene_characters:
+        parts = ch.name.strip().lower().split()
+        if parts:
+            ft = parts[0]
+            first_tok_counts[ft] = first_tok_counts.get(ft, 0) + 1
+            by_first_low[ft] = ch.id
+
+    resolved: set[str] = set()
+    for raw in raw_entries:
+        tok = str(raw or "").strip().strip("'\"")
+        tok_low = " ".join(tok.lower().split())
+        if not tok_low or tok_low in ("user", "player", "none", "null", "n/a"):
+            continue
+        if tok in by_id:
+            resolved.add(tok)
+        elif tok_low in by_full_low:
+            resolved.add(by_full_low[tok_low])
+        elif tok_low in by_first_low and first_tok_counts.get(tok_low, 0) == 1:
+            resolved.add(by_first_low[tok_low])
+    return resolved
+
+
+def _compute_prose_engaged_char_ids(ctx: ClerkTurnContext) -> set[str]:
+    combined_text = (
+        f"{ctx.completed_turn.user_message or ''}\n{ctx.completed_turn.raw_prose or ''}"
+    )
+    whispers = ctx.decomposed_msg.whispers_by_character_id
+    return {
+        ch.id
+        for ch in ctx.scene_characters
+        if ch.id not in ctx.fast_pathed_char_ids
+        and (
+            ch.id == ctx.completed_turn.actor_id
+            or ch.id in whispers
+            or is_character_mentioned_word_bounded(ch.name, combined_text)
+        )
+    }
 
 
 async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> None:
@@ -105,6 +164,11 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
     ctx.excused_departed_char_ids = set()
     ctx.excused_in_transit_char_ids = set()
     world_rec = ctx.world_rec
+    world_accompanying_char_ids = _normalize_world_accompanying_ids(
+        ctx.world_delta.accompanying_character_ids,
+        ctx.scene_characters,
+    )
+    prose_engaged_char_ids = _compute_prose_engaged_char_ids(ctx)
     resolved_parties, resolved_end_locs, party_event_delta = resolve_phase5_spatial_and_parties(
         prior_parties=list(ctx.completed_turn.world_snapshot.parties or []),
         start_location_id=ctx.active_location.id,
@@ -136,6 +200,8 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
         excused_departed_char_ids_out=ctx.excused_departed_char_ids,
         excused_in_transit_char_ids_out=ctx.excused_in_transit_char_ids,
         choice_target_ids=set(ctx.completed_turn.pre_turn.choice_resolutions.keys()),
+        world_accompanying_char_ids=world_accompanying_char_ids,
+        prose_engaged_char_ids=prose_engaged_char_ids,
     )
     ctx.updated_world_snapshot.parties = resolved_parties
     ctx.resolved_end_locs = resolved_end_locs

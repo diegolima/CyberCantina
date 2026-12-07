@@ -168,8 +168,9 @@ class CharacterAgentDelta(BaseModel):
     location_transition: CharacterLocationTransition = Field(
         default="stay_here",
         description=(
-            "'stay_here' if staying in the starting room, 'follow_player' if moving together with the player "
-            "to the new active scene location, or 'move_to_neighbor' if departing independently to an adjacent exit."
+            "'stay_here' if staying in the starting room (including bystanders), 'follow_player' if explicitly "
+            "moving together with, leading, guiding, or escorting the player to the new active scene location in prose, "
+            "or 'move_to_neighbor' if departing independently to an adjacent exit."
         ),
     )
     target_location_id: str | None = Field(
@@ -334,7 +335,10 @@ class CharacterAgentDelta(BaseModel):
             low = v.strip().lower()
             if low in ("stay_here", "follow_player", "move_to_neighbor"):
                 return low  # type: ignore[return-value]
-            if "follow" in low or "with_player" in low or "accompany" in low:
+            if any(
+                kw in low
+                for kw in ("follow", "with_player", "accompan", "lead", "guid", "escort", "together")
+            ):
                 return "follow_player"
             if "neighbor" in low or "depart" in low or "leave" in low or "move" in low:
                 return "move_to_neighbor"

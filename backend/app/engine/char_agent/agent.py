@@ -19,7 +19,7 @@ from app.engine.mentions import (
     DecomposedUserMessage,
     filter_user_message_for_character,
 )
-from app.engine.parties import find_member_party
+from app.engine.parties import find_member_party, is_character_escorting_in_text
 from app.prompts import PROMPT_KEY_CHARACTER_POST_TURN
 from app.prompts.renderer import (
     get_default_prompt,
@@ -508,19 +508,16 @@ def heuristic_character_agent_delta(
             for nb in neighbors:
                 dest_words = [w.lower() for w in nb.destination.name.split() if len(w) > 3]
                 if nb.destination.name.lower() in raw_prose.lower() or any(w in raw_prose.lower() for w in dest_words):
-                    loc_transition = "move_to_neighbor"
-                    target_loc_id = nb.destination.id
+                    loc_transition, target_loc_id = "move_to_neighbor", nb.destination.id
                     break
-    elif pre_turn.spatial_intent in ("move_known", "explore_new"):
-        cog_intent = (
-            getattr(char_cog, "travel_intent", "default")
-            if char_cog and not char_cog.skipped
-            else "default"
-        )
+        if loc_transition == "stay_here" and not in_player_party and is_character_escorting_in_text(character.name, user_msg, raw_prose):
+            loc_transition = "follow_player"
+    elif pre_turn.spatial_intent in ("move_known", "connect_existing", "explore_new"):
+        cog_intent = getattr(char_cog, "travel_intent", "default") if char_cog and not char_cog.skipped else "default"
         if in_player_party:
             loc_transition = "stay_here" if cog_intent == "stay_behind" else "follow_player"
-        else:
-            loc_transition = "follow_player" if cog_intent == "follow_player" else "stay_here"
+        elif cog_intent == "follow_player" or (cog_intent != "stay_behind" and is_character_escorting_in_text(character.name, user_msg, raw_prose)):
+            loc_transition = "follow_player"
 
     # 5. Character-Specific Personal Memories
     memories: list[ExtractedCharacterMemory] = []
@@ -655,11 +652,8 @@ async def run_character_post_turn_agent(
     )
     cognition_context = ""
     if char_cog and not char_cog.skipped:
-        travel_line = (
-            f"- Travel Intent: {char_cog.travel_intent}\n"
-            if completed_turn.pre_turn.spatial_intent != "stay"
-            else ""
-        )
+        show_ti = completed_turn.pre_turn.spatial_intent != "stay" or char_cog.travel_intent == "follow_player"
+        travel_line = f"- Travel Intent (pre-prose hint; Narrative Prose takes precedence): {char_cog.travel_intent}\n" if show_ti else ""
         invite_line = (
             f"- Party Invite Decision: {char_cog.party_invite_decision}\n"
             if char_cog.party_invite_decision
@@ -777,7 +771,7 @@ async def run_character_post_turn_agent(
         f"{cognition_context}\n"
         f"Scene Roster & Spatial Context:\n"
         f"- Starting Location: {active_location.name} (id='{active_location.id}')\n"
-        f"- Player Spatial Intent: {completed_turn.pre_turn.spatial_intent}"
+        f"- Player Spatial Intent (pre-turn hint; judge actual movement from Narrative Prose): {completed_turn.pre_turn.spatial_intent}"
         f"{f' ({completed_turn.pre_turn.target_location_hint})' if completed_turn.pre_turn.target_location_hint else ''}\n"
         f"{party_status_line}"
         f"- Co-Present Characters:\n{co_present_str}\n"

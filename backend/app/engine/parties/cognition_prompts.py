@@ -400,18 +400,18 @@ def _render_cognition_travel_guidance(
                 leader_label = character_name_map.get(char_party.leader_id, char_party.leader_id)
                 return [
                     f"<travel_intent_guidance>You follow your NPC party leader {leader_label}, not {player_label}. "
-                    "Set `travel_intent='default'` to stay with your group, `'follow_player'` to break toward "
-                    f"{player_label}'s destination '{dest_hint}', or `'stay_behind'` to stay put.</travel_intent_guidance>"
+                    "Set `travel_intent='default'` to stay with your group, `'follow_player'` to break off and move with, "
+                    f"lead, or guide {player_label} toward '{dest_hint}', or `'stay_behind'` to stay put.</travel_intent_guidance>"
                 ]
             return [
                 f"<travel_intent_guidance>As leader of an independent NPC group (NOT in {player_label}'s party), "
-                f"you stay put (`travel_intent='default'`) unless you actively decide to follow {player_label} "
-                "(`travel_intent='follow_player'`).</travel_intent_guidance>"
+                f"set `travel_intent='default'` to stay put, OR `travel_intent='follow_player'` if you actively decide to "
+                f"move together with, lead, guide, or escort {player_label} toward '{dest_hint}'.</travel_intent_guidance>"
             ]
         return [
             f"<travel_intent_guidance>You are NOT in {player_label}'s party as they move toward '{dest_hint}'. "
-            "You remain here in this room (`travel_intent='default'`) unless your own goals compel you to "
-            "follow them (`travel_intent='follow_player'`).</travel_intent_guidance>"
+            "Set `travel_intent='default'` to remain behind in this room, OR `travel_intent='follow_player'` if your goals "
+            f"compel you to move together with, lead, guide, or escort {player_label} there.</travel_intent_guidance>"
         ]
 
     allowed_intents = resolve_character_travel_intent_enum(

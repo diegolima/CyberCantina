@@ -243,7 +243,16 @@ def _append_party_cognition_schema_fields(
                 "or 'default' to stay in the scene."
             )
         elif "follow_player" in travel_intent_enum:
-            t_desc = "Explicit travel choice when player movement occurs this turn."
+            if "stay_behind" in travel_intent_enum:
+                t_desc = (
+                    "Explicit travel choice: 'follow_player' to move with, lead, or guide the player; "
+                    "'default' to stay with your NPC group; 'stay_behind' to remain behind."
+                )
+            else:
+                t_desc = (
+                    "Explicit travel choice when player movement occurs: choose 'follow_player' to move together with, "
+                    "lead, guide, or escort the player to the destination, or 'default' to stay behind in this room."
+                )
         else:
             t_desc = "Explicit decision on whether to depart ('default') or stay behind ('stay_behind')."
         ordered_props["travel_intent"] = {

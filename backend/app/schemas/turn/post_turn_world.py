@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -31,6 +32,24 @@ from app.schemas.world import (
     resolve_legacy_edge_distance_meters,
     resolve_legacy_edge_flags,
 )
+
+
+_LEAKED_LOCATION_ID_SUFFIX_RE = re.compile(
+    r"(?:\(\s*id\s*=\s*(?:'[a-zA-Z0-9_-]{1,64}'|\"[a-zA-Z0-9_-]{1,64}\"|[a-zA-Z0-9_-]{1,64})\s*\)"
+    r"|\[\s*id\s*=\s*(?:'[a-zA-Z0-9_-]{1,64}'|\"[a-zA-Z0-9_-]{1,64}\"|[a-zA-Z0-9_-]{1,64})\s*\])$",
+    re.IGNORECASE,
+)
+
+
+def strip_leaked_location_id_suffix(name: str) -> str:
+    """Strip trailing leaked `(id='...')` / `[id=...]` annotations from a location name."""
+    cleaned = " ".join(str(name or "").strip().split())
+    while cleaned:
+        stripped = _LEAKED_LOCATION_ID_SUFFIX_RE.sub("", cleaned).strip()
+        if stripped == cleaned:
+            break
+        cleaned = stripped
+    return cleaned
 
 
 class ImprovisedLocationSpec(BaseModel):
@@ -70,6 +89,12 @@ class ImprovisedLocationSpec(BaseModel):
         default=False,
         description="True if the link is primarily a vertical climb/descent (ladder, stairs, shaft, hatch, elevator).",
     )
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _sanitize_location_name(cls, v: Any) -> str:
+        cleaned = strip_leaked_location_id_suffix("" if v is None else str(v))
+        return cleaned or "Uncharted Annex"
 
     @model_validator(mode="before")
     @classmethod
@@ -365,6 +390,14 @@ class WorldPostTurnDelta(BaseModel):
     target_location_id: str | None = None
     improvised_location: ImprovisedLocationSpec | None = None
     improvised_link: ImprovisedLinkSpec | None = None
+    accompanying_character_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Exact IDs from Present Characters/Persona of co-present NPCs who physically moved together with, "
+            "led, guided, or escorted the player into the new destination when transition_type != 'stay'. "
+            "Empty list when staying in place, traveling alone, or leaving bystanders behind; never include 'user'."
+        ),
+    )
     notable_event_summary: str | None = Field(
         default=None,
         description="1-sentence objective summary if a significant macro plot or world-state event transpired.",
@@ -413,10 +446,32 @@ class WorldPostTurnDelta(BaseModel):
     def _sanitize_entered_location_name(cls, v: Any) -> str | None:
         if v is None:
             return None
-        cleaned = " ".join(str(v).strip().split())
+        cleaned = strip_leaked_location_id_suffix(str(v))
         if not cleaned or cleaned.lower() in ("none", "null", "n/a"):
             return None
         return cleaned[:160]
+
+    @field_validator("accompanying_character_ids", mode="before")
+    @classmethod
+    def _coerce_accompanying_character_ids(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            raw_items: list[Any] = v.split(",")
+        elif isinstance(v, (list, tuple, set)):
+            raw_items = list(v)
+        else:
+            return []
+        cleaned: list[str] = []
+        for item in raw_items:
+            if item is None:
+                continue
+            tok = str(item).strip().strip("'\"")
+            if not tok or tok.lower() in ("none", "null", "n/a"):
+                continue
+            if tok not in cleaned:
+                cleaned.append(tok)
+        return cleaned
 
     @field_validator("elapsed_minutes", mode="before")
     @classmethod

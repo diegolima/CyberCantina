@@ -1152,7 +1152,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Hovering or focusing a character in Here or Elsewhere highlights their 1-hop minimap node/transit ray or shows a cyan dashed route-to exit cue toward reachable distant characters; clicking Present, Elsewhere, or In Transit pills in the World Codex character detail jumps straight to the Full Map centered on that location or transit leg.",
     ],
     effectOnPlay: [
-      "Non-party NPCs stay behind in their current room when you depart rather than teleporting silently with you.",
+      "Passive non-party bystanders stay behind in their current room when you depart rather than teleporting silently, while non-party NPCs who actively lead, guide, or accompany you in the scene move along with you.",
       "Party membership and movement plans are snapshotted per turn node, so branching, swiping, or deleting restores exact group lineups and schedules.",
       "Selecting any minimap node, full-map location, container, ghost portal, or link drawer lists its visible stationary or in-transit occupants while Player Mode hides anyone in unrevealed secret rooms or secret transit legs.",
     ],

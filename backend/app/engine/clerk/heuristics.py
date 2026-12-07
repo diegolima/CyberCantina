@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from app.engine.parties import is_character_escorting_in_text
 from app.engine.spatial_geometry import (
     CandidateKnownLocation,
     extract_travel_cues,
@@ -478,6 +479,14 @@ def heuristic_world_post_turn_delta(
             if matched_cand is not None:
                 entered_name = matched_cand.name
 
+    accompanying_ids: list[str] = []
+    if legacy.transition_type != "stay" and present_characters:
+        accompanying_ids = [
+            ch.id
+            for ch in present_characters
+            if is_character_escorting_in_text(ch.name, user_message, raw_prose)
+        ]
+
     return WorldPostTurnDelta(
         elapsed_minutes=elapsed,
         new_world_timestamp=new_ts,
@@ -486,6 +495,7 @@ def heuristic_world_post_turn_delta(
         target_location_id=legacy.target_location_id,
         improvised_location=legacy.improvised_location,
         improvised_link=legacy.improvised_link,
+        accompanying_character_ids=accompanying_ids,
         notable_event_summary=legacy.notable_event_summary,
         scene_flags_updated=legacy.scene_flags_updated,
         scene_flags_removed=legacy.scene_flags_removed,
