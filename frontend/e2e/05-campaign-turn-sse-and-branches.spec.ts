@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { installCantinaApiMock } from "./fixtures/cantinaApiMock";
 
 test.describe("05 - Live Campaign SSE Turn Streaming, Cognition, Arrival Cards & Branch Swipes", () => {
@@ -131,5 +131,63 @@ test.describe("05 - Live Campaign SSE Turn Streaming, Cognition, Arrival Cards &
     await expect(cognitionPlan).toBeVisible();
 
     mock.assertNoPageErrors();
+  });
+
+  test("clicking Stop cancels an in-flight SSE turn and restores draft without auto-retrying", async ({
+    page,
+  }) => {
+    const mock = await installCantinaApiMock(page, {
+      authMode: "authenticated",
+      startInCampaign: true,
+    });
+
+    const heldRoutes: Array<{ route: Route; release: () => void }> = [];
+    let streamRequestCount = 0;
+    await page.route("**/api/campaigns/camp_1/turns/stream", async (route) => {
+      streamRequestCount += 1;
+      await new Promise<void>((resolve) => {
+        heldRoutes.push({ route, release: resolve });
+      });
+    });
+
+    try {
+      await page.goto("/");
+      const textarea = page.locator(".composer-textarea");
+      await expect(textarea).toBeVisible();
+
+      const promptText = "Hold the line at the airlock.";
+      await textarea.fill(promptText);
+      await textarea.press("Enter");
+
+      const stopBtn = page.locator(".composer-stop-btn");
+      await expect(stopBtn).toBeVisible();
+      await expect.poll(() => streamRequestCount).toBe(1);
+
+      await stopBtn.click();
+
+      await expect(stopBtn).not.toBeVisible();
+      const sendBtn = page.locator(".composer-send-btn");
+      await expect(sendBtn).toBeVisible();
+      await expect(sendBtn).toBeEnabled();
+      await expect(textarea).toHaveValue(promptText);
+      await expect(page.getByText(/Turn Error:/i)).not.toBeVisible();
+
+      // Wait past any microtask/activation cycle to verify clicking Stop never re-submits the form
+      await page.waitForTimeout(350);
+      expect(streamRequestCount).toBe(1);
+      await expect(page.locator(".turn-feed").getByText("Turn #2")).not.toBeVisible();
+
+      // Verify the user can still manually submit after cancelling
+      await page.unroute("**/api/campaigns/camp_1/turns/stream");
+      await sendBtn.click();
+      await expect(page.locator(".turn-feed").getByText("Turn #2")).toBeVisible();
+
+      mock.assertNoPageErrors();
+    } finally {
+      for (const entry of heldRoutes) {
+        await entry.route.abort().catch(() => {});
+        entry.release();
+      }
+    }
   });
 });

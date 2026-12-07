@@ -1,3 +1,4 @@
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import ReactDOMServer from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -13,6 +14,14 @@ import {
 } from "../../utils/serverReachability";
 import { ChatStage } from "../ChatStage";
 import { ChatComposer, type ChatComposerProps } from "../chat/ChatComposer";
+import {
+  ComposerFooterControls,
+  type ComposerFooterControlsProps,
+} from "../chat/composer/ComposerFooterControls";
+import {
+  ComposerRoutingAndSubmitControls,
+  type ComposerRoutingAndSubmitControlsProps,
+} from "../chat/composer/ComposerRoutingAndSubmitControls";
 import { DeleteConfirmationModal } from "../DeleteConfirmationModal";
 import { HomeScreen } from "../HomeScreen";
 import { NewCampaignModal } from "../NewCampaignModal";
@@ -286,7 +295,185 @@ function makeBaseComposerProps(): ChatComposerProps {
   };
 }
 
+function findElementByClassName(
+  node: ReactNode,
+  className: string
+): ReactElement<{
+  className?: string;
+  type?: string;
+  onClick?: (e: { preventDefault: () => void; stopPropagation: () => void }) => void;
+  children?: ReactNode;
+}> | null {
+  if (!node || typeof node === "boolean" || typeof node === "string" || typeof node === "number") {
+    return null;
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElementByClassName(child, className);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (isValidElement(node)) {
+    const props = node.props as {
+      className?: string;
+      type?: string;
+      onClick?: (e: { preventDefault: () => void; stopPropagation: () => void }) => void;
+      children?: ReactNode;
+    };
+    const classes = typeof props.className === "string" ? props.className.split(/\s+/) : [];
+    if (classes.includes(className)) {
+      return node as ReactElement<typeof props>;
+    }
+    if (props.children !== undefined) {
+      return findElementByClassName(props.children, className);
+    }
+  }
+  return null;
+}
+
 describe("Campaign stream Stop button & error recovery", () => {
+  it("uses distinct keys and prevents default form activation when clicking Stop in turn and GM modes", () => {
+    const onStopTurn = vi.fn();
+    const routingBaseProps: ComposerRoutingAndSubmitControlsProps = {
+      showRouteControls: false,
+      routeMenuOpen: false,
+      setRouteMenuOpen: vi.fn(),
+      isBusy: false,
+      campaignRoutingMode: "auto",
+      enabledRoutingRules: [],
+      diceMode: "auto",
+      setDiceMode: vi.fn(),
+      diceOverride: "",
+      setDiceOverride: vi.fn(),
+      hasActiveGates: false,
+      editingTurn: null,
+      handleCancelEdit: vi.fn(),
+      isStreaming: false,
+      isPhase4Running: false,
+      onStopTurn,
+      slashHardError: null,
+      partySlashWarning: null,
+      inputText: "I check the lock.",
+      activeSlash: null,
+      totalStagedOptionsCount: 0,
+    };
+
+    const streamingTree = ComposerRoutingAndSubmitControls({
+      ...routingBaseProps,
+      isBusy: true,
+      isStreaming: true,
+    });
+    const stopBtn = findElementByClassName(streamingTree, "composer-stop-btn");
+    expect(stopBtn).not.toBeNull();
+    expect(stopBtn?.key).toBe("composer-stop");
+    expect(stopBtn?.props.type).toBe("button");
+
+    const idleTree = ComposerRoutingAndSubmitControls(routingBaseProps);
+    const sendBtn = findElementByClassName(idleTree, "composer-send-btn");
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn?.key).toBe("composer-send");
+    expect(sendBtn?.props.type).toBe("submit");
+    expect(stopBtn?.key).not.toBe(sendBtn?.key);
+
+    const preventDefault = vi.fn();
+    const stopPropagation = vi.fn();
+    expect(typeof stopBtn?.props.onClick).toBe("function");
+    stopBtn?.props.onClick?.({ preventDefault, stopPropagation });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onStopTurn).toHaveBeenCalledTimes(1);
+
+    const onStopGm = vi.fn();
+    const footerBaseProps: ComposerFooterControlsProps = {
+      isGmActive: true,
+      gmMode: {
+        isActive: true,
+        isStreaming: false,
+        isCampaignStreaming: false,
+        draftText: "Where is the key?",
+        pinnedMentions: [],
+        mentionTrigger: null,
+        mentionPopoverOpen: false,
+        mentionItems: [],
+        mentionLoading: false,
+        mentionSelectedIndex: 0,
+        onHoverMentionIndex: vi.fn(),
+        onDraftChange: vi.fn(),
+        onDraftCursorChange: vi.fn(),
+        onSelectMentionCategory: vi.fn(),
+        onSelectMentionCandidate: vi.fn(),
+        onPopCategoryToBrowse: vi.fn(),
+        onDismissMentionPopover: vi.fn(),
+        onRemovePinnedMention: vi.fn(),
+        onInsertAtTrigger: vi.fn(),
+        onSend: vi.fn(),
+        onStop: onStopGm,
+        onToggleOpen: vi.fn(),
+        onMinimize: vi.fn(),
+      },
+      narratorBtnRef: { current: null },
+      exitsBtnRef: { current: null },
+      activePopover: "none",
+      setActivePopover: vi.fn(),
+      activeTray: "none",
+      setActiveTray: vi.fn(),
+      handleInvokeNarrator: vi.fn(),
+      searchCooldownRemaining: 0,
+      isGmMode: false,
+      isBusy: false,
+      editingTurn: null,
+      neighborLocations: [],
+      handleQuickExit: vi.fn(),
+      presentCharacters: [TEST_CHAR],
+      totalStagedOptionsCount: 0,
+      showRouteControls: false,
+      routeMenuOpen: false,
+      setRouteMenuOpen: vi.fn(),
+      campaignRoutingMode: "auto",
+      enabledRoutingRules: [],
+      diceMode: "auto",
+      setDiceMode: vi.fn(),
+      diceOverride: "",
+      setDiceOverride: vi.fn(),
+      hasActiveGates: false,
+      handleCancelEdit: vi.fn(),
+      isStreaming: false,
+      isPhase4Running: false,
+      slashHardError: null,
+      partySlashWarning: null,
+      inputText: "",
+      activeSlash: null,
+    };
+
+    const gmStreamingTree = ComposerFooterControls({
+      ...footerBaseProps,
+      gmMode: { ...footerBaseProps.gmMode!, isStreaming: true },
+    });
+    const gmStopBtn = findElementByClassName(gmStreamingTree, "gm-stop-btn");
+    expect(gmStopBtn).not.toBeNull();
+    expect(gmStopBtn?.key).toBe("gm-stop");
+    expect(gmStopBtn?.props.type).toBe("button");
+
+    const gmIdleTree = ComposerFooterControls(footerBaseProps);
+    const gmSendBtn = findElementByClassName(gmIdleTree, "gm-send-btn");
+    expect(gmSendBtn).not.toBeNull();
+    expect(gmSendBtn?.key).toBe("gm-send");
+    expect(gmSendBtn?.props.type).toBe("submit");
+    expect(gmStopBtn?.key).not.toBe(gmSendBtn?.key);
+
+    const gmPreventDefault = vi.fn();
+    const gmStopPropagation = vi.fn();
+    expect(typeof gmStopBtn?.props.onClick).toBe("function");
+    gmStopBtn?.props.onClick?.({
+      preventDefault: gmPreventDefault,
+      stopPropagation: gmStopPropagation,
+    });
+    expect(gmPreventDefault).toHaveBeenCalledTimes(1);
+    expect(gmStopPropagation).toHaveBeenCalledTimes(1);
+    expect(onStopGm).toHaveBeenCalledTimes(1);
+  });
+
   it("swaps Send for Stop while streaming pre-save and shows Finalizing during Phase 5", () => {
     const idleHtml = ReactDOMServer.renderToStaticMarkup(
       <ChatComposer {...makeBaseComposerProps()} />

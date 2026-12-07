@@ -317,9 +317,14 @@ export const ComposerRoutingAndSubmitControls: React.FC<
       {/* Stop (Phases 1-4), Finalizing (Phase 5), or Send / Save & Swipe Button */}
       {isStreaming && onStopTurn ? (
         <button
+          key="composer-stop"
           type="button"
           className="btn composer-stop-btn"
-          onClick={onStopTurn}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onStopTurn();
+          }}
           title="Stop generating turn"
         >
           <Square size={12} />
@@ -327,6 +332,7 @@ export const ComposerRoutingAndSubmitControls: React.FC<
         </button>
       ) : (
         <button
+          key="composer-send"
           type="submit"
           className="btn btn-amber composer-send-btn"
           disabled={sendDisabled}

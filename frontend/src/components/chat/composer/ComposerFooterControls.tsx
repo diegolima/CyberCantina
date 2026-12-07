@@ -174,9 +174,14 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
 
           {gmMode.isStreaming ? (
             <button
+              key="gm-stop"
               type="button"
               className="btn gm-stop-btn"
-              onClick={gmMode.onStop}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                gmMode.onStop();
+              }}
               title="Stop Neuromancer reply"
             >
               <Square size={12} />
@@ -184,6 +189,7 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
             </button>
           ) : (
             <button
+              key="gm-send"
               type="submit"
               className="btn gm-send-btn"
               disabled={!gmMode.draftText.trim() || gmMode.isCampaignStreaming}
