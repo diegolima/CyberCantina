@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -494,10 +495,20 @@ def _parse_anchored_relative_wait(text: str, cur_dt: datetime | None) -> WaitPar
 
     if not seen_buckets:
         return None
-    if has_negative or total_minutes <= 0:
+    if has_negative or not math.isfinite(total_minutes) or total_minutes <= 0:
+        if not math.isfinite(total_minutes) or total_minutes > MAX_TURN_ELAPSED_MINUTES_SANITY:
+            return WaitParseResult(
+                kind="invalid",
+                error_message="Wait duration cannot exceed 30 days (43,200 minutes).",
+            )
         return WaitParseResult(
             kind="invalid",
             error_message="Wait duration must be at least 1 minute.",
+        )
+    if total_minutes > MAX_TURN_ELAPSED_MINUTES_SANITY:
+        return WaitParseResult(
+            kind="invalid",
+            error_message="Wait duration cannot exceed 30 days (43,200 minutes).",
         )
     return _validate_wait_minutes(int(round(total_minutes)), kind="relative", cur_dt=cur_dt)
 

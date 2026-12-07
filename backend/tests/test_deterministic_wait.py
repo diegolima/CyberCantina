@@ -122,8 +122,17 @@ async def test_live_clerk_elapsed_and_timestamp_are_overridden_by_locked_wait(
     scenario = seed_minimal_scenario(empty_repo)
     camp_id = scenario.campaign.id
 
+    seen_world_prompts: list[str] = []
+
     class _DriftingClerkLLM:
-        async def complete_structured(self, *_args, **_kwargs):
+        async def complete_structured(self, *args, **kwargs):
+            schema_cls = kwargs.get("schema_cls") or (args[1] if len(args) > 1 else None)
+            if schema_cls is WorldPostTurnDelta:
+                msgs = kwargs.get("messages") or (args[0] if args else [])
+                seen_world_prompts.extend(
+                    str(m.get("content", "")) if isinstance(m, dict) else str(m)
+                    for m in msgs
+                )
             return WorldPostTurnDelta(
                 elapsed_minutes=999,
                 new_world_timestamp="2094-11-20 00:00",
@@ -147,6 +156,10 @@ async def test_live_clerk_elapsed_and_timestamp_are_overridden_by_locked_wait(
     assert leaf.world_snapshot.campaign_elapsed_minutes == 90
     assert "Quiet Hum" in leaf.world_snapshot.scene_flags
     assert leaf.user_message == "[Advance the story: wait for 1h 30m]"
+    assert any(
+        "Locked Elapsed Time (deterministic /wait): 90 minutes" in p
+        for p in seen_world_prompts
+    )
 
 
 async def test_narrative_wait_falls_back_to_clerk_decision(
@@ -208,24 +221,206 @@ async def test_phase4_receives_start_and_end_clock_and_retry_phase5_preserves_lo
     assert leaf.user_message == "[Advance the story: wait until 08:00 (8h 45m)]"
     assert leaf.world_snapshot.world_timestamp == "2094-11-15 08:00"
 
-    # Simulate Phase 5 retry with a drifting Clerk LLM: pre_turn.locked_elapsed_minutes must hold.
-    class _DriftingRetryClerkLLM:
+
+async def test_phase5_retry_preserves_locked_wait_on_real_pending_failure(
+    empty_repo: CantinaRepository,
+    monkeypatch,
+) -> None:
+    from app.config import settings
+
+    scenario = seed_minimal_scenario(empty_repo)
+    bundle = empty_repo.get_campaign_state_bundle(
+        scenario.campaign.id, owner_id=scenario.user.id
+    )
+    parent_id = bundle.active_branch_turns[-1].id
+
+    class _FailingClerkLLM:
         async def complete_structured(self, *_args, **_kwargs):
-            return WorldPostTurnDelta(elapsed_minutes=5)
+            monkeypatch.setattr(settings, "allow_offline_fallback", False)
+            raise RuntimeError("simulated clerk outage")
+
+    monkeypatch.setattr(phase5_clerk, "llm_client", _FailingClerkLLM())
+
+    req = TurnSubmitRequest(
+        user_message="[Advance the story: wait until 08:00 (8h 45m)]",
+        parent_turn_id=parent_id,
+        narrative_mode="advance",
+        target_world_timestamp="2094-11-15 08:00",
+    )
+    with pytest.raises(RuntimeError, match="simulated clerk outage"):
+        await turn_streaming.submit_campaign_turn_sync(
+            scenario.campaign.id, req, current_user=scenario.user
+        )
+
+    failed_bundle = empty_repo.get_campaign_state_bundle(
+        scenario.campaign.id, owner_id=scenario.user.id
+    )
+    pending_leaf = failed_bundle.active_branch_turns[-1]
+    assert pending_leaf.telemetry is not None
+    assert pending_leaf.telemetry.phase5_pending is True
+    assert pending_leaf.post_turn is None
+    assert pending_leaf.pre_turn is not None
+    assert pending_leaf.pre_turn.locked_elapsed_minutes == 525
+
+    retry_world_calls = 0
+
+    class _DriftingRetryClerkLLM:
+        async def complete_structured(self, *args, **kwargs):
+            nonlocal retry_world_calls
+            schema_cls = kwargs.get("schema_cls") or (args[1] if len(args) > 1 else None)
+            if schema_cls is WorldPostTurnDelta:
+                retry_world_calls += 1
+            return WorldPostTurnDelta(elapsed_minutes=5, new_world_timestamp="2094-11-15 00:00")
 
     monkeypatch.setattr(phase5_clerk, "llm_client", _DriftingRetryClerkLLM())
-    empty_repo.restore_turn_canonical_states(
-        turn_id=leaf.id,
-        character_states=[leaf.character_state],
-    )
     retried_bundle = await turn_streaming.retry_turn_phase5(
         scenario.campaign.id,
-        leaf.id,
+        pending_leaf.id,
         current_user=scenario.user,
     )
+    assert retry_world_calls == 1
     retried_leaf = retried_bundle.active_branch_turns[-1]
+    assert retried_leaf.telemetry is not None
+    assert retried_leaf.telemetry.phase5_pending is False
+    assert retried_leaf.post_turn is not None
     assert retried_leaf.world_snapshot.world_timestamp == "2094-11-15 08:00"
     assert retried_leaf.world_snapshot.campaign_elapsed_minutes == 525
+
+
+def test_parse_wait_interval_huge_number_does_not_overflow() -> None:
+    res = parse_wait_interval_minutes("9" * 400 + "m", "2094-11-14 23:15")
+    assert res is not None
+    assert res.kind == "invalid"
+    assert res.error_message is not None
+    assert "30 days" in res.error_message
+
+
+@pytest.mark.parametrize(
+    ("setup_ts", "req_kwargs", "expected_fragment"),
+    [
+        (
+            "2094-11-14 23:15",
+            {
+                "user_message": "I look around the room.",
+                "narrative_mode": "standard",
+                "target_world_timestamp": "2094-11-15 08:00",
+            },
+            "narrative_mode is 'advance'",
+        ),
+        (
+            "2094-11-14 23:15",
+            {
+                "user_message": "[Advance the story: wait]",
+                "narrative_mode": "advance",
+                "duration_minutes": 30,
+                "target_world_timestamp": "2094-11-15 08:00",
+            },
+            "Provide either",
+        ),
+        (
+            "Cycle 42",
+            {
+                "user_message": "[Advance the story: wait]",
+                "narrative_mode": "advance",
+                "target_world_timestamp": "2094-11-15 08:00",
+            },
+            "YYYY-MM-DD HH:MM",
+        ),
+        (
+            "2094-11-14 23:15",
+            {
+                "user_message": "[Advance the story: wait]",
+                "narrative_mode": "advance",
+                "target_world_timestamp": "2095-01-14 14:30",
+            },
+            "30 days",
+        ),
+    ],
+)
+async def test_target_world_timestamp_validation_errors(
+    empty_repo: CantinaRepository,
+    setup_ts: str,
+    req_kwargs: dict,
+    expected_fragment: str,
+) -> None:
+    from tests.factories import seed_character
+
+    scenario = seed_minimal_scenario(empty_repo)
+    camp_id = scenario.campaign.id
+    if setup_ts != NOW:
+        world = seed_world(
+            empty_repo,
+            owner_id=scenario.user.id,
+            name="Clock Validation World",
+            locations=[
+                LocationNodeDraft(
+                    key="hall",
+                    name="Great Hall",
+                    summary="Stone hall.",
+                    description="Echoing hall.",
+                    is_starting_location=True,
+                    is_hub=True,
+                )
+            ],
+            global_rules=WorldGlobalRules(
+                genre="Sci-Fi",
+                setting_overview="Clock test.",
+                starting_timestamp=setup_ts,
+            ),
+        )
+        char = seed_character(empty_repo, owner_id=scenario.user.id, world_id=world.id)
+        camp = empty_repo.create_campaign(
+            name="Validation Cal",
+            world_id=world.id,
+            character_id=char.id,
+            owner_id=scenario.user.id,
+        )
+        camp_id = camp.id
+
+    bundle = empty_repo.get_campaign_state_bundle(camp_id, owner_id=scenario.user.id)
+    parent_id = bundle.active_branch_turns[-1].id
+
+    req = TurnSubmitRequest(
+        parent_turn_id=parent_id,
+        **req_kwargs,
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await turn_streaming.submit_campaign_turn_sync(
+            camp_id, req, current_user=scenario.user
+        )
+    assert exc_info.value.status_code == 422
+    assert expected_fragment in str(exc_info.value.detail)
+
+
+def test_heuristic_world_post_turn_delta_honors_locked_elapsed_minutes() -> None:
+    from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
+    from app.schemas.turn import PreTurnAnalysis
+    from app.schemas.world import LocationNode
+
+    loc = LocationNode(
+        id="loc-1",
+        name="Alley",
+        summary="Narrow wet alley.",
+        description="Wet concrete.",
+    )
+    pre_turn = PreTurnAnalysis(
+        user_sentiment="objective",
+        subtext_interpretation="Pass time",
+        mentioned_entities=[],
+        memory_search_queries=[],
+        spatial_intent="stay",
+        locked_elapsed_minutes=120,
+    )
+    delta = heuristic_world_post_turn_delta(
+        user_message="[Advance the story: wait until later]",
+        raw_prose="Two quiet hours drift by.",
+        pre_turn=pre_turn,
+        active_location=loc,
+        neighbors=[],
+        current_timestamp="2094-11-14 23:15",
+    )
+    assert delta.elapsed_minutes == 120
+    assert delta.new_world_timestamp == "2094-11-15 01:15"
 
 
 async def test_wait_validation_error_surfaces_in_sync_and_sse_endpoints(

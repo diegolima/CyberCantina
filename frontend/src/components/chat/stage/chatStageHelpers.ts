@@ -173,7 +173,9 @@ export function inferNarratorTurnOptions(
 }
 
 function parseReadableWaitMinutes(msg: string): number | undefined {
-  const legacyMatch = /\b(\d+)\s*minutes?\b/i.exec(msg);
+  const legacyMatch = /^\[Advance the story:\s*wait\s+for\s+(\d+)\s*minutes?\]$/i.exec(
+    msg.trim()
+  );
   if (legacyMatch) {
     const parsed = parseInt(legacyMatch[1], 10);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
@@ -193,6 +195,13 @@ function parseReadableWaitMinutes(msg: string): number | undefined {
     total += val * (unit === "d" ? 1440 : unit === "h" ? 60 : 1);
   }
   return matchedAny && total > 0 ? total : undefined;
+}
+
+export function resolveReplayWaitDurationMinutes(
+  turn: TurnNodeRecord,
+  inferredDuration?: number
+): number | undefined {
+  return turn.pre_turn?.locked_elapsed_minutes ?? inferredDuration;
 }
 
 export function computeTurnTreeMeta(

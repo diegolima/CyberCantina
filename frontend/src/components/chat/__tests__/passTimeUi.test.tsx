@@ -10,7 +10,10 @@ import {
   formatWaitDurationCompact,
   formatWaitUserMessage,
 } from "../composer/passTimeHelpers";
-import { inferNarratorTurnOptions } from "../stage/chatStageHelpers";
+import {
+  inferNarratorTurnOptions,
+  resolveReplayWaitDurationMinutes,
+} from "../stage/chatStageHelpers";
 
 function makeAdvanceTurn(userMessage: string, lockedMinutes?: number | null): TurnNodeRecord {
   return {
@@ -128,6 +131,9 @@ describe("Pass Time helpers & drawer UI", () => {
   it("evaluates Duration mode bounds and readable wait turn messages", () => {
     expect(evaluateCustomDuration("2094-11-14 23:15", 0, 0, 0).valid).toBe(false);
     expect(evaluateCustomDuration("2094-11-14 23:15", 31, 0, 0).valid).toBe(false);
+    const negativeDur = evaluateCustomDuration("2094-11-14 23:15", 0, -1, 30);
+    expect(negativeDur.valid).toBe(false);
+    expect(negativeDur.error).toBe("Values cannot be negative.");
 
     const okCanonical = evaluateCustomDuration("2094-11-14 23:15", 0, 1, 30);
     expect(okCanonical.valid).toBe(true);
@@ -211,5 +217,28 @@ describe("Pass Time helpers & drawer UI", () => {
       durationMinutes: undefined,
       narratorDirective: "wait until 09:00",
     });
+    expect(
+      inferNarratorTurnOptions(
+        makeAdvanceTurn("[Advance the story: wait for 90 minutes]", 90),
+        "[Advance the story: 45 minutes elapse while waiting for the contact]"
+      )
+    ).toMatchObject({
+      isNarrator: true,
+      narrativeMode: "advance",
+      durationMinutes: undefined,
+      narratorDirective: "45 minutes elapse while waiting for the contact",
+    });
+    expect(
+      resolveReplayWaitDurationMinutes(
+        makeAdvanceTurn("[Advance the story: wait until morning]", 525),
+        undefined
+      )
+    ).toBe(525);
+    expect(
+      resolveReplayWaitDurationMinutes(
+        makeAdvanceTurn("[Advance the story: wait for 45 minutes]", null),
+        45
+      )
+    ).toBe(45);
   });
 });

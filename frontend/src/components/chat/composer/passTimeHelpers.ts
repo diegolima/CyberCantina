@@ -226,9 +226,25 @@ export function evaluateCustomDuration(
   hours: number,
   minutes: number
 ): CustomDurationEvaluation {
-  const safeDays = Number.isFinite(days) ? Math.max(0, Math.floor(days)) : 0;
-  const safeHours = Number.isFinite(hours) ? Math.max(0, Math.floor(hours)) : 0;
-  const safeMins = Number.isFinite(minutes) ? Math.max(0, Math.floor(minutes)) : 0;
+  if (
+    !Number.isFinite(days) ||
+    !Number.isFinite(hours) ||
+    !Number.isFinite(minutes) ||
+    days < 0 ||
+    hours < 0 ||
+    minutes < 0
+  ) {
+    return {
+      valid: false,
+      totalMinutes: 0,
+      targetTimestamp: null,
+      error: "Values cannot be negative.",
+      previewLabel: null,
+    };
+  }
+  const safeDays = Math.floor(days);
+  const safeHours = Math.floor(hours);
+  const safeMins = Math.floor(minutes);
   const totalMinutes = safeDays * 1440 + safeHours * 60 + safeMins;
 
   if (totalMinutes < 1) {

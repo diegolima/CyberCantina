@@ -10,6 +10,7 @@ import type {
 import { formatNarratorGuidanceLines } from "../../../utils/mentions";
 import {
   inferNarratorTurnOptions,
+  resolveReplayWaitDurationMinutes,
   type StashedComposerDraft,
 } from "../stage/chatStageHelpers";
 
@@ -216,8 +217,7 @@ export function useTurnEditAndActions({
         narratorDirective: narratorOpts.narratorDirective,
         durationMinutes:
           narratorOpts.narrativeMode === "advance"
-            ? turn.pre_turn?.locked_elapsed_minutes ??
-              narratorOpts.durationMinutes
+            ? resolveReplayWaitDurationMinutes(turn, narratorOpts.durationMinutes)
             : narratorOpts.durationMinutes,
         ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
         proseGuidance: savedGuidance,

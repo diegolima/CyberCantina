@@ -1,8 +1,8 @@
 ---
 feature: deterministic-wait-and-custom-picker
-target_version: TBD
+target_version: 0.92.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-07
 ---
 
@@ -114,7 +114,7 @@ last_updated: 2026-12-07
 ## Stage 5: Planned Wiki Updates (Deferred to Merge Time)
 *(Record only during worktree implementation; apply, verify, and commit to `../cybercantina-wiki` on `master` at merge time.)*
 
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`:
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`:
   - Update the **Narrator Mode & World Clock** (`/wait`) section with supported deterministic relative formats (`30m`, `1h 30m`, `1.5h`, `2d`), absolute target formats (`until 18:00`, `until 5pm`, `until dawn`, `tomorrow 08:00`), Clerk fallback for narrative/conditional cues (`until Yulia arrives`), and the `Custom` time/duration picker caveat (Phase 4 streams before Phase 5 off-screen movement ticks).
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`:
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`:
   - Update the composer **Narrator -> Pass Time...** description to mention the `Until Morning` canonical snap and the `Custom` (`Until time` / `Duration`) selector.

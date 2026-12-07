@@ -1,15 +1,15 @@
 ---
 feature: deterministic-wait-and-custom-picker
-target_version: TBD
+target_version: 0.92.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-07
 ---
 
 # Feature Requirements Document (FRD)
 ## Deterministic `/wait` Time Advancement & Narrator Custom Time/Duration Picker
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.92.0`)
 
 ---
 
