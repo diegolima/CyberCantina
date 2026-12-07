@@ -1,8 +1,8 @@
 ---
 feature: history-lore-major-events
-target_version: TBD
+target_version: 0.94.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 
@@ -131,7 +131,7 @@ last_updated: 2026-12-07
 ## Stage 6: Planned Wiki Updates (Applied at Merge Time to `../cybercantina-wiki`)
 *(Deferred until merge to `main` so parallel worktrees do not collide.)*
 
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document **`Prior World History`** vs. **`This Campaign`** sections in **Story -> Major Events**, **`Open in Codex`** / **`Return to Story · Major Events`** navigation, Location Major Event `LoreNode`s, and `event_timestamp` / `is_major_event` badges & GM editing in the Codex.
-- [ ] `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md`: Document authoring `Event Date / Timestamp` and `Major Event` flags on World and Location `history` Codex entries (and `Event Date / Timestamp` on L1 Container `history` entries), plus **Save World from Campaign** sequel continuity, the `<= starting_timestamp` history cutoff, and the time-travel override checkbox.
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Update the Major Events mechanics section for unified World/Location `history` lore recall with `[event_timestamp]` headers, GM Talk **"Save to Codex"** `history` timestamp/Major Event fields, and sequel-world inheritance.
-- [ ] `../cybercantina-wiki/Importing-and-Exporting.md`: Note `.zcc` round-tripping of `event_timestamp` and `is_major_event` on World and Campaign archives.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document **`Prior World History`** vs. **`This Campaign`** sections in **Story -> Major Events**, **`Open in Codex`** / **`Return to Story · Major Events`** navigation, Location Major Event `LoreNode`s, and `event_timestamp` / `is_major_event` badges & GM editing in the Codex.
+- [x] `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md`: Document authoring `Event Date / Timestamp` and `Major Event` flags on World and Location `history` Codex entries (and `Event Date / Timestamp` on L1 Container `history` entries), plus **Save World from Campaign** sequel continuity, the `<= starting_timestamp` history cutoff, and the time-travel override checkbox.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Update the Major Events mechanics section for unified World/Location `history` lore recall with `[event_timestamp]` headers, GM Talk **"Save to Codex"** `history` timestamp/Major Event fields, and sequel-world inheritance.
+- [x] `../cybercantina-wiki/Importing-and-Exporting.md`: Note `.zcc` round-tripping of `event_timestamp` and `is_major_event` on World and Campaign archives.

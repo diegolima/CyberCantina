@@ -1,15 +1,15 @@
 ---
 feature: history-lore-major-events
-target_version: TBD
+target_version: 0.94.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 
 # Feature Requirements Document (FRD)
 ## Link Major Events to History Lore, Temporal Cutoff & Codex Navigation
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.94.0`)
 
 ---
 
