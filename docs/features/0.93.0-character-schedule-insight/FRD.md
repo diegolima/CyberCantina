@@ -1,15 +1,15 @@
 ---
 feature: character-schedule-insight
-target_version: TBD
+target_version: 0.93.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 
 # Feature Requirements Document (FRD)
 ## Character Schedule Insight (Two-Tier Cognition & Prose Awareness)
 
-**Status:** Draft (`TBD`, updated after pre-implementation adversarial audit)  
+**Status:** Completed (`v0.93.0`)  
 **Builds On:** [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md) (`v0.64.0`–`v0.68.0`), [Off-Screen Schedule Refinement](../0.86.0-offscreen-schedule-refinement/FRD.md) (`v0.86.0`), & [Character & Party Appointments](../0.91.0-character-appointments/FRD.md) (`v0.91.0`)
 
 ---

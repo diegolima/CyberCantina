@@ -1,14 +1,14 @@
 ---
 feature: character-schedule-insight
-target_version: TBD
+target_version: 0.93.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 
 # Pre-Implementation Review — Character Schedule Insight
 
-**Status:** Draft (`TBD`, updated after pre-implementation adversarial audit)  
+**Status:** Completed (`v0.93.0`)  
 **Builds On:** [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md) & [Character & Party Appointments](../0.91.0-character-appointments/FRD.md)
 
 ---

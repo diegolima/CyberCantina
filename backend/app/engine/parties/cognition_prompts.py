@@ -593,10 +593,12 @@ def render_cognition_party_context(
         location_names=location_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
     )
-    expanded_schedule = bool(
-        pre_turn.touches_schedule
-        or (pre_turn.party_action is not None and pre_turn.party_action.kind == "invite")
+    is_invited_target = bool(
+        pre_turn.party_action is not None
+        and pre_turn.party_action.kind == "invite"
+        and character_id in pre_turn.party_action.target_character_ids
     )
+    expanded_schedule = bool(pre_turn.touches_schedule or is_invited_target)
     schedule_awareness = render_cognition_schedule_awareness(
         character_id=character_id,
         char_party=char_party,

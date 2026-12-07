@@ -19,6 +19,7 @@ from app.engine.phase1_pre import (
     _build_heuristic_llm_output,
     detect_schedule_query_heuristic,
     heuristic_pre_turn_analysis,
+    run_phase1_pre_analysis,
 )
 from app.schemas.character import BaselinePsyche, CharacterRecord, CognitionBlock
 from app.schemas.party import (
@@ -195,7 +196,8 @@ def test_cognition_membership_combinations_and_zero_tokens_when_no_plan() -> Non
     aw_block = solo_t1.split("<schedule_awareness>")[1].split("</schedule_awareness>")[0]
     assert "Current slot: Morning Shift at Market Square (since 09:00)" in aw_block
     assert "Today 20:00" in aw_block
-    assert "Cargo Check at Outer Docks" in aw_block
+    assert "Routine Today 18:00: Cargo Check at Outer Docks" in aw_block
+    assert "at Cargo Check at" not in aw_block
     assert "party" not in aw_block.lower()
 
     # 3. Player-party companion: paused personal routine + appointments
@@ -406,36 +408,46 @@ def test_edge_states_custom_calendar_and_tier2_bounds() -> None:
     assert "Hand-off at Sector 3 (overdue)" in appt_out
 
     # Huge plan capping + weekday compression (48 routine entries / 24 appointments / 64 route stops)
-    big_routine = [
-        RoutineEntry(
-            target_time=f"{h // 2:02d}:{(h % 2) * 30:02d}",
-            location_id=f"loc_{h % 10}",
-            days_of_week=[h % 5] if h >= 20 else [0, 1, 2, 3, 4],
-        )
-        for h in range(48)
-    ]
-    # Keep times unique across same days cleanly:
-    dedup_routine = [
-        RoutineEntry(target_time=f"{i // 2:02d}:{(i % 2) * 30:02d}", location_id=f"loc_{i}", days_of_week=[0, 1, 2, 3, 4])
-        for i in range(12)
-    ] + [
-        RoutineEntry(target_time=f"{12 + i // 2:02d}:{(i % 2) * 30:02d}", location_id=f"loc_{20 + i}", days_of_week=[i % 5])
-        for i in range(10)
-    ]
-    assert len(big_routine) == 48  # sanity
+    big_routine = (
+        [
+            RoutineEntry(
+                target_time=f"{h // 2:02d}:{(h % 2) * 30:02d}",
+                location_id=f"loc_{h % 10}",
+                days_of_week=[0, 1, 2, 3, 4],
+            )
+            for h in range(16)
+        ]
+        + [
+            RoutineEntry(
+                target_time=f"{8 + h // 2:02d}:{(h % 2) * 30:02d}",
+                location_id=f"loc_{10 + h}",
+                days_of_week=[h % 6],
+            )
+            for h in range(24)
+        ]
+        + [
+            RoutineEntry(
+                target_time=f"{20 + h // 2:02d}:{(h % 2) * 30:02d}",
+                location_id=f"loc_{40 + h}",
+                days_of_week=[6],
+            )
+            for h in range(8)
+        ]
+    )
+    assert len(big_routine) == 48
     big_appts = [
         AppointmentEntry(
             id=f"ap_{i}",
             scheduled_arrival_at=f"2094-11-{15 + (i // 2):02d} {10 + (i % 2) * 4:02d}:00",
             location_id=f"loc_{i}",
         )
-        for i in range(10)
+        for i in range(24)
     ]
     big_plan = MovementPlan(
         mode="manual",
-        route_stops=[RouteStop(location_id=f"loc_{i}") for i in range(12)],
+        route_stops=[RouteStop(location_id=f"loc_{i}") for i in range(64)],
         appointments=big_appts,
-        routine_entries=dedup_routine,
+        routine_entries=big_routine,
     )
     big_t2 = render_cognition_schedule_awareness(
         character_id="kira",
@@ -443,16 +455,19 @@ def test_edge_states_custom_calendar_and_tier2_bounds() -> None:
         character_state=_snap("kira", "loc_0", big_plan),
         active_location_id="loc_0",
         player_label="Player",
-        world_timestamp="2094-11-15 00:00",  # Monday
+        world_timestamp="2094-11-15 00:00",  # Monday (weekday=0)
         location_names=loc_names,
         non_secret_reachable_location_ids=reachable,
         expanded=True,
     )
     assert big_t2 is not None
-    assert "(+8 more stops)" in big_t2
-    assert "(+6 more)" in big_t2
+    assert "(+60 more stops)" in big_t2
+    assert "(+20 more)" in big_t2
+    assert "Today (Mon):" in big_t2
+    assert "(+13 more)" in big_t2
     assert "Mon–Fri:" in big_t2
-    assert len(big_t2.splitlines()) <= 14
+    assert "more weekday schedules)" in big_t2
+    assert len(big_t2.splitlines()) <= 12
 
 
 def test_cognition_bridge_precision_and_secret_safety() -> None:
@@ -796,3 +811,344 @@ async def test_cognition_runner_threads_eff_world_time_fallback(monkeypatch: pyt
     assert captured_user_prompts
     assert '<schedule_awareness tier="expanded">' in captured_user_prompts[0]
     assert "Night Watch at Outer Docks" in captured_user_prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_phase1_live_llm_precedence_over_heuristic(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = _loc("hub", "Station Hub", is_start=True)
+    kira = _char("kira", "Kira")
+
+    class _FakePhase1LLM:
+        async def complete_structured(self, _messages: Any, schema_cls: Any, **_kwargs: Any) -> Any:
+            return schema_cls(
+                user_sentiment="casual",
+                subtext_interpretation="Idle banter.",
+                mentioned_entities=[],
+                memory_search_queries=["banter"],
+                spatial_intent="stay",
+                target_location_hint=None,
+                active_speaker_id="kira",
+                speaker_order=["kira"],
+                revealed_persona_keys=[],
+                touches_schedule=False,
+            )
+
+    monkeypatch.setattr("app.engine.phase1_pre.llm_client", _FakePhase1LLM())
+    analysis = await run_phase1_pre_analysis(
+        user_message="What are your plans tomorrow?",
+        character=kira,
+        active_location=hub,
+        neighbors=[],
+        known_entities=[],
+        present_characters=[kira],
+        dice_mode="disabled",
+    )
+    assert analysis.touches_schedule is False
+
+
+def test_cognition_bridge_word_boundary_and_completed_route() -> None:
+    loc_names = {"hub": "Station Hub", "hall": "Hall", "done_room": "Vault Annex"}
+    reachable = {"hub", "hall", "done_room"}
+    plan = MovementPlan(
+        mode="routine",
+        status="arrived",
+        route_stops=[RouteStop(location_id="done_room", label="Finished Sweep")],
+        routine_entries=[RoutineEntry(target_time="18:00", location_id="hall", label="Rest")],
+    )
+    # "hall" in "challenge", "rest" in "arrest", and completed one-shot route must NOT trigger
+    tricky = CognitionBlock(
+        want="Overcome the challenge.",
+        plan="- Place the suspect under arrest.\n- Ignore Vault Annex and Finished Sweep.",
+    )
+    assert (
+        cognition_references_schedule(
+            tricky,
+            [plan],
+            loc_names,
+            active_location_id="hub",
+            non_secret_reachable_location_ids=reachable,
+        )
+        is False
+    )
+
+
+def test_party_invite_paused_companion_bridge_xml_escape_and_remote_whisper() -> None:
+    hub = _loc("hub", "Station Hub", is_start=True)
+    docks = _loc("docks", "Outer Docks")
+    world = _world([hub, docks])
+    loc_names = {"hub": "Station Hub", "docks": "Outer Docks"}
+    reachable = {"hub", "docks"}
+
+    kira = _char("kira", "Kira")
+    milo = _char("milo", "Milo")
+    sara = _char("sara", "Sara")
+
+    kira_plan = MovementPlan(
+        mode="routine",
+        status="paused_in_player_party",
+        routine_entries=[
+            RoutineEntry(target_time="09:00", location_id="hub", label="Morning Desk"),
+            RoutineEntry(target_time="19:00", location_id="docks", label="Dock Shift"),
+        ],
+    )
+    milo_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(target_time="20:00", location_id="docks", label="Milo Watch")],
+    )
+    sara_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(target_time="21:00", location_id="docks", label="Sara Watch")],
+    )
+
+    # 1. Paused player-party companion standing in routine room ("hub") must NOT show Current slot / Now
+    p_party = PartyRecord(
+        id="p_user",
+        name="Party <1>",
+        member_ids=[USER_PARTY_MEMBER_ID, "kira"],
+        leader_id=USER_PARTY_MEMBER_ID,
+        location_id="hub",
+    )
+    comp_t1 = render_cognition_schedule_awareness(
+        character_id="kira",
+        char_party=p_party,
+        character_state=_snap("kira", "hub", kira_plan),
+        active_location_id="hub",
+        player_label="Vex <Lead>",
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+        expanded=False,
+    )
+    assert comp_t1 is not None
+    assert "Current slot:" not in comp_t1
+    assert "Paused while traveling with Vex &lt;Lead&gt;" in comp_t1
+
+    comp_t2 = render_cognition_schedule_awareness(
+        character_id="kira",
+        char_party=p_party,
+        character_state=_snap("kira", "hub", kira_plan),
+        active_location_id="hub",
+        player_label="Vex <Lead>",
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+        expanded=True,
+    )
+    assert comp_t2 is not None
+    assert "Now (" not in comp_t2
+
+    # 2. Party invite: invited Milo gets Tier 2 in Cognition & Zone 4; uninvited Sara stays Tier 1 & omitted in Zone 4
+    invite_pre = PreTurnAnalysis(
+        spatial_intent="stay",
+        touches_schedule=False,
+        party_action=PartyActionSpec(kind="invite", target_character_ids=["milo"]),
+        active_speaker_id="milo",
+        speaker_order=["milo", "sara"],
+    )
+    milo_cog = render_cognition_party_context(
+        character_id="milo",
+        character_name="Milo",
+        active_parties=[],
+        active_location_id="hub",
+        pre_turn=invite_pre,
+        character_name_map={"milo": "Milo", "sara": "Sara"},
+        character_state=_snap("milo", "hub", milo_plan),
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+    )
+    sara_cog = render_cognition_party_context(
+        character_id="sara",
+        character_name="Sara",
+        active_parties=[],
+        active_location_id="hub",
+        pre_turn=invite_pre,
+        character_name_map={"milo": "Milo", "sara": "Sara"},
+        character_state=_snap("sara", "hub", sara_plan),
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+    )
+    assert '<schedule_awareness tier="expanded">' in milo_cog
+    assert "<schedule_awareness>" in sara_cog
+    assert 'tier="expanded"' not in sara_cog
+
+    z4_invite = render_zone4_party_and_movement_blocks(
+        active_parties=[],
+        active_location_id="hub",
+        active_location_name="Station Hub",
+        present_characters=[milo, sara],
+        pre_turn=invite_pre,
+        character_states={"milo": _snap("milo", "hub", milo_plan), "sara": _snap("sara", "hub", sara_plan)},
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+    )
+    assert "Milo's Schedule" in z4_invite
+    assert "Sara's Schedule" not in z4_invite
+
+    # 3. End-to-end Cognition -> Zone 4 bridge when touches_schedule=False (Milo mentions Outer Docks; Sara idle)
+    bridge_z4 = render_zone4_party_and_movement_blocks(
+        active_parties=[p_party],
+        active_location_id="hub",
+        active_location_name="Station Hub",
+        present_characters=[kira, milo, sara],
+        pre_turn=PreTurnAnalysis(spatial_intent="stay", touches_schedule=False, active_speaker_id="sara"),
+        established_cognitions={
+            "kira": CognitionBlock(want="Assist", plan="- Mention my Dock Shift."),
+            "milo": CognitionBlock(want="Plan", plan="- Head to Outer Docks at 20:00."),
+            "sara": CognitionBlock(want="Wait", plan="- Stay quiet here."),
+        },
+        character_states={
+            "kira": _snap("kira", "hub", kira_plan),
+            "milo": _snap("milo", "hub", milo_plan),
+            "sara": _snap("sara", "hub", sara_plan),
+        },
+        persona_name="Vex <Lead>",
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+    )
+    assert "Kira's Schedule" in bridge_z4
+    assert "Paused while traveling with Vex &lt;Lead&gt;" in bridge_z4
+    assert "Vex <Lead>" not in bridge_z4
+    assert "Milo's Schedule" in bridge_z4
+    assert "Sara's Schedule" not in bridge_z4
+
+    # 4. Unaddressed fallback strict 2-speaker cap & off-room speaker filtering
+    capped_z4 = render_zone4_party_and_movement_blocks(
+        active_parties=[],
+        active_location_id="hub",
+        active_location_name="Station Hub",
+        present_characters=[kira, milo, sara],
+        pre_turn=PreTurnAnalysis(
+            spatial_intent="stay",
+            touches_schedule=True,
+            active_speaker_id="sara",
+            speaker_order=["off_room_npc", "milo", "kira", "sara"],
+        ),
+        character_states={
+            "kira": _snap("kira", "hub", kira_plan),
+            "milo": _snap("milo", "hub", milo_plan),
+            "sara": _snap("sara", "hub", sara_plan),
+        },
+        world_timestamp="2094-11-14 14:00",
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+        user_message="What is everyone doing later?",
+    )
+    assert "Sara's Schedule" in capped_z4
+    assert "Milo's Schedule" in capped_z4
+    assert "Kira's Schedule" not in capped_z4
+
+    # 5. Remote whisper in build_zone4_ephemeral_tail_frame is ignored for addressed_character_ids
+    decomp_remote = DecomposedUserMessage(
+        raw_message='@Sara "Any plans tonight?"',
+        public_text="",
+        whispers=[
+            CharacterWhisper(
+                character_id="sara",
+                character_name="Sara",
+                target_scope=MentionTargetScope.REMOTE,
+                speech_parts=["Any plans tonight?"],
+            )
+        ],
+        whispers_by_character_id={
+            "sara": CharacterWhisper(
+                character_id="sara",
+                character_name="Sara",
+                target_scope=MentionTargetScope.REMOTE,
+                speech_parts=["Any plans tonight?"],
+            )
+        },
+    )
+    frame_remote = build_zone4_ephemeral_tail_frame(
+        user_message='@Sara "Any plans tonight?"',
+        character=milo,
+        world_snapshot=WorldStateSnapshot(
+            turn_id="t1",
+            world_timestamp="2094-11-14 14:00",
+            active_location_id="hub",
+            scene_flags=[],
+            visited_location_ids=["hub", "docks"],
+        ),
+        character_state=_snap("milo", "hub", milo_plan),
+        active_location=hub,
+        neighbors=[],
+        recalled_items=[],
+        pre_turn=PreTurnAnalysis(
+            spatial_intent="stay",
+            touches_schedule=True,
+            active_speaker_id="milo",
+            speaker_order=["milo"],
+        ),
+        present_characters=[milo],
+        all_character_states={"milo": _snap("milo", "hub", milo_plan)},
+        decomposed_message=decomp_remote,
+        world=world,
+        non_secret_reachable_location_ids=reachable,
+    )
+    assert "Milo Watch at Outer Docks" in frame_remote
+    assert "Sara Watch" not in frame_remote
+
+    # 6. NPC-party departing_party_ids non-interference (touches_schedule=False vs True)
+    dep_npc_group = PartyRecord(
+        id="p_dep",
+        name="Pier Crew",
+        member_ids=["milo", "sara"],
+        leader_id="milo",
+        location_id="hub",
+        movement_plan=MovementPlan(
+            mode="routine",
+            scheduled_arrival_at="2094-11-14 13:00",
+            routine_entries=[RoutineEntry(target_time="13:00", location_id="docks", label="Late Shift")],
+        ),
+    )
+    edges = [
+        LocationEdge(
+            id="e1",
+            world_id="w1",
+            from_location_id="hub",
+            to_location_id="docks",
+            direction_label="East",
+            distance_meters=700,
+        )
+    ]
+    z4_npc_dep_off = render_zone4_party_and_movement_blocks(
+        active_parties=[dep_npc_group],
+        active_location_id="hub",
+        active_location_name="Station Hub",
+        present_characters=[milo, sara],
+        pre_turn=PreTurnAnalysis(spatial_intent="stay", touches_schedule=False, active_speaker_id="milo"),
+        established_cognitions={
+            "milo": CognitionBlock(want="Leave", plan="- Check my schedule and go.", travel_intent="excuse_self"),
+            "sara": CognitionBlock(want="Follow", plan="- Depart with Milo."),
+        },
+        character_states={"milo": _snap("milo", "hub", None), "sara": _snap("sara", "hub", None)},
+        world_timestamp="2094-11-14 14:00",
+        world_edges=edges,
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+    )
+    assert "<excused_departure>" in z4_npc_dep_off
+    assert "<character_schedule_context>" not in z4_npc_dep_off
+
+    z4_npc_dep_on = render_zone4_party_and_movement_blocks(
+        active_parties=[dep_npc_group],
+        active_location_id="hub",
+        active_location_name="Station Hub",
+        present_characters=[milo, sara],
+        pre_turn=PreTurnAnalysis(spatial_intent="stay", touches_schedule=True, active_speaker_id="milo"),
+        established_cognitions={
+            "milo": CognitionBlock(want="Leave", plan="- Check my schedule and go.", travel_intent="excuse_self"),
+            "sara": CognitionBlock(want="Follow", plan="- Depart with Milo."),
+        },
+        character_states={"milo": _snap("milo", "hub", None), "sara": _snap("sara", "hub", None)},
+        world_timestamp="2094-11-14 14:00",
+        world_edges=edges,
+        location_names=loc_names,
+        non_secret_reachable_location_ids=reachable,
+        user_message="Where are you heading?",
+    )
+    assert "<excused_departure>" in z4_npc_dep_on
+    assert "<character_schedule_context>" in z4_npc_dep_on

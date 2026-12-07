@@ -218,7 +218,7 @@ def _build_status_tags(
 ) -> str:
     tags: list[str] = []
     if paused_note:
-        tags.append(paused_note)
+        tags.append(html.escape(paused_note, quote=False))
     if plan.in_transit:
         tags.append("in transit")
     blocked_reason = _sanitize_blocked_reason(plan, non_secret_reachable_ids)
@@ -255,7 +255,7 @@ def _format_tier1_plan(
         appt, _, complete_dt = lingering[0]
         place = _format_place(appt.location_id, appt.label, location_names, non_secret_reachable_ids)
         current_part = f"At appointment: {place} (until {format_routine_hhmm(complete_dt.hour, complete_dt.minute)})"
-    elif now_dt is not None and plan.routine_entries and not plan.in_transit:
+    elif now_dt is not None and plan.routine_entries and not plan.in_transit and not paused_note:
         cur_entry = _find_current_routine_slot(plan.routine_entries, now_dt)
         if cur_entry is not None and cur_entry.location_id == current_location_id:
             place = _format_place(
@@ -276,15 +276,16 @@ def _format_tier1_plan(
             place = _format_place(
                 nxt_entry.location_id, nxt_entry.label, location_names, non_secret_reachable_ids
             )
-            next_items.append(f"Routine {_format_relative_dt(nxt_dt, now_dt)} at {place}")
+            next_items.append(f"Routine {_format_relative_dt(nxt_dt, now_dt)}: {place}")
 
+    safe_heading = html.escape(heading, quote=False)
     lines: list[str] = []
     if current_part:
-        lines.append(f"- {heading}{tag_suffix}: {current_part}")
+        lines.append(f"- {safe_heading}{tag_suffix}: {current_part}")
         if next_items:
             lines.append(f"  Next: {'; '.join(next_items[:2])}")
     elif next_items:
-        lines.append(f"- {heading}{tag_suffix}: Next — {'; '.join(next_items[:2])}")
+        lines.append(f"- {safe_heading}{tag_suffix}: Next — {'; '.join(next_items[:2])}")
     return lines
 
 
@@ -339,7 +340,7 @@ def _format_tier2_plan(
     if now_dt is not None and plan.routine_entries:
         cur_entry = (
             _find_current_routine_slot(plan.routine_entries, now_dt)
-            if not plan.in_transit
+            if not plan.in_transit and not paused_note
             else None
         )
         today_wd = now_dt.weekday()
@@ -386,7 +387,8 @@ def _format_tier2_plan(
 
     if not body:
         return []
-    return [f"- {heading}{tag_suffix}:", *body]
+    safe_heading = html.escape(heading, quote=False)
+    return [f"- {safe_heading}{tag_suffix}:", *body]
 
 
 def render_cognition_schedule_awareness(
@@ -509,7 +511,7 @@ def cognition_references_schedule(
         if plan is None:
             continue
         stops: list[tuple[str, str | None]] = [
-            *((s.location_id, s.label) for s in plan.route_stops),
+            *((s.location_id, s.label) for s in _active_route_stops(plan)),
             *((a.location_id, a.label) for a in plan.appointments),
             *((r.location_id, r.label) for r in plan.routine_entries),
         ]
@@ -518,11 +520,12 @@ def cognition_references_schedule(
                 loc_id, non_secret_reachable_location_ids
             ):
                 continue
-            if lbl and len(lbl.strip()) >= 4 and lbl.strip().lower() in combined:
-                return True
-            loc_name = loc_names.get(loc_id, "").strip()
-            if len(loc_name) >= 4 and loc_name.lower() in combined:
-                return True
+            for raw_term in (lbl, loc_names.get(loc_id, "")):
+                needle = (raw_term or "").strip().lower()
+                if len(needle) >= 4 and re.search(
+                    rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", combined
+                ):
+                    return True
     return False
 
 
@@ -556,11 +559,14 @@ def _select_zone4_relevant_char_ids(
         if explicit:
             selected.update(explicit)
         else:
-            if pre_turn.active_speaker_id and pre_turn.active_speaker_id in present_ids:
-                selected.add(pre_turn.active_speaker_id)
-            for sid in pre_turn.speaker_order[:2]:
-                if sid in present_ids:
-                    selected.add(sid)
+            fallback_speakers = list(
+                dict.fromkeys(
+                    sid
+                    for sid in (pre_turn.active_speaker_id, *pre_turn.speaker_order)
+                    if sid and sid in present_ids
+                )
+            )[:2]
+            selected.update(fallback_speakers)
 
     for ch in present_characters:
         c_party = find_member_party(active_parties, ch.id)
