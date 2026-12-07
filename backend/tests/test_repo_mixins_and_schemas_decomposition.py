@@ -69,7 +69,7 @@ def test_schema_subpackages_preserve_all_exports_and_transitive_reexports() -> N
     )
 
     assert len(set(char_mod.__all__)) == 62
-    assert len(set(world_mod.__all__)) == 99
+    assert len(set(world_mod.__all__)) == 109
     assert len(set(turn_mod.__all__)) == 73  # 69 defined + 4 transitive
 
     for mod in (char_mod, world_mod, turn_mod):

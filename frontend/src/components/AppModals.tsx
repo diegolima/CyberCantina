@@ -119,6 +119,8 @@ export interface AppModalsProps {
   setEditingPersona: React.Dispatch<React.SetStateAction<PersonaRecord | null>>;
   showNewCampaignModal: boolean;
   setShowNewCampaignModal: React.Dispatch<React.SetStateAction<boolean>>;
+  newCampaignInitialWorldId?: string | null;
+  setNewCampaignInitialWorldId?: React.Dispatch<React.SetStateAction<string | null>>;
   handleSaveNote: (
     noteId: string | null,
     payload: {
@@ -222,6 +224,8 @@ export const AppModals: React.FC<AppModalsProps> = ({
   setEditingPersona,
   showNewCampaignModal,
   setShowNewCampaignModal,
+  newCampaignInitialWorldId,
+  setNewCampaignInitialWorldId,
   handleSaveNote,
   handleDeleteNote,
   handleToggleNoteStar,
@@ -583,6 +587,10 @@ export const AppModals: React.FC<AppModalsProps> = ({
           characters={characters}
           personas={personas}
           initialWorldId={
+            (newCampaignInitialWorldId &&
+              worlds.find(
+                (w) => w.id === newCampaignInitialWorldId && !w.pending_deletion
+              )?.id) ??
             worlds.find((w) => w.id === activeWorld?.id && !w.pending_deletion)?.id ??
             worlds.find((w) => !w.pending_deletion)?.id
           }
@@ -593,7 +601,10 @@ export const AppModals: React.FC<AppModalsProps> = ({
           initialPersonaId={
             personas.find((p) => p.id === activePersona?.id)?.id ?? personas[0]?.id
           }
-          onClose={() => setShowNewCampaignModal(false)}
+          onClose={() => {
+            setNewCampaignInitialWorldId?.(null);
+            setShowNewCampaignModal(false);
+          }}
           onSuggestMovementPlan={(worldId, payload) =>
             api.suggestWorldMovementPlan(worldId, payload)
           }
@@ -611,6 +622,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             const p = payload.persona_id
               ? personas.find((item) => item.id === payload.persona_id) ?? null
               : null;
+            setNewCampaignInitialWorldId?.(null);
             setShowNewCampaignModal(false);
             onLaunchCampaign(created, w, c, p);
           }}

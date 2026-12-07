@@ -281,3 +281,77 @@ export interface WorldMapReimagineRequest {
   map_description: string;
   location_count?: number;
 }
+
+export type CampaignSaveWorldMode = "save_as" | "update_existing";
+
+export type CampaignSaveWorldDisabledReason =
+  | "seeded_world"
+  | "frozen_cow"
+  | "not_owner";
+
+export interface CampaignSaveWorldCounts {
+  locations: number;
+  containers: number;
+  edges: number;
+  lore_nodes: number;
+  props: number;
+  major_events: number;
+}
+
+export interface CampaignSaveWorldDelta {
+  locations_added: number;
+  locations_removed: number;
+  containers_added: number;
+  edges_added: number;
+  edges_removed: number;
+  lore_added: number;
+  lore_removed: number;
+  props_added_or_edited: number;
+}
+
+export interface CampaignSaveWorldLinkedCharSummary {
+  id: string;
+  name: string;
+}
+
+export interface CampaignSaveWorldBrokenArtifactLink {
+  character_id: string;
+  character_name: string;
+  item_name: string;
+  artifact_title: string;
+}
+
+export interface CampaignSaveWorldUpdateImpact {
+  linked_characters: CampaignSaveWorldLinkedCharSummary[];
+  other_campaigns_count: number;
+  broken_artifact_links: CampaignSaveWorldBrokenArtifactLink[];
+}
+
+export interface CampaignSaveWorldPreviewResponse {
+  campaign_id: string;
+  source_world_id: string;
+  source_world_name: string;
+  suggested_copy_name: string;
+  can_update_existing: boolean;
+  update_disabled_reason: CampaignSaveWorldDisabledReason | null;
+  current_world_timestamp: string;
+  base_starting_timestamp: string;
+  unlock_lore: boolean;
+  counts: CampaignSaveWorldCounts;
+  delta: CampaignSaveWorldDelta;
+  validation_errors: string[];
+  update_impact: CampaignSaveWorldUpdateImpact | null;
+}
+
+export interface CampaignSaveWorldRequest {
+  mode: CampaignSaveWorldMode;
+  name: string;
+  include_major_events: boolean;
+  use_current_clock: boolean;
+}
+
+export interface CampaignSaveWorldResponse {
+  world: WorldRecord;
+  mode: CampaignSaveWorldMode;
+  major_events_included: number;
+}

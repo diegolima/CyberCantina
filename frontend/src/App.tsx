@@ -274,6 +274,10 @@ const AppShell: React.FC = () => {
               layout.closeOverlays();
               shellModals.setIsPartyModalOpen(true);
             }}
+            onSaveWorldToLibrary={
+              bundle ? () => shellModals.setIsSaveWorldModalOpen(true) : undefined
+            }
+            isSaveWorldDisabled={isCampaignMutatingLocked}
             onExportCampaign={
               bundle ? () => shellModals.setExportingCampaign(bundle.campaign) : undefined
             }
@@ -579,6 +583,10 @@ const AppShell: React.FC = () => {
               }
               onRemoveLeafAddedCharacter={catalog.handleRemoveLeafAddedCharacter}
               onOpenMechanicsHelp={shellModals.handleOpenMechanicsGuide}
+              onSaveWorldToLibrary={() =>
+                shellModals.setIsSaveWorldModalOpen(true)
+              }
+              dismissFullMapNonce={shellModals.dismissFullMapNonce}
               isMutatingLocked={isCampaignMutatingLocked}
             />
           )}

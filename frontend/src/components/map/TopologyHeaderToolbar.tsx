@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Compass,
   FolderOpen,
+  Globe,
   LayoutGrid,
   Save,
   Search,
@@ -53,6 +54,8 @@ export interface TopologyHeaderToolbarProps {
   isConsistencyPanelOpen?: boolean;
   onToggleConsistencyPanel?: () => void;
   consistencyPopover?: React.ReactNode;
+  onSaveWorldToLibrary?: () => void;
+  isSaveWorldLocked?: boolean;
 }
 
 export const TopologyHeaderToolbar: React.FC<TopologyHeaderToolbarProps> = ({
@@ -88,6 +91,8 @@ export const TopologyHeaderToolbar: React.FC<TopologyHeaderToolbarProps> = ({
   isConsistencyPanelOpen = false,
   onToggleConsistencyPanel,
   consistencyPopover = null,
+  onSaveWorldToLibrary,
+  isSaveWorldLocked = false,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -466,6 +471,26 @@ export const TopologyHeaderToolbar: React.FC<TopologyHeaderToolbarProps> = ({
             >
               <Sparkles size={13} />
               <span className="map-toolbar-btn-label">Re-imagine Map</span>
+            </button>
+          )}
+
+          {onSaveWorldToLibrary && (
+            <button
+              type="button"
+              className="btn btn-cyan map-toolbar-action-btn"
+              disabled={effectiveDirty || isSaveWorldLocked}
+              onClick={onSaveWorldToLibrary}
+              title={
+                effectiveDirty
+                  ? "Save unsaved map edits first before saving world to library"
+                  : isSaveWorldLocked
+                  ? "Wait for the active turn to finish before saving the world"
+                  : "Save campaign world snapshot to World Library"
+              }
+              aria-label="Save World to Library"
+            >
+              <Globe size={13} />
+              <span className="map-toolbar-btn-label">Save World</span>
             </button>
           )}
 

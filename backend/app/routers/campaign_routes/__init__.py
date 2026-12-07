@@ -93,6 +93,10 @@ from app.routers.campaign_routes.chapter_routes import (
     merge_campaign_chapters,
     delete_campaign_chapter,
 )
+from app.routers.campaign_routes.save_world_routes import (
+    get_campaign_save_world_preview,
+    save_world_from_campaign,
+)
 
 __all__ = [
     "logger",
@@ -167,4 +171,6 @@ __all__ = [
     "split_campaign_chapter",
     "merge_campaign_chapters",
     "delete_campaign_chapter",
+    "get_campaign_save_world_preview",
+    "save_world_from_campaign",
 ]

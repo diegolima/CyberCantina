@@ -179,7 +179,7 @@ flowchart TD
 | :--- | ---: | :--- |
 | `App` | 1 | `api`, `components (root)`, `components/shared`, `components/story`, `hooks`, `providers`, `types`, `utils` |
 | `api` | 17 | `types` |
-| `components (root)` | 28 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/newCampaign`, `components/party`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
+| `components (root)` | 29 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/newCampaign`, `components/party`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/auth` | 20 | `api`, `components (root)`, `components/chat`, `components/models`, `components/prompts`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/chat` | 47 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
@@ -193,7 +193,7 @@ flowchart TD
 | `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 18 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
-| `components/world` | 33 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/world` | 34 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 12 | `api`, `providers`, `types`, `utils` |
 | `local` | 8 | `types` |
 | `main` | 1 | `App`, `styles.css` |

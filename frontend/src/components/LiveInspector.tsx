@@ -132,6 +132,8 @@ interface LiveInspectorProps {
   onOpenAddCharacterModal?: () => void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  onSaveWorldToLibrary?: () => void;
+  dismissFullMapNonce?: number;
   defaultElsewhereOpen?: boolean;
   isMutatingLocked?: boolean;
 }
@@ -161,6 +163,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   onOpenAddCharacterModal,
   onRemoveLeafAddedCharacter,
   onOpenMechanicsHelp,
+  onSaveWorldToLibrary,
+  dismissFullMapNonce = 0,
   defaultElsewhereOpen = false,
   isMutatingLocked = false,
 }) => {
@@ -188,6 +192,15 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     setFullMapDirty(false);
     afterClose?.();
   };
+
+  useEffect(() => {
+    if (dismissFullMapNonce > 0) {
+      pendingFullMapAfterCloseRef.current = null;
+      setShowFullMap(false);
+      setFullMapOpenIntent(null);
+      setFullMapDirty(false);
+    }
+  }, [dismissFullMapNonce]);
 
   useEffect(() => {
     if (!showFullMap) {
@@ -632,6 +645,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 onTogglePropReveal={onToggleCampaignPropReveal}
                 onTransferProp={onTransferCampaignProp}
                 isMutatingLocked={isMutatingLocked}
+                onSaveWorldToLibrary={onSaveWorldToLibrary}
+                isSaveWorldLocked={isMutatingLocked}
                 visitedContainerIds={bundle.current_world_snapshot.visited_container_ids ?? []}
                 parties={activeParties}
                 characterStates={bundle.character_states ?? {}}

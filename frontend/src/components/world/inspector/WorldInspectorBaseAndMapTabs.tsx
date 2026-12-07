@@ -208,6 +208,7 @@ export interface WorldInspectorMapTabProps {
     topicId: MechanicsTopicId,
     returnTarget: CodexReturnTarget
   ) => void;
+  onSaveWorldToLibrary?: () => void;
 }
 
 export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
@@ -257,6 +258,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   onToggleCampaignPropReveal,
   onTransferCampaignProp,
   onOpenInternalMechanicsHelp,
+  onSaveWorldToLibrary,
 }) => (
   <div
     style={{
@@ -390,6 +392,8 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
           onRequestClose={isCampaignMode ? onRequestClose : undefined}
           onChangeGraph={isCampaignMode ? undefined : onChangeGraph}
           onReimagineMap={isCampaignMode ? undefined : onOpenReimagine}
+          onSaveWorldToLibrary={isCampaignMode ? onSaveWorldToLibrary : undefined}
+          isSaveWorldLocked={isMutatingLocked}
           onOpenMechanicsHelp={(topicId) =>
             onOpenInternalMechanicsHelp(topicId, {
               kind: "tab",

@@ -4,6 +4,7 @@ import {
   BookOpen,
   Download,
   Flame,
+  Globe,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -43,6 +44,8 @@ export interface AppSidebarProps {
   partyCount?: number;
   isPartyOpen?: boolean;
   onOpenParty?: () => void;
+  onSaveWorldToLibrary?: () => void;
+  isSaveWorldDisabled?: boolean;
   onExportCampaign?: () => void;
   notes: UserNote[];
   showNotesFlyout: boolean;
@@ -80,6 +83,8 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   partyCount,
   isPartyOpen = false,
   onOpenParty,
+  onSaveWorldToLibrary,
+  isSaveWorldDisabled = false,
   onExportCampaign,
   notes,
   showNotesFlyout,
@@ -392,6 +397,27 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <span className="sidebar-nav-count">{partyCount}</span>
             )}
           </button>
+          {onSaveWorldToLibrary && (
+            <button
+              type="button"
+              className="sidebar-nav-item"
+              disabled={isSaveWorldDisabled}
+              onClick={() => {
+                onCloseOverlay?.();
+                onSaveWorldToLibrary();
+              }}
+              title={
+                isSaveWorldDisabled
+                  ? "Wait for the active turn to finish before saving the world"
+                  : "Save campaign world snapshot to World Library"
+              }
+            >
+              <span className="sidebar-nav-item-main">
+                <Globe size={15} color="var(--accent-cyan)" />
+                <span>Save World</span>
+              </span>
+            </button>
+          )}
           {onExportCampaign && (
             <button
               type="button"

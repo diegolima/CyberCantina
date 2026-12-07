@@ -165,6 +165,8 @@ export interface SpatialTopologyViewProps {
   characterRecords?: Record<string, CharacterRecord>;
   worldTimestamp?: string | null;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  onSaveWorldToLibrary?: () => void;
+  isSaveWorldLocked?: boolean;
 }
 
 const EMPTY_CONTAINERS: LocationContainer[] = [];
@@ -572,6 +574,8 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
         consistencyErrorCount={canInspectConsistency ? proj.worldConsistencySummary.totalErrors : 0}
         isConsistencyPanelOpen={canInspectConsistency && isConsistencyPanelOpen}
         onToggleConsistencyPanel={canInspectConsistency ? () => setIsConsistencyPanelOpen((prev) => !prev) : undefined}
+        onSaveWorldToLibrary={props.onSaveWorldToLibrary}
+        isSaveWorldLocked={props.isSaveWorldLocked ?? isMutatingLocked}
         consistencyPopover={
           canInspectConsistency ? (
             <MapConsistencyPanel

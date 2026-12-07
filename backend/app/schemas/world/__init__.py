@@ -111,6 +111,18 @@ from app.schemas.world.records import (
     CampaignContainerLoreUpdatePayload,
     CampaignLocationPropsUpdatePayload,
 )
+from app.schemas.world.save_from_campaign import (
+    CampaignSaveWorldBrokenArtifactLink,
+    CampaignSaveWorldCounts,
+    CampaignSaveWorldDelta,
+    CampaignSaveWorldDisabledReason,
+    CampaignSaveWorldLinkedCharSummary,
+    CampaignSaveWorldMode,
+    CampaignSaveWorldPreviewResponse,
+    CampaignSaveWorldRequest,
+    CampaignSaveWorldResponse,
+    CampaignSaveWorldUpdateImpact,
+)
 
 __all__ = [
     "WALKING_METERS_PER_MINUTE",
@@ -212,4 +224,14 @@ __all__ = [
     "CampaignLocationLoreUpdatePayload",
     "CampaignContainerLoreUpdatePayload",
     "CampaignLocationPropsUpdatePayload",
+    "CampaignSaveWorldMode",
+    "CampaignSaveWorldDisabledReason",
+    "CampaignSaveWorldCounts",
+    "CampaignSaveWorldDelta",
+    "CampaignSaveWorldLinkedCharSummary",
+    "CampaignSaveWorldBrokenArtifactLink",
+    "CampaignSaveWorldUpdateImpact",
+    "CampaignSaveWorldPreviewResponse",
+    "CampaignSaveWorldRequest",
+    "CampaignSaveWorldResponse",
 ]

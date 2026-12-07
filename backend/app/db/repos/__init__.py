@@ -55,10 +55,12 @@ from app.db.repos.turns import (
 )
 from app.db.repos.world_locations import WorldLocationsMixin
 from app.db.repos.worlds import (
+    SaveWorldValidationError,
     WorldsCreateMixin,
     WorldsMediaMixin,
     WorldsMixin,
     WorldsReadMixin,
+    WorldsSaveFromCampaignMixin,
     WorldsUpdateGraphMixin,
     WorldsUpdateMixin,
 )
@@ -73,10 +75,10 @@ __all__ = [
     "ChloromancerMixin", "ForbiddenMovementPlanError", "GmChatMixin",
     "LeafCharacterRemovalForbiddenError", "MediaAssetsMixin", "NotesMixin", "PersonasMixin",
     "PromptPresetsMixin", "RepositoryBase", "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
-    "SchemaInitMixin", "SystemPromptsMixin", "ThemesMixin", "TurnsBranchesMixin", "TurnsBundlesMixin",
+    "SaveWorldValidationError", "SchemaInitMixin", "SystemPromptsMixin", "ThemesMixin", "TurnsBranchesMixin", "TurnsBundlesMixin",
     "TurnsEpisodesRollbackMixin", "TurnsHydrationMixin", "TurnsPostClerkMixin",
     "TurnsSaveMixin", "UNSET", "WEBAUTHN_CHALLENGE_TTL_SECONDS", "WorldLocationsMixin",
     "WorldsCreateMixin", "WorldsMediaMixin", "WorldsMixin", "WorldsReadMixin",
-    "WorldsUpdateGraphMixin", "WorldsUpdateMixin", "_dump_provenance_json",
+    "WorldsSaveFromCampaignMixin", "WorldsUpdateGraphMixin", "WorldsUpdateMixin", "_dump_provenance_json",
     "_location_lore_vector_fields", "slugify_tag", "utc_now_iso",
 ]

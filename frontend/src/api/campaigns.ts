@@ -2,6 +2,9 @@ import type {
   AddCampaignCharacterPayload,
   CampaignMajorEventUpdatePayload,
   CampaignRecord,
+  CampaignSaveWorldPreviewResponse,
+  CampaignSaveWorldRequest,
+  CampaignSaveWorldResponse,
   CampaignStateBundle,
   CampaignWorldSettings,
   CharacterChoiceSet,
@@ -512,6 +515,26 @@ export const campaignsApi = {
         method: "POST",
         body: JSON.stringify(payload),
         signal,
+      }
+    ),
+
+  getCampaignSaveWorldPreview: (campaignId: string, signal?: AbortSignal) =>
+    fetchJson<CampaignSaveWorldPreviewResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/save-world-preview`,
+      {
+        signal,
+      }
+    ),
+
+  saveWorldFromCampaign: (
+    campaignId: string,
+    payload: CampaignSaveWorldRequest
+  ) =>
+    fetchJson<CampaignSaveWorldResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/save-world`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
       }
     ),
 };

@@ -62,6 +62,8 @@ export function useCampaignShellModals({
   const [isAddCharacterModalOpen, setIsAddCharacterModalOpen] = useState(false);
   const [exportingCampaign, setExportingCampaign] =
     useState<CampaignRecord | null>(null);
+  const [isSaveWorldModalOpen, setIsSaveWorldModalOpen] = useState(false);
+  const [dismissFullMapNonce, setDismissFullMapNonce] = useState(0);
 
   // Register campaign-level ephemeral overlays & mobile/tablet drawers with browser Back stack.
   useOverlayBackHandler({
@@ -159,6 +161,7 @@ export function useCampaignShellModals({
     setScrollTargetTurn(null);
     setIsPartyModalOpen(false);
     setExportingCampaign(null);
+    setIsSaveWorldModalOpen(false);
     layout.closeOverlays();
   }, [layout.closeOverlays, setPendingLocationOverrideId]);
 
@@ -251,6 +254,10 @@ export function useCampaignShellModals({
     setIsAddCharacterModalOpen,
     exportingCampaign,
     setExportingCampaign,
+    isSaveWorldModalOpen,
+    setIsSaveWorldModalOpen,
+    dismissFullMapNonce,
+    setDismissFullMapNonce,
     resetCampaignUiState,
     handleOpenMechanicsGuide,
     handleZoomToStoryTurn,

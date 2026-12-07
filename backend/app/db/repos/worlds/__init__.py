@@ -10,11 +10,16 @@ from app.db.repos.worlds.read import (
     _canonical_lore_tuples,
     _world_payload_differs,
 )
+from app.db.repos.worlds.save_from_campaign import (
+    SaveWorldValidationError,
+    WorldsSaveFromCampaignMixin,
+)
 from app.db.repos.worlds.update import WorldsUpdateMixin
 from app.db.repos.worlds.update_graph import WorldsUpdateGraphMixin
 
 
 class WorldsMixin(
+    WorldsSaveFromCampaignMixin,
     WorldsMediaMixin,
     WorldsUpdateMixin,
     WorldsUpdateGraphMixin,
@@ -25,10 +30,12 @@ class WorldsMixin(
 
 
 __all__ = [
+    "SaveWorldValidationError",
     "WorldsCreateMixin",
     "WorldsMediaMixin",
     "WorldsMixin",
     "WorldsReadMixin",
+    "WorldsSaveFromCampaignMixin",
     "WorldsUpdateGraphMixin",
     "WorldsUpdateMixin",
     "_canonical_lore_tuples",

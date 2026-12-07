@@ -149,6 +149,7 @@ export interface WorldInspectorModalProps {
     payload: MovementPlanSuggestPayload
   ) => Promise<MovementPlanSuggestResponse>;
   onOpenPartyModal?: (focusPartyId?: string) => void;
+  onSaveWorldToLibrary?: () => void;
 }
 
 export function createInitialWorldGlobalRules(

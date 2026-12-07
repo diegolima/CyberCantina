@@ -21,6 +21,7 @@ import { getActiveParties } from "../utils/partyHelpers";
 import { resolveActiveCampaignCharacterStates } from "../utils/mapPresence";
 import { AppModals } from "./AppModals";
 import { ExportCampaignModal } from "./ExportCampaignModal";
+import { SaveWorldFromCampaignModal } from "./SaveWorldFromCampaignModal";
 import { AddCampaignCharacterModal } from "./inspector/AddCampaignCharacterModal";
 import { PartyManagementModal } from "./party/PartyManagementModal";
 import { NavigationGuardModal } from "./shared/NavigationGuardModal";
@@ -189,6 +190,39 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         />
       )}
 
+      {/* Save World to Library from Running Campaign Modal */}
+      {bundle && shellModals.isSaveWorldModalOpen && (
+        <SaveWorldFromCampaignModal
+          campaignId={bundle.campaign.id}
+          isOpen={shellModals.isSaveWorldModalOpen}
+          onClose={() => shellModals.setIsSaveWorldModalOpen(false)}
+          onWorldSaved={async (result) => {
+            const wList = await api.listWorlds();
+            catalog.setWorlds(wList);
+            if (result.mode === "update_existing") {
+              const cList = await api.listCharacters();
+              catalog.setCharacters(cList);
+            }
+          }}
+          onEditSavedWorld={(savedWorld) => {
+            shellModals.setIsSaveWorldModalOpen(false);
+            shellModals.setCampaignWorldSheetTab(null);
+            shellModals.setCodexFocusRequest(null);
+            shellModals.setDismissFullMapNonce((n) => n + 1);
+            auth.handleCloseCampaign();
+            catalog.setInspectingWorld(savedWorld);
+          }}
+          onStartNewCampaignWithWorld={(savedWorld) => {
+            shellModals.setIsSaveWorldModalOpen(false);
+            shellModals.setCampaignWorldSheetTab(null);
+            shellModals.setCodexFocusRequest(null);
+            shellModals.setDismissFullMapNonce((n) => n + 1);
+            catalog.setNewCampaignInitialWorldId(savedWorld.id);
+            catalog.setShowNewCampaignModal(true);
+          }}
+        />
+      )}
+
       {/* Lifted Campaign World Sheet / Codex Modal (rendered outside inspector container) */}
       {bundle &&
         campaignWorld &&
@@ -295,6 +329,9 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               api.suggestCampaignMovementPlan(bundle.campaign.id, payload)
             }
             onOpenPartyModal={shellModals.handleOpenPartyModal}
+            onSaveWorldToLibrary={() =>
+              shellModals.setIsSaveWorldModalOpen(true)
+            }
             onClose={() => {
               shellModals.setCampaignWorldSheetTab(null);
               shellModals.setCodexFocusRequest(null);
@@ -479,6 +516,8 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         setEditingPersona={catalog.setEditingPersona}
         showNewCampaignModal={catalog.showNewCampaignModal}
         setShowNewCampaignModal={catalog.setShowNewCampaignModal}
+        newCampaignInitialWorldId={catalog.newCampaignInitialWorldId}
+        setNewCampaignInitialWorldId={catalog.setNewCampaignInitialWorldId}
         handleSaveNote={catalog.handleSaveNote}
         handleDeleteNote={catalog.handleDeleteNote}
         handleToggleNoteStar={catalog.handleToggleNoteStar}

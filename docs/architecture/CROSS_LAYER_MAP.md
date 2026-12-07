@@ -85,6 +85,8 @@
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_prop_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/transfer` | `app.routers.campaign_routes.spatial_routes.transfer_campaign_prop` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/save-world` | `app.routers.campaign_routes.save_world_routes.save_world_from_campaign` | `CampaignSaveWorldResponse` | `frontend/src/api/campaigns.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/save-world-preview` | `app.routers.campaign_routes.save_world_routes.get_campaign_save_world_preview` | `CampaignSaveWorldPreviewResponse` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/state` | `app.routers.campaign_routes.crud_and_state.get_campaign_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns` | `app.routers.campaign_routes.turn_streaming.submit_campaign_turn_sync` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `DELETE` | `/api/campaigns/{campaign_id}/turns/last` | `app.routers.campaign_routes.crud_and_state.delete_campaign_last_turn` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -430,6 +432,8 @@ erDiagram
 | `backend/app/db/repos/worlds/create.py` | World draft persistence and async pre-embedding creation mixin. |
 | `backend/app/db/repos/worlds/media.py` | World media attachment CRUD, hydration, ownership, and delete-impact queries. |
 | `backend/app/db/repos/worlds/read.py` | World read queries, scoped lore/prop hydration, and payload diff helpers. |
+| `backend/app/db/repos/worlds/save_from_campaign.py` | Persist an active campaign branch's evolved world state via Save As or CoW Update Existing. |
+| `backend/app/db/repos/worlds/save_from_campaign_preview.py` | Preview, eligibility, and spoiler-safe projection helpers for saving a campaign world. |
 | `backend/app/db/repos/worlds/update.py` | World CoW update orchestrators and pending-deletion lifecycle operations. |
 | `backend/app/db/repos/worlds/update_graph.py` | Connection-scoped world graph and lore replacement helpers for update_world. |
 
@@ -781,6 +785,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/chapter_routes.py` | REST and SSE streaming endpoints for user-defined campaign chapters. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
+| `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
 | `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
@@ -833,6 +838,7 @@ erDiagram
 | `backend/app/schemas/world/edges_and_directions.py` | Edge distance, speed, compass direction, and lore-category normalizers. |
 | `backend/app/schemas/world/entities.py` | Core persisted world topology, lore, prop, container, and edge entities. |
 | `backend/app/schemas/world/records.py` | Top-level world records, commit payloads, and campaign lore/prop update DTOs. |
+| `backend/app/schemas/world/save_from_campaign.py` | Schemas for saving an active campaign's evolved world state to the World Library. |
 | `backend/app/schemas/world/validation_and_unsupported.py` | Spatial hierarchy validators, reachability checks, and unsupported-field cleaners. |
 
 #### `app.security`
@@ -948,6 +954,7 @@ erDiagram
 | `frontend/src/components/PersonaMediaTab.tsx` |
 | `frontend/src/components/PromptPresetsManager.tsx` |
 | `frontend/src/components/RelaySidebarBadge.tsx` |
+| `frontend/src/components/SaveWorldFromCampaignModal.tsx` |
 | `frontend/src/components/SeedUpdateModal.tsx` |
 | `frontend/src/components/SettingsModal.tsx` |
 | `frontend/src/components/SpatialTopologyView.tsx` |
@@ -1306,6 +1313,7 @@ erDiagram
 | `frontend/src/components/world/mechanics/CodexMechanicsDetail.tsx` |
 | `frontend/src/components/world/mechanics/mechanicsCatalog.ts` |
 | `frontend/src/components/world/mechanics/mechanicsHelpers.ts` |
+| `frontend/src/components/world/saveWorldFromCampaignHelpers.ts` |
 | `frontend/src/components/world/worldDraftMappers.ts` |
 
 #### `hooks`

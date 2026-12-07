@@ -80,6 +80,9 @@ export function useWorkspaceCatalogAndNotes({
     null
   );
   const [showNewCampaignModal, setShowNewCampaignModal] = useState(false);
+  const [newCampaignInitialWorldId, setNewCampaignInitialWorldId] = useState<
+    string | null
+  >(null);
 
   const [showCharWizard, setShowCharWizard] = useState(false);
   const [showWorldWizard, setShowWorldWizard] = useState(false);
@@ -473,6 +476,8 @@ export function useWorkspaceCatalogAndNotes({
     setEditingPersona,
     showNewCampaignModal,
     setShowNewCampaignModal,
+    newCampaignInitialWorldId,
+    setNewCampaignInitialWorldId,
     showCharWizard,
     setShowCharWizard,
     showWorldWizard,

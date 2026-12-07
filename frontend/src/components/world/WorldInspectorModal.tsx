@@ -69,6 +69,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     onPatchCharacterMovementPlan,
     onSuggestMovementPlan,
     onOpenPartyModal,
+    onSaveWorldToLibrary,
   } = props;
 
   const s = useWorldInspectorState(props);
@@ -186,6 +187,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onToggleCampaignPropReveal={onToggleCampaignPropReveal}
             onTransferCampaignProp={onTransferCampaignProp}
             onOpenInternalMechanicsHelp={s.handleOpenInternalMechanicsHelp}
+            onSaveWorldToLibrary={onSaveWorldToLibrary}
           />
 
           <WorldCodexTab
