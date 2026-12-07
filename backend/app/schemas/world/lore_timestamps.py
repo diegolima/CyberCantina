@@ -19,8 +19,8 @@ _CUSTOM_CALENDAR_SUFFIX_RE = re.compile(r"\s*\(\+\d+m\)$")
 _TRAILING_TIME_RE = re.compile(r"[\s,T]+\d{1,2}:\d{2}(?::\d{2})?$")
 
 
-def normalize_lore_event_timestamp(value: Any) -> str | None:
-    """Normalize an optional lore `event_timestamp` string (blank -> None, clamped to 64 chars)."""
+def normalize_lore_event_timestamp(value: Any, *, strict: bool = True) -> str | None:
+    """Normalize an optional lore `event_timestamp` string (blank -> None, clamped or rejected at 64 chars)."""
     if value is None:
         return None
     if not isinstance(value, str):
@@ -29,9 +29,11 @@ def normalize_lore_event_timestamp(value: Any) -> str | None:
     if not cleaned:
         return None
     if len(cleaned) > MAX_LORE_EVENT_TIMESTAMP_LENGTH:
-        raise ValueError(
-            f"Lore event timestamp must be at most {MAX_LORE_EVENT_TIMESTAMP_LENGTH} characters."
-        )
+        if strict:
+            raise ValueError(
+                f"Lore event timestamp must be at most {MAX_LORE_EVENT_TIMESTAMP_LENGTH} characters."
+            )
+        return cleaned[:MAX_LORE_EVENT_TIMESTAMP_LENGTH].strip() or None
     return cleaned
 
 

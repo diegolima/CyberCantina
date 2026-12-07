@@ -191,7 +191,7 @@ async def _persist_major_event(ctx: ClerkTurnContext) -> MajorEventRecord | None
         return None
     me_spec = ctx.world_delta.major_event
     date_label = extract_world_date_label(ctx.new_timestamp)
-    event_timestamp = normalize_lore_event_timestamp(ctx.new_timestamp) or (date_label or None)
+    event_timestamp = normalize_lore_event_timestamp(ctx.new_timestamp, strict=False) or (date_label or None)
     _, raw_ev_title = strip_legacy_major_event_date_prefix(
         me_spec.evocative_title.strip(),
         known_date_label=date_label,

@@ -575,5 +575,107 @@ describe("History Lore & Major Events UI integration", () => {
     );
     expect(shownOverrideHtml).toContain("time-travel / alternate timeline");
     expect(shownOverrideHtml).toContain("3 entries after 2094-11-14 23:15");
+    expect(shownOverrideHtml).toContain("Advance starting clock");
+    expect(shownOverrideHtml).toContain("map and location states snapshot as-is");
+  });
+
+  it("omits deleted/reclassified turn Major Events, routes standalone Codex entries cleanly, and omits Major Event on Containers", () => {
+    const { bundle, world } = makeStoryFixture();
+    // Mark standalone Location history Major Event (created_at_turn_id=t1, NO post_turn.major_event)
+    const standaloneBundle: CampaignStateBundle = {
+      ...bundle,
+      active_branch_turns: [bundle.active_branch_turns[0], { ...bundle.active_branch_turns[1], post_turn: null }],
+      world_lore_nodes: (bundle.world_lore_nodes ?? []).map((ln) =>
+        // Reclassify Turn 1's linked lore away from major event -> omitted from buildStoryMajorEvents
+        ln.id === "wl_camp_1" ? { ...ln, category: "rumor", event_timestamp: null, is_major_event: false } : ln
+      ),
+    };
+    const itemsAfterReclassify = buildStoryMajorEvents(standaloneBundle);
+    expect(itemsAfterReclassify.some((i) => i.loreNodeId === "wl_camp_1")).toBe(false);
+
+    // Tombstone/delete Turn 2's location lore node (loc_me_2) -> t2 post_turn.major_event omitted
+    const tombstonedLocBundle: CampaignStateBundle = {
+      ...bundle,
+      visible_locations: bundle.visible_locations.map((l) => ({ ...l, lore_nodes: [] })),
+    };
+    const itemsAfterTombstone = buildStoryMajorEvents(tombstonedLocBundle);
+    expect(itemsAfterTombstone.some((i) => i.turnId === "t2")).toBe(false);
+
+    // Standalone campaign Location Major Event with created_at_turn_id="t1" but hasTurnMajorEventRecord=false
+    const standaloneLocItem = buildStoryMajorEvents({
+      ...bundle,
+      active_branch_turns: bundle.active_branch_turns.map((t) => ({ ...t, post_turn: null })),
+    }).find((i) => i.loreNodeId === "loc_me_2");
+    expect(standaloneLocItem).toBeDefined();
+    expect(standaloneLocItem?.hasTurnMajorEventRecord).toBe(false);
+
+    const standaloneHtml = ReactDOMServer.renderToStaticMarkup(
+      <StoryMajorEventsTab
+        majorEvents={[standaloneLocItem!]}
+        unlockLore={true}
+        isMutatingLocked={false}
+        expandedMajorEventKey={standaloneLocItem!.key}
+        onToggleExpand={noop}
+        onZoomToTurn={noop}
+        onUpdateMajorEvent={async () => {}}
+        onDeleteMajorEvent={async () => {}}
+        onOpenInCodex={noop}
+      />
+    );
+    expect(standaloneHtml).toContain("Edit / Remove in Codex");
+    expect(standaloneHtml).not.toContain("Delete &amp; Revert");
+
+    // Verify MapLoreSection in mode="editor" renders date + Major Event badges on Location collapsed card
+    const locEditorHtml = ReactDOMServer.renderToStaticMarkup(
+      <MapLoreSection
+        mode="editor"
+        isMutatingLocked={false}
+        targetId="loc1"
+        targetName="Sunstone Plaza"
+        worldId={world.id}
+        scopeLabel="Location Lore"
+        emptyText="None"
+        entityKind="location"
+        canEditDraftLore={true}
+        savedInDb={true}
+        loreList={bundle.visible_locations[0].lore_nodes ?? []}
+        onDraftUpdate={noop}
+      />
+    );
+    expect(locEditorHtml).toContain("1420-05-11");
+    expect(locEditorHtml).toContain("Major Event");
+
+    // Verify Container MapLoreSection omits Major Event even in campaign GM form/cards
+    const contCampaignHtml = ReactDOMServer.renderToStaticMarkup(
+      <MapLoreSection
+        mode="campaign"
+        isMutatingLocked={false}
+        targetId="cont_ward"
+        targetName="Old Quarter"
+        worldId={world.id}
+        scopeLabel="Container Lore"
+        emptyText="None"
+        entityKind="container"
+        canEditDraftLore={false}
+        savedInDb={true}
+        unlockLore={true}
+        loreList={[
+          {
+            id: "cont_hist_1",
+            world_id: world.id,
+            container_id: "cont_ward",
+            title: "Quarter Flooding",
+            category: "history",
+            content: "Dam burst.",
+            entity_tags: ["flood"],
+            event_timestamp: "1409-03-02",
+            is_major_event: true,
+          },
+        ]}
+        onCampaignSave={noop}
+      />
+    );
+    expect(contCampaignHtml).toContain("1409-03-02");
+    expect(contCampaignHtml).not.toContain("Major Event");
   });
 });

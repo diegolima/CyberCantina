@@ -143,7 +143,7 @@ class CampaignLoreEntriesMixin:
         """Insert a branch-safe Phase 5 Clerk history Major Event (world or location) and embed it."""
         clean_title = title.strip()[:120] or "Major World Event"
         clean_content = content.strip()[:2000] or clean_title
-        clean_ts = normalize_lore_event_timestamp(event_timestamp)
+        clean_ts = normalize_lore_event_timestamp(event_timestamp, strict=False)
         clean_tags = normalize_and_validate_entity_tags(
             keywords,
             strict=False,

@@ -237,7 +237,7 @@ class GmWorldLoreDraftLLMOutput(BaseModel):
             out["event_timestamp"] = None
             out["is_major_event"] = False
         else:
-            ev_ts = normalize_lore_event_timestamp(out.get("event_timestamp"))
+            ev_ts = normalize_lore_event_timestamp(out.get("event_timestamp"), strict=False)
             out["event_timestamp"] = ev_ts
             out["is_major_event"] = bool(out.get("is_major_event", False))
         return out

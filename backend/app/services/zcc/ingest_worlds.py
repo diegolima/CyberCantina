@@ -196,7 +196,7 @@ def _insert_world_containers_and_lore(
                     strict=False,
                 )
                 c_ev_ts = (
-                    normalize_lore_event_timestamp(c_lore.get("event_timestamp"))
+                    normalize_lore_event_timestamp(c_lore.get("event_timestamp"), strict=False)
                     if clean_c_cat == "history"
                     else None
                 )
@@ -321,7 +321,7 @@ def _insert_world_locations_and_lore(
             )
             ll_is_major = 1 if (clean_ll_cat == "history" and bool(loc_lore.get("is_major_event"))) else 0
             ll_ev_ts = (
-                normalize_lore_event_timestamp(loc_lore.get("event_timestamp"))
+                normalize_lore_event_timestamp(loc_lore.get("event_timestamp"), strict=False)
                 if clean_ll_cat == "history"
                 else None
             )
@@ -388,7 +388,7 @@ def _insert_world_lore_props_and_edges(
         )
         wl_is_major = 1 if (clean_wl_cat == "history" and bool(w_lore.get("is_major_event"))) else 0
         wl_ev_ts = (
-            normalize_lore_event_timestamp(w_lore.get("event_timestamp"))
+            normalize_lore_event_timestamp(w_lore.get("event_timestamp"), strict=False)
             if clean_wl_cat == "history"
             else None
         )

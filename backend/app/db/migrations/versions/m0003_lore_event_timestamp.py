@@ -31,9 +31,9 @@ def _resolve_backfill_timestamp(
     fallback_date_label: str | None = None,
 ) -> str | None:
     """Prefer full turn world_timestamp when it matches the stripped date prefix."""
-    clean_turn_ts = normalize_lore_event_timestamp(turn_timestamp)
-    clean_prefix = normalize_lore_event_timestamp(stripped_prefix)
-    clean_fallback = normalize_lore_event_timestamp(fallback_date_label)
+    clean_turn_ts = normalize_lore_event_timestamp(turn_timestamp, strict=False)
+    clean_prefix = normalize_lore_event_timestamp(stripped_prefix, strict=False)
+    clean_fallback = normalize_lore_event_timestamp(fallback_date_label, strict=False)
     candidate_label = extract_lore_date_label(clean_prefix or clean_fallback)
     if clean_turn_ts:
         if not candidate_label or extract_lore_date_label(clean_turn_ts).lower() == candidate_label.lower():
@@ -65,7 +65,7 @@ def _backfill_major_event_lore_rows(
             known_date_label=known_date,
         )
         turn_ts = snapshot_ts_by_turn.get(turn_id) if turn_id else None
-        existing_ts = normalize_lore_event_timestamp(row["event_timestamp"])
+        existing_ts = normalize_lore_event_timestamp(row["event_timestamp"], strict=False)
         next_ts = existing_ts or _resolve_backfill_timestamp(
             stripped_prefix, turn_ts, known_date or None
         )

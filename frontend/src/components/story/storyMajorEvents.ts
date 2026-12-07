@@ -6,6 +6,7 @@ export interface StoryMajorEventItem {
   turnId: string;
   turnDepthIndex: number;
   isPriorHistory: boolean;
+  hasTurnMajorEventRecord: boolean;
   scope: "world" | "location";
   eventTimestamp: string | null;
   dateLabel: string;
@@ -132,6 +133,7 @@ export function buildStoryMajorEvents(
         turnId: turn.id,
         turnDepthIndex: turn.depth_index,
         isPriorHistory: false,
+        hasTurnMajorEventRecord: true,
         scope: "world",
         eventTimestamp: effTs,
         dateLabel: extractLoreDisplayDateLabel(effTs) || me.date_label || "",
@@ -167,6 +169,7 @@ export function buildStoryMajorEvents(
         turnId: turn.id,
         turnDepthIndex: turn.depth_index,
         isPriorHistory: false,
+        hasTurnMajorEventRecord: true,
         scope: "location",
         eventTimestamp: effTs,
         dateLabel: extractLoreDisplayDateLabel(effTs) || me.date_label || "",
@@ -194,6 +197,7 @@ export function buildStoryMajorEvents(
       turnId: turn?.id ?? ln.created_at_turn_id ?? "",
       turnDepthIndex: turn?.depth_index ?? 0,
       isPriorHistory: !turn && !ln.created_at_turn_id,
+      hasTurnMajorEventRecord: false,
       scope: "world",
       eventTimestamp: effTs,
       dateLabel: extractLoreDisplayDateLabel(effTs),
@@ -221,6 +225,7 @@ export function buildStoryMajorEvents(
       turnId: turn?.id ?? ln.created_at_turn_id ?? "",
       turnDepthIndex: turn?.depth_index ?? 0,
       isPriorHistory: !turn && !ln.created_at_turn_id,
+      hasTurnMajorEventRecord: false,
       scope: "location",
       eventTimestamp: effTs,
       dateLabel: extractLoreDisplayDateLabel(effTs),

@@ -150,8 +150,8 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
 
   useEffect(() => {
     if (!highlightedLoreId || !containerRef.current) return;
-    const escaped = highlightedLoreId.replace(/"/g, '\\"');
-    const el = containerRef.current.querySelector<HTMLElement>(`[data-lore-id="${escaped}"]`);
+    const nodes = containerRef.current.querySelectorAll<HTMLElement>("[data-lore-id]");
+    const el = Array.from(nodes).find((node) => node.dataset.loreId === highlightedLoreId);
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
@@ -504,6 +504,14 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                     >
                       {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                       <span>{ln.title.trim() || "Untitled Lore"}</span>
+                      {ln.category === "history" && ln.event_timestamp && (
+                        <span className="badge codex-badge--muted" title={ln.event_timestamp}>
+                          {extractLoreDisplayDateLabel(ln.event_timestamp)}
+                        </span>
+                      )}
+                      {allowsMajorEvent && ln.category === "history" && ln.is_major_event && (
+                        <span className="badge codex-badge--amber">Major Event</span>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -626,7 +634,7 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                         {extractLoreDisplayDateLabel(ln.event_timestamp)}
                       </span>
                     )}
-                    {ln.category === "history" && ln.is_major_event && (
+                    {allowsMajorEvent && ln.category === "history" && ln.is_major_event && (
                       <span className="badge codex-badge--amber">Major Event</span>
                     )}
                     {mode === "campaign" && ln.category === "secret" && (

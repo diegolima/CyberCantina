@@ -374,9 +374,6 @@ class WorldsSaveFromCampaignPreviewMixin:
         ]
         sanitize_location_anchors(clean_containers, clean_locations)
 
-        next_timestamp = ctx.base_world.global_rules.starting_timestamp
-        if use_current_clock and (leaf_snap.world_timestamp or "").strip():
-            next_timestamp = leaf_snap.world_timestamp.strip()
         global_rules = ctx.base_world.global_rules.model_copy(
             update={"starting_timestamp": next_timestamp}
         )

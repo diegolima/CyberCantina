@@ -422,6 +422,7 @@ export const SaveWorldFromCampaignModalContent: React.FC<
                 </label>
                 <div className="save-world-time-travel-hint">
                   By default, dated history entries after the target starting clock are excluded so future events stay out of earlier timelines.
+                  {!useCurrentClock && " Enable \"Advance starting clock\" above to include campaign-dated history without enabling time-travel."}
                 </div>
               </div>
             )}
@@ -429,8 +430,9 @@ export const SaveWorldFromCampaignModalContent: React.FC<
 
           <div className="save-world-exclusion-note">
             Timelines, characters, character memories, parties, and discovery /
-            fog-of-war state are reset and excluded. Dated history after the
-            starting clock is excluded unless overridden above.
+            fog-of-war state are reset and excluded. The starting-clock cutoff
+            filters dated history lore while branch map and location states
+            snapshot as-is unless overridden above.
           </div>
 
           {submitError && (

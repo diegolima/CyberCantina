@@ -203,11 +203,9 @@ export const StoryMajorEventsTab: React.FC<StoryMajorEventsTabProps> = ({
               {item.isPriorHistory || !item.turnId ? (
                 <span className="badge codex-badge--muted">Prior History</span>
               ) : (
-                item.turnDepthIndex > 0 && (
-                  <span className="badge codex-badge--muted">
-                    Turn #{item.turnDepthIndex}
-                  </span>
-                )
+                <span className="badge codex-badge--muted">
+                  Turn #{item.turnDepthIndex}
+                </span>
               )}
             </span>
           </button>
@@ -354,7 +352,7 @@ export const StoryMajorEventsTab: React.FC<StoryMajorEventsTabProps> = ({
                       onClick={() => onOpenInCodex?.(codexTarget)}
                     >
                       <BookOpen size={11} />{" "}
-                      {unlockLore && (item.isPriorHistory || !item.turnId)
+                      {unlockLore && (!item.hasTurnMajorEventRecord || item.isPriorHistory || !item.turnId)
                         ? "Edit / Remove in Codex"
                         : "Open in Codex"}
                     </button>
@@ -368,7 +366,7 @@ export const StoryMajorEventsTab: React.FC<StoryMajorEventsTabProps> = ({
                       <Navigation size={11} /> Jump to Turn #{item.turnDepthIndex}
                     </button>
                   )}
-                  {unlockLore && !isMutatingLocked && item.turnId && (
+                  {unlockLore && !isMutatingLocked && item.hasTurnMajorEventRecord && item.turnId && (
                     <div style={{ display: "inline-flex", gap: 6, marginLeft: "auto" }}>
                       {onUpdateMajorEvent && (
                         <button
