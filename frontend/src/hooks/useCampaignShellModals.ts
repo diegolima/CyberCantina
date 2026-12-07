@@ -224,6 +224,50 @@ export function useCampaignShellModals({
     [layout.closeOverlays]
   );
 
+  const handleOpenStoryMajorEventInCodex = useCallback(
+    (target: {
+      scope: "world" | "location";
+      loreNodeId: string | null;
+      locationId: string | null;
+    }) => {
+      layout.closeOverlays();
+      setStoryModalTab(null);
+      setStoryInitialChapterId(null);
+      setPendingChapterStream(null);
+      const returnTarget = {
+        kind: "story_major_events" as const,
+        label: "Story · Major Events",
+      };
+      if (target.scope === "location" && target.locationId) {
+        setCodexFocusRequest({
+          kind: "location",
+          locationId: target.locationId,
+          loreId: target.loreNodeId ?? undefined,
+          returnTarget,
+          nonce: ++codexFocusNonceRef.current,
+        });
+        setCampaignWorldSheetTab("codex");
+        return;
+      }
+      if (target.loreNodeId) {
+        setCodexFocusRequest({
+          kind: "lore",
+          loreId: target.loreNodeId,
+          returnTarget,
+          nonce: ++codexFocusNonceRef.current,
+        });
+        setCampaignWorldSheetTab("codex");
+      }
+    },
+    [layout.closeOverlays]
+  );
+
+  const handleReturnToStoryMajorEvents = useCallback(() => {
+    setCampaignWorldSheetTab(null);
+    setCodexFocusRequest(null);
+    setStoryModalTab("major_events");
+  }, []);
+
   return {
     campaignWorldSheetTab,
     setCampaignWorldSheetTab,
@@ -250,6 +294,8 @@ export function useCampaignShellModals({
     partyModalFocusNonce,
     handleOpenPartyModal,
     handleOpenCharacterSchedule,
+    handleOpenStoryMajorEventInCodex,
+    handleReturnToStoryMajorEvents,
     isAddCharacterModalOpen,
     setIsAddCharacterModalOpen,
     exportingCampaign,

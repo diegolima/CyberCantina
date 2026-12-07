@@ -9,10 +9,15 @@ import uuid
 
 import numpy as np
 
-from app.db.repos.base import _compute_missing_embeddings, _location_lore_vector_fields
+from app.db.repos.base import _compute_missing_embeddings, format_lore_vector_fields
 from app.db.vector_store import combine_entry_text
 from app.schemas.turn import CampaignRecord, CampaignStateBundle
-from app.schemas.world import LocationLoreNodeDraft, LoreNode, WorldLoreNodeDraft
+from app.schemas.world import (
+    LocationLoreNodeDraft,
+    LoreNode,
+    WorldLoreNodeDraft,
+    normalize_lore_event_timestamp,
+)
 
 
 class CampaignLoreMixin:
@@ -92,11 +97,13 @@ class CampaignLoreMixin:
         scope_kind: Literal["world", "location", "container"],
         scope_name: str,
         title: str,
+        category: str,
+        event_timestamp: str | None,
         entity_tags: list[str],
     ) -> tuple[str, list[str]]:
-        if scope_kind == "world":
-            return title, list(entity_tags)
-        return _location_lore_vector_fields(scope_name, title, entity_tags)
+        return format_lore_vector_fields(
+            scope_kind, scope_name, title, category, event_timestamp, entity_tags
+        )
 
     def _load_scoped_lore_and_vectors_conn(
         self,
@@ -157,8 +164,13 @@ class CampaignLoreMixin:
         if draft_item.category == "secret":
             conn.execute("DELETE FROM vector_entries WHERE id = ?", (entry_id,))
             return
+        eff_ts = (
+            normalize_lore_event_timestamp(getattr(draft_item, "event_timestamp", None))
+            if draft_item.category == "history"
+            else None
+        )
         vec_title, vec_keywords = self._lore_vector_fields_for_scope(
-            scope_kind, scope_name, draft_item.title, draft_item.entity_tags
+            scope_kind, scope_name, draft_item.title, draft_item.category, eff_ts, draft_item.entity_tags
         )
         vec_kw_json = json.dumps(vec_keywords)
         blob_key = (vec_title, draft_item.content, vec_kw_json)
@@ -224,22 +236,43 @@ class CampaignLoreMixin:
             return cand
 
         for item_lore in lore_nodes:
+            next_cat = item_lore.category
+            next_is_major = (
+                1
+                if (scope_kind != "container" and next_cat == "history" and bool(getattr(item_lore, "is_major_event", False)))
+                else 0
+            )
+            next_ev_ts = (
+                normalize_lore_event_timestamp(getattr(item_lore, "event_timestamp", None))
+                if next_cat == "history"
+                else None
+            )
             existing = current_by_id.get(item_lore.id) if getattr(item_lore, "id", None) else None
             if existing is not None and existing.id not in matched_current_ids:
                 matched_current_ids.add(existing.id)
                 unchanged = (
                     existing.title == item_lore.title
-                    and existing.category == item_lore.category
+                    and existing.category == next_cat
                     and existing.content == item_lore.content
                     and list(existing.entity_tags) == list(item_lore.entity_tags)
+                    and (existing.event_timestamp or None) == next_ev_ts
+                    and bool(existing.is_major_event) == bool(next_is_major)
                 )
                 if unchanged:
                     continue
                 tags_json = json.dumps(item_lore.entity_tags)
                 if existing.campaign_id == campaign_id and existing.created_at_turn_id == leaf_turn_id:
                     conn.execute(
-                        "UPDATE lore_nodes SET title = ?, category = ?, content = ?, entity_tags_json = ? WHERE id = ?",
-                        (item_lore.title, item_lore.category, item_lore.content, tags_json, existing.id),
+                        """
+                        UPDATE lore_nodes
+                        SET title = ?, category = ?, content = ?, entity_tags_json = ?,
+                            is_major_event = ?, event_timestamp = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            item_lore.title, next_cat, item_lore.content, tags_json,
+                            next_is_major, next_ev_ts, existing.id,
+                        ),
                     )
                     target_entry_id = existing.id
                 else:
@@ -253,15 +286,15 @@ class CampaignLoreMixin:
                         """
                         INSERT INTO lore_nodes (
                             id, world_id, location_id, container_id, campaign_id,
-                            created_at_turn_id, origin_lore_id, is_major_event,
+                            created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
                             title, category, content, entity_tags_json
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             target_entry_id, world_id, loc_val, cont_val, campaign_id, leaf_turn_id,
-                            origin_id, 1 if existing.is_major_event else 0,
-                            item_lore.title, item_lore.category, item_lore.content, tags_json,
+                            origin_id, next_is_major, next_ev_ts,
+                            item_lore.title, next_cat, item_lore.content, tags_json,
                         ),
                     )
             else:
@@ -270,14 +303,15 @@ class CampaignLoreMixin:
                     """
                     INSERT INTO lore_nodes (
                         id, world_id, location_id, container_id, campaign_id,
-                        created_at_turn_id, origin_lore_id, is_major_event,
+                        created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
                         title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         target_entry_id, world_id, loc_val, cont_val, campaign_id, leaf_turn_id,
-                        item_lore.title, item_lore.category, item_lore.content, json.dumps(item_lore.entity_tags),
+                        next_is_major, next_ev_ts,
+                        item_lore.title, next_cat, item_lore.content, json.dumps(item_lore.entity_tags),
                     ),
                 )
             self._upsert_scoped_lore_vector_conn(
@@ -420,8 +454,13 @@ class CampaignLoreMixin:
         for item_lore in lore_nodes:
             if item_lore.category == "secret":
                 continue
+            eff_ts = (
+                normalize_lore_event_timestamp(getattr(item_lore, "event_timestamp", None))
+                if item_lore.category == "history"
+                else None
+            )
             vec_title, vec_keywords = self._lore_vector_fields_for_scope(
-                scope_kind, scope_name, item_lore.title, item_lore.entity_tags
+                scope_kind, scope_name, item_lore.title, item_lore.category, eff_ts, item_lore.entity_tags
             )
             vec_kw_json = json.dumps(vec_keywords)
             items_to_embed.append(

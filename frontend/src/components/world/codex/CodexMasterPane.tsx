@@ -16,6 +16,7 @@ import type { LoreNode, MechanicsSubcategoryId } from "../../../types";
 import {
   CODEX_SECTIONS,
   MECHANICS_SECTION_META,
+  extractLoreDisplayDateLabel,
   getLoreCategoryLabel,
   getLoreDisplayTitle,
   isEditableCodexSection,
@@ -485,6 +486,14 @@ export const CodexMasterPane: React.FC<CodexMasterPaneProps> = ({
                           !
                         </span>
                       )}
+                      {hit.lore?.category === "history" && hit.lore.event_timestamp && (
+                        <span className="badge codex-badge--muted" title={hit.lore.event_timestamp}>
+                          {extractLoreDisplayDateLabel(hit.lore.event_timestamp)}
+                        </span>
+                      )}
+                      {hit.lore?.category === "history" && hit.lore.is_major_event && (
+                        <span className="badge codex-badge--amber">Major</span>
+                      )}
                       <span className={`lore-cat-badge ${hit.badgeClass}`}>
                         {hit.badgeLabel}
                       </span>
@@ -593,6 +602,14 @@ export const CodexMasterPane: React.FC<CodexMasterPaneProps> = ({
                       >
                         !
                       </span>
+                    )}
+                    {lore.category === "history" && lore.event_timestamp && (
+                      <span className="badge codex-badge--muted" title={lore.event_timestamp}>
+                        {extractLoreDisplayDateLabel(lore.event_timestamp)}
+                      </span>
+                    )}
+                    {lore.category === "history" && lore.is_major_event && (
+                      <span className="badge codex-badge--amber">Major</span>
                     )}
                     <span className={`lore-cat-badge lore-cat-badge--${lore.category}`}>
                       {getLoreCategoryLabel(lore.category)}

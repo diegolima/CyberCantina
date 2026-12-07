@@ -10,10 +10,11 @@ import shutil
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 import numpy as np
 from app.db.provider_store import ProviderStore
 from app.db.vector_store import VectorStore
+from app.schemas.world import format_lore_display_title
 from app.schemas.affective import AffectiveCareState
 from app.schemas.character import (
     CharacterJoinMetadata,
@@ -364,6 +365,21 @@ def _location_lore_vector_fields(
             seen_low.add(cleaned.lower())
             vec_keywords.append(cleaned)
     return vec_title, vec_keywords
+
+
+def format_lore_vector_fields(
+    scope_kind: Literal["world", "location", "container"],
+    scope_name: str,
+    title: str,
+    category: str,
+    event_timestamp: str | None,
+    entity_tags: list[str],
+) -> tuple[str, list[str]]:
+    """Build canonical vector title (with `[date]` for history lore) and scope-enriched keywords."""
+    display_title = format_lore_display_title(title, category, event_timestamp)
+    if scope_kind == "world":
+        return display_title, list(entity_tags)
+    return _location_lore_vector_fields(scope_name, display_title, entity_tags)
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

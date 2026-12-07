@@ -1727,32 +1727,37 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "chronicle",
       "location change",
       "campaign lore",
+      "event_timestamp",
+      "prior world history",
+      "save world",
     ],
     inOneLine:
-      "Permanent world-shaking milestones and physical location transformations are recorded chronologically under Story → Major Events using branch-safe Copy-on-Write.",
+      "Permanent world-shaking milestones and physical location transformations are saved as branch-safe Copy-on-Write history Codex entries with a dedicated timestamp and recalled automatically by characters.",
     scales: [
       {
         label: "World Scope",
-        rangeOrTag: "YYYY-MM-DD History",
+        rangeOrTag: "History Codex Entry",
         meaning:
-          "Permanent world-level shifts (e.g., ruler fallen, faction dissolved) saved as branch-scoped World Codex history entries.",
+          "Permanent world-level shifts (e.g., ruler fallen, faction dissolved) stored as branch-scoped World Codex history lore with a clean title and event_timestamp.",
         accent: "amber",
       },
       {
         label: "Location Scope",
-        rangeOrTag: "Room Override",
+        rangeOrTag: "Room Override + Lore",
         meaning:
-          "Permanent physical or regime changes revise that room's branch-scoped description and environmental tags.",
+          "Permanent physical or regime changes revise the room's branch-scoped description/tags and record a Major Event history entry under that location.",
         accent: "emerald",
       },
     ],
     howItChanges: [
-      "Phase 5 Clerk emits Major Events automatically when irreversible milestones occur in play.",
-      "With GM Mode enabled, expanded Major Event cards let you edit mistakes or Delete / Revert location transformations.",
+      "Phase 5 Clerk records Major Events automatically as World or Location history LoreNodes with a clean evocative headline and dedicated event_timestamp (formatted as [date] only when injected for recall).",
+      "Story → Major Events separates inherited World/Location Major Events (Prior World History, sorted chronologically) from active-campaign milestones (This Campaign, Turn #N).",
+      "With GM Mode enabled, active-campaign events can be edited inline (including date) or reverted, while Codex History controls on World/Locations let authors and GMs mark entries as Major Events and jump back via Open in Codex / Return to Story · Major Events.",
     ],
     effectOnPlay: [
-      "Reused base Worlds stay pristine across campaigns—all Codex edits, location lore overrides, and Major Events apply strictly to this campaign branch.",
-      "Click Jump to Turn #N on any Major Event card to inspect the originating moment in chat.",
+      "Characters can recall both World and Location Major Events from semantic vector memory and World Lore triggers.",
+      "Reused base Worlds stay pristine across campaigns—all Codex edits, location lore overrides, and Major Events apply strictly to the campaign branch.",
+      "Save World from Campaign preserves Major Event flags and enforces a starting-clock cutoff (excluding dated history after the target starting clock unless you explicitly enable the time-travel override).",
     ],
     relatedTopicIds: [
       "timelines-branching",

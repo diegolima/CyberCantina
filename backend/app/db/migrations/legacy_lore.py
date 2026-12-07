@@ -34,6 +34,7 @@ def _needs_lore_migration(conn: sqlite3.Connection) -> bool:
         and "created_at_turn_id" in ddl_sql
         and "origin_lore_id" in ddl_sql
         and "is_major_event" in ddl_sql
+        and "event_timestamp" in ddl_sql
         and "json_array_length(entity_tags_json)" in ddl_sql
         and "'artifact'" in ddl_sql
         and "'figure'" in ddl_sql
@@ -102,6 +103,7 @@ def _create_lore_nodes_migrated_table(conn: sqlite3.Connection) -> None:
             created_at_turn_id TEXT NULL,
             origin_lore_id TEXT NULL,
             is_major_event INTEGER NOT NULL DEFAULT 0,
+            event_timestamp TEXT NULL CHECK(event_timestamp IS NULL OR length(trim(event_timestamp)) <= 64),
             title TEXT NOT NULL CHECK(length(trim(title)) >= 1),
             category TEXT NOT NULL CHECK(
                 category IN ('history', 'culture', 'faction', 'figure', 'rumor', 'threat', 'artifact', 'secret')
@@ -142,12 +144,19 @@ def _copy_sanitized_lore_rows(conn: sqlite3.Connection, ctx: _LoreMigrationConte
         created_at_turn_id = r["created_at_turn_id"] if "created_at_turn_id" in r_keys else None
         origin_lore_id = r["origin_lore_id"] if "origin_lore_id" in r_keys else None
         is_major_event = int(bool(r["is_major_event"])) if "is_major_event" in r_keys else 0
+        raw_ts = r["event_timestamp"] if "event_timestamp" in r_keys else None
+        clean_ts = str(raw_ts).strip()[:64] if raw_ts and str(raw_ts).strip() else None
 
         clean_title = (r["title"] or "").strip()[:120] or "World Lore"
         clean_content = (r["content"] or "").strip()[:2000] or clean_title
         clean_cat = normalize_lore_category(
             r["category"], allow_secret=bool(loc_id or cont_id), strict=False
         )
+        if clean_cat != "history":
+            clean_ts = None
+            is_major_event = 0
+        if cont_id is not None:
+            is_major_event = 0
         try:
             parsed_tags = json.loads(r["entity_tags_json"] or "[]")
         except Exception:
@@ -163,10 +172,10 @@ def _copy_sanitized_lore_rows(conn: sqlite3.Connection, ctx: _LoreMigrationConte
             """
             INSERT INTO lore_nodes_migrated (
                 id, world_id, location_id, container_id, campaign_id,
-                created_at_turn_id, origin_lore_id, is_major_event,
+                created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
                 title, category, content, entity_tags_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 r["id"],
@@ -177,6 +186,7 @@ def _copy_sanitized_lore_rows(conn: sqlite3.Connection, ctx: _LoreMigrationConte
                 created_at_turn_id,
                 origin_lore_id,
                 is_major_event,
+                clean_ts,
                 clean_title,
                 clean_cat,
                 clean_content,

@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.db.repository import CantinaRepository, _location_lore_vector_fields, utc_now_iso
+from app.db.repository import CantinaRepository, format_lore_vector_fields, utc_now_iso
 from app.dependencies import (
     enforce_quota_and_commit_staged_files,
     enforce_quota_and_write_webp,
@@ -29,6 +29,7 @@ from app.schemas.world import (
     extract_edge_link_fields,
     extract_world_unsupported_fields,
     normalize_lore_category,
+    normalize_lore_event_timestamp,
     remap_ghost_coords_dict,
 )
 from app.security.log_sanitize import sanitize_log_value
@@ -194,18 +195,24 @@ def _insert_world_containers_and_lore(
                     allow_artifact=False,
                     strict=False,
                 )
+                c_ev_ts = (
+                    normalize_lore_event_timestamp(c_lore.get("event_timestamp"))
+                    if clean_c_cat == "history"
+                    else None
+                )
                 conn.execute(
                     """
                     INSERT INTO lore_nodes (
-                        id, world_id, location_id, container_id, campaign_id,
+                        id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                         title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
+                    VALUES (?, ?, NULL, ?, NULL, 0, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_cl_id,
                         new_world_id,
                         new_cont_id,
+                        c_ev_ts,
                         c_lore.get("title", "Container Lore"),
                         clean_c_cat,
                         c_lore.get("content", ""),
@@ -213,9 +220,12 @@ def _insert_world_containers_and_lore(
                     ),
                 )
                 if clean_c_cat != "secret":
-                    vec_title, vec_kws = _location_lore_vector_fields(
+                    vec_title, vec_kws = format_lore_vector_fields(
+                        "container",
                         cont.get("name", ""),
                         c_lore.get("title", ""),
+                        clean_c_cat,
+                        c_ev_ts,
                         c_lore.get("entity_tags", []),
                     )
                     repo.vector_store.upsert_entry(
@@ -309,17 +319,26 @@ def _insert_world_locations_and_lore(
                 allow_artifact=False,
                 strict=False,
             )
+            ll_is_major = 1 if (clean_ll_cat == "history" and bool(loc_lore.get("is_major_event"))) else 0
+            ll_ev_ts = (
+                normalize_lore_event_timestamp(loc_lore.get("event_timestamp"))
+                if clean_ll_cat == "history"
+                else None
+            )
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, campaign_id, title, category, content, entity_tags_json
+                    id, world_id, location_id, campaign_id, is_major_event, event_timestamp,
+                    title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_ll_id,
                     new_world_id,
                     new_loc_id,
+                    ll_is_major,
+                    ll_ev_ts,
                     loc_lore.get("title", "Lore"),
                     clean_ll_cat,
                     loc_lore.get("content", ""),
@@ -327,9 +346,12 @@ def _insert_world_locations_and_lore(
                 ),
             )
             if clean_ll_cat != "secret":
-                vec_title, vec_kws = _location_lore_vector_fields(
+                vec_title, vec_kws = format_lore_vector_fields(
+                    "location",
                     loc.get("name", ""),
                     loc_lore.get("title", ""),
+                    clean_ll_cat,
+                    ll_ev_ts,
                     loc_lore.get("entity_tags", []),
                 )
                 repo.vector_store.upsert_entry(
@@ -364,29 +386,46 @@ def _insert_world_lore_props_and_edges(
             allow_artifact=True,
             strict=False,
         )
+        wl_is_major = 1 if (clean_wl_cat == "history" and bool(w_lore.get("is_major_event"))) else 0
+        wl_ev_ts = (
+            normalize_lore_event_timestamp(w_lore.get("event_timestamp"))
+            if clean_wl_cat == "history"
+            else None
+        )
         conn.execute(
             """
             INSERT INTO lore_nodes (
-                id, world_id, location_id, campaign_id, title, category, content, entity_tags_json
+                id, world_id, location_id, campaign_id, is_major_event, event_timestamp,
+                title, category, content, entity_tags_json
             )
-            VALUES (?, ?, NULL, NULL, ?, ?, ?, ?)
+            VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_wl_id,
                 new_world_id,
+                wl_is_major,
+                wl_ev_ts,
                 w_lore.get("title", "World Lore"),
                 clean_wl_cat,
                 w_lore.get("content", ""),
                 json.dumps(w_lore.get("entity_tags", [])),
             ),
         )
+        vec_title, vec_kws = format_lore_vector_fields(
+            "world",
+            "",
+            w_lore.get("title", "World Lore"),
+            clean_wl_cat,
+            wl_ev_ts,
+            w_lore.get("entity_tags", []),
+        )
         repo.vector_store.upsert_entry(
             entry_id=f"lore_{new_wl_id}",
             source_type="lore",
             world_id=new_world_id,
-            title=w_lore.get("title", "World Lore"),
+            title=vec_title,
             content=w_lore.get("content", ""),
-            keywords=w_lore.get("entity_tags", []),
+            keywords=vec_kws,
             embedding=None,
             conn=conn,
         )

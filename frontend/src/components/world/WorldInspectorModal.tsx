@@ -70,6 +70,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     onSuggestMovementPlan,
     onOpenPartyModal,
     onSaveWorldToLibrary,
+    onReturnToStoryMajorEvents,
   } = props;
 
   const s = useWorldInspectorState(props);
@@ -219,6 +220,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             activeBranchTurns={activeBranchTurns}
             externalFocusRequest={s.codexFocusRequest}
             onReturnToWorldTab={(tab) => s.handleSelectTab(tab)}
+            onReturnToStoryMajorEvents={onReturnToStoryMajorEvents}
             onScheduleDirtyChange={s.setCodexScheduleDirty}
             onItemAction={onToggleItemEquip}
             onSaveMemories={onUpdateCampaignMemories}

@@ -57,6 +57,8 @@ export interface WorldLoreNodeDraft {
   category: WorldLoreCategory;
   content: string;
   entity_tags: string[];
+  event_timestamp?: string | null;
+  is_major_event?: boolean;
 }
 
 export interface LocationLoreNodeDraft {
@@ -65,6 +67,8 @@ export interface LocationLoreNodeDraft {
   category: LocationLoreCategory;
   content: string;
   entity_tags: string[];
+  event_timestamp?: string | null;
+  is_major_event?: boolean;
 }
 
 export interface LoreNode {
@@ -76,6 +80,7 @@ export interface LoreNode {
   created_at_turn_id?: string | null;
   origin_lore_id?: string | null;
   is_major_event?: boolean;
+  event_timestamp?: string | null;
   title: string;
   category: AnyLoreCategory;
   content: string;
@@ -328,6 +333,13 @@ export interface CampaignSaveWorldUpdateImpact {
   broken_artifact_links: CampaignSaveWorldBrokenArtifactLink[];
 }
 
+export interface CampaignSaveWorldFutureHistoryCounts {
+  base_clock_without_major: number;
+  base_clock_with_major: number;
+  current_clock_without_major: number;
+  current_clock_with_major: number;
+}
+
 export interface CampaignSaveWorldPreviewResponse {
   campaign_id: string;
   source_world_id: string;
@@ -340,6 +352,7 @@ export interface CampaignSaveWorldPreviewResponse {
   unlock_lore: boolean;
   counts: CampaignSaveWorldCounts;
   delta: CampaignSaveWorldDelta;
+  future_history_excluded_counts?: CampaignSaveWorldFutureHistoryCounts;
   validation_errors: string[];
   update_impact: CampaignSaveWorldUpdateImpact | null;
 }
@@ -349,6 +362,7 @@ export interface CampaignSaveWorldRequest {
   name: string;
   include_major_events: boolean;
   use_current_clock: boolean;
+  allow_future_history?: boolean;
 }
 
 export interface CampaignSaveWorldResponse {

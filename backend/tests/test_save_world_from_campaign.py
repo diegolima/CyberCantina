@@ -434,7 +434,8 @@ def test_save_as_preserves_branch_edits_lore_props_media_and_isolation(
     assert seq_body["world"]["global_rules"]["starting_timestamp"] == "2094-11-16 14:45"
     me_lore = next(ln for ln in seq_body["world"]["lore_nodes"] if ln["title"] == "Reactor Meltdown")
     assert me_lore["category"] == "history"
-    assert me_lore["is_major_event"] is False
+    assert me_lore["is_major_event"] is True
+    assert me_lore["event_timestamp"] is None
 
 
 def test_seeded_world_forces_save_as_and_clears_seed_metadata(

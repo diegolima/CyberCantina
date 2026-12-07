@@ -247,6 +247,15 @@ export function getLoreDisplayTitle(title: string | undefined | null): string {
   return trimmed || "Untitled Entry";
 }
 
+export function extractLoreDisplayDateLabel(eventTimestamp?: string | null): string {
+  const cleaned = (eventTimestamp ?? "").trim();
+  if (!cleaned) return "";
+  const isoMatch = /^(\d{4}-\d{2}-\d{2})(?:[T\s]+\d{1,2}:\d{2}(?::\d{2})?)?$/.exec(cleaned);
+  if (isoMatch) return isoMatch[1];
+  const stripped = cleaned.replace(/\s*\(\+\d+m\)$/, "").replace(/[\s,T]+\d{1,2}:\d{2}(?::\d{2})?$/, "").replace(/[\s,-]+$/, "");
+  return stripped || cleaned;
+}
+
 export function compareCodexTitles(
   aTitle: string | undefined | null,
   bTitle: string | undefined | null,

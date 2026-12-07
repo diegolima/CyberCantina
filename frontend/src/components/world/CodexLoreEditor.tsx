@@ -11,6 +11,7 @@ import { MagicWandButton } from "../MagicWandButton";
 import { TagChipsInput } from "../TagChipsInput";
 import {
   CODEX_SECTIONS,
+  extractLoreDisplayDateLabel,
   getCodexSectionForCategory,
   getLoreCategoryLabel,
   getWorldLoreValidationErrors,
@@ -35,6 +36,8 @@ interface CodexLoreEditorProps {
   onTitleBlur?: () => void;
   onChangeTitle: (nextTitle: string) => void;
   onChangeCategory: (nextCategory: WorldLoreCategory) => void;
+  onChangeEventTimestamp?: (nextTimestamp: string | null) => void;
+  onChangeIsMajorEvent?: (isMajor: boolean) => void;
   onDraftTagsChange: (draft: string) => void;
   onChangeTags: (nextTags: string[]) => void;
   onChangeContent: (nextContent: string) => void;
@@ -57,6 +60,8 @@ export const CodexLoreEditor: React.FC<CodexLoreEditorProps> = ({
   onTitleBlur,
   onChangeTitle,
   onChangeCategory,
+  onChangeEventTimestamp,
+  onChangeIsMajorEvent,
   onDraftTagsChange,
   onChangeTags,
   onChangeContent,
@@ -108,6 +113,17 @@ export const CodexLoreEditor: React.FC<CodexLoreEditorProps> = ({
               <span className={`lore-cat-badge lore-cat-badge--${lore.category}`}>
                 {getLoreCategoryLabel(lore.category)}
               </span>
+              {lore.category === "history" && lore.event_timestamp && (
+                <span
+                  className="badge codex-badge--muted"
+                  title={lore.event_timestamp}
+                >
+                  {extractLoreDisplayDateLabel(lore.event_timestamp)}
+                </span>
+              )}
+              {lore.category === "history" && lore.is_major_event && (
+                <span className="badge codex-badge--amber">Major Event</span>
+              )}
             </div>
           </div>
         </div>
@@ -232,6 +248,35 @@ export const CodexLoreEditor: React.FC<CodexLoreEditorProps> = ({
           </select>
         </div>
       </div>
+
+      {lore.category === "history" && (
+        <div className="codex-history-meta-row">
+          <div className="field-group" style={{ flex: 1 }}>
+            <label htmlFor={`codex-ts-${lore.id}`}>
+              Event Date / Timestamp <span style={{ color: "var(--text-muted)" }}>(optional)</span>
+            </label>
+            <input
+              id={`codex-ts-${lore.id}`}
+              type="text"
+              className="field-input"
+              maxLength={64}
+              placeholder="e.g. 2094-11-14 21:30 or Year 412, 3rd Frostfall"
+              value={lore.event_timestamp ?? ""}
+              onChange={(e) =>
+                onChangeEventTimestamp?.(e.target.value ? e.target.value : null)
+              }
+            />
+          </div>
+          <label className="codex-major-event-toggle">
+            <input
+              type="checkbox"
+              checked={Boolean(lore.is_major_event)}
+              onChange={(e) => onChangeIsMajorEvent?.(e.target.checked)}
+            />
+            <span>Major Event</span>
+          </label>
+        </div>
+      )}
 
       <div className="field-group">
         <label>Trigger Keywords (min 1)</label>

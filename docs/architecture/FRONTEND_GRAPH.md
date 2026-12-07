@@ -101,6 +101,7 @@ flowchart TD
     b_7 --> b_2
     b_7 --> b_6
     b_7 --> b_13
+    b_7 --> b_16
     b_7 --> b_17
     b_7 --> b_21
     b_7 --> b_22
@@ -142,6 +143,7 @@ flowchart TD
     b_14 --> b_2
     b_14 --> b_5
     b_14 --> b_13
+    b_14 --> b_16
     b_14 --> b_17
     b_14 --> b_21
     b_14 --> b_22
@@ -184,14 +186,14 @@ flowchart TD
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/chat` | 49 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
 | `components/inspector` | 14 | `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
-| `components/map` | 62 | `components (root)`, `components/inspector`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/map` | 63 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |
 | `components/newCampaign` | 6 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/party` | 13 | `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
-| `components/story` | 18 | `api`, `components (root)`, `components/chat`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/story` | 19 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 34 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 12 | `api`, `providers`, `types`, `utils` |

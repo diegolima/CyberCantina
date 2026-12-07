@@ -121,6 +121,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           onBranchFromTurn={shellModals.handleBranchFromStoryTurn}
           onUpdateMajorEvent={turnActions.handleUpdateCampaignMajorEvent}
           onDeleteMajorEvent={turnActions.handleDeleteCampaignMajorEvent}
+          onOpenMajorEventInCodex={shellModals.handleOpenStoryMajorEventInCodex}
           onOpenMechanicsHelp={shellModals.handleOpenMechanicsGuide}
           onOpenEpisodicMemory={() => {
             shellModals.setStoryModalTab(null);
@@ -243,6 +244,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             mode="campaign"
             initialTab={shellModals.campaignWorldSheetTab}
             initialCodexFocus={shellModals.codexFocusRequest}
+            onReturnToStoryMajorEvents={shellModals.handleReturnToStoryMajorEvents}
             campaignId={bundle.campaign.id}
             activePersona={bundle.campaign.persona_snapshot ?? null}
             activePersonaTurnState={bundle.current_persona_turn_state ?? null}

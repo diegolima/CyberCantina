@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+from app.schemas.world.lore_timestamps import (
+    MAX_LORE_EVENT_TIMESTAMP_LENGTH,
+    extract_lore_date_label,
+    format_lore_display_title,
+    format_scoped_lore_prompt_lines,
+    normalize_lore_event_timestamp,
+    parse_lore_canonical_timestamp,
+    parse_lore_date_only,
+    strip_legacy_major_event_date_prefix,
+)
 from app.schemas.world.edges_and_directions import (
     WALKING_METERS_PER_MINUTE,
     MAX_EDGE_DISTANCE_METERS,
@@ -116,6 +126,7 @@ from app.schemas.world.save_from_campaign import (
     CampaignSaveWorldCounts,
     CampaignSaveWorldDelta,
     CampaignSaveWorldDisabledReason,
+    CampaignSaveWorldFutureHistoryCounts,
     CampaignSaveWorldLinkedCharSummary,
     CampaignSaveWorldMode,
     CampaignSaveWorldPreviewResponse,
@@ -125,6 +136,14 @@ from app.schemas.world.save_from_campaign import (
 )
 
 __all__ = [
+    "MAX_LORE_EVENT_TIMESTAMP_LENGTH",
+    "extract_lore_date_label",
+    "format_lore_display_title",
+    "format_scoped_lore_prompt_lines",
+    "normalize_lore_event_timestamp",
+    "parse_lore_canonical_timestamp",
+    "parse_lore_date_only",
+    "strip_legacy_major_event_date_prefix",
     "WALKING_METERS_PER_MINUTE",
     "MAX_EDGE_DISTANCE_METERS",
     "DEFAULT_INTERIOR_DISTANCE_METERS",
@@ -228,6 +247,7 @@ __all__ = [
     "CampaignSaveWorldDisabledReason",
     "CampaignSaveWorldCounts",
     "CampaignSaveWorldDelta",
+    "CampaignSaveWorldFutureHistoryCounts",
     "CampaignSaveWorldLinkedCharSummary",
     "CampaignSaveWorldBrokenArtifactLink",
     "CampaignSaveWorldUpdateImpact",

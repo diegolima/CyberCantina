@@ -429,6 +429,7 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                           key={prop.id}
                           proposal={prop}
                           unlockLore={unlockLore}
+                          worldTimestamp={worldTimestamp}
                           isBusy={savingProposalId === prop.id}
                           error={proposalErrors[prop.id] ?? null}
                           onConfirm={(draft, replaceLoreId) =>

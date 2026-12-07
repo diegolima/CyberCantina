@@ -31,6 +31,7 @@ from app.schemas.world import (
     normalize_edge_travel_mode,
     resolve_legacy_edge_distance_meters,
     resolve_legacy_edge_flags,
+    strip_legacy_major_event_date_prefix,
 )
 
 
@@ -303,9 +304,21 @@ class MajorEventSpec(BaseModel):
     )
     evocative_title: str = Field(
         min_length=1,
-        max_length=100,
-        description="Concise 1-sentence evocative title WITHOUT date prefix.",
+        max_length=80,
+        description=(
+            "Crisp 3-7 word evocative chronicle headline naming at least one concrete person, "
+            "faction, artifact, or place, with NO date prefix and NO trailing period "
+            "(e.g. 'Fall of Spire Gate', 'Assassination of Archon Vane')."
+        ),
     )
+
+    @field_validator("evocative_title", mode="before")
+    @classmethod
+    def _sanitize_evocative_title(cls, v: Any) -> str:
+        cleaned = " ".join(str(v or "").split()).strip()
+        _, stripped = strip_legacy_major_event_date_prefix(cleaned)
+        stripped = stripped.rstrip(". ").strip()[:80]
+        return stripped or "Major World Event"
     summary: str = Field(
         min_length=1,
         max_length=1500,

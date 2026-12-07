@@ -6,6 +6,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.world.lore_timestamps import (
+    MAX_LORE_EVENT_TIMESTAMP_LENGTH,
+    normalize_lore_event_timestamp,
+)
 from app.schemas.world.edges_and_directions import (
     CompassDirection,
     DEFAULT_EDGE_SPEED_MODIFIER,
@@ -42,6 +46,13 @@ class BaseLoreNodeInput(BaseModel):
         max_length=20,
         description="Keywords/names that link this lore node to mentions in dialogue (at least 1 required).",
     )
+    event_timestamp: str | None = Field(default=None, max_length=MAX_LORE_EVENT_TIMESTAMP_LENGTH)
+    is_major_event: bool = False
+
+    @field_validator("event_timestamp", mode="before")
+    @classmethod
+    def _validate_event_timestamp(cls, v: Any) -> str | None:
+        return normalize_lore_event_timestamp(v)
 
     @field_validator("title", "content", mode="before")
     @classmethod
@@ -66,6 +77,13 @@ class WorldLoreNodeDraft(BaseLoreNodeInput):
     def _validate_world_category(cls, v: Any) -> str:
         return normalize_lore_category(v, allow_secret=False, allow_artifact=True, strict=True)
 
+    @model_validator(mode="after")
+    def _enforce_history_invariants(self) -> "WorldLoreNodeDraft":
+        if self.category != "history":
+            self.event_timestamp = None
+            self.is_major_event = False
+        return self
+
 
 LoreNodeDraft = WorldLoreNodeDraft
 
@@ -79,6 +97,13 @@ class LocationLoreNodeDraft(BaseLoreNodeInput):
     @classmethod
     def _validate_location_category(cls, v: Any) -> str:
         return normalize_lore_category(v, allow_secret=True, allow_artifact=False, strict=True)
+
+    @model_validator(mode="after")
+    def _enforce_history_invariants(self) -> "LocationLoreNodeDraft":
+        if self.category != "history":
+            self.event_timestamp = None
+            self.is_major_event = False
+        return self
 
 
 class WizardLoreNodeLLMOutput(BaseModel):

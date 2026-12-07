@@ -318,6 +318,7 @@ class CampaignMajorEventUpdateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     summary: str = Field(..., min_length=1, max_length=2000)
     keywords: list[str] = Field(default_factory=list)
+    event_timestamp: str | None = Field(default=None, max_length=64)
     updated_description: str | None = None
     environmental_tags: list[str] | None = None
 

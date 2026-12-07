@@ -103,6 +103,7 @@ export interface WorldCodexTabProps {
     payload: PhysicalStateOverridePayload
   ) => Promise<void> | void;
   onReturnToWorldTab?: (tab: "map" | "settings") => void;
+  onReturnToStoryMajorEvents?: () => void;
   campaignPrimaryCharacterId?: string;
   leafTurn?: TurnNodeRecord | null;
   onOpenAddCharacterModal?: () => void;

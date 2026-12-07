@@ -27,6 +27,8 @@ import {
   buildSaveWorldDeltaPills,
   formatSaveWorldDisabledReason,
   resolveDefaultNameForSaveMode,
+  resolveExcludedFutureHistoryCount,
+  resolveUseCurrentClockOnMajorEventsToggle,
 } from "./world/saveWorldFromCampaignHelpers";
 
 export interface SaveWorldFromCampaignModalProps {
@@ -51,6 +53,7 @@ export interface SaveWorldFromCampaignModalContentProps {
   worldName: string;
   includeMajorEvents: boolean;
   useCurrentClock: boolean;
+  allowFutureHistory?: boolean;
   saving: boolean;
   submitError: string | null;
   onRetryLoad: () => void;
@@ -58,6 +61,7 @@ export interface SaveWorldFromCampaignModalContentProps {
   onChangeWorldName: (nextName: string) => void;
   onChangeIncludeMajorEvents: (checked: boolean) => void;
   onChangeUseCurrentClock: (checked: boolean) => void;
+  onChangeAllowFutureHistory?: (checked: boolean) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
   onEditSavedWorld: (world: WorldRecord) => void;
@@ -77,6 +81,7 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   worldName,
   includeMajorEvents,
   useCurrentClock,
+  allowFutureHistory = false,
   saving,
   submitError,
   onRetryLoad,
@@ -84,12 +89,23 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   onChangeWorldName,
   onChangeIncludeMajorEvents,
   onChangeUseCurrentClock,
+  onChangeAllowFutureHistory,
   onSubmit,
   onClose,
   onEditSavedWorld,
   onStartNewCampaignWithWorld,
 }) => {
   const deltaPills = preview ? buildSaveWorldDeltaPills(preview.delta) : [];
+  const excludedFutureHistoryCount = resolveExcludedFutureHistoryCount(
+    preview,
+    includeMajorEvents,
+    useCurrentClock
+  );
+  const targetClockLabel = preview
+    ? useCurrentClock
+      ? preview.current_world_timestamp
+      : preview.base_starting_timestamp
+    : "";
   const hasValidationErrors = Boolean(preview && preview.validation_errors.length > 0);
   const canSubmit =
     Boolean(preview) &&
@@ -387,11 +403,34 @@ export const SaveWorldFromCampaignModalContent: React.FC<
                 {preview.current_world_timestamp})
               </span>
             </label>
+            {excludedFutureHistoryCount > 0 && (
+              <div className="save-world-time-travel-wrap">
+                <label className="save-world-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(allowFutureHistory)}
+                    disabled={saving}
+                    onChange={(e) => onChangeAllowFutureHistory?.(e.target.checked)}
+                  />
+                  <AlertTriangle size={13} color="var(--accent-amber)" />
+                  <span>
+                    Include history dated after starting clock (time-travel / alternate timeline) (
+                    {excludedFutureHistoryCount}{" "}
+                    {excludedFutureHistoryCount === 1 ? "entry" : "entries"} after{" "}
+                    {targetClockLabel})
+                  </span>
+                </label>
+                <div className="save-world-time-travel-hint">
+                  By default, dated history entries after the target starting clock are excluded so future events stay out of earlier timelines.
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="save-world-exclusion-note">
             Timelines, characters, character memories, parties, and discovery /
-            fog-of-war state are reset and excluded.
+            fog-of-war state are reset and excluded. Dated history after the
+            starting clock is excluded unless overridden above.
           </div>
 
           {submitError && (
@@ -455,6 +494,7 @@ export const SaveWorldFromCampaignModal: React.FC<
   const [nameEdited, setNameEdited] = useState(false);
   const [includeMajorEvents, setIncludeMajorEvents] = useState(false);
   const [useCurrentClock, setUseCurrentClock] = useState(false);
+  const [allowFutureHistory, setAllowFutureHistory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -492,6 +532,7 @@ export const SaveWorldFromCampaignModal: React.FC<
     setNameEdited(false);
     setIncludeMajorEvents(false);
     setUseCurrentClock(false);
+    setAllowFutureHistory(false);
 
     void api
       .getCampaignSaveWorldPreview(campaignId, ctrl.signal)
@@ -526,6 +567,13 @@ export const SaveWorldFromCampaignModal: React.FC<
     setWorldName(nextName);
   };
 
+  const handleIncludeMajorEventsChange = (checked: boolean) => {
+    setIncludeMajorEvents(checked);
+    setUseCurrentClock((prev) =>
+      resolveUseCurrentClockOnMajorEventsToggle(checked, prev)
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedName = worldName.trim();
@@ -546,6 +594,7 @@ export const SaveWorldFromCampaignModal: React.FC<
         name: cleanedName,
         include_major_events: includeMajorEvents,
         use_current_clock: useCurrentClock,
+        allow_future_history: allowFutureHistory,
       });
       setSavedResult(res);
       try {
@@ -587,13 +636,15 @@ export const SaveWorldFromCampaignModal: React.FC<
           worldName={worldName}
           includeMajorEvents={includeMajorEvents}
           useCurrentClock={useCurrentClock}
+          allowFutureHistory={allowFutureHistory}
           saving={saving}
           submitError={submitError}
           onRetryLoad={() => setReloadNonce((n) => n + 1)}
           onChangeMode={handleModeChange}
           onChangeWorldName={handleNameChange}
-          onChangeIncludeMajorEvents={setIncludeMajorEvents}
+          onChangeIncludeMajorEvents={handleIncludeMajorEventsChange}
           onChangeUseCurrentClock={setUseCurrentClock}
+          onChangeAllowFutureHistory={setAllowFutureHistory}
           onSubmit={handleSubmit}
           onClose={onClose}
           onEditSavedWorld={onEditSavedWorld}

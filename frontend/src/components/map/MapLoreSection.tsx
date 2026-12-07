@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, ChevronDown, ChevronRight, Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import {
   LOCATION_LORE_CATEGORIES,
@@ -8,77 +8,9 @@ import {
   MagicContextRef,
   WorldPromptContext,
 } from "../../types";
-import { useMagicWand } from "../../hooks/useMagicWand";
-import { MagicWandButton } from "../MagicWandButton";
 import { TagChipsInput, normalizeTagList } from "../TagChipsInput";
-
-interface LoreContentFieldProps {
-  value: string;
-  onChange: (nextValue: string) => void;
-  disabled: boolean;
-  rows?: number;
-  placeholder?: string;
-  contextRef: MagicContextRef;
-  contextKey: string;
-  showWand: boolean;
-}
-
-const LoreContentField: React.FC<LoreContentFieldProps> = ({
-  value,
-  onChange,
-  disabled,
-  rows = 2,
-  placeholder = "Lore details...",
-  contextRef,
-  contextKey,
-  showWand,
-}) => {
-  const wand = useMagicWand({
-    fieldRole: "lore_content",
-    value,
-    onChange,
-    contextRef,
-    contextKey,
-    disabled: disabled || !showWand,
-    singleLine: false,
-    maxWords: 80,
-  });
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 6,
-        }}
-      >
-        <label style={{ fontSize: "0.68rem", color: "var(--text-secondary)", margin: 0 }}>
-          Lore Details
-        </label>
-        {showWand && (
-          <MagicWandButton
-            wand={wand}
-            isInputEmpty={!value.trim()}
-            isSlashCommand={false}
-            variant="compact"
-            compactLabel="Draft Lore"
-            iconAccent="amber"
-          />
-        )}
-      </div>
-      <textarea
-        className="field-textarea"
-        rows={rows}
-        placeholder={placeholder}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </div>
-  );
-};
+import { extractLoreDisplayDateLabel } from "../world/codexHelpers";
+import { HistoryLoreMetaFields, LoreContentField } from "./MapLoreFields";
 
 export interface MapLoreSectionProps {
   mode: "editor" | "campaign";
@@ -99,6 +31,7 @@ export interface MapLoreSectionProps {
   targetSummary?: string | null;
   targetDescription?: string | null;
   targetTags?: readonly string[];
+  highlightedLoreId?: string | null;
   onDraftUpdate?: (nextLore: LoreNode[]) => void;
   onCampaignSave?: (
     id: string,
@@ -138,6 +71,7 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
   targetSummary,
   targetDescription,
   targetTags,
+  highlightedLoreId = null,
   onDraftUpdate,
   onCampaignSave,
   onToggleLoreReveal,
@@ -163,12 +97,16 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
     useState<LocationLoreCategory>("rumor");
   const [campLoreContent, setCampLoreContent] = useState("");
   const [campLoreTags, setCampLoreTags] = useState<string[]>([]);
+  const [campLoreEventTs, setCampLoreEventTs] = useState("");
+  const [campLoreIsMajor, setCampLoreIsMajor] = useState(false);
   const [campLorePendingTagDraft, setCampLorePendingTagDraft] = useState("");
   const [campLoreError, setCampLoreError] = useState<string | null>(null);
   const [isSavingCampLore, setIsSavingCampLore] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const resolvedEntityKind: "location" | "container" =
     entityKind ?? (scopeLabel.toLowerCase().includes("container") || scopeLabel.toLowerCase().includes("area") ? "container" : "location");
+  const allowsMajorEvent = resolvedEntityKind !== "container";
 
   const baseLoreContext = useMemo<
     Extract<MagicContextRef, { scope: "world_location" }>
@@ -204,9 +142,36 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
   useEffect(() => {
     setCampLoreFormMode(null);
     setCampLoreError(null);
+    setCampLoreEventTs("");
+    setCampLoreIsMajor(false);
     setCampLorePendingTagDraft("");
     setExpandedEditorLoreId(null);
   }, [targetId]);
+
+  useEffect(() => {
+    if (!highlightedLoreId || !containerRef.current) return;
+    const escaped = highlightedLoreId.replace(/"/g, '\\"');
+    const el = containerRef.current.querySelector<HTMLElement>(`[data-lore-id="${escaped}"]`);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [highlightedLoreId, targetId]);
+
+    const toDraftList = (items: LoreNode[]): LocationLoreNodeDraft[] =>
+      items.map((ln) => {
+        const cat = LOCATION_LORE_CATEGORIES.includes(ln.category as LocationLoreCategory)
+          ? (ln.category as LocationLoreCategory)
+          : "rumor";
+        return {
+          id: ln.id,
+          title: ln.title,
+          category: cat,
+          content: ln.content,
+          entity_tags: [...ln.entity_tags],
+          event_timestamp: cat === "history" && ln.event_timestamp?.trim() ? ln.event_timestamp.trim().slice(0, 64) : null,
+          is_major_event: allowsMajorEvent && cat === "history" && Boolean(ln.is_major_event),
+        };
+      });
 
     const updateDraftLoreAt = (idx: number, patch: Partial<LoreNode>) => {
       if (!onDraftUpdate) return;
@@ -264,34 +229,23 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
         return;
       }
 
-      const baseDrafts: LocationLoreNodeDraft[] = loreList.map((ln) => ({
-        id: ln.id,
-        title: ln.title,
-        category: LOCATION_LORE_CATEGORIES.includes(
-          ln.category as LocationLoreCategory
-        )
-          ? (ln.category as LocationLoreCategory)
-          : "rumor",
-        content: ln.content,
-        entity_tags: [...ln.entity_tags],
-      }));
-
+      const baseDrafts = toDraftList(loreList);
+      const nextDraft: LocationLoreNodeDraft = {
+        id: campLoreFormMode.mode === "edit" ? loreList[campLoreFormMode.index]?.id ?? null : null,
+        title: trimmedTitle,
+        category: campLoreCategory,
+        content: trimmedContent,
+        entity_tags: effectiveTags,
+        event_timestamp:
+          campLoreCategory === "history" && campLoreEventTs.trim()
+            ? campLoreEventTs.trim().slice(0, 64)
+            : null,
+        is_major_event: allowsMajorEvent && campLoreCategory === "history" && campLoreIsMajor,
+      };
       if (campLoreFormMode.mode === "add") {
-        baseDrafts.push({
-          title: trimmedTitle,
-          category: campLoreCategory,
-          content: trimmedContent,
-          entity_tags: effectiveTags,
-        });
+        baseDrafts.push(nextDraft);
       } else {
-        const existingId = loreList[campLoreFormMode.index]?.id ?? null;
-        baseDrafts[campLoreFormMode.index] = {
-          id: existingId,
-          title: trimmedTitle,
-          category: campLoreCategory,
-          content: trimmedContent,
-          entity_tags: effectiveTags,
-        };
+        baseDrafts[campLoreFormMode.index] = nextDraft;
       }
 
       setIsSavingCampLore(true);
@@ -299,6 +253,8 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
       try {
         await onCampaignSave(targetId, baseDrafts);
         setCampLoreFormMode(null);
+        setCampLoreEventTs("");
+        setCampLoreIsMajor(false);
         setCampLorePendingTagDraft("");
       } catch (err: unknown) {
         setCampLoreError(err instanceof Error ? err.message : "Failed to save lore.");
@@ -309,19 +265,7 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
 
     const handleDeleteCampaignLore = async (idx: number) => {
       if (!onCampaignSave || isSavingCampLore || isMutatingLocked) return;
-      const remaining: LocationLoreNodeDraft[] = loreList
-        .filter((_, i) => i !== idx)
-        .map((ln) => ({
-          id: ln.id,
-          title: ln.title,
-          category: LOCATION_LORE_CATEGORIES.includes(
-            ln.category as LocationLoreCategory
-          )
-            ? (ln.category as LocationLoreCategory)
-            : "rumor",
-          content: ln.content,
-          entity_tags: [...ln.entity_tags],
-        }));
+      const remaining = toDraftList(loreList.filter((_, i) => i !== idx));
 
       setIsSavingCampLore(true);
       setCampLoreError(null);
@@ -339,6 +283,7 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
 
     return (
       <div
+        ref={containerRef}
         style={{
           borderTop: "1px solid var(--border-subtle)",
           paddingTop: 10,
@@ -386,6 +331,8 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                 setCampLoreCategory("rumor");
                 setCampLoreContent("");
                 setCampLoreTags([]);
+                setCampLoreEventTs("");
+                setCampLoreIsMajor(false);
                 setCampLorePendingTagDraft("");
                 setCampLoreError(null);
               }}
@@ -433,7 +380,14 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
               className="field-select"
               value={campLoreCategory}
               disabled={isSavingCampLore || isMutatingLocked}
-              onChange={(e) => setCampLoreCategory(e.target.value as LocationLoreCategory)}
+              onChange={(e) => {
+                const nextCat = e.target.value as LocationLoreCategory;
+                setCampLoreCategory(nextCat);
+                if (nextCat !== "history") {
+                  setCampLoreEventTs("");
+                  setCampLoreIsMajor(false);
+                }
+              }}
             >
               {LOCATION_LORE_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -441,6 +395,16 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                 </option>
               ))}
             </select>
+            {campLoreCategory === "history" && (
+              <HistoryLoreMetaFields
+                eventTimestamp={campLoreEventTs}
+                isMajorEvent={campLoreIsMajor}
+                allowsMajorEvent={allowsMajorEvent}
+                disabled={isSavingCampLore || isMutatingLocked}
+                onChangeTimestamp={setCampLoreEventTs}
+                onChangeMajorEvent={setCampLoreIsMajor}
+              />
+            )}
             <LoreContentField
               value={campLoreContent}
               onChange={setCampLoreContent}
@@ -562,11 +526,15 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                       <select
                         className="field-select"
                         value={ln.category}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextCat = e.target.value as LocationLoreCategory;
                           updateDraftLoreAt(idx, {
-                            category: e.target.value as LocationLoreCategory,
-                          })
-                        }
+                            category: nextCat,
+                            ...(nextCat !== "history"
+                              ? { event_timestamp: null, is_major_event: false }
+                              : {}),
+                          });
+                        }}
                       >
                         {LOCATION_LORE_CATEGORIES.map((cat) => (
                           <option key={cat} value={cat}>
@@ -574,6 +542,21 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                           </option>
                         ))}
                       </select>
+                      {ln.category === "history" && (
+                        <HistoryLoreMetaFields
+                          eventTimestamp={ln.event_timestamp ?? ""}
+                          isMajorEvent={Boolean(ln.is_major_event)}
+                          allowsMajorEvent={allowsMajorEvent}
+                          onChangeTimestamp={(val) =>
+                            updateDraftLoreAt(idx, {
+                              event_timestamp: val ? val : null,
+                            })
+                          }
+                          onChangeMajorEvent={(checked) =>
+                            updateDraftLoreAt(idx, { is_major_event: checked })
+                          }
+                        />
+                      )}
                       <LoreContentField
                         value={ln.content}
                         onChange={(nextVal) =>
@@ -610,12 +593,17 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                   ? isSecretRevealed(ln, revealedLoreIds)
                   : false;
               const isToggling = togglingRevealId === ln.id;
+              const isHighlighted = Boolean(highlightedLoreId && ln.id === highlightedLoreId);
               return (
               <div
                 key={ln.id}
+                data-lore-id={ln.id}
+                className={isHighlighted ? "codex-lore-highlighted" : undefined}
                 style={{
                   background: "var(--bg-panel)",
-                  border: "1px solid var(--border-subtle)",
+                  border: isHighlighted
+                    ? "1px solid var(--accent-amber)"
+                    : "1px solid var(--border-subtle)",
                   borderRadius: 6,
                   padding: "6px 8px",
                   fontSize: "0.73rem",
@@ -633,6 +621,14 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                   <span style={{ fontWeight: 700, color: "var(--text-primary)", display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
                     {ln.title}
                     <span className={`badge lore-cat-badge--${ln.category}`}>{ln.category}</span>
+                    {ln.category === "history" && ln.event_timestamp && (
+                      <span className="badge codex-badge--muted" title={ln.event_timestamp}>
+                        {extractLoreDisplayDateLabel(ln.event_timestamp)}
+                      </span>
+                    )}
+                    {ln.category === "history" && ln.is_major_event && (
+                      <span className="badge codex-badge--amber">Major Event</span>
+                    )}
                     {mode === "campaign" && ln.category === "secret" && (
                       <span
                         className={`badge ${
@@ -688,6 +684,8 @@ export const MapLoreSection: React.FC<MapLoreSectionProps> = ({
                           );
                           setCampLoreContent(ln.content);
                           setCampLoreTags([...ln.entity_tags]);
+                          setCampLoreEventTs(ln.event_timestamp ?? "");
+                          setCampLoreIsMajor(Boolean(ln.is_major_event));
                           setCampLorePendingTagDraft("");
                           setCampLoreError(null);
                         }}

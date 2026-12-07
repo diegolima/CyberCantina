@@ -10,7 +10,7 @@ import numpy as np
 
 from app.db.repos.base import (
     _compute_missing_embeddings,
-    _location_lore_vector_fields,
+    format_lore_vector_fields,
 )
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.repos.worlds.save_from_campaign_preview import (
@@ -85,19 +85,22 @@ def _collect_non_secret_lore_items_to_embed(
     """Collect (cache_key, combined_text) tuples for all non-secret base lore."""
     items: list[tuple[tuple[str, str, str], str]] = []
     for lore in world_lore:
-        tags_json = json.dumps(lore.entity_tags)
+        vec_title, vec_keywords = format_lore_vector_fields(
+            "world", "", lore.title, lore.category, lore.event_timestamp, lore.entity_tags
+        )
+        tags_json = json.dumps(vec_keywords)
         items.append(
             (
-                (lore.title, lore.content, tags_json),
-                combine_entry_text(lore.title, lore.content, lore.entity_tags),
+                (vec_title, lore.content, tags_json),
+                combine_entry_text(vec_title, lore.content, vec_keywords),
             )
         )
     for loc in locations:
         for loc_lore in loc.lore_nodes:
             if loc_lore.category == "secret":
                 continue
-            vec_title, vec_keywords = _location_lore_vector_fields(
-                loc.name, loc_lore.title, loc_lore.entity_tags
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "location", loc.name, loc_lore.title, loc_lore.category, loc_lore.event_timestamp, loc_lore.entity_tags
             )
             vec_kw_json = json.dumps(vec_keywords)
             items.append(
@@ -112,8 +115,8 @@ def _collect_non_secret_lore_items_to_embed(
         for cont_lore in cont.lore_nodes:
             if cont_lore.category == "secret":
                 continue
-            vec_title, vec_keywords = _location_lore_vector_fields(
-                cont.name, cont_lore.title, cont_lore.entity_tags
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "container", cont.name, cont_lore.title, cont_lore.category, cont_lore.event_timestamp, cont_lore.entity_tags
             )
             vec_kw_json = json.dumps(vec_keywords)
             items.append(
@@ -255,22 +258,29 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 artifact_id_map[lore.id] = new_lore_id
                 if lore.origin_lore_id:
                     artifact_id_map[lore.origin_lore_id] = new_lore_id
+            w_is_major = 1 if (lore.category == "history" and bool(lore.is_major_event)) else 0
+            w_ev_ts = lore.event_timestamp if lore.category == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, container_id, campaign_id,
+                    id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                     title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_lore_id,
                     target_world_id,
+                    w_is_major,
+                    w_ev_ts,
                     lore.title,
                     lore.category,
                     lore.content,
                     json.dumps(lore.entity_tags),
                 ),
+            )
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "world", "", lore.title, lore.category, w_ev_ts, lore.entity_tags
             )
             self._insert_saved_vector_entry_conn(
                 conn,
@@ -279,9 +289,9 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 target_world_id=target_world_id,
                 location_id=None,
                 container_id=None,
-                title=lore.title,
+                title=vec_title,
                 content=lore.content,
-                keywords=lore.entity_tags,
+                keywords=vec_keywords,
                 cached_blobs=cached_blobs,
                 precomputed_vecs=precomputed_vecs,
                 active_fp=active_fp,
@@ -337,18 +347,22 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 )
             for loc_lore in loc.lore_nodes:
                 new_loc_lore_id = f"lore_{uuid.uuid4().hex[:10]}"
+                l_is_major = 1 if (loc_lore.category == "history" and bool(loc_lore.is_major_event)) else 0
+                l_ev_ts = loc_lore.event_timestamp if loc_lore.category == "history" else None
                 conn.execute(
                     """
                     INSERT INTO lore_nodes (
-                        id, world_id, location_id, container_id, campaign_id,
+                        id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                         title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_loc_lore_id,
                         target_world_id,
                         mapped_loc_id,
+                        l_is_major,
+                        l_ev_ts,
                         loc_lore.title,
                         loc_lore.category,
                         loc_lore.content,
@@ -356,8 +370,8 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                     ),
                 )
                 if loc_lore.category != "secret":
-                    vec_title, vec_keywords = _location_lore_vector_fields(
-                        loc.name, loc_lore.title, loc_lore.entity_tags
+                    vec_title, vec_keywords = format_lore_vector_fields(
+                        "location", loc.name, loc_lore.title, loc_lore.category, l_ev_ts, loc_lore.entity_tags
                     )
                     self._insert_saved_vector_entry_conn(
                         conn,
@@ -394,18 +408,20 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 continue
             for cont_lore in cont.lore_nodes:
                 new_cont_lore_id = f"lore_{uuid.uuid4().hex[:10]}"
+                c_ev_ts = cont_lore.event_timestamp if cont_lore.category == "history" else None
                 conn.execute(
                     """
                     INSERT INTO lore_nodes (
-                        id, world_id, location_id, container_id, campaign_id,
+                        id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                         title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
+                    VALUES (?, ?, NULL, ?, NULL, 0, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_cont_lore_id,
                         target_world_id,
                         mapped_cont_id,
+                        c_ev_ts,
                         cont_lore.title,
                         cont_lore.category,
                         cont_lore.content,
@@ -413,8 +429,8 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                     ),
                 )
                 if cont_lore.category != "secret":
-                    vec_title, vec_keywords = _location_lore_vector_fields(
-                        cont.name, cont_lore.title, cont_lore.entity_tags
+                    vec_title, vec_keywords = format_lore_vector_fields(
+                        "container", cont.name, cont_lore.title, cont_lore.category, c_ev_ts, cont_lore.entity_tags
                     )
                     self._insert_saved_vector_entry_conn(
                         conn,
@@ -562,6 +578,7 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
             ctx,
             include_major_events=req.include_major_events,
             use_current_clock=req.use_current_clock,
+            allow_future_history=req.allow_future_history,
         )
         if materialized.validation_errors:
             raise SaveWorldValidationError(materialized.validation_errors[0])

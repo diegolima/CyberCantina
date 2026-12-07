@@ -746,3 +746,34 @@
   opacity: 1;
 }
 
+.codex-history-meta-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.codex-major-event-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-1);
+}
+
+.codex-major-event-toggle input[type="checkbox"] {
+  accent-color: var(--accent-amber);
+}
+
+.codex-lore-highlighted {
+  border-color: var(--amber-border);
+  box-shadow: 0 0 0 1px var(--amber-border);
+  background: var(--amber-bg);
+}
+

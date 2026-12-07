@@ -74,13 +74,13 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
               <button type="button" className="btn btn-sm" onClick={s.handleBackToHub}>
                 <ArrowLeft size={13} /> All Categories
               </button>
-              {s.activeSection === "mechanics" && s.mechanicsReturnTarget && (
+              {s.codexReturnTarget && (
                 <button
                   type="button"
                   className="btn btn-sm btn-amber"
                   onClick={s.handleReturnFromMechanics}
                 >
-                  <ArrowLeft size={13} /> Return to {s.mechanicsReturnTarget.label}
+                  <ArrowLeft size={13} /> Return to {s.codexReturnTarget.label}
                 </button>
               )}
             </>
@@ -211,7 +211,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
               s.setActiveSection(null);
               s.setCategoryQuery("");
               s.setFrozenOrderIds(null);
-              s.setMechanicsReturnTarget(null);
+              s.setCodexReturnTarget(null);
               s.setGlobalQuery(transfer);
               if (!transfer) {
                 s.shouldFocusGlobalSearchRef.current = true;
@@ -265,6 +265,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             charFocusTarget={s.charFocusTarget}
             reclassifiedNotice={s.reclassifiedNotice}
             artifactUnlinkNotice={s.artifactUnlinkNotice}
+            highlightedLoreId={s.highlightedLoreId}
             mobileTopicsSheetOpen={s.mobileTopicsSheetOpen}
             titleInputRef={s.titleInputRef}
             onMobileBackToList={() => {

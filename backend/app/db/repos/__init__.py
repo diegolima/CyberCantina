@@ -14,6 +14,7 @@ from app.db.repos.base import (
     WEBAUTHN_CHALLENGE_TTL_SECONDS,
     _dump_provenance_json,
     _location_lore_vector_fields,
+    format_lore_vector_fields,
     slugify_tag,
     utc_now_iso,
 )
@@ -80,5 +81,5 @@ __all__ = [
     "TurnsSaveMixin", "UNSET", "WEBAUTHN_CHALLENGE_TTL_SECONDS", "WorldLocationsMixin",
     "WorldsCreateMixin", "WorldsMediaMixin", "WorldsMixin", "WorldsReadMixin",
     "WorldsSaveFromCampaignMixin", "WorldsUpdateGraphMixin", "WorldsUpdateMixin", "_dump_provenance_json",
-    "_location_lore_vector_fields", "slugify_tag", "utc_now_iso",
+    "_location_lore_vector_fields", "format_lore_vector_fields", "slugify_tag", "utc_now_iso",
 ]

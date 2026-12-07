@@ -16,6 +16,10 @@ from app.schemas.character import (
     VALID_ITEM_FLAGS,
     sanitize_character_markup,
 )
+from app.schemas.world.lore_timestamps import (
+    MAX_LORE_EVENT_TIMESTAMP_LENGTH,
+    normalize_lore_event_timestamp,
+)
 from app.schemas.world.edges_and_directions import (
     AnyLoreCategory,
     CompassDirection,
@@ -174,10 +178,16 @@ class LoreNode(BaseModel):
     created_at_turn_id: str | None = None
     origin_lore_id: str | None = None
     is_major_event: bool = False
+    event_timestamp: str | None = Field(default=None, max_length=MAX_LORE_EVENT_TIMESTAMP_LENGTH)
     title: str = Field(..., min_length=1, max_length=120)
     category: AnyLoreCategory
     content: str = Field(..., min_length=1, max_length=2000)
     entity_tags: list[str] = Field(..., min_length=1, max_length=20)
+
+    @field_validator("event_timestamp", mode="before")
+    @classmethod
+    def _validate_event_timestamp(cls, v: Any) -> str | None:
+        return normalize_lore_event_timestamp(v)
 
     @field_validator("title", "content", mode="before")
     @classmethod
@@ -212,6 +222,11 @@ class LoreNode(BaseModel):
             )
         if self.location_id is not None and self.container_id is not None:
             raise ValueError("Lore entry cannot be scoped to both a location and a container.")
+        if self.category != "history":
+            self.event_timestamp = None
+            self.is_major_event = False
+        if self.container_id is not None:
+            self.is_major_event = False
         return self
 
 

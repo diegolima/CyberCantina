@@ -19,6 +19,7 @@ import { getLoreCategoryLabel } from "../world/codexHelpers";
 export interface GmCodexProposalCardProps {
   proposal: GmCodexProposal;
   unlockLore: boolean;
+  worldTimestamp?: string | null;
   isBusy?: boolean;
   error?: string | null;
   onConfirm?: (draft: WorldLoreNodeDraft, replaceLoreId: string | null) => void;
@@ -39,6 +40,7 @@ function mergePendingTag(tags: string[], pendingDraft: string): string[] {
 export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
   proposal,
   unlockLore,
+  worldTimestamp = null,
   isBusy = false,
   error = null,
   onConfirm,
@@ -50,6 +52,12 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
   const [entityTags, setEntityTags] = useState<string[]>(proposal.draft.entity_tags);
   const [pendingTagDraft, setPendingTagDraft] = useState("");
   const [content, setContent] = useState(proposal.draft.content);
+  const [eventTimestamp, setEventTimestamp] = useState(
+    proposal.draft.event_timestamp ?? ""
+  );
+  const [isMajorEvent, setIsMajorEvent] = useState(
+    Boolean(proposal.draft.is_major_event)
+  );
   const [replaceLoreId, setReplaceLoreId] = useState<string>(
     proposal.replace_lore_id ?? ""
   );
@@ -61,6 +69,8 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
     setEntityTags(proposal.draft.entity_tags);
     setPendingTagDraft("");
     setContent(proposal.draft.content);
+    setEventTimestamp(proposal.draft.event_timestamp ?? "");
+    setIsMajorEvent(Boolean(proposal.draft.is_major_event));
     setReplaceLoreId(proposal.replace_lore_id ?? "");
     setLocalError(null);
   }, [proposal.id, proposal.draft, proposal.replace_lore_id]);
@@ -132,6 +142,11 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
         category,
         content: trimmedContent,
         entity_tags: mergedTags,
+        event_timestamp:
+          category === "history" && eventTimestamp.trim()
+            ? eventTimestamp.trim().slice(0, 64)
+            : null,
+        is_major_event: category === "history" && isMajorEvent,
       },
       replaceLoreId || null
     );
@@ -224,7 +239,14 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
           <select
             value={category}
             disabled={isBusy}
-            onChange={(e) => setCategory(e.target.value as WorldLoreCategory)}
+            onChange={(e) => {
+              const nextCat = e.target.value as WorldLoreCategory;
+              setCategory(nextCat);
+              if (nextCat !== "history") {
+                setEventTimestamp("");
+                setIsMajorEvent(false);
+              }
+            }}
           >
             {WORLD_LORE_CATEGORIES.map((cat) => (
               <option key={cat} value={cat}>
@@ -234,6 +256,35 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
           </select>
         </label>
       </div>
+
+      {category === "history" && (
+        <div className="gm-codex-proposal-grid">
+          <label className="gm-codex-proposal-field">
+            <span>Event Date / Timestamp (optional)</span>
+            <input
+              type="text"
+              value={eventTimestamp}
+              maxLength={64}
+              disabled={isBusy}
+              onChange={(e) => setEventTimestamp(e.target.value)}
+              placeholder={
+                worldTimestamp
+                  ? `e.g. ${worldTimestamp}`
+                  : "e.g. 2094-11-14 21:30"
+              }
+            />
+          </label>
+          <label className="gm-codex-dupe-option" style={{ alignSelf: "end", paddingBottom: 6 }}>
+            <input
+              type="checkbox"
+              checked={isMajorEvent}
+              disabled={isBusy}
+              onChange={(e) => setIsMajorEvent(e.target.checked)}
+            />
+            <span>Mark as Major Event</span>
+          </label>
+        </div>
+      )}
 
       <div className="gm-codex-proposal-field">
         <span>Keywords / Tags</span>

@@ -596,14 +596,21 @@ def _insert_campaign_lore(
         mapped_ct = id_remap.get(str(old_ct)) if old_ct else None
         old_orig = ln.get("origin_lore_id")
         mapped_orig = str(_remap_id(str(old_orig), id_remap)) if old_orig else None
+        camp_is_major = (
+            1
+            if (clean_cat == "history" and mapped_cid is None and bool(ln.get("is_major_event")))
+            else 0
+        )
+        raw_ev_ts = str(ln.get("event_timestamp") or "").strip()[:64] or None
+        camp_ev_ts = raw_ev_ts if clean_cat == "history" else None
         conn.execute(
             """
             INSERT INTO lore_nodes (
                 id, world_id, location_id, container_id, campaign_id,
-                created_at_turn_id, origin_lore_id, is_major_event,
+                created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
                 title, category, content, entity_tags_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_ln_id,
@@ -613,7 +620,8 @@ def _insert_campaign_lore(
                 new_camp_id,
                 mapped_ct,
                 mapped_orig,
-                1 if ln.get("is_major_event") else 0,
+                camp_is_major,
+                camp_ev_ts,
                 str(ln.get("title") or "Lore"),
                 clean_cat,
                 str(ln.get("content") or "Details"),

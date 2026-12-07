@@ -17,10 +17,12 @@ from app.schemas.party import (
     RoutineEntry,
 )
 from app.schemas.world import (
+    MAX_LORE_EVENT_TIMESTAMP_LENGTH,
     WorldLoreCategory,
     WorldLoreNodeDraft,
     normalize_and_validate_entity_tags,
     normalize_lore_category,
+    normalize_lore_event_timestamp,
 )
 
 GmModelRole = Literal["primary", "clerk"]
@@ -171,6 +173,15 @@ class GmWorldLoreDraftLLMOutput(BaseModel):
         max_length=2000,
         description="Concise in-universe encyclopedia description grounded in observed campaign facts; exclude OOC turn citations.",
     )
+    event_timestamp: str | None = Field(
+        default=None,
+        max_length=MAX_LORE_EVENT_TIMESTAMP_LENGTH,
+        description="Optional in-world date/timestamp when `category == 'history'` (None for other categories).",
+    )
+    is_major_event: bool = Field(
+        default=False,
+        description="True when a `history` entry marks an irreversible world milestone.",
+    )
     source_turns: list[int] = Field(
         default_factory=list,
         description="Optional branch turn numbers supporting this entry (UI provenance metadata only; not stored in content).",
@@ -222,6 +233,13 @@ class GmWorldLoreDraftLLMOutput(BaseModel):
                     seen_turns.add(tnum)
                     turns.append(tnum)
         out["source_turns"] = sorted(turns)
+        if out["category"] != "history":
+            out["event_timestamp"] = None
+            out["is_major_event"] = False
+        else:
+            ev_ts = normalize_lore_event_timestamp(out.get("event_timestamp"))
+            out["event_timestamp"] = ev_ts
+            out["is_major_event"] = bool(out.get("is_major_event", False))
         return out
 
 

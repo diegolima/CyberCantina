@@ -31,7 +31,15 @@ from app.schemas.world import (
 
 def _canonical_lore_tuples(lore_nodes: list[LoreNode]) -> list[tuple[Any, ...]]:
     return [
-        (ln.id, ln.title, ln.category, ln.content, list(ln.entity_tags or []))
+        (
+            ln.id,
+            ln.title,
+            ln.category,
+            ln.content,
+            list(ln.entity_tags or []),
+            ln.event_timestamp,
+            bool(ln.is_major_event),
+        )
         for ln in lore_nodes
     ]
 

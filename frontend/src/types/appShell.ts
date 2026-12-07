@@ -29,7 +29,19 @@ export type CodexCharacterSubtab =
   | "media";
 
 export type CodexFocusRequest =
-  | { kind?: "lore"; loreId: string; nonce: number }
+  | {
+      kind?: "lore";
+      loreId: string;
+      returnTarget?: CodexReturnTarget | null;
+      nonce: number;
+    }
+  | {
+      kind: "location";
+      locationId: string;
+      loreId?: string;
+      returnTarget?: CodexReturnTarget | null;
+      nonce: number;
+    }
   | {
       kind: "character";
       characterId: string;

@@ -9,7 +9,7 @@ import numpy as np
 
 from app.db.repos.base import (
     _compute_missing_embeddings,
-    _location_lore_vector_fields,
+    format_lore_vector_fields,
 )
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.vector_store import combine_entry_text, current_embedding_fingerprint
@@ -148,11 +148,15 @@ class WorldsUpdateMixin:
 
         items_to_embed: list[tuple[tuple[str, str, str], str]] = []
         for lore in payload.lore_nodes:
-            tags_json = json.dumps(lore.entity_tags)
+            w_ev_ts = lore.event_timestamp if lore.category == "history" else None
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "world", "", lore.title, lore.category, w_ev_ts, lore.entity_tags
+            )
+            tags_json = json.dumps(vec_keywords)
             items_to_embed.append(
                 (
-                    (lore.title, lore.content, tags_json),
-                    combine_entry_text(lore.title, lore.content, lore.entity_tags),
+                    (vec_title, lore.content, tags_json),
+                    combine_entry_text(vec_title, lore.content, vec_keywords),
                 )
             )
 
@@ -163,8 +167,9 @@ class WorldsUpdateMixin:
             for loc_lore in loc.lore_nodes:
                 if loc_lore.category == "secret":
                     continue
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    loc.name, loc_lore.title, loc_lore.entity_tags
+                l_ev_ts = loc_lore.event_timestamp if loc_lore.category == "history" else None
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "location", loc.name, loc_lore.title, loc_lore.category, l_ev_ts, loc_lore.entity_tags
                 )
                 vec_kw_json = json.dumps(vec_keywords)
                 items_to_embed.append(
@@ -180,8 +185,9 @@ class WorldsUpdateMixin:
             for cont_lore in cont.lore_nodes:
                 if cont_lore.category == "secret":
                     continue
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    cont.name, cont_lore.title, cont_lore.entity_tags
+                c_ev_ts = cont_lore.event_timestamp if cont_lore.category == "history" else None
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "container", cont.name, cont_lore.title, cont_lore.category, c_ev_ts, cont_lore.entity_tags
                 )
                 vec_kw_json = json.dumps(vec_keywords)
                 items_to_embed.append(

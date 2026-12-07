@@ -196,4 +196,8 @@ export type CodexReturnTarget =
       kind: "tab";
       tab: "map" | "settings";
       label: string;
+    }
+  | {
+      kind: "story_major_events";
+      label: string;
     };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Compass, Film, Layers, MapPin, Maximize2 } from "lucide-react";
 import type {
   LocationContainer,
@@ -12,6 +12,7 @@ import {
   buildContainerBreadcrumbChain,
 } from "../map/topologyProjection";
 import {
+  extractLoreDisplayDateLabel,
   getLoreCategoryLabel,
   getVisibleScopedLore,
   isCodexContainerImageVisible,
@@ -32,6 +33,7 @@ interface CodexLocationDetailProps {
   revealedLoreIds?: readonly string[];
   isMutatingLocked?: boolean;
   worldContext?: WorldPromptContext;
+  highlightedLoreId?: string | null;
   onSaveCampaignLocationLore?: (
     locationId: string,
     drafts: LocationLoreNodeDraft[]
@@ -66,6 +68,7 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
   revealedLoreIds = [],
   isMutatingLocked = false,
   worldContext,
+  highlightedLoreId = null,
   onSaveCampaignLocationLore,
   onSaveCampaignContainerLore,
   onToggleLoreReveal,
@@ -74,10 +77,22 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
 }) => {
   const [brokenUrls, setBrokenUrls] = useState<Record<string, boolean>>({});
   const targetId = kind === "location" ? location?.id : container?.id;
+  const detailStackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setBrokenUrls({});
   }, [targetId]);
+
+  useEffect(() => {
+    if (!highlightedLoreId || !detailStackRef.current) return;
+    const escaped = highlightedLoreId.replace(/"/g, '\\"');
+    const el = detailStackRef.current.querySelector<HTMLElement>(
+      `[data-lore-id="${escaped}"]`
+    );
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [highlightedLoreId, targetId]);
 
   if (kind === "location" && location) {
     const breadcrumb = buildContainerBreadcrumbChain(
@@ -95,7 +110,7 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
     const isCurrent = Boolean(activeLocationId && location.id === activeLocationId);
 
     return (
-      <div className="codex-detail-stack">
+      <div ref={detailStackRef} className="codex-detail-stack">
         <div className="codex-detail-header">
           <div style={{ minWidth: 0 }}>
             {breadcrumb.length > 0 && (
@@ -244,6 +259,7 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
               targetSummary={location.summary}
               targetDescription={location.description}
               targetTags={location.environmental_tags}
+              highlightedLoreId={highlightedLoreId}
             />
           ) : (
             <>
@@ -260,14 +276,31 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
                     const revealed =
                       ln.category === "secret" &&
                       isSecretLoreRevealed(ln, revealedLoreIds);
+                    const isHighlighted = Boolean(
+                      highlightedLoreId && ln.id === highlightedLoreId
+                    );
                     return (
-                    <div key={ln.id} className="codex-local-lore-item">
+                    <div
+                      key={ln.id}
+                      data-lore-id={ln.id}
+                      className={`codex-local-lore-item ${
+                        isHighlighted ? "codex-lore-highlighted" : ""
+                      }`}
+                    >
                       <div className="codex-local-lore-head">
                         <strong>{ln.title}</strong>
-                        <div style={{ display: "inline-flex", gap: 5, alignItems: "center" }}>
+                        <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
                           <span className={`lore-cat-badge lore-cat-badge--${ln.category}`}>
                             {getLoreCategoryLabel(ln.category)}
                           </span>
+                          {ln.category === "history" && ln.event_timestamp && (
+                            <span className="badge codex-badge--muted" title={ln.event_timestamp}>
+                              {extractLoreDisplayDateLabel(ln.event_timestamp)}
+                            </span>
+                          )}
+                          {ln.category === "history" && ln.is_major_event && (
+                            <span className="badge codex-badge--amber">Major Event</span>
+                          )}
                           {isCampaignMode && ln.category === "secret" && (
                             <span
                               className={`badge ${
@@ -333,7 +366,7 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
       !brokenUrls[container.image_url ?? ""];
 
     return (
-      <div className="codex-detail-stack">
+      <div ref={detailStackRef} className="codex-detail-stack">
         <div className="codex-detail-header">
           <div style={{ minWidth: 0 }}>
             {breadcrumb.length > 0 && (
@@ -480,10 +513,15 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
                       <div key={ln.id} className="codex-local-lore-item">
                         <div className="codex-local-lore-head">
                           <strong>{ln.title}</strong>
-                          <div style={{ display: "inline-flex", gap: 5, alignItems: "center" }}>
+                          <div style={{ display: "inline-flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
                             <span className={`lore-cat-badge lore-cat-badge--${ln.category}`}>
                               {getLoreCategoryLabel(ln.category)}
                             </span>
+                            {ln.category === "history" && ln.event_timestamp && (
+                              <span className="badge codex-badge--muted" title={ln.event_timestamp}>
+                                {extractLoreDisplayDateLabel(ln.event_timestamp)}
+                              </span>
+                            )}
                             {isCampaignMode && ln.category === "secret" && (
                               <span
                                 className={`badge ${

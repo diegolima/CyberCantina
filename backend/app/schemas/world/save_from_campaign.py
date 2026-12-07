@@ -60,6 +60,15 @@ class CampaignSaveWorldUpdateImpact(BaseModel):
     broken_artifact_links: list[CampaignSaveWorldBrokenArtifactLink] = Field(default_factory=list)
 
 
+class CampaignSaveWorldFutureHistoryCounts(BaseModel):
+    """Count of dated history entries excluded by the starting-clock cutoff per toggle state."""
+
+    base_clock_without_major: int = 0
+    base_clock_with_major: int = 0
+    current_clock_without_major: int = 0
+    current_clock_with_major: int = 0
+
+
 class CampaignSaveWorldPreviewResponse(BaseModel):
     """Pre-flight preview for saving a running campaign's world to the library."""
 
@@ -74,6 +83,9 @@ class CampaignSaveWorldPreviewResponse(BaseModel):
     unlock_lore: bool
     counts: CampaignSaveWorldCounts
     delta: CampaignSaveWorldDelta
+    future_history_excluded_counts: CampaignSaveWorldFutureHistoryCounts = Field(
+        default_factory=CampaignSaveWorldFutureHistoryCounts
+    )
     validation_errors: list[str] = Field(default_factory=list)
     update_impact: CampaignSaveWorldUpdateImpact | None = None
 
@@ -85,6 +97,7 @@ class CampaignSaveWorldRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     include_major_events: bool = False
     use_current_clock: bool = False
+    allow_future_history: bool = False
 
     @field_validator("name")
     @classmethod

@@ -386,6 +386,7 @@ erDiagram
 | `backend/app/db/migrations/versions/__init__.py` | Append-only numbered SQLite migrations. |
 | `backend/app/db/migrations/versions/m0001_prompt_governance_and_system_prompts.py` | Add server-global system_prompt_overrides table and compact custom presets to sparse diffs. |
 | `backend/app/db/migrations/versions/m0002_chapter_actor_profile.py` | Add optional chapter_actor_profile_json column to user_model_settings. |
+| `backend/app/db/migrations/versions/m0003_lore_event_timestamp.py` | Add event_timestamp to lore_nodes and backfill legacy Major Event titles/records. |
 
 #### `app.db.repos`
 
@@ -430,6 +431,7 @@ erDiagram
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
 | `backend/app/db/repos/worlds/create.py` | World draft persistence and async pre-embedding creation mixin. |
+| `backend/app/db/repos/worlds/history_clock_filter.py` | Pure temporal causality filter for Save World from Campaign history lore. |
 | `backend/app/db/repos/worlds/media.py` | World media attachment CRUD, hydration, ownership, and delete-impact queries. |
 | `backend/app/db/repos/worlds/read.py` | World read queries, scoped lore/prop hydration, and payload diff helpers. |
 | `backend/app/db/repos/worlds/save_from_campaign.py` | Persist an active campaign branch's evolved world state via Save As or CoW Update Existing. |
@@ -846,6 +848,7 @@ erDiagram
 | `backend/app/schemas/world/drafts.py` | World wizard seed, LLM output, and topology draft schemas. |
 | `backend/app/schemas/world/edges_and_directions.py` | Edge distance, speed, compass direction, and lore-category normalizers. |
 | `backend/app/schemas/world/entities.py` | Core persisted world topology, lore, prop, container, and edge entities. |
+| `backend/app/schemas/world/lore_timestamps.py` | Pure stdlib helpers for lore `event_timestamp` normalization, formatting, and prefix cleanup. |
 | `backend/app/schemas/world/records.py` | Top-level world records, commit payloads, and campaign lore/prop update DTOs. |
 | `backend/app/schemas/world/save_from_campaign.py` | Schemas for saving an active campaign's evolved world state to the World Library. |
 | `backend/app/schemas/world/validation_and_unsupported.py` | Spatial hierarchy validators, reachability checks, and unsupported-field cleaners. |
@@ -1095,6 +1098,7 @@ erDiagram
 | `frontend/src/components/map/MapDialogs.tsx` |
 | `frontend/src/components/map/MapLinkInspectorSection.tsx` |
 | `frontend/src/components/map/MapLocationPickerModal.tsx` |
+| `frontend/src/components/map/MapLoreFields.tsx` |
 | `frontend/src/components/map/MapLoreSection.tsx` |
 | `frontend/src/components/map/MapPaletteBar.tsx` |
 | `frontend/src/components/map/MapPropsSection.tsx` |
@@ -1269,6 +1273,7 @@ erDiagram
 | `frontend/src/components/story/ChapterMarkdown.tsx` |
 | `frontend/src/components/story/ChapterSubpanels.tsx` |
 | `frontend/src/components/story/StoryChaptersTab.tsx` |
+| `frontend/src/components/story/StoryMajorEventsTab.tsx` |
 | `frontend/src/components/story/StoryModal.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphEpisodeNodes.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphOverlays.tsx` |

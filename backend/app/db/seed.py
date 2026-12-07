@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from app.db.repos.base import _location_lore_vector_fields, utc_now_iso
+from app.db.repos.base import format_lore_vector_fields, utc_now_iso
 from app.db.repository import CantinaRepository
 from app.db.seed_catalog import (
     SEED_CATALOG as SEED_CATALOG,
@@ -544,27 +544,30 @@ def _populate_green_lie_world_rows(
             if old_cl_id:
                 id_remap[old_cl_id] = new_cl_id
             tags = list(c_lore.get("entity_tags") or [])
+            c_cat = str(c_lore["category"])
+            c_ev_ts = c_lore.get("event_timestamp") if c_cat == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, container_id, campaign_id,
+                    id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                     title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, ?, NULL, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cl_id,
                     target_world_id,
                     new_c_id,
+                    c_ev_ts,
                     str(c_lore["title"]),
-                    str(c_lore["category"]),
+                    c_cat,
                     str(c_lore["content"]),
                     json.dumps(tags),
                 ),
             )
-            if str(c_lore["category"]) != "secret":
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    str(cont["name"]), str(c_lore["title"]), tags
+            if c_cat != "secret":
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "container", str(cont["name"]), str(c_lore["title"]), c_cat, c_ev_ts, tags
                 )
                 vec = _get_cached_showcase_embedding(
                     f"cont_lore:{old_cl_id or new_cl_id}",
@@ -644,27 +647,32 @@ def _populate_green_lie_world_rows(
             if old_ll_id:
                 id_remap[old_ll_id] = new_ll_id
             tags = list(l_lore.get("entity_tags") or [])
+            l_cat = str(l_lore["category"])
+            l_is_major = 1 if (l_cat == "history" and bool(l_lore.get("is_major_event"))) else 0
+            l_ev_ts = l_lore.get("event_timestamp") if l_cat == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, container_id, campaign_id,
+                    id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                     title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_ll_id,
                     target_world_id,
                     new_loc_id,
+                    l_is_major,
+                    l_ev_ts,
                     str(l_lore["title"]),
-                    str(l_lore["category"]),
+                    l_cat,
                     str(l_lore["content"]),
                     json.dumps(tags),
                 ),
             )
-            if str(l_lore["category"]) != "secret":
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    str(loc["name"]), str(l_lore["title"]), tags
+            if l_cat != "secret":
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "location", str(loc["name"]), str(l_lore["title"]), l_cat, l_ev_ts, tags
                 )
                 vec = _get_cached_showcase_embedding(
                     f"loc_lore:{old_ll_id or new_ll_id}",
@@ -689,34 +697,42 @@ def _populate_green_lie_world_rows(
         if old_wl_id:
             id_remap[old_wl_id] = new_wl_id
         tags = list(w_lore.get("entity_tags") or [])
+        w_cat = str(w_lore["category"])
+        w_is_major = 1 if (w_cat == "history" and bool(w_lore.get("is_major_event"))) else 0
+        w_ev_ts = w_lore.get("event_timestamp") if w_cat == "history" else None
         conn.execute(
             """
             INSERT INTO lore_nodes (
-                id, world_id, location_id, container_id, campaign_id,
+                id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                 title, category, content, entity_tags_json
             )
-            VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?)
+            VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_wl_id,
                 target_world_id,
+                w_is_major,
+                w_ev_ts,
                 str(w_lore["title"]),
-                str(w_lore["category"]),
+                w_cat,
                 str(w_lore["content"]),
                 json.dumps(tags),
             ),
         )
+        vec_title, vec_keywords = format_lore_vector_fields(
+            "world", "", str(w_lore["title"]), w_cat, w_ev_ts, tags
+        )
         vec = _get_cached_showcase_embedding(
             f"world_lore:{old_wl_id or new_wl_id}",
-            combine_entry_text(str(w_lore["title"]), str(w_lore["content"]), tags),
+            combine_entry_text(vec_title, str(w_lore["content"]), vec_keywords),
         )
         repo.vector_store.upsert_entry(
             entry_id=f"lore_{new_wl_id}",
             source_type="lore",
             world_id=target_world_id,
-            title=str(w_lore["title"]),
+            title=vec_title,
             content=str(w_lore["content"]),
-            keywords=tags,
+            keywords=vec_keywords,
             embedding=vec,
             conn=conn,
         )

@@ -84,6 +84,7 @@ export interface CodexDetailPaneProps {
   } | null;
   reclassifiedNotice: ReclassifiedNoticeState | null;
   artifactUnlinkNotice: string | null;
+  highlightedLoreId?: string | null;
   mobileTopicsSheetOpen: boolean;
   titleInputRef: React.RefObject<HTMLInputElement>;
   onMobileBackToList: () => void;
@@ -170,6 +171,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     charFocusTarget,
     reclassifiedNotice,
     artifactUnlinkNotice,
+    highlightedLoreId = null,
     mobileTopicsSheetOpen,
     titleInputRef,
     onMobileBackToList,
@@ -255,6 +257,12 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
             onTitleBlur={onClearFreezeOrder}
             onChangeTitle={(val) => onUpdateLore(lore.id, { title: val })}
             onChangeCategory={(cat) => onCategoryChange(lore, cat)}
+            onChangeEventTimestamp={(ts) =>
+              onUpdateLore(lore.id, { event_timestamp: ts })
+            }
+            onChangeIsMajorEvent={(isMajor) =>
+              onUpdateLore(lore.id, { is_major_event: isMajor })
+            }
             onDraftTagsChange={(draft) => onDraftTagsChange(lore.id, draft)}
             onChangeTags={(tags) => onUpdateLore(lore.id, { entity_tags: tags })}
             onChangeContent={(val) => onUpdateLore(lore.id, { content: val })}
@@ -422,6 +430,12 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           onTitleBlur={onClearFreezeOrder}
           onChangeTitle={(val) => onUpdateLore(selectedLore.id, { title: val })}
           onChangeCategory={(cat) => onCategoryChange(selectedLore, cat)}
+          onChangeEventTimestamp={(ts) =>
+            onUpdateLore(selectedLore.id, { event_timestamp: ts })
+          }
+          onChangeIsMajorEvent={(isMajor) =>
+            onUpdateLore(selectedLore.id, { is_major_event: isMajor })
+          }
           onDraftTagsChange={(draft) => onDraftTagsChange(selectedLore.id, draft)}
           onChangeTags={(tags) =>
             onUpdateLore(selectedLore.id, { entity_tags: tags })
@@ -459,6 +473,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           unlockLore={unlockLore}
           revealedLoreIds={revealedLoreIds}
           isMutatingLocked={isMutatingLocked}
+          worldContext={worldContext}
+          highlightedLoreId={highlightedLoreId}
           onSaveCampaignLocationLore={onSaveCampaignLocationLore}
           onSaveCampaignContainerLore={onSaveCampaignContainerLore}
           onToggleLoreReveal={onToggleLoreReveal}

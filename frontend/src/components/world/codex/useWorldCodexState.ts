@@ -45,6 +45,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     worldId,
     isCampaignMode,
     loreNodes,
+    locations,
+    containers,
     pendingWorldLoreTagDrafts,
     externalFocusRequest,
     initialSection = null,
@@ -55,7 +57,23 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     onUpdatePendingTagDrafts,
     onMarkDirty,
     onReturnToWorldTab,
+    onReturnToStoryMajorEvents,
   } = props;
+
+  const collectAncestorContainerIds = (locId: string): string[] => {
+    const loc = locations.find((l) => l.id === locId);
+    if (!loc?.container_id) return [];
+    const byId = new Map(containers.map((c) => [c.id, c]));
+    const ancestors: string[] = [];
+    let cur: string | null | undefined = loc.container_id;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      ancestors.push(cur);
+      cur = byId.get(cur)?.parent_container_id ?? null;
+    }
+    return ancestors;
+  };
 
   const [activeSection, setActiveSection] = useState<CodexSectionId | null>(() => {
     if (
@@ -67,7 +85,10 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     if (externalFocusRequest?.kind === "mechanics") {
       return "mechanics";
     }
-    if (externalFocusRequest && "loreId" in externalFocusRequest) {
+    if (externalFocusRequest?.kind === "location") {
+      return "locations";
+    }
+    if (externalFocusRequest && "loreId" in externalFocusRequest && externalFocusRequest.loreId) {
       const target = loreNodes.find((ln) => ln.id === externalFocusRequest.loreId);
       if (target) return getCodexSectionForCategory(target.category);
     }
@@ -86,7 +107,10 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     if (externalFocusRequest?.kind === "mechanics") {
       return `mechanics:${externalFocusRequest.topicId}`;
     }
-    if (externalFocusRequest && "loreId" in externalFocusRequest) {
+    if (externalFocusRequest?.kind === "location") {
+      return `location:${externalFocusRequest.locationId}`;
+    }
+    if (externalFocusRequest && "loreId" in externalFocusRequest && externalFocusRequest.loreId) {
       return externalFocusRequest.loreId;
     }
     if (initialSection === "mechanics") {
@@ -109,9 +133,15 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
       : null
   );
 
-  const [expandedContainerIds, setExpandedContainerIds] = useState<Set<string>>(
-    () => new Set(initialExpandedContainerIds ?? [])
-  );
+  const [expandedContainerIds, setExpandedContainerIds] = useState<Set<string>>(() => {
+    const base = new Set(initialExpandedContainerIds ?? []);
+    if (externalFocusRequest?.kind === "location") {
+      for (const cid of collectAncestorContainerIds(externalFocusRequest.locationId)) {
+        base.add(cid);
+      }
+    }
+    return base;
+  });
   const [expandedMechanicsSubcats, setExpandedMechanicsSubcats] = useState<
     Set<MechanicsSubcategoryId>
   >(() => {
@@ -122,12 +152,15 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
         : DEFAULT_MECHANICS_SUBCATEGORY_ID;
     return new Set([initialSubcat]);
   });
-  const [mechanicsReturnTarget, setMechanicsReturnTarget] =
+  const [codexReturnTarget, setCodexReturnTarget] =
     useState<CodexReturnTarget | null>(() =>
-      externalFocusRequest?.kind === "mechanics"
+      externalFocusRequest && "returnTarget" in externalFocusRequest
         ? externalFocusRequest.returnTarget ?? null
         : null
     );
+  const [highlightedLoreId, setHighlightedLoreId] = useState<string | null>(() =>
+    externalFocusRequest?.kind === "location" ? externalFocusRequest.loreId ?? null : null
+  );
   const [mobilePane, setMobilePane] = useState<"list" | "detail">(
     () => initialMobilePane ?? (externalFocusRequest ? "detail" : "list")
   );
@@ -167,7 +200,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
       setFrozenOrderIds(null);
       setReclassifiedNotice(null);
       setArtifactUnlinkNotice(null);
-      setMechanicsReturnTarget(null);
+      setCodexReturnTarget(null);
+      setHighlightedLoreId(null);
       setActiveSection("major_characters");
       setSelectedEntryKey(`character:${externalFocusRequest.characterId}`);
       setMobilePane("detail");
@@ -185,7 +219,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
       setReclassifiedNotice(null);
       setArtifactUnlinkNotice(null);
       setCharFocusTarget(null);
-      setMechanicsReturnTarget(null);
+      setCodexReturnTarget(null);
+      setHighlightedLoreId(null);
       setActiveSection("major_characters");
       setSelectedEntryKey(`persona:${externalFocusRequest.personaId}`);
       setMobilePane("detail");
@@ -201,11 +236,30 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
       setReclassifiedNotice(null);
       setArtifactUnlinkNotice(null);
       setCharFocusTarget(null);
+      setHighlightedLoreId(null);
       setActiveSection("mechanics");
       setExpandedMechanicsSubcats((prev) => new Set([...prev, targetSubcat]));
       setSelectedEntryKey(`mechanics:${targetArticle?.id ?? DEFAULT_MECHANICS_TOPIC_ID}`);
       setMobilePane("detail");
-      setMechanicsReturnTarget(externalFocusRequest.returnTarget ?? null);
+      setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
+      return;
+    }
+    if (externalFocusRequest.kind === "location") {
+      setGlobalQuery("");
+      setCategoryQuery("");
+      setFrozenOrderIds(null);
+      setReclassifiedNotice(null);
+      setArtifactUnlinkNotice(null);
+      setCharFocusTarget(null);
+      setActiveSection("locations");
+      const ancestors = collectAncestorContainerIds(externalFocusRequest.locationId);
+      if (ancestors.length > 0) {
+        setExpandedContainerIds((prev) => new Set([...prev, ...ancestors]));
+      }
+      setSelectedEntryKey(`location:${externalFocusRequest.locationId}`);
+      setHighlightedLoreId(externalFocusRequest.loreId ?? null);
+      setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
+      setMobilePane("detail");
       return;
     }
     const target = loreNodes.find((ln) => ln.id === externalFocusRequest.loreId);
@@ -215,7 +269,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     setCategoryQuery("");
     setFrozenOrderIds(null);
     setCharFocusTarget(null);
-    setMechanicsReturnTarget(null);
+    setHighlightedLoreId(null);
+    setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
     setActiveSection(secId);
     setSelectedEntryKey(target.id);
     setMobilePane("detail");
@@ -292,7 +347,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     setReclassifiedNotice(null);
     setArtifactUnlinkNotice(null);
     setCharFocusTarget(null);
-    setMechanicsReturnTarget(null);
+    setCodexReturnTarget(null);
+    setHighlightedLoreId(null);
     setMobileTopicsSheetOpen(false);
     setMobilePane("list");
     setActiveSection(secId);
@@ -324,15 +380,20 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     setExpandedMechanicsSubcats((prev) => new Set([...prev, subcatId]));
     setSelectedEntryKey(`mechanics:${article?.id ?? DEFAULT_MECHANICS_TOPIC_ID}`);
     if (returnTarget !== undefined) {
-      setMechanicsReturnTarget(returnTarget);
+      setCodexReturnTarget(returnTarget);
     }
   };
 
   const handleReturnFromMechanics = () => {
-    const target = mechanicsReturnTarget;
+    const target = codexReturnTarget;
     if (!target) return;
-    setMechanicsReturnTarget(null);
+    setCodexReturnTarget(null);
+    setHighlightedLoreId(null);
     setMobileTopicsSheetOpen(false);
+    if (target.kind === "story_major_events") {
+      onReturnToStoryMajorEvents?.();
+      return;
+    }
     if (target.kind === "character") {
       setGlobalQuery("");
       setCategoryQuery("");
@@ -365,7 +426,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     setReclassifiedNotice(null);
     setArtifactUnlinkNotice(null);
     setCharFocusTarget(null);
-    setMechanicsReturnTarget(null);
+    setCodexReturnTarget(null);
+    setHighlightedLoreId(null);
     setMobileTopicsSheetOpen(false);
     setMobilePane("list");
     setSelectedEntryKey(null);
@@ -427,7 +489,12 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
       setArtifactUnlinkNotice(null);
     }
 
-    handleUpdateLore(lore.id, { category: nextCategory });
+    handleUpdateLore(lore.id, {
+      category: nextCategory,
+      ...(nextCategory !== "history"
+        ? { event_timestamp: null, is_major_event: false }
+        : {}),
+    });
     setFrozenOrderIds(null);
 
     if (activeSection !== null && prevSection !== nextSection) {
@@ -556,8 +623,10 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     setCharFocusTarget,
     setExpandedContainerIds,
     setExpandedMechanicsSubcats,
-    mechanicsReturnTarget,
-    setMechanicsReturnTarget,
+    codexReturnTarget,
+    mechanicsReturnTarget: codexReturnTarget,
+    setCodexReturnTarget,
+    highlightedLoreId,
     mobilePane,
     setMobilePane,
     mobileTopicsSheetOpen,

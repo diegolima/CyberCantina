@@ -9,8 +9,8 @@ import uuid
 import numpy as np
 
 from app.db.repos.base import (
-    _location_lore_vector_fields,
     _remap_character_items_for_world_update,
+    format_lore_vector_fields,
 )
 from app.db.repos.worlds.read import _world_payload_differs
 from app.db.vector_store import current_embedding_fingerprint
@@ -376,16 +376,26 @@ class WorldsUpdateGraphMixin:
                 if lore.id:
                     artifact_id_map[lore.id] = lore_id
             tags_json = json.dumps(lore.entity_tags)
+            w_is_major = 1 if (lore.category == "history" and bool(lore.is_major_event)) else 0
+            w_ev_ts = lore.event_timestamp if lore.category == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, campaign_id, title, category, content, entity_tags_json
+                    id, world_id, location_id, campaign_id, is_major_event, event_timestamp,
+                    title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
                 """,
-                (lore_id, target_world_id, lore.title, lore.category, lore.content, tags_json),
+                (
+                    lore_id, target_world_id, w_is_major, w_ev_ts,
+                    lore.title, lore.category, lore.content, tags_json,
+                ),
             )
-            blob_key = (lore.title, lore.content, tags_json)
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "world", "", lore.title, lore.category, w_ev_ts, lore.entity_tags
+            )
+            vec_kw_json = json.dumps(vec_keywords)
+            blob_key = (vec_title, lore.content, vec_kw_json)
             if blob_key in existing_lore_blobs:
                 conn.execute(
                     """
@@ -398,9 +408,9 @@ class WorldsUpdateGraphMixin:
                     (
                         lore_id,
                         target_world_id,
-                        lore.title,
+                        vec_title,
                         lore.content,
-                        tags_json,
+                        vec_kw_json,
                         existing_lore_blobs[blob_key],
                         current_embedding_fingerprint(),
                     ),
@@ -415,9 +425,9 @@ class WorldsUpdateGraphMixin:
                     entry_id=lore_id,
                     source_type="lore",
                     world_id=target_world_id,
-                    title=lore.title,
+                    title=vec_title,
                     content=lore.content,
-                    keywords=lore.entity_tags,
+                    keywords=vec_keywords,
                     embedding=precomputed,
                     conn=conn,
                 )
@@ -497,17 +507,25 @@ class WorldsUpdateGraphMixin:
                 loc_lore_id = loc_lore.id if can_reuse_loc_lore_id else f"lore_{uuid.uuid4().hex[:10]}"
                 existing_taken_lore_ids.add(loc_lore_id)
                 loc_tags_json = json.dumps(loc_lore.entity_tags)
+                loc_is_major = 1 if (loc_lore.category == "history" and bool(loc_lore.is_major_event)) else 0
+                loc_ev_ts = loc_lore.event_timestamp if loc_lore.category == "history" else None
                 conn.execute(
                     """
                     INSERT INTO lore_nodes (
-                        id, world_id, location_id, campaign_id, title, category, content, entity_tags_json
+                        id, world_id, location_id, campaign_id, is_major_event, event_timestamp,
+                        title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
                     """,
-                    (loc_lore_id, target_world_id, mapped_loc_id, loc_lore.title, loc_lore.category, loc_lore.content, loc_tags_json),
+                    (
+                        loc_lore_id, target_world_id, mapped_loc_id, loc_is_major, loc_ev_ts,
+                        loc_lore.title, loc_lore.category, loc_lore.content, loc_tags_json,
+                    ),
                 )
                 if loc_lore.category != "secret":
-                    vec_title, vec_keywords = _location_lore_vector_fields(loc.name, loc_lore.title, loc_lore.entity_tags)
+                    vec_title, vec_keywords = format_lore_vector_fields(
+                        "location", loc.name, loc_lore.title, loc_lore.category, loc_ev_ts, loc_lore.entity_tags
+                    )
                     vec_kw_json = json.dumps(vec_keywords)
                     blob_key = (vec_title, loc_lore.content, vec_kw_json)
                     if blob_key in existing_lore_blobs:
@@ -573,17 +591,24 @@ class WorldsUpdateGraphMixin:
                 cont_lore_id = cont_lore.id if can_reuse_cont_lore_id else f"lore_{uuid.uuid4().hex[:10]}"
                 existing_taken_lore_ids.add(cont_lore_id)
                 cont_tags_json = json.dumps(cont_lore.entity_tags)
+                c_ev_ts = cont_lore.event_timestamp if cont_lore.category == "history" else None
                 conn.execute(
                     """
                     INSERT INTO lore_nodes (
-                        id, world_id, location_id, container_id, campaign_id, title, category, content, entity_tags_json
+                        id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
+                        title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
+                    VALUES (?, ?, NULL, ?, NULL, 0, ?, ?, ?, ?, ?)
                     """,
-                    (cont_lore_id, target_world_id, mapped_cont_id, cont_lore.title, cont_lore.category, cont_lore.content, cont_tags_json),
+                    (
+                        cont_lore_id, target_world_id, mapped_cont_id, c_ev_ts,
+                        cont_lore.title, cont_lore.category, cont_lore.content, cont_tags_json,
+                    ),
                 )
                 if cont_lore.category != "secret":
-                    vec_title, vec_keywords = _location_lore_vector_fields(cont.name, cont_lore.title, cont_lore.entity_tags)
+                    vec_title, vec_keywords = format_lore_vector_fields(
+                        "container", cont.name, cont_lore.title, cont_lore.category, c_ev_ts, cont_lore.entity_tags
+                    )
                     vec_kw_json = json.dumps(vec_keywords)
                     blob_key = (vec_title, cont_lore.content, vec_kw_json)
                     if blob_key in existing_lore_blobs:

@@ -11,7 +11,7 @@ import numpy as np
 
 from app.db.repos.base import (
     _compute_missing_embeddings,
-    _location_lore_vector_fields,
+    format_lore_vector_fields,
 )
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.vector_store import combine_entry_text
@@ -168,18 +168,24 @@ class WorldsCreateMixin:
         for loc_lore in loc.lore_nodes:
             loc_lore_id = f"lore_{uuid.uuid4().hex[:10]}"
             loc_tags_json = json.dumps(loc_lore.entity_tags)
+            loc_is_major = 1 if (loc_lore.category == "history" and getattr(loc_lore, "is_major_event", False)) else 0
+            loc_ev_ts = getattr(loc_lore, "event_timestamp", None) if loc_lore.category == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, campaign_id, title, category, content, entity_tags_json
+                    id, world_id, location_id, campaign_id, is_major_event, event_timestamp,
+                    title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
                 """,
-                (loc_lore_id, world_id, loc_id, loc_lore.title, loc_lore.category, loc_lore.content, loc_tags_json),
+                (
+                    loc_lore_id, world_id, loc_id, loc_is_major, loc_ev_ts,
+                    loc_lore.title, loc_lore.category, loc_lore.content, loc_tags_json,
+                ),
             )
             if loc_lore.category != "secret":
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    loc.name, loc_lore.title, loc_lore.entity_tags
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "location", loc.name, loc_lore.title, loc_lore.category, loc_ev_ts, loc_lore.entity_tags
                 )
                 vec_kw_json = json.dumps(vec_keywords)
                 pre_loc_vec = (
@@ -298,27 +304,34 @@ class WorldsCreateMixin:
         for idx, lore in enumerate(draft.lore_nodes):
             lore_id = f"lore_{uuid.uuid4().hex[:10]}"
             tags_json = json.dumps(lore.entity_tags)
+            w_is_major = 1 if (lore.category == "history" and getattr(lore, "is_major_event", False)) else 0
+            w_ev_ts = getattr(lore, "event_timestamp", None) if lore.category == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, campaign_id, title, category, content, entity_tags_json
+                    id, world_id, location_id, campaign_id, is_major_event, event_timestamp,
+                    title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
                 """,
-                (lore_id, world_id, lore.title, lore.category, lore.content, tags_json),
+                (lore_id, world_id, w_is_major, w_ev_ts, lore.title, lore.category, lore.content, tags_json),
             )
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "world", "", lore.title, lore.category, w_ev_ts, lore.entity_tags
+            )
+            vec_kw_json = json.dumps(vec_keywords)
             precomputed = (
                 lore_embeddings[idx]
                 if lore_embeddings is not None and idx < len(lore_embeddings)
-                else (precomputed_embeddings.get((lore.title, lore.content, tags_json)) if precomputed_embeddings else None)
+                else (precomputed_embeddings.get((vec_title, lore.content, vec_kw_json)) if precomputed_embeddings else None)
             )
             self.vector_store.upsert_entry(
                 entry_id=lore_id,
                 source_type="lore",
                 world_id=world_id,
-                title=lore.title,
+                title=vec_title,
                 content=lore.content,
-                keywords=lore.entity_tags,
+                keywords=vec_keywords,
                 embedding=precomputed,
                 conn=conn,
             )
@@ -332,18 +345,23 @@ class WorldsCreateMixin:
             for cont_lore in getattr(cont, "lore_nodes", None) or []:
                 cont_lore_id = f"lore_{uuid.uuid4().hex[:10]}"
                 cont_tags_json = json.dumps(cont_lore.entity_tags)
+                c_ev_ts = getattr(cont_lore, "event_timestamp", None) if cont_lore.category == "history" else None
                 conn.execute(
                     """
                     INSERT INTO lore_nodes (
-                        id, world_id, location_id, container_id, campaign_id, title, category, content, entity_tags_json
+                        id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
+                        title, category, content, entity_tags_json
                     )
-                    VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
+                    VALUES (?, ?, NULL, ?, NULL, 0, ?, ?, ?, ?, ?)
                     """,
-                    (cont_lore_id, world_id, mapped_cont_id, cont_lore.title, cont_lore.category, cont_lore.content, cont_tags_json),
+                    (
+                        cont_lore_id, world_id, mapped_cont_id, c_ev_ts,
+                        cont_lore.title, cont_lore.category, cont_lore.content, cont_tags_json,
+                    ),
                 )
                 if cont_lore.category != "secret":
-                    vec_title, vec_keywords = _location_lore_vector_fields(
-                        cont.name, cont_lore.title, cont_lore.entity_tags
+                    vec_title, vec_keywords = format_lore_vector_fields(
+                        "container", cont.name, cont_lore.title, cont_lore.category, c_ev_ts, cont_lore.entity_tags
                     )
                     vec_kw_json = json.dumps(vec_keywords)
                     pre_cont_vec = (
@@ -433,19 +451,24 @@ class WorldsCreateMixin:
         """Asynchronously pre-compute world, location, & L1 container lore embeddings and persist draft."""
         items_to_embed: list[tuple[tuple[str, str, str], str]] = []
         for lore in draft.lore_nodes:
-            tags_json = json.dumps(lore.entity_tags)
+            w_ev_ts = getattr(lore, "event_timestamp", None) if lore.category == "history" else None
+            vec_title, vec_keywords = format_lore_vector_fields(
+                "world", "", lore.title, lore.category, w_ev_ts, lore.entity_tags
+            )
+            tags_json = json.dumps(vec_keywords)
             items_to_embed.append(
                 (
-                    (lore.title, lore.content, tags_json),
-                    combine_entry_text(lore.title, lore.content, lore.entity_tags),
+                    (vec_title, lore.content, tags_json),
+                    combine_entry_text(vec_title, lore.content, vec_keywords),
                 )
             )
         for loc in draft.locations:
             for loc_lore in loc.lore_nodes:
                 if loc_lore.category == "secret":
                     continue
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    loc.name, loc_lore.title, loc_lore.entity_tags
+                l_ev_ts = getattr(loc_lore, "event_timestamp", None) if loc_lore.category == "history" else None
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "location", loc.name, loc_lore.title, loc_lore.category, l_ev_ts, loc_lore.entity_tags
                 )
                 vec_kw_json = json.dumps(vec_keywords)
                 items_to_embed.append(
@@ -460,8 +483,9 @@ class WorldsCreateMixin:
             for cont_lore in getattr(cont, "lore_nodes", None) or []:
                 if cont_lore.category == "secret":
                     continue
-                vec_title, vec_keywords = _location_lore_vector_fields(
-                    cont.name, cont_lore.title, cont_lore.entity_tags
+                c_ev_ts = getattr(cont_lore, "event_timestamp", None) if cont_lore.category == "history" else None
+                vec_title, vec_keywords = format_lore_vector_fields(
+                    "container", cont.name, cont_lore.title, cont_lore.category, c_ev_ts, cont_lore.entity_tags
                 )
                 vec_kw_json = json.dumps(vec_keywords)
                 items_to_embed.append(

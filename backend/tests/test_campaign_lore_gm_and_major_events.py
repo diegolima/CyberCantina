@@ -490,23 +490,29 @@ def test_clerk_major_events_world_and_location_mutations_and_gm_edit_revert(
     assert t1_updated.post_turn is not None
     assert t1_updated.post_turn.major_event is not None
     assert t1_updated.post_turn.major_event.scope == "world"
-    assert t1_updated.post_turn.major_event.title == "1420-05-10 - Fall of the Usurper King"
+    assert t1_updated.post_turn.major_event.title == "Fall of the Usurper King"
 
     bundle_t1 = repo.get_campaign_state_bundle(camp.id)
     major_world_lore = [ln for ln in bundle_t1.world_lore_nodes if ln.is_major_event]
     assert len(major_world_lore) == 1
     assert major_world_lore[0].category == "history"
-    assert major_world_lore[0].title == "1420-05-10 - Fall of the Usurper King"
+    assert major_world_lore[0].title == "Fall of the Usurper King"
+    assert major_world_lore[0].event_timestamp == bundle_t1.current_world_snapshot.world_timestamp
+    world_me_id = major_world_lore[0].id
 
-    # Confirm no redundant event_t_me_world vector entry was double-indexed
+    # Confirm no redundant event_t_me_world vector entry was double-indexed and [date] prefix is indexed
     conn = repo._connect()
     try:
         dup_ev = conn.execute(
             "SELECT id FROM vector_entries WHERE id = ?", (f"event_{t1.id}",)
         ).fetchone()
+        vec_world = conn.execute(
+            "SELECT title, content FROM vector_entries WHERE id = ?", (world_me_id,)
+        ).fetchone()
     finally:
         conn.close()
     assert dup_ev is None
+    assert vec_world is not None and vec_world["title"] == "Fall of the Usurper King [1420-05-10]"
 
     # 2. Location-changing Major Event on Turn 2
     t2 = _append_turn(
@@ -556,7 +562,7 @@ def test_clerk_major_events_world_and_location_mutations_and_gm_edit_revert(
     assert t2_updated.post_turn.major_event is not None
     assert t2_updated.post_turn.major_event.scope == "location"
 
-    # Verify location description & tags updated while spatial ui_x, ui_y, icon preserved!
+    # Verify location description, tags & location Major Event LoreNode created while spatial ui_x, ui_y, icon preserved!
     bundle_t2 = repo.get_campaign_state_bundle(camp.id)
     mutated_loc = next(l for l in bundle_t2.visible_locations if l.id == loc.id)
     assert "towering bronze statue" in mutated_loc.description
@@ -566,6 +572,24 @@ def test_clerk_major_events_world_and_location_mutations_and_gm_edit_revert(
     assert mutated_loc.ui_y == 240.0
     assert mutated_loc.icon == "castle"
 
+    major_loc_lore = [ln for ln in mutated_loc.lore_nodes if ln.is_major_event]
+    assert len(major_loc_lore) == 1
+    assert major_loc_lore[0].category == "history"
+    assert major_loc_lore[0].title == "Bronze Monument Raised in Sunstone Plaza"
+    assert major_loc_lore[0].event_timestamp == bundle_t2.current_world_snapshot.world_timestamp
+    conn = repo._connect()
+    try:
+        dup_ev_loc = conn.execute(
+            "SELECT id FROM vector_entries WHERE id = ?", (f"event_{t2.id}",)
+        ).fetchone()
+        vec_loc = conn.execute(
+            "SELECT title, content FROM vector_entries WHERE id = ?", (major_loc_lore[0].id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    assert dup_ev_loc is None
+    assert vec_loc is not None and "Bronze Monument Raised in Sunstone Plaza" in vec_loc["title"]
+
     # Base world remains untouched
     base_loc = repo.get_world(world.id, base_only=True).locations[0]
     assert "empty cobblestone plaza" in base_loc.description
@@ -573,12 +597,29 @@ def test_clerk_major_events_world_and_location_mutations_and_gm_edit_revert(
 
     # 3. GM Mode Edit & Delete/Revert on Major Events
     client.patch(f"/api/campaigns/{camp.id}/world-settings", json={"unlock_lore": True})
+    # Omitting event_timestamp preserves existing timestamp
+    res_patch_preserve = client.patch(
+        f"/api/campaigns/{camp.id}/major-events/{t1.id}",
+        json={
+            "title": "Fall of the Usurper King (Annotated)",
+            "summary": "Initial edit preserving timestamp.",
+            "keywords": ["Usurper King", "Sunstone Plaza"],
+        },
+    )
+    assert res_patch_preserve.status_code == 200
+    preserved_lore = [
+        ln for ln in res_patch_preserve.json()["world_lore_nodes"] if ln.get("is_major_event")
+    ]
+    assert preserved_lore[0]["event_timestamp"] == bundle_t1.current_world_snapshot.world_timestamp
+
+    # Explicit event_timestamp updates both LoreNode and vector entry
     res_patch_world = client.patch(
         f"/api/campaigns/{camp.id}/major-events/{t1.id}",
         json={
-            "title": "1420-05-10 - Fall of the Tyrant King",
+            "title": "Fall of the Tyrant King",
             "summary": "Edited summary naming the tyrant king.",
             "keywords": ["Tyrant King", "Sunstone Plaza"],
+            "event_timestamp": "1420-05-11 09:00",
         },
     )
     assert res_patch_world.status_code == 200
@@ -586,7 +627,25 @@ def test_clerk_major_events_world_and_location_mutations_and_gm_edit_revert(
         ln for ln in res_patch_world.json()["world_lore_nodes"] if ln.get("is_major_event")
     ]
     assert len(patched_lore) == 1
-    assert patched_lore[0]["title"] == "1420-05-10 - Fall of the Tyrant King"
+    assert patched_lore[0]["title"] == "Fall of the Tyrant King"
+    assert patched_lore[0]["event_timestamp"] == "1420-05-11 09:00"
+
+    # Location scope PATCH updates both Location LoreNode & WorldSnapshot MajorEvent
+    res_patch_loc = client.patch(
+        f"/api/campaigns/{camp.id}/major-events/{t2.id}",
+        json={
+            "title": "Bronze Leviathan Statue Raised",
+            "summary": "Workers erected a bronze leviathan statue.",
+            "keywords": ["bronze statue"],
+            "event_timestamp": "1420-05-12 10:30",
+        },
+    )
+    assert res_patch_loc.status_code == 200
+    patched_loc = next(l for l in res_patch_loc.json()["visible_locations"] if l["id"] == loc.id)
+    patched_loc_me = [ln for ln in patched_loc["lore_nodes"] if ln.get("is_major_event")]
+    assert len(patched_loc_me) == 1
+    assert patched_loc_me[0]["title"] == "Bronze Leviathan Statue Raised"
+    assert patched_loc_me[0]["event_timestamp"] == "1420-05-12 10:30"
 
     res_del_loc = client.delete(f"/api/campaigns/{camp.id}/major-events/{t2.id}")
     assert res_del_loc.status_code == 200
@@ -597,6 +656,7 @@ def test_clerk_major_events_world_and_location_mutations_and_gm_edit_revert(
     assert "swamp" in reverted_loc["environmental_tags"]
     assert reverted_loc["ui_x"] == 120.0
     assert reverted_loc["icon"] == "castle"
+    assert [ln for ln in reverted_loc["lore_nodes"] if ln.get("is_major_event")] == []
 
     res_del_world = client.delete(f"/api/campaigns/{camp.id}/major-events/{t1.id}")
     assert res_del_world.status_code == 200
@@ -677,9 +737,10 @@ def test_zcc_v2_roundtrip_campaign_lore_tombstones_reveals_and_major_events(
             campaign_id=camp.id,
             world_id=world.id,
             turn_id=root_id,
-            title="1420-05-10 - Eclipse Over Sunstone",
+            title="Eclipse Over Sunstone",
             content="The sun vanished at noon over Sunstone Plaza.",
             keywords=["Eclipse", "Sunstone Plaza"],
+            event_timestamp="1420-05-10 12:00",
         )
     )
 
@@ -723,7 +784,9 @@ def test_zcc_v2_roundtrip_campaign_lore_tombstones_reveals_and_major_events(
     assert len(imported_bundle.current_world_snapshot.revealed_lore_ids) == 1
     imported_titles = {ln.title for ln in imported_bundle.world_lore_nodes}
     assert "Iron Pact Charter (Exported)" in imported_titles
-    assert "1420-05-10 - Eclipse Over Sunstone" in imported_titles
+    assert "Eclipse Over Sunstone" in imported_titles
     # Crown of Embers was tombstoned in the original campaign and must stay tombstoned!
     assert "Crown of Embers" not in imported_titles
-    assert any(ln.is_major_event for ln in imported_bundle.world_lore_nodes)
+    eclipse_lore = next(ln for ln in imported_bundle.world_lore_nodes if ln.title == "Eclipse Over Sunstone")
+    assert eclipse_lore.is_major_event is True
+    assert eclipse_lore.event_timestamp == "1420-05-10 12:00"

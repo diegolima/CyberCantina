@@ -268,6 +268,30 @@ def build_offline_codex_draft(
     )
 
 
+def _resolve_codex_draft_exchange(
+    gm_messages: list[GmChatMessage],
+    *,
+    target_message_id: str | None,
+    recent_exchange: tuple[str, str] | None,
+) -> tuple[list[GmChatMessage], str]:
+    """Select the branch GM exchange window and fallback text for Codex proposal extraction."""
+    if target_message_id:
+        target_idx = next((i for i, m in enumerate(gm_messages) if m.id == target_message_id), -1)
+        if target_idx == -1:
+            raise KeyError(f"GM message '{target_message_id}' not found on the active branch.")
+        target_msg = gm_messages[target_idx]
+        if target_msg.role != "assistant":
+            raise ValueError("Codex entries can only be drafted from a Neuromancer assistant message.")
+        return gm_messages[max(0, target_idx - 3) : target_idx + 1], target_msg.content
+    if recent_exchange is not None:
+        return gm_messages[-4:], recent_exchange[1]
+    asst_indices = [i for i, m in enumerate(gm_messages) if m.role == "assistant"]
+    if not asst_indices:
+        raise ValueError("No Neuromancer GM message is available on this branch to draft from.")
+    last_idx = asst_indices[-1]
+    return gm_messages[max(0, last_idx - 3) : last_idx + 1], gm_messages[last_idx].content
+
+
 async def draft_world_codex_proposal(
     repo: CantinaRepository,
     *,
@@ -286,29 +310,11 @@ async def draft_world_codex_proposal(
     vis = _compute_branch_visibility(bundle)
     gm_messages = repo.list_gm_messages_for_branch(campaign_id, vis.valid_turn_ids)
     base_world_ids = repo.get_base_world_lore_ids(bundle.campaign.world_id)
-
-    exchange_messages: list[GmChatMessage] = []
-    if target_message_id:
-        target_idx = next((i for i, m in enumerate(gm_messages) if m.id == target_message_id), -1)
-        if target_idx == -1:
-            raise KeyError(f"GM message '{target_message_id}' not found on the active branch.")
-        target_msg = gm_messages[target_idx]
-        if target_msg.role != "assistant":
-            raise ValueError("Codex entries can only be drafted from a Neuromancer assistant message.")
-        start_idx = max(0, target_idx - 3)
-        exchange_messages = gm_messages[start_idx : target_idx + 1]
-        fallback_source_text = target_msg.content
-    elif recent_exchange is not None:
-        exchange_messages = gm_messages[-4:]
-        fallback_source_text = recent_exchange[1]
-    else:
-        asst_indices = [i for i, m in enumerate(gm_messages) if m.role == "assistant"]
-        if not asst_indices:
-            raise ValueError("No Neuromancer GM message is available on this branch to draft from.")
-        last_idx = asst_indices[-1]
-        start_idx = max(0, last_idx - 3)
-        exchange_messages = gm_messages[start_idx : last_idx + 1]
-        fallback_source_text = gm_messages[last_idx].content
+    exchange_messages, fallback_source_text = _resolve_codex_draft_exchange(
+        gm_messages,
+        target_message_id=target_message_id,
+        recent_exchange=recent_exchange,
+    )
 
     if vis.unlock_lore:
         spoiler_policy = (
@@ -412,6 +418,8 @@ async def draft_world_codex_proposal(
         category=llm_out.category,
         content=llm_out.content,
         entity_tags=list(llm_out.entity_tags),
+        event_timestamp=llm_out.event_timestamp,
+        is_major_event=llm_out.is_major_event,
     )
     dupes = find_world_codex_duplicates(
         draft,

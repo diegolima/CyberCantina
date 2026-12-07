@@ -303,6 +303,18 @@ async def update_campaign_major_event(
 ) -> CampaignStateBundle:
     """Edit a World or Location Major Event directly from the Story Major Events tab (requires GM Mode)."""
     try:
+        if "event_timestamp" in req.model_fields_set:
+            return await _resolve_facade_attr("get_repo", get_repo)().aupdate_campaign_major_event(
+                campaign_id,
+                turn_id,
+                title=req.title,
+                summary=req.summary,
+                keywords=req.keywords,
+                event_timestamp=req.event_timestamp,
+                updated_description=req.updated_description,
+                environmental_tags=req.environmental_tags,
+                owner_id=current_user.id,
+            )
         return await _resolve_facade_attr("get_repo", get_repo)().aupdate_campaign_major_event(
             campaign_id,
             turn_id,

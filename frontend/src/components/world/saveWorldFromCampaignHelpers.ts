@@ -88,3 +88,27 @@ export function resolveDefaultNameForSaveMode(
     ? preview.source_world_name
     : preview.suggested_copy_name;
 }
+
+export function resolveExcludedFutureHistoryCount(
+  preview: CampaignSaveWorldPreviewResponse | null,
+  includeMajorEvents: boolean,
+  useCurrentClock: boolean
+): number {
+  const counts = preview?.future_history_excluded_counts;
+  if (!counts) return 0;
+  if (includeMajorEvents) {
+    return useCurrentClock
+      ? counts.current_clock_with_major
+      : counts.base_clock_with_major;
+  }
+  return useCurrentClock
+    ? counts.current_clock_without_major
+    : counts.base_clock_without_major;
+}
+
+export function resolveUseCurrentClockOnMajorEventsToggle(
+  checked: boolean,
+  currentUseCurrentClock: boolean
+): boolean {
+  return checked ? true : currentUseCurrentClock;
+}

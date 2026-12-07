@@ -343,6 +343,7 @@ class CampaignSpatialHydrationMixin:
             created_at_turn_id=r["created_at_turn_id"] if "created_at_turn_id" in keys else None,
             origin_lore_id=r["origin_lore_id"] if "origin_lore_id" in keys else None,
             is_major_event=bool(r["is_major_event"]) if "is_major_event" in keys else False,
+            event_timestamp=r["event_timestamp"] if "event_timestamp" in keys else None,
             title=r["title"],
             category=r["category"],
             content=r["content"],

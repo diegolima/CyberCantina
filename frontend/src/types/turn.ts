@@ -122,6 +122,7 @@ export interface CampaignMajorEventUpdatePayload {
   title: string;
   summary: string;
   keywords: string[];
+  event_timestamp?: string | null;
   updated_description?: string | null;
   environmental_tags?: string[] | null;
 }

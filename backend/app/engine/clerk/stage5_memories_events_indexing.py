@@ -32,7 +32,11 @@ from app.schemas.turn import (
     PostTurnStateDelta,
     TurnNodeRecord,
 )
-from app.schemas.world import normalize_and_validate_entity_tags
+from app.schemas.world import (
+    normalize_and_validate_entity_tags,
+    normalize_lore_event_timestamp,
+    strip_legacy_major_event_date_prefix,
+)
 from app.schemas.character import normalize_item_key
 
 _EPHEMERAL_COMPACTION_MIN_BATCH = 3
@@ -187,17 +191,17 @@ async def _persist_major_event(ctx: ClerkTurnContext) -> MajorEventRecord | None
         return None
     me_spec = ctx.world_delta.major_event
     date_label = extract_world_date_label(ctx.new_timestamp)
-    raw_ev_title = me_spec.evocative_title.strip()
-    if date_label and raw_ev_title.lower().startswith(date_label.lower()):
-        raw_ev_title = raw_ev_title[len(date_label) :].lstrip(" -—:–")
-    full_title = (
-        f"{date_label} - {raw_ev_title}".strip(" -") if date_label else raw_ev_title
-    )[:120]
+    event_timestamp = normalize_lore_event_timestamp(ctx.new_timestamp) or (date_label or None)
+    _, raw_ev_title = strip_legacy_major_event_date_prefix(
+        me_spec.evocative_title.strip(),
+        known_date_label=date_label,
+    )
+    clean_title = raw_ev_title.rstrip(". ").strip()[:120] or "Major World Event"
     me_summary = me_spec.summary.strip()[:2000]
     me_keywords = normalize_and_validate_entity_tags(
         [*(me_spec.keywords or []), ctx.active_location.name],
         strict=False,
-        fallback_title=full_title,
+        fallback_title=clean_title,
         fallback_content=me_summary,
     )
     if me_spec.scope == "world":
@@ -205,9 +209,10 @@ async def _persist_major_event(ctx: ClerkTurnContext) -> MajorEventRecord | None
             campaign_id=ctx.campaign_id,
             world_id=ctx.world_id,
             turn_id=ctx.completed_turn.id,
-            title=full_title,
+            title=clean_title,
             content=me_summary,
             keywords=me_keywords,
+            event_timestamp=event_timestamp,
         )
         return MajorEventRecord(
             id=f"me_{ctx.completed_turn.id}",
@@ -232,14 +237,26 @@ async def _persist_major_event(ctx: ClerkTurnContext) -> MajorEventRecord | None
             tags_removed=me_spec.environmental_tags_removed,
         )
     )
+    created_loc_lore = await ctx.repo.aadd_clerk_location_major_event_lore(
+        campaign_id=ctx.campaign_id,
+        world_id=ctx.world_id,
+        turn_id=ctx.completed_turn.id,
+        location_id=ctx.active_location.id,
+        location_name=ctx.active_location.name,
+        title=clean_title,
+        content=me_summary,
+        keywords=me_keywords,
+        event_timestamp=event_timestamp,
+    )
     return MajorEventRecord(
         id=f"me_{ctx.completed_turn.id}",
         turn_id=ctx.completed_turn.id,
         scope="location",
         date_label=date_label,
-        title=full_title,
-        summary=me_summary,
-        keywords=me_keywords,
+        title=created_loc_lore.title,
+        summary=created_loc_lore.content,
+        keywords=created_loc_lore.entity_tags,
+        lore_node_id=created_loc_lore.id,
         location_id=ctx.active_location.id,
         location_name=ctx.active_location.name,
         previous_description=ctx.active_location.description,
@@ -330,9 +347,7 @@ async def _index_turn_vectors_and_chunks(
     primary_witness_id = (
         ctx.character.id if any(c.id == ctx.character.id for c in ctx.scene_characters) else None
     )
-    if ctx.world_delta.notable_event_summary and not (
-        persisted_major_event is not None and persisted_major_event.scope == "world"
-    ):
+    if ctx.world_delta.notable_event_summary and persisted_major_event is None:
         await ctx.repo.vector_store.aupsert_entry(
             entry_id=f"event_{ctx.completed_turn.id}",
             source_type="episodic_chunk",

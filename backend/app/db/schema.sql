@@ -362,6 +362,7 @@ CREATE TABLE IF NOT EXISTS lore_nodes (
     created_at_turn_id TEXT NULL,
     origin_lore_id TEXT NULL,
     is_major_event INTEGER NOT NULL DEFAULT 0,
+    event_timestamp TEXT NULL CHECK(event_timestamp IS NULL OR length(trim(event_timestamp)) <= 64),
     title TEXT NOT NULL CHECK(length(trim(title)) >= 1),
     category TEXT NOT NULL CHECK(
         category IN ('history', 'culture', 'faction', 'figure', 'rumor', 'threat', 'artifact', 'secret')

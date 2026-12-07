@@ -7,6 +7,12 @@ import json
 import sqlite3
 from typing import Any
 
+from app.db.repos.worlds.history_clock_filter import (
+    compute_future_history_excluded_counts,
+    filter_lore_nodes_for_save,
+    is_campaign_created_lore,
+    is_history_lore_within_starting_clock,
+)
 from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.schemas.character import coerce_item_list
 from app.schemas.turn import CampaignRecord, TurnNodeRecord, WorldStateSnapshot
@@ -135,20 +141,58 @@ def _materialize_campaign_props_for_location(
     return merged
 
 
+def _sanitize_props_for_save(
+    loc: LocationNode,
+    leaf_snap: WorldStateSnapshot,
+    lore_alias_map: dict[str, str],
+    surviving_artifact_ids: set[str],
+) -> list[LocationProp]:
+    """Materialize location props and remap surviving artifact lore references."""
+    sanitized: list[LocationProp] = []
+    for prop in _materialize_campaign_props_for_location(loc, leaf_snap):
+        mapped_lore_id: str | None = None
+        if prop.lore_id:
+            cand = lore_alias_map.get(prop.lore_id, prop.lore_id)
+            if cand in surviving_artifact_ids:
+                mapped_lore_id = cand
+        next_flags = [f for f in prop.flags if f != "artifact"]
+        if mapped_lore_id:
+            next_flags.append("artifact")
+        sanitized.append(
+            prop.model_copy(
+                update={
+                    "lore_id": mapped_lore_id,
+                    "flags": next_flags,
+                    "auto_spawned": False,
+                }
+            )
+        )
+    return sanitized
+
+
 def _strip_lore_provenance(
     lore: LoreNode,
     *,
     lore_id: str | None = None,
     category_override: str | None = None,
+    force_non_major: bool = False,
 ) -> LoreNode:
+    eff_cat = category_override or lore.category
+    eff_major = (
+        False
+        if (force_non_major or lore.container_id is not None or eff_cat != "history")
+        else bool(lore.is_major_event)
+    )
+    eff_ts = lore.event_timestamp if eff_cat == "history" else None
     return lore.model_copy(
         update={
             "id": lore_id or lore.id,
             "campaign_id": None,
             "created_at_turn_id": None,
             "origin_lore_id": None,
-            "is_major_event": False,
-            "category": category_override or lore.category,
+            "is_major_event": eff_major,
+            "event_timestamp": eff_ts,
+            "category": eff_cat,
         }
     )
 
@@ -224,24 +268,30 @@ class WorldsSaveFromCampaignPreviewMixin:
         *,
         include_major_events: bool,
         use_current_clock: bool,
+        allow_future_history: bool = False,
     ) -> _MaterializedWorldData:
         """Flatten active branch topology, lore, and props into clean base-world models."""
         branch_world = ctx.branch_world
         leaf_snap = ctx.leaf_turn.world_snapshot
         unlock_lore = bool(ctx.campaign.world_settings.unlock_lore)
+        next_timestamp = ctx.base_world.global_rules.starting_timestamp
+        if use_current_clock and (leaf_snap.world_timestamp or "").strip():
+            next_timestamp = leaf_snap.world_timestamp.strip()
 
         surviving_world_lore: list[LoreNode] = []
         used_lore_ids: set[str] = set()
         lore_alias_map: dict[str, str] = {}
-        major_events_available = 0
-        major_events_included = 0
+        filtered_world_lore, w_avail, w_inc = filter_lore_nodes_for_save(
+            branch_world.lore_nodes,
+            include_major_events=include_major_events,
+            target_starting_timestamp=next_timestamp,
+            use_current_clock=use_current_clock,
+            allow_future_history=allow_future_history,
+        )
+        major_events_available = w_avail
+        major_events_included = w_inc
 
-        for ln in branch_world.lore_nodes:
-            if ln.is_major_event:
-                major_events_available += 1
-                if not include_major_events:
-                    continue
-                major_events_included += 1
+        for ln in filtered_world_lore:
             preferred_id = (
                 ln.origin_lore_id
                 if ln.origin_lore_id and ln.origin_lore_id not in used_lore_ids
@@ -270,7 +320,12 @@ class WorldsSaveFromCampaignPreviewMixin:
                 update={
                     "created_at_turn_id": None,
                     "lore_nodes": [
-                        _strip_lore_provenance(cl) for cl in (cont.lore_nodes or [])
+                        _strip_lore_provenance(cl, force_non_major=True)
+                        for cl in (cont.lore_nodes or [])
+                        if allow_future_history
+                        or is_history_lore_within_starting_clock(
+                            cl, next_timestamp, use_current_clock=use_current_clock
+                        )
                     ]
                     if cont.depth == 1
                     else [],
@@ -281,25 +336,16 @@ class WorldsSaveFromCampaignPreviewMixin:
 
         clean_locations: list[LocationNode] = []
         for loc in branch_world.locations:
-            sanitized_props: list[LocationProp] = []
-            for prop in _materialize_campaign_props_for_location(loc, leaf_snap):
-                mapped_lore_id: str | None = None
-                if prop.lore_id:
-                    cand = lore_alias_map.get(prop.lore_id, prop.lore_id)
-                    if cand in surviving_artifact_ids:
-                        mapped_lore_id = cand
-                next_flags = [f for f in prop.flags if f != "artifact"]
-                if mapped_lore_id:
-                    next_flags.append("artifact")
-                sanitized_props.append(
-                    prop.model_copy(
-                        update={
-                            "lore_id": mapped_lore_id,
-                            "flags": next_flags,
-                            "auto_spawned": False,
-                        }
-                    )
-                )
+            sanitized_props = _sanitize_props_for_save(loc, leaf_snap, lore_alias_map, surviving_artifact_ids)
+            filtered_loc_lore, l_avail, l_inc = filter_lore_nodes_for_save(
+                loc.lore_nodes or [],
+                include_major_events=include_major_events,
+                target_starting_timestamp=next_timestamp,
+                use_current_clock=use_current_clock,
+                allow_future_history=allow_future_history,
+            )
+            major_events_available += l_avail
+            major_events_included += l_inc
             clean_locations.append(
                 loc.model_copy(
                     update={
@@ -307,7 +353,11 @@ class WorldsSaveFromCampaignPreviewMixin:
                         "superseded_at_turn_id": None,
                         "is_visited": False,
                         "lore_nodes": [
-                            _strip_lore_provenance(ll) for ll in (loc.lore_nodes or [])
+                            _strip_lore_provenance(
+                                ll,
+                                category_override="history" if ll.is_major_event else None,
+                            )
+                            for ll in filtered_loc_lore
                         ],
                         "props": sanitized_props,
                     }
@@ -488,13 +538,42 @@ class WorldsSaveFromCampaignPreviewMixin:
             vis_cont_lore_ids = proj["vis_cont_lore_ids"]
             vis_props_by_loc = proj["vis_props_by_loc"]
 
+        visible_loc_ids = {loc.id for loc in vis_locs}
+        visible_cont_ids = {c.id for c in vis_conts}
+        visible_history_scope_lore = [
+            *ctx.branch_world.lore_nodes,
+            *(
+                ll
+                for loc in ctx.branch_world.locations
+                if loc.id in visible_loc_ids
+                for ll in loc.lore_nodes
+            ),
+            *(
+                cl
+                for cont in ctx.branch_world.containers
+                if cont.depth == 1 and cont.id in visible_cont_ids
+                for cl in cont.lore_nodes
+            ),
+        ]
+        visible_major_events_count = sum(
+            1
+            for ln in visible_history_scope_lore
+            if ln.is_major_event and is_campaign_created_lore(ln)
+        )
+        future_history_counts = compute_future_history_excluded_counts(
+            visible_history_scope_lore,
+            base_starting_timestamp=base_world.global_rules.starting_timestamp,
+            current_world_timestamp=(leaf_snap.world_timestamp or "").strip()
+            or base_world.global_rules.starting_timestamp,
+        )
+
         counts = CampaignSaveWorldCounts(
             locations=len(vis_locs),
             containers=len(vis_conts),
             edges=len(vis_edges),
             lore_nodes=len(vis_world_lore) + len(vis_loc_lore_ids) + len(vis_cont_lore_ids),
             props=sum(len(plist) for plist in vis_props_by_loc.values()),
-            major_events=materialized.major_events_available,
+            major_events=visible_major_events_count,
         )
 
         base_loc_ids = {loc.id for loc in base_world.locations}
@@ -576,7 +655,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             lore_removed=lore_removed,
             props_added_or_edited=props_changed,
         )
-        return counts, delta
+        return counts, delta, future_history_counts
 
     def _compute_update_impact(
         self,
@@ -648,8 +727,9 @@ class WorldsSaveFromCampaignPreviewMixin:
             ctx,
             include_major_events=False,
             use_current_clock=False,
+            allow_future_history=False,
         )
-        counts, delta = self._compute_save_world_preview_metrics(ctx, materialized)
+        counts, delta, future_history_counts = self._compute_save_world_preview_metrics(ctx, materialized)
         can_update, disabled_reason = self._check_update_existing_eligibility(ctx, owner_id)
 
         conn = self._connect()
@@ -678,6 +758,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             unlock_lore=bool(ctx.campaign.world_settings.unlock_lore),
             counts=counts,
             delta=delta,
+            future_history_excluded_counts=future_history_counts,
             validation_errors=materialized.validation_errors,
             update_impact=update_impact,
         )

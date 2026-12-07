@@ -6,7 +6,7 @@ import json
 import uuid
 from typing import Any
 
-from app.db.repos.base import _location_lore_vector_fields, utc_now_iso
+from app.db.repos.base import format_lore_vector_fields, utc_now_iso
 from app.db.repository import CantinaRepository
 from app.db.seed import (
     _build_yulia_halim_draft,
@@ -262,18 +262,20 @@ def _clone_world_snapshot_for_copy(
         for c_lore in cont.lore_nodes:
             new_cl_id = f"lore_{uuid.uuid4().hex[:10]}"
             tags_json = json.dumps(c_lore.entity_tags)
+            c_ev_ts = c_lore.event_timestamp if c_lore.category == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, container_id, campaign_id,
+                    id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                     title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, NULL, ?, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, ?, NULL, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_cl_id,
                     new_world_id,
                     new_cid,
+                    c_ev_ts,
                     c_lore.title,
                     c_lore.category,
                     c_lore.content,
@@ -281,7 +283,9 @@ def _clone_world_snapshot_for_copy(
                 ),
             )
             if c_lore.category != "secret":
-                vt, vkw = _location_lore_vector_fields(cont.name, c_lore.title, c_lore.entity_tags)
+                vt, vkw = format_lore_vector_fields(
+                    "container", cont.name, c_lore.title, c_lore.category, c_ev_ts, c_lore.entity_tags
+                )
                 vkw_json = json.dumps(vkw)
                 blob = existing_blobs.get((vt, c_lore.content, vkw_json))
                 if blob is not None:
@@ -350,18 +354,22 @@ def _clone_world_snapshot_for_copy(
         for l_lore in loc.lore_nodes:
             new_ll_id = f"lore_{uuid.uuid4().hex[:10]}"
             tags_json = json.dumps(l_lore.entity_tags)
+            l_is_major = 1 if (l_lore.category == "history" and bool(l_lore.is_major_event)) else 0
+            l_ev_ts = l_lore.event_timestamp if l_lore.category == "history" else None
             conn.execute(
                 """
                 INSERT INTO lore_nodes (
-                    id, world_id, location_id, container_id, campaign_id,
+                    id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                     title, category, content, entity_tags_json
                 )
-                VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_ll_id,
                     new_world_id,
                     new_lid,
+                    l_is_major,
+                    l_ev_ts,
                     l_lore.title,
                     l_lore.category,
                     l_lore.content,
@@ -369,7 +377,9 @@ def _clone_world_snapshot_for_copy(
                 ),
             )
             if l_lore.category != "secret":
-                vt, vkw = _location_lore_vector_fields(loc.name, l_lore.title, l_lore.entity_tags)
+                vt, vkw = format_lore_vector_fields(
+                    "location", loc.name, l_lore.title, l_lore.category, l_ev_ts, l_lore.entity_tags
+                )
                 vkw_json = json.dumps(vkw)
                 blob = existing_blobs.get((vt, l_lore.content, vkw_json))
                 if blob is not None:
@@ -399,24 +409,32 @@ def _clone_world_snapshot_for_copy(
         new_wl_id = f"lore_{uuid.uuid4().hex[:10]}"
         id_remap[w_lore.id] = new_wl_id
         tags_json = json.dumps(w_lore.entity_tags)
+        w_is_major = 1 if (w_lore.category == "history" and bool(w_lore.is_major_event)) else 0
+        w_ev_ts = w_lore.event_timestamp if w_lore.category == "history" else None
         conn.execute(
             """
             INSERT INTO lore_nodes (
-                id, world_id, location_id, container_id, campaign_id,
+                id, world_id, location_id, container_id, campaign_id, is_major_event, event_timestamp,
                 title, category, content, entity_tags_json
             )
-            VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?)
+            VALUES (?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_wl_id,
                 new_world_id,
+                w_is_major,
+                w_ev_ts,
                 w_lore.title,
                 w_lore.category,
                 w_lore.content,
                 tags_json,
             ),
         )
-        blob = existing_blobs.get((w_lore.title, w_lore.content, tags_json))
+        vt, vkw = format_lore_vector_fields(
+            "world", "", w_lore.title, w_lore.category, w_ev_ts, w_lore.entity_tags
+        )
+        vkw_json = json.dumps(vkw)
+        blob = existing_blobs.get((vt, w_lore.content, vkw_json))
         if blob is not None:
             conn.execute(
                 """
@@ -426,16 +444,16 @@ def _clone_world_snapshot_for_copy(
                 )
                 VALUES (?, 'lore', ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?)
                 """,
-                (new_wl_id, new_world_id, w_lore.title, w_lore.content, tags_json, blob),
+                (new_wl_id, new_world_id, vt, w_lore.content, vkw_json, blob),
             )
         else:
             repo.vector_store.upsert_entry(
                 entry_id=new_wl_id,
                 source_type="lore",
                 world_id=new_world_id,
-                title=w_lore.title,
+                title=vt,
                 content=w_lore.content,
-                keywords=w_lore.entity_tags,
+                keywords=vkw,
                 conn=conn,
             )
 

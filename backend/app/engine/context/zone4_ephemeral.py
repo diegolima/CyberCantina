@@ -44,6 +44,7 @@ from app.schemas.world import (
     WorldRecord,
     format_distance_meters,
     format_exit_travel_phrase,
+    format_scoped_lore_prompt_lines,
     resolve_revealed_edge_pairs,
 )
 
@@ -614,10 +615,7 @@ def build_zone4_ephemeral_tail_frame(
     )
     local_lore_block = ""
     if selected_local_lore:
-        local_lore_lines = "\n".join(
-            f"      - [{'SECRET — DISCOVERED' if ln.category == 'secret' else ln.category.upper()}] {ln.title}: {ln.content}"
-            for ln in selected_local_lore
-        )
+        local_lore_lines = format_scoped_lore_prompt_lines(selected_local_lore, indent="      ")
         local_lore_block = f"\n    <local_lore>\n{local_lore_lines}\n    </local_lore>"
 
     container_chain = build_container_chain(active_location, world.containers) if world else []
@@ -645,10 +643,7 @@ def build_zone4_ephemeral_tail_frame(
         )
         cont_lore_block = ""
         if selected_cont_lore:
-            cont_lore_lines = "\n".join(
-                f"        - [{'SECRET — DISCOVERED' if ln.category == 'secret' else ln.category.upper()}] {ln.title}: {ln.content}"
-                for ln in selected_cont_lore
-            )
+            cont_lore_lines = format_scoped_lore_prompt_lines(selected_cont_lore, indent="        ")
             cont_lore_block = f"\n      <container_lore>\n{cont_lore_lines}\n      </container_lore>"
         parent_container_block = (
             f'\n    <parent_container name="{imm_cont.name}">\n'

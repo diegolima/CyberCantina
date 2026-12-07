@@ -49,6 +49,7 @@ from app.db.repos import (
     WorldsUpdateMixin,
     _dump_provenance_json,
     _location_lore_vector_fields,
+    format_lore_vector_fields,
     slugify_tag,
     utc_now_iso,
 )
@@ -108,6 +109,7 @@ __all__ = [
     "WEBAUTHN_CHALLENGE_TTL_SECONDS",
     "_dump_provenance_json",
     "_location_lore_vector_fields",
+    "format_lore_vector_fields",
     "embed_text",
     "embed_texts",
     "slugify_tag",

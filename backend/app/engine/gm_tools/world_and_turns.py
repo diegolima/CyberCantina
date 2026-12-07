@@ -450,6 +450,8 @@ def _tool_propose_world_lore_entry(
             category=llm_out.category,
             content=llm_out.content,
             entity_tags=list(llm_out.entity_tags),
+            event_timestamp=llm_out.event_timestamp,
+            is_major_event=llm_out.is_major_event,
         )
     except Exception as exc:
         return (

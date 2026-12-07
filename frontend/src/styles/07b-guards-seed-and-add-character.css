@@ -933,6 +933,19 @@
   color: var(--text-muted);
 }
 
+.save-world-time-travel-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.save-world-time-travel-hint {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  padding-left: 22px;
+  line-height: 1.4;
+}
+
 .save-world-modal-footer {
   display: flex;
   align-items: center;

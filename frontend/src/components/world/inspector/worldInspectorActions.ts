@@ -150,6 +150,7 @@ export interface WorldInspectorModalProps {
   ) => Promise<MovementPlanSuggestResponse>;
   onOpenPartyModal?: (focusPartyId?: string) => void;
   onSaveWorldToLibrary?: () => void;
+  onReturnToStoryMajorEvents?: () => void;
 }
 
 export function createInitialWorldGlobalRules(
@@ -382,14 +383,21 @@ export async function saveWorldInspectorChanges(params: {
           .map((s) => s.trim())
           .filter(Boolean);
         const effectiveTags = normalizeTagList(lore.entity_tags || [], pendingParts);
+        const nextCat = WORLD_LORE_CATEGORIES.includes(lore.category as WorldLoreCategory)
+          ? (lore.category as WorldLoreCategory)
+          : "faction";
+        const cleanTs =
+          nextCat === "history" && lore.event_timestamp?.trim()
+            ? lore.event_timestamp.trim().slice(0, 64)
+            : null;
         return {
           id: lore.id.startsWith("new_lore_") ? null : lore.id,
           title: lore.title.trim(),
           content: lore.content.trim(),
-          category: WORLD_LORE_CATEGORIES.includes(lore.category as WorldLoreCategory)
-            ? (lore.category as WorldLoreCategory)
-            : "faction",
+          category: nextCat,
           entity_tags: effectiveTags,
+          event_timestamp: cleanTs,
+          is_major_event: nextCat === "history" && Boolean(lore.is_major_event),
         };
       });
       for (let i = 0; i < flushed.length; i++) {
@@ -488,14 +496,21 @@ export async function saveWorldInspectorChanges(params: {
       .map((s) => s.trim())
       .filter(Boolean);
     const effectiveTags = normalizeTagList(lore.entity_tags || [], pendingParts);
+    const nextCat = WORLD_LORE_CATEGORIES.includes(lore.category as WorldLoreCategory)
+      ? (lore.category as WorldLoreCategory)
+      : "faction";
+    const cleanTs =
+      nextCat === "history" && lore.event_timestamp?.trim()
+        ? lore.event_timestamp.trim().slice(0, 64)
+        : null;
     return {
       ...lore,
       title: lore.title.trim(),
       content: lore.content.trim(),
-      category: WORLD_LORE_CATEGORIES.includes(lore.category as WorldLoreCategory)
-        ? (lore.category as WorldLoreCategory)
-        : "faction",
+      category: nextCat,
       entity_tags: effectiveTags,
+      event_timestamp: cleanTs,
+      is_major_event: nextCat === "history" && Boolean(lore.is_major_event),
     };
   });
 
@@ -518,15 +533,23 @@ export async function saveWorldInspectorChanges(params: {
 
   const sanitizedLocations: LocationNode[] = locations.map((loc) => ({
     ...loc,
-    lore_nodes: (loc.lore_nodes ?? []).map((ln) => ({
-      ...ln,
-      title: ln.title.trim(),
-      content: ln.content.trim(),
-      category: LOCATION_LORE_CATEGORIES.includes(ln.category as LocationLoreCategory)
+    lore_nodes: (loc.lore_nodes ?? []).map((ln) => {
+      const nextCat = LOCATION_LORE_CATEGORIES.includes(ln.category as LocationLoreCategory)
         ? (ln.category as LocationLoreCategory)
-        : "rumor",
-      entity_tags: normalizeTagList(ln.entity_tags || [], []),
-    })),
+        : "rumor";
+      return {
+        ...ln,
+        title: ln.title.trim(),
+        content: ln.content.trim(),
+        category: nextCat,
+        entity_tags: normalizeTagList(ln.entity_tags || [], []),
+        event_timestamp:
+          nextCat === "history" && ln.event_timestamp?.trim()
+            ? ln.event_timestamp.trim().slice(0, 64)
+            : null,
+        is_major_event: nextCat === "history" && Boolean(ln.is_major_event),
+      };
+    }),
     props: (loc.props ?? []).map((prop) => ({
       ...prop,
       name: (prop.name || "").trim(),
@@ -567,17 +590,25 @@ export async function saveWorldInspectorChanges(params: {
     environmental_tags: normalizeTagList(cont.environmental_tags || [], []),
     lore_nodes:
       cont.depth === 1
-        ? (cont.lore_nodes ?? []).map((ln) => ({
-            ...ln,
-            title: ln.title.trim(),
-            content: ln.content.trim(),
-            category: LOCATION_LORE_CATEGORIES.includes(
+        ? (cont.lore_nodes ?? []).map((ln) => {
+            const nextCat = LOCATION_LORE_CATEGORIES.includes(
               ln.category as LocationLoreCategory
             )
               ? (ln.category as LocationLoreCategory)
-              : "rumor",
-            entity_tags: normalizeTagList(ln.entity_tags || [], []),
-          }))
+              : "rumor";
+            return {
+              ...ln,
+              title: ln.title.trim(),
+              content: ln.content.trim(),
+              category: nextCat,
+              entity_tags: normalizeTagList(ln.entity_tags || [], []),
+              event_timestamp:
+                nextCat === "history" && ln.event_timestamp?.trim()
+                  ? ln.event_timestamp.trim().slice(0, 64)
+                  : null,
+              is_major_event: false,
+            };
+          })
         : [],
   }));
 
