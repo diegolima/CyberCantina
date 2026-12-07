@@ -605,10 +605,15 @@ def create_npc_only_party(
     return [*parties, created], created
 
 
-_ESCORT_VERB_RE = re.compile(
-    r"\b(?:lead(?:s|ing)?|led|guide(?:s|d|ing)?|escort(?:s|ed|ing)?|"
-    r"accompan(?:y|ies|ied|ying)|follow(?:s|ed|ing)?)\b",
+_ESCORT_CUE_RE = re.compile(
+    r"\b(?:(?:lead(?:s|ing)?|led|guid(?:e[sd]?|ing)|escort(?:s|ed|ing)?|accompan(?:y|ies|ied|ying))"
+    r"\s+(?:the\s+way|you|me|us|ahead|along|through|into|toward(?:s)?|down|up|out|inside|outside|back)"
+    r"|follow(?:s|ed|ing)?\s+(?:you|me|us|along|behind|after|closely|into|through|toward(?:s)?|out|inside))\b",
     re.IGNORECASE,
+)
+_ESCORT_NAMED_MOVE_RE = re.compile(
+    r"\b(?:lead(?:s|ing)?|led|guid(?:e[sd]?|ing)|escort(?:s|ed|ing)?|accompan(?:y|ies|ied|ying))"
+    r"\s+[A-Z][a-z]{1,24}\s+(?:through|into|toward(?:s)?|down|up|out|across|past|to|along|inside|outside)\b"
 )
 _TOGETHER_MOVE_VERB_RE = re.compile(
     r"\b(?:walk(?:s|ed|ing)?|head(?:s|ed|ing)?|step(?:s|ped|ping)?|"
@@ -620,7 +625,9 @@ _PLAYER_COMPANION_RE = re.compile(
     re.IGNORECASE,
 )
 _STAY_RE = re.compile(
-    r"\b(?:stay(?:s|ed|ing)?\s+(?:here|behind|put)|remain(?:s|ed|ing)?\s+(?:here|behind)|wait(?:s|ed|ing)?\s+(?:here|behind))\b",
+    r"\b(?:stay(?:s|ed|ing)?\s+(?:here|behind|put)|remain(?:s|ed|ing)?\s+(?:here|behind)|"
+    r"wait(?:s|ed|ing)?\s+(?:here|behind)|refuses?\s+to\s+(?:follow|come|go)|"
+    r"(?:won't|will\s+not|doesn't|does\s+not)\s+(?:follow|come|go))\b",
     re.IGNORECASE,
 )
 _USER_ASK_LEAD_RE = re.compile(
@@ -641,13 +648,23 @@ def is_character_mentioned_word_bounded(character_name: str, text: str) -> bool:
     return len(first_tok) >= 3 and bool(re.search(rf"\b{re.escape(first_tok)}\b", text_low))
 
 
+def _segment_has_escort_signal(seg: str) -> bool:
+    return bool(
+        _ESCORT_CUE_RE.search(seg)
+        or _ESCORT_NAMED_MOVE_RE.search(seg)
+        or (_TOGETHER_MOVE_VERB_RE.search(seg) and _PLAYER_COMPANION_RE.search(seg))
+    )
+
+
 def is_character_escorting_in_text(
     character_name: str,
     user_message: str,
     raw_prose: str,
 ) -> bool:
     """Return True when text depicts character leading, escorting, or moving with the player."""
-    combined = f"{user_message or ''}\n{raw_prose or ''}"
+    u_msg = user_message or ""
+    p_text = raw_prose or ""
+    combined = f"{u_msg}\n{p_text}"
     if not is_character_mentioned_word_bounded(character_name, combined):
         return False
     clean = " ".join((character_name or "").strip().split()).lower()
@@ -655,22 +672,37 @@ def is_character_escorting_in_text(
     pats = [re.escape(clean)] + ([re.escape(first_tok)] if len(first_tok) >= 3 and first_tok != clean else [])
     name_alt = "|".join(pats)
 
-    if re.search(rf"\b(?:follow|following|behind|after)\s+(?:{name_alt})\b", combined, re.I):
-        return True
-    if is_character_mentioned_word_bounded(character_name, user_message or "") and _USER_ASK_LEAD_RE.search(
-        user_message or ""
-    ):
-        return True
-
-    for seg in re.split(r"(?<=[.!?])\s+|\n+", combined):
+    prose_stay = False
+    prose_escort = False
+    for seg in re.split(r"(?<=[.!?])\s+|\n+", p_text):
         s_clean = seg.strip()
         if not s_clean or not is_character_mentioned_word_bounded(character_name, s_clean):
             continue
         if _STAY_RE.search(s_clean):
+            prose_stay = True
             continue
-        if _ESCORT_VERB_RE.search(s_clean):
-            return True
-        if _TOGETHER_MOVE_VERB_RE.search(s_clean) and _PLAYER_COMPANION_RE.search(s_clean):
+        if _segment_has_escort_signal(s_clean):
+            prose_escort = True
+    if prose_escort:
+        return True
+    if prose_stay:
+        return False
+
+    follow_npc_re = re.compile(
+        rf"\b(?:follow(?:s|ed|ing)?|trail(?:s|ed|ing)?|walk(?:s|ed|ing)?\s+(?:behind|after|with)|"
+        rf"step(?:s|ped|ping)?\s+(?:behind|after)|fall(?:s|ing)?\s+in\s+behind)\s+(?:{name_alt})\b",
+        re.IGNORECASE,
+    )
+    if follow_npc_re.search(combined):
+        return True
+    if is_character_mentioned_word_bounded(character_name, u_msg) and _USER_ASK_LEAD_RE.search(u_msg):
+        return True
+
+    for seg in re.split(r"(?<=[.!?])\s+|\n+", u_msg):
+        s_clean = seg.strip()
+        if not s_clean or not is_character_mentioned_word_bounded(character_name, s_clean):
+            continue
+        if not _STAY_RE.search(s_clean) and _segment_has_escort_signal(s_clean):
             return True
     return False
 

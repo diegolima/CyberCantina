@@ -8,11 +8,15 @@ import pytest
 
 from app.db.repository import CantinaRepository
 from app.engine import phase5_clerk
-from app.engine.char_agent.agent import heuristic_character_agent_delta
+from app.engine.char_agent.agent import (
+    heuristic_character_agent_delta,
+    run_character_post_turn_agent,
+)
 from app.engine.choices import build_undirected_cognition_schema
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.clerk.spatial_improviser import build_fallback_improvised_location
 from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.stage3_inventory_parties import _normalize_world_accompanying_ids
 from app.engine.cognition.heuristics import _compute_heuristic_travel_intent
 from app.engine.llm_client import llm_client
 from app.engine.movement import build_movement_plan
@@ -29,6 +33,7 @@ from app.schemas.turn import (
     CharacterAgentDelta,
     ImprovisedLocationSpec,
     MechanicsTrigger,
+    PostTurnStateDelta,
     PreTurnAnalysis,
     TurnNodeRecord,
     WorldPostTurnDelta,
@@ -36,7 +41,12 @@ from app.schemas.turn import (
     build_primary_world_clerk_json_schema,
 )
 from app.schemas.turn.post_turn_world import strip_leaked_location_id_suffix
-from app.schemas.world import LocationEdgeDraft, LocationNodeDraft, WorldGlobalRules
+from app.schemas.world import (
+    LocationEdgeDraft,
+    LocationNodeDraft,
+    NeighborLocationView,
+    WorldGlobalRules,
+)
 from tests.factories import seed_campaign, seed_character, seed_linear_world, seed_user, seed_world
 
 
@@ -369,6 +379,18 @@ async def test_character_agent_follow_alone_and_heuristic_connect_stay(
     )
     assert d_stay.location_transition == "follow_player"
 
+    d_stay_empty_nb = heuristic_character_agent_delta(
+        character=zoe,
+        prev_state=zoe_st,
+        completed_turn=turn.model_copy(
+            update={"pre_turn": PreTurnAnalysis(spatial_intent="stay")}
+        ),
+        active_location=rose_garden,
+        neighbors=[],
+        present_characters=[zoe],
+    )
+    assert d_stay_empty_nb.location_transition == "follow_player"
+
 
 @pytest.mark.asyncio
 async def test_name_normalization_ambiguous_first_name_and_bystander_short_name_guard(
@@ -452,6 +474,12 @@ async def test_name_normalization_ambiguous_first_name_and_bystander_short_name_
     assert is_character_mentioned_word_bounded("Li", "listening quietly") is False
     assert is_character_mentioned_word_bounded("Li", "Li nods quietly") is True
 
+    norm_copied = _normalize_world_accompanying_ids(
+        [f"Zoe Ashworth (id='{zoe_a.id}')", "Zoe Ashworth (id='char_fake')", "Zoe"],
+        [zoe_a, zoe_b, li],
+    )
+    assert norm_copied == {zoe_a.id}
+
 
 def test_suppression_vetoes_and_npc_party_leader_follower_rules() -> None:
     """stay_behind and restrained/incapacitated veto both World Clerk & Character Agent; NPC party leader drags eligible followers."""
@@ -523,6 +551,42 @@ def test_suppression_vetoes_and_npc_party_leader_follower_rules() -> None:
     )
     assert locs_split == {"lead": "a", "fol": "b"}
     assert parties_split == []
+
+    # 4. Stay turn (player_moved=False) ignores world_accompanying_char_ids and follow_player
+    _, locs_stay_turn, _ = resolve_phase5_spatial_and_parties(
+        prior_parties=[],
+        start_location_id="a",
+        new_player_location_id="a",
+        all_character_locations={"c_esc": "a"},
+        cognitions={},
+        char_deltas={"c_esc": CharacterAgentDelta(mood_label="Warm", location_transition="follow_player")},
+        valid_neighbor_ids={"b"},
+        is_narrator_turn=False,
+        party_action=None,
+        turn_id="t_stay_turn",
+        world_accompanying_char_ids={"c_esc"},
+        prose_engaged_char_ids={"c_esc"},
+    )
+    assert locs_stay_turn == {"c_esc": "a"}
+
+    # 5. Player-party stay_behind vetoes movement even if world/char deltas say follow
+    u_party = PartyRecord(id="p_user", name="Your Party", member_ids=[USER_PARTY_MEMBER_ID, "c_p"], leader_id=USER_PARTY_MEMBER_ID, location_id="a")
+    _, locs_p_stay, delta_p_stay = resolve_phase5_spatial_and_parties(
+        prior_parties=[u_party],
+        start_location_id="a",
+        new_player_location_id="b",
+        all_character_locations={"c_p": "a"},
+        cognitions={"c_p": CognitionBlock(feeling="Firm", travel_intent="stay_behind")},
+        char_deltas={"c_p": CharacterAgentDelta(mood_label="Firm", location_transition="follow_player")},
+        valid_neighbor_ids={"b"},
+        is_narrator_turn=False,
+        party_action=None,
+        turn_id="t_p_stay",
+        world_accompanying_char_ids={"c_p"},
+        prose_engaged_char_ids={"c_p"},
+    )
+    assert locs_p_stay == {"c_p": "a"}
+    assert delta_p_stay is not None and delta_p_stay.stayed_behind_ids == ["c_p"]
 
 
 @pytest.mark.asyncio
@@ -711,6 +775,68 @@ async def test_narrator_turn_escort_support_routine_reroute_and_parity(
     assert locs_restr == {zoe.id: refectory.id, nyx.id: rose_garden.id}
     assert delta_restr is not None and delta_restr.followed_player_ids == [zoe.id]
 
+    # Pure resolver Narrator NPC-party leader moves eligible follower AND reroutes party movement_plan
+    npc_party_with_plan = npc_party.model_copy(update={"movement_plan": zoe_plan})
+    parties_npc_narr, locs_npc_narr, delta_npc_narr = resolve_phase5_spatial_and_parties(
+        prior_parties=[npc_party_with_plan],
+        start_location_id=rose_garden.id,
+        new_player_location_id=refectory.id,
+        all_character_locations={zoe.id: rose_garden.id, nyx.id: rose_garden.id},
+        cognitions={},
+        char_deltas={},
+        valid_neighbor_ids={refectory.id},
+        edges=world.edges,
+        valid_location_ids={loc.id for loc in world.locations},
+        world_timestamp="2024-09-02 13:35",
+        is_narrator_turn=True,
+        party_action=None,
+        turn_id="t_narr_npc_plan",
+        world_accompanying_char_ids={zoe.id},
+        prose_engaged_char_ids={zoe.id},
+    )
+    assert locs_npc_narr == {zoe.id: refectory.id, nyx.id: refectory.id}
+    assert delta_npc_narr is not None and delta_npc_narr.followed_player_ids == [zoe.id, nyx.id]
+    assert len(parties_npc_narr) == 1 and parties_npc_narr[0].location_id == refectory.id
+    assert parties_npc_narr[0].movement_plan is not None
+    assert parties_npc_narr[0].movement_plan.status == "paused_on_scene"
+    assert parties_npc_narr[0].movement_plan.waypoints[0] == refectory.id
+
+    # Live run_character_post_turn_agent prompt framing even on spatial_intent='stay'
+    seen_char_prompt = ""
+
+    async def mock_char_prompt(messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
+        nonlocal seen_char_prompt
+        seen_char_prompt = messages[-1]["content"]
+        return CharacterAgentDelta(mood_label="Warm", location_transition="follow_player")
+
+    monkeypatch.setattr(llm_client, "complete_structured", mock_char_prompt)
+    t_prompt_check = _make_turn(
+        empty_repo,
+        turn_id="t_char_prompt",
+        campaign_id=camp.id,
+        parent_turn_id=root.id,
+        depth_index=1,
+        actor_id=zoe.id,
+        user_message="Follow her.",
+        raw_prose="Zoe leads you inside.",
+        active_location_id=rose_garden.id,
+        char_states={zoe.id: zoe_st.model_copy(update={"turn_id": "t_char_prompt"})},
+        cognitions={zoe.id: CognitionBlock(feeling="Ready", want="Guide", plan="Lead.", travel_intent="follow_player")},
+        spatial_intent="stay",
+    )
+    await run_character_post_turn_agent(
+        character=zoe,
+        prev_state=zoe_st,
+        completed_turn=t_prompt_check,
+        active_location=rose_garden,
+        neighbors=b0.neighbor_locations,
+        present_characters=[zoe],
+        all_participants=[zoe],
+        active_shards=[],
+    )
+    assert "(pre-prose hint; Narrative Prose takes precedence)" in seen_char_prompt
+    assert "(pre-turn hint; judge actual movement from Narrative Prose)" in seen_char_prompt
+
 
 def test_phase3_leading_framing_coercion_and_heuristics(empty_repo: CantinaRepository) -> None:
     """Verify Phase 3 prompts, schema descriptions, synonym coercion, and leading heuristics."""
@@ -720,6 +846,8 @@ def test_phase3_leading_framing_coercion_and_heuristics(empty_repo: CantinaRepos
 
     enum_vals = resolve_character_travel_intent_enum(zoe.id, [], locs[0].id, player_moving=True)
     assert enum_vals == ["default", "follow_player"]
+    pp_party = PartyRecord(id="p_pp", name="Yours", member_ids=[USER_PARTY_MEMBER_ID, zoe.id], leader_id=USER_PARTY_MEMBER_ID, location_id=locs[0].id)
+    assert resolve_character_travel_intent_enum(zoe.id, [pp_party], locs[0].id, player_moving=True) == ["default", "stay_behind"]
 
     schema = build_undirected_cognition_schema(travel_intent_enum=enum_vals, include_party_invite=False)
     desc = schema["properties"]["travel_intent"]["description"].lower()
@@ -758,16 +886,60 @@ def test_phase3_leading_framing_coercion_and_heuristics(empty_repo: CantinaRepos
         == "follow_player"
     )
     assert is_character_escorting_in_text("Zoe Ashworth", "I follow Zoe.", "Zoe leads you north.") is True
+    assert is_character_escorting_in_text(
+        "Zoe Ashworth",
+        "I follow Zoe.",
+        "Zoe Ashworth led Jake through the Rose Garden's northern hedge corridor toward the chapel.",
+    ) is True
+    assert is_character_escorting_in_text("Zoe Ashworth", "", "Zoe leads the student council.") is False
+    assert is_character_escorting_in_text("Zoe Ashworth", "", "Zoe follows the news closely.") is False
+    assert is_character_escorting_in_text("Zoe Ashworth", "After Zoe spoke, I walked out alone.", "You leave alone.") is False
+    assert is_character_escorting_in_text("Zoe Ashworth", "", "Behind Zoe stood a locked door.") is False
+    assert is_character_escorting_in_text("Zoe Ashworth", "I look after Zoe before leaving.", "You walk out alone.") is False
+    assert is_character_escorting_in_text(
+        "Zoe Ashworth",
+        "Lead the way, Zoe.",
+        "Zoe shakes her head and stays behind while you leave alone.",
+    ) is False
 
+    nb_view = NeighborLocationView(
+        edge_id="e_lin",
+        destination=locs[1],
+        direction_label="north",
+        distance_meters=50,
+    )
     w_heur = heuristic_world_post_turn_delta(
-        user_message="I follow Zoe towards The Refectory.",
-        raw_prose="Zoe Ashworth leads you into The Refectory.",
-        pre_turn=PreTurnAnalysis(spatial_intent="move_known", target_location_hint="Refectory"),
+        user_message=f"I follow Zoe towards {locs[1].name}.",
+        raw_prose=f"Zoe Ashworth leads you into {locs[1].name}.",
+        pre_turn=PreTurnAnalysis(spatial_intent="move_known", target_location_hint=locs[1].name),
         active_location=locs[0],
-        neighbors=[],
+        neighbors=[nb_view],
         present_characters=[zoe],
     )
-    assert isinstance(w_heur.accompanying_character_ids, list)
+    assert w_heur.transition_type == "move_existing"
+    assert w_heur.accompanying_character_ids == [zoe.id]
+
+    w_stay = heuristic_world_post_turn_delta(
+        user_message="Tell me about the council.",
+        raw_prose="Zoe leads the student council meeting inside the hall.",
+        pre_turn=PreTurnAnalysis(spatial_intent="stay"),
+        active_location=locs[0],
+        neighbors=[nb_view],
+        present_characters=[zoe],
+    )
+    assert w_stay.transition_type == "stay"
+    assert w_stay.accompanying_character_ids == []
+
+    primary_schema = build_primary_world_clerk_json_schema()
+    prop_keys = list(primary_schema.get("properties", {}).keys())
+    assert "accompanying_character_ids" in primary_schema.get("required", [])
+    assert (
+        prop_keys.index("entered_location_name")
+        < prop_keys.index("transition_type")
+        < prop_keys.index("accompanying_character_ids")
+        < prop_keys.index("notable_event_summary")
+    )
+    assert "accompanying_character_ids" not in PostTurnStateDelta.model_fields
 
 
 def test_location_id_suffix_stripping_truncation_order_and_schema_required(

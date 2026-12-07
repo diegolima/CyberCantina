@@ -499,17 +499,18 @@ def heuristic_character_agent_delta(
         and char_party.location_id == active_location.id
     )
 
-    if pre_turn.spatial_intent == "stay" and neighbors:
-        depart_re = re.compile(
-            rf"\b{re.escape(char_first)}\b[^.!?\n]{{0,50}}\b(?:storms?\s+out|leaves?|walks?\s+(?:into|out|toward)|heads?\s+(?:into|to|toward)|retreats?\s+(?:into|to))\b",
-            re.I,
-        )
-        if len(char_first) >= 3 and depart_re.search(raw_prose):
-            for nb in neighbors:
-                dest_words = [w.lower() for w in nb.destination.name.split() if len(w) > 3]
-                if nb.destination.name.lower() in raw_prose.lower() or any(w in raw_prose.lower() for w in dest_words):
-                    loc_transition, target_loc_id = "move_to_neighbor", nb.destination.id
-                    break
+    if pre_turn.spatial_intent == "stay":
+        if neighbors and len(char_first) >= 3:
+            depart_re = re.compile(
+                rf"\b{re.escape(char_first)}\b[^.!?\n]{{0,50}}\b(?:storms?\s+out|leaves?|walks?\s+(?:into|out|toward)|heads?\s+(?:into|to|toward)|retreats?\s+(?:into|to))\b",
+                re.I,
+            )
+            if depart_re.search(raw_prose):
+                for nb in neighbors:
+                    dest_words = [w.lower() for w in nb.destination.name.split() if len(w) > 3]
+                    if nb.destination.name.lower() in raw_prose.lower() or any(w in raw_prose.lower() for w in dest_words):
+                        loc_transition, target_loc_id = "move_to_neighbor", nb.destination.id
+                        break
         if loc_transition == "stay_here" and not in_player_party and is_character_escorting_in_text(character.name, user_msg, raw_prose):
             loc_transition = "follow_player"
     elif pre_turn.spatial_intent in ("move_known", "connect_existing", "explore_new"):

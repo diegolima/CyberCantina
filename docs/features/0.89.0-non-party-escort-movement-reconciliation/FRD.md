@@ -1,8 +1,8 @@
 ---
 feature: non-party-escort-movement-reconciliation
-target_version: TBD
+target_version: 0.89.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 

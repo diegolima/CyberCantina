@@ -152,7 +152,11 @@ def _resolve_narrator_phase5(
                 if USER_PARTY_MEMBER_ID in p.member_ids or p.location_id != state.start_location_id or (p.movement_plan and p.movement_plan.in_transit):
                     continue
                 lid = p.leader_id
-                if lid not in state.in_transit_ids and _should_prose_follow_player(state, lid):
+                if (
+                    state.all_character_locations.get(lid, state.start_location_id) == state.start_location_id
+                    and lid not in state.in_transit_ids
+                    and _should_prose_follow_player(state, lid)
+                ):
                     state.end_locs[lid] = state.new_player_location_id
                     state.followed_player_ids.append(lid)
                     handled_narr_cids.add(lid)

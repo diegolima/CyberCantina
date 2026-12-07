@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import re
 
 from app.engine.character_agent import (
     arbitrate_inventory_disputes_detailed,
@@ -17,6 +18,10 @@ from app.engine.parties import (
 from app.schemas.character import CharacterRecord
 from app.schemas.party import MovementPlan, USER_PARTY_MEMBER_ID
 from app.schemas.turn import Phase4ProgressEvent
+from app.schemas.turn.post_turn_world import strip_leaked_location_id_suffix
+
+
+_EMBEDDED_CHAR_ID_RE = re.compile(r"\bid\s*=\s*['\"]?([a-zA-Z0-9_-]{1,64})['\"]?", re.IGNORECASE)
 
 
 def _normalize_world_accompanying_ids(
@@ -43,15 +48,22 @@ def _normalize_world_accompanying_ids(
     resolved: set[str] = set()
     for raw in raw_entries:
         tok = str(raw or "").strip().strip("'\"")
-        tok_low = " ".join(tok.lower().split())
-        if not tok_low or tok_low in ("user", "player", "none", "null", "n/a"):
+        if not tok:
             continue
         if tok in by_id:
             resolved.add(tok)
-        elif tok_low in by_full_low:
-            resolved.add(by_full_low[tok_low])
-        elif tok_low in by_first_low and first_tok_counts.get(tok_low, 0) == 1:
-            resolved.add(by_first_low[tok_low])
+            continue
+        emb = _EMBEDDED_CHAR_ID_RE.search(tok)
+        if emb and emb.group(1) in by_id:
+            resolved.add(emb.group(1))
+            continue
+        stripped_low = " ".join(strip_leaked_location_id_suffix(tok).lower().split())
+        if not stripped_low or stripped_low in ("user", "player", "none", "null", "n/a"):
+            continue
+        if stripped_low in by_full_low:
+            resolved.add(by_full_low[stripped_low])
+        elif stripped_low in by_first_low and first_tok_counts.get(stripped_low, 0) == 1:
+            resolved.add(by_first_low[stripped_low])
     return resolved
 
 
