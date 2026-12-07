@@ -367,6 +367,12 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       appointments.some((a) => isSecretRoutineLocationId(a.location_id)) ||
       routineEntries.some((e) => isSecretRoutineLocationId(e.location_id)) ||
       routeStops.some((s) => isSecretRoutineLocationId(s.location_id));
+    const hasSecretInExisting =
+      !unlockLore &&
+      (hasSecretOnly ||
+        (existingPlan?.appointments ?? []).some((a) => isSecretRoutineLocationId(a.location_id)) ||
+        (existingPlan?.routine_entries ?? []).some((e) => isSecretRoutineLocationId(e.location_id)) ||
+        getRouteStopsFromPlan(existingPlan).some((s) => isSecretRoutineLocationId(s.location_id)));
 
     const hadRoute = getRouteStopsFromPlan(existingPlan).length > 0;
     const hadRoutine = (existingPlan?.routine_entries?.length ?? 0) > 0;
@@ -382,11 +388,11 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       setErrorMsg(null);
       try {
         await onSave(
-          hasSecretOnly
+          hasSecretInExisting
             ? {
-                clear_route: hadRoute && visibleStops.length === 0 && !routeStops.some((s) => isSecretRoutineLocationId(s.location_id)),
-                clear_routine: hadRoutine && visibleRoutine.length === 0 && !routineEntries.some((e) => isSecretRoutineLocationId(e.location_id)),
-                clear_appointments: hadAppts && visibleAppts.length === 0 && !appointments.some((a) => isSecretRoutineLocationId(a.location_id)),
+                clear_route: hadRoute && visibleStops.length === 0,
+                clear_routine: hadRoutine && visibleRoutine.length === 0,
+                clear_appointments: hadAppts && visibleAppts.length === 0,
               }
             : { clear: true }
         );
@@ -415,7 +421,10 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         clear_routine: visibleRoutine.length === 0 && hadRoutine,
         clear_appointments: visibleAppts.length === 0 && hadAppts,
       });
-      setAppointments(payload.appointments ?? []);
+      setAppointments((prev) => [
+        ...(payload.appointments ?? []),
+        ...(!unlockLore ? prev.filter((a) => isSecretRoutineLocationId(a.location_id)) : []),
+      ]);
       setRoutineEntries(payload.routine_entries ?? []);
       setRouteStops(payload.route_stops ?? []);
       return { ok: true };
@@ -514,7 +523,11 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         draftMode={draftMode}
         hasSecretRedacted={hasSecretAppointments}
         onChangeAppointments={setAppointments}
-        onClearAppointments={() => setAppointments([])}
+        onClearAppointments={() =>
+          setAppointments((prev) =>
+            unlockLore ? [] : prev.filter((a) => isSecretRoutineLocationId(a.location_id))
+          )
+        }
         onPickLocation={(initialLocId, onSelect) =>
           setPickerState({ kind: "appointment", initialLocId, onSelect })
         }

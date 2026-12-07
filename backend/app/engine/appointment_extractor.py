@@ -78,17 +78,32 @@ _CANCEL_OR_RESCHEDULE_HINTS = (
     "won't make",
     "can't make",
     "forget our",
+    "forget the meeting",
     "raincheck",
+    "rain check",
+)
+
+_EXPLICIT_TEMPORAL_TOKENS = (
+    "tomorrow",
+    "tonight",
+    "this evening",
+    "next morning",
+    "noon",
+    "midnight",
+    "dawn",
+    "dusk",
+    "o'clock",
+    "next monday",
+    "next tuesday",
+    "next wednesday",
+    "next thursday",
+    "next friday",
+    "next saturday",
+    "next sunday",
 )
 
 _TIME_HINTS = (
-    "tomorrow",
-    "tonight",
-    "noon",
-    "midnight",
-    "o'clock",
-    "dawn",
-    "dusk",
+    *_EXPLICIT_TEMPORAL_TOKENS,
     "sunrise",
     "sunset",
     "morning",
@@ -98,6 +113,19 @@ _TIME_HINTS = (
     "next day",
     "next week",
     "at ",
+)
+
+_REL_OFFSET_UNITS = (
+    "hours",
+    "hour",
+    "hrs",
+    "hr",
+    "minutes",
+    "minute",
+    "mins",
+    "min",
+    "days",
+    "day",
 )
 
 
@@ -121,6 +149,49 @@ def _has_hhmm_token(text: str) -> bool:
     return False
 
 
+def _has_ampm_token(text: str) -> bool:
+    """Linear O(n) check for `<digit>[ ]am|pm` clock expressions."""
+    n = len(text)
+    for suffix in ("am", "pm"):
+        idx = 0
+        while idx < n:
+            pos = text.find(suffix, idx)
+            if pos == -1:
+                break
+            after_ok = pos + 2 == n or not text[pos + 2].isalpha()
+            before_digit = pos >= 1 and text[pos - 1].isdigit()
+            before_spaced_digit = pos >= 2 and text[pos - 1] == " " and text[pos - 2].isdigit()
+            if after_ok and (before_digit or before_spaced_digit):
+                return True
+            idx = pos + 2
+    return False
+
+
+def _has_relative_offset_token(text: str) -> bool:
+    """Linear O(n) check for `in <digits> <hour|min|day>[s]` offset phrases."""
+    n = len(text)
+    idx = 0
+    while idx < n:
+        pos = text.find("in ", idx)
+        if pos == -1:
+            return False
+        if pos > 0 and text[pos - 1].isalnum():
+            idx = pos + 3
+            continue
+        cur = pos + 3
+        digit_start = cur
+        while cur < n and text[cur].isdigit():
+            cur += 1
+        if cur > digit_start and cur < n and text[cur] == " ":
+            unit_pos = cur + 1
+            for unit in _REL_OFFSET_UNITS:
+                end_pos = unit_pos + len(unit)
+                if text.startswith(unit, unit_pos) and (end_pos == n or not text[end_pos].isalpha()):
+                    return True
+        idx = pos + 3
+    return False
+
+
 def should_run_appointment_extractor(
     user_message: str,
     raw_prose: str,
@@ -132,10 +203,15 @@ def should_run_appointment_extractor(
         return False
     if has_pending_appointments and any(tok in combined for tok in _CANCEL_OR_RESCHEDULE_HINTS):
         return True
+    if (
+        _has_hhmm_token(combined)
+        or _has_ampm_token(combined)
+        or _has_relative_offset_token(combined)
+        or any(tok in combined for tok in _EXPLICIT_TEMPORAL_TOKENS)
+    ):
+        return True
     has_commit = any(tok in combined for tok in _COMMIT_HINTS)
-    if not has_commit:
-        return False
-    return _has_hhmm_token(combined) or any(tok in combined for tok in _TIME_HINTS)
+    return has_commit and any(tok in combined for tok in _TIME_HINTS)
 
 
 class AppointmentExtractionOp(BaseModel):

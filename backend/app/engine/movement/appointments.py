@@ -639,6 +639,27 @@ def step_appointment_tick(
     return AppointmentStepOutcome(action="delegate_routine", appointments=appts, max_dwell_cap_dt=dep_dt)
 
 
+def complete_arrived_appointment_if_done(
+    appt: AppointmentEntry,
+    cur_clock: datetime,
+    meta: AppointmentUnitMeta,
+    location_names: Mapping[str, str],
+) -> MovementEvent | None:
+    """Return an `appointment_completed` event if an arrived appointment is due/past completion."""
+    if appt.arrived_at is None or cur_clock < appointment_completion_dt(appt):
+        return None
+    events: list[MovementEvent] = []
+    _emit_appt_event(
+        events,
+        meta,
+        "appointment_completed",
+        appt.location_id,
+        appt.location_id,
+        f"{meta.unit_name} completed appointment {_format_appt_desc(appt, location_names)}.",
+    )
+    return events[0]
+
+
 def reconcile_held_plan_appointments(
     plan: MovementPlan | None,
     *,
@@ -658,11 +679,7 @@ def reconcile_held_plan_appointments(
     events: list[MovementEvent] = []
     remaining: list[AppointmentEntry] = []
     changed = False
-    stopped_scan = False
     for appt in plan.appointments:
-        if stopped_scan:
-            remaining.append(appt)
-            continue
         if appt.location_id not in valid_location_ids:
             changed = True
             _emit_missed_appt(events, meta, current_location_id, appt, location_names, missing_location=True)
@@ -689,14 +706,12 @@ def reconcile_held_plan_appointments(
                 )
                 continue
             remaining.append(appt)
-            stopped_scan = True
             continue
         if appt.arrived_at is None and now_dt > miss_dt:
             changed = True
             _emit_missed_appt(events, meta, current_location_id, appt, location_names)
             continue
         remaining.append(appt)
-        stopped_scan = True
 
     if not changed:
         return plan, events

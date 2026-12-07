@@ -186,6 +186,7 @@ describe("Character Appointments Helpers & UI", () => {
     expect(html).toContain("Tomorrow");
     expect(html).toContain("Miss after");
     expect(html).toContain("Hidden in Player Mode");
+    expect(html).toContain("Hidden secret appointments exist in Player Mode");
 
     const customClockHtml = renderToStaticMarkup(
       <AppointmentsSection
@@ -296,6 +297,62 @@ describe("Character Appointments Helpers & UI", () => {
       />
     );
     expect(gmClearApptHtml).toContain("Proposed Appointments Removal");
+
+    const gmSecretApptHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={{
+          ...proposal,
+          draft: {
+            ...proposal.draft,
+            appointments: [
+              {
+                id: "a_sec_gm",
+                scheduled_arrival_at: "2084-06-15 18:00",
+                location_id: SECRET_ROUTINE_LOCATION_SENTINEL,
+              },
+            ],
+          },
+        }}
+        unlockLore={false}
+        visibleLocations={[HUB, PLAZA]}
+        visibleEdges={EDGES}
+        worldTimestamp="2084-06-15 10:00"
+      />
+    );
+    expect(gmSecretApptHtml).toContain("Hidden in Player Mode");
+    expect(gmSecretApptHtml).toMatch(/disabled[^>]*>.*?Confirm &amp; Apply/);
+
+    const worldEditorSettingsHtml = renderToStaticMarkup(
+      <WorldInspectorSettingsTab
+        activeTab="settings"
+        isCampaignMode={false}
+        isMutatingLocked={false}
+        savingGmToggle={false}
+        globalRules={{
+          genre: "Cyberpunk",
+          tone: "Noir",
+          setting_overview: "Rain",
+          tech_or_magic_rules: "Tech",
+          starting_timestamp: "2084-06-15 09:00",
+          auto_extract_appointments: false,
+        } as WorldGlobalRules}
+        campaignWorldSettings={{ describe_on_first_visit: true } as CampaignWorldSettings}
+        campaignDescribeFirstVisit={true}
+        campaignAutoSpawnOnSearchCrit={false}
+        campaignAutoExtractPartyRoutines={false}
+        campaignAutoExtractAppointments={false}
+        campaignUnlockLore={false}
+        onChangeCampaignDescribeFirstVisit={vi.fn()}
+        onChangeCampaignAutoSpawnOnSearchCrit={vi.fn()}
+        onChangeCampaignAutoExtractPartyRoutines={vi.fn()}
+        onChangeCampaignAutoExtractAppointments={vi.fn()}
+        onChangeGlobalRules={vi.fn()}
+        onToggleUnlockLore={vi.fn(async () => {})}
+        onMarkDirty={vi.fn()}
+        onOpenInternalMechanicsHelp={vi.fn()}
+      />
+    );
+    expect(worldEditorSettingsHtml).toContain("Auto-extract appointments from dialogue");
 
     const settingsHtml = renderToStaticMarkup(
       <WorldInspectorSettingsTab

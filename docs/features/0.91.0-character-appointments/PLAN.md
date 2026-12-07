@@ -1,8 +1,8 @@
 ---
 feature: character-appointments
-target_version: TBD
+target_version: 0.91.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 
@@ -120,6 +120,6 @@ last_updated: 2026-12-07
 ---
 
 ## Planned `../cybercantina-wiki` Updates (Apply at Merge Time)
-- [ ] **`Playing-Directing-and-Mechanics.md`**: Document **Appointments** (one-time dated commitments `YYYY-MM-DD HH:MM`), the 3-layer precedence (`Route > Appointment > Routine`), dynamic departure & Routine lookahead conflict suppression, per-appointment `linger_minutes` & `grace_minutes`, missed-appointment character memories, on-scene `excuse_self` vs. player-party non-departing companion reminders, and the opt-in `Auto-Extract Appointments` setting.
-- [ ] **`Live-Inspector-Map-and-Timeline.md`**: Document the compact **Appointments** section above Routine inside the Character Dossier `Schedule` tab and `Party Management` modal (quick date chips, Map Picker, Linger & Miss-after presets), GM Talk appointment proposals, and the Campaign Settings `Auto-Extract Appointments` toggle.
-- [ ] **`First-Campaign-and-Interface-Tour.md`**: Add a brief mention of Appointments in the Character Dossier `Schedule` tab tour.
+- [x] **`Playing-Directing-and-Mechanics.md`**: Document **Appointments** (one-time dated commitments `YYYY-MM-DD HH:MM`), the 3-layer precedence (`Route > Appointment > Routine`), dynamic departure & Routine lookahead conflict suppression, per-appointment `linger_minutes` & `grace_minutes`, missed-appointment character memories, on-scene `excuse_self` vs. player-party non-departing companion reminders, and the opt-in `Auto-Extract Appointments` setting.
+- [x] **`Live-Inspector-Map-and-Timeline.md`**: Document the compact **Appointments** section above Routine inside the Character Dossier `Schedule` tab and `Party Management` modal (quick date chips, Map Picker, Linger & Miss-after presets), GM Talk appointment proposals, and the Campaign Settings `Auto-Extract Appointments` toggle.
+- [x] **`First-Campaign-and-Interface-Tour.md`**: Add a brief mention of Appointments in the Character Dossier `Schedule` tab tour.

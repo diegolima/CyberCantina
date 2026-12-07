@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,8 +27,13 @@ from app.engine.gm_tools import execute_gm_tool, mask_gm_movement_proposals_for_
 from app.engine.movement import (
     advance_all_offscreen_movements,
     build_movement_plan,
+    execute_excused_departure_step,
     mask_movement_events_for_player,
     mask_movement_plan_for_player,
+)
+from app.engine.movement.appointments import (
+    AppointmentUnitMeta,
+    reconcile_held_plan_appointments,
 )
 from app.engine.parties import (
     is_unit_eligible_for_excused_departure,
@@ -447,8 +453,187 @@ def test_appointment_grace_expiry_sleep_rollback_and_held_states() -> None:
         prev_world_timestamp="2084-06-15 10:00",
         new_world_timestamp="2084-06-15 10:40",
     )
-    assert plans_c["c_c"] is None or plans_c["c_c"].appointments == []
+    assert plans_c["c_c"] is None
     assert any(e.kind == "appointment_missed" and e.character_id == "c_c" for e in evs_c)
+
+
+def test_appointment_zero_linger_missing_location_excused_and_shorter_grace() -> None:
+    locs = [_loc("hub", "Hub", is_start=True), _loc("plaza", "Plaza"), _loc("far", "Far")]
+    edges = [
+        _edge("e1", "hub", "plaza", distance=700),
+        _edge("e2", "plaza", "hub", distance=700),
+        _edge("e3", "hub", "far", distance=1400),
+        _edge("e4", "far", "hub", distance=1400),
+    ]
+
+    # 1. Exact arrival at scheduled_arrival_at with linger_minutes == 0 completes on the same tick!
+    plan_zero = MovementPlan(
+        mode="routine",
+        appointments=[
+            AppointmentEntry(
+                id="appt_0",
+                scheduled_arrival_at="2084-06-15 10:10",
+                location_id="plaza",
+                linger_minutes=0,
+            )
+        ],
+    )
+    _, plans_z, locs_z, evs_z = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c1": _snap("c1", "hub", plan_zero)},
+        character_names={"c1": "Mira"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="far",
+        new_player_location_id="far",
+        elapsed_minutes=10,
+        prev_world_timestamp="2084-06-15 10:00",
+        new_world_timestamp="2084-06-15 10:10",
+    )
+    assert locs_z.get("c1") == "plaza"
+    assert plans_z["c1"] is None
+    assert any(e.kind == "appointment_completed" and e.to_location_id == "plaza" for e in evs_z)
+
+    # 2. Deleted destination expires with appointment_missed
+    plan_del = MovementPlan(
+        mode="routine",
+        appointments=[
+            AppointmentEntry(
+                id="appt_del",
+                scheduled_arrival_at="2084-06-15 12:00",
+                location_id="deleted_room",
+            )
+        ],
+    )
+    _, plans_d, _, evs_d = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c2": _snap("c2", "hub", plan_del)},
+        character_names={"c2": "Rook"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="far",
+        new_player_location_id="far",
+        elapsed_minutes=10,
+        prev_world_timestamp="2084-06-15 10:00",
+        new_world_timestamp="2084-06-15 10:10",
+    )
+    assert plans_d["c2"] is None
+    assert any(e.kind == "appointment_missed" for e in evs_d)
+
+    # 3. Shorter-grace second appointment expires in reconcile_held_plan_appointments even while first lingers
+    held_plan = MovementPlan(
+        mode="routine",
+        status="paused_in_player_party",
+        appointments=[
+            AppointmentEntry(
+                id="appt_first",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="plaza",
+                grace_minutes=180,
+                linger_minutes=120,
+                arrived_at="2084-06-15 10:00",
+            ),
+            AppointmentEntry(
+                id="appt_short",
+                scheduled_arrival_at="2084-06-15 10:30",
+                location_id="far",
+                grace_minutes=15,
+            ),
+        ],
+    )
+    rec_plan, rec_evs = reconcile_held_plan_appointments(
+        held_plan,
+        current_location_id="plaza",
+        world_timestamp="2084-06-15 11:00",
+        meta=AppointmentUnitMeta("solo", "c_p", "Vex", None, "c_p"),
+        location_names={"hub": "Hub", "plaza": "Plaza", "far": "Far"},
+        valid_location_ids={"hub", "plaza", "far"},
+    )
+    assert rec_plan is not None
+    assert [a.id for a in rec_plan.appointments] == ["appt_first"]
+    assert any(e.kind == "appointment_missed" for e in rec_evs)
+
+    # 4. Player-party companion brought to appointment location records arrived_at & completes after linger!
+    comp_plan = MovementPlan(
+        mode="routine",
+        status="paused_in_player_party",
+        appointments=[
+            AppointmentEntry(
+                id="appt_comp",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="plaza",
+                linger_minutes=20,
+                grace_minutes=60,
+            )
+        ],
+    )
+    player_party = PartyRecord(
+        id="p_user",
+        name="Crew",
+        member_ids=[USER_PARTY_MEMBER_ID, "c_comp"],
+        leader_id=USER_PARTY_MEMBER_ID,
+        location_id="plaza",
+    )
+    _, comp_arrived, _, comp_evs1 = advance_all_offscreen_movements(
+        parties=[player_party],
+        character_states={"c_comp": _snap("c_comp", "plaza", comp_plan)},
+        character_names={"c_comp": "Vex"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="plaza",
+        new_player_location_id="plaza",
+        elapsed_minutes=10,
+        prev_world_timestamp="2084-06-15 10:10",
+        new_world_timestamp="2084-06-15 10:20",
+    )
+    assert comp_arrived["c_comp"] is not None
+    assert comp_arrived["c_comp"].appointments[0].arrived_at == "2084-06-15 10:20"
+    assert not any(e.kind == "appointment_missed" for e in comp_evs1)
+    _, comp_done, _, comp_evs2 = advance_all_offscreen_movements(
+        parties=[player_party],
+        character_states={"c_comp": _snap("c_comp", "plaza", comp_arrived["c_comp"])},
+        character_names={"c_comp": "Vex"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="plaza",
+        new_player_location_id="plaza",
+        elapsed_minutes=20,
+        prev_world_timestamp="2084-06-15 10:20",
+        new_world_timestamp="2084-06-15 10:40",
+    )
+    assert comp_done["c_comp"] is None
+    assert any(e.kind == "appointment_completed" and e.character_id == "c_comp" for e in comp_evs2)
+
+    # 5. Appointment-only execute_excused_departure_step moves unit off-scene
+    exc_plan = MovementPlan(
+        mode="routine",
+        appointments=[
+            AppointmentEntry(
+                id="appt_exc",
+                scheduled_arrival_at="2084-06-15 10:00",
+                location_id="plaza",
+                grace_minutes=60,
+            )
+        ],
+    )
+    step_loc, step_plan, step_evs = execute_excused_departure_step(
+        unit_kind="solo",
+        unit_id="c_exc",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_exc",
+        current_location_id="hub",
+        plan=exc_plan,
+        edges=edges,
+        valid_location_ids={"hub", "plaza", "far"},
+        location_names={"hub": "Hub", "plaza": "Plaza", "far": "Far"},
+        player_location_id="hub",
+        prev_world_timestamp="2084-06-15 10:10",
+        new_world_timestamp="2084-06-15 10:20",
+        turn_elapsed_minutes=10.0,
+    )
+    assert step_loc == "plaza" or (step_plan is not None and step_plan.in_transit)
+    assert any(e.kind == "excused_departure" for e in step_evs)
 
 
 # ---------------------------------------------------------------------------
@@ -697,8 +882,13 @@ async def test_dialogue_appointment_extractor_prefilter_ops_and_offline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert should_run_appointment_extractor("I check my datapad.", "You inspect the screen.", False) is False
+    assert should_run_appointment_extractor("I look around the tavern and order a drink.", "", False) is False
     assert should_run_appointment_extractor("Let's meet tomorrow at noon by the plaza.", "Mira nods.", False) is True
+    assert should_run_appointment_extractor("Let's hit the Docks tomorrow at 20:00", "Mira agrees.", False) is True
+    assert should_run_appointment_extractor("I'll drop by in 2 hours.", "", False) is True
+    assert should_run_appointment_extractor("See you at 8pm", "", False) is True
     assert should_run_appointment_extractor("We have to cancel our plan.", "She sighs.", True) is True
+    assert should_run_appointment_extractor("Let's take a rain check.", "", True) is True
 
     locs = [_loc("hub", "Hub", is_start=True), _loc("plaza", "Plaza")]
     edges = [_edge("e1", "hub", "plaza", distance=700), _edge("e2", "plaza", "hub", distance=700)]
@@ -873,6 +1063,161 @@ async def test_dialogue_appointment_extractor_prefilter_ops_and_offline(
     assert res_off.updated_char_plans == {}
 
 
+@pytest.mark.asyncio
+async def test_stage4b_appointment_extractor_narrator_gate_and_party_pause_preservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    locs = [_loc("hub", "Hub", is_start=True), _loc("plaza", "Plaza")]
+    edges = [_edge("e1", "hub", "plaza", distance=700), _edge("e2", "plaza", "hub", distance=700)]
+    comp = CharacterRecord(
+        id="c_comp",
+        owner_id="u1",
+        world_id="w1",
+        name="Vex",
+        tagline="Scout",
+        core_persona="Scout",
+        core_drive="Explore",
+        core_fear="Traps",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Explore",
+            core_fear="Traps",
+            default_want="Scout",
+            default_plan="Watch",
+        ),
+        voice_lines=["Copy."],
+        created_at="2026-01-01T00:00:00Z",
+    )
+    npc_mate = comp.model_copy(update={"id": "c_npc", "name": "Kael"})
+    npc_mate2 = comp.model_copy(update={"id": "c_npc2", "name": "Bram"})
+
+    fake_extractor_calls: list[dict[str, Any]] = []
+
+    async def _fake_stage4_extract(**kwargs: Any):
+        fake_extractor_calls.append(kwargs)
+        p_plan = build_movement_plan(
+            mode="routine",
+            current_location_id="hub",
+            appointments=[
+                AppointmentEntry(
+                    id="auto_comp",
+                    scheduled_arrival_at="2084-06-15 18:00",
+                    location_id="plaza",
+                    label="Meet",
+                )
+            ],
+            edges=edges,
+            valid_location_ids={"hub", "plaza"},
+            player_location_id="hub",
+            world_timestamp="2084-06-15 10:00",
+        )
+        n_plan = build_movement_plan(
+            mode="routine",
+            current_location_id="hub",
+            appointments=[
+                AppointmentEntry(
+                    id="auto_npc",
+                    scheduled_arrival_at="2084-06-15 19:00",
+                    location_id="plaza",
+                    label="Solo Errand",
+                )
+            ],
+            edges=edges,
+            valid_location_ids={"hub", "plaza"},
+            player_location_id="hub",
+            world_timestamp="2084-06-15 10:00",
+        )
+        from app.engine.appointment_extractor import AppointmentExtractionApplyResult
+
+        return AppointmentExtractionApplyResult(
+            source="llm",
+            updated_char_plans={"c_comp": p_plan, "c_npc": n_plan},
+        )
+
+    monkeypatch.setattr(
+        "app.engine.clerk.stage4_movement_gossip.resolve_appointment_extractor_fn",
+        lambda: _fake_stage4_extract,
+    )
+
+    dummy_world = SimpleNamespace(id="w1", locations=locs, edges=edges)
+
+    player_party = PartyRecord(
+        id="p_user",
+        name="Crew",
+        member_ids=[USER_PARTY_MEMBER_ID, "c_comp"],
+        leader_id=USER_PARTY_MEMBER_ID,
+        location_id="hub",
+    )
+    npc_party = PartyRecord(
+        id="p_npc",
+        name="Guild",
+        member_ids=["c_npc", "c_npc2"],
+        leader_id="c_npc",
+        location_id="hub",
+    )
+
+    narrator_turn = SimpleNamespace(
+        id="t_narr",
+        campaign_id="camp1",
+        parent_turn_id="t0",
+        depth_index=1,
+        actor_id="__narrator__",
+        user_message="See you at 18:00 at Plaza.",
+        raw_prose="Everyone agrees.",
+        world_snapshot=WorldStateSnapshot(
+            turn_id="t_narr",
+            active_location_id="hub",
+            world_timestamp="2084-06-15 10:00",
+            visited_location_ids=["hub"],
+            parties=[player_party, npc_party],
+        ),
+        character_states={
+            "c_comp": _snap("c_comp", "hub", None, turn_id="t_narr"),
+            "c_npc": _snap("c_npc", "hub", None, turn_id="t_narr"),
+            "c_npc2": _snap("c_npc2", "hub", None, turn_id="t_narr"),
+        },
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    class _MinRepo:
+        pass
+
+    ctx_narr = ClerkTurnContext(
+        repo=_MinRepo(),  # type: ignore[arg-type]
+        campaign_id="camp1",
+        world_id="w1",
+        character=comp,
+        completed_turn=narrator_turn,  # type: ignore[arg-type]
+        active_location=locs[0],
+        neighbors=[locs[1]],
+        present_characters=[comp, npc_mate, npc_mate2],
+        all_participants=[comp, npc_mate, npc_mate2],
+    )
+    ctx_narr.world_rec = dummy_world  # type: ignore[assignment]
+    ctx_narr.scene_characters = [comp, npc_mate, npc_mate2]
+    ctx_narr.updated_world_snapshot = narrator_turn.world_snapshot.model_copy(deep=True)
+    ctx_narr.new_location_id = "hub"
+    ctx_narr.current_timestamp = "2084-06-15 09:50"
+    ctx_narr.new_timestamp = "2084-06-15 10:00"
+    ctx_narr.auto_extract_appointments_enabled = True
+    ctx_narr.is_narrator_turn = True
+
+    from app.engine.clerk.stage4_movement_gossip import _extract_auto_appointments_from_dialogue
+
+    await _extract_auto_appointments_from_dialogue(ctx_narr, [])
+    assert fake_extractor_calls == []
+
+    # Now non-narrator dialogue turn: co-present NPC-party member IS included AND party pause is preserved!
+    ctx_narr.is_narrator_turn = False
+    await _extract_auto_appointments_from_dialogue(ctx_narr, [])
+    assert len(fake_extractor_calls) == 1
+    passed_char_ids = {c.id for c in fake_extractor_calls[0]["co_present_characters"]}
+    assert {"c_comp", "c_npc"}.issubset(passed_char_ids)
+    assert ctx_narr.updated_states_by_char["c_comp"].movement_plan is not None
+    assert ctx_narr.updated_states_by_char["c_comp"].movement_plan.status == "paused_in_player_party"
+    assert ctx_narr.updated_states_by_char["c_npc"].movement_plan is not None
+    assert ctx_narr.updated_states_by_char["c_npc"].movement_plan.status == "paused_in_npc_party"
+
+
 # ---------------------------------------------------------------------------
 # 6. Masking, API Preservation, Party Inheritance, GM Talk & .zcc Remap
 # ---------------------------------------------------------------------------
@@ -993,15 +1338,85 @@ async def test_api_masking_secret_preservation_party_inherit_gm_tools_and_zcc(
     raw_mira_appts = raw_bundle.character_states[c1.id].movement_plan.appointments  # type: ignore[union-attr]
     assert {a.id for a in raw_mira_appts} == {"a_pub", "a_sec"}
 
-    # Unit masking helper + MovementEvent masking helper
+    # Player-Mode clear_appointments removes public appointment while STILL preserving hidden a_sec,
+    # AND submitting an appointment colliding with hidden a_sec timestamp fails cleanly with 400!
+    col_res = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+        headers=headers,
+        json={
+            "mode": "routine",
+            "appointments": [
+                {"id": "a_col", "scheduled_arrival_at": "2084-06-15 14:00", "location_id": plaza_id},
+            ],
+        },
+    )
+    assert col_res.status_code == 422
+    clear_pub = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+        headers=headers,
+        json={"clear_appointments": True},
+    )
+    assert clear_pub.status_code == 200
+    raw_after_clear = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    raw_appts_after_clear = raw_after_clear.character_states[c1.id].movement_plan.appointments  # type: ignore[union-attr]
+    assert [a.id for a in raw_appts_after_clear] == ["a_sec"]
+
+    # Custom non-timestamp calendar rejects dated appointments with 422
+    w_custom = seed_world(
+        repo,
+        owner_id=user_id,
+        locations=[
+            LocationNodeDraft(key="c_hub", name="Hub", summary="H", description="H", is_starting_location=True),
+            LocationNodeDraft(key="c_p", name="Plaza", summary="P", description="P"),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="c_hub", to_key="c_p", direction_label="N", distance_meters=700),
+            LocationEdgeDraft(from_key="c_p", to_key="c_hub", direction_label="S", distance_meters=700),
+        ],
+        global_rules=WorldGlobalRules(
+            genre="Fantasy",
+            tone="Epic",
+            setting_overview="Myth",
+            tech_or_magic_rules="Magic",
+            starting_timestamp="3rd Moon of Frost",
+        ),
+    )
+    c_cust = seed_character(repo, owner_id=user_id, world_id=w_custom.id, name="Alden")
+    camp_cust = repo.create_campaign(
+        name="Custom Clock Appts",
+        world_id=w_custom.id,
+        character_id=c_cust.id,
+        persona_id=persona.id,
+        owner_id=user_id,
+    )
+    bad_clock_res = client.patch(
+        f"/api/campaigns/{camp_cust.id}/characters/{c_cust.id}/movement-plan",
+        headers=headers,
+        json={
+            "mode": "routine",
+            "appointments": [{"scheduled_arrival_at": "2084-06-15 12:00", "location_id": w_custom.locations[1].id}],
+        },
+    )
+    assert bad_clock_res.status_code == 422
+
+    # Unit masking helper clears active_appointment_id & status_reason pointing to secret location
+    plan_with_secret_active = raw_bundle.character_states[c1.id].movement_plan.model_copy(  # type: ignore[union-attr]
+        update={
+            "active_appointment_id": "a_sec",
+            "status": "blocked",
+            "status_reason": f"Blocked en route to Secret Vault ({vault_id}).",
+        }
+    )
     masked_plan = mask_movement_plan_for_player(
-        raw_bundle.character_states[c1.id].movement_plan,
+        plan_with_secret_active,
         edges=w.edges,
         revealed_edge_ids=set(),
         revealed_edge_pairs=set(),
         non_secret_reachable_ids={hub_id, plaza_id},
     )
     assert masked_plan is not None
+    assert masked_plan.active_appointment_id is None
+    assert masked_plan.status_reason is None or "Secret Vault" not in masked_plan.status_reason
     assert any(a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for a in masked_plan.appointments)
     masked_evs = mask_movement_events_for_player(
         [

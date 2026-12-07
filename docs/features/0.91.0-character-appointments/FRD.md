@@ -1,15 +1,15 @@
 ---
 feature: character-appointments
-target_version: TBD
+target_version: 0.91.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-07
 ---
 
 # Feature Requirements Document (FRD)
 ## Character & Party Appointments (One-Time Dated Schedule Interrupts, Lookahead & Dialogue Extraction)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`v0.91.0`)  
 **Builds On:** [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md) (`v0.64.0`–`v0.68.0`) & [Off-Screen Schedule Refinement](../../features/0.86.0-offscreen-schedule-refinement/FRD.md) (`v0.86.0`)
 
 ---

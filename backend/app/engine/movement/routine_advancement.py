@@ -9,6 +9,7 @@ from typing import Literal
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
     appointment_miss_dt,
+    complete_arrived_appointment_if_done,
     reconcile_held_plan_appointments,
     step_appointment_tick,
 )
@@ -136,6 +137,13 @@ def _complete_routine_leg(
             appt0 = state.appointments[0]
             if state.loc == goal and appt0.arrived_at is None and state.cur_clock <= appointment_miss_dt(appt0):
                 state.appointments[0] = appt0.model_copy(update={"arrived_at": format_world_timestamp(state.cur_clock)})
+                done_ev = complete_arrived_appointment_if_done(
+                    state.appointments[0], state.cur_clock, _unit_meta(state), location_names
+                )
+                if done_ev is not None:
+                    state.events.append(done_ev)
+                    state.appointments = state.appointments[1:]
+                    state.active_appointment_id = None
         elif state.loc == goal and state.cur_clock >= state.arr_dt and entries:
             state.target_index, state.arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
         room_name = location_names.get(state.loc, state.loc)
@@ -155,6 +163,13 @@ def _complete_routine_leg(
                 state.appointments[0] = appt0.model_copy(
                     update={"arrived_at": format_world_timestamp(state.cur_clock)}
                 )
+                done_ev = complete_arrived_appointment_if_done(
+                    state.appointments[0], state.cur_clock, _unit_meta(state), location_names
+                )
+                if done_ev is not None:
+                    state.events.append(done_ev)
+                    state.appointments = state.appointments[1:]
+                    state.active_appointment_id = None
             state.waypoints = [state.loc]
             state.status = "dwelling"
             return True

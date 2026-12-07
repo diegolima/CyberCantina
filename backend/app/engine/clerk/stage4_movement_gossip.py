@@ -26,7 +26,13 @@ from app.engine.movement import (
 )
 from app.engine.parties import find_member_party
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
-from app.schemas.party import MovementEvent, MovementPlan, PartyEventDelta, USER_PARTY_MEMBER_ID
+from app.schemas.party import (
+    MovementEvent,
+    MovementPlan,
+    PartyEventDelta,
+    USER_PARTY_MEMBER_ID,
+    pause_plan_in_party,
+)
 from app.schemas.physical import resolve_post_turn_physical_state
 from app.schemas.world import LocationNode, resolve_revealed_edge_pairs
 
@@ -326,6 +332,8 @@ async def _extract_auto_appointments_from_dialogue(
     if not (
         ctx.world_rec is not None
         and ctx.auto_extract_appointments_enabled
+        and not ctx.is_narrator_turn
+        and len(ctx.scene_characters) > 0
         and is_world_clock_parseable(ctx.new_timestamp)
     ):
         return
@@ -351,9 +359,6 @@ async def _extract_auto_appointments_from_dialogue(
     for cid, ch in chars_by_id.items():
         st = effective_states.get(cid)
         if st is None or st.current_location_id != ctx.new_location_id:
-            continue
-        c_party = find_member_party(parties, cid)
-        if c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids:
             continue
         co_present_chars.append(ch)
     if not co_present_chars and not co_present_npc_parties:
@@ -394,6 +399,15 @@ async def _extract_auto_appointments_from_dialogue(
         ]
     if ext_res.updated_char_plans:
         for cid, next_plan in ext_res.updated_char_plans.items():
+            if next_plan is not None:
+                c_party = find_member_party(parties, cid)
+                if c_party is not None:
+                    pause_status = (
+                        "paused_in_player_party"
+                        if USER_PARTY_MEMBER_ID in c_party.member_ids
+                        else "paused_in_npc_party"
+                    )
+                    next_plan = pause_plan_in_party(next_plan, pause_status)
             cur_st = ctx.updated_states_by_char.get(cid) or effective_states.get(cid)
             if cur_st is not None:
                 ctx.updated_states_by_char[cid] = cur_st.model_copy(
