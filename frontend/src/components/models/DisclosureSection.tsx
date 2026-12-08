@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 export interface DisclosureSectionProps {
@@ -40,9 +40,12 @@ export const DisclosureSection: React.FC<DisclosureSectionProps> = ({
     [controlledOpen, onOpenChange, open]
   );
 
+  const setOpenRef = useRef(setOpen);
+  setOpenRef.current = setOpen;
+
   useEffect(() => {
-    if (forceOpenOnInvalid && invalidCount > 0 && !open) setOpen(true);
-  }, [forceOpenOnInvalid, invalidCount, open, setOpen]);
+    if (forceOpenOnInvalid && invalidCount > 0) setOpenRef.current(true);
+  }, [forceOpenOnInvalid, invalidCount]);
 
   return (
     <div className="disclosure">

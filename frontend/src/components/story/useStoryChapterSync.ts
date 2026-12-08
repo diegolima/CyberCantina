@@ -8,7 +8,9 @@ import type {
 } from "../../types";
 import {
   getEligibleSplitAfterTurns,
+  resolveChapterRegenMetadata,
   resolveNextSplitAfterTurnId,
+  shouldResetChapterUiState,
 } from "./chapterHelpers";
 
 export interface UseStoryChapterSyncOptions {
@@ -51,7 +53,7 @@ export function useStoryChapterSync({
   const prevChapterIdRef = useRef<string | null>(selectedId);
 
   useEffect(() => {
-    if (prevChapterIdRef.current === selectedId) return;
+    if (!shouldResetChapterUiState(prevChapterIdRef.current, selectedId)) return;
     prevChapterIdRef.current = selectedId;
     setIsEditing(false);
     setShowMetaFields(false);
@@ -60,6 +62,7 @@ export function useStoryChapterSync({
     setShowRegenPanel(false);
     setConfirmOverwriteEdits(false);
     setConfirmReopen(false);
+    setRegenRouteOverride("auto");
   }, [
     selectedId,
     setIsEditing,
@@ -69,6 +72,7 @@ export function useStoryChapterSync({
     setShowRegenPanel,
     setConfirmOverwriteEdits,
     setConfirmReopen,
+    setRegenRouteOverride,
   ]);
 
   const povMode = selectedChapter?.pov_mode;
@@ -79,10 +83,16 @@ export function useStoryChapterSync({
     if (!selectedId || !povMode || !lengthPreset || steeringNote === undefined) {
       return;
     }
-    setRegenPov(povMode);
-    setRegenLength(lengthPreset);
-    setRegenSteering(steeringNote);
-    setRegenRouteOverride("auto");
+    const synced = resolveChapterRegenMetadata({
+      pov_mode: povMode,
+      length_preset: lengthPreset,
+      steering_note: steeringNote,
+    });
+    if (!synced) return;
+    setRegenPov(synced.povMode);
+    setRegenLength(synced.lengthPreset);
+    setRegenSteering(synced.steeringNote);
+    setRegenRouteOverride(synced.regenRouteOverride);
   }, [
     selectedId,
     povMode,

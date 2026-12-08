@@ -190,15 +190,16 @@ export function useChatStageEffects({
   ]);
 
   // Clicking outside the GM slide-out and reused composer minimizes GM Talk
+  const {
+    isOpen: gmTalkIsOpen,
+    isClosing: gmTalkIsClosing,
+    mentionPopoverOpen: gmMentionPopoverOpen,
+    minimize: minimizeGmTalk,
+    dismissMentionPopover: dismissGmMentionPopover,
+  } = gmTalk;
+
   useEffect(() => {
-    const {
-      isOpen,
-      isClosing,
-      mentionPopoverOpen,
-      minimize,
-      dismissMentionPopover,
-    } = gmTalk;
-    if (!isOpen || isClosing) return;
+    if (!gmTalkIsOpen || gmTalkIsClosing) return;
 
     const handleDocMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
@@ -206,7 +207,7 @@ export function useChatStageEffects({
       if (gmDrawerRef.current?.contains(target)) return;
       if (composerBarRef.current?.contains(target)) return;
       if (target instanceof Element && target.closest(".modal-overlay")) return;
-      minimize();
+      minimizeGmTalk();
     };
 
     const handleDocKeyDown = (e: KeyboardEvent) => {
@@ -217,13 +218,13 @@ export function useChatStageEffects({
       ) {
         return;
       }
-      if (mentionPopoverOpen) {
+      if (gmMentionPopoverOpen) {
         e.preventDefault();
-        dismissMentionPopover();
+        dismissGmMentionPopover();
         return;
       }
       e.preventDefault();
-      minimize();
+      minimizeGmTalk();
     };
 
     document.addEventListener("mousedown", handleDocMouseDown);
@@ -233,7 +234,11 @@ export function useChatStageEffects({
       document.removeEventListener("keydown", handleDocKeyDown);
     };
   }, [
-    gmTalk,
+    gmTalkIsOpen,
+    gmTalkIsClosing,
+    gmMentionPopoverOpen,
+    minimizeGmTalk,
+    dismissGmMentionPopover,
     gmDrawerRef,
     composerBarRef,
   ]);

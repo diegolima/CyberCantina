@@ -1,5 +1,7 @@
 import type {
   CampaignChapterRecord,
+  ChapterLengthPreset,
+  ChapterPovMode,
   ChapterRoutingMode,
   ModelProfile,
   ModelRoutingConfig,
@@ -354,4 +356,35 @@ export function formatChapterRouteBadgeLabel(
   return defaults?.primaryActorModel
     ? `Route: Primary Model (${defaults.primaryActorModel})`
     : "Route: Primary Model";
+}
+
+export interface ChapterRegenMetadataSync {
+  povMode: ChapterPovMode;
+  lengthPreset: ChapterLengthPreset;
+  steeringNote: string;
+  regenRouteOverride: "auto";
+}
+
+/** Decide whether chapter-local UI/edit state should reset for a chapter selection transition. */
+export function shouldResetChapterUiState(
+  prevChapterId: string | null,
+  nextChapterId: string | null
+): boolean {
+  return prevChapterId !== nextChapterId;
+}
+
+/** Derive synced regeneration metadata when the selected chapter updates or clears. */
+export function resolveChapterRegenMetadata(
+  chapter: Pick<
+    CampaignChapterRecord,
+    "pov_mode" | "length_preset" | "steering_note"
+  > | null
+): ChapterRegenMetadataSync | null {
+  if (!chapter) return null;
+  return {
+    povMode: chapter.pov_mode,
+    lengthPreset: chapter.length_preset,
+    steeringNote: chapter.steering_note,
+    regenRouteOverride: "auto",
+  };
 }

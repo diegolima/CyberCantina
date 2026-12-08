@@ -30,7 +30,9 @@ import {
   getOpenChapterTurnSpan,
   groupBranchTurnsByChapters,
   isTurnProtectedByChapterBoundary,
+  resolveChapterRegenMetadata,
   resolveNextSplitAfterTurnId,
+  shouldResetChapterUiState,
 } from "../story/chapterHelpers";
 
 const LOC_SLUICE: LocationNode = {
@@ -800,5 +802,30 @@ describe("Campaign Chapters helpers & SSR components", () => {
     // Switching chapters resets to the first eligible turn even if the previous id matched
     expect(resolveNextSplitAfterTurnId(eligible, "t-2", true)).toBe("t-1");
     expect(resolveNextSplitAfterTurnId([], "t-2", false)).toBe("");
+  });
+
+  it("shouldResetChapterUiState and resolveChapterRegenMetadata handle mount, chapter switches, null, and in-place updates", () => {
+    // Initial mount or unchanged selection preserves initialIsEditing/unsaved banners
+    expect(shouldResetChapterUiState(CHAPTER_1.id, CHAPTER_1.id)).toBe(false);
+    expect(shouldResetChapterUiState(null, null)).toBe(false);
+    // Switching chapters or clearing selection (e.g., last chapter deleted) triggers UI reset
+    expect(shouldResetChapterUiState(CHAPTER_1.id, "chap-2")).toBe(true);
+    expect(shouldResetChapterUiState(CHAPTER_1.id, null)).toBe(true);
+    expect(shouldResetChapterUiState(null, CHAPTER_1.id)).toBe(true);
+
+    // In-place chapter regeneration/metadata update syncs regen controls
+    const synced = resolveChapterRegenMetadata({
+      ...CHAPTER_1,
+      pov_mode: "first_person",
+      length_preset: "concise",
+      steering_note: "Focus on dockside tensions",
+    });
+    expect(synced).toEqual({
+      povMode: "first_person",
+      lengthPreset: "concise",
+      steeringNote: "Focus on dockside tensions",
+      regenRouteOverride: "auto",
+    });
+    expect(resolveChapterRegenMetadata(null)).toBeNull();
   });
 });
