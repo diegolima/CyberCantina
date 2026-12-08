@@ -1,17 +1,17 @@
 ---
 feature: audit-phase2b-campaign-route-guardrails
-target_version: TBD
+target_version: 0.102.0
 epic: engineering-hardening-and-guardrails
 github_issue: 17
 document_type: frd
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 2B: Campaign Route Guardrails & `AppDomainError` (`F3` Part 1)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.102.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#17](https://github.com/diegolima/CyberCantina/issues/17)
 
@@ -60,7 +60,7 @@ From [engineering-hardening-and-guardrails.md](../../epics/engineering-hardening
 - Register `@app_instance.exception_handler(AppDomainError)` inside `backend/app/main.py::create_app()` returning `JSONResponse(status_code=exc.status_code, content={"detail": exc.public_detail})` (preserving the string `detail` contract expected by `frontend/src/api/core.ts`), and logging sanitized `exc.internal_detail` server-side only when set.
 
 ### B. Facade-Safe Ownership & Lock Guardrails (`backend/app/routers/campaign_routes/guards.py`)
-Create `backend/app/routers/campaign_routes/guards.py` and re-export its public helpers from `schemas_and_gate.py`, `campaign_routes/__init__.py`, and `app/routers/campaigns.py`:
+Create `backend/app/routers/campaign_routes/guards.py` and re-export its public helpers from `campaign_routes/__init__.py` and `app/routers/campaigns.py` (keeping `schemas_and_gate.py` free of circular imports back to `guards.py`):
 - `require_owned_campaign(campaign_id, owner_id, *, not_found_detail="Campaign not found.")`:
   - Resolves `get_repo` via `_resolve_facade_attr`, validates ownership via `repo.get_campaign(campaign_id, owner_id=owner_id)`, and raises `DomainNotFoundError(not_found_detail)` on `KeyError`.
 - `arequire_owned_campaign(...)`: async `asyncio.to_thread` wrapper for async endpoints.
@@ -79,10 +79,10 @@ Create `backend/app/routers/campaign_routes/guards.py` and re-export its public 
   - `chapter_routes.py`: migrate lock-acquiring endpoints onto `owned_campaign_turn_lock`, use `campaign_turn_lock(campaign_id)` in `stream_campaign_chapter_generation` / `event_stream` (keeping `299` / `245` LOC caps), and eliminate all `22` `detail=str(exc)` sites.
   - `gm_routes.py`: migrate lock-acquiring endpoints (lines `630`, `735`) onto `owned_campaign_turn_lock`, remove line `575` `detail=str(exc)`, sanitize `update_campaign_gm_proposal`, and stay `<= 800` LOC (`stream_campaign_gm_chat <= 304`, `_sse_generator <= 276`).
   - `turn_streaming.py` & `turn_exec/phase5_dispatch.py`:
-    - `submit_campaign_turn_sync`: run `await arequire_owned_campaign(campaign_id, current_user.id, not_found_detail="Campaign or required entity not found.")` before invoking `_execute_turn_stream_events`.
+    - `submit_campaign_turn_sync`: run `resolve_turn_attr`-based pre-lock ownership validation (`await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=current_user.id)`) raising curated `HTTPException(404)` before invoking `_execute_turn_stream_events`.
     - `stream_campaign_turn`: when pre-stream `repo.get_campaign(...)` raises `KeyError`, yield the curated SSE error frame immediately without calling `_execute_turn_stream_events` or allocating `campaign_turn_gate._locks[campaign_id]`.
-    - `_execute_turn_stream_events`: resolve gate dynamically via `campaign_turn_lock(campaign_id)` / `resolve_turn_attr("campaign_turn_gate", campaign_turn_gate)`.
-    - `turn_exec/phase5_dispatch.py::execute_retry_turn_phase5`: replace pre-ownership `async with campaign_turn_gate.lock_for(campaign_id):` (line `394`) with `owned_campaign_turn_lock` (respecting `resolve_turn_attr` facade resolution).
+    - `_execute_turn_stream_events`: resolve gate dynamically via `resolve_turn_attr("campaign_turn_gate", _DEFAULT_CAMPAIGN_TURN_GATE)` + pre-lock ownership check + post-lock fresh re-read.
+    - `turn_exec/phase5_dispatch.py::execute_retry_turn_phase5`: run pre-lock `resolve_turn_attr` ownership check (`repo.get_campaign(...)`) before acquiring `resolve_turn_attr("campaign_turn_gate", ...).lock_for(campaign_id)` (line `394`), followed by fresh post-lock re-read.
 - Eliminate **100%** of `detail=str(exc)` / raw `str(exc)` HTTP error leaks across `backend/app/routers/campaign_routes/` (`rg -n "detail=str\(" backend/app/routers/campaign_routes/` returns `0` matches).
 - Preserve all verified user-facing error contracts tested in `backend/tests/`:
   - `backend/app/db/repos/turns/props_and_hydration.py:454–457` (`update_turn_bookmark`): raise `DomainBadRequestError` for `"Turn #0 cannot be bookmarked."` and `"Map-move turns cannot be bookmarked."` (`test_turn_bookmarks.py`).

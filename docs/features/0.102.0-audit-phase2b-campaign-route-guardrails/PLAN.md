@@ -1,11 +1,11 @@
 ---
 feature: audit-phase2b-campaign-route-guardrails
-target_version: TBD
+target_version: 0.102.0
 epic: engineering-hardening-and-guardrails
 github_issue: 17
 document_type: plan
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Implementation Plan
@@ -44,7 +44,7 @@ last_updated: 2026-12-08
   - `campaign_turn_lock(campaign_id)` returning `_resolve_facade_attr("campaign_turn_gate", campaign_turn_gate).lock_for(campaign_id)` (enabling 1-line swaps in zero-headroom streaming functions)
   - `@asynccontextmanager owned_campaign_turn_lock(...)`: validates ownership strictly **before** calling `campaign_turn_lock(campaign_id)`, enforces optional `fail_if_locked=True` `409`, then inside `async with lock:` re-resolves `get_repo` via `_resolve_facade_attr` and re-reads `fresh_campaign = await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=owner_id)` before yielding `(repo, fresh_campaign)`
   - `raise_curated_campaign_error(...)` / `campaign_error_boundary(..., value_error_status: int = 400)` mapping legacy raw `KeyError`/`PermissionError`/`ValueError` to curated static `AppDomainError`s (preserving `AppDomainError` and `HTTPException`, never emitting `str(exc)`).
-- [x] Re-export guard helpers in `schemas_and_gate.py`, `campaign_routes/__init__.py`, and `app/routers/campaigns.py`.
+- [x] Re-export guard helpers in `campaign_routes/__init__.py` and `app/routers/campaigns.py` (avoiding circular imports in `schemas_and_gate.py`).
 
 ---
 
@@ -55,10 +55,10 @@ last_updated: 2026-12-08
 - [x] Migrate `chapter_routes.py`: migrate all 6 non-streaming lock-acquiring endpoints onto `owned_campaign_turn_lock`, swap the `10` lock sites inside `stream_campaign_chapter_generation` / `event_stream` in-place to `async with campaign_turn_lock(campaign_id):` (`0` net LOC growth, keeping `299`/`245` caps), and replace all `22` `detail=str(exc)` sites.
 - [x] Migrate `gm_routes.py`: migrate lock-acquiring endpoints (lines `630`, `735`) onto `owned_campaign_turn_lock`, replace line `575` `detail=str(exc)` and sanitize `update_campaign_gm_proposal`, verifying `gm_routes.py <= 800` LOC (`stream_campaign_gm_chat <= 304`, `_sse_generator <= 276`).
 - [x] Migrate `turn_streaming.py` & `turn_exec/phase5_dispatch.py`:
-  - `submit_campaign_turn_sync`: run `await arequire_owned_campaign(campaign_id, current_user.id, not_found_detail="Campaign or required entity not found.")` before calling `_execute_turn_stream_events`.
+  - `submit_campaign_turn_sync`: run `resolve_turn_attr`-based pre-lock ownership validation (`repo.get_campaign(...)`) before calling `_execute_turn_stream_events`.
   - `stream_campaign_turn`: on pre-stream `KeyError` from `get_campaign`, emit curated SSE error frame directly without calling `_execute_turn_stream_events` or allocating `campaign_turn_gate._locks`.
-  - `_execute_turn_stream_events`: use `campaign_turn_lock(campaign_id)` via `resolve_turn_attr` / `_resolve_facade_attr`.
-  - `turn_exec/phase5_dispatch.py::execute_retry_turn_phase5`: replace pre-ownership `async with campaign_turn_gate.lock_for(campaign_id):` (line `394`) with `owned_campaign_turn_lock`.
+  - `_execute_turn_stream_events`: resolve gate dynamically via `resolve_turn_attr("campaign_turn_gate", _DEFAULT_CAMPAIGN_TURN_GATE)` with pre-lock ownership validation and post-lock fresh re-read.
+  - `turn_exec/phase5_dispatch.py::execute_retry_turn_phase5`: add `resolve_turn_attr`-based pre-lock ownership check before acquiring `campaign_turn_gate.lock_for(campaign_id)` (line `394`) and re-read fresh campaign inside the lock.
 - [x] Verify `rg -n "detail=str\(" backend/app/routers/campaign_routes/` returns `0` matches and run `backend/.venv/bin/python scripts/check_code_budgets.py --check-clean-caps`.
 
 ---
@@ -80,4 +80,4 @@ last_updated: 2026-12-08
 ---
 
 ## Stage 5: Planned Wiki Updates (apply at merge time)
-- [ ] No end-user UI or gameplay behavior changes; optionally note `backend/app/errors.py` (`AppDomainError`) and `campaign_routes/guards.py` in `../cybercantina-wiki/Developer-Guide-and-Roadmap.md` Repository Layout at merge time.
+- [x] Note `backend/app/errors.py` (`AppDomainError`) and `campaign_routes/guards.py` deferred to consolidated Phase 2B–2D wiki update in Phase 2D merge.

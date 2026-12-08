@@ -1,11 +1,11 @@
 ---
 feature: audit-phase2b-campaign-route-guardrails
-target_version: TBD
+target_version: 0.102.0
 epic: engineering-hardening-and-guardrails
 github_issue: 17
 document_type: review
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Engineering & Adversarial Review Notes
@@ -33,7 +33,7 @@ last_updated: 2026-12-08
 
 3. **Facade & Monkeypatch Seam Regressions + Stale Post-Lock Snapshot Risk:**
    - *Risk:* Existing tests monkeypatch `app.routers.campaigns.get_repo` and `app.routers.campaigns.campaign_turn_gate` (or import `campaign_turn_gate` from `schemas_and_gate.py`). Additionally, yielding a pre-lock `CampaignRecord` from `owned_campaign_turn_lock` while a concurrent turn advances `active_leaf_turn_id` or deletes the campaign violates Epic Invariant #2.
-   - *Mitigation:* Resolve both `get_repo` and `campaign_turn_gate` dynamically via `_resolve_facade_attr` inside `guards.py` (including a lightweight `campaign_turn_lock(campaign_id)` helper for `chapter_routes.py` / `turn_streaming.py`), re-export all guard helpers from `schemas_and_gate.py`, `campaign_routes/__init__.py`, and `campaigns.py`, and have `owned_campaign_turn_lock` re-resolve `repo` and re-read `fresh_campaign = repo.get_campaign(campaign_id, owner_id=owner_id)` **inside** `async with lock:` before yielding `(repo, fresh_campaign)`.
+   - *Mitigation:* Resolve both `get_repo` and `campaign_turn_gate` dynamically via `_resolve_facade_attr` inside `guards.py` (including a lightweight `campaign_turn_lock(campaign_id)` helper for `chapter_routes.py` / `turn_streaming.py`), re-export all guard helpers from `campaign_routes/__init__.py` and `campaigns.py` (avoiding circular imports in `schemas_and_gate.py`), and have `owned_campaign_turn_lock` re-resolve `repo` and re-read `fresh_campaign = repo.get_campaign(campaign_id, owner_id=owner_id)` **inside** `async with lock:` before yielding `(repo, fresh_campaign)`.
 
 4. **Hidden Pre-Lock Hole in `turn_streaming.py` & `turn_exec/phase5_dispatch.py`:**
    - *Risk:* `turn_streaming.py::stream_campaign_turn:164` swallows pre-stream `KeyError` (`except KeyError: pass`) and still invokes `_execute_turn_stream_events()`, allocating `campaign_turn_gate._locks[campaign_id]` for unowned/nonexistent campaigns; `submit_campaign_turn_sync` does the same; `turn_exec/phase5_dispatch.py:394` acquires `campaign_turn_gate.lock_for(campaign_id)` directly before checking `repo.get_campaign`.
