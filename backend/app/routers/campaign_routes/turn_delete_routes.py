@@ -44,9 +44,11 @@ def preview_campaign_turn_subtree_delete(
             owner_id=current_user.id,
         )
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=400, detail="Cannot delete the root opening scene turn."
+        ) from exc
 
 
 @router.post(
@@ -72,8 +74,10 @@ async def delete_campaign_turn_subtree(
                 owner_id=current_user.id,
             )
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
         except ChapterBoundaryConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=400, detail="Cannot delete the root opening scene turn."
+            ) from exc

@@ -1,3 +1,4 @@
+import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../api";
 import type {
@@ -19,6 +20,7 @@ export interface UseBranchGraphDeleteStateOptions {
   activeLeafId: string | null;
   model: BranchGraphModel;
   selectedNode: BranchGraphNode | null;
+  stageRef?: React.RefObject<HTMLDivElement | null>;
   isMutatingLocked: boolean;
   isSwitching: boolean;
   episodeExpandOverrides: Record<string, boolean>;
@@ -35,6 +37,7 @@ export function useBranchGraphDeleteState({
   activeLeafId,
   model,
   selectedNode,
+  stageRef,
   isMutatingLocked,
   isSwitching,
   episodeExpandOverrides,
@@ -106,6 +109,7 @@ export function useBranchGraphDeleteState({
       })
       .catch((err) => {
         if (previewNonceRef.current !== reqNonce || ac.signal.aborted) return;
+        setDeletePreview(null);
         setPreviewError(
           err instanceof Error ? err.message : "Failed to inspect deletion impact."
         );
@@ -127,6 +131,7 @@ export function useBranchGraphDeleteState({
           isSwitching,
           isDeleteModalOpen: Boolean(deleteTargetNode),
           selectedNode,
+          stageElement: stageRef?.current ?? null,
         })
       ) {
         return;
@@ -147,6 +152,7 @@ export function useBranchGraphDeleteState({
     onDeleteTurnSubtree,
     openDeleteModal,
     selectedNode,
+    stageRef,
   ]);
 
   const deleteHighlightSets = useMemo(() => {

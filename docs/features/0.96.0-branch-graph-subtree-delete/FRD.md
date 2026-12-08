@@ -1,15 +1,15 @@
 ---
 feature: branch-graph-subtree-delete
-target_version: TBD
+target_version: 0.96.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Feature Requirements Document (FRD)
 ## Branch Graph Subtree Deletion & Alternate-Branch Pruning
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.96.0`)
 
 ---
 

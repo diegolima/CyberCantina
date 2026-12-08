@@ -45,8 +45,15 @@ export const BranchGraphDeleteModal: React.FC<BranchGraphDeleteModalProps> = ({
   if (!isOpen || !targetNode) return null;
 
   const isBlocked = Boolean(preview && preview.blocking_chapters.length > 0);
+  const previewMatchesScope =
+    Boolean(preview) && (!preview!.can_prune_whole_branch || preview!.scope === scope);
   const canConfirm =
-    Boolean(preview) && preview!.can_delete && !isLoadingPreview && !isDeleting;
+    Boolean(preview) &&
+    preview!.can_delete &&
+    previewMatchesScope &&
+    !isLoadingPreview &&
+    !previewError &&
+    !isDeleting;
   const totalCount = preview?.total_turn_count ?? 1;
   const effectiveDepth = preview?.effective_root_depth ?? targetNode.depth;
 

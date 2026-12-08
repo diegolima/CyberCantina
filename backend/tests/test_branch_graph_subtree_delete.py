@@ -601,3 +601,102 @@ def test_chunked_large_subtree_delete_handles_over_600_turns(api_env, api_user_f
     assert prev.total_turn_count == 620
     bundle = repo.delete_turn_subtree(camp.id, first_bulk_id, owner_id=owner_id)
     assert all(not t.id.startswith("bulk_") for t in bundle.all_turn_nodes)
+
+
+def test_cross_user_tenancy_active_chapter_block_and_hidden_swipe_direct_api(
+    api_env, api_user_factory
+) -> None:
+    client, repo, _ = api_env
+    headers_a, owner_a, _ = api_user_factory("owner_a")
+    headers_b, _owner_b, _ = api_user_factory("owner_b")
+    _w, char, camp, t0, t1, t2, t3, _a2, _a3, _a4 = _seed_branched_campaign(repo, owner_a)
+
+    # User B cannot preview or delete User A's campaign turns (404, static error message)
+    b_prev = client.get(
+        f"/api/campaigns/{camp.id}/turns/{t2.id}/delete-preview", headers=headers_b
+    )
+    assert b_prev.status_code == 404
+    b_del = client.post(
+        f"/api/campaigns/{camp.id}/turns/{t2.id}/delete-subtree",
+        json={"scope": "subtree"},
+        headers=headers_b,
+    )
+    assert b_del.status_code == 404
+
+    # POST delete-subtree on Turn #0 returns 400 and unknown turn returns 404
+    assert (
+        client.post(
+            f"/api/campaigns/{camp.id}/turns/{t0.id}/delete-subtree",
+            json={"scope": "subtree"},
+            headers=headers_a,
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/campaigns/{camp.id}/turns/missing_turn/delete-subtree",
+            json={"scope": "subtree"},
+            headers=headers_a,
+        ).status_code
+        == 404
+    )
+
+    # Older hidden swipe s1 (sibling of childless inactive anchor s2) deletes ONLY s1 even with default include_anchored_swipes=True
+    s1 = _add_turn(
+        repo,
+        turn_id="hid_s1",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Swipe only prompt",
+        actor_id=char.id,
+        root_turn=t0,
+        raw_prose="Older swipe",
+    )
+    s2 = _add_turn(
+        repo,
+        turn_id="hid_s2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Swipe only prompt",
+        actor_id=char.id,
+        root_turn=t0,
+        raw_prose="Newer anchor swipe",
+    )
+    repo.checkout_turn_branch(camp.id, t3.id, owner_id=owner_a)
+
+    s1_prev = repo.preview_turn_subtree_delete(
+        camp.id, s1.id, include_anchored_swipes=True, owner_id=owner_a
+    )
+    assert s1_prev.deleted_turn_ids == [s1.id]
+    after_s1 = repo.delete_turn_subtree(
+        camp.id, s1.id, include_anchored_swipes=True, owner_id=owner_a
+    )
+    remaining_ids = {t.id for t in after_s1.all_turn_nodes}
+    assert s1.id not in remaining_ids
+    assert s2.id in remaining_ids
+
+    # Active-timeline chapter blocks subtree deletion with is_on_active_timeline=True and 409
+    repo.create_campaign_chapter(
+        camp.id,
+        end_turn_id=t3.id,
+        title="Active Chapter",
+        novel_prose="Active chapter prose.",
+        generate=False,
+        owner_id=owner_a,
+    )
+    act_prev = client.get(
+        f"/api/campaigns/{camp.id}/turns/{t1.id}/delete-preview", headers=headers_a
+    ).json()
+    assert act_prev["can_delete"] is False
+    assert len(act_prev["blocking_chapters"]) == 1
+    assert act_prev["blocking_chapters"][0]["is_on_active_timeline"] is True
+    assert (
+        client.post(
+            f"/api/campaigns/{camp.id}/turns/{t1.id}/delete-subtree",
+            json={"scope": "subtree"},
+            headers=headers_a,
+        ).status_code
+        == 409
+    )

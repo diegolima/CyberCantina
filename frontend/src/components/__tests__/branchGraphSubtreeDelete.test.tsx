@@ -14,6 +14,7 @@ import type {
 import { BranchGraphCanvas } from "../story/BranchGraphCanvas";
 import { buildBranchGraphModel } from "../story/branchGraphLayout";
 import { BranchGraphDeleteModal } from "../story/branchGraph/BranchGraphDeleteModal";
+import { BranchGraphDetailBar } from "../story/branchGraph/BranchGraphOverlays";
 import {
   buildDeleteHighlightSets,
   isDeletableBranchGraphNode,
@@ -263,17 +264,36 @@ describe("Branch Graph subtree delete helpers & modal", () => {
     );
     expect(wpHtml).toContain('data-branch-delete-btn="true"');
 
-    // Expanded unfollowed swipe node -> Delete… rendered
+    // Expanded unfollowed swipe node -> BranchGraphDetailBar explicitly targets t3_sw and renders Delete…
+    const swModel = buildBranchGraphModel({
+      allTurns: bundle.all_turn_nodes,
+      activeBranchTurns: bundle.active_branch_turns,
+      activeLeafId: bundle.campaign.active_leaf_turn_id,
+      episodicChunks: bundle.episodic_chunks,
+      allEpisodicChunks: bundle.all_episodic_chunks,
+      showAllSwipes: true,
+    });
+    const swNode = swModel.nodeById["t3_sw"];
+    expect(swNode?.isExpandedSwipe).toBe(true);
     const swHtml = renderToStaticMarkup(
-      <BranchGraphCanvas
-        bundle={bundle}
-        initialSelectedNodeId="t3_sw"
-        onZoomToTurn={noop}
+      <BranchGraphDetailBar
+        selectedNode={swNode}
+        selectedEpisodeGroup={null}
+        selectedEpisodeVariantInfo={null}
+        isMutatingLocked={false}
+        isSwitching={false}
+        showAllSwipes={true}
+        expandedAnchors={new Set()}
+        onStepEpisodeVariant={noop}
+        onToggleEpisodeExpanded={noop}
         onSwitchTimeline={noop}
+        onZoomToTurn={noop}
         onBranchFromTurn={noop}
-        onDeleteTurnSubtree={vi.fn()}
+        onToggleExpandedAnchor={noop}
+        onRequestDelete={vi.fn()}
       />
     );
+    expect(swHtml).toContain('data-selected-turn-id="t3_sw"');
     expect(swHtml).toContain('data-branch-delete-btn="true"');
 
     // Turn #0 -> Delete… omitted
@@ -418,6 +438,32 @@ describe("Branch Graph subtree delete helpers & modal", () => {
         { ...baseOpts, selectedNode: nodeEp }
       )
     ).toBe(false);
+
+    // Block foreign [role="dialog"] targets that do not contain stageElement; allow host dialog containing stageElement
+    const stageEl = {} as Element;
+    const foreignDialogTarget = {
+      tagName: "DIV",
+      closest: (sel: string) =>
+        sel === '[role="dialog"]' ? { contains: () => false } : null,
+    } as unknown as EventTarget;
+    expect(
+      shouldHandleBranchGraphDeleteKey(
+        { key: "Delete", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, defaultPrevented: false, target: foreignDialogTarget },
+        { ...baseOpts, stageElement: stageEl }
+      )
+    ).toBe(false);
+
+    const hostDialogTarget = {
+      tagName: "DIV",
+      closest: (sel: string) =>
+        sel === '[role="dialog"]' ? { contains: (el: unknown) => el === stageEl } : null,
+    } as unknown as EventTarget;
+    expect(
+      shouldHandleBranchGraphDeleteKey(
+        { key: "Delete", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, defaultPrevented: false, target: hostDialogTarget },
+        { ...baseOpts, stageElement: stageEl }
+      )
+    ).toBe(true);
   });
 
   it("highlights deleted turns, collapsed episodes, and incoming edges WITHOUT painting surviving outgoing edges", () => {
@@ -670,5 +716,46 @@ describe("Branch Graph subtree delete helpers & modal", () => {
     expect(fullHtml).toContain("Delete 4 turns");
     // Confirm button is disabled when blocking_chapters is non-empty
     expect(fullHtml).toMatch(/disabled=""[^>]*data-branch-delete-confirm="true"/);
+
+    // Confirm button MUST stay disabled when previewError is set even if preview.can_delete is true
+    const cleanPreview: TurnDeletePreviewResponse = {
+      ...preview,
+      can_delete: true,
+      blocking_chapters: [],
+    };
+    const previewErrHtml = renderToStaticMarkup(
+      <BranchGraphDeleteModal
+        isOpen={true}
+        targetNode={targetNode}
+        preview={cleanPreview}
+        isLoadingPreview={false}
+        previewError="Failed to refresh branch preview"
+        deleteError={null}
+        scope="subtree"
+        isDeleting={false}
+        onScopeChange={noop}
+        onCancel={noop}
+        onConfirm={noop}
+      />
+    );
+    expect(previewErrHtml).toMatch(/disabled=""[^>]*data-branch-delete-confirm="true"/);
+
+    // Confirm button MUST stay disabled when preview.scope mismatches selected scope (stale preview)
+    const staleScopeHtml = renderToStaticMarkup(
+      <BranchGraphDeleteModal
+        isOpen={true}
+        targetNode={targetNode}
+        preview={cleanPreview}
+        isLoadingPreview={false}
+        previewError={null}
+        deleteError={null}
+        scope="branch"
+        isDeleting={false}
+        onScopeChange={noop}
+        onCancel={noop}
+        onConfirm={noop}
+      />
+    );
+    expect(staleScopeHtml).toMatch(/disabled=""[^>]*data-branch-delete-confirm="true"/);
   });
 });

@@ -55,6 +55,7 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
     activeLeafId: g.activeLeafId,
     model: g.model,
     selectedNode: g.selectedNode,
+    stageRef: g.stageRef,
     isMutatingLocked,
     isSwitching: g.isSwitching,
     episodeExpandOverrides: g.episodeExpandOverrides,

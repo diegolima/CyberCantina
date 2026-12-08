@@ -46,6 +46,7 @@ export function shouldHandleBranchGraphDeleteKey(
     isSwitching: boolean;
     isDeleteModalOpen: boolean;
     selectedNode: BranchGraphNode | null;
+    stageElement?: Element | null;
   }
 ): boolean {
   if (!opts.canDelete || opts.isMutatingLocked || opts.isSwitching || opts.isDeleteModalOpen) {
@@ -76,6 +77,18 @@ export function shouldHandleBranchGraphDeleteKey(
     if (
       typeof target.closest === "function" &&
       target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+    ) {
+      return false;
+    }
+    const closestDialog =
+      typeof target.closest === "function"
+        ? (target.closest('[role="dialog"]') as { contains?: (el: unknown) => boolean } | null)
+        : null;
+    if (
+      closestDialog &&
+      (!opts.stageElement ||
+        typeof closestDialog.contains !== "function" ||
+        !closestDialog.contains(opts.stageElement))
     ) {
       return false;
     }

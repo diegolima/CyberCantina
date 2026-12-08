@@ -262,7 +262,7 @@ class TurnsSubtreeDeleteMixin:
         subtree_set = set(subtree_ids)
 
         swept_swipe_ids: list[str] = []
-        if include_anchored_swipes:
+        if include_anchored_swipes and str(target["id"]) not in hidden_swipe_ids:
             root_parent_id = effective_root["parent_turn_id"]
             root_prompt = str(effective_root["user_message"] or "")
             same_prompt_outside = [

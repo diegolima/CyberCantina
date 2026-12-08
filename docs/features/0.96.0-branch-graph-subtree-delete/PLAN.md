@@ -1,8 +1,8 @@
 ---
 feature: branch-graph-subtree-delete
-target_version: TBD
+target_version: 0.96.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
@@ -95,7 +95,7 @@ last_updated: 2026-12-08
 
 ## Stage 4: Mechanics Catalog, Planned Wiki Updates, Tests & Verification
 - [x] Update `frontend/src/components/world/mechanics/mechanicsCatalog.ts` (`timelines-branching` and `timelines-graph-bookmarks`) with concise mechanics entries covering Branch Graph subtree deletion, alternate-branch pruning, chapter boundary blocks, and bookmark warnings, then run `npm --prefix frontend run mechanics:export` to regenerate `backend/app/reference/game_mechanics_catalog.json`.
-- [ ] **Planned Sibling Wiki Updates (deferred to merge time so parallel worktrees never collide):**
+- [x] **Planned Sibling Wiki Updates (applied in `../cybercantina-wiki` at merge time):**
   - `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: update the **Story Modal -> Timelines (Branch Graph)** section to document selecting any non-root turn node (or pressing `Delete`/`Backspace`) to open the Subtree Delete modal, live `--accent-rose` blast-radius highlighting, *"Prune entire alternate branch back to fork"* scope toggle on alternate branches, active-timeline rollback behavior, bookmark warnings, and closed-chapter blocking across active/alternate timelines.
   - `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: update the **Branching, Rewinding & Deleting** mechanics section to contrast Chat's single-turn rewind (`Delete`) with Branch Graph subtree deletion and note that closed chapters on any branch must be reopened/deleted in the **Chapters** tab first.
 - [x] Add/update backend pytest tests (`backend/tests/test_branch_graph_subtree_delete.py`):
