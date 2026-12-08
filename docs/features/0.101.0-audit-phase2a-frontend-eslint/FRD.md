@@ -1,17 +1,17 @@
 ---
 feature: audit-phase2a-frontend-eslint
-target_version: TBD
+target_version: 0.101.0
 epic: engineering-hardening-and-guardrails
 github_issue: 16
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 2A: Frontend ESLint & React Hooks Safety (`F2`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.101.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#16](https://github.com/diegolima/CyberCantina/issues/16)
 

@@ -1,10 +1,10 @@
 ---
 feature: audit-phase2a-frontend-eslint
-target_version: TBD
+target_version: 0.101.0
 epic: engineering-hardening-and-guardrails
 github_issue: 16
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
@@ -71,5 +71,5 @@ last_updated: 2026-12-08
 - [x] Regenerate and verify architecture docs + code budgets:
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check-clean-caps`
-- [ ] **Planned `../cybercantina-wiki` update (apply at merge time):**
+- [x] **Planned `../cybercantina-wiki` update (apply at merge time):**
   - `Developer-Guide-and-Roadmap.md`: Document `npm --prefix frontend run lint` (correctness-only ESLint v9 flat config + React Hooks rules) in the frontend CI & verification checklist.
