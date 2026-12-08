@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Activity,
@@ -43,6 +43,7 @@ import {
   parseChapterRouteSelection,
 } from "./chapterHelpers";
 import { useChapterGenerationStream } from "./useChapterGenerationStream";
+import { useStoryChapterSync } from "./useStoryChapterSync";
 
 export type { PendingChapterStreamRequest } from "../../types";
 
@@ -166,37 +167,23 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     onStreamError: setErrorMsg,
   });
 
-  const prevChapterIdRef = useRef<string | null>(selectedChapter?.id ?? null);
-  useEffect(() => {
-    if (!selectedChapter) {
-      prevChapterIdRef.current = null;
-      setIsEditing(false);
-      setShowMetaFields(false);
-      setSavedJustNow(false);
-      setPendingExitAction(null);
-      return;
-    }
-    if (prevChapterIdRef.current !== selectedChapter.id) {
-      prevChapterIdRef.current = selectedChapter.id;
-      setIsEditing(false);
-      setShowMetaFields(false);
-      setSavedJustNow(false);
-      setPendingExitAction(null);
-    }
-    setShowRegenPanel(false);
-    setConfirmOverwriteEdits(false);
-    setConfirmReopen(false);
-    setRegenPov(selectedChapter.pov_mode);
-    setRegenLength(selectedChapter.length_preset);
-    setRegenSteering(selectedChapter.steering_note);
-    setRegenRouteOverride("auto");
-    setBoundaryEndTurnId(selectedChapter.end_turn_id);
-    const splitOpts = getEligibleSplitAfterTurns(
-      bundle.active_branch_turns,
-      selectedChapter
-    );
-    setSplitAfterTurnId(splitOpts[0]?.id ?? "");
-  }, [selectedChapter?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useStoryChapterSync({
+    selectedChapter,
+    activeBranchTurns: bundle.active_branch_turns,
+    setIsEditing,
+    setShowMetaFields,
+    setSavedJustNow,
+    setPendingExitAction,
+    setShowRegenPanel,
+    setConfirmOverwriteEdits,
+    setConfirmReopen,
+    setRegenPov,
+    setRegenLength,
+    setRegenSteering,
+    setRegenRouteOverride,
+    setBoundaryEndTurnId,
+    setSplitAfterTurnId,
+  });
 
   const isDirty = Boolean(
     isEditing &&

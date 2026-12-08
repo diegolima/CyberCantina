@@ -463,8 +463,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
     onClose,
     guard: {
       title: "Discard unsaved note changes?",
-      message:
-        "You have unsaved edits in your scratchpad note. Discard them and close?",
+      message: "You have unsaved edits in your scratchpad note. Discard them and close?",
       confirmLabel: "Discard",
       cancelLabel: "Stay",
     },
@@ -479,27 +478,24 @@ export const NotesModal: React.FC<NotesModalProps> = ({
     dialogRef,
   });
 
-  // Synchronize selection
+  const noteSyncRef = useRef({ selectedNoteId, isCreatingNew, contextTags });
+  noteSyncRef.current = { selectedNoteId, isCreatingNew, contextTags };
   useEffect(() => {
     if (!isOpen) return;
+    const { selectedNoteId: curId, isCreatingNew: curCreating } = noteSyncRef.current;
     if (initialSelectedId && notes.some((n) => n.id === initialSelectedId)) {
       setSelectedNoteId(initialSelectedId);
       setIsCreatingNew(false);
-    } else if (notes.length > 0 && !selectedNoteId && !isCreatingNew) {
+    } else if (notes.length > 0 && !curId && !curCreating) {
       setSelectedNoteId(notes[0].id);
     } else if (notes.length === 0) {
       setIsCreatingNew(true);
     }
   }, [isOpen, initialSelectedId, notes]);
-
-  // Load selected note into editor
   useEffect(() => {
     if (isCreatingNew) {
-      setFormTitle("");
-      setFormContent("");
-      // When creating new note, prefill with context tags if available
-      setFormTags(contextTags.length > 0 ? [contextTags[0]] : []);
-      setFormStarred(false);
+      const tags = noteSyncRef.current.contextTags;
+      setFormTitle(""); setFormContent(""); setFormTags(tags.length > 0 ? [tags[0]] : []); setFormStarred(false);
       return;
     }
 

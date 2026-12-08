@@ -69,7 +69,7 @@ const CATEGORY_PREFIX_RE =
 
 function isWordBoundaryBeforeAt(ch: string | undefined): boolean {
   if (!ch) return true;
-  return /[\s(\["']/.test(ch);
+  return /[\s(["']/.test(ch);
 }
 
 function isCompletedPinnedTokenAt(
@@ -180,7 +180,7 @@ export function shouldPopCategoryToBrowse(
   const clamped = Math.max(0, Math.min(cursorPos, text.length));
   const before = text.slice(0, clamped);
   const match =
-    /(?:^|[\s(\["'])(@(?:characters|lore|locations|containers|turns|mechanics):)$/i.exec(
+    /(?:^|[\s(["'])(@(?:characters|lore|locations|containers|turns|mechanics):)$/i.exec(
       before
     );
   if (!match) return null;

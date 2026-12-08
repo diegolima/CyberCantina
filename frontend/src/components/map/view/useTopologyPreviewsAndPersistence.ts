@@ -273,6 +273,18 @@ export function useTopologyPreviewsAndPersistence({
     currentContainerId,
     pan,
     zoom,
+    canvasWrapRef,
+    setAutoLayoutPreview,
+    setContextMenu,
+    setInlineEdgeEdit,
+    setIsConsistencyPanelOpen,
+    setLinkDrag,
+    setNodeDrag,
+    setPan,
+    setPortReassignDrag,
+    setReconcilePreview,
+    setStatusNotice,
+    setZoom,
   ]);
 
   const handleResetAutoLayoutPreview = useCallback(() => {
@@ -280,7 +292,7 @@ export function useTopologyPreviewsAndPersistence({
     setPan(autoLayoutPreview.priorPan);
     setZoom(autoLayoutPreview.priorZoom);
     setAutoLayoutPreview(null);
-  }, [autoLayoutPreview]);
+  }, [autoLayoutPreview, setAutoLayoutPreview, setPan, setZoom]);
 
   const handleApplyAutoLayoutPreview = useCallback(() => {
     if (!autoLayoutPreview || !canAutoLayout) return;
@@ -317,6 +329,8 @@ export function useTopologyPreviewsAndPersistence({
     workingEdges,
     currentContainerId,
     commitNextGraph,
+    setAutoLayoutPreview,
+    setStatusNotice,
   ]);
 
   useEffect(() => {
@@ -330,13 +344,13 @@ export function useTopologyPreviewsAndPersistence({
     if (autoLayoutPreview.containerId !== currentContainerId) {
       setAutoLayoutPreview(null);
     }
-  }, [autoLayoutPreview, canAutoLayout, currentContainerId]);
+  }, [autoLayoutPreview, canAutoLayout, currentContainerId, setAutoLayoutPreview, setPan, setZoom]);
 
   useEffect(() => {
     if (reconcilePreview && reconcilePreview.containerId !== currentContainerId) {
       setReconcilePreview(null);
     }
-  }, [reconcilePreview, currentContainerId]);
+  }, [reconcilePreview, currentContainerId, setReconcilePreview]);
 
   const handleStartReconcilePreview = useCallback(() => {
     if (
@@ -363,17 +377,24 @@ export function useTopologyPreviewsAndPersistence({
     consistencyReport,
     autoLayoutPreview,
     currentContainerId,
+    setAutoLayoutPreview,
+    setContextMenu,
+    setInlineEdgeEdit,
+    setIsConsistencyPanelOpen,
+    setPan,
+    setReconcilePreview,
+    setZoom,
   ]);
 
   const handleApplyReconcilePreview = useCallback(() => {
     if (!reconcilePreview || isMutatingLocked) return;
     applyReconciliationAdjustments(reconcilePreview.adjustments);
     setReconcilePreview(null);
-  }, [reconcilePreview, isMutatingLocked, applyReconciliationAdjustments]);
+  }, [reconcilePreview, isMutatingLocked, applyReconciliationAdjustments, setReconcilePreview]);
 
   const handleCancelReconcilePreview = useCallback(() => {
     setReconcilePreview(null);
-  }, []);
+  }, [setReconcilePreview]);
 
   const handleApplySingleAdjustment = useCallback(
     (adj: ReconciliationAdjustment) => {
@@ -413,7 +434,16 @@ export function useTopologyPreviewsAndPersistence({
       }
       selectEdgePair(diag.primaryEdgeId);
     },
-    [currentContainerId, handleJumpToContainer, selectEdgePair]
+    [
+      currentContainerId,
+      handleJumpToContainer,
+      selectEdgePair,
+      setIsConsistencyPanelOpen,
+      setSelectedContainerId,
+      setSelectedEdgeState,
+      setSelectedGhostLocId,
+      setSelectedLocId,
+    ]
   );
 
   const capturePendingSelectionSnapshot = () => {
@@ -641,6 +671,10 @@ export function useTopologyPreviewsAndPersistence({
     handleDeleteLocation,
     undoStackLength,
     handleUndo,
+    setIsConsistencyPanelOpen,
+    setReconcilePreview,
+    setStatusNotice,
+    topologyRootRef,
   ]);
 
   const handleCloseClick = () => {
@@ -697,7 +731,7 @@ export function useTopologyPreviewsAndPersistence({
     if (!hasDetailsOpen) {
       setIsMobileSheetExpanded(false);
     }
-  }, [hasDetailsOpen]);
+  }, [hasDetailsOpen, setIsMobileSheetExpanded]);
 
   const handleMoveOutToParent = useCallback(
     (kind: "location" | "container", id: string) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   setOnUnauthorizedHandler,
@@ -302,7 +302,8 @@ export function useAppAuthAndBootstrap({
     return status;
   };
 
-  const bootstrapSession = useCallback(async () => {
+  const runBootstrapRef = useRef<() => Promise<void>>(async () => {});
+  runBootstrapRef.current = async () => {
     setRetryingConnection(true);
     try {
       const status = await refreshAuthStatus();
@@ -323,7 +324,9 @@ export function useAppAuthAndBootstrap({
       setAuthChecking(false);
       setRetryingConnection(false);
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+
+  const bootstrapSession = useCallback(() => runBootstrapRef.current(), []);
 
   useEffect(() => {
     setOnUnauthorizedHandler(() => {

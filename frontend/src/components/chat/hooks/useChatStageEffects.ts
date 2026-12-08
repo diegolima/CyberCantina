@@ -191,7 +191,14 @@ export function useChatStageEffects({
 
   // Clicking outside the GM slide-out and reused composer minimizes GM Talk
   useEffect(() => {
-    if (!gmTalk.isOpen || gmTalk.isClosing) return;
+    const {
+      isOpen,
+      isClosing,
+      mentionPopoverOpen,
+      minimize,
+      dismissMentionPopover,
+    } = gmTalk;
+    if (!isOpen || isClosing) return;
 
     const handleDocMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
@@ -199,7 +206,7 @@ export function useChatStageEffects({
       if (gmDrawerRef.current?.contains(target)) return;
       if (composerBarRef.current?.contains(target)) return;
       if (target instanceof Element && target.closest(".modal-overlay")) return;
-      gmTalk.minimize();
+      minimize();
     };
 
     const handleDocKeyDown = (e: KeyboardEvent) => {
@@ -210,13 +217,13 @@ export function useChatStageEffects({
       ) {
         return;
       }
-      if (gmTalk.mentionPopoverOpen) {
+      if (mentionPopoverOpen) {
         e.preventDefault();
-        gmTalk.dismissMentionPopover();
+        dismissMentionPopover();
         return;
       }
       e.preventDefault();
-      gmTalk.minimize();
+      minimize();
     };
 
     document.addEventListener("mousedown", handleDocMouseDown);
@@ -226,11 +233,7 @@ export function useChatStageEffects({
       document.removeEventListener("keydown", handleDocKeyDown);
     };
   }, [
-    gmTalk.dismissMentionPopover,
-    gmTalk.isClosing,
-    gmTalk.isOpen,
-    gmTalk.mentionPopoverOpen,
-    gmTalk.minimize,
+    gmTalk,
     gmDrawerRef,
     composerBarRef,
   ]);
@@ -275,12 +278,22 @@ export function useChatStageEffects({
   }, [bundle.campaign.id, setExpandedChapterIds]);
 
   // Scroll to a targeted turn card (from Story -> Branch Graph Zoom / Timeline Switch)
+  const branchScrollContextRef = useRef({
+    activeBranchTurns: bundle.active_branch_turns,
+    chapters: bundle.chapters,
+  });
+  branchScrollContextRef.current = {
+    activeBranchTurns: bundle.active_branch_turns,
+    chapters: bundle.chapters,
+  };
+
   useEffect(() => {
     if (!scrollTargetTurn) return;
     const targetId = scrollTargetTurn.turnId;
+    const { activeBranchTurns, chapters } = branchScrollContextRef.current;
     const containingChapter = findChapterForTurnId(
-      bundle.active_branch_turns,
-      bundle.chapters,
+      activeBranchTurns,
+      chapters,
       targetId
     );
     if (containingChapter) {
@@ -316,7 +329,7 @@ export function useChatStageEffects({
       window.clearTimeout(scrollTimer);
       if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
     };
-  }, [scrollTargetTurn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scrollTargetTurn, setExpandedChapterIds, setHighlightedTurnId, turnFeedRef]);
 
   // Focus composer after branching from Story -> Branch Graph
   useEffect(() => {
@@ -332,7 +345,13 @@ export function useChatStageEffects({
     return () => window.clearTimeout(timer);
   }, [focusComposerNonce, handleCancelEditRef, textareaRef]);
 
+  const resetMagicWandRef = useRef(resetMagicWand);
+  resetMagicWandRef.current = resetMagicWand;
+  const branchTurnIdKey = lastBranchTurn?.id ?? null;
+
   useEffect(() => {
+    void bundle.campaign.id;
+    void branchTurnIdKey;
     setEditingTurn(null);
     stashedDraftRef.current = null;
     setActiveSlash(null);
@@ -343,8 +362,21 @@ export function useChatStageEffects({
     setActiveTray("none");
     setStagedChoices({});
     setOpenTurnPopover(null);
-    resetMagicWand();
-  }, [bundle.campaign.id, lastBranchTurn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    resetMagicWandRef.current();
+  }, [
+    bundle.campaign.id,
+    branchTurnIdKey,
+    setActivePopover,
+    setActiveSlash,
+    setActiveTray,
+    setEditingTurn,
+    setOpenTurnPopover,
+    setSlashCursorPos,
+    setSlashPickerDismissed,
+    setStagedChoices,
+    setSubmitSlashError,
+    stashedDraftRef,
+  ]);
 
   useEffect(() => {
     setShowJumpToLatest(false);

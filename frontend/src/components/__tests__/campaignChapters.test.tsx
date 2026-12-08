@@ -30,6 +30,7 @@ import {
   getOpenChapterTurnSpan,
   groupBranchTurnsByChapters,
   isTurnProtectedByChapterBoundary,
+  resolveNextSplitAfterTurnId,
 } from "../story/chapterHelpers";
 
 const LOC_SLUICE: LocationNode = {
@@ -772,5 +773,32 @@ describe("Campaign Chapters helpers & SSR components", () => {
     expect(unsavedHtml).toContain("Keep Editing");
     expect(unsavedHtml).toContain("Discard Changes");
     expect(unsavedHtml).toContain("Save &amp; Leave");
+  });
+
+  it("resolveNextSplitAfterTurnId preserves valid split selection on in-place updates and resets on chapter switch", () => {
+    const ch1Turns = [
+      makeTurn("t-0", null, 0),
+      makeTurn("t-1", "t-0", 1),
+      makeTurn("t-2", "t-1", 2),
+      makeTurn("t-3", "t-2", 3),
+    ];
+    const ch1WithUpdatedEnd: CampaignChapterRecord = {
+      ...CHAPTER_1,
+      start_turn_id: "t-0",
+      end_turn_id: "t-3",
+    };
+    const eligible = getEligibleSplitAfterTurns(ch1Turns, {
+      start_turn_id: ch1WithUpdatedEnd.start_turn_id,
+      end_turn_id: ch1WithUpdatedEnd.end_turn_id,
+    });
+    expect(eligible.map((t) => t.id)).toEqual(["t-1", "t-2"]);
+
+    // In-place branch/boundary update within the same chapter keeps valid user selection
+    expect(resolveNextSplitAfterTurnId(eligible, "t-2", false)).toBe("t-2");
+    // Falls back to first eligible turn if previous split target is no longer interior
+    expect(resolveNextSplitAfterTurnId(eligible, "t-3", false)).toBe("t-1");
+    // Switching chapters resets to the first eligible turn even if the previous id matched
+    expect(resolveNextSplitAfterTurnId(eligible, "t-2", true)).toBe("t-1");
+    expect(resolveNextSplitAfterTurnId([], "t-2", false)).toBe("");
   });
 });

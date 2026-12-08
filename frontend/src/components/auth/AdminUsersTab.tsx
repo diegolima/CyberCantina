@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -105,9 +105,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
   onAccountDeleted,
   onClose,
 }) => {
-  const [generatedPassword, setGeneratedPassword] = useState<string | null>(
-    null
-  );
+  const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [copiedPwd, setCopiedPwd] = useState(false);
   const [showDeleteUserConfirm, setShowDeleteUserConfirm] = useState(false);
   const [deleteUserBusy, setDeleteUserBusy] = useState(false);
@@ -124,14 +122,16 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({
   const selectedUser =
     users.find((u) => u.id === selectedUserId) ?? users[0] ?? null;
 
+  const selectedUserIdKey = selectedUser?.id ?? null;
+  const selectedUsernameRef = useRef(selectedUser?.username ?? "");
+  selectedUsernameRef.current = selectedUser?.username ?? "";
   useEffect(() => {
-    if (selectedUser) {
-      setEditUsername(selectedUser.username);
-      setGeneratedPassword(null);
-      setCopiedPwd(false);
-      setShowDeleteUserConfirm(false);
-    }
-  }, [selectedUser?.id]);
+    if (!selectedUserIdKey) return;
+    setEditUsername(selectedUsernameRef.current);
+    setGeneratedPassword(null);
+    setCopiedPwd(false);
+    setShowDeleteUserConfirm(false);
+  }, [selectedUserIdKey, setEditUsername]);
 
   const normalizedFilter = filterQuery.trim().toLowerCase();
   const filteredUsers = normalizedFilter

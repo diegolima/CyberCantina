@@ -154,22 +154,42 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     [originLocationId, locById]
   );
 
+  const openResetContextRef = useRef({
+    initialSelectedLocationIds,
+    locById,
+    pickerMode,
+    playerLocationId,
+    safeOriginLocationId,
+  });
+  openResetContextRef.current = {
+    initialSelectedLocationIds,
+    locById,
+    pickerMode,
+    playerLocationId,
+    safeOriginLocationId,
+  };
+
   // Reset picker session when opened
   useEffect(() => {
     if (!isOpen) return;
+    const ctx = openResetContextRef.current;
     setSearchQuery("");
-    if (pickerMode === "single") {
-      const initId = initialSelectedLocationIds[0] ?? null;
-      const initLoc = initId ? locById.get(initId) ?? null : null;
+    if (ctx.pickerMode === "single") {
+      const initId = ctx.initialSelectedLocationIds[0] ?? null;
+      const initLoc = initId ? ctx.locById.get(initId) ?? null : null;
       setSelectedLocId(initLoc ? initLoc.id : null);
       setCurrentContainerId(initLoc?.container_id ?? null);
       setPickedIds([]);
     } else {
-      const visiblePicked = initialSelectedLocationIds.filter((id) => locById.has(id));
+      const visiblePicked = ctx.initialSelectedLocationIds.filter((id) =>
+        ctx.locById.has(id)
+      );
       setPickedIds(visiblePicked);
       const focusId =
-        visiblePicked[visiblePicked.length - 1] ?? playerLocationId ?? safeOriginLocationId;
-      const focusLoc = focusId ? locById.get(focusId) ?? null : null;
+        visiblePicked[visiblePicked.length - 1] ??
+        ctx.playerLocationId ??
+        ctx.safeOriginLocationId;
+      const focusLoc = focusId ? ctx.locById.get(focusId) ?? null : null;
       setCurrentContainerId(focusLoc?.container_id ?? null);
       setSelectedLocId(null);
     }

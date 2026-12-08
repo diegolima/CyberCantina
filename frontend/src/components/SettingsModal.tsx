@@ -60,8 +60,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  useEffect(() => {
+  const initialProbeRef = useRef(() =>
+    probeOllama(initialSettings.actor_profile.base_url)
+  );
+  initialProbeRef.current = () =>
     probeOllama(initialSettings.actor_profile.base_url);
+
+  useEffect(() => {
+    void initialProbeRef.current();
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {

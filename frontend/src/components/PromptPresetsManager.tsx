@@ -102,8 +102,11 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
     }
   };
 
+  const loadDataRef = useRef(loadData);
+  loadDataRef.current = loadData;
+
   useEffect(() => {
-    loadData();
+    void loadDataRef.current();
   }, []);
 
   useEffect(() => {

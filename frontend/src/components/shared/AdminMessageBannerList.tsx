@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertOctagon,
   AlertTriangle,
@@ -113,9 +113,13 @@ export const AdminMessageBannerList: React.FC<AdminMessageBannerListProps> = ({
     return () => window.clearTimeout(timer);
   }, [messages, nowMs]);
 
-  const visibleMessages = useMemo(
-    () => getVisibleAdminMessages(messages, surface, userId, undefined, nowMs),
-    [messages, surface, userId, stateEpoch, nowMs]
+  void stateEpoch;
+  const visibleMessages = getVisibleAdminMessages(
+    messages,
+    surface,
+    userId,
+    undefined,
+    nowMs
   );
 
   if (visibleMessages.length === 0) {

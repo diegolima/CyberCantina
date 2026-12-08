@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, Sparkles } from "lucide-react";
 import type {
   AppSettings,
@@ -61,19 +61,22 @@ export const ProvidersManager: React.FC<ProvidersManagerProps> = ({
   const isControlled = wizardOpenExternal !== undefined;
   const wizardOpen = isControlled ? Boolean(wizardOpenExternal) : internalWizardOpen;
 
-  const setWizardOpen = (open: boolean) => {
-    if (!isControlled) {
-      setInternalWizardOpen(open);
-    }
-    onWizardOpenChange?.(open);
-  };
+  const setWizardOpen = useCallback(
+    (open: boolean) => {
+      if (!isControlled) {
+        setInternalWizardOpen(open);
+      }
+      onWizardOpenChange?.(open);
+    },
+    [isControlled, onWizardOpenChange]
+  );
 
   useEffect(() => {
     if (initialOpenWizard && !consumedInitialRef.current) {
       consumedInitialRef.current = true;
       setWizardOpen(true);
     }
-  }, [initialOpenWizard]);
+  }, [initialOpenWizard, setWizardOpen]);
 
   const isAdminArea = variant === "admin";
   const system = store.providers.filter((p) => p.scope === "system");

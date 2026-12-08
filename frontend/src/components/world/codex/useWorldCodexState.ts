@@ -190,6 +190,9 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     frozenOrderIds,
   });
 
+  const collectAncestorsRef = useRef(collectAncestorContainerIds);
+  collectAncestorsRef.current = collectAncestorContainerIds;
+
   // Handle external validation / right-pane focus jumps
   useEffect(() => {
     if (!externalFocusRequest) return;
@@ -252,7 +255,7 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
       setArtifactUnlinkNotice(null);
       setCharFocusTarget(null);
       setActiveSection("locations");
-      const ancestors = collectAncestorContainerIds(externalFocusRequest.locationId);
+      const ancestors = collectAncestorsRef.current(externalFocusRequest.locationId);
       if (ancestors.length > 0) {
         setExpandedContainerIds((prev) => new Set([...prev, ...ancestors]));
       }

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
 export interface DisclosureSectionProps {
@@ -29,17 +29,20 @@ export const DisclosureSection: React.FC<DisclosureSectionProps> = ({
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
 
-  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
-    const resolved = typeof next === "function" ? next(open) : next;
-    if (controlledOpen === undefined) {
-      setInternalOpen(resolved);
-    }
-    onOpenChange?.(resolved);
-  };
+  const setOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const resolved = typeof next === "function" ? next(open) : next;
+      if (controlledOpen === undefined) {
+        setInternalOpen(resolved);
+      }
+      onOpenChange?.(resolved);
+    },
+    [controlledOpen, onOpenChange, open]
+  );
 
   useEffect(() => {
-    if (forceOpenOnInvalid && invalidCount > 0) setOpen(true);
-  }, [forceOpenOnInvalid, invalidCount]);
+    if (forceOpenOnInvalid && invalidCount > 0 && !open) setOpen(true);
+  }, [forceOpenOnInvalid, invalidCount, open, setOpen]);
 
   return (
     <div className="disclosure">

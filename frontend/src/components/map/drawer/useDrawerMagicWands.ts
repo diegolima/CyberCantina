@@ -176,14 +176,12 @@ export function useDrawerMagicWands({
     maxWords: 55,
   });
 
-  const activeEntityTags = selectedContainer
-    ? selectedContainer.environmental_tags ?? []
-    : selectedLocation?.environmental_tags ?? [];
-
-  const tagsAsString = useMemo(
-    () => activeEntityTags.join(", "),
-    [activeEntityTags]
-  );
+  const tagsAsString = useMemo(() => {
+    const activeEntityTags = selectedContainer
+      ? selectedContainer.environmental_tags ?? []
+      : selectedLocation?.environmental_tags ?? [];
+    return activeEntityTags.join(", ");
+  }, [selectedContainer, selectedLocation]);
 
   const tagsWand = useMagicWand({
     fieldRole: "location_tags",
@@ -207,23 +205,27 @@ export function useDrawerMagicWands({
     maxWords: 32,
   });
 
+  const selectedLocId = selectedLocation?.id;
+  const selectedLocIsCharStart = selectedLocation?.is_character_starting_location;
+  const selectedLocIsWorldStart = selectedLocation?.is_starting_location;
+
   const isSecretOnlyCharStart = useMemo(() => {
     if (
       mode !== "editor" ||
-      !selectedLocation ||
-      !selectedLocation.is_character_starting_location ||
-      selectedLocation.is_starting_location
+      !selectedLocId ||
+      !selectedLocIsCharStart ||
+      selectedLocIsWorldStart
     ) {
       return false;
     }
     return computeSecretOnlyCharacterStartIds(allLocations, allEdges).has(
-      selectedLocation.id
+      selectedLocId
     );
   }, [
     mode,
-    selectedLocation?.id,
-    selectedLocation?.is_character_starting_location,
-    selectedLocation?.is_starting_location,
+    selectedLocId,
+    selectedLocIsCharStart,
+    selectedLocIsWorldStart,
     allLocations,
     allEdges,
   ]);

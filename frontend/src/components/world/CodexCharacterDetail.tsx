@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BookOpen,
@@ -144,12 +144,8 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   const [activePersonaTab, setActivePersonaTab] = useState<CodexPersonaSubtab>(
     () => normalizePersonaSubtab(initialPersonaSubtab)
   );
-  const [activeBioDrawer, setActiveBioDrawer] = useState<
-    "creator_notes" | "opening_scene" | null
-  >(null);
-  const [memoryCount, setMemoryCount] = useState<number>(
-    characterEntry?.record.memory_shards.length ?? 0
-  );
+  const [activeBioDrawer, setActiveBioDrawer] = useState<"creator_notes" | "opening_scene" | null>(null);
+  const [memoryCount, setMemoryCount] = useState<number>(characterEntry?.record.memory_shards.length ?? 0);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   const activeGallery: GalleryImage[] =
@@ -163,21 +159,23 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
     setLightboxIndex(null);
   }, [kind, characterEntry?.record.id, persona?.id]);
 
+  const charIdKey = characterEntry?.record.id;
+  const charMetaRef = useRef({ hasState: Boolean(characterEntry?.state), memoryCount: characterEntry?.record.memory_shards.length ?? 0 });
+  charMetaRef.current = { hasState: Boolean(characterEntry?.state), memoryCount: characterEntry?.record.memory_shards.length ?? 0 };
   useEffect(() => {
-    if (kind !== "character" || !characterEntry) return;
-    setActiveCharTab(resolveCharacterInitialTab(initialSubtab, Boolean(characterEntry.state)));
+    if (kind !== "character" || !charIdKey) return;
+    setActiveCharTab(resolveCharacterInitialTab(initialSubtab, charMetaRef.current.hasState));
     setActiveBioDrawer(null);
-    setMemoryCount(characterEntry.record.memory_shards.length);
-  }, [kind, characterEntry?.record.id, initialSubtab, focusNonce]);
-
+    setMemoryCount(charMetaRef.current.memoryCount);
+  }, [kind, charIdKey, initialSubtab, focusNonce]);
+  const personaIdKey = persona?.id;
   useEffect(() => {
-    if (kind !== "persona" || !persona) return;
+    if (kind !== "persona" || !personaIdKey) return;
     setActivePersonaTab(normalizePersonaSubtab(initialPersonaSubtab));
-  }, [kind, persona?.id, initialPersonaSubtab, focusNonce]);
+  }, [kind, personaIdKey, initialPersonaSubtab, focusNonce]);
 
   const worldArtifactNodes = useMemo(
-    () =>
-      loreNodes.filter((ln) => ln.category === "artifact" && !ln.location_id),
+    () => loreNodes.filter((ln) => ln.category === "artifact" && !ln.location_id),
     [loreNodes]
   );
 

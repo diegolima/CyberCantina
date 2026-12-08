@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useMemo } from "react";
 import type { LocationEdge, MovementLinkOverride } from "../../../types";
 import { computeRouteLegEstimate } from "../../../utils/scheduleHelpers";
 import type { ProjectedDepthTopology } from "../topologyProjection";
@@ -30,10 +30,13 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
   fullMapCoords,
   ghostCoords,
 }) => {
-  const resolvePoint = (locId: string): { x: number; y: number } | null => {
-    const visId = projectedTopology.locationVisibleNodeId?.[locId] ?? locId;
-    return fullMapCoords[visId] ?? ghostCoords[visId] ?? ghostCoords[locId] ?? null;
-  };
+  const resolvePoint = useCallback(
+    (locId: string): { x: number; y: number } | null => {
+      const visId = projectedTopology.locationVisibleNodeId?.[locId] ?? locId;
+      return fullMapCoords[visId] ?? ghostCoords[visId] ?? ghostCoords[locId] ?? null;
+    },
+    [projectedTopology, fullMapCoords, ghostCoords]
+  );
 
   const segments = useMemo(() => {
     const chain = [
@@ -91,9 +94,7 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
     knownSecretLinks,
     bypassBlockedLinks,
     unitSpeedModifier,
-    projectedTopology,
-    fullMapCoords,
-    ghostCoords,
+    resolvePoint,
   ]);
 
   const badges = useMemo(() => {

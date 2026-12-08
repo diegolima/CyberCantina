@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Loader2, Save, Sparkles, Trash2 } from "lucide-react";
 import type {
   AppointmentEntry,
@@ -292,7 +292,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
-  const buildValidatedPayload = (): MovementPlanUpdatePayload | null => {
+  const buildValidatedPayload = useCallback((): MovementPlanUpdatePayload | null => {
     const visibleAppts = appointments
       .filter((a) => !isSecretRoutineLocationId(a.location_id))
       .map((a) => ({ ...a, label: a.label?.trim() || null }));
@@ -318,11 +318,12 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       unit_speed_modifier: parsedSpeed,
       known_secret_links: unlockLore ? knownSecretLinks : [],
       bypass_blocked_links: bypassBlockedLinks,
-      depart_next_turn: Boolean(
-        visibleStops.length > 0 && routeDepartureEligible && departNextTurn
-      ),
+      depart_next_turn: Boolean(visibleStops.length > 0 && routeDepartureEligible && departNextTurn),
     };
-  };
+  }, [
+    appointments, routineEntries, routeStops, loop, parsedSpeed,
+    unlockLore, knownSecretLinks, bypassBlockedLinks, routeDepartureEligible, departNextTurn,
+  ]);
 
   useEffect(() => {
     if (!draftMode || !onDraftChange) return;
@@ -335,18 +336,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       return;
     }
     onDraftChange(buildValidatedPayload());
-  }, [
-    draftMode,
-    onDraftChange,
-    appointments,
-    routineEntries,
-    routeStops,
-    loop,
-    parsedSpeed,
-    knownSecretLinks,
-    bypassBlockedLinks,
-    worldTimestamp,
-  ]);
+  }, [draftMode, onDraftChange, appointments, routineEntries, worldTimestamp, buildValidatedPayload]);
 
   const handleToggleOverride = (
     list: MovementLinkOverride[],

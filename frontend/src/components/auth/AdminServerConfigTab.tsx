@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -70,8 +70,7 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
   const [confirmManualPurge, setConfirmManualPurge] = useState(false);
   const [mediaPurgeSelection, setMediaPurgeSelection] =
     useState<PurgeMediaSelection>({ purgeImages: false, purgeVideos: false });
-  const [mediaPurgePreview, setMediaPurgePreview] =
-    useState<AdminMediaPurgePreviewResponse | null>(null);
+  const [mediaPurgePreview, setMediaPurgePreview] = useState<AdminMediaPurgePreviewResponse | null>(null);
   const [loadingMediaPurgePreview, setLoadingMediaPurgePreview] = useState(false);
   const [runningMediaPurge, setRunningMediaPurge] = useState(false);
   const [confirmMediaPurge, setConfirmMediaPurge] = useState(false);
@@ -87,10 +86,10 @@ export const AdminServerConfigTab: React.FC<AdminServerConfigTabProps> = ({
       setLoadingStatus(false);
     }
   };
+  const loadStatusRef = useRef(loadChloromancerStatus);
+  loadStatusRef.current = loadChloromancerStatus;
 
-  useEffect(() => {
-    void loadChloromancerStatus();
-  }, []);
+  useEffect(() => { void loadStatusRef.current(); }, []);
 
   const handlePreviewPurge = async () => {
     setLoadingPreview(true);

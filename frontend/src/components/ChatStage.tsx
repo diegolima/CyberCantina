@@ -296,6 +296,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   });
 
   // Global escape & outside click listener for popovers/drawers
+  const { mentionPickerOpen, slashPickerOpen, setMentionPickerOpen } =
+    slashMentions;
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (activePopover === "none") return;
@@ -308,11 +310,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (slashMentions.mentionPickerOpen) {
-          slashMentions.setMentionPickerOpen(false);
+        if (mentionPickerOpen) {
+          setMentionPickerOpen(false);
           return;
         }
-        if (slashMentions.slashPickerOpen) {
+        if (slashPickerOpen) {
           setSlashPickerDismissed(true);
           return;
         }
@@ -342,9 +344,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     activePopover,
     activeTray,
     editingTurn,
-    slashMentions.mentionPickerOpen,
-    slashMentions.slashPickerOpen,
-    slashMentions.setMentionPickerOpen,
+    mentionPickerOpen,
+    slashPickerOpen,
+    setMentionPickerOpen,
   ]);
 
   const turnEditActions = useTurnEditAndActions({

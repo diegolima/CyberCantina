@@ -134,24 +134,23 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const speedDropdownRef = useRef<HTMLDivElement | null>(null);
 
+  const primaryId = primary?.id;
+  const primaryDistance = primary?.distance_meters;
+  const primarySpeed = primary?.speed_modifier ?? 1;
+  const primaryTravelMode = primary?.travel_mode ?? "";
+  const primaryDirLabel = primary?.direction_label ?? "";
+  const reciprocalDirLabel = reciprocal?.direction_label ?? "";
+
   useEffect(() => {
-    if (!primary) return;
-    setDistanceDraft(String(primary.distance_meters));
-    setSpeedDraft(String(primary.speed_modifier ?? 1));
-    setTravelModeDraft(primary.travel_mode ?? "");
-    setPrimaryLabelDraft(primary.direction_label ?? "");
-    setReciprocalLabelDraft(reciprocal?.direction_label ?? "");
+    if (!primaryId || primaryDistance === undefined) return;
+    setDistanceDraft(String(primaryDistance));
+    setSpeedDraft(String(primarySpeed));
+    setTravelModeDraft(primaryTravelMode);
+    setPrimaryLabelDraft(primaryDirLabel);
+    setReciprocalLabelDraft(reciprocalDirLabel);
     setRevealError(null);
     setSpeedMenuOpen(false);
-  }, [
-    primary?.id,
-    primary?.distance_meters,
-    primary?.speed_modifier,
-    primary?.travel_mode,
-    primary?.direction_label,
-    reciprocal?.id,
-    reciprocal?.direction_label,
-  ]);
+  }, [primaryId, primaryDistance, primarySpeed, primaryTravelMode, primaryDirLabel, reciprocalDirLabel]);
 
   useEffect(() => {
     if (!speedMenuOpen) return;

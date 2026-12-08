@@ -63,6 +63,8 @@ export interface UseComposerSlashAndMentionsParams {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
 }
 
+const EMPTY_SLASH_PICKER_ITEMS: SlashPickerItem[] = [];
+
 export function useComposerSlashAndMentions({
   bundle,
   pendingLocationOverrideId,
@@ -162,24 +164,34 @@ export function useComposerSlashAndMentions({
     slashAvailabilityContext,
   ]);
 
-  const slashPickerItems = slashAutocomplete?.items ?? [];
+  const slashPickerItems = slashAutocomplete?.items ?? EMPTY_SLASH_PICKER_ITEMS;
   const slashPickerOpen = Boolean(
     slashAutocomplete && slashPickerItems.length > 0
   );
   const slashPickerStage = slashAutocomplete?.stage ?? "command";
+  const slashPickerQuery = slashAutocomplete?.query;
+  const firstEnabledSlashIndex = useMemo(
+    () =>
+      slashAutocomplete?.items?.length
+        ? findFirstEnabledIndex(slashAutocomplete.items)
+        : 0,
+    [slashAutocomplete]
+  );
 
   useEffect(() => {
     if (!slashPickerOpen) {
       setSlashSelectedIndex(0);
       return;
     }
-    setSlashSelectedIndex(findFirstEnabledIndex(slashPickerItems));
+    setSlashSelectedIndex(firstEnabledSlashIndex);
   }, [
     slashPickerStage,
-    slashAutocomplete?.query,
+    slashPickerQuery,
     slashPickerOpen,
     slashAvailabilityContext,
-  ]); // eslint-disable-line react-hooks/exhaustive-deps
+    firstEnabledSlashIndex,
+    setSlashSelectedIndex,
+  ]);
 
   const slashHardError = useMemo(
     () =>

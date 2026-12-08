@@ -733,6 +733,15 @@ export function useTopologyPointerDrag({
     initiateConnection,
     canAddContainerHere,
     availableContainerDepthsHere,
+    setEmptyCanvasModal,
+    setGroupModal,
+    setLinkDrag,
+    setNodeDrag,
+    setSelectedContainerId,
+    setSelectedLocId,
+    setStatusNotice,
+    svgRef,
+    viewportGroupRef,
   ]);
 
   return { hitTestNodeAt, hitTestPortAt };

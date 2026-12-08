@@ -966,17 +966,14 @@ export const LocalRelayProvider: React.FC<{
       };
     };
 
+    const controllers = inflightRef.current;
     connect();
 
     return () => {
       disposed = true;
-      if (reconnectTimer !== null) {
-        clearTimeout(reconnectTimer);
-      }
-      for (const ctrl of inflightRef.current.values()) {
-        ctrl.abort();
-      }
-      inflightRef.current.clear();
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      for (const ctrl of controllers.values()) ctrl.abort();
+      controllers.clear();
       if (wsRef.current) {
         wsRef.current.close(1000);
         wsRef.current = null;

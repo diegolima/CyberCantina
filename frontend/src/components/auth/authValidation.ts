@@ -10,7 +10,14 @@ export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
 
 export const MAX_DISPLAY_NAME_LENGTH = 64;
-const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 
 export function validateUsername(raw: string): string | null {
   const cleaned = raw.trim();
@@ -32,7 +39,7 @@ export function validateDisplayName(raw: string): string | null {
   if (!cleaned) {
     return "Display name cannot be empty.";
   }
-  if (cleaned.length > MAX_DISPLAY_NAME_LENGTH || CONTROL_CHAR_REGEX.test(cleaned)) {
+  if (cleaned.length > MAX_DISPLAY_NAME_LENGTH || hasControlChar(cleaned)) {
     return "Display name must be 1–64 characters and cannot contain control characters.";
   }
   return null;

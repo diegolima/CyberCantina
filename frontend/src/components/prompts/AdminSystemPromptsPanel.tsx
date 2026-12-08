@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -137,11 +137,15 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
     }
   };
 
+  const initLoadRef = useRef({ initialData, loadSystemPrompts });
+  initLoadRef.current = { initialData, loadSystemPrompts };
+
   useEffect(() => {
-    if (!initialData) {
-      void loadSystemPrompts();
+    const { initialData: init, loadSystemPrompts: load } = initLoadRef.current;
+    if (!init) {
+      void load();
     } else {
-      setDrafts({ ...initialData.effective });
+      setDrafts({ ...init.effective });
     }
   }, []);
 

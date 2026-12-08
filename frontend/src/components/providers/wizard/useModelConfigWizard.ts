@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModalDialog } from "../../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../../hooks/useOverlayBackHandler";
 import { getProviderCredential } from "../../../local/credentialVault";
@@ -286,32 +286,38 @@ export function useModelConfigWizard({
     setLocalSnapshot(null);
   };
 
-  const handleRecheckExistingLocal = (target: LLMProvider) => {
-    const reqId = ++localRecheckReqIdRef.current;
-    return recheckExistingLocalProvider({
-      target,
-      reqId,
-      isCurrentReq: (id) => id === localRecheckReqIdRef.current,
-      relay,
-      store,
-      setReusedLocalProbeOverride,
-      setApplyError,
-      setRecheckingExistingLocal,
-    });
-  };
+  const handleRecheckExistingLocal = useCallback(
+    (target: LLMProvider) => {
+      const reqId = ++localRecheckReqIdRef.current;
+      return recheckExistingLocalProvider({
+        target,
+        reqId,
+        isCurrentReq: (id) => id === localRecheckReqIdRef.current,
+        relay,
+        store,
+        setReusedLocalProbeOverride,
+        setApplyError,
+        setRecheckingExistingLocal,
+      });
+    },
+    [relay, store]
+  );
 
-  const handleRecheckExistingCloud = (target: LLMProvider) => {
-    const reqId = ++cloudRecheckReqIdRef.current;
-    return recheckExistingCloudProvider({
-      target,
-      reqId,
-      isCurrentReq: (id) => id === cloudRecheckReqIdRef.current,
-      store,
-      setReusedCloudProbeOverride,
-      setApplyError,
-      setRecheckingExistingCloud,
-    });
-  };
+  const handleRecheckExistingCloud = useCallback(
+    (target: LLMProvider) => {
+      const reqId = ++cloudRecheckReqIdRef.current;
+      return recheckExistingCloudProvider({
+        target,
+        reqId,
+        isCurrentReq: (id) => id === cloudRecheckReqIdRef.current,
+        store,
+        setReusedCloudProbeOverride,
+        setApplyError,
+        setRecheckingExistingCloud,
+      });
+    },
+    [store]
+  );
 
   useEffect(() => {
     if (step !== "connect_local" || !reuseLocal || localInputBlocked || !matchingExistingLocal) {
@@ -323,8 +329,14 @@ export function useModelConfigWizard({
     if (autoProbedKeysRef.current.has(key)) return;
     autoProbedKeysRef.current.add(key);
     void handleRecheckExistingLocal(matchingExistingLocal);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, reuseLocal, localInputBlocked, matchingExistingLocal?.id, matchingExistingLocal?.version, localExistingHealth?.state]);
+  }, [
+    step,
+    reuseLocal,
+    localInputBlocked,
+    matchingExistingLocal,
+    localExistingHealth?.state,
+    handleRecheckExistingLocal,
+  ]);
 
   useEffect(() => {
     if (step !== "connect_cloud" || !reuseCloud || !matchingExistingCloud) {
@@ -339,8 +351,14 @@ export function useModelConfigWizard({
     if (autoProbedKeysRef.current.has(key)) return;
     autoProbedKeysRef.current.add(key);
     void handleRecheckExistingCloud(matchingExistingCloud);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, reuseCloud, matchingExistingCloud?.id, matchingExistingCloud?.version, cloudExistingHealth?.state, cloudExistingHealth?.errorCode]);
+  }, [
+    step,
+    reuseCloud,
+    matchingExistingCloud,
+    cloudExistingHealth?.state,
+    cloudExistingHealth?.errorCode,
+    handleRecheckExistingCloud,
+  ]);
 
   const effectiveCloudStoreInBrowser =
     scope === "user" &&

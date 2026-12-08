@@ -158,20 +158,18 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   );
 
   const baselineSnapshotRef = useRef<string | null>(null);
-  const lastPersonaIdRef = useRef<string | null | undefined>(persona?.id ?? null);
-  if (
-    baselineSnapshotRef.current === null ||
-    lastPersonaIdRef.current !== (persona?.id ?? null)
-  ) {
+  const personaIdKey = persona?.id ?? null;
+  const lastPersonaIdRef = useRef<string | null | undefined>(personaIdKey);
+  if (baselineSnapshotRef.current === null || lastPersonaIdRef.current !== personaIdKey) {
     baselineSnapshotRef.current = currentSnapshot;
-    lastPersonaIdRef.current = persona?.id ?? null;
+    lastPersonaIdRef.current = personaIdKey;
   }
-
+  const latestSnapshotRef = useRef(currentSnapshot);
+  latestSnapshotRef.current = currentSnapshot;
   useEffect(() => {
-    // Reset dirty baseline when switching persona record.
-    baselineSnapshotRef.current = currentSnapshot;
-    lastPersonaIdRef.current = persona?.id ?? null;
-  }, [persona?.id]);
+    baselineSnapshotRef.current = latestSnapshotRef.current;
+    lastPersonaIdRef.current = personaIdKey;
+  }, [personaIdKey]);
 
   const isDirty =
     !isReadOnly &&

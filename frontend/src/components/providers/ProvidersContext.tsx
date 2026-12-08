@@ -239,19 +239,21 @@ export const ProvidersProvider: React.FC<{
     }
   }, [commitProviders]);
 
+  const initialBootRef = useRef({ refresh, probeAll });
+  initialBootRef.current = { refresh, probeAll };
+
   useEffect(() => {
     mounted.current = true;
     const controllers = inflight.current;
     (async () => {
-      await refresh();
-      if (mounted.current) await probeAll();
+      await initialBootRef.current.refresh();
+      if (mounted.current) await initialBootRef.current.probeAll();
     })();
     return () => {
       mounted.current = false;
       controllers.forEach((c) => c.abort());
       controllers.clear();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const create = useCallback(

@@ -86,16 +86,20 @@ export function useDirectorChoicesState({
 
   // Decision D4: Preview choice odds from backend (structured gate signature avoids churn)
   const activeCharChoiceSet = stagedChoices[activeChoiceCharId];
+  const activeCharChoiceSetRef = useRef(activeCharChoiceSet);
+  activeCharChoiceSetRef.current = activeCharChoiceSet;
   const activeCharGateSignature = useMemo(() => {
     if (!activeCharChoiceSet || !activeCharChoiceSet.options) return "";
     return activeCharChoiceSet.options.map((o) => `${o.id}:${o.gate}`).join("|");
   }, [activeCharChoiceSet]);
+  const activeCharGateDc = activeCharChoiceSet?.gate_difficulty_class;
 
   useEffect(() => {
+    const latestChoiceSet = activeCharChoiceSetRef.current;
     if (
-      !activeCharChoiceSet ||
-      !activeCharChoiceSet.options ||
-      activeCharChoiceSet.options.length === 0
+      !activeCharGateSignature ||
+      !latestChoiceSet ||
+      latestChoiceSet.options.length === 0
     ) {
       setChoicePreview(null);
       return;
@@ -114,14 +118,14 @@ export function useDirectorChoicesState({
         {
           choice_set: {
             character_id:
-              activeCharChoiceSet.character_id || activeChoiceCharId,
-            options: (activeCharChoiceSet.options || []).map((o) => ({
+              latestChoiceSet.character_id || activeChoiceCharId,
+            options: latestChoiceSet.options.map((o) => ({
               id: o.id,
               label: o.label || "",
               gate: o.gate || "any",
             })),
             gate_difficulty_class:
-              activeCharChoiceSet.gate_difficulty_class ?? DEFAULT_GATE_DC,
+              activeCharGateDc ?? DEFAULT_GATE_DC,
           },
           dice_mode: diceMode,
           manual_dice_override:
@@ -145,7 +149,7 @@ export function useDirectorChoicesState({
   }, [
     activeChoiceCharId,
     activeCharGateSignature,
-    activeCharChoiceSet?.gate_difficulty_class,
+    activeCharGateDc,
     diceMode,
     diceOverride,
   ]);

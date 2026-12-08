@@ -178,7 +178,7 @@ export function isTurnProtectedByChapterBoundary(
 /** Return interior turns inside `chapter` where splitting is permitted. */
 export function getEligibleSplitAfterTurns(
   turns: readonly TurnNodeRecord[],
-  chapter: CampaignChapterRecord
+  chapter: Pick<CampaignChapterRecord, "start_turn_id" | "end_turn_id">
 ): TurnNodeRecord[] {
   const startIdx = turns.findIndex((t) => t.id === chapter.start_turn_id);
   const endIdx = turns.findIndex((t) => t.id === chapter.end_turn_id);
@@ -186,6 +186,22 @@ export function getEligibleSplitAfterTurns(
   return turns
     .slice(startIdx, endIdx)
     .filter((t) => t.depth_index >= 1);
+}
+
+/** Resolve the next split-after turn id when chapter selection or turn spans update. */
+export function resolveNextSplitAfterTurnId(
+  eligibleTurns: readonly TurnNodeRecord[],
+  currentSplitAfterTurnId: string,
+  chapterChanged: boolean
+): string {
+  if (
+    !chapterChanged &&
+    currentSplitAfterTurnId &&
+    eligibleTurns.some((t) => t.id === currentSplitAfterTurnId)
+  ) {
+    return currentSplitAfterTurnId;
+  }
+  return eligibleTurns[0]?.id ?? "";
 }
 
 /** Return valid end turns when moving `chapter`'s closing boundary along the active branch. */

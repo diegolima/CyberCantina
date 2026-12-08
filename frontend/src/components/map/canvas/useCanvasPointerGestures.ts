@@ -477,6 +477,7 @@ export function useCanvasPointerGestures({
     pickerMode,
     onPickerLocationClick,
     drillIntoContainer,
+    toggleBadgeTimePreview,
   ]);
 
   const selectRenderedEdge = (

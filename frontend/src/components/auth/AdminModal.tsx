@@ -110,6 +110,9 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
     }
   };
 
+  const loadSettingsRef = useRef(loadSettings);
+  loadSettingsRef.current = loadSettings;
+
   useEffect(() => {
     if (
       (activeTab === "models" ||
@@ -118,9 +121,9 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
         activeTab === "server") &&
       !appSettingsForm
     ) {
-      loadSettings();
+      void loadSettingsRef.current();
     }
-  }, [activeTab]);
+  }, [activeTab, appSettingsForm]);
 
   const handleReindex = async () => {
     setReindexing(true);
@@ -222,8 +225,11 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
     }
   };
 
+  const loadUsersRef = useRef(loadUsers);
+  loadUsersRef.current = loadUsers;
+
   useEffect(() => {
-    loadUsers();
+    void loadUsersRef.current();
   }, []);
 
   useEffect(() => {

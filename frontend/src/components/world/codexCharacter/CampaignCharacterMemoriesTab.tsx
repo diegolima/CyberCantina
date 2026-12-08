@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, Database, Plus, Trash2 } from "lucide-react";
 import { MemoryShard } from "../../../types";
 import { TagChipsInput } from "../../TagChipsInput";
@@ -30,9 +30,12 @@ export const CampaignCharacterMemoriesTab: React.FC<CampaignCharacterMemoriesTab
 
   const canEdit = Boolean(onSaveMemories) && !isMutatingLocked;
 
+  const initialShardsRef = useRef(initialShards);
+  initialShardsRef.current = initialShards;
+
   useEffect(() => {
     setMemoryShards(
-      initialShards.map((m) => ({ ...m, keywords: [...m.keywords] }))
+      initialShardsRef.current.map((m) => ({ ...m, keywords: [...m.keywords] }))
     );
     setIsMemoriesDirty(false);
     setMemoryError(null);

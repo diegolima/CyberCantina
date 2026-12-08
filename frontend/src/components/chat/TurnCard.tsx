@@ -251,7 +251,7 @@ export const TurnCard: React.FC<TurnCardProps> = ({
     setIsTogglingBookmark(true);
     try {
       await onUpdateTurnBookmark(turn.id, {
-        is_bookmarked: !Boolean(turn.is_bookmarked),
+        is_bookmarked: !turn.is_bookmarked,
       });
     } finally {
       setIsTogglingBookmark(false);

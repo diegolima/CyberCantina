@@ -129,9 +129,11 @@ export function useCampaignShellModals({
     return () => nav.setRouteGuard(null);
   }, [nav, bundle, isStreaming]);
 
+  const { activeOverlayDrawer, closeOverlays } = layout;
+
   const handleOpenMechanicsGuide = useCallback(
     (topicId: MechanicsTopicId) => {
-      layout.closeOverlays();
+      closeOverlays();
       setStoryModalTab(null);
       setIsPartyModalOpen(false);
       setCodexFocusRequest(
@@ -139,15 +141,15 @@ export function useCampaignShellModals({
       );
       setCampaignWorldSheetTab("codex");
     },
-    [layout.closeOverlays]
+    [closeOverlays]
   );
 
   // Close overlay drawer automatically when NotesFlyout opens on tablet/mobile.
   useEffect(() => {
-    if (showNotesFlyout && layout.activeOverlayDrawer !== "none") {
-      layout.closeOverlays();
+    if (showNotesFlyout && activeOverlayDrawer !== "none") {
+      closeOverlays();
     }
-  }, [showNotesFlyout, layout.activeOverlayDrawer, layout.closeOverlays]);
+  }, [showNotesFlyout, activeOverlayDrawer, closeOverlays]);
 
   const resetCampaignUiState = useCallback(() => {
     setPendingLocationOverrideId(null);
@@ -162,8 +164,8 @@ export function useCampaignShellModals({
     setIsPartyModalOpen(false);
     setExportingCampaign(null);
     setIsSaveWorldModalOpen(false);
-    layout.closeOverlays();
-  }, [layout.closeOverlays, setPendingLocationOverrideId]);
+    closeOverlays();
+  }, [closeOverlays, setPendingLocationOverrideId]);
 
   const handleZoomToStoryTurn = useCallback((turnId: string) => {
     setStoryModalTab(null);
@@ -199,19 +201,19 @@ export function useCampaignShellModals({
 
   const handleOpenPartyModal = useCallback(
     (focusPartyId?: string) => {
-      layout.closeOverlays();
+      closeOverlays();
       setCampaignWorldSheetTab(null);
       setCodexFocusRequest(null);
       setPartyModalFocusPartyId(focusPartyId ?? null);
       setPartyModalFocusNonce((n) => n + 1);
       setIsPartyModalOpen(true);
     },
-    [layout.closeOverlays]
+    [closeOverlays]
   );
 
   const handleOpenCharacterSchedule = useCallback(
     (characterId: string) => {
-      layout.closeOverlays();
+      closeOverlays();
       setIsPartyModalOpen(false);
       setCodexFocusRequest({
         kind: "character",
@@ -221,7 +223,7 @@ export function useCampaignShellModals({
       });
       setCampaignWorldSheetTab("codex");
     },
-    [layout.closeOverlays]
+    [closeOverlays]
   );
 
   const handleOpenStoryMajorEventInCodex = useCallback(
@@ -230,7 +232,7 @@ export function useCampaignShellModals({
       loreNodeId: string | null;
       locationId: string | null;
     }) => {
-      layout.closeOverlays();
+      closeOverlays();
       setStoryModalTab(null);
       setStoryInitialChapterId(null);
       setPendingChapterStream(null);
@@ -259,7 +261,7 @@ export function useCampaignShellModals({
         setCampaignWorldSheetTab("codex");
       }
     },
-    [layout.closeOverlays]
+    [closeOverlays]
   );
 
   const handleReturnToStoryMajorEvents = useCallback(() => {

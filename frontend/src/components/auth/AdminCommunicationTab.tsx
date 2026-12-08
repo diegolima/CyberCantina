@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertOctagon,
   AlertTriangle,
@@ -122,8 +122,11 @@ export const AdminCommunicationTab: React.FC<AdminCommunicationTabProps> = ({
     }
   };
 
+  const loadMessagesRef = useRef(loadMessages);
+  loadMessagesRef.current = loadMessages;
+
   useEffect(() => {
-    void loadMessages();
+    void loadMessagesRef.current();
   }, []);
 
   const resetForm = () => {

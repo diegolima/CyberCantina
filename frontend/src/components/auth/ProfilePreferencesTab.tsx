@@ -163,16 +163,16 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   const setActivePrefTabRef = useRef(setActivePrefTab);
   const setErrorMsgRef = useRef(setErrorMsg);
   const hasExplicitSubTabRef = useRef(hasExplicitSubTab);
+  const onWizardOpenChangeRef = useRef(onWizardOpenChange);
 
   setActivePrefTabRef.current = setActivePrefTab;
   setErrorMsgRef.current = setErrorMsg;
   hasExplicitSubTabRef.current = hasExplicitSubTab;
   singleUserModeRef.current = singleUserMode;
+  onWizardOpenChangeRef.current = onWizardOpenChange;
 
   useEffect(() => {
-    allowOverridesRef.current = Boolean(
-      singleUserMode || modelSettings?.allow_user_model_overrides
-    );
+    allowOverridesRef.current = Boolean(singleUserMode || modelSettings?.allow_user_model_overrides);
   }, [singleUserMode, modelSettings?.allow_user_model_overrides]);
 
   const clearSaveTimer = () => {
@@ -240,7 +240,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
         setActivePrefTabRef.current("models");
       }
       if (!data.allow_user_providers || singleUserModeRef.current) {
-        onWizardOpenChange?.(false);
+        onWizardOpenChangeRef.current?.(false);
       }
     } catch (err: any) {
       setErrorMsgRef.current(err?.message || "Failed to load preferences.");
@@ -259,13 +259,14 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     }
   }, [singleUserMode, activePrefTab]);
 
+  const allowUserOverrides = modelSettings?.allow_user_model_overrides;
   useEffect(() => {
     if (singleUserMode) {
       onLockStateChange?.(false);
-    } else if (modelSettings) {
-      onLockStateChange?.(!modelSettings.allow_user_model_overrides);
+    } else if (allowUserOverrides !== undefined) {
+      onLockStateChange?.(!allowUserOverrides);
     }
-  }, [singleUserMode, modelSettings?.allow_user_model_overrides, onLockStateChange]);
+  }, [singleUserMode, allowUserOverrides, onLockStateChange]);
 
   const updateDraft = useCallback(
     (patch: Partial<ProfileModelDraft>, opts?: { immediate?: boolean }) => {
@@ -321,13 +322,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       saveTimerRef.current = null;
       void persistPayload(payload, sig);
     }, delay);
-  }, [
-    modelSettings,
-    modelLoading,
-    draft,
-    canSaveNow,
-    persistPayload,
-  ]);
+  }, [modelSettings, modelLoading, draft, canSaveNow, persistPayload, singleUserMode]);
 
   const flushPendingSave = useCallback(() => {
     if (

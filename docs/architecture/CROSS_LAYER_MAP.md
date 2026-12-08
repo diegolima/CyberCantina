@@ -1314,6 +1314,7 @@ erDiagram
 | `frontend/src/components/story/storyBookmarks.ts` |
 | `frontend/src/components/story/storyMajorEvents.ts` |
 | `frontend/src/components/story/useChapterGenerationStream.ts` |
+| `frontend/src/components/story/useStoryChapterSync.ts` |
 
 #### `components/wizard`
 
@@ -1349,6 +1350,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/CodexDossierHeader.tsx` |
 | `frontend/src/components/world/codexCharacter/PersonaInventoryItemCard.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
+| `frontend/src/components/world/codexCharacter/inventoryHelpers.ts` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |
 | `frontend/src/components/world/inspector/WorldInspectorBaseAndMapTabs.tsx` |

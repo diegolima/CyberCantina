@@ -186,8 +186,14 @@ export const WizardModelsStep: React.FC<WizardModelsStepProps> = ({
   // Primary (Storyteller) uses Cloud when cloudSnapshot is present; otherwise Local/WebGPU.
   const actorSource = cloudSnapshot ?? localSnapshot;
   const actorProviderType: ProviderType = actorSource?.providerType ?? "webgpu";
-  const actorModels = actorSource?.chatModels ?? [];
-  const actorModelsInfo = actorSource?.modelsInfo ?? [];
+  const actorModels = useMemo(
+    () => actorSource?.chatModels ?? [],
+    [actorSource?.chatModels]
+  );
+  const actorModelsInfo = useMemo(
+    () => actorSource?.modelsInfo ?? [],
+    [actorSource?.modelsInfo]
+  );
 
   const isPureWebGpu = zeroInstall && actorProviderType === "webgpu";
   const isLocalOnly = Boolean(localSnapshot && !cloudSnapshot && !isPureWebGpu);

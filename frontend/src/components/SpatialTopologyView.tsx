@@ -253,6 +253,8 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
   const [inlineEdgeEdit, setInlineEdgeEdit] = useState<{ edgeId: string; midX: number; midY: number; value: string } | null>(null);
   const [contextMenu, setContextMenu] = useState<MapContextMenuState | null>(null);
 
+  const onChangeGraph = props.onChangeGraph;
+
   const commitNextGraph = useCallback(
     (next: GraphSnapshot, pushUndo = true) => {
       if (pushUndo) {
@@ -260,14 +262,14 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
         setUndoStack((prev) => [...prev.slice(-49), snapshotBefore]);
       }
       setSaveError(null);
-      if (isControlledExternally && props.onChangeGraph) {
-        props.onChangeGraph(next);
+      if (isControlledExternally && onChangeGraph) {
+        onChangeGraph(next);
       } else {
         setDraft(next);
         setInternalDirty(true);
       }
     },
-    [isControlledExternally, props.onChangeGraph, workingContainers, workingLocations, workingEdges]
+    [isControlledExternally, onChangeGraph, workingContainers, workingLocations, workingEdges]
   );
 
   const handleUndo = useCallback(() => {
@@ -276,14 +278,14 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     setUndoStack(undoStack.slice(0, -1));
     setInlineEdgeEdit(null);
     setContextMenu(null);
-    if (isControlledExternally && props.onChangeGraph) {
-      props.onChangeGraph(prev);
+    if (isControlledExternally && onChangeGraph) {
+      onChangeGraph(prev);
     } else {
       setDraft(prev);
       setInternalDirty(!areGraphSnapshotsEqual(prev, propBaseline));
     }
     setStatusNotice("Reverted last map action.");
-  }, [undoStack, effectiveMutatingLocked, isControlledExternally, props.onChangeGraph, propBaseline]);
+  }, [undoStack, effectiveMutatingLocked, isControlledExternally, onChangeGraph, propBaseline]);
 
   // Resolve initial container scope and viewport center once on mount
   const [initialFocus] = useState<InitialMapFocus>(() =>

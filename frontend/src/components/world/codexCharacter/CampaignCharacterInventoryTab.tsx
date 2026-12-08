@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -15,11 +15,15 @@ import {
 import {
   CharacterRecord,
   ItemEquipActionPayload,
-  ItemFlag,
   ItemInstance,
   LoreNode,
   hasItemFlag,
 } from "../../../types";
+import {
+  buildItemEditDraft,
+  resolveInitialExpandedItemMatch,
+  validateItemUpdateDraft,
+} from "./inventoryHelpers";
 
 export interface CampaignCharacterInventoryTabProps {
   character: CharacterRecord;
@@ -71,28 +75,32 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
     [worldArtifactNodes]
   );
 
-  const populateItemEditor = (item: ItemInstance) => {
-    setExpandedItemId(item.id);
-    setEditItemName(item.name);
-    setEditItemNote(item.note || "");
-    setEditIsPermanent(hasItemFlag(item, "permanent"));
-    const isArt = hasItemFlag(item, "artifact");
-    setEditIsArtifact(isArt);
-    setEditLoreId(
-      item.lore_id ||
-        (isArt && worldArtifactNodes.length > 0 ? worldArtifactNodes[0].id : "")
-    );
-    setItemError(null);
-  };
+  const populateItemEditor = useCallback(
+    (item: ItemInstance) => {
+      const draft = buildItemEditDraft(item, worldArtifactNodes);
+      setExpandedItemId(draft.expandedItemId);
+      setEditItemName(draft.editItemName);
+      setEditItemNote(draft.editItemNote);
+      setEditIsPermanent(draft.editIsPermanent);
+      setEditIsArtifact(draft.editIsArtifact);
+      setEditLoreId(draft.editLoreId);
+      setItemError(null);
+    },
+    [worldArtifactNodes]
+  );
 
+  const lastAppliedInitialIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!initialExpandedItemId) return;
-    const match = allItems.find((it) => it.id === initialExpandedItemId);
+    const { match, nextLastAppliedId } = resolveInitialExpandedItemMatch(
+      initialExpandedItemId,
+      lastAppliedInitialIdRef.current,
+      allItems
+    );
+    lastAppliedInitialIdRef.current = nextLastAppliedId;
     if (match) {
       populateItemEditor(match);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialExpandedItemId]);
+  }, [initialExpandedItemId, allItems, populateItemEditor]);
 
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,25 +134,17 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
 
   const handleSaveItemUpdate = async (item: ItemInstance) => {
     if (!onItemAction) return;
-    const trimmedName = editItemName.trim();
-    if (!trimmedName) {
-      setItemError("Item name cannot be empty.");
+    const result = validateItemUpdateDraft({
+      name: editItemName,
+      note: editItemNote,
+      isPermanent: editIsPermanent,
+      isArtifact: editIsArtifact,
+      loreId: editLoreId,
+    });
+    if (!result.ok) {
+      setItemError(result.error);
       return;
     }
-    if (editItemNote.trim().length > 300) {
-      setItemError("Mini-lore note cannot exceed 300 characters.");
-      return;
-    }
-    if (editIsArtifact && !editLoreId) {
-      setItemError(
-        "Please select a World Artifact Lore entry when marking an item as an Artifact."
-      );
-      return;
-    }
-
-    const nextFlags: ItemFlag[] = [];
-    if (editIsPermanent) nextFlags.push("permanent");
-    if (editIsArtifact) nextFlags.push("artifact");
 
     setIsSavingItemEdit(true);
     setItemError(null);
@@ -154,13 +154,10 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
         item: item.name,
         item_id: item.id,
         action: "update",
-        new_name: trimmedName,
-        note: editItemNote.trim(),
-        flags: nextFlags,
-        lore_id: editIsArtifact ? editLoreId : null,
+        ...result.update,
       });
       setExpandedItemId(null);
-      setItemSaveSuccess(`Saved "${trimmedName}" details.`);
+      setItemSaveSuccess(`Saved "${result.update.new_name}" details.`);
       setTimeout(() => setItemSaveSuccess(null), 2600);
     } catch (err: any) {
       setItemError(err?.message || String(err));

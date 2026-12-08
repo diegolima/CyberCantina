@@ -113,8 +113,14 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
   }, [bundle.campaign.world_id, eligibleCharacters]);
 
   const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
-  const visibleLocations = bundle.visible_locations ?? [];
-  const visibleEdges = bundle.visible_edges ?? [];
+  const visibleLocations = useMemo(
+    () => bundle.visible_locations ?? [],
+    [bundle.visible_locations]
+  );
+  const visibleEdges = useMemo(
+    () => bundle.visible_edges ?? [],
+    [bundle.visible_edges]
+  );
   const worldState = bundle.current_world_snapshot;
   const activeLocationId = bundle.active_location.id;
 
