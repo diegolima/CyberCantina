@@ -34,6 +34,7 @@ from app.schemas.provider import (
     ProviderResponse,
     ProviderUpdatePayload,
 )
+from app.security.log_sanitize import sanitize_log_value
 from app.security.url_policy import (
     BROWSER_OLLAMA_DEFAULT_BASE_URL,
     WEBGPU_SENTINEL_URL,
@@ -126,7 +127,10 @@ def _validate_url(raw: str | None, *, provider_type: str = "ollama", allow_priva
     try:
         url = normalize_base_url(raw or "", provider_type=provider_type)
     except UrlBlockedError as exc:
-        raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)}) from exc
+        logger.warning("Rejected invalid provider URL: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(
+            status_code=422, detail={"code": exc.code, "message": exc.user_message}
+        ) from exc
     return url
 
 
@@ -136,7 +140,10 @@ async def _check_url_policy(url, *, provider_type: str = "ollama", allow_private
     try:
         await assert_url_allowed(url, allow_private=allow_private)
     except UrlBlockedError as exc:
-        raise HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)}) from exc
+        logger.warning("Blocked provider URL by policy: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(
+            status_code=422, detail={"code": exc.code, "message": exc.user_message}
+        ) from exc
 
 
 @router.get("", response_model=list[ProviderResponse])
@@ -506,8 +513,13 @@ async def probe_draft(draft: ProviderDraft, user: UserProfile = Depends(get_curr
     try:
         url = normalize_base_url(draft_url, provider_type=draft.type)
     except UrlBlockedError as exc:
+        logger.warning("Rejected invalid draft probe URL: %s", sanitize_log_value(str(exc)))
         return ProviderProbeResponse(
-            provider_id=draft.provider_id, reachable=False, error_code="invalid_url", error=str(exc), probed_at=""
+            provider_id=draft.provider_id,
+            reachable=False,
+            error_code="invalid_url",
+            error=exc.user_message,
+            probed_at="",
         )
     if _is_browser_provider(draft.type):
         return await local_relay_hub.probe(

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import ClassVar, Literal
 
 from app.config import ModelProfile, settings
 from app.db.provider_store import ProviderStore
@@ -24,7 +24,7 @@ UnavailableCode = Literal[
 class ProviderUnavailableError(RuntimeError):
     """A role references a provider that cannot be used right now (never silently substituted)."""
 
-    _CODE_MESSAGES: dict[UnavailableCode, str] = {
+    _CODE_MESSAGES: ClassVar[dict[UnavailableCode, str]] = {
         "not_found": "the provider no longer exists",
         "not_visible": "the provider is not available to this account",
         "disabled": "the provider is disabled",

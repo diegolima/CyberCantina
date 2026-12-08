@@ -908,6 +908,5 @@ def dismiss_character_seed_update(
     with http_error_boundary(
         not_found_detail="Character not found.",
         bad_request_detail="Invalid seed update dismissal request.",
-    ):
-        with get_user_media_lock(current_user.id):
-            return dismiss_seeded_character_update(repo, current_user.id, character_id)
+    ), get_user_media_lock(current_user.id):
+        return dismiss_seeded_character_update(repo, current_user.id, character_id)

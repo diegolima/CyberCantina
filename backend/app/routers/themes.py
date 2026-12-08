@@ -110,14 +110,13 @@ def duplicate_theme(
     with http_error_boundary(
         not_found_detail="Theme not found.",
         bad_request_detail="Invalid theme request.",
-    ):
-        with get_user_media_lock(current_user.id):
-            duplicated = repo.duplicate_theme(
-                current_user.id,
-                theme_id,
-                name=body.name,
-                activate=body.activate,
-            )
+    ), get_user_media_lock(current_user.id):
+        duplicated = repo.duplicate_theme(
+            current_user.id,
+            theme_id,
+            name=body.name,
+            activate=body.activate,
+        )
     return duplicated
 
 
@@ -156,13 +155,12 @@ def delete_theme(
     with http_error_boundary(
         forbidden_detail="Built-in themes cannot be modified or deleted.",
         permission_error_status=400,
-    ):
-        with get_user_media_lock(current_user.id):
-            deleted = repo.delete_user_theme(current_user.id, theme_id)
-            if deleted:
-                active_id = repo.get_active_theme_id(current_user.id)
-            else:
-                active_id = ""
+    ), get_user_media_lock(current_user.id):
+        deleted = repo.delete_user_theme(current_user.id, theme_id)
+        if deleted:
+            active_id = repo.get_active_theme_id(current_user.id)
+        else:
+            active_id = ""
     if not deleted:
         raise HTTPException(status_code=404, detail="Theme not found.")
     return {
@@ -278,6 +276,5 @@ def clear_theme_background(
         not_found_detail="Theme not found.",
         forbidden_detail="Built-in themes cannot be modified or deleted.",
         permission_error_status=400,
-    ):
-        with get_user_media_lock(current_user.id):
-            return repo.clear_theme_background_asset(current_user.id, theme_id, slot)
+    ), get_user_media_lock(current_user.id):
+        return repo.clear_theme_background_asset(current_user.id, theme_id, slot)

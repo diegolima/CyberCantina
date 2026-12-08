@@ -1,17 +1,17 @@
 ---
 feature: audit-phase2d-non-campaign-router-errors
-target_version: TBD
+target_version: 0.104.0
 epic: engineering-hardening-and-guardrails
 github_issue: 19
 document_type: frd
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 2D: Non-Campaign Router Error Hygiene Sweep (`F3` Part 2)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.104.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#19](https://github.com/diegolima/CyberCantina/issues/19)
 
@@ -19,7 +19,7 @@ last_updated: 2026-12-08
 
 ## 1. Problem Statement
 
-While Phase 2B (`#17`) introduces `backend/app/errors.py` (`AppDomainError`) and eliminates raw exception leakage across `backend/app/routers/campaign_routes/`, **`108` raw exception exposure sites** (`detail=str(exc)` and `detail=f"...{exc}"`) still remain across **`11` non-campaign router files (`97` sites)** and **`backend/app/dependencies.py` (`11` sites)**:
+While Phase 2B (`#17`) introduces `backend/app/errors.py` (`AppDomainError`) and eliminates raw exception leakage across `backend/app/routers/campaign_routes/`, **`111` raw exception exposure sites** (`detail=str(exc)`, `detail=f"...{exc}"`, and nested `UrlBlockedError` `str(exc)` dict/field payloads) still remain across **`11` non-campaign router files (`100` sites)** and **`backend/app/dependencies.py` (`11` sites)**:
 
 | File | Exposure Sites | Highlights |
 |---|---:|---|
@@ -28,13 +28,13 @@ While Phase 2B (`#17`) introduces `backend/app/errors.py` (`AppDomainError`) and
 | `app/routers/auth.py` | `11` | `KeyError` (`404`) and `ValueError` (`400`) |
 | `app/routers/prompts.py` | `11` | `KeyError` (`404`), `ValueError` (`400`), `PermissionError` (`403`) |
 | `app/routers/themes.py` | `7` | `ValueError` (`400`) and `PermissionError -> 400` (`141`, `164`, `256`, `278`) |
-| `app/routers/providers.py` | `4` | `ProviderNameConflictError` (`409`) and `ValueError` (`422`) |
+| `app/routers/providers.py` | `7` | `ProviderNameConflictError` (`409`), `ValueError` (`422`), and `UrlBlockedError` `str(exc)` (`129`, `139`, `510`) |
 | `app/routers/media.py` | `3` | `PathTraversalError` (`403`) and `ValueError` (`400`) at lines `58`, `67`, `69` |
 | `app/routers/personas.py` | `3` | `KeyError` (`404`) and `ValueError` (`400`) |
 | `app/routers/settings.py` | `2` | `UrlBlockedError` (`422`, line `108`) and `ProviderUnavailableError` (`409`, line `118`); note line `265` formats curated `{exc.code}` |
 | `app/routers/admin_housekeeping.py` | `2` | `JobNotFoundError` (`404`) and `JobAlreadyRunningError` (`409`) |
 | `app/routers/admin_messages.py` | `1` | `ValueError` (`400`, line `105`) |
-| `app/dependencies.py` | `11` | `PathTraversalError` (`403`) & `ValueError` (`400`) across `5` `safe_resolve_*_media_path` / `safe_resolve_asset_path` helpers (`528–615`, `10` sites) plus `process_uploaded_image` (`762`, `1` site) |
+| `app/dependencies.py` | `11` | `PathTraversalError` (`403`) & `ValueError` (`400`) across `5` `safe_resolve_*_media_path` / `safe_resolve_asset_path` helpers (`528–615`, `10` sites) plus `render_webp_bytes` (`753`, `1` site) |
 
 *(Note: `enrich.py`, `import_export.py`, `local_relay.py`, `mechanics.py`, and `notes.py` already have `0` HTTP `detail=str(exc)` exposures.)*
 
@@ -69,7 +69,7 @@ While Phase 2B (`#17`) introduces `backend/app/errors.py` (`AppDomainError`) and
   - `app/wizards/` (if promoting `sillytavern_parser.py` errors to `DomainBadRequestError`): add `"app.errors"` to `app.wizards` `depends_on` in `backend/tach.toml`. Keep `app/dependencies.py` free of `app.routers.error_boundary` / `app.errors` imports (`app.dependencies` is imported by routers; importing `error_boundary` would create a cycle) by raising curated `HTTPException` directly in `app/dependencies.py`.
 - **`app.security` remains dependency-free (`depends_on = []`):**
   - Add `.user_message` on `UrlBlockedError` (`app/security/url_policy.py`) carrying the curated user-facing policy message (`settings.py:108`), without importing `app.errors` in `app/security`.
-  - Map `PathTraversalError` / `ValueError` in `app/dependencies.py` (`528–615`), `app/routers/media.py` (`58, 67, 69`), and `app/routers/characters.py` (`503, 505`), plus `process_uploaded_image` (`app/dependencies.py:762`), via static curated messages (`"Access denied: invalid media path."` / `"Invalid media path parameters."` / `"Invalid image format."`), logging `sanitize_log_value(str(exc))` server-side only.
+  - Map `PathTraversalError` / `ValueError` in `app/dependencies.py` (`528–615`), `app/routers/media.py` (`58, 67, 69`), and `app/routers/characters.py` (`503, 505`), plus `render_webp_bytes` (`app/dependencies.py:753`), via static curated messages (`"Access denied: invalid media path."` / `"Invalid media path parameters."` / `"Invalid image format."`), logging `sanitize_log_value(str(exc))` server-side only.
 - **`ProviderUnavailableError` (`settings.py:118`):** Map `exc.code` via curated status/message lookup (never exposing `exc.detail` / raw provider exception strings).
 - **Preserve tested HTTP contracts & promote actionable repo/service validation errors:**
   - Preserve `themes.py`'s legacy `PermissionError -> 400` contract (`tests/test_themes.py:56-64` asserts `400` on built-in theme `PUT`/`DELETE`) by passing `permission_error_status=400, forbidden_detail="Built-in themes cannot be modified or deleted."` to `http_error_boundary` while keeping `PermissionError` in `app/db/repos/themes.py`.
@@ -77,7 +77,7 @@ While Phase 2B (`#17`) introduces `backend/app/errors.py` (`AppDomainError`) and
   - Audit remaining repo/service `ValueError` / `PermissionError` callers across `auth.py`, `prompts.py`, `themes.py`, `personas.py`, `providers.py`, `admin_messages.py`, `worlds.py`, and `characters.py`, promoting intentional user-facing domain messages (e.g., duplicate username / password policy, read-only built-in theme/prompt guards, SillyTavern parsing errors, non-empty container/location constraints) to `DomainBadRequestError` / `DomainConflictError` / `DomainForbiddenError` while blocking arbitrary raw `ValueError`/`KeyError` leakage through `http_error_boundary`.
 
 ### C. Zero Raw Exception Leakage Across Non-Campaign Routers & `dependencies.py`
-- Migrate all `97` sites across `worlds.py` (`28`), `characters.py` (`25`), `auth.py` (`11`), `prompts.py` (`11`), `themes.py` (`7`), `providers.py` (`4`), `media.py` (`3`), `personas.py` (`3`), `settings.py` (`2`), `admin_housekeeping.py` (`2`), `admin_messages.py` (`1`) AND all `11` sites in `app/dependencies.py` (`528–615` + `762`).
+- Migrate all `100` sites across `worlds.py` (`28`), `characters.py` (`25`), `auth.py` (`11`), `prompts.py` (`11`), `themes.py` (`7`), `providers.py` (`7`), `media.py` (`3`), `personas.py` (`3`), `settings.py` (`2`), `admin_housekeeping.py` (`2`), `admin_messages.py` (`1`) AND all `11` sites in `app/dependencies.py` (`528–615` + `753`).
 - Replace the `4` `except Exception -> 502` sites (`worlds.py:107, 124`, `characters.py:189, 233`) with sanitized server-side logging + curated `502` `detail` strings (`HTTPException` and `AppDomainError` explicitly re-raised before `except Exception`).
 - **Acceptance:** `rg -Pn "(?<![A-Za-z0-9_])detail\s*=\s*(str\(|f[\"'][^\"']*\{(exc|e)\})" backend/app/routers/ backend/app/dependencies.py` returns **`0` matches** (once Phase 2B is merged; word-boundary avoids false-positives on `internal_detail=str(exc)` and `settings.py:265` `{exc.code}`).
 

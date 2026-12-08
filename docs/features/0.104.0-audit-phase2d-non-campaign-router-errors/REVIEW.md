@@ -1,11 +1,11 @@
 ---
 feature: audit-phase2d-non-campaign-router-errors
-target_version: TBD
+target_version: 0.104.0
 epic: engineering-hardening-and-guardrails
 github_issue: 19
 document_type: review
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Pre-Implementation Adversarial Review
@@ -39,8 +39,8 @@ last_updated: 2026-12-08
 - **Mitigation:** Keep `PathTraversalError` and `UrlBlockedError` in `app.security` free of `app.errors` imports (expose `.user_message: str` on `UrlBlockedError`); keep `app/dependencies.py` raising curated `HTTPException` directly without importing `app.routers.error_boundary` or `app.errors`; add `"app.errors"` to `app.housekeeping` and (if `sillytavern_parser.py` is promoted) `app.wizards` in `backend/tach.toml` (wired into Stages 1–3).
 
 ### Trap 6: Media Path & Image Format Leakage in `dependencies.py`, `media.py`, and `characters.py`
-- **Problem:** `app/dependencies.py:528–615` (`10` sites across `5` `safe_resolve_*` helpers), `app/dependencies.py:762` (`process_uploaded_image` emitting `detail=f"Invalid image format: {exc}"`), `media.py:58,67,69`, and `characters.py:503,505` expose raw exception details (`11` sites in `dependencies.py`, `108` total).
-- **Mitigation:** Extract one shared helper `_resolve_media_path_or_http(...)` in `app/dependencies.py` (logging sanitized `str(exc)` server-side and raising `"Access denied: invalid media path."` / `"Invalid media path parameters."`), update `process_uploaded_image` (`762`) to log sanitized `str(exc)` and raise curated `"Invalid image format."`, and apply matching static curated messages in `media.py` and `characters.py` (wired into Stages 1–3).
+- **Problem:** `app/dependencies.py:528–615` (`10` sites across `5` `safe_resolve_*` helpers), `app/dependencies.py:753` (`render_webp_bytes` emitting `detail=f"Invalid image format: {exc}"`), `media.py:58,67,69`, and `characters.py:503,505` expose raw exception details (`11` sites in `dependencies.py`, `111` total).
+- **Mitigation:** Extract one shared helper `_resolve_media_path_or_http(...)` in `app/dependencies.py` (logging sanitized `str(exc)` server-side and raising `"Access denied: invalid media path."` / `"Invalid media path parameters."`), update `render_webp_bytes` (`753`) to log sanitized `str(exc)` and raise curated `"Invalid image format."`, and apply matching static curated messages in `media.py` and `characters.py` (wired into Stages 1–3).
 
 ### Trap 7: Code-Budget Caps (`characters.py`, `dependencies.py`) & Baseline Graduation
 - **Problem:** `backend/app/routers/characters.py` (`936` cap; `wizard_import_sillytavern_card` at `153` cap) and `backend/app/dependencies.py` (`858` cap) are grandfathered in `scripts/code_budget_baseline.json`. Consolidating `dependencies.py` or trimming `wizard_import_sillytavern_card` by `>= 3` lines drops them below global caps (`800` file LOC / `150` function LOC), causing `--check-clean-caps` to fail until `scripts/code_budget_baseline.json` is ratcheted.

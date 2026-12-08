@@ -12,11 +12,20 @@ from app.db.repos.user_model_settings import UserModelSettingsMixin
 from app.errors import DomainBadRequestError
 
 
-def _check_auth_field(validator, raw: str) -> str:
+def _check_username(raw: str) -> str:
     try:
-        return validator(raw)
+        return validate_username_value(raw)
     except ValueError as exc:
-        raise DomainBadRequestError(str(exc)) from exc
+        msg = "Username cannot be empty." if not raw.strip() else "Username must be 2-32 characters using letters, numbers, '.', '_', or '-' (starting with a letter or digit)."
+        raise DomainBadRequestError(msg, internal_detail=str(exc)) from exc
+
+
+def _check_display_name(raw: str) -> str:
+    try:
+        return validate_display_name_value(raw)
+    except ValueError as exc:
+        msg = "Display name cannot be empty." if not raw.strip() else "Display name must be 1-64 characters and cannot contain control characters."
+        raise DomainBadRequestError(msg, internal_detail=str(exc)) from exc
 
 
 class AuthUsersMixin(UserModelSettingsMixin):
@@ -77,8 +86,8 @@ class AuthUsersMixin(UserModelSettingsMixin):
         role: UserRole = "user",
         user_id: str | None = None,
     ) -> UserProfile:
-        clean_username = _check_auth_field(validate_username_value, username)
-        clean_display = _check_auth_field(validate_display_name_value, display_name) if (display_name and display_name.strip()) else clean_username
+        clean_username = _check_username(username)
+        clean_display = _check_display_name(display_name) if (display_name and display_name.strip()) else clean_username
         u_id = user_id or f"user_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
 
@@ -200,7 +209,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         return [self.get_user_by_id(r["id"]) for r in rows]
 
     def update_user_display_name(self, user_id: str, display_name: str) -> UserProfile:
-        clean_name = _check_auth_field(validate_display_name_value, display_name)
+        clean_name = _check_display_name(display_name)
         now = utc_now_iso()
         conn = self._connect()
         try:
@@ -216,7 +225,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         return self.get_user_by_id(user_id)
 
     def update_user_username(self, user_id: str, new_username: str) -> UserProfile:
-        clean_username = _check_auth_field(validate_username_value, new_username)
+        clean_username = _check_username(new_username)
         now = utc_now_iso()
         conn = self._connect()
         try:
@@ -760,10 +769,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
                 except ValueError:
                     should_touch_user = True
             if should_touch_user:
-                conn.execute(
-                    "UPDATE users SET last_active_at = ? WHERE id = ?",
-                    (now_iso, user_id),
-                )
+                conn.execute("UPDATE users SET last_active_at = ? WHERE id = ?", (now_iso, user_id))
             if should_touch_session or should_touch_user:
                 conn.commit()
         finally:
@@ -788,15 +794,9 @@ class AuthUsersMixin(UserModelSettingsMixin):
         conn = self._connect()
         try:
             if except_session_hash:
-                conn.execute(
-                    "DELETE FROM user_sessions WHERE user_id = ? AND id != ?",
-                    (user_id, except_session_hash),
-                )
+                conn.execute("DELETE FROM user_sessions WHERE user_id = ? AND id != ?", (user_id, except_session_hash))
             else:
-                conn.execute(
-                    "DELETE FROM user_sessions WHERE user_id = ?",
-                    (user_id,),
-                )
+                conn.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
             conn.commit()
         finally:
             conn.close()
