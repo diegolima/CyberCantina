@@ -104,6 +104,13 @@ from app.routers.campaign_routes.schemas_and_gate import (  # noqa: F401
     CampaignTurnGate,
     campaign_turn_gate,
 )
+from app.routers.campaign_routes.guards import (  # noqa: F401
+    arequire_owned_campaign,
+    campaign_error_boundary,
+    campaign_turn_lock,
+    owned_campaign_turn_lock,
+    require_owned_campaign,
+)
 from app.routers.campaign_routes.crud_and_state import (  # noqa: F401
     list_campaigns,
     create_campaign,

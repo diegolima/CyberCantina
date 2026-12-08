@@ -9,6 +9,13 @@ Submodules:
 
 from __future__ import annotations
 
+from app.routers.campaign_routes.guards import (
+    arequire_owned_campaign,
+    campaign_error_boundary,
+    campaign_turn_lock,
+    owned_campaign_turn_lock,
+    require_owned_campaign,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     logger,
     router,
@@ -129,7 +136,12 @@ __all__ = [
     "CampaignLoreRevealRequest",
     "CampaignMajorEventUpdateRequest",
     "CampaignTurnGate",
+    "arequire_owned_campaign",
+    "campaign_error_boundary",
     "campaign_turn_gate",
+    "campaign_turn_lock",
+    "owned_campaign_turn_lock",
+    "require_owned_campaign",
     "list_campaigns",
     "create_campaign",
     "add_campaign_character",

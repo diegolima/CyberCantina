@@ -21,6 +21,7 @@ from app.db.repos.worlds.save_from_campaign_materialize import (
     compute_base_world_delta,
 )
 from app.engine.movement import compute_non_secret_reachable_location_ids
+from app.errors import DomainBadRequestError
 from app.schemas.character import coerce_item_list
 from app.schemas.world import (
     CampaignSaveWorldBrokenArtifactLink,
@@ -34,7 +35,7 @@ from app.schemas.world import (
 )
 
 
-class SaveWorldValidationError(ValueError):
+class SaveWorldValidationError(DomainBadRequestError):
     """Domain validation error carrying a safe user-facing HTTP detail message."""
 
     def __init__(self, user_message: str) -> None:

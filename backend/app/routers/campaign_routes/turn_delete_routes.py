@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, Query
 
 from app.auth import get_current_user
-from app.db.repos.chapters import ChapterBoundaryConflictError
 from app.dependencies import get_repo
+from app.routers.campaign_routes.guards import (
+    campaign_error_boundary,
+    owned_campaign_turn_lock,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     _resolve_facade_attr,
-    campaign_turn_gate,
     router,
 )
 from app.schemas.auth import UserProfile
@@ -35,7 +37,10 @@ def preview_campaign_turn_subtree_delete(
     current_user: UserProfile = Depends(get_current_user),
 ) -> TurnDeletePreviewResponse:
     """Compute a read-only blast-radius preview for deleting a Branch Graph turn subtree."""
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign or turn not found.",
+        bad_request_detail="Cannot delete the root opening scene turn.",
+    ):
         return _resolve_facade_attr("get_repo", get_repo)().preview_turn_subtree_delete(
             campaign_id,
             turn_id,
@@ -43,12 +48,6 @@ def preview_campaign_turn_subtree_delete(
             include_anchored_swipes=include_anchored_swipes,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400, detail="Cannot delete the root opening scene turn."
-        ) from exc
 
 
 @router.post(
@@ -63,28 +62,20 @@ async def delete_campaign_turn_subtree(
 ) -> CampaignStateBundle:
     """Atomically delete a turn subtree (or alternate branch) under the campaign concurrency lock."""
     payload = req or TurnSubtreeDeleteRequest()
-    repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
-        await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
-
-    gate = _resolve_facade_attr("campaign_turn_gate", campaign_turn_gate)
-    async with gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or turn not found.",
+    ) as (repo, _campaign):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or turn not found.",
+            bad_request_detail="Cannot delete the root opening scene turn.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().delete_turn_subtree,
+                repo.delete_turn_subtree,
                 campaign_id,
                 turn_id,
                 scope=payload.scope,
                 include_anchored_swipes=payload.include_anchored_swipes,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail="Cannot delete the root opening scene turn."
-            ) from exc

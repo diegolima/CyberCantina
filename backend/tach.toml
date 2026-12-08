@@ -15,6 +15,10 @@ path = "app.security"
 depends_on = []
 
 [[modules]]
+path = "app.errors"
+depends_on = []
+
+[[modules]]
 path = "app.prompts"
 depends_on = []
 
@@ -46,6 +50,7 @@ depends_on = [
     "app.engine.affective_engine",
     "app.engine.movement",
     "app.engine.parties",
+    "app.errors",
     "app.prompts",
     "app.providers",
     "app.schemas",
@@ -515,6 +520,7 @@ depends_on = [
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
     "app.engine.world_clock",
+    "app.errors",
     "app.housekeeping",
     "app.prompts",
     "app.providers",
@@ -532,6 +538,7 @@ depends_on = [
     "app.db",
     "app.dependencies",
     "app.engine.llm_client",
+    "app.errors",
     "app.housekeeping",
     "app.providers",
     "app.routers",

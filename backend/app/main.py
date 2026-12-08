@@ -10,10 +10,12 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app import config
 from app.auth import get_current_user, get_optional_user
 from app.config import settings
+from app.errors import AppDomainError
 from app.providers.local_relay import local_relay_hub, relay_tab_context, relay_user_context
 from app.providers.probe import probe_service, probe_system_providers
 from app.providers.seeder import (
@@ -239,6 +241,18 @@ def create_app() -> FastAPI:
         finally:
             relay_user_context.reset(user_token)
             relay_tab_context.reset(tab_token)
+
+    @app_instance.exception_handler(AppDomainError)
+    async def handle_app_domain_error(request: Request, exc: AppDomainError) -> JSONResponse:
+        if exc.internal_detail:
+            logger.warning(
+                "Domain error on %s %s (%d): %s",
+                sanitize_log_value(request.method),
+                sanitize_log_value(request.url.path),
+                exc.status_code,
+                sanitize_log_value(exc.internal_detail),
+            )
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.public_detail})
 
     # Register modular domain routers
     app_instance.include_router(auth_router)

@@ -43,6 +43,9 @@ from app.schemas.turn import CampaignStateBundle, Phase5ProgressEvent, TurnNodeR
 from app.schemas.world import is_edge_revealed
 from app.security.log_sanitize import sanitize_log_value
 
+_DEFAULT_GET_REPO = get_repo
+_DEFAULT_CAMPAIGN_TURN_GATE = campaign_turn_gate
+
 
 def _attach_optional_prompt_kwargs(
     phase5_runner: Any,
@@ -388,10 +391,15 @@ async def execute_retry_turn_phase5(
     current_user: UserProfile,
 ) -> CampaignStateBundle:
     """Retry Phase 5 post-turn Clerk reconciliation for a saved turn whose finalization failed."""
-    repo = resolve_turn_attr("get_repo", get_repo)()
+    repo = resolve_turn_attr("get_repo", _DEFAULT_GET_REPO)()
+    try:
+        await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=current_user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
+    gate = resolve_turn_attr("campaign_turn_gate", _DEFAULT_CAMPAIGN_TURN_GATE)
     telemetry_tok = active_turn_telemetry.set(TurnTelemetryCollector())
     try:
-        async with campaign_turn_gate.lock_for(campaign_id):
+        async with gate.lock_for(campaign_id):
             try:
                 campaign = repo.get_campaign(campaign_id, owner_id=current_user.id)
                 saved_turn = repo.get_turn_node(turn_id)

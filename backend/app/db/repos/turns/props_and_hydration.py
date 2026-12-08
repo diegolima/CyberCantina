@@ -13,6 +13,7 @@ from app.db.repos.base import (
     _parse_join_meta_json,
     _parse_movement_plan_json,
 )
+from app.errors import DomainBadRequestError
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import PartyRecord
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
@@ -452,9 +453,9 @@ class TurnsHydrationMixin:
                 f"Turn node '{turn_id}' not found in campaign '{campaign_id}'"
             )
         if turn.depth_index == 0:
-            raise ValueError("Turn #0 cannot be bookmarked.")
+            raise DomainBadRequestError("Turn #0 cannot be bookmarked.")
         if turn.actor_id == "__arrival__":
-            raise ValueError("Map-move turns cannot be bookmarked.")
+            raise DomainBadRequestError("Map-move turns cannot be bookmarked.")
 
         updates: list[str] = []
         params: list[Any] = []

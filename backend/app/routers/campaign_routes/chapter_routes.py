@@ -12,7 +12,6 @@ from pydantic import BaseModel
 
 from app.auth import get_current_user
 from app.config import settings
-from app.db.repository import ChapterBoundaryConflictError
 from app.dependencies import (
     get_repo,
     resolve_chapter_profile,
@@ -37,6 +36,7 @@ from app.engine.model_router import (
     resolve_fallback_rule,
 )
 from app.engine.phase2_context import resolve_actor_context_ceiling
+from app.errors import DomainNotFoundError
 from app.providers.local_relay import (
     RelayRemoteError,
     RelayUnavailableError,
@@ -44,9 +44,13 @@ from app.providers.local_relay import (
     relay_user_context,
 )
 from app.providers.resolver import ProviderUnavailableError
+from app.routers.campaign_routes.guards import (
+    campaign_error_boundary,
+    campaign_turn_lock,
+    owned_campaign_turn_lock,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     _resolve_facade_attr,
-    campaign_turn_gate,
     logger,
     router,
 )
@@ -202,17 +206,14 @@ def estimate_campaign_chapter(
 ) -> ChapterEstimateResponse:
     """Validate the next contiguous chapter range and estimate token/chunk requirements."""
     repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign not found.",
+        bad_request_detail="Invalid chapter range request.",
+    ):
         bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
         _start, _end, turn_slice = repo.validate_next_chapter_span(
             campaign_id, req.end_turn_id, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ChapterBoundaryConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     eff = _resolve_facade_attr("resolve_effective_models", resolve_effective_models)(current_user.id)
     try:
@@ -263,9 +264,15 @@ async def create_campaign_chapter(
     current_user: UserProfile = Depends(get_current_user),
 ) -> ChapterCreateResponse:
     """Create the next contiguous chapter on the active branch."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or turn not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or turn not found.",
+            bad_request_detail="Invalid chapter creation request.",
+        ):
             chapter, bundle = await asyncio.to_thread(
                 repo.create_campaign_chapter,
                 campaign_id,
@@ -280,12 +287,6 @@ async def create_campaign_chapter(
                 generate=req.generate,
             )
             return ChapterCreateResponse(chapter=chapter, bundle=bundle)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/chapters/{chapter_id}/generate/stream")
@@ -300,7 +301,7 @@ async def stream_campaign_chapter_generation(
     try:
         bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise DomainNotFoundError("Campaign not found.", internal_detail=str(exc)) from exc
 
     chapter = next((c for c in bundle.chapters if c.id == chapter_id), None)
     if chapter is None:
@@ -327,7 +328,7 @@ async def stream_campaign_chapter_generation(
     active_llm = _resolve_facade_attr("llm_client", llm_client)
     tab_id = relay_tab_context.get()
 
-    async with campaign_turn_gate.lock_for(campaign_id):
+    async with campaign_turn_lock(campaign_id):
         await asyncio.to_thread(
             repo.update_campaign_chapter_generation,
             campaign_id,
@@ -394,7 +395,7 @@ async def stream_campaign_chapter_generation(
                             yield _sse_packet("metadata", {"title": final_title, "summary": final_summary})
                         elif ev_type == "complete":
                             final_prose = str(evt.get("novel_prose") or "".join(streamed_parts)).strip()
-                            async with campaign_turn_gate.lock_for(campaign_id):
+                            async with campaign_turn_lock(campaign_id):
                                 await asyncio.to_thread(
                                     repo.update_campaign_chapter_generation,
                                     campaign_id,
@@ -452,7 +453,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(exc.reason_code),
             )
             msg = format_strict_routing_user_message(exc.rule_name, exc.reason_code)
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -468,7 +469,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(chapter_id),
             )
             msg = "The selected model's safety filter blocked this chapter. Choose another routing rule or configure a safety fallback rule."
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -480,7 +481,7 @@ async def stream_campaign_chapter_generation(
         except asyncio.CancelledError:
             partial = "".join(streamed_parts).strip()
             preserve_prose = partial if len(partial) >= 80 else chapter.novel_prose
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -496,7 +497,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(campaign_id),
             )
             msg = "Browser inference relay is not connected. Keep this browser tab open and check your provider in Profile."
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -512,7 +513,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(campaign_id),
             )
             msg = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -528,7 +529,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(campaign_id),
             )
             msg = "The configured Prose LLM provider is unavailable. Check your provider settings."
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -543,7 +544,7 @@ async def stream_campaign_chapter_generation(
                     turn_slice, bundle, chapter_number=chapter.chapter_number
                 )
                 use_title = chapter.title.strip() if keep_title else fb_title
-                async with campaign_turn_gate.lock_for(campaign_id):
+                async with campaign_turn_lock(campaign_id):
                     await asyncio.to_thread(
                         repo.update_campaign_chapter_generation,
                         campaign_id,
@@ -572,7 +573,7 @@ async def stream_campaign_chapter_generation(
             )
             msg = "Chapter generation failed. Check your model provider or edit the chapter manually."
             partial = "".join(streamed_parts).strip()
-            async with campaign_turn_gate.lock_for(campaign_id):
+            async with campaign_turn_lock(campaign_id):
                 await asyncio.to_thread(
                     repo.update_campaign_chapter_generation,
                     campaign_id,
@@ -597,9 +598,15 @@ async def update_campaign_chapter(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Manually edit a chapter's title, one-line summary, or Markdown novel prose."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or chapter not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or chapter not found.",
+            bad_request_detail="Invalid chapter content update.",
+        ):
             return await asyncio.to_thread(
                 repo.update_campaign_chapter_content,
                 campaign_id,
@@ -609,12 +616,6 @@ async def update_campaign_chapter(
                 summary=req.summary,
                 novel_prose=req.novel_prose,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch("/api/campaigns/{campaign_id}/chapters/{chapter_id}/boundary", response_model=CampaignStateBundle)
@@ -625,9 +626,15 @@ async def update_campaign_chapter_boundary(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Move a chapter's closing boundary while keeping active-branch chapters contiguous."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign, chapter, or turn not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign, chapter, or turn not found.",
+            bad_request_detail="Invalid chapter boundary update.",
+        ):
             return await asyncio.to_thread(
                 repo.update_campaign_chapter_boundary,
                 campaign_id,
@@ -635,12 +642,6 @@ async def update_campaign_chapter_boundary(
                 req.end_turn_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/chapters/{chapter_id}/split", response_model=CampaignStateBundle)
@@ -651,9 +652,15 @@ async def split_campaign_chapter(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Split an existing chapter into two contiguous chapters after an interior turn."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign, chapter, or turn not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign, chapter, or turn not found.",
+            bad_request_detail="Invalid chapter split request.",
+        ):
             return await asyncio.to_thread(
                 repo.split_campaign_chapter,
                 campaign_id,
@@ -661,12 +668,6 @@ async def split_campaign_chapter(
                 req.split_after_turn_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/chapters/{chapter_id}/merge", response_model=CampaignStateBundle)
@@ -677,9 +678,15 @@ async def merge_campaign_chapters(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Merge a chapter with its immediate previous or next neighbor on the active branch."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or chapter not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or chapter not found.",
+            bad_request_detail="Invalid chapter merge request.",
+        ):
             return await asyncio.to_thread(
                 repo.merge_campaign_chapters,
                 campaign_id,
@@ -687,12 +694,6 @@ async def merge_campaign_chapters(
                 req.merge_with,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/chapters/{chapter_id}", response_model=CampaignStateBundle)
@@ -702,18 +703,18 @@ async def delete_campaign_chapter(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Reopen/delete the latest closed chapter on the active branch without deleting turns."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or chapter not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or chapter not found.",
+            bad_request_detail="Invalid chapter deletion request.",
+        ):
             return await asyncio.to_thread(
                 repo.delete_latest_campaign_chapter,
                 campaign_id,
                 chapter_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc

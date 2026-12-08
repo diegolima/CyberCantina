@@ -7,6 +7,7 @@ import uuid
 from typing import Literal
 
 from app.db.repos.base import utc_now_iso
+from app.errors import DomainConflictError
 from app.schemas.chapter import (
     CampaignChapterRecord,
     ChapterLengthPreset,
@@ -17,7 +18,7 @@ from app.schemas.chapter import (
 from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
 
 
-class ChapterBoundaryConflictError(ValueError):
+class ChapterBoundaryConflictError(DomainConflictError):
     """Raised when a chapter contiguity, reopen, or turn-deletion boundary rule is violated."""
 
 

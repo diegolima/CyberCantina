@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 
 from app.auth import get_current_user
-from app.db.repository import UNSET, DuplicatePersonaItemError
-from app.dependencies import get_repo
+from app.db.repository import UNSET
+from app.routers.campaign_routes.guards import (
+    campaign_error_boundary,
+    owned_campaign_turn_lock,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     PersonaItemActionRequest,
-    _resolve_facade_attr,
-    campaign_turn_gate,
     router,
 )
 from app.schemas.auth import UserProfile
@@ -26,18 +27,15 @@ async def mutate_campaign_persona_item(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Equip, unequip, remove, add, or update a player persona item on the active leaf turn (applies next turn)."""
-    repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
-        await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Campaign not found.") from exc
-
     fields_set = req.model_fields_set
-    gate = _resolve_facade_attr("campaign_turn_gate", campaign_turn_gate)
-    async with gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _campaign):
+        with campaign_error_boundary(
+            not_found_detail="Campaign, turn, or persona item not found.",
+            bad_request_detail="Invalid persona item update request.",
+            conflict_detail="An item with that name already exists in that section.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().mutate_campaign_persona_item,
+                repo.mutate_campaign_persona_item,
                 campaign_id,
                 item=req.item,
                 item_id=req.item_id,
@@ -53,16 +51,3 @@ async def mutate_campaign_persona_item(
                 ),
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404, detail="Campaign, turn, or persona item not found."
-            ) from exc
-        except DuplicatePersonaItemError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail="An item with that name already exists in that section.",
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail="Invalid persona item update request."
-            ) from exc

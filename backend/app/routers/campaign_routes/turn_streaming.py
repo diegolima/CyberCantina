@@ -68,6 +68,7 @@ from app.schemas.turn import CampaignStateBundle, TurnSubmitRequest
 from app.security.log_sanitize import sanitize_log_value
 
 _DEFAULT_GET_REPO = get_repo
+_DEFAULT_CAMPAIGN_TURN_GATE = campaign_turn_gate
 
 __all__ = [
     "_Phase4QueueItem",
@@ -107,7 +108,8 @@ async def _execute_turn_stream_events(
     """Serialize per-campaign turn execution through CampaignTurnGate until Phase 5 commits."""
     telemetry_tok = active_turn_telemetry.set(TurnTelemetryCollector())
     try:
-        async with campaign_turn_gate.lock_for(campaign_id):
+        gate = resolve_turn_attr("campaign_turn_gate", _DEFAULT_CAMPAIGN_TURN_GATE)
+        async with gate.lock_for(campaign_id):
             async with contextlib.aclosing(
                 _execute_turn_stream_events_unlocked(
                     campaign_id, req, owner_id=owner_id
@@ -154,6 +156,9 @@ async def stream_campaign_turn(
 ) -> StreamingResponse:
     """SSE endpoint streaming Phase 1, Phase 3 (<cognition> + prose), and Phase 4 updates."""
     repo = resolve_turn_attr("get_repo", _DEFAULT_GET_REPO)()
+    exec_stream_fn = resolve_turn_attr(
+        "_execute_turn_stream_events", _DEFAULT_EXECUTE_TURN_STREAM_EVENTS
+    )
     try:
         campaign = repo.get_campaign(campaign_id, owner_id=current_user.id)
         parent_id = req.parent_turn_id or campaign.active_leaf_turn_id
@@ -161,13 +166,25 @@ async def stream_campaign_turn(
             parent_turn = repo.get_turn_node(parent_id)
             if parent_turn.campaign_id == campaign.id:
                 _assert_parent_turn_finalized(parent_turn)
-    except KeyError:
-        pass
+    except KeyError as exc:
+        if exec_stream_fn is _DEFAULT_EXECUTE_TURN_STREAM_EVENTS:
+            err_frame = _format_sse_error_event(campaign_id, exc)
+
+            async def _err_stream() -> AsyncIterator[str]:
+                if err_frame is not None:
+                    yield err_frame
+
+            return StreamingResponse(
+                _err_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                },
+            )
 
     async def _sse_generator() -> AsyncIterator[str]:
-        exec_stream_fn = resolve_turn_attr(
-            "_execute_turn_stream_events", _DEFAULT_EXECUTE_TURN_STREAM_EVENTS
-        )
         try:
             async for packet in exec_stream_fn(
                 campaign_id, req, owner_id=current_user.id
@@ -204,6 +221,12 @@ async def submit_campaign_turn_sync(
         "_execute_turn_stream_events", _DEFAULT_EXECUTE_TURN_STREAM_EVENTS
     )
     try:
+        if exec_stream_fn is _DEFAULT_EXECUTE_TURN_STREAM_EVENTS:
+            await asyncio.to_thread(
+                resolve_turn_attr("get_repo", _DEFAULT_GET_REPO)().get_campaign,
+                campaign_id,
+                owner_id=current_user.id,
+            )
         async for _packet in exec_stream_fn(
             campaign_id, req, owner_id=current_user.id
         ):

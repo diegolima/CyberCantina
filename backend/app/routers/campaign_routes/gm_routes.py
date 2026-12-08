@@ -10,7 +10,6 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from app.auth import get_current_user
-from app.db.repository import ForbiddenMovementPlanError
 from app.dependencies import (
     get_repo,
     resolve_effective_models,
@@ -31,15 +30,20 @@ from app.engine.gm_talk import (
 from app.engine.gm_tools import mask_gm_movement_proposals_for_player, run_gm_tool_loop
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.movement import compute_non_secret_reachable_location_ids
+from app.errors import DomainBadRequestError
 from app.providers.local_relay import (
     RelayRemoteError,
     RelayUnavailableError,
     relay_tab_context,
     relay_user_context,
 )
+from app.routers.campaign_routes.guards import (
+    campaign_error_boundary,
+    owned_campaign_turn_lock,
+    require_owned_campaign,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     _resolve_facade_attr,
-    campaign_turn_gate,
     logger,
     router,
 )
@@ -572,7 +576,9 @@ async def draft_campaign_gm_codex_entry(
     except KeyError:
         raise HTTPException(status_code=404, detail="Target GM message was not found on the active branch.") from None
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise DomainBadRequestError(
+            "Invalid GM Codex draft request.", internal_detail=str(exc)
+        ) from exc
     except RelayUnavailableError:
         raise HTTPException(
             status_code=503,
@@ -607,11 +613,7 @@ def update_campaign_gm_proposal(
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, object]:
     """Update a pending GM Codex proposal status (e.g. deterministic cancellation)."""
-    repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
-        repo.get_campaign(campaign_id, owner_id=current_user.id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
+    repo, _ = require_owned_campaign(campaign_id, current_user.id)
 
     updated = repo.update_gm_proposal_status(campaign_id, proposal_id, req.status)
     if updated is None:
@@ -627,12 +629,11 @@ async def confirm_campaign_gm_movement_proposal(
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, object]:
     """Validate and apply a pending GM movement proposal onto the active leaf turn."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
-            bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _):
+        with campaign_error_boundary(not_found_detail="Campaign not found."):
+            bundle = await asyncio.to_thread(
+                repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id
+            )
 
         valid_turn_ids = {t.id for t in bundle.active_branch_turns}
         found = repo.get_gm_movement_proposal(
@@ -670,7 +671,12 @@ async def confirm_campaign_gm_movement_proposal(
             )
 
         eff_draft, repo_kwargs = eff_draft.normalized_for_confirmation()
-        try:
+        with campaign_error_boundary(
+            not_found_detail="Target party or character no longer exists on the active turn.",
+            override_forbidden_detail="Secret route targets require GM Mode.",
+            bad_request_detail="Invalid movement plan parameters or calendar constraints.",
+            value_error_status=422,
+        ):
             target_fn = (
                 repo.update_party_movement_plan
                 if eff_draft.unit_kind == "party"
@@ -683,21 +689,6 @@ async def confirm_campaign_gm_movement_proposal(
                 **repo_kwargs,
                 owner_id=current_user.id,
             )
-        except KeyError:
-            raise HTTPException(
-                status_code=404,
-                detail="Target party or character no longer exists on the active turn.",
-            ) from None
-        except ForbiddenMovementPlanError:
-            raise HTTPException(
-                status_code=403,
-                detail="Secret route targets require GM Mode.",
-            ) from None
-        except ValueError:
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid movement plan parameters or calendar constraints.",
-            ) from None
 
         confirmed_prop = repo.update_gm_movement_proposal_status(
             campaign_id,
@@ -732,12 +723,11 @@ async def update_campaign_gm_movement_proposal(
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, object]:
     """Cancel a pending GM movement proposal deterministically on the active branch."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-        try:
-            bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _):
+        with campaign_error_boundary(not_found_detail="Campaign not found."):
+            bundle = await asyncio.to_thread(
+                repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id
+            )
 
         valid_turn_ids = {t.id for t in bundle.active_branch_turns}
         found = repo.get_gm_movement_proposal(

@@ -734,6 +734,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/world_clock.py` | In-world clock helpers: parsing, describing, advancing, and extracting narrative time hints. |
 
+#### `app.errors`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/errors.py` | Shared leaf domain exception hierarchy for curated HTTP error responses. |
+
 #### `app.housekeeping`
 
 | File | Summary |
@@ -809,6 +815,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/chapter_routes.py` | REST and SSE streaming endpoints for user-defined campaign chapters. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
+| `backend/app/routers/campaign_routes/guards.py` | Facade-safe campaign ownership checks, concurrency turn locks, and error curation. |
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
 | `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop and repetition diagnostics endpoint. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |

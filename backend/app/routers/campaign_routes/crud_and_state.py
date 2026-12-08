@@ -6,13 +6,7 @@ import asyncio
 from typing import Any
 
 from app.auth import get_current_user
-from app.db.repository import (
-    UNSET,
-    ChapterBoundaryConflictError,
-    CharacterAlreadyInBranchError,
-    ForbiddenMovementPlanError,
-    LeafCharacterRemovalForbiddenError,
-)
+from app.db.repository import UNSET
 from app.dependencies import (
     get_effective_user_model_settings,
     get_repo,
@@ -68,6 +62,10 @@ from fastapi import (
     Depends,
     HTTPException,
 )
+from app.routers.campaign_routes.guards import (
+    campaign_error_boundary,
+    owned_campaign_turn_lock,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     BranchCheckoutRequest,
     CampaignAddCharacterRequest,
@@ -81,7 +79,6 @@ from app.routers.campaign_routes.schemas_and_gate import (
     TurnBookmarkSummaryResponse,
     TurnBookmarkUpdateRequest,
     _resolve_facade_attr,
-    campaign_turn_gate,
     logger,
     router,
 )
@@ -289,7 +286,11 @@ async def create_campaign(
     else:
         actor_id = primary_char_id
 
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign, world, character, or location not found.",
+        bad_request_detail="Invalid campaign creation request.",
+        override_forbidden_detail="Starting routine stops are restricted to character starting locations.",
+    ):
         camp = repo.create_campaign(
             name=req.name,
             world_id=req.world_id,
@@ -308,15 +309,6 @@ async def create_campaign(
             narrative_voice=req.narrative_voice,
         )
         return repo.get_campaign_state_bundle(camp.id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ForbiddenMovementPlanError as exc:
-        raise HTTPException(
-            status_code=403,
-            detail="Starting routine stops are restricted to character starting locations.",
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/characters", response_model=CampaignStateBundle)
@@ -326,68 +318,65 @@ async def add_campaign_character(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Add an additional character to a campaign with location, initial state, and optional movement plan."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign, character, or location not found.",
+    ) as (repo, camp):
         fields_set = req.model_fields_set
 
         def _run() -> CampaignStateBundle:
-            camp = repo.get_campaign(campaign_id, owner_id=current_user.id)
             if camp.active_leaf_turn_id:
                 leaf_turn = repo.get_turn_node(camp.active_leaf_turn_id)
                 _assert_parent_turn_finalized(leaf_turn)
-            return repo.add_character_to_campaign(
-                campaign_id=campaign_id,
-                character_id=req.character_id,
-                location_id=req.location_id,
-                entry_mode=req.entry_mode,
-                arc_objective_summary=req.arc_objective_summary,
-                arc_objective_deadline=req.arc_objective_deadline,
-                arc_objective_set=("arc_objective_summary" in fields_set),
-                active_want=req.active_want,
-                active_plan=req.active_plan,
-                movement_plan_spec=(
-                    req.movement_plan.model_dump() if req.movement_plan is not None else None
-                ),
-                owner_id=current_user.id,
-            )
+            try:
+                return repo.add_character_to_campaign(
+                    campaign_id=campaign_id,
+                    character_id=req.character_id,
+                    location_id=req.location_id,
+                    entry_mode=req.entry_mode,
+                    arc_objective_summary=req.arc_objective_summary,
+                    arc_objective_deadline=req.arc_objective_deadline,
+                    arc_objective_set=("arc_objective_summary" in fields_set),
+                    active_want=req.active_want,
+                    active_plan=req.active_plan,
+                    movement_plan_spec=(
+                        req.movement_plan.model_dump() if req.movement_plan is not None else None
+                    ),
+                    owner_id=current_user.id,
+                )
+            except ValueError as exc:
+                msg = str(exc)
+                if "archived or deleted" in msg:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Archived or deleted characters cannot be added to a campaign.",
+                    ) from exc
+                if "does not belong to world" in msg:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Target location does not belong to this campaign's world.",
+                    ) from exc
+                if "present_for_stay" in msg:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Continuous-stay context is only valid when placing a character in the current location.",
+                    ) from exc
+                if "current room" in msg:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Off-screen movement plans cannot be assigned when placing a character in the current room.",
+                    ) from exc
+                raise
 
-        try:
+        with campaign_error_boundary(
+            not_found_detail="Campaign, character, or location not found.",
+            bad_request_detail="Invalid character placement or movement plan request.",
+            override_forbidden_detail="Secret locations, secret links, or link overrides require GM Mode.",
+            conflict_detail="Character is already active on this branch.",
+            value_error_status=422,
+        ):
             return await asyncio.to_thread(_run)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign, character, or location not found.") from exc
-        except CharacterAlreadyInBranchError as exc:
-            raise HTTPException(status_code=409, detail="Character is already active on this branch.") from exc
-        except ForbiddenMovementPlanError as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Secret locations, secret links, or link overrides require GM Mode.",
-            ) from exc
-        except ValueError as exc:
-            msg = str(exc)
-            if "archived or deleted" in msg:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Archived or deleted characters cannot be added to a campaign.",
-                ) from exc
-            if "does not belong to world" in msg:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Target location does not belong to this campaign's world.",
-                ) from exc
-            if "present_for_stay" in msg:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Continuous-stay context is only valid when placing a character in the current location.",
-                ) from exc
-            if "current room" in msg:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Off-screen movement plans cannot be assigned when placing a character in the current room.",
-                ) from exc
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid character placement or movement plan request.",
-            ) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/characters/{character_id}", response_model=CampaignStateBundle)
@@ -397,11 +386,12 @@ async def remove_campaign_character(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Undo adding a character on the active leaf turn before any subsequent turn advances."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        repo = _resolve_facade_attr("get_repo", get_repo)()
-
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or character not found on active turn.",
+    ) as (repo, camp):
         def _run() -> CampaignStateBundle:
-            camp = repo.get_campaign(campaign_id, owner_id=current_user.id)
             if camp.active_leaf_turn_id:
                 leaf_turn = repo.get_turn_node(camp.active_leaf_turn_id)
                 _assert_parent_turn_finalized(leaf_turn)
@@ -411,15 +401,12 @@ async def remove_campaign_character(
                 owner_id=current_user.id,
             )
 
-        try:
+        with campaign_error_boundary(
+            not_found_detail="Campaign or character not found on active turn.",
+            bad_request_detail="Invalid character removal request.",
+            conflict_detail="Only characters added on the active leaf turn can be removed.",
+        ):
             return await asyncio.to_thread(_run)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or character not found on active turn.") from exc
-        except LeafCharacterRemovalForbiddenError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail="Only characters added on the active leaf turn can be removed.",
-            ) from exc
 
 
 @router.get("/api/campaigns/{campaign_id}/persona-state", response_model=PersonaTurnStateSnapshot | None)
@@ -453,12 +440,10 @@ def delete_campaign(
 ) -> dict[str, str]:
     """Delete a campaign and its entire timeline, then prune any unreferenced pending_deletion characters and worlds."""
     repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
+    with campaign_error_boundary(not_found_detail="Campaign not found."):
         repo.delete_campaign(campaign_id, owner_id=current_user.id)
         background_tasks.add_task(run_entity_pruner)
         return {"status": "deleted", "campaign_id": campaign_id}
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/api/campaigns/{campaign_id}/state", response_model=CampaignStateBundle)
@@ -466,12 +451,10 @@ def get_campaign_state(
     campaign_id: str,
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
-    try:
+    with campaign_error_boundary(not_found_detail="Campaign not found."):
         return _resolve_facade_attr("get_repo", get_repo)().get_campaign_state_bundle(
             campaign_id, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/checkout", response_model=CampaignStateBundle)
@@ -480,16 +463,17 @@ async def checkout_campaign_branch(
     req: BranchCheckoutRequest,
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or turn not found.",
+            bad_request_detail="Invalid branch checkout turn.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().checkout_turn_branch,
+                repo.checkout_turn_branch,
                 campaign_id,
                 req.turn_id,
                 owner_id=current_user.id,
             )
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/location-override", response_model=CampaignStateBundle)
@@ -499,20 +483,23 @@ async def override_campaign_location(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Override the current active location on the leaf turn with party-aware movement semantics."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or target location not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or target location not found.",
+            bad_request_detail="Invalid location override parameters.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().override_campaign_location,
+                repo.override_campaign_location,
                 campaign_id,
                 req.location_id,
                 move_mode=req.move_mode,
                 accompanying_character_ids=req.accompanying_character_ids,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or target location not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid location override parameters.") from exc
 
 
 @router.post(
@@ -526,19 +513,22 @@ async def override_campaign_character_location(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Relocate a single campaign NPC in-place on the leaf turn without triggering arrival/visited side effects."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign, character, or location not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign, character, or location not found.",
+            bad_request_detail="Invalid character location override request.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().override_character_location,
+                repo.override_character_location,
                 campaign_id,
                 character_id,
                 req.location_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign, character, or location not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid character location override request.") from exc
 
 
 @router.post(
@@ -552,20 +542,23 @@ async def override_campaign_character_physical_state(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Override a participant NPC's physical stance and context in-place on the active leaf turn."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or character not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or character not found.",
+            bad_request_detail="Invalid character physical state override request.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().override_character_physical_state,
+                repo.override_character_physical_state,
                 campaign_id,
                 character_id,
                 physical_stance=req.physical_stance,
                 physical_context=req.physical_context,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or character not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid character physical state override request.") from exc
 
 
 @router.post(
@@ -579,10 +572,17 @@ async def override_campaign_character_objective(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Override or clear a participant NPC's active Arc Objective in-place on the active leaf turn."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or character not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or character not found.",
+            bad_request_detail="Invalid character objective override request.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().override_character_objective,
+                repo.override_character_objective,
                 campaign_id,
                 character_id,
                 summary=req.summary,
@@ -590,10 +590,6 @@ async def override_campaign_character_objective(
                 clear=req.clear,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or character not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid character objective override request.") from exc
 
 
 @router.post(
@@ -606,19 +602,18 @@ async def override_campaign_player_physical_state(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Override the player's physical stance and context in-place on the active leaf turn."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign not found.",
+            bad_request_detail="Invalid player physical state override request.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().override_player_physical_state,
+                repo.override_player_physical_state,
                 campaign_id,
                 physical_stance=req.physical_stance,
                 physical_context=req.physical_context,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid player physical state override request.") from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/parties", response_model=CampaignStateBundle)
@@ -628,10 +623,15 @@ async def create_campaign_npc_party(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Create a co-located NPC-only party in-place on the active leaf turn."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign not found.",
+            bad_request_detail="Invalid NPC party creation request.",
+            override_forbidden_detail="Secret route targets or link overrides require GM Mode.",
+            value_error_status=422,
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().create_npc_party,
+                repo.create_npc_party,
                 campaign_id,
                 req.member_ids,
                 name=req.name,
@@ -642,15 +642,6 @@ async def create_campaign_npc_party(
                 inherit_leader_movement_plan=req.inherit_leader_movement_plan,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign not found.") from exc
-        except ForbiddenMovementPlanError as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Secret route targets or link overrides require GM Mode.",
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="Invalid NPC party creation request.") from exc
 
 
 @router.patch(
@@ -664,27 +655,24 @@ async def update_campaign_party_movement_plan(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Assign, replace, or clear an off-screen NPC party's movement plan."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or party not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or party not found.",
+            bad_request_detail="Invalid party movement plan request.",
+            override_forbidden_detail="Secret route targets or link overrides require GM Mode.",
+            value_error_status=422,
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().update_party_movement_plan,
+                repo.update_party_movement_plan,
                 campaign_id,
                 party_id,
                 **req.to_repo_kwargs(),
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or party not found.") from exc
-        except ForbiddenMovementPlanError as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Secret route targets or link overrides require GM Mode.",
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid party movement plan request.",
-            ) from exc
 
 
 @router.patch(
@@ -698,27 +686,24 @@ async def update_campaign_character_movement_plan(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Assign, replace, or clear a solo NPC's off-screen movement plan."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or character not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or character not found.",
+            bad_request_detail="Invalid character movement plan request.",
+            override_forbidden_detail="Secret route targets or link overrides require GM Mode.",
+            value_error_status=422,
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().update_character_movement_plan,
+                repo.update_character_movement_plan,
                 campaign_id,
                 character_id,
                 **req.to_repo_kwargs(),
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or character not found.") from exc
-        except ForbiddenMovementPlanError as exc:
-            raise HTTPException(
-                status_code=403,
-                detail="Secret route targets or link overrides require GM Mode.",
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid character movement plan request.",
-            ) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/parties/{party_id}", response_model=CampaignStateBundle)
@@ -728,21 +713,22 @@ async def delete_campaign_party(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Instant OOC disband of an NPC-only party (rejects player parties with 422)."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or party not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or party not found.",
+            bad_request_detail="Player parties must be disbanded in-character via /party disband.",
+            value_error_status=422,
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().disband_party,
+                repo.disband_party,
                 campaign_id,
                 party_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Campaign or party not found.") from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail="Player parties must be disbanded in-character via /party disband.",
-            ) from exc
 
 
 @router.patch("/api/campaigns/{campaign_id}/world-settings", response_model=CampaignStateBundle)
@@ -752,7 +738,10 @@ def update_campaign_world_settings(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Update campaign-scoped world settings forward-only without modifying base worlds."""
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign not found.",
+        bad_request_detail="Invalid campaign world settings update.",
+    ):
         repo = _resolve_facade_attr("get_repo", get_repo)()
         existing = repo.get_campaign(campaign_id, owner_id=current_user.id).world_settings
         next_routing_mode = (
@@ -801,8 +790,6 @@ def update_campaign_world_settings(
             next_settings,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post(
@@ -816,10 +803,8 @@ async def suggest_campaign_movement_plan(
 ) -> MovementPlanSuggestResponse:
     """Draft a constrained Clerk movement/routine suggestion for an in-campaign party or solo NPC."""
     repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
+    with campaign_error_boundary(not_found_detail="Campaign not found."):
         bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
 
     valid_turn_ids = {t.id for t in bundle.active_branch_turns}
     try:
@@ -986,7 +971,10 @@ def toggle_campaign_item_equip(
 ) -> CampaignStateBundle:
     """Equip, unequip, remove, add, or update an item for a character on the active leaf turn (applies next turn)."""
     fields_set = req.model_fields_set
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign, turn, or item not found.",
+        bad_request_detail="Invalid character item update request.",
+    ):
         return _resolve_facade_attr("get_repo", get_repo)().toggle_campaign_item_equip(
             campaign_id,
             item=req.item,
@@ -1000,10 +988,6 @@ def toggle_campaign_item_equip(
             lore_id=req.lore_id if "lore_id" in fields_set else UNSET,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/campaigns/{campaign_id}/characters/{character_id}/memories", response_model=CampaignStateBundle)
@@ -1015,7 +999,10 @@ async def update_campaign_character_memories(
 ) -> CampaignStateBundle:
     """Update campaign-scoped memory shards for a character (applies from next turn onwards)."""
     repo = _resolve_facade_attr("get_repo", get_repo)()
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign or character not found.",
+        bad_request_detail="Invalid character memories update.",
+    ):
         campaign = repo.get_campaign(
             campaign_id,
             owner_id=current_user.id,
@@ -1032,10 +1019,6 @@ async def update_campaign_character_memories(
             memory_shards=req.memory_shards,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/turns/last", response_model=CampaignStateBundle)
@@ -1044,19 +1027,20 @@ async def delete_campaign_last_turn(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Delete the active leaf turn (and its childless same-prompt swipes) without affecting sibling or descendant branches."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or turn not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or turn not found.",
+            bad_request_detail="Cannot delete the requested turn.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().delete_last_turn,
+                repo.delete_last_turn,
                 campaign_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/api/campaigns/{campaign_id}/turns/{turn_id}", response_model=CampaignStateBundle)
@@ -1066,22 +1050,21 @@ async def delete_campaign_turn(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     """Delete the specified leaf turn (and its childless same-prompt swipes) without affecting sibling or descendant branches."""
-    async with campaign_turn_gate.lock_for(campaign_id):
-        try:
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or turn not found.",
+    ) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or turn not found.",
+            bad_request_detail="Cannot delete the requested turn.",
+        ):
             return await asyncio.to_thread(
-                _resolve_facade_attr("get_repo", get_repo)().delete_last_turn,
+                repo.delete_last_turn,
                 campaign_id,
                 turn_id=turn_id,
                 owner_id=current_user.id,
             )
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ChapterBoundaryConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.patch(
@@ -1097,7 +1080,10 @@ def update_campaign_turn_bookmark(
     """Toggle bookmark state and/or update a non-context-injected note on an eligible turn."""
     repo = _resolve_facade_attr("get_repo", get_repo)()
     fields_set = req.model_fields_set
-    try:
+    with campaign_error_boundary(
+        not_found_detail="Campaign or turn not found.",
+        bad_request_detail="Invalid turn bookmark update.",
+    ):
         return repo.update_turn_bookmark(
             campaign_id,
             turn_id,
@@ -1109,12 +1095,6 @@ def update_campaign_turn_bookmark(
             user_note=req.user_note if "user_note" in fields_set else UNSET,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=404, detail="Campaign or turn not found."
-        ) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post(

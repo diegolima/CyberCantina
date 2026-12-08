@@ -9,6 +9,7 @@ from typing import Any
 import uuid
 
 from app.db.repos.base import UNSET, _validate_world_artifact_lore_id
+from app.errors import DomainConflictError
 from app.schemas.character import (
     ItemFlag,
     VALID_ITEM_FLAGS,
@@ -24,8 +25,10 @@ from app.schemas.physical import normalize_physical_stance, sanitize_physical_co
 from app.schemas.turn import CampaignStateBundle
 
 
-class DuplicatePersonaItemError(ValueError):
+class DuplicatePersonaItemError(DomainConflictError):
     """Raised when adding a persona item whose normalized name already exists in the target bucket."""
+
+    default_detail = "An item with that name already exists in that section."
 
 
 class CampaignPersonaItemsMixin:

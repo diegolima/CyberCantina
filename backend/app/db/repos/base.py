@@ -18,6 +18,7 @@ from app.db.vector_math import (
     format_lore_vector_fields as format_lore_vector_fields,
 )
 from app.db.vector_store import VectorStore
+from app.errors import DomainConflictError, DomainForbiddenError
 from app.schemas.affective import AffectiveCareState
 from app.schemas.character import (
     CharacterJoinMetadata,
@@ -132,16 +133,22 @@ def _dump_join_meta_json(meta: CharacterJoinMetadata | None) -> str | None:
     return meta.model_dump_json()
 
 
-class ForbiddenMovementPlanError(PermissionError):
+class ForbiddenMovementPlanError(DomainForbiddenError):
     """Raised when a Player Mode request attempts secret routing or hidden link overrides."""
 
+    default_detail = "Secret locations, secret links, or link overrides require GM Mode."
 
-class CharacterAlreadyInBranchError(ValueError):
+
+class CharacterAlreadyInBranchError(DomainConflictError):
     """Raised when attempting to add a character already present on the active branch."""
 
+    default_detail = "Character is already active on this branch."
 
-class LeafCharacterRemovalForbiddenError(ValueError):
+
+class LeafCharacterRemovalForbiddenError(DomainConflictError):
     """Raised when attempting to undo-remove a character ineligible on the active leaf turn."""
+
+    default_detail = "Only characters added on the active leaf turn can be removed."
 
 def _dump_provenance_json(prov: dict[str, Any] | None) -> str:
     """Serialize persona knowledge provenance dict for SQLite persistence."""
