@@ -78,7 +78,9 @@ def _split_sentences_linear(text: str) -> list[str]:
                 while word_start > start and (text[word_start - 1].isalpha() or text[word_start - 1] == "."):
                     word_start -= 1
                 candidate = text[word_start : i + 1].lower()
-                if candidate in _ABBREVIATIONS:
+                if candidate in _ABBREVIATIONS or (
+                    i + 2 < length and text[i + 2] == "." and text[word_start : i + 3].lower() in _ABBREVIATIONS
+                ):
                     i += 1
                     continue
             while i + 1 < length and text[i + 1] in (".", "!", "?"):
@@ -123,7 +125,11 @@ def resolve_branch_prose_turns(
         chain.reverse()
         resolved_leaf = leaf_turn_id
 
-    generated = [t for t in chain if t.depth_index > 0 and (t.raw_prose or "").strip()]
+    generated = [
+        t
+        for t in chain
+        if t.depth_index > 0 and t.actor_id != "__arrival__" and (t.raw_prose or "").strip()
+    ]
     return resolved_leaf, generated[-window:]
 
 
@@ -156,7 +162,7 @@ def _build_proper_noun_tokens(
 
 
 def _resolve_speaker_name(turn: TurnNodeRecord, bundle: CampaignStateBundle) -> str:
-    if turn.actor_id == "__narrator__":
+    if turn.actor_id in ("__narrator__", "__solo__"):
         return "Narrator"
     rec = bundle.character_records.get(turn.actor_id)
     if rec and rec.name:
@@ -489,8 +495,9 @@ def analyze_campaign_prose(
         sent_entries: list[tuple[str, list[str]]] = []
         for sent in raw_sentences:
             tokens = _WORD_TOKEN_RE.findall(sent.lower())
-            if tokens:
-                all_tokens.extend(tokens)
+            if not tokens:
+                continue
+            all_tokens.extend(tokens)
             sent_entries.append((sent, tokens))
         total_sentences += len(sent_entries)
         sentences_by_turn.append((turn, sent_entries))

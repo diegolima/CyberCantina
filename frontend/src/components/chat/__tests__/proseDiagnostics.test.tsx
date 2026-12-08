@@ -10,7 +10,10 @@ import type {
 } from "../../../types";
 import { ContextHealthModal } from "../ContextHealthModal";
 import { ContextHealthProseTab } from "../ContextHealthProseTab";
-import { applyTopNarratorHints } from "../proseDiagnosticsHelpers";
+import {
+  applyTopNarratorHints,
+  formatTurnDepthSummary,
+} from "../proseDiagnosticsHelpers";
 import { PROSE_GUIDANCE_MAX_CHARS } from "../../../utils/mentions";
 
 function makeBundle(): CampaignStateBundle {
@@ -194,7 +197,7 @@ const SAMPLE_ELEVATED_REPORT: ProseDiagnosticsResponse = {
 };
 
 describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
-  it("applies top hints sequentially with partial-fit enforcement at 1000 chars", () => {
+  it("applies top hints sequentially with partial-fit enforcement and duplicate counts", () => {
     const nearCap = `@narrator: ${"a".repeat(PROSE_GUIDANCE_MAX_CHARS - 35)}`;
     const res = applyTopNarratorHints(nearCap, [
       "Keep imagery concrete.",
@@ -204,6 +207,19 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
     expect(res.limitReached).toBe(true);
     expect(res.nextText).toContain("@narrator: Keep imagery concrete.");
     expect(res.nextText).not.toContain("second hint");
+
+    const dupRes = applyTopNarratorHints(
+      "@narrator: Keep imagery concrete.",
+      ["Keep imagery concrete.", "Ground gestures in physical action."],
+      3
+    );
+    expect(dupRes.duplicateCount).toBe(1);
+    expect(dupRes.addedCount).toBe(1);
+    expect(dupRes.limitReached).toBe(false);
+
+    expect(formatTurnDepthSummary([1, 2, 3, 4, 5, 6, 7, 8])).toBe(
+      "Turns …#3, #4, #5, #6, #7, #8"
+    );
   });
 
   it("renders elevated report, added toggle state, clean state, insufficient_data, and error state", () => {
@@ -219,6 +235,7 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
           limitReached: false,
         }))}
         onOpenSettings={vi.fn()}
+        onFocusComposer={vi.fn()}
         initialDiagnostics={SAMPLE_ELEVATED_REPORT}
       />
     );
@@ -228,6 +245,7 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
     expect(elevatedHtml).toContain("she felt...");
     expect(elevatedHtml).toContain("Added");
     expect(elevatedHtml).toContain("Actor Samplers");
+    expect(elevatedHtml).toContain("Return to Composer");
     expect(elevatedHtml).toContain("58%");
 
     const cleanHtml = ReactDOMServer.renderToStaticMarkup(

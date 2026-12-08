@@ -169,6 +169,7 @@ MANNERISM_FAMILIES: Final[tuple[MannerismFamilySpec, ...]] = (
             ("tongue", "clicked"),
             ("cleared", "her", "throat"),
             ("cleared", "his", "throat"),
+            ("cleared", "their", "throat"),
         ),
         hint_template="Vary vocal hesitation cues instead of repeating tight-throat or hard-swallow beats.",
     ),

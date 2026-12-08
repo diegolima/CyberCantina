@@ -252,8 +252,9 @@ def test_detects_phrases_subsumption_mannerisms_openers_and_caps_turn_size() -> 
             '"Hold the door," she said twice.'
         ),
     )
-    # Include an oversized >20,000 char tail on turn 4 to confirm linear capping never spikes
-    tail_noise = " uniquechunk " * 2500
+    # Include an oversized >20,000 char tail on turn 4 with a repeated cliché past the cap
+    # to confirm truncation enforces bounded work and suppresses tail false hits.
+    tail_noise = (" uniquechunk " * 2200) + " cold knot. cold knot. cold knot. cold knot."
     t4 = _make_turn(
         turn_id="t4",
         depth_index=4,
@@ -270,6 +271,7 @@ def test_detects_phrases_subsumption_mannerisms_openers_and_caps_turn_size() -> 
     report = analyze_campaign_prose(_make_bundle([t0, t1, t2, t3, t4]), window=20)
     assert report.analyzed_turn_count == 4
     assert report.overall_status == "elevated"
+    assert report.total_words < 2000
 
     # Subsumption keeps longer "broken intercom relay" rather than standalone sub-bigram if subsumed
     phrases_map = {item.phrase: item for item in report.repeated_phrases}
@@ -283,6 +285,7 @@ def test_detects_phrases_subsumption_mannerisms_openers_and_caps_turn_size() -> 
     assert "breath_exhale" in man_map
     assert "gaze_eyes" in man_map
     assert "voice_hush" not in man_map
+    assert "shiver_spine" not in man_map
     assert man_map["breath_exhale"].speaker_names == ["Kira Vance", "Narrator"]
     assert man_map["breath_exhale"].hint_text
 
@@ -442,6 +445,25 @@ def test_prose_diagnostics_http_route_ownership_and_bounds(
     )
     assert res_bad_turn.status_code == 404
 
+    # Valid historical leaf_turn_id inspects ancestor chain only
+    res_hist = client.get(
+        f"/api/campaigns/{campaign.id}/prose-diagnostics",
+        headers=headers_a,
+        params={"leaf_turn_id": "diag_t_2", "window": 10},
+    )
+    assert res_hist.status_code == 200
+    hist_data = res_hist.json()
+    assert hist_data["leaf_turn_id"] == "diag_t_2"
+    assert hist_data["analyzed_turn_count"] == 2
+    assert hist_data["overall_status"] == "insufficient_data"
+
+    # Missing campaign_id receives 404
+    res_missing_camp = client.get(
+        "/api/campaigns/camp_does_not_exist/prose-diagnostics",
+        headers=headers_a,
+    )
+    assert res_missing_camp.status_code == 404
+
     # Out-of-bounds window fails validation with 422
     assert (
         client.get(
@@ -459,3 +481,89 @@ def test_prose_diagnostics_http_route_ownership_and_bounds(
         ).status_code
         == 422
     )
+
+    # Confirm GET endpoint performed zero DB turn mutations
+    assert len(repo.list_campaign_turn_nodes(campaign.id)) == 4
+
+
+def test_arrival_exclusion_solo_speaker_abbreviations_dividers_and_low_mattr() -> None:
+    t0 = _make_turn(turn_id="t0", depth_index=0, raw_prose="Seed.")
+    arrival = _make_turn(
+        turn_id="t_arr",
+        depth_index=1,
+        parent_turn_id="t0",
+        actor_id="__arrival__",
+        raw_prose="Travel waypoint arrive. Travel waypoint arrive. Travel waypoint arrive.",
+    )
+    t1 = _make_turn(
+        turn_id="t1",
+        depth_index=2,
+        parent_turn_id="t_arr",
+        actor_id="__solo__",
+        raw_prose=(
+            "Wait e.g. below, i.e. under mist.\n"
+            "---\n"
+            "They cleared their throat quietly before stepping away."
+        ),
+    )
+    t2 = _make_turn(
+        turn_id="t2",
+        depth_index=3,
+        parent_turn_id="t1",
+        actor_id="__solo__",
+        raw_prose=(
+            "Someone cleared their throat once more as fog drifted past them."
+        ),
+    )
+    # Build t3 with >=120 total tokens across stopwords so MATTR drops < 0.56 without phrase/opener/mannerism hits.
+    low_var_words = "i we he she it you they are was were can will do did has had".split()
+    t3_text = " ".join(low_var_words[(idx * 3 + idx // 16) % len(low_var_words)] for idx in range(130)) + "."
+    t3 = _make_turn(
+        turn_id="t3",
+        depth_index=4,
+        parent_turn_id="t2",
+        actor_id="char_kira",
+        raw_prose=t3_text,
+    )
+    report = analyze_campaign_prose(_make_bundle([t0, arrival, t1, t2, t3]), window=20)
+    assert report.analyzed_turn_count == 3  # __arrival__ excluded
+    assert report.total_sentences == 4  # 2 in t1 (e.g./i.e. intact, '---' skipped) + 1 in t2 + 1 in t3
+    assert report.repeated_phrases == []
+    assert report.sentence_openers == []
+    man_map = {h.family_id: h for h in report.mannerism_hits}
+    assert "voice_rough" in man_map
+    assert man_map["voice_rough"].speaker_names == ["Narrator"]
+    assert report.lexical_diversity_mattr < 0.56
+    assert report.overall_status in ("mild", "elevated")
+    assert any(h.category == "diversity" for h in report.corrective_hints)
+
+
+def test_prose_diagnostics_rootless_campaign_runtime_error_handling(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+    monkeypatch,
+) -> None:
+    import app.routers.campaigns as campaigns_router
+
+    client, _, _ = api_env
+    headers_a, _, _ = api_user_factory("prose_diag_rootless")
+
+    class _RootlessRepo:
+        def get_campaign_state_bundle(self, campaign_id: str, owner_id: str | None = None):
+            raise RuntimeError("Campaign has no root turn")
+
+    monkeypatch.setattr(campaigns_router, "get_repo", lambda: _RootlessRepo())
+
+    res_no_leaf = client.get("/api/campaigns/camp_rootless/prose-diagnostics", headers=headers_a)
+    assert res_no_leaf.status_code == 200
+    payload = res_no_leaf.json()
+    assert payload["overall_status"] == "insufficient_data"
+    assert payload["leaf_turn_id"] is None
+    assert payload["analyzed_turn_count"] == 0
+
+    res_with_leaf = client.get(
+        "/api/campaigns/camp_rootless/prose-diagnostics",
+        headers=headers_a,
+        params={"leaf_turn_id": "t_missing"},
+    )
+    assert res_with_leaf.status_code == 404

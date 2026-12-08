@@ -216,5 +216,33 @@ describe("mentions utility", () => {
     const nearFull = `@narrator: ${"x".repeat(PROSE_GUIDANCE_MAX_CHARS - 5)}`;
     const overflow = appendNarratorGuidanceHint(nearFull, "Extra hint that overflows limit.");
     expect(overflow).toEqual({ status: "limit_reached", nextText: nearFull });
+
+    // Exact 1000-character boundary succeeds; 1001 fails without mutating existing guidance lines
+    const baseLen = PROSE_GUIDANCE_MAX_CHARS - 11;
+    const baseWithExisting = `@narrator: Keep focus.\n@narrator: ${"z".repeat(baseLen - "Keep focus.\n".length)}`;
+    const exactTenCharHint = "1234567890";
+    const atCap = appendNarratorGuidanceHint(baseWithExisting, exactTenCharHint);
+    expect(atCap.status).toBe("added");
+    expect(atCap.nextText).toContain("@narrator: Keep focus.");
+    expect(extractClientNarratorGuidance(atCap.nextText).proseGuidance?.length).toBe(
+      PROSE_GUIDANCE_MAX_CHARS
+    );
+
+    const overByOne = appendNarratorGuidanceHint(atCap.nextText, "a");
+    expect(overByOne).toEqual({ status: "limit_reached", nextText: atCap.nextText });
+
+    // Curly-quote duplicate detection & blank-hint noop
+    const withCurly = appendNarratorGuidanceHint(
+      `@narrator: Avoid repeating “heavy silence” cues.`,
+      'Avoid repeating "heavy silence" cues.'
+    );
+    expect(withCurly).toEqual({
+      status: "duplicate",
+      nextText: `@narrator: Avoid repeating “heavy silence” cues.`,
+    });
+    expect(appendNarratorGuidanceHint("@narrator: Keep it crisp.", "   ")).toEqual({
+      status: "duplicate",
+      nextText: "@narrator: Keep it crisp.",
+    });
   });
 });

@@ -31,10 +31,12 @@ def get_campaign_prose_diagnostics(
         bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Campaign not found.") from exc
-    except RuntimeError:
+    except RuntimeError as exc:
+        if leaf_turn_id is not None:
+            raise HTTPException(status_code=404, detail="Turn not found in campaign.") from exc
         return ProseDiagnosticsResponse(
             campaign_id=campaign_id,
-            leaf_turn_id=leaf_turn_id,
+            leaf_turn_id=None,
             window_requested=window,
             analyzed_turn_count=0,
             total_words=0,

@@ -689,6 +689,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onInsertNarratorHint={(hintText) => {
           const res = appendNarratorGuidanceHint(inputTextRef.current, hintText);
           if (res.status === "added") {
+            inputTextRef.current = res.nextText;
             setInputText(res.nextText);
           }
           return res.status;
@@ -696,6 +697,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onApplyTopNarratorHints={(hints) => {
           const res = applyTopNarratorHints(inputTextRef.current, hints);
           if (res.addedCount > 0) {
+            inputTextRef.current = res.nextText;
             setInputText(res.nextText);
           }
           return {

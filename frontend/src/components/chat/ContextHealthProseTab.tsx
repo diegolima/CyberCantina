@@ -177,6 +177,21 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   const mattrPct = diagnostics
     ? `${Math.round(diagnostics.lexical_diversity_mattr * 100)}%`
     : "—";
+  const hasAnyAddedHint = Boolean(
+    diagnostics &&
+      (diagnostics.corrective_hints.some((h) =>
+        hasNarratorGuidanceHint(composerInputText, h.hint_text)
+      ) ||
+        diagnostics.mannerism_hits.some((h) =>
+          hasNarratorGuidanceHint(composerInputText, h.hint_text)
+        ) ||
+        diagnostics.repeated_phrases.some((p) =>
+          hasNarratorGuidanceHint(composerInputText, p.hint_text)
+        ) ||
+        diagnostics.sentence_openers.some((o) =>
+          hasNarratorGuidanceHint(composerInputText, o.hint_text)
+        ))
+  );
 
   return (
     <div
@@ -341,7 +356,7 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
                           <span>Add Top Hints to @narrator:</span>
                         </button>
                       )}
-                      {batchAddedAny && onFocusComposer && (
+                      {(batchAddedAny || hasAnyAddedHint) && onFocusComposer && (
                         <button
                           type="button"
                           className="prose-diag-return-btn"
