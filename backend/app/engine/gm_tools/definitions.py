@@ -296,6 +296,14 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
                 "loop": {"type": "boolean", "default": False},
                 "dwell_minutes": {"type": "integer", "minimum": 0, "maximum": 10080, "default": 0},
                 "unit_speed_modifier": {"type": "number", "minimum": 0.25, "maximum": 10.0, "default": 1.0},
+                "depart_next_turn": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Optional one-shot flag for an active on-scene Route (`action='set'` with `route_stops`): "
+                        "set true ONLY when the player explicitly asks to send the character/party off on the next turn."
+                    ),
+                },
                 "rationale": {"type": "string", "description": "Concise 1-sentence note explaining this schedule proposal."},
             },
             "required": ["unit_kind", "unit_id_or_name", "action"],

@@ -52,6 +52,7 @@ def _make_static_routed_plan(
     status_reason: str | None,
     target_index: int,
     waypoints: list[str],
+    depart_next_turn: bool = False,
 ) -> MovementPlan:
     return MovementPlan(
         mode=mode,
@@ -71,6 +72,7 @@ def _make_static_routed_plan(
         leg_elapsed_minutes=0.0,
         dwell_remaining_minutes=float(dwell_remaining_minutes),
         in_transit=False,
+        depart_next_turn=depart_next_turn,
     )
 
 
@@ -154,6 +156,7 @@ def _build_routed_plan_fields(
     player_location_id: str | None,
     mode: MovementPlanMode,
     dwell_at_current_stop: bool = False,
+    depart_next_turn: bool = False,
 ) -> MovementPlan:
     eff_route_stops = (
         list(route_stops)
@@ -257,12 +260,19 @@ def _build_routed_plan_fields(
         )
 
     waypoints, _ = path_res
+    eff_depart_next_turn = bool(
+        depart_next_turn
+        and on_scene
+        and len(waypoints) >= 2
+        and waypoints[0] == current_location_id
+    )
     return _make_static_routed_plan(
         **base,  # type: ignore[arg-type]
         status="paused_on_scene" if on_scene else "moving",
         status_reason=None,
         target_index=eff_idx,
         waypoints=waypoints,
+        depart_next_turn=eff_depart_next_turn,
     )
 
 
@@ -469,6 +479,7 @@ def build_movement_plan(
     routine_entries: Sequence[RoutineEntry] = (),
     appointments: Sequence[AppointmentEntry] = (),
     world_timestamp: str | None = None,
+    depart_next_turn: bool = False,
 ) -> MovementPlan:
     """Construct an initialized MovementPlan (Route override, Appointments, Routine baseline, or layered)."""
     speed_raw = float(unit_speed_modifier)
@@ -553,6 +564,7 @@ def build_movement_plan(
         player_location_id=player_location_id,
         mode="manual",
         dwell_at_current_stop=start_dwell_at_stop0,
+        depart_next_turn=depart_next_turn,
     )
 
 
@@ -576,6 +588,7 @@ def reroute_movement_plan_after_relocation(
                 "leg_elapsed_minutes": 0.0,
                 "dwell_remaining_minutes": 0.0,
                 "in_transit": False,
+                "depart_next_turn": False,
                 "delayed_target_location_id": None,
                 "delayed_target_time": None,
                 "delayed_label": None,
@@ -624,6 +637,7 @@ def reroute_movement_plan_after_relocation(
                 "leg_elapsed_minutes": 0.0,
                 "dwell_remaining_minutes": 0.0,
                 "in_transit": False,
+                "depart_next_turn": False,
             }
         )
 

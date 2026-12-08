@@ -156,6 +156,7 @@ def mask_gm_movement_proposals_for_player(
                     "appointments": [],
                     "route_stops": [],
                     "target_location_ids": [],
+                    "depart_next_turn": False,
                     "rationale": "",
                 }
             )
@@ -198,6 +199,7 @@ def mask_gm_movement_proposals_for_player(
                     "appointments": masked_appts,
                     "route_stops": masked_stops,
                     "target_location_ids": filtered_targets,
+                    "depart_next_turn": False if d.action == "clear_route" else d.depart_next_turn,
                     "rationale": "",
                 }
             )

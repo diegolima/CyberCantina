@@ -99,6 +99,7 @@ def pause_plan_in_party(
     if (
         plan.status == party_status
         and not plan.in_transit
+        and not plan.depart_next_turn
         and plan.leg_elapsed_minutes == 0.0
         and plan.dwell_remaining_minutes == 0.0
         and plan.late_by_minutes == 0
@@ -108,6 +109,7 @@ def pause_plan_in_party(
     return plan.model_copy(
         update={
             "status": party_status,
+            "depart_next_turn": False,
             "in_transit": False,
             "leg_elapsed_minutes": 0.0,
             "dwell_remaining_minutes": 0.0,
@@ -125,6 +127,7 @@ MovementEventKind = Literal[
     "arrived_destination",
     "arrived_at_player_location",
     "excused_departure",
+    "route_departure",
     "auto_extracted_routine",
     "auto_extracted_appointment",
     "appointment_completed",
@@ -356,6 +359,7 @@ class MovementPlan(BaseModel):
     leg_elapsed_minutes: float = Field(default=0.0, ge=0.0)
     dwell_remaining_minutes: float = Field(default=0.0, ge=0.0)
     in_transit: bool = False
+    depart_next_turn: bool = False
 
     scheduled_departure_at: str | None = None
     scheduled_arrival_at: str | None = None
@@ -405,6 +409,12 @@ class MovementPlan(BaseModel):
             self.mode = "manual"
             if self.target_index >= len(self.route_stops):
                 self.target_index = 0
+            if (
+                self.in_transit
+                or self.status != "paused_on_scene"
+                or self.dwell_remaining_minutes > 1e-9
+            ):
+                self.depart_next_turn = False
             self.active_appointment_id = None
             self.scheduled_departure_at = None
             self.scheduled_arrival_at = None
@@ -414,6 +424,8 @@ class MovementPlan(BaseModel):
             self.intended_departure_time = None
             self.late_by_minutes = 0
             return self
+
+        self.depart_next_turn = False
 
         if self.mode == "routine" and not self.routine_entries and not self.appointments:
             _sort_and_validate_routine_entries([])

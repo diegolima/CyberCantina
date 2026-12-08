@@ -1,9 +1,13 @@
 import {
   PAUSED_IN_PARTY_STATUSES,
+  type CharacterStateSnapshot,
+  type GmMovementPlanAction,
   type LocationEdge,
+  type MovementEvent,
   type MovementLinkOverride,
   type MovementPlan,
   type PartyRecord,
+  type PostTurnStateDelta,
   type RouteStop,
   type RoutineEntry,
 } from "../types";
@@ -11,6 +15,7 @@ import {
   buildRevealedEdgeSetAndPairs,
   computeShortestPathForPlan,
   isMovementEdgeRevealed,
+  isSecretRoutineLocationId,
   normalizeRoutineHhmm,
   parseRoutineTimeMinutes,
   parseWorldTimestamp,
@@ -274,4 +279,124 @@ export function findCharacterParty(
   parties: readonly PartyRecord[]
 ): PartyRecord | null {
   return parties.find((p) => p.member_ids.includes(characterId)) ?? null;
+}
+
+/** Check whether an opt-in next-turn Route departure can be armed in the editor/proposal UI. */
+export function isRouteDepartureEligible(params: {
+  draftMode?: boolean;
+  isPausedInParty?: boolean;
+  existingPlan?: MovementPlan | null;
+  currentLocationId?: string | null;
+  playerLocationId?: string | null;
+  routeStops: RouteStop[];
+  edges: LocationEdge[];
+  unlockLore: boolean;
+  revealedEdgeIds?: string[];
+  knownSecretLinks?: MovementLinkOverride[];
+  bypassBlockedLinks?: MovementLinkOverride[];
+  unitSpeedModifier?: number;
+}): boolean {
+  const {
+    draftMode,
+    isPausedInParty,
+    existingPlan,
+    currentLocationId,
+    playerLocationId,
+    routeStops,
+    edges,
+    unlockLore,
+    revealedEdgeIds,
+    knownSecretLinks,
+    bypassBlockedLinks,
+    unitSpeedModifier,
+  } = params;
+  if (draftMode || isPausedInParty || isPlanInPartyStatus(existingPlan) || existingPlan?.in_transit) {
+    return false;
+  }
+  if (!currentLocationId || !playerLocationId || currentLocationId !== playerLocationId) {
+    return false;
+  }
+  const visibleStops = routeStops.filter(
+    (stop) => Boolean(stop.location_id) && !isSecretRoutineLocationId(stop.location_id)
+  );
+  if (visibleStops.length === 0) return false;
+  if (
+    visibleStops[0].location_id === currentLocationId &&
+    (visibleStops[0].linger_minutes ?? 0) > 1e-9
+  ) {
+    return false;
+  }
+  const nextTargetId =
+    visibleStops[0].location_id === currentLocationId
+      ? visibleStops[1]?.location_id
+      : visibleStops[0].location_id;
+  if (!nextTargetId || nextTargetId === currentLocationId) return false;
+  return computeRouteLegEstimate({
+    fromId: currentLocationId,
+    toId: nextTargetId,
+    edges,
+    unlockLore,
+    revealedEdgeIds,
+    knownSecretLinks,
+    bypassBlockedLinks,
+    unitSpeedModifier,
+  }).reachable;
+}
+
+export const getRouteDepartureEventsFromTurn = (
+  postTurn: PostTurnStateDelta | null | undefined
+): MovementEvent[] =>
+  (postTurn?.party_event_delta?.movement_events ?? []).filter(
+    (ev) => ev.kind === "route_departure"
+  );
+
+/** Check whether an opt-in next-turn Route departure can be armed in GmMovementProposalCard. */
+export function isGmProposalRouteDepartureEligible(params: {
+  action: GmMovementPlanAction;
+  unitKind: "party" | "character";
+  unitId: string;
+  parties: readonly PartyRecord[];
+  characterStates: Record<string, CharacterStateSnapshot>;
+  currentLocationId?: string | null;
+  playerLocationId?: string | null;
+  routeStops: RouteStop[];
+  edges: LocationEdge[];
+  unlockLore: boolean;
+  revealedEdgeIds?: string[];
+  unitSpeedModifier?: number;
+}): boolean {
+  const {
+    action,
+    unitKind,
+    unitId,
+    parties,
+    characterStates,
+    currentLocationId,
+    playerLocationId,
+    routeStops,
+    edges,
+    unlockLore,
+    revealedEdgeIds,
+    unitSpeedModifier,
+  } = params;
+  if (action !== "set") return false;
+  const isPausedInParty =
+    unitKind === "character" && parties.some((p) => p.member_ids.includes(unitId));
+  const existingPlan =
+    unitKind === "party"
+      ? parties.find((p) => p.id === unitId)?.movement_plan ?? null
+      : characterStates[unitId]?.movement_plan ?? null;
+  return isRouteDepartureEligible({
+    isPausedInParty,
+    existingPlan,
+    currentLocationId,
+    playerLocationId,
+    routeStops,
+    edges,
+    unlockLore,
+    revealedEdgeIds,
+    knownSecretLinks: existingPlan?.known_secret_links,
+    bypassBlockedLinks: existingPlan?.bypass_blocked_links,
+    unitSpeedModifier,
+  });
 }

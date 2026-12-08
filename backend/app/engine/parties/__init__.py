@@ -35,6 +35,10 @@ from app.engine.parties.overrides import (
     resolve_location_override_movement,
 )
 from app.engine.parties.reconciliation import resolve_phase5_spatial_and_parties
+from app.engine.parties.route_departure import (
+    disarm_route_departure,
+    is_unit_eligible_for_armed_route_departure,
+)
 from app.engine.parties.schedule_insight import (
     cognition_references_schedule,
     render_cognition_schedule_awareness,
@@ -53,6 +57,7 @@ __all__ = [
     "cognition_references_schedule",
     "create_npc_only_party",
     "default_party_name",
+    "disarm_route_departure",
     "elect_party_leader",
     "find_member_party",
     "get_co_located_player_party_npcs",
@@ -61,6 +66,7 @@ __all__ = [
     "is_character_escorting_in_text",
     "is_character_mentioned_word_bounded",
     "is_party_slash_command",
+    "is_unit_eligible_for_armed_route_departure",
     "is_unit_eligible_for_excused_departure",
     "parse_party_slash_command",
     "reconcile_parties_strict_colocation",

@@ -211,6 +211,8 @@ def mask_movement_events_for_player(
                 masked_note = f"{ev.unit_name} is in transit."
             elif ev.kind == "excused_departure":
                 masked_note = f"{ev.unit_name} excused themselves and left."
+            elif ev.kind == "route_departure":
+                masked_note = f"{ev.unit_name} departed."
             elif ev.kind == "auto_extracted_routine":
                 masked_note = f"{ev.unit_name} adopted a scheduled routine."
             elif ev.kind == "auto_extracted_appointment":

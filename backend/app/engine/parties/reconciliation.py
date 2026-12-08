@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import random
 from typing import Literal
-import uuid
 
 from app.engine.movement import (
     execute_excused_departure_step,
@@ -18,11 +17,18 @@ from app.engine.parties.lifecycle import (
     _pause_plan_in_player_party,
     apply_phase5_party_action,
     default_party_name,
-    elect_party_leader,
     find_member_party,
     get_player_party,
     is_unit_eligible_for_excused_departure,
     reconcile_parties_strict_colocation,
+)
+from app.engine.parties.route_departure import (
+    apply_armed_party_route_result,
+    apply_armed_solo_route_step,
+    build_departing_npc_party_result,
+    disarm_route_departure,
+    resolve_narrator_armed_route_departures,
+    try_armed_npc_party_start_departure,
 )
 from app.schemas.character import CognitionBlock
 from app.schemas.party import (
@@ -77,7 +83,7 @@ class _Phase5ResolutionState:
     excused_departed_party_ids: set[str] = field(default_factory=set)
     excused_departed_char_ids: set[str] = field(default_factory=set)
     excused_in_transit_char_ids: set[str] = field(default_factory=set)
-    excused_solo_updates: dict[str, MovementPlan] = field(default_factory=dict)
+    excused_solo_updates: dict[str, MovementPlan | None] = field(default_factory=dict)
     excused_handled_cids: set[str] = field(default_factory=set)
 
 
@@ -172,9 +178,19 @@ def _resolve_narrator_phase5(
                     state.end_locs[cid] = state.new_player_location_id
                     state.followed_player_ids.append(cid)
 
+    followed_set = set(state.followed_player_ids) | co_located_party_npcs
+    working_parties = resolve_narrator_armed_route_departures(
+        prior_parties,
+        state,
+        followed_set=followed_set,
+        prior_char_movement_plans=prior_char_movement_plans,
+        is_suppressed=lambda cid: _effective_stance(state.char_deltas, state.prev_physical_stances, cid) in ("restrained", "incapacitated"),
+        is_following_player=lambda cid: cid in followed_set or _should_prose_follow_player(state, cid),
+    )
+
     member_locs = {**state.end_locs, USER_PARTY_MEMBER_ID: state.new_player_location_id}
     reconciled = reconcile_parties_strict_colocation(
-        prior_parties, member_locs, turn_id=state.turn_id, name_map=state.names, rng=state.rng, split_plan_transfers_out=split_transfers,
+        working_parties, member_locs, turn_id=state.turn_id, name_map=state.names, rng=state.rng, split_plan_transfers_out=split_transfers,
     )
     state.eff_valid = valid_location_ids if valid_location_ids is not None else set(state.end_locs.values())
     prior_by_id = {p.id: p for p in prior_parties}
@@ -182,7 +198,7 @@ def _resolve_narrator_phase5(
         reconciled, state, prior_by_id=prior_by_id, split_transfers=split_transfers, prior_char_movement_plans=prior_char_movement_plans, updated_char_plans_out=updated_char_plans_out,
     )
     reconciled_by_id = {rp.id: rp for rp in reconciled}
-    has_narrator_event = bool(state.followed_player_ids) or (
+    has_narrator_event = bool(state.followed_player_ids) or bool(state.excused_departure_events) or (
         len(reconciled) != len(prior_parties)
         or any(pid not in reconciled_by_id for pid in prior_by_id)
         or any(rp.member_ids != prior_by_id[rp.id].member_ids for rp in reconciled if rp.id in prior_by_id)
@@ -276,58 +292,23 @@ def _try_excused_npc_party_departure(
     if stepped_loc == state.start_location_id and not stepped_plan.in_transit:
         return False
 
-    state.excused_handled_cids.update(npc_party.member_ids)
-    state.stayed_behind_ids.extend(staying_members)
-    for mid in departing_members:
-        state.end_locs[mid] = stepped_loc
-    for mid in staying_members:
-        state.end_locs[mid] = state.start_location_id
-    if stepped_plan.in_transit:
-        state.excused_in_transit_char_ids.update(departing_members)
-    state.excused_departure_events.extend(step_events)
-
-    if is_multi:
-        state.excused_departed_party_ids.add(npc_party.id)
-        state.excused_departed_char_ids.update(departing_members)
-        partitioned_working_parties.append(
-            npc_party.model_copy(
-                update={
-                    "member_ids": departing_members,
-                    "name": npc_party.name or default_party_name(departing_members, state.names),
-                    "location_id": stepped_loc,
-                    "movement_plan": stepped_plan,
-                }
-            )
-        )
-        if len(staying_members) >= 2:
-            partitioned_working_parties.append(
-                PartyRecord(
-                    id=f"party_{uuid.uuid4().hex[:8]}",
-                    name=default_party_name(staying_members, state.names),
-                    member_ids=staying_members,
-                    leader_id=elect_party_leader(staying_members, rng=state.rng),
-                    location_id=state.start_location_id,
-                    shared_goal=npc_party.shared_goal,
-                    formed_at_turn_id=state.turn_id,
-                    movement_plan=None,
-                )
-            )
-    else:
-        state.excused_departed_char_ids.add(lid)
-        state.excused_solo_updates[lid] = stepped_plan
-        if len(staying_members) >= 2:
-            partitioned_working_parties.append(
-                PartyRecord(
-                    id=npc_party.id,
-                    name=default_party_name(staying_members, state.names),
-                    member_ids=staying_members,
-                    leader_id=elect_party_leader(staying_members, rng=state.rng),
-                    location_id=state.start_location_id,
-                    shared_goal=npc_party.shared_goal,
-                    formed_at_turn_id=npc_party.formed_at_turn_id or state.turn_id,
-                    movement_plan=None,
-                )
-            )
+    res = build_departing_npc_party_result(
+        npc_party,
+        start_location_id=state.start_location_id,
+        new_player_location_id=state.new_player_location_id,
+        player_moved=state.player_moved,
+        stepped_loc=stepped_loc,
+        stepped_plan=stepped_plan,
+        step_events=step_events,
+        departing_members=departing_members,
+        staying_members=staying_members,
+        following_members=[],
+        names=state.names,
+        rng=state.rng,
+        turn_id=state.turn_id,
+    )
+    handled_ids: set[str] = set()
+    apply_armed_party_route_result(npc_party, res, state, partitioned_working_parties, handled_ids)
     return True
 
 
@@ -397,6 +378,12 @@ def _resolve_co_located_character_destinations(
                     state.end_locs[cid] = state.new_player_location_id
                     state.followed_player_ids.append(cid)
                 else:
+                    prior_c_plan = (prior_char_movement_plans or {}).get(cid)
+                    if prior_c_plan is not None and prior_c_plan.depart_next_turn:
+                        if apply_armed_solo_route_step(
+                            cid, prior_c_plan, state, suppressed=_is_excuse_suppressed(state, cid)
+                        ):
+                            continue
                     state.end_locs[cid] = state.start_location_id
                     state.stayed_behind_ids.append(cid)
             elif intent == "excuse_self" and not _is_excuse_suppressed(state, cid):
@@ -418,14 +405,23 @@ def _resolve_co_located_character_destinations(
                         character_id=cid,
                         plan=prior_c_plan,
                     )
-                    if stepped_loc != state.start_location_id or stepped_plan.in_transit:
+                    if stepped_loc != state.start_location_id or (stepped_plan is not None and stepped_plan.in_transit):
                         state.end_locs[cid] = stepped_loc
                         state.excused_departed_char_ids.add(cid)
                         state.excused_solo_updates[cid] = stepped_plan
-                        if stepped_plan.in_transit:
+                        if stepped_plan is not None and stepped_plan.in_transit:
                             state.excused_in_transit_char_ids.add(cid)
                         state.excused_departure_events.extend(step_events)
                         continue
+                state.end_locs[cid] = state.start_location_id
+            elif (
+                (prior_c_plan := (prior_char_movement_plans or {}).get(cid)) is not None
+                and prior_c_plan.depart_next_turn
+            ):
+                if apply_armed_solo_route_step(
+                    cid, prior_c_plan, state, suppressed=_is_excuse_suppressed(state, cid)
+                ):
+                    continue
                 state.end_locs[cid] = state.start_location_id
             elif c_trans == "move_to_neighbor" and c_target in state.valid_neighbor_ids:
                 state.end_locs[cid] = str(c_target)
@@ -460,22 +456,25 @@ def _reroute_phase5_movement_plans(
     prior_char_movement_plans: Mapping[str, MovementPlan | None] | None,
     updated_char_plans_out: dict[str, MovementPlan | None] | None,
 ) -> list[PartyRecord]:
-    if state.eff_edges:
-        rerouted_parties: list[PartyRecord] = []
-        for rp in reconciled:
-            prev_rp = prior_by_id.get(rp.id)
-            if (
-                USER_PARTY_MEMBER_ID not in rp.member_ids
-                and rp.id not in state.excused_departed_party_ids
-                and rp.movement_plan is not None
-                and prev_rp is not None
-                and rp.location_id != prev_rp.location_id
-            ):
-                next_plan = _reroute_plan(rp.movement_plan, rp.location_id, state)
-                rerouted_parties.append(rp.model_copy(update={"movement_plan": next_plan}))
-            else:
-                rerouted_parties.append(rp)
-        reconciled = rerouted_parties
+    rerouted_parties: list[PartyRecord] = []
+    for rp in reconciled:
+        prev_rp = prior_by_id.get(rp.id)
+        if (
+            USER_PARTY_MEMBER_ID not in rp.member_ids
+            and rp.id not in state.excused_departed_party_ids
+            and rp.movement_plan is not None
+            and prev_rp is not None
+            and rp.location_id != prev_rp.location_id
+        ):
+            next_plan = (
+                _reroute_plan(rp.movement_plan, rp.location_id, state)
+                if state.eff_edges
+                else disarm_route_departure(rp.movement_plan)
+            )
+            rerouted_parties.append(rp.model_copy(update={"movement_plan": next_plan}))
+        else:
+            rerouted_parties.append(rp)
+    reconciled = rerouted_parties
 
     if updated_char_plans_out is not None and (
         prior_char_movement_plans is not None or split_transfers or state.excused_solo_updates
@@ -518,12 +517,13 @@ def _reroute_phase5_movement_plans(
                 )
             elif (
                 prior_plan is not None
-                and state.eff_edges
                 and cid in state.end_locs
                 and state.end_locs[cid] != state.all_character_locations.get(cid, state.start_location_id)
             ):
-                updated_char_plans_out[cid] = _reroute_plan(
-                    prior_plan, state.end_locs[cid], state
+                updated_char_plans_out[cid] = (
+                    _reroute_plan(prior_plan, state.end_locs[cid], state)
+                    if state.eff_edges
+                    else disarm_route_departure(prior_plan)
                 )
     return reconciled
 
@@ -586,6 +586,7 @@ def _resolve_npc_parties_at_start(
     npc_leader_dest: dict[str, str] = {}
     partitioned_working_parties: list[PartyRecord] = []
     npc_parties_handled_as_excused: set[str] = set()
+    disarmed_party_updates: dict[str, PartyRecord] = {}
 
     for npc_party in npc_parties_at_start:
         if _try_excused_npc_party_departure(npc_party, state, partitioned_working_parties):
@@ -594,16 +595,35 @@ def _resolve_npc_parties_at_start(
         lid = npc_party.leader_id
         l_intent = _intent_for(state.cognitions, lid)
         l_trans, l_target = _delta_location_transition(state.char_deltas.get(lid))
-        if state.player_moved and (
+        leader_follows = state.player_moved and (
             l_intent == "follow_player" or _should_prose_follow_player(state, lid)
-        ):
-            l_dest = state.new_player_location_id
-            state.followed_player_ids.append(lid)
-        elif (
+        )
+        leader_neighbor = (
             not state.player_moved
             and l_trans == "move_to_neighbor"
             and l_target in state.valid_neighbor_ids
+        )
+        if (
+            not leader_follows
+            and not leader_neighbor
+            and npc_party.movement_plan is not None
+            and npc_party.movement_plan.depart_next_turn
+            and try_armed_npc_party_start_departure(
+                npc_party,
+                state,
+                partitioned_working_parties,
+                npc_parties_handled_as_excused,
+                disarmed_party_updates,
+                is_suppressed=lambda cid: _is_excuse_suppressed(state, cid),
+                is_following_player=lambda cid: _intent_for(state.cognitions, cid) == "follow_player" or _should_prose_follow_player(state, cid),
+            )
         ):
+            continue
+
+        if leader_follows:
+            l_dest = state.new_player_location_id
+            state.followed_player_ids.append(lid)
+        elif leader_neighbor:
             l_dest = str(l_target)
         else:
             l_dest = state.start_location_id
@@ -613,9 +633,11 @@ def _resolve_npc_parties_at_start(
         state.end_locs[lid] = l_dest
 
     pre_partition_working_ids = {p.id for p in working_parties}
-    if npc_parties_handled_as_excused:
+    if npc_parties_handled_as_excused or disarmed_party_updates:
         working_parties = [
-            p for p in working_parties if p.id not in npc_parties_handled_as_excused
+            disarmed_party_updates.get(p.id, p)
+            for p in working_parties
+            if p.id not in npc_parties_handled_as_excused
         ] + partitioned_working_parties
     return working_parties, npc_leader_dest, pre_partition_working_ids
 
@@ -690,13 +712,20 @@ def resolve_phase5_spatial_and_parties(
     )
 
     if is_narrator_turn:
-        return _resolve_narrator_phase5(
+        reconciled, end_locs_out, event_delta = _resolve_narrator_phase5(
             prior_parties,
             state,
             valid_location_ids=valid_location_ids,
             prior_char_movement_plans=prior_char_movement_plans,
             updated_char_plans_out=updated_char_plans_out,
         )
+        if excused_departed_party_ids_out is not None:
+            excused_departed_party_ids_out.update(state.excused_departed_party_ids)
+        if excused_departed_char_ids_out is not None:
+            excused_departed_char_ids_out.update(state.excused_departed_char_ids)
+        if excused_in_transit_char_ids_out is not None:
+            excused_in_transit_char_ids_out.update(state.excused_in_transit_char_ids)
+        return reconciled, end_locs_out, event_delta
 
     split_transfers: dict[str, MovementPlan] = {}
     working_parties, event_delta = apply_phase5_party_action(

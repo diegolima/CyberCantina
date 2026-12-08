@@ -40,6 +40,7 @@ import {
   LINGER_PRESETS,
   findRoutineScheduleOverlaps,
   formatLingerMinutes,
+  isGmProposalRouteDepartureEligible,
   sortRoutineEntriesWithDays,
 } from "../../utils/scheduleHelpers";
 import { AppointmentsSection } from "../party/AppointmentsSection";
@@ -107,6 +108,9 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     () => sortAppointments(proposal.draft.appointments ?? [])
   );
   const [loop, setLoop] = useState<boolean>(Boolean(proposal.draft.loop));
+  const [departNextTurn, setDepartNextTurn] = useState<boolean>(
+    Boolean(proposal.draft.depart_next_turn)
+  );
   const [dwellMinutes, setDwellMinutes] = useState<string>(
     String(proposal.draft.dwell_minutes ?? 0)
   );
@@ -123,6 +127,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     setRoutineEntries(proposal.draft.routine_entries ?? []);
     setAppointments(sortAppointments(proposal.draft.appointments ?? []));
     setLoop(Boolean(proposal.draft.loop));
+    setDepartNextTurn(Boolean(proposal.draft.depart_next_turn));
     setDwellMinutes(String(proposal.draft.dwell_minutes ?? 0));
     setSpeedInput(String(proposal.draft.unit_speed_modifier ?? 1.0));
     setLocalError(null);
@@ -208,6 +213,32 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     );
   }, [pendingWaypointId, allowedLocationIds, allowedLocations, routeStops]);
 
+  const parsedSpeedNum = Number(speedInput);
+  const clampedSpeed = Number.isFinite(parsedSpeedNum) && parsedSpeedNum > 0
+    ? Math.max(0.25, Math.min(10, Math.round(parsedSpeedNum * 100) / 100))
+    : 1.0;
+
+  const routeDepartureEligible = isGmProposalRouteDepartureEligible({
+    action,
+    unitKind: proposal.draft.unit_kind,
+    unitId: proposal.draft.unit_id,
+    parties,
+    characterStates,
+    currentLocationId: unitStartLocationId,
+    playerLocationId: activeLocationId,
+    routeStops,
+    edges: visibleEdges,
+    unlockLore,
+    revealedEdgeIds,
+    unitSpeedModifier: clampedSpeed,
+  });
+
+  useEffect(() => {
+    if (!routeDepartureEligible && departNextTurn) {
+      setDepartNextTurn(false);
+    }
+  }, [routeDepartureEligible, departNextTurn]);
+
   if (proposal.status === "confirmed") {
     return (
       <div className="gm-codex-proposal-card gm-codex-proposal-card--confirmed gm-movement-proposal-card">
@@ -285,11 +316,6 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   const isHiddenRedacted = Boolean(
     !unlockLore && (proposal.has_hidden_secret_stops || hasSecretStopsInDraft)
   );
-
-  const parsedSpeedNum = Number(speedInput);
-  const clampedSpeed = Number.isFinite(parsedSpeedNum) && parsedSpeedNum > 0
-    ? Math.max(0.25, Math.min(10, Math.round(parsedSpeedNum * 100) / 100))
-    : 1.0;
 
   const parsedDwellNum = Number(dwellMinutes);
   const clampedDwell = Number.isFinite(parsedDwellNum) && parsedDwellNum >= 0
@@ -373,6 +399,10 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
       appointments: cleanedAppointments,
       loop: cleanedStops.length > 0 ? loop : false,
       dwell_minutes: cleanedStops[0]?.linger_minutes ?? clampedDwell,
+      depart_next_turn:
+        action === "set" && cleanedStops.length > 0 && routeDepartureEligible
+          ? departNextTurn
+          : false,
       unit_speed_modifier: clampedSpeed,
     });
   };
@@ -676,6 +706,20 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
               />
               <span>Loop patrol</span>
             </label>
+            {routeDepartureEligible && (
+              <label
+                className="gm-movement-checkbox-label"
+                title="When checked, this unit leaves the current location on the very next turn along Stop 1"
+              >
+                <input
+                  type="checkbox"
+                  checked={departNextTurn}
+                  disabled={isBusy}
+                  onChange={(e) => setDepartNextTurn(e.target.checked)}
+                />
+                <span>Depart next turn</span>
+              </label>
+            )}
             <label className="gm-movement-inline-field">
               <span>Dwell (min)</span>
               <input

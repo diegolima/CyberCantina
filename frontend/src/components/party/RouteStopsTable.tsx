@@ -28,11 +28,14 @@ export interface RouteStopsTableProps {
   bypassBlockedLinks: MovementLinkOverride[];
   unitSpeedModifier: number;
   loop: boolean;
+  showDepartNextTurn?: boolean;
+  departNextTurn?: boolean;
   isLocked: boolean;
   suggesting?: boolean;
   hasRoutineFallback: boolean;
   onChangeStops: (next: RouteStop[]) => void;
   onToggleLoop: (next: boolean) => void;
+  onToggleDepartNextTurn?: (next: boolean) => void;
   onClearRoute: () => void;
   onPickMultiStops: () => void;
   onPickSingleStop: (index: number) => void;
@@ -52,11 +55,14 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
   bypassBlockedLinks,
   unitSpeedModifier,
   loop,
+  showDepartNextTurn = false,
+  departNextTurn = false,
   isLocked,
   suggesting = false,
   hasRoutineFallback,
   onChangeStops,
   onToggleLoop,
+  onToggleDepartNextTurn,
   onClearRoute,
   onPickMultiStops,
   onPickSingleStop,
@@ -347,6 +353,20 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
               <Repeat size={11} />
               <span>Loop Patrol</span>
             </label>
+            {showDepartNextTurn && onToggleDepartNextTurn && (
+              <label
+                className="route-loop-toggle"
+                title="When checked, this unit leaves the current location on the very next turn along Stop 1"
+              >
+                <input
+                  type="checkbox"
+                  checked={departNextTurn}
+                  disabled={isLocked}
+                  onChange={(e) => onToggleDepartNextTurn(e.target.checked)}
+                />
+                <span>Depart next turn</span>
+              </label>
+            )}
           </div>
         </div>
       )}

@@ -824,7 +824,7 @@ export function formatTransitStatusLabel(
     case "dwelling":
       return `Waiting (${Math.max(1, Math.ceil(plan.dwell_remaining_minutes))}m)`;
     case "paused_on_scene":
-      return "Paused (on scene)";
+      return plan.depart_next_turn ? "Departing next turn" : "Paused (on scene)";
     case "paused_in_player_party":
       return "Paused (in your party)";
     case "paused_in_npc_party":

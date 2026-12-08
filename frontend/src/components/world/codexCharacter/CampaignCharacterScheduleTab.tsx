@@ -160,6 +160,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         currentLocationId={state.current_location_id}
         playerLocationId={scheduleContext?.activeLocationId}
         existingPlan={state.movement_plan ?? null}
+        isPausedInParty={Boolean(party)}
         locations={locations}
         containers={scheduleContext?.containers ?? []}
         edges={scheduleContext?.edges ?? []}

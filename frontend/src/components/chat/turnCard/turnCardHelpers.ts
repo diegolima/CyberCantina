@@ -8,7 +8,6 @@ import type {
 } from "../../../types";
 import {
   computeNonSecretReachableLocationIds,
-  getExcusedDepartureEventsFromTurn,
   isSecretRoutineLocationId,
 } from "../../../utils/movementHelpers";
 
@@ -160,7 +159,11 @@ export function formatMaskedExcusedDepartures(
   turn: TurnNodeRecord,
   bundle: CampaignStateBundle
 ): Array<{ key: string; safeText: string }> {
-  const departureEvents = getExcusedDepartureEventsFromTurn(turn.post_turn);
+  const departureEvents = (
+    turn.post_turn?.party_event_delta?.movement_events ?? []
+  ).filter(
+    (ev) => ev.kind === "excused_departure" || ev.kind === "route_departure"
+  );
   if (departureEvents.length === 0) return [];
   const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
   const reachableIds = unlockLore
@@ -208,9 +211,13 @@ export function formatMaskedExcusedDepartures(
         fromHidden ||
         toHidden ||
         nextHidden);
+    const fallbackText =
+      ev.kind === "route_departure"
+        ? `${ev.unit_name} departed.`
+        : `${ev.unit_name} excused themselves and left.`;
     const safeText = maskNote
-      ? `${ev.unit_name} excused themselves and left.`
-      : (ev.note || "").trim() || `${ev.unit_name} excused themselves and left.`;
+      ? fallbackText
+      : (ev.note || "").trim() || fallbackText;
     return { key: `dep-${ev.unit_id}-${idx}`, safeText };
   });
 }

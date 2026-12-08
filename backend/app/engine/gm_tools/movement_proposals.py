@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 import uuid
 
@@ -13,7 +14,7 @@ from app.engine.gm_tools.movement_queries import (
     _load_unmasked_world_and_leaf,
     _plan_has_secret_stops,
 )
-from app.engine.movement import is_world_clock_parseable
+from app.engine.movement import compute_shortest_path, is_world_clock_parseable
 from app.engine.parties import default_party_name, find_member_party
 from app.schemas.character import CharacterRecord
 from app.schemas.gm import (
@@ -74,8 +75,9 @@ def _resolve_movement_unit(
     npc_parties: list[PartyRecord],
     char_records: dict[str, CharacterRecord],
     raw_states: dict[str, Any],
+    active_loc_id: str,
     sources: list[GmSourceRef],
-) -> tuple[str, str, MovementPlan | None, str | None, dict[str, Any] | None]:
+) -> tuple[str, str, MovementPlan | None, str | None, str | None, bool, dict[str, Any] | None]:
     if unit_kind == "party":
         ql = unit_q.lower()
         matched_party = next(
@@ -83,12 +85,12 @@ def _resolve_movement_unit(
             None,
         ) or next((p for p in npc_parties if p.name and ql in p.name.lower()), None)
         if matched_party is None:
-            return "", "", None, None, {"status": "validation_error", "error": f"NPC party '{unit_q}' not found on current turn."}
+            return "", "", None, None, None, False, {"status": "validation_error", "error": f"NPC party '{unit_q}' not found on current turn."}
         u_name = matched_party.name or default_party_name(
             matched_party.member_ids, {cid: c.name for cid, c in char_records.items()}
         )
         sources.append(GmSourceRef(kind="character", id=matched_party.leader_id, label=u_name))
-        return matched_party.id, u_name, matched_party.movement_plan, None, None
+        return matched_party.id, u_name, matched_party.movement_plan, None, matched_party.location_id, False, None
 
     ql = unit_q.lower()
     matched_char = next(
@@ -96,7 +98,7 @@ def _resolve_movement_unit(
         None,
     ) or next((c for c in char_records.values() if ql in c.name.lower()), None)
     if matched_char is None:
-        return "", "", None, None, {"status": "validation_error", "error": f"Character '{unit_q}' not found in campaign."}
+        return "", "", None, None, None, False, {"status": "validation_error", "error": f"Character '{unit_q}' not found in campaign."}
     c_party = find_member_party(raw_parties, matched_char.id)
     party_warning: str | None = None
     if c_party is not None:
@@ -107,8 +109,9 @@ def _resolve_movement_unit(
         )
     st = raw_states.get(matched_char.id)
     existing = st.movement_plan if st is not None else None
+    unit_loc_id = st.current_location_id if st is not None else active_loc_id
     sources.append(GmSourceRef(kind="character", id=matched_char.id, label=matched_char.name))
-    return matched_char.id, matched_char.name, existing, party_warning, None
+    return matched_char.id, matched_char.name, existing, party_warning, unit_loc_id, c_party is not None, None
 
 
 def _parse_routine_entries_for_proposal(
@@ -311,8 +314,13 @@ def _build_validated_set_draft(
     speed: float,
     dwell: int,
     loop: bool,
+    depart_next_turn: bool,
     rationale: str,
     allowed_locs: dict[str, LocationNode],
+    edges: Sequence[Any],
+    active_loc_id: str,
+    unit_location_id: str | None,
+    is_in_party: bool,
 ) -> tuple[GmMovementPlanProposalDraft | None, dict[str, Any] | None]:
     has_raw_routine = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
     has_raw_appts = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
@@ -369,6 +377,27 @@ def _build_validated_set_draft(
     target_ids = [s.location_id for s in route_stops]
     eff_loop = bool(loop and len(set(target_ids)) >= 2)
     final_mode: MovementPlanMode = "manual" if route_stops else "routine"
+    eff_depart_next_turn = False
+    if (
+        depart_next_turn
+        and route_stops
+        and not is_in_party
+        and unit_location_id == active_loc_id
+        and not (route_stops[0].location_id == unit_location_id and route_stops[0].linger_minutes > 0)
+    ):
+        next_target = (
+            route_stops[0].location_id
+            if route_stops[0].location_id != unit_location_id
+            else next((s.location_id for s in route_stops if s.location_id != unit_location_id), None)
+        )
+        if next_target is not None:
+            path_res = compute_shortest_path(
+                unit_location_id,
+                next_target,
+                edges,
+                unit_speed_modifier=speed,
+            )
+            eff_depart_next_turn = bool(path_res is not None and len(path_res[0]) >= 2)
     return (
         GmMovementPlanProposalDraft(
             unit_kind=unit_kind,  # type: ignore[arg-type]
@@ -383,6 +412,7 @@ def _build_validated_set_draft(
             loop=eff_loop,
             dwell_minutes=dwell,
             unit_speed_modifier=speed,
+            depart_next_turn=eff_depart_next_turn,
             rationale=rationale,
         ),
         None,
@@ -446,7 +476,7 @@ def _tool_propose_movement_plan(
             None,
         )
 
-    full_locs, _edges, _active_loc_id, raw_snap, raw_states, reachable_ids = (
+    full_locs, edges, active_loc_id, raw_snap, raw_states, reachable_ids = (
         _load_unmasked_world_and_leaf(repo, bundle=bundle, vis=vis)
     )
     allowed_locs = {loc.id: loc for loc in full_locs if vis.unlock_lore or loc.id in reachable_ids}
@@ -464,13 +494,14 @@ def _tool_propose_movement_plan(
         action_raw = "set"
     action: GmMovementPlanAction = action_raw  # type: ignore[assignment]
 
-    unit_id, unit_name, existing_raw_plan, party_warning, unit_err = _resolve_movement_unit(
+    unit_id, unit_name, existing_raw_plan, party_warning, unit_location_id, is_in_party, unit_err = _resolve_movement_unit(
         unit_kind=unit_kind,
         unit_q=unit_q,
         raw_parties=raw_parties,
         npc_parties=npc_parties,
         char_records=bundle.character_records,
         raw_states=raw_states,
+        active_loc_id=active_loc_id,
         sources=sources,
     )
     if unit_err is not None:
@@ -522,6 +553,7 @@ def _tool_propose_movement_plan(
         except (TypeError, ValueError):
             dwell = DEFAULT_DWELL_MINUTES
         loop = bool(args.get("loop", False))
+        depart_next_turn = bool(args.get("depart_next_turn", False))
 
         maybe_draft, err_payload = _build_validated_set_draft(
             args,
@@ -533,8 +565,13 @@ def _tool_propose_movement_plan(
             speed=speed,
             dwell=dwell,
             loop=loop,
+            depart_next_turn=depart_next_turn,
             rationale=rationale,
             allowed_locs=allowed_locs,
+            edges=edges,
+            active_loc_id=active_loc_id,
+            unit_location_id=unit_location_id,
+            is_in_party=is_in_party,
         )
         if err_payload is not None or maybe_draft is None:
             return err_payload or {"status": "validation_error", "error": "Invalid movement plan."}, sources, None

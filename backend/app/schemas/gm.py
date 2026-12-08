@@ -295,6 +295,7 @@ class GmMovementPlanProposalDraft(BaseModel):
         ge=MIN_UNIT_SPEED_MODIFIER,
         le=MAX_UNIT_SPEED_MODIFIER,
     )
+    depart_next_turn: bool = False
     rationale: str = Field(default="", max_length=400)
 
     def normalized_for_confirmation(self) -> tuple[GmMovementPlanProposalDraft, dict[str, Any]]:
@@ -312,14 +313,22 @@ class GmMovementPlanProposalDraft(BaseModel):
                     "routine_entries": [],
                     "appointments": [],
                     "loop": False,
+                    "depart_next_turn": False,
                 }
             )
         elif clear_route_flag:
-            norm = self.model_copy(update={"target_location_ids": [], "route_stops": [], "loop": False})
+            norm = self.model_copy(
+                update={
+                    "target_location_ids": [],
+                    "route_stops": [],
+                    "loop": False,
+                    "depart_next_turn": False,
+                }
+            )
         elif clear_routine_flag:
-            norm = self.model_copy(update={"routine_entries": []})
+            norm = self.model_copy(update={"routine_entries": [], "depart_next_turn": False})
         elif clear_appointments_flag:
-            norm = self.model_copy(update={"appointments": []})
+            norm = self.model_copy(update={"appointments": [], "depart_next_turn": False})
         else:
             hydrated_stops = list(self.route_stops) or [
                 RouteStop(location_id=tid, linger_minutes=self.dwell_minutes)
@@ -330,6 +339,7 @@ class GmMovementPlanProposalDraft(BaseModel):
                     "route_stops": hydrated_stops,
                     "target_location_ids": [s.location_id for s in hydrated_stops],
                     "mode": "manual" if hydrated_stops else "routine",
+                    "depart_next_turn": bool(self.depart_next_turn and hydrated_stops),
                 }
             )
         repo_kwargs: dict[str, Any] = {
@@ -347,6 +357,9 @@ class GmMovementPlanProposalDraft(BaseModel):
             "unit_speed_modifier": None if partial_clear else norm.unit_speed_modifier,
             "known_secret_links": None if partial_clear else [],
             "bypass_blocked_links": None if partial_clear else [],
+            "depart_next_turn": (
+                False if (clear_flag or clear_route_flag) else (None if partial_clear else norm.depart_next_turn)
+            ),
         }
         return norm, repo_kwargs
 

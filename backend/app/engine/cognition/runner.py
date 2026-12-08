@@ -515,13 +515,10 @@ async def run_character_cognition_agent(
         choice_resolution=choice_resolution,
         leader_excusing_self=leader_excusing_self,
         leader_excuse_eligible=leader_excuse_eligible,
+        all_character_states=all_character_states,
     )
     party_ctx_block = f"{party_cognition_section}\n\n" if party_cognition_section else ""
-    arrivals_ctx_block = (
-        f"{recent_arrivals_cue.strip()}\n\n"
-        if recent_arrivals_cue and recent_arrivals_cue.strip()
-        else ""
-    )
+    arrivals_ctx_block = f"{recent_arrivals_cue.strip()}\n\n" if recent_arrivals_cue and recent_arrivals_cue.strip() else ""
 
     eff_public = public_message if public_message is not None else user_message
     directed_sections: list[str] = []

@@ -117,6 +117,7 @@ class MovementPlanUpdateRequest(BaseModel):
     unit_speed_modifier: float | None = Field(default=None, ge=0.25, le=10.0)
     known_secret_links: list[MovementLinkOverride] | None = Field(default=None, max_length=64)
     bypass_blocked_links: list[MovementLinkOverride] | None = Field(default=None, max_length=64)
+    depart_next_turn: bool | None = None
 
     @model_validator(mode="after")
     def _validate_routine_mode(self) -> MovementPlanUpdateRequest:
@@ -155,6 +156,7 @@ class MovementPlanUpdateRequest(BaseModel):
             "unit_speed_modifier": self.unit_speed_modifier,
             "known_secret_links": self.known_secret_links,
             "bypass_blocked_links": self.bypass_blocked_links,
+            "depart_next_turn": self.depart_next_turn,
         }
 
 

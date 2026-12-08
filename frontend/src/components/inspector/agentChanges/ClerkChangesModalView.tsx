@@ -614,9 +614,11 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
                                 ? `${ev.unit_name} is in transit.`
                                 : ev.kind === "excused_departure"
                                   ? `${ev.unit_name} excused themselves and left.`
-                                  : ev.kind === "auto_extracted_routine"
-                                    ? `${ev.unit_name} adopted a scheduled routine.`
-                                    : `${ev.unit_name} is moving off-screen.`
+                                  : ev.kind === "route_departure"
+                                    ? `${ev.unit_name} departed.`
+                                    : ev.kind === "auto_extracted_routine"
+                                      ? `${ev.unit_name} adopted a scheduled routine.`
+                                      : `${ev.unit_name} is moving off-screen.`
                               : (ev.note || "").trim() || `${ev.unit_name}: ${ev.kind.replace(/_/g, " ")}`;
                             return (
                               <div key={`${ev.unit_id}-${idx}`} style={{ color: "var(--accent-cyan)", fontSize: "0.74rem" }}>

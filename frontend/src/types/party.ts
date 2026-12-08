@@ -32,6 +32,7 @@ export type MovementEventKind =
   | "arrived_destination"
   | "arrived_at_player_location"
   | "excused_departure"
+  | "route_departure"
   | "appointment_completed"
   | "appointment_missed"
   | "auto_extracted_routine"
@@ -92,6 +93,7 @@ export interface MovementPlan {
   leg_elapsed_minutes: number;
   dwell_remaining_minutes: number;
   in_transit: boolean;
+  depart_next_turn?: boolean;
   scheduled_departure_at?: string | null;
   scheduled_arrival_at?: string | null;
   delayed_target_location_id?: string | null;
@@ -130,6 +132,7 @@ export interface MovementPlanUpdatePayload {
   unit_speed_modifier?: number;
   known_secret_links?: MovementLinkOverride[];
   bypass_blocked_links?: MovementLinkOverride[];
+  depart_next_turn?: boolean;
 }
 
 export interface PartyRecord {

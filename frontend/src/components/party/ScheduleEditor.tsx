@@ -26,6 +26,7 @@ import {
 import {
   findRoutineScheduleOverlaps,
   getRouteStopsFromPlan,
+  isRouteDepartureEligible,
   sortRoutineEntriesWithDays,
 } from "../../utils/scheduleHelpers";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
@@ -59,6 +60,7 @@ export interface ScheduleEditorProps {
   isLocked?: boolean;
   worldTimestamp?: string | null;
   draftMode?: boolean;
+  isPausedInParty?: boolean;
   warningBanner?: React.ReactNode;
   saveHandleRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onClickCurrentLocation?: () => void;
@@ -105,6 +107,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   isLocked = false,
   worldTimestamp = null,
   draftMode = false,
+  isPausedInParty = false,
   warningBanner,
   saveHandleRef,
   onClickCurrentLocation,
@@ -124,6 +127,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     routine: sortRoutineEntriesWithDays(plan?.routine_entries ?? []),
     route: getRouteStopsFromPlan(plan),
     loop: Boolean(plan?.loop),
+    departNextTurn: Boolean(plan?.depart_next_turn),
     speed: String(plan?.unit_speed_modifier ?? 1.0),
     secret: [...(plan?.known_secret_links ?? [])],
     blocked: [...(plan?.bypass_blocked_links ?? [])],
@@ -139,6 +143,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     () => hydrateState(existingPlan).route
   );
   const [loop, setLoop] = useState<boolean>(() => Boolean(existingPlan?.loop));
+  const [departNextTurn, setDepartNextTurn] = useState<boolean>(
+    () => Boolean(existingPlan?.depart_next_turn)
+  );
   const [speedInput, setSpeedInput] = useState<string>(
     () => String(existingPlan?.unit_speed_modifier ?? 1.0)
   );
@@ -166,6 +173,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     setRoutineEntries(h.routine);
     setRouteStops(h.route);
     setLoop(h.loop);
+    setDepartNextTurn(h.departNextTurn);
     setSpeedInput(h.speed);
     setKnownSecretLinks(h.secret);
     setBypassBlockedLinks(h.blocked);
@@ -204,6 +212,44 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     return Math.round(Math.max(0.25, Math.min(10, num)) * 100) / 100;
   }, [speedInput]);
 
+  const routeDepartureEligible = useMemo(
+    () =>
+      isRouteDepartureEligible({
+        draftMode,
+        isPausedInParty,
+        existingPlan,
+        currentLocationId,
+        playerLocationId,
+        routeStops,
+        edges,
+        unlockLore,
+        revealedEdgeIds,
+        knownSecretLinks,
+        bypassBlockedLinks,
+        unitSpeedModifier: parsedSpeed,
+      }),
+    [
+      draftMode,
+      isPausedInParty,
+      existingPlan,
+      currentLocationId,
+      playerLocationId,
+      routeStops,
+      edges,
+      unlockLore,
+      revealedEdgeIds,
+      knownSecretLinks,
+      bypassBlockedLinks,
+      parsedSpeed,
+    ]
+  );
+
+  useEffect(() => {
+    if (!routeDepartureEligible && departNextTurn) {
+      setDepartNextTurn(false);
+    }
+  }, [routeDepartureEligible, departNextTurn]);
+
   const isDirty = useMemo(() => {
     if (draftMode) return false;
     const baseline = hydrateState(existingPlan);
@@ -212,6 +258,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       routine: routineEntries,
       route: routeStops,
       loop,
+      departNextTurn: routeDepartureEligible ? departNextTurn : false,
       speed: parsedSpeed,
       secret: knownSecretLinks,
       blocked: bypassBlockedLinks,
@@ -221,6 +268,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       routine: baseline.routine,
       route: baseline.route,
       loop: baseline.loop,
+      departNextTurn: baseline.departNextTurn,
       speed: Number(baseline.speed) || 1.0,
       secret: baseline.secret,
       blocked: baseline.blocked,
@@ -233,6 +281,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     routineEntries,
     routeStops,
     loop,
+    routeDepartureEligible,
+    departNextTurn,
     parsedSpeed,
     knownSecretLinks,
     bypassBlockedLinks,
@@ -268,6 +318,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       unit_speed_modifier: parsedSpeed,
       known_secret_links: unlockLore ? knownSecretLinks : [],
       bypass_blocked_links: bypassBlockedLinks,
+      depart_next_turn: Boolean(
+        visibleStops.length > 0 && routeDepartureEligible && departNextTurn
+      ),
     };
   };
 
@@ -327,6 +380,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     setRoutineEntries(h.routine);
     setRouteStops(h.route);
     setLoop(h.loop);
+    setDepartNextTurn(h.departNextTurn);
     setSpeedInput(h.speed);
     setKnownSecretLinks(h.secret);
     setBypassBlockedLinks(h.blocked);
@@ -613,14 +667,18 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         bypassBlockedLinks={bypassBlockedLinks}
         unitSpeedModifier={parsedSpeed}
         loop={loop}
+        showDepartNextTurn={!draftMode && routeDepartureEligible}
+        departNextTurn={departNextTurn}
         isLocked={isLocked}
         suggesting={suggestingLayer === "route"}
         hasRoutineFallback={routineEntries.length > 0 && clockParseable}
         onChangeStops={setRouteStops}
         onToggleLoop={setLoop}
+        onToggleDepartNextTurn={setDepartNextTurn}
         onClearRoute={() => {
           setRouteStops([]);
           setLoop(false);
+          setDepartNextTurn(false);
         }}
         onPickMultiStops={() => setPickerState({ kind: "route_multi" })}
         onPickSingleStop={(stopIdx) => setPickerState({ kind: "route_single", stopIdx })}

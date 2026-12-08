@@ -15,6 +15,11 @@ from app.engine.parties.lifecycle import (
     is_unit_eligible_for_excused_departure,
     resolve_character_travel_intent_enum,
 )
+from app.engine.parties.route_departure import (
+    format_route_departure_destination,
+    is_route_departure_suppressed,
+    is_unit_eligible_for_armed_route_departure,
+)
 from app.engine.parties.schedule_insight import render_cognition_schedule_awareness
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
@@ -558,6 +563,83 @@ def _render_cognition_travel_guidance(
     return []
 
 
+def _render_cognition_armed_route_directive(
+    *,
+    character_id: str,
+    char_party: PartyRecord | None,
+    active_location_id: str,
+    pre_turn: PreTurnAnalysis,
+    character_state: CharacterStateSnapshot | None,
+    all_character_states: Mapping[str, CharacterStateSnapshot] | None,
+    world_edges: Sequence[LocationEdge],
+    location_names: Mapping[str, str] | None,
+    valid_location_ids: set[str] | None,
+    non_secret_reachable_location_ids: set[str] | None,
+    choice_resolution: ChoiceResolution | None,
+) -> str | None:
+    if pre_turn.spatial_intent != "stay":
+        return None
+    c_stance = character_state.physical_stance if character_state is not None else "unspecified"
+    if is_route_departure_suppressed(
+        character_id,
+        physical_stance=c_stance,
+        pre_turn=pre_turn,
+        choice_resolution=choice_resolution,
+    ):
+        return None
+
+    if char_party is not None:
+        if char_party.location_id != active_location_id or USER_PARTY_MEMBER_ID in char_party.member_ids:
+            return None
+        if char_party.leader_id != character_id:
+            lst = all_character_states.get(char_party.leader_id) if all_character_states else None
+            l_stance = lst.physical_stance if lst is not None else "unspecified"
+            l_choice = pre_turn.choice_resolutions.get(char_party.leader_id)
+            if is_route_departure_suppressed(
+                char_party.leader_id,
+                physical_stance=l_stance,
+                pre_turn=pre_turn,
+                choice_resolution=l_choice,
+            ):
+                return None
+        eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(
+            char_party.movement_plan,
+            current_location_id=char_party.location_id,
+            world_edges=world_edges,
+            valid_location_ids=valid_location_ids,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        )
+        if not eligible:
+            return None
+        dest_desc = format_route_departure_destination(target_loc, stop_lbl, is_secret, location_names)
+        group_name = html.escape(char_party.name or "Group", quote=False)
+        return (
+            "<route_departure_directive>\n"
+            f"You and your group '{group_name}' are scheduled to depart this room together along your active Route toward {dest_desc} at the end of this turn.\n"
+            "- Commit your <plan> to wrapping up the current exchange and physically stepping out now.\n"
+            "</route_departure_directive>"
+        )
+
+    if character_state is None or character_state.current_location_id != active_location_id:
+        return None
+    eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(
+        character_state.movement_plan,
+        current_location_id=character_state.current_location_id,
+        world_edges=world_edges,
+        valid_location_ids=valid_location_ids,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+    )
+    if not eligible:
+        return None
+    dest_desc = format_route_departure_destination(target_loc, stop_lbl, is_secret, location_names)
+    return (
+        "<route_departure_directive>\n"
+        f"You are scheduled to depart this room along your active Route toward {dest_desc} at the end of this turn.\n"
+        "- Commit your <plan> to wrapping up the current exchange and physically stepping out now.\n"
+        "</route_departure_directive>"
+    )
+
+
 def render_cognition_party_context(
     *,
     character_id: str,
@@ -576,6 +658,7 @@ def render_cognition_party_context(
     choice_resolution: ChoiceResolution | None = None,
     leader_excusing_self: bool = False,
     leader_excuse_eligible: bool = False,
+    all_character_states: Mapping[str, CharacterStateSnapshot] | None = None,
 ) -> str:
     """Render concise party membership, Mode 2 schedule cues, invite, and travel guidance for Phase 3."""
     player_label = (persona_name or "Player").strip() or "Player"
@@ -643,4 +726,19 @@ def render_cognition_party_context(
             leader_excuse_eligible=leader_excuse_eligible,
         )
     )
+    route_dep_directive = _render_cognition_armed_route_directive(
+        character_id=character_id,
+        char_party=char_party,
+        active_location_id=active_location_id,
+        pre_turn=pre_turn,
+        character_state=character_state,
+        all_character_states=all_character_states,
+        world_edges=world_edges,
+        location_names=location_names,
+        valid_location_ids=valid_location_ids,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        choice_resolution=choice_resolution,
+    )
+    if route_dep_directive:
+        sections.append(route_dep_directive)
     return "\n".join(sections)

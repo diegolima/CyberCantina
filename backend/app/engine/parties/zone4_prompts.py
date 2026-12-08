@@ -15,6 +15,11 @@ from app.engine.parties.lifecycle import (
     find_member_party,
     is_unit_eligible_for_excused_departure,
 )
+from app.engine.parties.route_departure import (
+    format_route_departure_destination,
+    is_route_departure_suppressed,
+    is_unit_eligible_for_armed_route_departure,
+)
 from app.engine.parties.schedule_insight import render_zone4_schedule_context_block
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import PartyActionSpec, PartyRecord, USER_PARTY_MEMBER_ID
@@ -178,6 +183,116 @@ def _collect_zone4_excused_departures(
             )
 
     return excused_lines, departing_party_ids, departing_solo_ids
+
+
+def _collect_zone4_route_departures(
+    *,
+    active_parties: Sequence[PartyRecord],
+    co_located_parties: Sequence[PartyRecord],
+    active_location_id: str,
+    active_location_name: str,
+    present_characters: Sequence[CharacterRecord],
+    pre_turn: PreTurnAnalysis,
+    names: Mapping[str, str],
+    character_states: Mapping[str, CharacterStateSnapshot] | None,
+    world_edges: Sequence[LocationEdge],
+    loc_names: Mapping[str, str],
+    non_secret_reachable_location_ids: set[str] | None,
+    is_narrator: bool,
+    already_departing_party_ids: set[str],
+    already_departing_solo_ids: set[str],
+) -> tuple[list[str], set[str], set[str]]:
+    route_lines: list[str] = []
+    departing_party_ids: set[str] = set()
+    departing_solo_ids: set[str] = set()
+    if pre_turn.spatial_intent != "stay":
+        return route_lines, departing_party_ids, departing_solo_ids
+
+    safe_room = html.escape(active_location_name, quote=False)
+    valid_ids = set(loc_names.keys()) if loc_names else None
+
+    for p in co_located_parties:
+        if USER_PARTY_MEMBER_ID in p.member_ids or p.id in already_departing_party_ids:
+            continue
+        lst = character_states.get(p.leader_id) if character_states else None
+        l_stance = lst.physical_stance if lst is not None else "unspecified"
+        if is_route_departure_suppressed(
+            p.leader_id,
+            physical_stance=l_stance,
+            pre_turn=pre_turn,
+            choice_resolution=pre_turn.choice_resolutions.get(p.leader_id),
+            is_narrator=is_narrator,
+        ):
+            continue
+        eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(
+            p.movement_plan,
+            current_location_id=p.location_id,
+            world_edges=world_edges,
+            valid_location_ids=valid_ids,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        )
+        if not eligible:
+            continue
+        departing_party_ids.add(p.id)
+        dep_names: list[str] = [names.get(p.leader_id, p.leader_id)]
+        stay_names: list[str] = []
+        for mid in p.member_ids:
+            if mid == p.leader_id:
+                continue
+            mst = character_states.get(mid) if character_states else None
+            m_stance = mst.physical_stance if mst is not None else "unspecified"
+            if is_route_departure_suppressed(
+                mid,
+                physical_stance=m_stance,
+                pre_turn=pre_turn,
+                choice_resolution=pre_turn.choice_resolutions.get(mid),
+                is_narrator=is_narrator,
+            ):
+                stay_names.append(names.get(mid, mid))
+            else:
+                dep_names.append(names.get(mid, mid))
+        dest_str = format_route_departure_destination(target_loc, stop_lbl, is_secret, loc_names)
+        stay_note = f" Remaining behind in {safe_room}: {', '.join(stay_names)}." if stay_names else ""
+        route_lines.append(
+            f"    - {', '.join(dep_names)} MUST wrap up and physically exit {safe_room} toward {dest_str}.{stay_note}"
+        )
+
+    if character_states:
+        party_member_ids_pre = {m for p in active_parties for m in p.member_ids}
+        for ch in present_characters:
+            if ch.id in party_member_ids_pre or ch.id in already_departing_solo_ids:
+                continue
+            st = character_states.get(ch.id)
+            if (
+                st is None
+                or st.current_location_id != active_location_id
+                or (st.movement_plan is not None and st.movement_plan.in_transit)
+            ):
+                continue
+            if is_route_departure_suppressed(
+                ch.id,
+                physical_stance=st.physical_stance,
+                pre_turn=pre_turn,
+                choice_resolution=pre_turn.choice_resolutions.get(ch.id),
+                is_narrator=is_narrator,
+            ):
+                continue
+            eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(
+                st.movement_plan,
+                current_location_id=st.current_location_id,
+                world_edges=world_edges,
+                valid_location_ids=valid_ids,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            )
+            if not eligible:
+                continue
+            departing_solo_ids.add(ch.id)
+            dest_str = format_route_departure_destination(target_loc, stop_lbl, is_secret, loc_names)
+            route_lines.append(
+                f"    - {html.escape(ch.name, quote=False)} MUST wrap up and physically exit {safe_room} toward {dest_str}."
+            )
+
+    return route_lines, departing_party_ids, departing_solo_ids
 
 
 def _render_zone4_party_action_block(
@@ -425,6 +540,24 @@ def render_zone4_party_and_movement_blocks(
         loc_names=loc_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
     )
+    route_dep_lines, route_dep_party_ids, route_dep_solo_ids = _collect_zone4_route_departures(
+        active_parties=active_parties,
+        co_located_parties=co_located_parties,
+        active_location_id=active_location_id,
+        active_location_name=active_location_name,
+        present_characters=present_characters,
+        pre_turn=pre_turn,
+        names=names,
+        character_states=character_states,
+        world_edges=world_edges,
+        loc_names=loc_names,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        is_narrator=is_narrator,
+        already_departing_party_ids=departing_party_ids,
+        already_departing_solo_ids=departing_solo_ids,
+    )
+    all_dep_party_ids = departing_party_ids | route_dep_party_ids
+    all_dep_solo_ids = departing_solo_ids | route_dep_solo_ids
 
     pressure_block = _render_zone4_schedule_pressure_block(
         active_parties=active_parties,
@@ -432,8 +565,8 @@ def render_zone4_party_and_movement_blocks(
         active_location_id=active_location_id,
         present_characters=present_characters,
         character_states=character_states,
-        departing_party_ids=departing_party_ids,
-        departing_solo_ids=departing_solo_ids,
+        departing_party_ids=all_dep_party_ids,
+        departing_solo_ids=all_dep_solo_ids,
         world_timestamp=world_timestamp,
         world_edges=world_edges,
         location_names=location_names,
@@ -447,6 +580,13 @@ def render_zone4_party_and_movement_blocks(
             + "\n".join(excused_lines)
             + "\n    CRITICAL: Depict each departing character/group excusing themselves in character and leaving the room by the end of the turn.\n"
             "  </excused_departure>"
+        )
+    if route_dep_lines:
+        blocks.append(
+            "  <route_departure>\n"
+            + "\n".join(route_dep_lines)
+            + f"\n    CRITICAL: Depict each departing character/group wrapping up and physically exiting {html.escape(active_location_name, quote=False)} by the end of the turn.\n"
+            "  </route_departure>"
         )
 
     schedule_ctx_block = render_zone4_schedule_context_block(
@@ -464,8 +604,8 @@ def render_zone4_party_and_movement_blocks(
         is_solo=is_solo,
         user_message=user_message,
         addressed_character_ids=addressed_character_ids,
-        departing_party_ids=departing_party_ids,
-        departing_solo_ids=departing_solo_ids,
+        departing_party_ids=all_dep_party_ids,
+        departing_solo_ids=all_dep_solo_ids,
     )
     if schedule_ctx_block:
         blocks.append(schedule_ctx_block)

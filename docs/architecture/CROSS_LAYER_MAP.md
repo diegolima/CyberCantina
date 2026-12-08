@@ -412,6 +412,7 @@ erDiagram
 | `backend/app/db/repos/campaign_spatial/hydration.py` | Campaign spatial overrides, Clerk location mutations, and SQLite row mappers. |
 | `backend/app/db/repos/campaign_spatial/overrides.py` | Campaign location, character relocation, physical state, and objective overrides. |
 | `backend/app/db/repos/campaign_spatial/parties_and_plans.py` | NPC party creation/disbanding and campaign movement plan mutations. |
+| `backend/app/db/repos/campaign_spatial/plan_merge.py` | Pure helper functions for merging and validating layered MovementPlan updates. |
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
 | `backend/app/db/repos/chapters.py` | Branch-aware SQLite persistence for user-defined campaign chapters. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
@@ -650,6 +651,7 @@ erDiagram
 | `backend/app/engine/parties/lifecycle.py` | Core party queries, co-location strictness reconciliation, and membership lifecycle mutations. |
 | `backend/app/engine/parties/overrides.py` | Manual location override resolvers for player and individual NPC relocation. |
 | `backend/app/engine/parties/reconciliation.py` | Phase 5 spatial destination resolution, party action commit, and movement rerouting. |
+| `backend/app/engine/parties/route_departure.py` | Armed Mode 1 Route departure eligibility, suppression guards, and Phase 5 execution. |
 | `backend/app/engine/parties/schedule_insight.py` | Two-tier passive schedule insight formatting, redaction, and Zone 4 scoping. |
 | `backend/app/engine/parties/zone4_prompts.py` | Zone 4 prose-stage party, schedule-pressure, excused-departure, and movement-resolution rendering. |
 

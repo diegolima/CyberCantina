@@ -16,6 +16,7 @@ from app.engine.movement.masking import (
 from app.engine.movement.orchestration import (
     advance_all_offscreen_movements,
     execute_excused_departure_step,
+    execute_route_departure_step,
     get_in_transit_character_ids,
 )
 from app.engine.movement.plan_builder import (
@@ -58,6 +59,7 @@ __all__ = [
     "evaluate_appointment_schedule_state",
     "evaluate_routine_schedule_state",
     "execute_excused_departure_step",
+    "execute_route_departure_step",
     "format_recent_arrivals_cue",
     "get_in_transit_character_ids",
     "is_edge_traversable",

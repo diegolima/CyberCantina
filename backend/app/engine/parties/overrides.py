@@ -56,7 +56,7 @@ def _sync_relocated_non_transit_plan(
                 ),
             )
         if plan.status in ("moving", "dwelling"):
-            return True, plan.model_copy(update={"status": "paused_on_scene"})
+            return True, plan.model_copy(update={"status": "paused_on_scene", "depart_next_turn": False})
         return False, None
 
     if (
@@ -82,6 +82,7 @@ def _sync_relocated_non_transit_plan(
                 plan.model_copy(
                     update={
                         "status": "dwelling",
+                        "depart_next_turn": False,
                         "delayed_target_location_id": None,
                         "delayed_target_time": None,
                         "delayed_label": None,
@@ -112,7 +113,10 @@ def _sync_relocated_non_transit_plan(
         return (
             True,
             plan.model_copy(
-                update={"status": "dwelling" if plan.dwell_remaining_minutes > 1e-9 else "moving"}
+                update={
+                    "status": "dwelling" if plan.dwell_remaining_minutes > 1e-9 else "moving",
+                    "depart_next_turn": False,
+                }
             ),
         )
 
@@ -315,7 +319,11 @@ def resolve_character_location_override(
                 rp = rp.model_copy(update={"movement_plan": next_rp_plan})
             elif rp.movement_plan.status in ("moving", "dwelling"):
                 rp = rp.model_copy(
-                    update={"movement_plan": rp.movement_plan.model_copy(update={"status": "paused_on_scene"})}
+                    update={
+                        "movement_plan": rp.movement_plan.model_copy(
+                            update={"status": "paused_on_scene", "depart_next_turn": False}
+                        )
+                    }
                 )
         reconciled.append(rp)
     if split_plan_transfers_out is not None and raw_transfers:

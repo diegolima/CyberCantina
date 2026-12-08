@@ -97,6 +97,7 @@ export interface GmMovementPlanProposalDraft {
   appointments?: AppointmentEntry[];
   loop: boolean;
   dwell_minutes: number;
+  depart_next_turn?: boolean;
   unit_speed_modifier: number;
   rationale: string;
 }

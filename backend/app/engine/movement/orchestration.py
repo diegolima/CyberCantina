@@ -159,6 +159,178 @@ def execute_excused_departure_step(
     return stepped_loc, stepped_plan, [departure_ev, *filtered_sub]
 
 
+def execute_route_departure_step(
+    *,
+    unit_kind: Literal["party", "solo"],
+    unit_id: str,
+    unit_name: str,
+    party_id: str | None,
+    character_id: str | None,
+    current_location_id: str,
+    plan: MovementPlan,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    turn_elapsed_minutes: float,
+    player_location_id: str | None,
+    prev_world_timestamp: str | None,
+    new_world_timestamp: str | None,
+) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
+    """Deterministically execute an armed Mode 1 Route departure onto its outgoing edge."""
+    if (
+        not plan.route_stops
+        or not plan.depart_next_turn
+        or is_plan_paused_in_party(plan)
+        or plan.in_transit
+        or plan.dwell_remaining_minutes > 1e-9
+        or plan.status in ("arrived", "blocked")
+    ):
+        return current_location_id, plan, []
+    targets = list(plan.target_location_ids)
+    if not targets:
+        return current_location_id, plan.model_copy(update={"depart_next_turn": False}), []
+    idx = plan.target_index if 0 <= plan.target_index < len(targets) else 0
+    goal = targets[idx]
+    if goal not in valid_location_ids or goal == current_location_id:
+        return current_location_id, plan.model_copy(update={"depart_next_turn": False}), []
+    initial_path_res = compute_shortest_path(
+        current_location_id,
+        goal,
+        edges,
+        known_secret_links=plan.known_secret_links,
+        bypass_blocked_links=plan.bypass_blocked_links,
+        unit_speed_modifier=plan.unit_speed_modifier,
+    )
+    if initial_path_res is None or len(initial_path_res[0]) < 2:
+        return current_location_id, plan.model_copy(update={"depart_next_turn": False}), []
+    initial_first_hop = initial_path_res[0][1]
+
+    eff_elapsed = max(float(turn_elapsed_minutes or 0.0), MIN_EFFECTIVE_LEG_MINUTES)
+    base_plan = plan.model_copy(
+        update={
+            "status": "moving",
+            "depart_next_turn": False,
+            "status_reason": None,
+        }
+    )
+    stepped_loc, stepped_plan, sub_events = advance_movement_plan(
+        unit_kind=unit_kind,
+        unit_id=unit_id,
+        unit_name=unit_name,
+        party_id=party_id,
+        character_id=character_id,
+        current_location_id=current_location_id,
+        plan=base_plan,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        elapsed_minutes=eff_elapsed,
+        start_player_location_id=None,
+        new_player_location_id=player_location_id,
+        prev_world_timestamp=prev_world_timestamp,
+        new_world_timestamp=new_world_timestamp,
+        co_located_hold=False,
+        allow_initial_co_located_departure=True,
+    )
+    if stepped_loc == current_location_id and not (
+        stepped_plan is not None and stepped_plan.in_transit
+    ):
+        return stepped_loc, stepped_plan, sub_events
+
+    still_at_origin_in_transit = bool(
+        stepped_plan is not None
+        and stepped_plan.in_transit
+        and stepped_loc == current_location_id
+        and len(stepped_plan.waypoints) >= 2
+        and stepped_plan.waypoints[0] == current_location_id
+    )
+    first_hop = initial_first_hop or (
+        stepped_plan.waypoints[1]
+        if (still_at_origin_in_transit and stepped_plan is not None)
+        else next(
+            (ev.to_location_id for ev in sub_events if ev.to_location_id and ev.to_location_id != current_location_id),
+            stepped_loc,
+        )
+    )
+    next_wp = (
+        stepped_plan.waypoints[1]
+        if (still_at_origin_in_transit and stepped_plan is not None)
+        else None
+    )
+    ratio = (
+        next((ev.progress_ratio for ev in sub_events if ev.progress_ratio is not None), None)
+        if still_at_origin_in_transit
+        else None
+    )
+    if first_hop and first_hop != current_location_id:
+        hop_label = location_names.get(first_hop, first_hop)
+        note = f"{unit_name} departed toward {hop_label}."
+    else:
+        note = f"{unit_name} departed."
+
+    departure_ev = MovementEvent(
+        unit_kind=unit_kind,
+        unit_id=unit_id,
+        unit_name=unit_name,
+        party_id=party_id,
+        character_id=character_id,
+        kind="route_departure",
+        from_location_id=current_location_id,
+        to_location_id=first_hop or stepped_loc,
+        next_waypoint_id=next_wp,
+        progress_ratio=ratio,
+        note=note,
+    )
+    filtered_sub = [ev for ev in sub_events if ev.kind not in ("in_transit", "moved")]
+    return stepped_loc, stepped_plan, [departure_ev, *filtered_sub]
+
+
+def _unpause_plan_after_player_exit(
+    plan: MovementPlan | None,
+    unit_location_id: str,
+    *,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    new_player_location_id: str | None,
+    new_world_timestamp: str | None,
+) -> MovementPlan | None:
+    if (
+        plan is None
+        or plan.status != "paused_on_scene"
+        or new_player_location_id is None
+        or unit_location_id == new_player_location_id
+    ):
+        return plan
+    if plan.mode == "routine" and not plan.route_stops:
+        return reroute_movement_plan_after_relocation(
+            plan,
+            unit_location_id,
+            edges,
+            valid_location_ids=valid_location_ids,
+            player_location_id=new_player_location_id,
+            world_timestamp=new_world_timestamp,
+        )
+    if plan.route_stops:
+        if plan.dwell_remaining_minutes > 1e-9:
+            return plan.model_copy(update={"status": "dwelling", "depart_next_turn": False})
+        cur_goal = (
+            plan.target_location_ids[plan.target_index]
+            if 0 <= plan.target_index < len(plan.target_location_ids)
+            else None
+        )
+        if edges and (len(plan.waypoints) < 2 or unit_location_id == cur_goal):
+            return reroute_movement_plan_after_relocation(
+                plan,
+                unit_location_id,
+                edges,
+                valid_location_ids=valid_location_ids,
+                player_location_id=new_player_location_id,
+                world_timestamp=new_world_timestamp,
+            )
+        return plan.model_copy(update={"status": "moving", "depart_next_turn": False})
+    return plan
+
+
 def get_in_transit_character_ids(
     parties: Sequence[PartyRecord],
     character_states: Mapping[str, CharacterStateSnapshot] | None = None,
@@ -245,21 +417,14 @@ def _advance_party_units(
                     valid_location_ids=valid_location_ids,
                 )
                 all_events.extend(appt_evs)
-            if (
-                eff_p_plan is not None
-                and eff_p_plan.mode == "routine"
-                and eff_p_plan.status == "paused_on_scene"
-                and new_player_location_id is not None
-                and p.location_id != new_player_location_id
-            ):
-                eff_p_plan = reroute_movement_plan_after_relocation(
-                    eff_p_plan,
-                    p.location_id,
-                    edges,
-                    valid_location_ids=valid_location_ids,
-                    player_location_id=new_player_location_id,
-                    world_timestamp=new_world_timestamp,
-                )
+            eff_p_plan = _unpause_plan_after_player_exit(
+                eff_p_plan,
+                p.location_id,
+                edges=edges,
+                valid_location_ids=valid_location_ids,
+                new_player_location_id=new_player_location_id,
+                new_world_timestamp=new_world_timestamp,
+            )
             updated_parties.append(p.model_copy(update={"movement_plan": eff_p_plan}))
             continue
         unit = _MovementUnit(
@@ -349,21 +514,14 @@ def _advance_solo_units(
                     valid_location_ids=valid_location_ids,
                 )
                 all_events.extend(appt_evs)
-            if (
-                eff_s_plan is not None
-                and eff_s_plan.mode == "routine"
-                and eff_s_plan.status == "paused_on_scene"
-                and new_player_location_id is not None
-                and snap.current_location_id != new_player_location_id
-            ):
-                eff_s_plan = reroute_movement_plan_after_relocation(
-                    eff_s_plan,
-                    snap.current_location_id,
-                    edges,
-                    valid_location_ids=valid_location_ids,
-                    player_location_id=new_player_location_id,
-                    world_timestamp=new_world_timestamp,
-                )
+            eff_s_plan = _unpause_plan_after_player_exit(
+                eff_s_plan,
+                snap.current_location_id,
+                edges=edges,
+                valid_location_ids=valid_location_ids,
+                new_player_location_id=new_player_location_id,
+                new_world_timestamp=new_world_timestamp,
+            )
             if eff_s_plan != snap.movement_plan:
                 updated_char_plans[cid] = eff_s_plan
             continue
