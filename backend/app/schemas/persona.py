@@ -31,7 +31,7 @@ def normalize_persona_item_key(raw: str) -> str:
 def deterministic_persona_item_id(name: str) -> str:
     """Generate deterministic item ID from normalized name."""
     norm = normalize_persona_item_key(name)
-    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha1(norm.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
     return f"item_{digest}"
 
 
@@ -87,7 +87,8 @@ class PersonaItemInstance(BaseModel):
             item_id = str(data.get("id") or "").strip() or deterministic_persona_item_id(raw_name)
             raw_note = re.sub(r"\s+", " ", str(data.get("note") or "").strip())[:300]
             raw_lore = str(data.get("lore_id") or "").strip() or None
-            raw_flags = data.get("flags") if isinstance(data.get("flags"), list) else []
+            raw_flags_val = data.get("flags")
+            raw_flags = raw_flags_val if isinstance(raw_flags_val, list) else []
             dedup_flags: list[str] = []
             for flag in raw_flags:
                 if isinstance(flag, str):
@@ -109,7 +110,7 @@ class PersonaItemInstance(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _normalize_flag_invariants(self) -> "PersonaItemInstance":
+    def _normalize_flag_invariants(self) -> PersonaItemInstance:
         if not self.id or not self.id.strip():
             self.id = deterministic_persona_item_id(self.name)
         self.lore_id = (self.lore_id or "").strip() or None
@@ -152,7 +153,10 @@ class PersonaLoreEntry(BaseModel):
             raw_title = str(data.get("title") or "").strip()[:120]
             lore_id = str(data.get("id") or "").strip()
             if not lore_id:
-                digest = hashlib.sha1((raw_title or "lore").lower().encode("utf-8")).hexdigest()[:10]
+                digest = hashlib.sha1(
+                    (raw_title or "lore").lower().encode("utf-8"),
+                    usedforsecurity=False,
+                ).hexdigest()[:10]
                 lore_id = f"lore_{digest}"
             kws = data.get("trigger_keywords")
             if not isinstance(kws, list):

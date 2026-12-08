@@ -152,9 +152,7 @@ def parse_sillytavern_json(raw_json_str: str) -> SillyTavernRawCard:
 
     # Determine if V2 specification wrapper
     card_dict: dict[str, Any] = data
-    if data.get("spec") == "chara_card_v2" and isinstance(data.get("data"), dict):
-        card_dict = data["data"]
-    elif "data" in data and isinstance(data.get("data"), dict) and "name" in data["data"]:
+    if (data.get("spec") == "chara_card_v2" and isinstance(data.get("data"), dict)) or ("data" in data and isinstance(data.get("data"), dict) and "name" in data["data"]):
         card_dict = data["data"]
 
     name = str(card_dict.get("name", "Unknown Character")).strip() or "Unknown Character"

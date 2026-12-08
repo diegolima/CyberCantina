@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -197,7 +197,7 @@ def test_profile_password_confirmation_and_session_inactivity_expiry(
 
     # Simulate 24 hours + 10 seconds of session inactivity in the database
     expired_iso = (
-        datetime.now(timezone.utc)
+        datetime.now(UTC)
         - timedelta(seconds=auth_module.SESSION_IDLE_TIMEOUT_SECONDS + 10)
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
     with repo._connect() as conn:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 from app.db.repos.base import utc_now_iso
@@ -24,7 +24,7 @@ def run_admin_messages_purge(
 ) -> dict[str, Any]:
     """Hard-delete admin_messages soft-deleted or expired more than ``retention_days`` ago."""
     started_at = utc_now_iso()
-    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=max(1, int(retention_days)))
+    cutoff_dt = datetime.now(UTC) - timedelta(days=max(1, int(retention_days)))
     cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     try:

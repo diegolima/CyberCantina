@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from collections.abc import Sequence
 
 from app.engine.context.lore_scope import (
     _ITEM_SIGNAL_ADJECTIVES,

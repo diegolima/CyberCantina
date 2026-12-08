@@ -34,10 +34,7 @@ def _matches_inventory_removal(existing_item: str | ItemInstance, removal_querie
     ex_norm = _normalize_inventory_item(raw_str)
     if ex_low in removal_queries or ex_norm in removal_queries:
         return True
-    for rem in removal_queries:
-        if item_names_match_word_bounded(ex_norm, rem):
-            return True
-    return False
+    return any(item_names_match_word_bounded(ex_norm, rem) for rem in removal_queries)
 
 
 def merge_inventory(

@@ -67,7 +67,7 @@ class CharacterObjective(BaseModel):
         return clean or None
 
     @classmethod
-    def from_raw(cls, raw: Any) -> "CharacterObjective | None":
+    def from_raw(cls, raw: Any) -> CharacterObjective | None:
         """Coerce None | str | dict | CharacterObjective safely, returning None on blank payloads."""
         if raw is None:
             return None
@@ -110,7 +110,7 @@ class CharacterObjectiveOverrideRequest(BaseModel):
     clear: bool = Field(default=False)
 
     @model_validator(mode="after")
-    def _normalize_override(self) -> "CharacterObjectiveOverrideRequest":
+    def _normalize_override(self) -> CharacterObjectiveOverrideRequest:
         clean_sum = (
             sanitize_character_markup(self.summary, single_line=True)[:240].strip()
             if self.summary
@@ -432,7 +432,7 @@ class _CharacterFieldsBase(BaseModel):
         return coerce_item_list(val)
 
     @model_validator(mode="after")
-    def _sanitize_markup_fields(self) -> "_CharacterFieldsBase":
+    def _sanitize_markup_fields(self) -> _CharacterFieldsBase:
         for field_name in (
             "name",
             "tagline",
@@ -533,7 +533,7 @@ class CharacterWizardDraft(_CharacterFieldsBase):
     """Structured character draft produced by the Character Wizard or .zcc import."""
 
     @model_validator(mode="after")
-    def _normalize_draft_fields(self) -> "CharacterWizardDraft":
+    def _normalize_draft_fields(self) -> CharacterWizardDraft:
         if (
             self.physical_appearance.strip()
             and self.physical_appearance.strip() == self.character_bio.strip()

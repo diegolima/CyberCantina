@@ -25,7 +25,7 @@ class ProviderUnavailableError(RuntimeError):
     """A role references a provider that cannot be used right now (never silently substituted)."""
 
     def __init__(self, code: UnavailableCode, *, role: str, provider_id: str | None, detail: str = "") -> None:
-        self.code = code
+        self.code: UnavailableCode = code
         self.role = role
         self.provider_id = provider_id
         messages = {

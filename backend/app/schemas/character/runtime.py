@@ -181,7 +181,7 @@ class CognitionBlock(BaseModel):
         return coerce_coping_level(v)
 
     @model_validator(mode="after")
-    def _sync_affective_cognition(self) -> "CognitionBlock":
+    def _sync_affective_cognition(self) -> CognitionBlock:
         categorical_keys = {
             "feeling_tone",
             "feeling_intensity",

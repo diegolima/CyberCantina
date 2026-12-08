@@ -10,14 +10,14 @@ import shutil
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
 import httpx
 import numpy as np
 
-from app.config import AppSettings, ModelProfile, persist_settings
+from app.config import AppSettings, EmbeddingProfile, ModelProfile, persist_settings
 from app.db.provider_store import ProviderStore
 from app.db.vector_math import (
     FASTEMBED_MODEL_NAME,
@@ -211,7 +211,7 @@ def reconcile_settings_references(app_settings: AppSettings, store: ProviderStor
             if profile.provider_id not in system:
                 findings.append(f"{role} profile references missing provider {profile.provider_id}")
             continue
-        if role == "embedding" and profile.mode != "openai_compat":
+        if isinstance(profile, EmbeddingProfile) and profile.mode != "openai_compat":
             continue
         try:
             root = normalize_base_url(profile.base_url).root
@@ -262,7 +262,7 @@ def auto_provision_webgpu_for_user(
         record.id,
         models=get_webgpu_model_infos(),
         error_code=None,
-        probed_at=datetime.now(timezone.utc).isoformat(),
+        probed_at=datetime.now(UTC).isoformat(),
     )
     repo.save_user_model_settings(
         user_id,
@@ -330,7 +330,7 @@ async def ensure_first_boot_webgpu_default(
         wg.id,
         models=get_webgpu_model_infos(),
         error_code=None,
-        probed_at=datetime.now(timezone.utc).isoformat(),
+        probed_at=datetime.now(UTC).isoformat(),
     )
     for old_id in seed_report.created:
         store.delete(old_id)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import shutil
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any
 
@@ -50,9 +50,9 @@ def _dir_bytes(media_dir: str, character_id: str) -> int:
 
 def _parse_utc_iso(ts: str) -> datetime:
     try:
-        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     except ValueError:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc)
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(UTC)
 
 
 def compute_purge_preview(
@@ -66,7 +66,7 @@ def compute_purge_preview(
     if days is None or days <= 0:
         return PurgePreviewResponse(days_threshold=None, cutoff_at=None)
 
-    now_dt = datetime.now(timezone.utc)
+    now_dt = datetime.now(UTC)
     cutoff_dt = now_dt - timedelta(days=int(days))
     cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -288,7 +288,7 @@ def run_inactive_user_purge(
             details={"reason": "Inactive user purge timeout is disabled."},
         )
 
-    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=int(days))
+    cutoff_dt = datetime.now(UTC) - timedelta(days=int(days))
     cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     candidates = repo.list_inactive_purge_candidates(
         cutoff_iso, exclude_user_id=actor_user_id

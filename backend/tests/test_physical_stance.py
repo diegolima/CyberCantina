@@ -81,7 +81,7 @@ def test_normalize_physical_stance_and_sanitize_context() -> None:
     cleaned = sanitize_physical_context(raw_ctx)
     assert "<think>" not in cleaned
     assert "<i>" not in cleaned
-    assert "on stomach behind crate, distance < 30 cm with pistol drawn" == cleaned
+    assert cleaned == "on stomach behind crate, distance < 30 cm with pistol drawn"
 
     # Length cap truncates cleanly on word boundaries
     long_ctx = " ".join(["crouched"] * 30)
@@ -738,7 +738,7 @@ async def test_manual_overrides_gm_tools_and_zcc_roundtrip_and_legacy_import(
             },
         )
         assert legacy_com.status_code == 200
-        legacy_camp = [c for c in empty_repo.list_campaigns(owner_id=u2.id) if c.id != u2_camps[0].id][0]
+        legacy_camp = next(c for c in empty_repo.list_campaigns(owner_id=u2.id) if c.id != u2_camps[0].id)
         legacy_bundle = empty_repo.get_campaign_state_bundle(legacy_camp.id, owner_id=u2.id)
         legacy_kira_state = next(iter(legacy_bundle.character_states.values()))
         assert legacy_kira_state.physical_stance == "unspecified"

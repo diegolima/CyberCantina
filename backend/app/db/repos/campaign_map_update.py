@@ -285,7 +285,7 @@ class CampaignMapUpdateMixin:
             }
 
             # 1. Remove deletable active-leaf containers cleanly
-            for orig_cid, orig_c in orig_conts.items():
+            for orig_cid, _orig_c in orig_conts.items():
                 if orig_cid not in payload_orig_cont_ids:
                     conn.execute(
                         "DELETE FROM campaign_spatial_overrides WHERE campaign_id = ? AND entity_type = 'container' AND entity_id = ?",

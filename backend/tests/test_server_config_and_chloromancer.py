@@ -8,7 +8,7 @@ import os
 import sqlite3
 import time
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 import pytest
@@ -178,8 +178,8 @@ def test_user_activity_tracking_and_legacy_db_migration(tmp_path: Path) -> None:
 
     # Throttled touch_session updates last_active_at when older than 1800s without changing last_login_at
     token_hash = "hash_active_session"
-    future_iso = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stale_iso = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    future_iso = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale_iso = (datetime.now(UTC) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = repo._connect()
     try:
         conn.execute(
@@ -270,7 +270,7 @@ def test_chloromancer_purge_preview_execution_orphan_grace_and_vacuum(
     assert stale_media_file.is_file()
 
     # Backdate BOTH admin (to prove admin exemption) and stale user by 20 days
-    old_ts = (datetime.now(timezone.utc) - timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_ts = (datetime.now(UTC) - timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
     admin_uid = admin_client.get("/api/profile").json()["id"]
     conn = repo._connect()
     try:

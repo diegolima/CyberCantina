@@ -87,7 +87,7 @@ class OpenRouterCatalogService:
         self._stale_while_revalidate: float = 3600.0
         self._stale_if_error: float = 3600.0
         self._lock = asyncio.Lock()
-        self._inflight: asyncio.Task[list[ProviderModelInfo]] | None = None
+        self._inflight: asyncio.Task[None] | None = None
 
     def get_cached_models_sync(self) -> list[ProviderModelInfo]:
         """Synchronous read of currently cached models (never blocks)."""

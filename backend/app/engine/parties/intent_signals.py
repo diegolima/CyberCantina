@@ -103,7 +103,7 @@ def is_unit_eligible_for_excused_departure(
         if cue.target_index < 0 or cue.target_index >= len(plan.routine_entries):
             return False, cue
         raw_target = plan.routine_entries[cue.target_index].location_id
-    if not raw_target or raw_target == current_location_id or raw_target == SECRET_ROUTINE_LOCATION_SENTINEL:
+    if not raw_target or raw_target in (current_location_id, SECRET_ROUTINE_LOCATION_SENTINEL):
         return False, cue
     return True, cue
 

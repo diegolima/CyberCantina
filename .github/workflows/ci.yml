@@ -30,10 +30,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-      - name: Lint, check boundaries, and verify architecture docs
+      - name: Lint, typecheck, check boundaries, and verify architecture docs
         working-directory: backend
         run: |
           ruff check app tests ../scripts/generate_arch_docs.py ../scripts/check_code_budgets.py
+          pyright
           tach check
           python ../scripts/generate_arch_docs.py --check
           python ../scripts/check_code_budgets.py --check-clean-caps

@@ -8,7 +8,7 @@ import logging
 import re
 import shutil
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 import numpy as np
@@ -363,7 +363,7 @@ async def _compute_missing_embeddings(
     return dict(pairs)
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _chunked(items: list[str], size: int = 500) -> list[list[str]]:
@@ -630,7 +630,7 @@ class RepositoryBase:
         return reconciled_portraits, reconciled_gallery
 
     @property
-    def providers(self) -> "ProviderStore":
+    def providers(self) -> ProviderStore:
         """Provider persistence bound to this repository's database."""
         return ProviderStore(self.db_path)
 

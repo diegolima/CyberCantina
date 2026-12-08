@@ -64,7 +64,7 @@ def test_character_objective_schema_sanitization_and_turn0_seeding(
     )
     assert "reasoning leak" not in obj.summary
     assert "<b>" not in obj.summary
-    assert "Smuggle Cargo (< 30 kg) through Gate 4" == obj.summary
+    assert obj.summary == "Smuggle Cargo (< 30 kg) through Gate 4"
     assert obj.deadline_cue == "before daybreak < 6 AM"
     assert obj.format_prompt_text() == "Smuggle Cargo (< 30 kg) through Gate 4 [Deadline/Condition: before daybreak < 6 AM]"
 

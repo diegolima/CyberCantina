@@ -239,7 +239,7 @@ class CharacterWizardLLMOutput(BaseModel):
     creator_notes: str = Field(default="")
 
     @model_validator(mode="after")
-    def _sync_bio_and_appearance(self) -> "CharacterWizardLLMOutput":
+    def _sync_bio_and_appearance(self) -> CharacterWizardLLMOutput:
         if not self.character_bio and self.physical_appearance:
             self.character_bio = self.physical_appearance
         if self.modifications:
@@ -250,7 +250,7 @@ class CharacterWizardLLMOutput(BaseModel):
                     seen.add(m.strip().lower())
         return self
 
-    def to_draft(self) -> "CharacterWizardDraft":
+    def to_draft(self) -> CharacterWizardDraft:
         """Normalize '[Worn]'/'[Equipped]' string prefixes and convert to canonical CharacterWizardDraft."""
         raw_eq = [s.strip() for s in self.equipped if isinstance(s, str) and s.strip()]
         raw_inv = [s.strip() for s in self.inventory if isinstance(s, str) and s.strip()]

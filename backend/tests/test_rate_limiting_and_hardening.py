@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 import io
 import json
 import os
@@ -404,7 +404,7 @@ def test_session_touch_throttle_skips_frequent_writes(
     assert raw_token
     empty_repo.create_session(session_id_hash=token_hash, user_id=user.id)
 
-    now_dt = datetime.now(timezone.utc)
+    now_dt = datetime.now(UTC)
     recent_iso = (now_dt - timedelta(seconds=120)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale_iso = (now_dt - timedelta(seconds=360)).strftime("%Y-%m-%dT%H:%M:%SZ")
 

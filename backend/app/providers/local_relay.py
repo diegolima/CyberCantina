@@ -459,7 +459,7 @@ class LocalRelayHub:
                 }
             )
             raw = await asyncio.wait_for(future, timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._pending.pop(request_id, None)
             return ProviderProbeResponse(
                 provider_id=provider_id,

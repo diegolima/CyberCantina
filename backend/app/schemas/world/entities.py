@@ -103,7 +103,7 @@ class GhostCoord(BaseModel):
     y: float
 
     @model_validator(mode="after")
-    def _validate_finite(self) -> "GhostCoord":
+    def _validate_finite(self) -> GhostCoord:
         if not (math.isfinite(self.x) and math.isfinite(self.y)):
             raise ValueError("Ghost coordinates must be finite numbers.")
         return self
@@ -126,7 +126,12 @@ def coerce_ghost_coords_map(raw: Any) -> dict[str, dict[str, float]]:
             rx, ry = v.get("x"), v.get("y")
         else:
             continue
-        if isinstance(rx, bool) or isinstance(ry, bool):
+        if (
+            isinstance(rx, bool)
+            or isinstance(ry, bool)
+            or not isinstance(rx, int | float | str)
+            or not isinstance(ry, int | float | str)
+        ):
             continue
         try:
             fx = float(rx)
@@ -207,7 +212,7 @@ class LoreNode(BaseModel):
         return normalize_and_validate_entity_tags(v, strict=True)
 
     @model_validator(mode="after")
-    def _enforce_scope_invariants(self) -> "LoreNode":
+    def _enforce_scope_invariants(self) -> LoreNode:
         if self.location_id is None and self.container_id is None and self.category == "secret":
             raise ValueError(
                 "Category 'secret' is only allowed on location or container lore entries, not world lore."
@@ -317,7 +322,7 @@ class LocationContainer(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def validate_lore_depth(self) -> "LocationContainer":
+    def validate_lore_depth(self) -> LocationContainer:
         if self.depth > 1 and self.lore_nodes:
             raise ValueError(
                 f"Lore nodes are strictly forbidden on macro containers (depth={self.depth}). Lore is only allowed on Level 1 containers."
@@ -364,7 +369,8 @@ class LocationProp(BaseModel):
             clean_note = re.sub(r"\s+", " ", raw_note).strip()[:300]
             raw_id = str(data.get("id") or "").strip()
             raw_lore = str(data.get("lore_id") or "").strip() or None
-            raw_flags = data.get("flags") if isinstance(data.get("flags"), list) else []
+            raw_flags_val = data.get("flags")
+            raw_flags = raw_flags_val if isinstance(raw_flags_val, list) else []
             dedup_flags: list[str] = []
             for flag in raw_flags:
                 if isinstance(flag, str):
@@ -384,7 +390,7 @@ class LocationProp(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _normalize_prop_invariants(self) -> "LocationProp":
+    def _normalize_prop_invariants(self) -> LocationProp:
         if not self.id or not self.id.strip():
             self.id = f"prop_{uuid.uuid4().hex[:10]}"
         self.lore_id = (self.lore_id or "").strip() or None
@@ -469,7 +475,7 @@ class LocationNode(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _enforce_starting_exclusivity(self) -> "LocationNode":
+    def _enforce_starting_exclusivity(self) -> LocationNode:
         if self.is_starting_location:
             self.is_character_starting_location = False
         return self

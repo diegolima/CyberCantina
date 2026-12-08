@@ -118,12 +118,12 @@ def test_strict_colocation_and_disjointness_reconciliation() -> None:
         rng=random.Random(7),
     )
     assert len(reconciled) == 2
-    by_user = [p for p in reconciled if USER_PARTY_MEMBER_ID in p.member_ids][0]
+    by_user = next(p for p in reconciled if USER_PARTY_MEMBER_ID in p.member_ids)
     assert by_user.member_ids == [USER_PARTY_MEMBER_ID, "c1"]
     assert by_user.location_id == "loc_b"
     assert by_user.leader_id == USER_PARTY_MEMBER_ID
 
-    npc_left = [p for p in reconciled if USER_PARTY_MEMBER_ID not in p.member_ids][0]
+    npc_left = next(p for p in reconciled if USER_PARTY_MEMBER_ID not in p.member_ids)
     assert set(npc_left.member_ids) == {"c2", "c3"}
     assert npc_left.location_id == "loc_a"
     assert npc_left.leader_id in {"c2", "c3"}
@@ -168,7 +168,7 @@ def test_party_lifecycle_leave_kick_disband_invite_migration_and_npc_crud() -> N
         rng=random.Random(3),
     )
     assert get_player_party(after_leave) is None
-    kept_from_leave = [p for p in after_leave if p.id == "p_u"][0]
+    kept_from_leave = next(p for p in after_leave if p.id == "p_u")
     assert kept_from_leave.member_ids == ["c1", "c2"]
     assert kept_from_leave.leader_id in {"c1", "c2"}
     assert leave_delta.updated_party_ids == ["p_u"]
@@ -201,7 +201,7 @@ def test_party_lifecycle_leave_kick_disband_invite_migration_and_npc_crud() -> N
     joined_p = get_player_party(after_inv)
     assert joined_p is not None
     assert joined_p.member_ids == [USER_PARTY_MEMBER_ID, "c3"]
-    rem_npc = [p for p in after_inv if p.id == "p_n"][0]
+    rem_npc = next(p for p in after_inv if p.id == "p_n")
     assert rem_npc.member_ids == ["c4", "c5"]
     assert rem_npc.leader_id in {"c4", "c5"}
     assert inv_delta.updated_party_ids == ["p_n"]

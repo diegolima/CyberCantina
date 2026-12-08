@@ -498,7 +498,7 @@ def test_character_structured_appearance_and_personality_fields(empty_repo: Cant
             pronouns=char.pronouns,
             age="33",
             build_and_height=char.build_and_height,
-            distinctive_features=char.distinctive_features + ["luminescent dermal tattoo"],
+            distinctive_features=[*char.distinctive_features, "luminescent dermal tattoo"],
             posture=char.posture,
             mannerisms=char.mannerisms,
             modifications=char.modifications,

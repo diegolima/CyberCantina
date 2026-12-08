@@ -328,7 +328,7 @@ async def upload_persona_gallery_image(
             caption=caption.strip(),
             created_at=utc_now_iso(),
         )
-        new_gallery = list(persona.gallery) + [item]
+        new_gallery = [*persona.gallery, item]
         return repo.update_persona_gallery(persona_id, new_gallery, owner_id=current_user.id)
     except Exception:
         target_path.unlink(missing_ok=True)
@@ -430,7 +430,7 @@ async def upload_persona_gallery_video(
                 caption=caption.strip(),
                 created_at=utc_now_iso(),
             )
-            new_gallery = list(latest.gallery) + [item]
+            new_gallery = [*latest.gallery, item]
             return repo.update_persona_gallery(persona_id, new_gallery, owner_id=current_user.id)
         except Exception:
             repo.delete_media_asset(image_id)

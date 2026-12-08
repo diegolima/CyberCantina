@@ -257,8 +257,9 @@ async def test_phase2_lazy_off_screen_idle_catchup_is_idempotent() -> None:
     class _DummyVec:
         async def search_memories_for_characters(self, **kwargs):
             class _Res:
-                shared_scene_items = []
-                by_character = {}
+                def __init__(self) -> None:
+                    self.shared_scene_items: list = []
+                    self.by_character: dict = {}
             return _Res()
 
     class _DummyRepo:
@@ -827,5 +828,5 @@ async def test_phase4_prose_streaming_cognition_and_guard_edge_cases(
     assert next(e["data"] for e in evs5 if e["event"] == "cognition_complete")["feeling"] == "Coiled"
 
     evs6 = await _collect(["<think>closed</think>Tail", " more"], pregen=pregen)
-    assert "Tail more" == "".join(e["data"]["delta"] for e in evs6 if e["event"] == "prose_delta")
+    assert "".join(e["data"]["delta"] for e in evs6 if e["event"] == "prose_delta") == "Tail more"
 

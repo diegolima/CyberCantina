@@ -516,7 +516,7 @@ def test_arrival_exclusion_solo_speaker_abbreviations_dividers_and_low_mattr() -
         ),
     )
     # Build t3 with >=120 total tokens across stopwords so MATTR drops < 0.56 without phrase/opener/mannerism hits.
-    low_var_words = "i we he she it you they are was were can will do did has had".split()
+    low_var_words = ["i", "we", "he", "she", "it", "you", "they", "are", "was", "were", "can", "will", "do", "did", "has", "had"]
     t3_text = " ".join(low_var_words[(idx * 3 + idx // 16) % len(low_var_words)] for idx in range(130)) + "."
     t3 = _make_turn(
         turn_id="t3",

@@ -40,6 +40,7 @@ dev = [
     "pytest-xdist>=3.6.0",
     "ruff>=0.17.0",
     "tach>=0.35.0",
+    "pyright[nodejs]>=1.1.400",
 ]
 
 [tool.setuptools.packages.find]
@@ -59,8 +60,32 @@ target-version = "py314"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "B023", "B904", "B905"]
-ignore = ["E741"]
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "ASYNC", "RUF", "S"]
+ignore = [
+    "E741",     # Ambiguous short loop/math variable names
+    "B008",     # FastAPI Depends/Query/File/Form default calls
+    "ASYNC109", # Intentional httpx/relay timeout configuration parameters
+    "RUF001",   # Intentional RP prose Unicode typography (em-dashes, smart quotes)
+    "RUF002",   # Intentional docstring Unicode typography
+    "RUF022",   # Semantically grouped facade __all__ exports
+    "RUF036",   # Stylistic None union ordering
+    "RUF046",   # Stylistic int(round(...)) conversions
+    "RUF100",   # Preserved multi-linter/facade noqa annotations
+    "SIM102",   # Readability preference for nested guard ifs
+    "SIM103",   # Readability preference for explicit boolean returns
+    "SIM105",   # Readability preference for try/except/pass
+    "SIM108",   # Readability preference over ternary expressions
+    "SIM118",   # Explicit .keys() calls
+    "S101",     # Pytest and invariant assertions
+    "S104",     # Localhost allow-list checks referencing 0.0.0.0
+    "S105",     # Non-secret constant names containing SECRET/TOKEN
+    "S106",     # Test fixture password arguments
+    "S110",     # Intentional best-effort try/except/pass fallbacks
+    "S112",     # Intentional best-effort try/except/continue fallbacks
+    "S311",     # Seeded tabletop RPG pseudo-random usage
+    "S603",     # Validated argv-list subprocess.run calls (ffmpeg/ffprobe/tach)
+    "S608",     # Parameterized dynamic SQL query builders
+]
 
 [tool.ruff.lint.per-file-ignores]
 "**/__init__.py" = ["F401", "F403"]
@@ -75,4 +100,15 @@ ignore = ["E741"]
 "app/main.py" = ["F401"]
 "app/routers/campaigns.py" = ["F401", "F403"]
 "app/wizards/character_wizard.py" = ["F401", "F403"]
-"tests/*" = ["F841", "B017"]
+"tests/*" = ["F841", "B017", "RUF059", "S607"]
+
+[tool.pyright]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+include = [
+    "app/schemas",
+    "app/providers",
+    "app/engine/movement",
+    "app/security",
+]
+exclude = ["**/__pycache__"]

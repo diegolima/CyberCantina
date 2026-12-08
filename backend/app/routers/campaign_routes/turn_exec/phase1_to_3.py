@@ -454,9 +454,7 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         discovered_dest_ids = {nb.destination.id for nb in newly_discovered_edges}
         newly_discovered_pair_ids: list[str] = list(newly_discovered_edge_ids)
         for edge in ctx.world.edges:
-            if edge.id in newly_discovered_edge_ids:
-                newly_discovered_pair_ids.append(edge.id)
-            elif (
+            if edge.id in newly_discovered_edge_ids or (
                 edge.from_location_id in discovered_dest_ids
                 and edge.to_location_id == ctx.active_location.id
                 and edge.is_secret

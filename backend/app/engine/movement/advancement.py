@@ -494,7 +494,7 @@ def _finalize_direct_plan(
     new_player_location_id: str | None,
     prev_world_timestamp: str | None,
     new_world_timestamp: str | None,
-) -> tuple[str, MovementPlan, list[MovementEvent]]:
+) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
     """Synthesize moved event if needed, run Routine handoff when done, and build next plan."""
     if state.loc != state.initial_loc and not any(
         ev.kind in ("arrived_at_player_location", "arrived_destination", "moved")

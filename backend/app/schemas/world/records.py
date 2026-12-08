@@ -36,7 +36,7 @@ class WorldWizardCommitPayload(WorldWizardDraft):
     containers: list[LocationContainerDraft] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _validate_containers(self) -> "WorldWizardCommitPayload":
+    def _validate_containers(self) -> WorldWizardCommitPayload:
         validate_container_hierarchy_integrity(
             world_id=None,
             containers=self.containers,
@@ -73,7 +73,7 @@ class WorldRecord(BaseModel):
         return _enforce_world_level_lore_nodes(v)
 
     @model_validator(mode="after")
-    def _validate_containers(self) -> "WorldRecord":
+    def _validate_containers(self) -> WorldRecord:
         validate_container_hierarchy_integrity(
             world_id=self.id,
             containers=self.containers,
@@ -106,7 +106,7 @@ class WorldUpdatePayload(BaseModel):
         return _enforce_world_level_lore_nodes(v)
 
     @model_validator(mode="after")
-    def _validate_containers(self) -> "WorldUpdatePayload":
+    def _validate_containers(self) -> WorldUpdatePayload:
         validate_container_hierarchy_integrity(
             world_id=None,
             containers=self.containers,

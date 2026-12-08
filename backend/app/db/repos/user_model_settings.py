@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from app.config import ModelProfile, ModelRoutingConfig
 from app.schemas.auth import UserModelSettingsPayload
@@ -112,7 +112,7 @@ class UserModelSettingsMixin:
         """Upsert per-user model settings overrides."""
         conn = self._connect()
         try:
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(UTC).isoformat()
             actor_json = (
                 payload.actor_profile.model_dump_json()
                 if payload.actor_profile

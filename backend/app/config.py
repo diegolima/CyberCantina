@@ -253,7 +253,7 @@ class ModelRoutingConfig(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _dedupe_rules_and_validate_fallback(self) -> "ModelRoutingConfig":
+    def _dedupe_rules_and_validate_fallback(self) -> ModelRoutingConfig:
         seen_ids: set[str] = set()
         unique_rules: list[ModelRoutingRule] = []
         for rule in self.rules[:MAX_ROUTING_RULES]:
@@ -544,7 +544,7 @@ class AppSettings(BaseModel):
         }
 
     @model_validator(mode="after")
-    def enforce_byop_coupling(self) -> "AppSettings":
+    def enforce_byop_coupling(self) -> AppSettings:
         """BYOP implies per-user model overrides and backfills legacy missing role context defaults."""
         if self.allow_user_providers and not self.allow_user_model_overrides:
             self.allow_user_model_overrides = True

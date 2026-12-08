@@ -260,7 +260,7 @@ async def create_campaign(
         present_npcs = [loaded_chars[cid] for cid in present_char_ids if cid in loaded_chars]
 
         if present_npcs:
-            eff_actor, eff_clerk, _, _ = get_effective_user_model_settings(current_user.id)
+            _eff_actor, eff_clerk, _, _ = get_effective_user_model_settings(current_user.id)
             effective_prompts = repo.resolve_effective_prompts(user_id=current_user.id)
             prompt_tpl = effective_prompts.get(PROMPT_KEY_CLERK_WORLD_START_PLACEMENT)
             co_located_npc_parties = [

@@ -125,7 +125,9 @@ async def _resolve(host: str) -> list[str]:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise UrlBlockedError("dns_failure", "Server host could not be resolved.") from exc
-    addresses = sorted({info[4][0].split("%")[0] for info in infos})
+    addresses = sorted(
+        {raw.split("%")[0] for info in infos if isinstance((raw := info[4][0]), str)}
+    )
     _DNS_CACHE[host] = (now, addresses)
     return addresses
 

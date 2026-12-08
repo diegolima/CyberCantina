@@ -176,7 +176,7 @@ def normalize_prose_samplers(
         return None
     if parsed.preset in ("balanced", "anti_cliche", "grounded"):
         preset_vals = SAMPLER_PRESETS[parsed.preset]
-        return ProseSamplerConfig(preset=parsed.preset, **preset_vals)
+        return ProseSamplerConfig.model_validate({"preset": parsed.preset, **preset_vals})
     # Custom preset: collapse to None when every numeric field is None.
     has_any = any(getattr(parsed, field) is not None for field in _SAMPLER_NUMERIC_FIELDS)
     return parsed if has_any else None

@@ -527,7 +527,7 @@ async def test_probe_failure_keeps_cached_models_and_maps_error_codes(tmp_path: 
         mode["v"] = mode_name
         res = await service.probe(rec, store, force=True)
         assert res.reachable is False and res.error_code == code
-        assert [m.name for m in store.get(rec.id).cached_models][0] == "llama3:8b"  # catalog survives
+        assert next(m.name for m in store.get(rec.id).cached_models) == "llama3:8b"  # catalog survives
         assert store.get(rec.id).last_error_code == code
     mode["v"] = "native404"
     alt = await service.probe(rec, store, force=True)

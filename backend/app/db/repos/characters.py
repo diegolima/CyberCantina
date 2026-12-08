@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 import numpy as np
 from app.db.seed_catalog import compute_seed_update_info
 from app.db.vector_store import combine_entry_text, embed_text
@@ -319,7 +319,7 @@ class CharactersMixin(CharacterVersionsMixin):
 
     @staticmethod
     def _staged_ownership_cutoff_iso() -> str:
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS)
+        cutoff = datetime.now(UTC) - timedelta(seconds=STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS)
         return cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def _prune_expired_staged_ownership(self, conn: sqlite3.Connection) -> None:

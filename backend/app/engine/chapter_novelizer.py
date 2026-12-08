@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import inspect
 import logging
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from app.config import ModelProfile, settings
 from app.engine.llm_client import LLMClient, llm_client

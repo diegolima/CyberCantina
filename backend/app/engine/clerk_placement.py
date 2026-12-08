@@ -169,7 +169,7 @@ async def generate_clerk_starting_placement(
         if not cleaned:
             return fallback_text
         return f"\n\n{cleaned}"
-    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+    except (TimeoutError, asyncio.CancelledError) as exc:
         logger.warning(
             "Clerk starting placement timed out after %.1fs; applying deterministic fallback. (%s)",
             timeout_seconds,

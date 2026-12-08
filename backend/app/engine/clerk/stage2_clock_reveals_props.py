@@ -204,9 +204,7 @@ def _reconcile_secret_and_edge_reveals(ctx: ClerkTurnContext) -> tuple[list[str]
                 )
             )
             for edge in world_edges_ref:
-                if edge.id in ctx.newly_discovered_edge_ids:
-                    discovered_edge_pair_ids.append(edge.id)
-                elif (
+                if edge.id in ctx.newly_discovered_edge_ids or (
                     edge.from_location_id in discovered_dest_ids
                     and edge.to_location_id == ctx.active_location.id
                     and edge.is_secret

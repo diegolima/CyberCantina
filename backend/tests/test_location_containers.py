@@ -712,7 +712,7 @@ def test_container_deletion_restriction(empty_repo: CantinaRepository) -> None:
     district = next(c for c in world.containers if c.name == "Watson District")
 
     # 1. Deleting populated container without options raises ValueError
-    with pytest.raises(ValueError, match="still contains|contains child"):
+    with pytest.raises(ValueError, match=r"still contains|contains child"):
         empty_repo.delete_location_container(world.id, club.id)
 
     # 2. Reassigning L1 lore to Level 2 District raises ValueError

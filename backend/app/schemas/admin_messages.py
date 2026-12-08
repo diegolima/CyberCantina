@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -27,7 +27,7 @@ def _normalize_utc_iso(raw: str | None, *, field_name: str) -> str | None:
         raise ValueError(f"{field_name} must be a valid ISO-8601 timestamp.") from exc
     if dt.tzinfo is None:
         raise ValueError(f"{field_name} must include a timezone offset or 'Z'.")
-    dt_utc = dt.astimezone(timezone.utc)
+    dt_utc = dt.astimezone(UTC)
     return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -97,8 +97,8 @@ class AdminMessageWriteRequest(BaseModel):
         return _normalize_utc_iso(value, field_name="expires_at")
 
     @model_validator(mode="after")
-    def _validate_effective_window(self) -> "AdminMessageWriteRequest":
-        now_utc = datetime.now(timezone.utc)
+    def _validate_effective_window(self) -> AdminMessageWriteRequest:
+        now_utc = datetime.now(UTC)
         if self.expires_at is not None:
             exp_dt = datetime.fromisoformat(self.expires_at.replace("Z", "+00:00"))
             if exp_dt < now_utc:

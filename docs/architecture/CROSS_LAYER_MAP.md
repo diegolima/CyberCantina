@@ -848,6 +848,7 @@ erDiagram
 | `backend/app/schemas/gm.py` | Leaf Pydantic v2 schemas for GM Talk ('Neuromancer') out-of-character chat. |
 | `backend/app/schemas/housekeeping.py` | Pydantic v2 schemas for Chloromancer housekeeping scheduler and purge previews. |
 | `backend/app/schemas/import_export.py` | Schemas for native CyberCantina archive (.zcc) export and import. |
+| `backend/app/schemas/json_schema.py` | Shared typed helpers for Pydantic v2 constrained JSON schema generation. |
 | `backend/app/schemas/llm_tools.py` | Leaf Pydantic v2 schemas for provider-agnostic LLM tool definitions and calls. |
 | `backend/app/schemas/mechanics.py` | Schemas for mechanics checks, previews, and dice calculations. |
 | `backend/app/schemas/note.py` | Schemas for User Notes. |

@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from app.providers.openai_compat import get_openai_compat_provider
 from app.schemas.provider import (
@@ -32,7 +32,7 @@ class ProviderVersionConflictError(RuntimeError):
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def models_digest(models: list[ProviderModelInfo]) -> str:

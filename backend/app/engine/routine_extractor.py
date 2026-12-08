@@ -501,8 +501,8 @@ async def suggest_unit_movement_plan(
 
     clock_parseable = is_world_clock_parseable(world_timestamp)
     eff_layer: Literal["routine", "route"] = preferred_layer or (
-        "manual" == (preferred_mode or ("routine" if clock_parseable else "manual"))
-        and "route"
+        ((preferred_mode or ("routine" if clock_parseable else "manual")) == "manual"
+        and "route")
         or "routine"
     )
     if not clock_parseable:

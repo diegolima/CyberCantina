@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
+from app.schemas.json_schema import require_schema_properties
 from app.schemas.physical import (
     PhysicalStance,
     normalize_physical_stance,
@@ -56,11 +57,7 @@ def strip_leaked_location_id_suffix(name: str) -> str:
 class ImprovisedLocationSpec(BaseModel):
     """New location node dynamically created when characters explore an unmapped room/area."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     name: str
     summary: str
@@ -134,13 +131,7 @@ class ImprovisedLinkSpec(BaseModel):
     """Bidirectional link connecting the active location to an existing non-adjacent known location."""
 
     model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=[
-                k
-                for k in schema.get("properties", {}).keys()
-                if k != "clamped_from_meters"
-            ]
-        )
+        json_schema_extra=require_schema_properties(exclude=("clamped_from_meters",))
     )
 
     to_location_id: str = Field(
@@ -290,11 +281,7 @@ class ExtractedCharacterMemory(BaseModel):
 class MajorEventSpec(BaseModel):
     """Structured permanent world-changing or location-changing milestone emitted by the Phase 5 World Clerk."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     scope: Literal["world", "location"] = Field(
         description=(
@@ -371,11 +358,7 @@ class MajorEventRecord(BaseModel):
 class WorldPostTurnDelta(BaseModel):
     """Global world-state output produced by the Post-Turn World Clerk (clock, space, flags, macro events)."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     elapsed_minutes: int = Field(
         default=2,
@@ -508,11 +491,7 @@ class WorldPostTurnDelta(BaseModel):
 class LocationDisambiguationResult(BaseModel):
     """Structured output for Step 2B disambiguation when prose destination differs from selected exit."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     reason: str = Field(
         default="",

@@ -674,7 +674,7 @@ def test_enrich_uses_actor_model_draft_context_structured_tags_and_sanitization(
     assert seen_profiles[-1].model == "qwen3:14b-actor"
     assert "<think>" not in data["enriched_text"]
     assert "<em>" not in data["enriched_text"]
-    assert "*Steam* coils around brass pipes where Age < 30." == data["enriched_text"]
+    assert data["enriched_text"] == "*Steam* coils around brass pipes where Age < 30."
 
     # 2. Structured location_tags via complete_structured with required_properties
     seen_req_props: list[list[str] | None] = []

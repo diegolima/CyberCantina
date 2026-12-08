@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import re
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
 from app.schemas.character import CanonicalOutcomeTier
+from app.schemas.json_schema import require_schema_keys, require_schema_properties
 from app.schemas.party import PartyActionSpec, PartyRecord
 from app.schemas.routing import CampaignRoutingMode, RuleClassificationScore
 from app.schemas.world import LocationProp
 
 
-class MentionTargetScope(str, Enum):
+class MentionTargetScope(StrEnum):
     """Scope of a mentioned character relative to the current location."""
 
     LOCAL = "local"  # Co-present in the active location
@@ -103,11 +104,7 @@ class SpawnedLocationProp(LocationProp):
 class PropClaim(BaseModel):
     """Explicit room prop pickup claim emitted by Phase 5 World Clerk."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     prop_id: str = Field(
         ...,
@@ -267,13 +264,7 @@ class PreTurnLLMOutput(BaseModel):
     """Grammar-safe Phase 1 output produced by the Auxiliary Pre-Processor LLM."""
 
     model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=[
-                k
-                for k in _PRE_TURN_LLM_REQUIRED_KEYS
-                if k in schema.get("properties", {})
-            ]
-        )
+        json_schema_extra=require_schema_keys(_PRE_TURN_LLM_REQUIRED_KEYS)
     )
 
     user_sentiment: str = Field(
@@ -318,12 +309,8 @@ class PreTurnWithRoutingLLMOutput(PreTurnLLMOutput):
     """Phase 1 structured output subclass used ONLY when situational routing piggybacks on Phase 1."""
 
     model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=[
-                k
-                for k in (*_PRE_TURN_LLM_REQUIRED_KEYS, "routing_scores")
-                if k in schema.get("properties", {})
-            ]
+        json_schema_extra=require_schema_keys(
+            (*_PRE_TURN_LLM_REQUIRED_KEYS, "routing_scores")
         )
     )
 

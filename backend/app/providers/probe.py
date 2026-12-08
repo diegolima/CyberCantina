@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 import httpx
 
@@ -214,7 +214,7 @@ class ProbeService:
                     restricted=record.network_restricted,
                     client=self._http(),
                 )
-        probed_at = datetime.now(timezone.utc).isoformat()
+        probed_at = datetime.now(UTC).isoformat()
         response = _to_response(
             outcome, provider_id=record.id, version=record.version, from_cache=False, probed_at=probed_at
         )
@@ -253,7 +253,7 @@ class ProbeService:
             provider_id=draft.provider_id,
             version=0,
             from_cache=False,
-            probed_at=datetime.now(timezone.utc).isoformat(),
+            probed_at=datetime.now(UTC).isoformat(),
         )
 
 

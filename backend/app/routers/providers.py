@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -223,7 +223,7 @@ async def create_provider(
                 record.id,
                 models=get_webgpu_model_infos(),
                 error_code=None,
-                probed_at=datetime.now(timezone.utc).isoformat(),
+                probed_at=datetime.now(UTC).isoformat(),
             )
             record = store.get(record.id) or record
     except ProviderNameConflictError as exc:
@@ -419,7 +419,7 @@ async def probe_provider(
                 probed_at="",
             )
     if _is_browser_provider(record.type) or record.credential_storage == "browser":
-        probed_at = datetime.now(timezone.utc).isoformat()
+        probed_at = datetime.now(UTC).isoformat()
         resp = await local_relay_hub.probe(
             user_id=user.id,
             provider_id=record.id,
@@ -463,7 +463,7 @@ def report_client_probe(
                 status_code=403,
                 detail="Browser-stored provider credentials are disabled by the administrator.",
             )
-    probed_at = datetime.now(timezone.utc).isoformat()
+    probed_at = datetime.now(UTC).isoformat()
     models = get_webgpu_model_infos() if (record.type == "webgpu" and report.reachable and not report.models) else report.models
     if report.reachable:
         persist_models = None if (record.type == "openrouter" and not models) else models
@@ -519,7 +519,7 @@ async def probe_draft(draft: ProviderDraft, user: UserProfile = Depends(get_curr
             driver=draft.type,  # type: ignore[arg-type]
             base_url=url.root,
             config_version=0,
-            probed_at=datetime.now(timezone.utc).isoformat(),
+            probed_at=datetime.now(UTC).isoformat(),
         )
     if draft.provider_id:
         record = _visible_or_404(store, draft.provider_id, user)

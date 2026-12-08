@@ -272,7 +272,7 @@ class VectorStore:
 
     async def reindex(
         self,
-        progress: "Callable[[int, int], None] | None" = None,
+        progress: Callable[[int, int], None] | None = None,
         *,
         batch_size: int = 64,
     ) -> int:

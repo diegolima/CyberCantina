@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Awaitable, Callable, Literal
+from typing import Literal
+from collections.abc import Awaitable, Callable
 
 from pydantic import BaseModel, Field, model_validator
 

@@ -727,7 +727,7 @@ async def upload_character_gallery_image(
             caption=caption.strip(),
             created_at=utc_now_iso(),
         )
-        new_gallery = list(char.gallery) + [item]
+        new_gallery = [*char.gallery, item]
         return repo.update_character_gallery(target_char_id, new_gallery, owner_id=current_user.id)
     except Exception:
         target_path.unlink(missing_ok=True)
@@ -816,7 +816,7 @@ async def upload_character_gallery_video(
                 caption=caption.strip(),
                 created_at=utc_now_iso(),
             )
-            new_gallery = list(writable_char.gallery) + [item]
+            new_gallery = [*writable_char.gallery, item]
             return repo.update_character_gallery(target_char_id, new_gallery, owner_id=current_user.id)
         except Exception:
             repo.delete_media_asset(image_id)

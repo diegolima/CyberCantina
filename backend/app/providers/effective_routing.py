@@ -7,10 +7,29 @@ import logging
 from typing import Literal
 
 from app.config import ModelProfile, ModelRoutingConfig, ModelRoutingRule
-from app.providers.resolver import ProviderUnavailableError, attach_endpoint, resolve_endpoint
+from app.providers.resolver import (
+    ProviderUnavailableError,
+    UnavailableCode,
+    attach_endpoint,
+    resolve_endpoint,
+)
 from app.schemas.auth import EffectiveWarning
 
 logger = logging.getLogger("cybercantina.effective_routing")
+
+_WarningCode = Literal[
+    "not_found",
+    "disabled",
+    "byop_disabled",
+    "browser_storage_disabled",
+    "no_token",
+    "missing_provider",
+]
+
+
+def _warning_code_from_unavailable(code: UnavailableCode) -> _WarningCode:
+    """Map internal UnavailableCode to client-safe EffectiveWarning.code (anti-enumeration)."""
+    return "not_found" if code == "not_visible" else code
 
 
 def _finalize_routing_profile(
@@ -39,7 +58,7 @@ def _finalize_routing_profile(
             warnings.append(
                 EffectiveWarning(
                     role=role,
-                    code=exc.code,
+                    code=_warning_code_from_unavailable(exc.code),
                     provider_id=exc.provider_id,
                     detail=detail,
                 )
@@ -114,9 +133,7 @@ def resolve_chapter_actor_override(
 ) -> ModelProfile | None:
     """Resolve optional Chapter Novelization model override with graceful fallback to system/Primary."""
     if allow_user_override and user_override is not None:
-        if not user_override.model.strip():
-            warnings.append(EffectiveWarning(role="chapter_actor", code="missing_provider"))
-        elif not user_override.provider_id:
+        if not user_override.model.strip() or not user_override.provider_id:
             warnings.append(EffectiveWarning(role="chapter_actor", code="missing_provider"))
         else:
             try:
@@ -130,7 +147,7 @@ def resolve_chapter_actor_override(
                 warnings.append(
                     EffectiveWarning(
                         role="chapter_actor",
-                        code=exc.code,
+                        code=_warning_code_from_unavailable(exc.code),
                         provider_id=exc.provider_id,
                     )
                 )
@@ -150,7 +167,7 @@ def resolve_chapter_actor_override(
             warnings.append(
                 EffectiveWarning(
                     role="chapter_actor",
-                    code=exc.code,
+                    code=_warning_code_from_unavailable(exc.code),
                     provider_id=exc.provider_id,
                 )
             )

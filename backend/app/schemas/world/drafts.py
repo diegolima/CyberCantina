@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.json_schema import require_schema_properties
 from app.schemas.world.lore_timestamps import (
     MAX_LORE_EVENT_TIMESTAMP_LENGTH,
     normalize_lore_event_timestamp,
@@ -78,7 +79,7 @@ class WorldLoreNodeDraft(BaseLoreNodeInput):
         return normalize_lore_category(v, allow_secret=False, allow_artifact=True, strict=True)
 
     @model_validator(mode="after")
-    def _enforce_history_invariants(self) -> "WorldLoreNodeDraft":
+    def _enforce_history_invariants(self) -> WorldLoreNodeDraft:
         if self.category != "history":
             self.event_timestamp = None
             self.is_major_event = False
@@ -99,7 +100,7 @@ class LocationLoreNodeDraft(BaseLoreNodeInput):
         return normalize_lore_category(v, allow_secret=True, allow_artifact=False, strict=True)
 
     @model_validator(mode="after")
-    def _enforce_history_invariants(self) -> "LocationLoreNodeDraft":
+    def _enforce_history_invariants(self) -> LocationLoreNodeDraft:
         if self.category != "history":
             self.event_timestamp = None
             self.is_major_event = False
@@ -199,12 +200,12 @@ class WizardLocationNodeLLMOutput(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _enforce_starting_exclusivity(self) -> "WizardLocationNodeLLMOutput":
+    def _enforce_starting_exclusivity(self) -> WizardLocationNodeLLMOutput:
         if self.is_starting_location:
             self.is_character_starting_location = False
         return self
 
-    def to_location_draft(self) -> "LocationNodeDraft":
+    def to_location_draft(self) -> LocationNodeDraft:
         return LocationNodeDraft(
             key=self.key,
             name=self.name,
@@ -253,7 +254,7 @@ class LocationNodeDraft(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _enforce_starting_exclusivity(self) -> "LocationNodeDraft":
+    def _enforce_starting_exclusivity(self) -> LocationNodeDraft:
         if self.is_starting_location:
             self.is_character_starting_location = False
         return self
@@ -262,11 +263,7 @@ class LocationNodeDraft(BaseModel):
 class LocationEdgeDraft(BaseModel):
     """Directed or bidirectional connection between two locations."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     from_key: str = Field(description="Source location slug key.")
     to_key: str = Field(description="Target location slug key.")
@@ -380,7 +377,7 @@ class LocationContainerDraft(BaseModel):
         return v.strip()
 
     @model_validator(mode="after")
-    def validate_lore_depth(self) -> "LocationContainerDraft":
+    def validate_lore_depth(self) -> LocationContainerDraft:
         if self.depth > 1 and self.lore_nodes:
             raise ValueError(
                 f"Lore nodes are strictly forbidden on macro containers (depth={self.depth}). Lore is only allowed on Level 1 containers."
@@ -399,7 +396,7 @@ class LocationNodeCommitDraft(LocationNodeDraft):
     anchor_location_id: str | None = None
 
     @model_validator(mode="after")
-    def _normalize_root_portal(self) -> "LocationNodeCommitDraft":
+    def _normalize_root_portal(self) -> LocationNodeCommitDraft:
         if not self.container_id:
             self.is_entry_exit = False
         return self

@@ -208,10 +208,7 @@ def matches_inventory_query(existing_item: str | ItemInstance, queries: set[str]
     ex_norm = normalize_inventory_item(raw_str)
     if ex_low in queries or ex_norm in queries:
         return True
-    for q in queries:
-        if item_names_match_word_bounded(ex_norm, q):
-            return True
-    return False
+    return any(item_names_match_word_bounded(ex_norm, q) for q in queries)
 
 
 def match_best_item_instance(

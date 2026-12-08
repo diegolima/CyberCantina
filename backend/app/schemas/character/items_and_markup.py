@@ -65,7 +65,7 @@ def normalize_item_key(raw: str) -> str:
 def deterministic_item_id(name: str) -> str:
     """Derive a stable deterministic item ID from normalized item name."""
     norm = normalize_item_key(name)
-    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha1(norm.encode("utf-8"), usedforsecurity=False).hexdigest()[:10]
     return f"item_{digest}"
 
 
@@ -112,7 +112,8 @@ class ItemInstance(BaseModel):
             )
             raw_note = str(data.get("note") or "").strip()[:300]
             raw_lore = str(data.get("lore_id") or "").strip() or None
-            raw_flags = data.get("flags") if isinstance(data.get("flags"), list) else []
+            raw_flags_val = data.get("flags")
+            raw_flags = raw_flags_val if isinstance(raw_flags_val, list) else []
             dedup_flags: list[str] = []
             for flag in raw_flags:
                 if isinstance(flag, str):
@@ -130,7 +131,7 @@ class ItemInstance(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _normalize_flag_invariants(self) -> "ItemInstance":
+    def _normalize_flag_invariants(self) -> ItemInstance:
         if not self.id or not self.id.strip():
             self.id = deterministic_item_id(self.name)
         self.lore_id = (self.lore_id or "").strip() or None
@@ -151,7 +152,7 @@ class ItemInstance(BaseModel):
         raw: Any,
         *,
         strict_artifact_link: bool = False,
-    ) -> "ItemInstance | None":
+    ) -> ItemInstance | None:
         """Coerce str | dict | ItemInstance safely, returning None on blank strings."""
         if raw is None:
             return None
@@ -167,7 +168,8 @@ class ItemInstance(BaseModel):
             if not raw_name:
                 return None
             if strict_artifact_link:
-                raw_flags = raw.get("flags") if isinstance(raw.get("flags"), list) else []
+                raw_flags_val = raw.get("flags")
+                raw_flags = raw_flags_val if isinstance(raw_flags_val, list) else []
                 has_art_flag = any(
                     isinstance(f, str) and f.strip().lower() == "artifact"
                     for f in raw_flags

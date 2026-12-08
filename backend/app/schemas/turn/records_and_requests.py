@@ -147,7 +147,7 @@ class CampaignMapUpdatePayload(BaseModel):
     edges: list[LocationEdge] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _validate_map(self) -> "CampaignMapUpdatePayload":
+    def _validate_map(self) -> CampaignMapUpdatePayload:
         validate_container_hierarchy_integrity(
             world_id=None,
             containers=self.containers,

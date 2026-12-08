@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any, Final, Literal, TYPE_CHECKING
@@ -71,7 +72,7 @@ def coerce_edge_distance_meters(
             parsed = float(value)
     except (TypeError, ValueError):
         return max(1, min(MAX_EDGE_DISTANCE_METERS, int(fallback)))
-    if not (parsed == parsed) or parsed == float("inf") or parsed == float("-inf"):
+    if not math.isfinite(parsed):
         return max(1, min(MAX_EDGE_DISTANCE_METERS, int(fallback)))
     return max(1, min(MAX_EDGE_DISTANCE_METERS, int(round(parsed))))
 
@@ -94,7 +95,7 @@ def resolve_legacy_edge_distance_meters(
         raw_min = out.pop("travel_minutes")
         try:
             minutes = float(raw_min)
-            if not (minutes == minutes) or minutes == float("inf") or minutes == float("-inf"):
+            if not math.isfinite(minutes):
                 meters = fallback
             else:
                 meters = max(1, int(round(minutes * WALKING_METERS_PER_MINUTE)))
@@ -135,12 +136,7 @@ def normalize_edge_speed_modifier(
         parsed = float(raw)
     except (TypeError, ValueError):
         return round(safe_fallback, 4)
-    if (
-        not (parsed == parsed)
-        or parsed == float("inf")
-        or parsed == float("-inf")
-        or parsed <= 0.0
-    ):
+    if not math.isfinite(parsed) or parsed <= 0.0:
         return round(safe_fallback, 4)
     return round(
         max(MIN_EDGE_SPEED_MODIFIER, min(MAX_EDGE_SPEED_MODIFIER, parsed)), 4
@@ -292,7 +288,7 @@ def canonical_edge_pair_key(from_location_id: str, to_location_id: str) -> tuple
 
 
 def resolve_revealed_edge_pairs(
-    edges: Iterable["LocationEdge"],
+    edges: Iterable[LocationEdge],
     revealed_edge_ids: Iterable[str],
 ) -> set[tuple[str, str]]:
     """Derive canonical endpoint pairs for any edge whose ID is in `revealed_edge_ids`."""

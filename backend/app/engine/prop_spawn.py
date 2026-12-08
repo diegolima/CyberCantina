@@ -75,7 +75,7 @@ class CritAutoSpawnPropLLMOutput(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _sanitize_and_validate_bounds(self) -> "CritAutoSpawnPropLLMOutput":
+    def _sanitize_and_validate_bounds(self) -> CritAutoSpawnPropLLMOutput:
         clean_name = re.sub(
             r"\s+",
             " ",
@@ -228,8 +228,8 @@ def _pick_genre_fallback_prop(
     else:
         pool = _GENRE_FALLBACK_POOLS["default"]
 
-    seed = f"{location_id}:{search_focus or ''}".encode("utf-8")
-    idx = int(hashlib.sha1(seed).hexdigest(), 16) % len(pool)
+    seed = f"{location_id}:{search_focus or ''}".encode()
+    idx = int(hashlib.sha1(seed, usedforsecurity=False).hexdigest(), 16) % len(pool)
     name, tier, note = pool[idx]
     return CritAutoSpawnPropLLMOutput(name=name, tier=tier, note=note)
 

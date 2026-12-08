@@ -23,6 +23,7 @@ from app.schemas.affective import (
     coerce_threat_level,
 )
 from app.schemas.character import CharacterObjective
+from app.schemas.json_schema import require_schema_properties
 from app.schemas.party import PartyEventDelta
 from app.schemas.physical import (
     PhysicalStance,
@@ -62,12 +63,8 @@ class CharacterAgentDelta(BaseModel):
     """Per-character post-turn state mutation proposal emitted by a Character State Agent."""
 
     model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=[
-                k
-                for k in schema.get("properties", {}).keys()
-                if k not in ("valence_delta", "arousal_delta")
-            ]
+        json_schema_extra=require_schema_properties(
+            exclude=("valence_delta", "arousal_delta")
         )
     )
 
@@ -395,11 +392,7 @@ class ArbitrationRulingRecord(BaseModel):
 class InventoryArbitrationResult(BaseModel):
     """Clerk arbitration output resolving contested item claims across Character Agents."""
 
-    model_config = ConfigDict(
-        json_schema_extra=lambda schema: schema.update(
-            required=list(schema.get("properties", {}).keys())
-        )
-    )
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
 
     decisions: list[DisputedItemDecision] = Field(default_factory=list)
 

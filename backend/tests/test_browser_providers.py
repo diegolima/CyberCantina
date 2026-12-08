@@ -203,12 +203,11 @@ def test_ws_relay_auth_origin_and_status(env) -> None:
     alice_h, _, alice_tok = make_user("alice_ws")
 
     # Bad Origin rejected
-    with pytest.raises(Exception):
-        with client.websocket_connect(
-            "/api/local-relay/ws?tab_id=t1",
-            headers={"Origin": "https://evil.example.com"},
-        ):
-            pass
+    with pytest.raises(Exception), client.websocket_connect(
+        "/api/local-relay/ws?tab_id=t1",
+        headers={"Origin": "https://evil.example.com"},
+    ):
+        pass
 
     # Origin matching X-Forwarded-Host is accepted
     with client.websocket_connect(
@@ -248,10 +247,13 @@ async def test_llm_client_routes_browser_providers_over_relay_with_retry_and_str
         def __init__(self, handler) -> None:
             self.handler = handler
             self.sent: list[dict] = []
+            self._tasks: set[asyncio.Task[object]] = set()
 
         async def send_json(self, payload: dict) -> None:
             self.sent.append(payload)
-            asyncio.create_task(self.handler(payload))
+            task = asyncio.create_task(self.handler(payload))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
         async def close(self, code: int = 1000) -> None:
             return None

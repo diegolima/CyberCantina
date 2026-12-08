@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 import math
 
 from app.engine.movement.appointments import evaluate_appointment_departure
@@ -40,8 +41,8 @@ def _make_static_routed_plan(
     mode: MovementPlanMode,
     target_location_ids: list[str],
     route_stops: list[RouteStop] | None = None,
-    routine_entries: list[RoutineEntry] = (),
-    appointments: list[AppointmentEntry] = (),
+    routine_entries: Sequence[RoutineEntry] = (),
+    appointments: Sequence[AppointmentEntry] = (),
     loop: bool,
     dwell_minutes: int,
     dwell_remaining_minutes: float = 0.0,
@@ -103,8 +104,8 @@ def _routed_plan_at_current_room(
     current_location_id: str,
     target_location_ids: list[str],
     eff_route_stops: list[RouteStop],
-    routine_entries: list[RoutineEntry],
-    appointments: list[AppointmentEntry] = (),
+    routine_entries: Sequence[RoutineEntry],
+    appointments: Sequence[AppointmentEntry] = (),
     eff_idx: int,
     dwell_minutes: int,
     unit_speed_modifier: float,
@@ -143,8 +144,8 @@ def _build_routed_plan_fields(
     current_location_id: str,
     target_location_ids: list[str],
     route_stops: list[RouteStop] | None = None,
-    routine_entries: list[RoutineEntry] = (),
-    appointments: list[AppointmentEntry] = (),
+    routine_entries: Sequence[RoutineEntry] = (),
+    appointments: Sequence[AppointmentEntry] = (),
     target_index: int,
     loop: bool,
     dwell_minutes: int,
@@ -282,14 +283,14 @@ def _resolve_clock_plan_departure(
     current_location_id: str,
     entries: list[RoutineEntry],
     appts: list[AppointmentEntry],
-    arr_dt: object,
-    now_dt: object,
+    arr_dt: datetime,
+    now_dt: datetime,
     edges: Sequence[LocationEdge],
     valid_location_ids: set[str] | None,
     known_secret_links: list[MovementLinkOverride],
     bypass_blocked_links: list[MovementLinkOverride],
     unit_speed_modifier: float,
-) -> tuple[object, list[str], str | None]:
+) -> tuple[datetime | None, list[str], str | None]:
     if cue.is_appointment or not entries:
         target_appt = next((a for a in appts if a.id == cue.appointment_id), appts[0]) if appts else None
         if target_appt is None:
@@ -305,7 +306,7 @@ def _resolve_clock_plan_departure(
         )
         active_id = (
             target_appt.id
-            if (cue.is_at_target_room or (dep_dt is not None and now_dt >= dep_dt))  # type: ignore[operator]
+            if (cue.is_at_target_room or (dep_dt is not None and now_dt >= dep_dt))
             else None
         )
         return dep_dt, waypoints, active_id
@@ -315,7 +316,7 @@ def _resolve_clock_plan_departure(
     dep_dt, _, waypoints, _ = _evaluate_stop_departure(
         current_location_id=current_location_id,
         entry=eff_entry,
-        arrival_dt=eff_arr_dt,  # type: ignore[arg-type]
+        arrival_dt=eff_arr_dt,
         edges=edges,
         valid_location_ids=valid_location_ids,
         known_secret_links=known_secret_links,
@@ -328,8 +329,8 @@ def _resolve_clock_plan_departure(
 def _build_routine_plan_fields(
     *,
     current_location_id: str,
-    routine_entries: list[RoutineEntry],
-    appointments: list[AppointmentEntry] = (),
+    routine_entries: Sequence[RoutineEntry],
+    appointments: Sequence[AppointmentEntry] = (),
     target_index: int,
     unit_speed_modifier: float,
     known_secret_links: list[MovementLinkOverride],

@@ -875,7 +875,7 @@ def resolve_post_turn_care_state(
             for ev, _scope in corroborated_events
         )
     )
-    new_worldview, mem_categories, _ = _apply_worldview_memory_shifts(
+    new_worldview, _mem_categories, _ = _apply_worldview_memory_shifts(
         base_state.active_worldview,
         dedup_memories,
         temperament=psyche.temperament,

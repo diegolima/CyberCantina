@@ -109,14 +109,13 @@ async def _execute_turn_stream_events(
     telemetry_tok = active_turn_telemetry.set(TurnTelemetryCollector())
     try:
         gate = resolve_turn_attr("campaign_turn_gate", _DEFAULT_CAMPAIGN_TURN_GATE)
-        async with gate.lock_for(campaign_id):
-            async with contextlib.aclosing(
-                _execute_turn_stream_events_unlocked(
-                    campaign_id, req, owner_id=owner_id
-                )
-            ) as stream:
-                async for packet in stream:
-                    yield packet
+        async with gate.lock_for(campaign_id), contextlib.aclosing(
+            _execute_turn_stream_events_unlocked(
+                campaign_id, req, owner_id=owner_id
+            )
+        ) as stream:
+            async for packet in stream:
+                yield packet
     finally:
         active_turn_telemetry.reset(telemetry_tok)
 

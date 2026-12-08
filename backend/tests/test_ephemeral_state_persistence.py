@@ -10,6 +10,7 @@ import pytest
 from app import auth as auth_module
 from app.config import settings
 from app.db.repository import STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS, CantinaRepository
+from datetime import UTC
 
 
 @pytest.fixture()
@@ -90,10 +91,10 @@ def test_staged_ownership_expires(repo: CantinaRepository) -> None:
     repo.stage_character_media_ownership(uid, "char_a")
     assert repo.user_can_access_character(uid, "char_a")
 
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     stale = (
-        datetime.now(timezone.utc) - timedelta(seconds=STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS + 60)
+        datetime.now(UTC) - timedelta(seconds=STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS + 60)
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn = repo._connect()
     try:

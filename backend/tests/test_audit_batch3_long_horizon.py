@@ -304,7 +304,7 @@ def test_cc14_semigroup_bond_relaxation_target_scoping_and_gradual_consolidation
     # Gradual 25-turn positive arc without bonding memories still cements consolidated anchor
     gradual_care = seed_initial_care_state(psyche, initial_elapsed_minutes=0)
     cur_t = 0
-    for step in range(25):
+    for _step in range(25):
         cur_t += 5
         gradual_care, _ = resolve_post_turn_care_state(
             gradual_care,

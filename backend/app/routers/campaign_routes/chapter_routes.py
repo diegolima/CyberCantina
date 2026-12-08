@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from fastapi import Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -346,7 +346,7 @@ async def stream_campaign_chapter_generation(
         tab_tok = relay_tab_context.set(tab_id)
         streamed_parts: list[str] = []
         keep_title = bool(req.keep_existing_title and chapter.title.strip())
-        final_title = chapter.title.strip() if keep_title else chapter.title.strip()
+        final_title = chapter.title.strip()
         final_summary = chapter.summary.strip()
         completed = False
 

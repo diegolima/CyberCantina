@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any
 from app.schemas.auth import (
     PasskeyInfo,
@@ -612,7 +612,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         ttl_seconds: int = WEBAUTHN_CHALLENGE_TTL_SECONDS,
     ) -> None:
         """Persist a WebAuthn challenge into SQLite so any worker can verify it."""
-        now_epoch = created_at_epoch if created_at_epoch is not None else datetime.now(timezone.utc).timestamp()
+        now_epoch = created_at_epoch if created_at_epoch is not None else datetime.now(UTC).timestamp()
         conn = self._connect()
         try:
             conn.execute(
@@ -644,7 +644,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         self, challenge_id: str, ttl_seconds: int = WEBAUTHN_CHALLENGE_TTL_SECONDS
     ) -> dict[str, Any] | None:
         """Atomically pop (single-use) a non-expired WebAuthn challenge from SQLite."""
-        now_epoch = datetime.now(timezone.utc).timestamp()
+        now_epoch = datetime.now(UTC).timestamp()
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -674,7 +674,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         user_agent: str = "",
         ip_address: str = "",
     ) -> None:
-        now_dt = datetime.now(timezone.utc)
+        now_dt = datetime.now(UTC)
         now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         expires_iso = (now_dt + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         conn = self._connect()
@@ -708,7 +708,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         idle_timeout_seconds: int = 86400,
     ) -> UserProfile | None:
         """Validate session against 24h sliding inactivity window and update last_active_at (throttled)."""
-        now_dt = datetime.now(timezone.utc)
+        now_dt = datetime.now(UTC)
         now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         conn = self._connect()
         try:
@@ -724,7 +724,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
             try:
                 last_active_dt = datetime.strptime(
                     last_active_str, "%Y-%m-%dT%H:%M:%SZ"
-                ).replace(tzinfo=timezone.utc)
+                ).replace(tzinfo=UTC)
             except ValueError:
                 last_active_dt = now_dt
                 session_ts_invalid = True
@@ -756,7 +756,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
                 try:
                     prev_user_dt = datetime.strptime(
                         user_row["last_active_at"], "%Y-%m-%dT%H:%M:%SZ"
-                    ).replace(tzinfo=timezone.utc)
+                    ).replace(tzinfo=UTC)
                     if (now_dt - prev_user_dt).total_seconds() < 1800:
                         should_touch_user = False
                 except ValueError:
