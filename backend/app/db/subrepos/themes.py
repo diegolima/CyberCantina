@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
+from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
 from app.db.repos.media_assets import build_asset_url
 from app.errors import DomainBadRequestError
@@ -71,8 +72,17 @@ def _row_to_theme_record(row: sqlite3.Row) -> ThemeRecord:
     )
 
 
-class ThemesMixin:
-    """Repository operations for per-user custom UI themes and theme background media."""
+class ThemesRepo:
+    """Composed sub-repository for per-user custom UI themes and theme background media."""
+
+    def __init__(
+        self,
+        db: ConnectionManager,
+        *,
+        unlink_asset_file: Callable[[sqlite3.Row | dict[str, Any]], None],
+    ) -> None:
+        self.db = db
+        self._unlink_asset_file = unlink_asset_file
 
     def count_theme_asset_references(
         self,
@@ -84,30 +94,35 @@ class ThemesMixin:
         """Count how many background slots across all custom themes owned by owner_id reference asset_id."""
         if not asset_id:
             return 0
-        own_conn = conn is None
-        c = conn if conn is not None else self._connect()
-        try:
-            rows = c.execute(
-                "SELECT config_json FROM user_themes WHERE owner_id = ?",
-                (owner_id,),
-            ).fetchall()
-            count = 0
-            for row in rows:
-                try:
-                    raw = json.loads(row["config_json"] or "{}")
-                except (ValueError, TypeError):
-                    continue
-                bgs = raw.get("backgrounds")
-                if not isinstance(bgs, dict):
-                    continue
-                for slot in THEME_BACKGROUND_SLOTS:
-                    slot_cfg = bgs.get(slot)
-                    if isinstance(slot_cfg, dict) and slot_cfg.get("image_asset_id") == asset_id:
-                        count += 1
-            return count
-        finally:
-            if own_conn:
-                c.close()
+        if conn is not None:
+            return self._count_theme_asset_references_conn(conn, owner_id, asset_id)
+        with self.db.connection() as own_conn:
+            return self._count_theme_asset_references_conn(own_conn, owner_id, asset_id)
+
+    def _count_theme_asset_references_conn(
+        self,
+        conn: sqlite3.Connection,
+        owner_id: str,
+        asset_id: str,
+    ) -> int:
+        rows = conn.execute(
+            "SELECT config_json FROM user_themes WHERE owner_id = ?",
+            (owner_id,),
+        ).fetchall()
+        count = 0
+        for row in rows:
+            try:
+                raw = json.loads(row["config_json"] or "{}")
+            except (ValueError, TypeError):
+                continue
+            bgs = raw.get("backgrounds")
+            if not isinstance(bgs, dict):
+                continue
+            for slot in THEME_BACKGROUND_SLOTS:
+                slot_cfg = bgs.get(slot)
+                if isinstance(slot_cfg, dict) and slot_cfg.get("image_asset_id") == asset_id:
+                    count += 1
+        return count
 
     def _cleanup_unreferenced_theme_assets_conn(
         self,
@@ -137,8 +152,7 @@ class ThemesMixin:
 
     def get_active_theme_id(self, user_id: str) -> str:
         """Return the caller's active theme ID, falling back to DEFAULT_THEME_ID if missing/deleted."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 "SELECT active_theme_id FROM users WHERE id = ?",
                 (user_id,),
@@ -153,13 +167,10 @@ class ThemesMixin:
                 (active_id, user_id),
             ).fetchone()
             return active_id if exists else DEFAULT_THEME_ID
-        finally:
-            conn.close()
 
     def list_user_themes(self, user_id: str) -> list[ThemeRecord]:
         """Return the 3 immutable built-in presets followed by the user's saved custom themes."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT id, owner_id, name, description, config_json, created_at, updated_at
@@ -169,8 +180,6 @@ class ThemesMixin:
                 """,
                 (user_id,),
             ).fetchall()
-        finally:
-            conn.close()
 
         themes = [t.model_copy(deep=True) for t in BUILTIN_THEMES]
         for row in rows:
@@ -182,8 +191,7 @@ class ThemesMixin:
         builtin = get_builtin_theme(theme_id)
         if builtin is not None:
             return builtin
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 """
                 SELECT id, owner_id, name, description, config_json, created_at, updated_at
@@ -195,23 +203,17 @@ class ThemesMixin:
             if not row:
                 raise KeyError(f"Theme '{theme_id}' not found")
             return _row_to_theme_record(row)
-        finally:
-            conn.close()
 
     def set_active_theme_id(self, user_id: str, theme_id: str) -> str:
         """Activate a built-in or user-owned custom theme for user_id."""
         # Validate existence/ownership first
         self.get_user_theme(user_id, theme_id)
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE users SET active_theme_id = ? WHERE id = ?",
                 (theme_id, user_id),
             )
-            conn.commit()
             return theme_id
-        finally:
-            conn.close()
 
     def create_user_theme(
         self,
@@ -231,13 +233,13 @@ class ThemesMixin:
         tid = theme_id or f"thm_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
 
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             count_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM user_themes WHERE owner_id = ?",
                 (user_id,),
             ).fetchone()
-            if int(count_row["cnt"] or 0) >= MAX_CUSTOM_THEMES_PER_USER:
+            existing_count = int(count_row["cnt"] or 0) if count_row else 0
+            if existing_count >= MAX_CUSTOM_THEMES_PER_USER:
                 raise DomainBadRequestError(
                     f"Maximum of {MAX_CUSTOM_THEMES_PER_USER} custom themes reached."
                 )
@@ -270,9 +272,6 @@ class ThemesMixin:
                     "UPDATE users SET active_theme_id = ? WHERE id = ?",
                     (tid, user_id),
                 )
-            conn.commit()
-        finally:
-            conn.close()
 
         return self.get_user_theme(user_id, tid)
 
@@ -312,8 +311,7 @@ class ThemesMixin:
 
         now = utc_now_iso()
         unlinked_assets: list[dict[str, Any]] = []
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM user_themes WHERE id = ? AND owner_id = ?",
                 (theme_id, user_id),
@@ -378,9 +376,6 @@ class ThemesMixin:
                     unlinked_assets = self._cleanup_unreferenced_theme_assets_conn(
                         conn, user_id, removed
                     )
-            conn.commit()
-        finally:
-            conn.close()
 
         for asset_row in unlinked_assets:
             self._unlink_asset_file(asset_row)
@@ -393,8 +388,7 @@ class ThemesMixin:
             raise PermissionError("Built-in themes cannot be deleted.")
 
         unlinked_assets: list[dict[str, Any]] = []
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             row = conn.execute(
                 "SELECT config_json FROM user_themes WHERE id = ? AND owner_id = ?",
                 (theme_id, user_id),
@@ -417,9 +411,6 @@ class ThemesMixin:
                 unlinked_assets = self._cleanup_unreferenced_theme_assets_conn(
                     conn, user_id, candidate_asset_ids
                 )
-            conn.commit()
-        finally:
-            conn.close()
 
         for asset_row in unlinked_assets:
             self._unlink_asset_file(asset_row)
@@ -442,8 +433,7 @@ class ThemesMixin:
 
         now = utc_now_iso()
         unlinked_assets: list[dict[str, Any]] = []
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             row = conn.execute(
                 "SELECT config_json FROM user_themes WHERE id = ? AND owner_id = ?",
                 (theme_id, user_id),
@@ -477,9 +467,6 @@ class ThemesMixin:
                 unlinked_assets = self._cleanup_unreferenced_theme_assets_conn(
                     conn, user_id, [old_asset_id]
                 )
-            conn.commit()
-        finally:
-            conn.close()
 
         for asset_row in unlinked_assets:
             self._unlink_asset_file(asset_row)
@@ -498,8 +485,7 @@ class ThemesMixin:
 
         now = utc_now_iso()
         unlinked_assets: list[dict[str, Any]] = []
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             row = conn.execute(
                 "SELECT config_json FROM user_themes WHERE id = ? AND owner_id = ?",
                 (theme_id, user_id),
@@ -521,9 +507,6 @@ class ThemesMixin:
                 unlinked_assets = self._cleanup_unreferenced_theme_assets_conn(
                     conn, user_id, [old_asset_id]
                 )
-            conn.commit()
-        finally:
-            conn.close()
 
         for asset_row in unlinked_assets:
             self._unlink_asset_file(asset_row)

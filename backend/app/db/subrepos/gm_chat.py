@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from typing import Any
 
+from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
 from app.schemas.gm import (
     GmChatMessage,
@@ -78,8 +79,11 @@ def _branch_filter_clause(valid_turn_ids: set[str] | list[str]) -> tuple[str, li
     return f"(anchor_turn_id IS NULL OR anchor_turn_id IN ({placeholders}))", turn_ids
 
 
-class GmChatMixin:
-    """Repository mixin for branch-safe `gm_chat_messages` persistence."""
+class GmChatRepo:
+    """Composed sub-repository for branch-safe `gm_chat_messages` persistence."""
+
+    def __init__(self, db: ConnectionManager) -> None:
+        self.db = db
 
     def list_gm_messages_for_branch(
         self,
@@ -88,8 +92,7 @@ class GmChatMixin:
     ) -> list[GmChatMessage]:
         """List GM Talk messages visible along the active branch in chronological order."""
         clause, params = _branch_filter_clause(valid_turn_ids)
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 f"""
                 SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
@@ -100,8 +103,6 @@ class GmChatMixin:
                 [campaign_id, *params],
             ).fetchall()
             return [_row_to_gm_message(r) for r in rows]
-        finally:
-            conn.close()
 
     def get_gm_message(
         self,
@@ -109,8 +110,7 @@ class GmChatMixin:
         message_id: str,
     ) -> GmChatMessage | None:
         """Fetch a single GM Talk message belonging to a campaign."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 """
                 SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
@@ -120,8 +120,6 @@ class GmChatMixin:
                 (campaign_id, message_id),
             ).fetchone()
             return _row_to_gm_message(row) if row else None
-        finally:
-            conn.close()
 
     def append_gm_message_pair(
         self,
@@ -148,8 +146,7 @@ class GmChatMixin:
         movement_proposals_list = list(assistant_movement_proposals or [])
         movement_proposals_json = json.dumps([p.model_dump() for p in movement_proposals_list])
 
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO gm_chat_messages (
@@ -175,9 +172,6 @@ class GmChatMixin:
                     asst_ts,
                 ),
             )
-            conn.commit()
-        finally:
-            conn.close()
 
         return (
             GmChatMessage(
@@ -213,8 +207,7 @@ class GmChatMixin:
         proposal: GmCodexProposal,
     ) -> GmChatMessage:
         """Attach a new Codex proposal to an existing Neuromancer assistant message."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             row = conn.execute(
                 """
                 SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
@@ -233,10 +226,7 @@ class GmChatMixin:
                 "UPDATE gm_chat_messages SET proposals_json = ? WHERE campaign_id = ? AND id = ?",
                 (json.dumps([p.model_dump() for p in updated_proposals]), campaign_id, message_id),
             )
-            conn.commit()
             return msg.model_copy(update={"proposals": updated_proposals})
-        finally:
-            conn.close()
 
     def update_gm_proposal_status(
         self,
@@ -249,8 +239,7 @@ class GmChatMixin:
         final_draft: WorldLoreNodeDraft | None = None,
     ) -> GmCodexProposal | None:
         """Update status (confirmed/cancelled) and saved metadata for a GM Codex proposal."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             rows = conn.execute(
                 """
                 SELECT id, proposals_json
@@ -292,11 +281,8 @@ class GmChatMixin:
                     "UPDATE gm_chat_messages SET proposals_json = ? WHERE id = ?",
                     (json.dumps([p.model_dump() for p in parsed]), row["id"]),
                 )
-                conn.commit()
                 return updated_prop
             return None
-        finally:
-            conn.close()
 
     def clear_gm_messages_for_branch(
         self,
@@ -305,16 +291,12 @@ class GmChatMixin:
     ) -> int:
         """Delete GM Talk messages visible on the active branch without disturbing sibling branches."""
         clause, params = _branch_filter_clause(valid_turn_ids)
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             cur = conn.execute(
                 f"DELETE FROM gm_chat_messages WHERE campaign_id = ? AND {clause}",
                 [campaign_id, *params],
             )
-            conn.commit()
             return int(cur.rowcount or 0)
-        finally:
-            conn.close()
 
     def get_gm_movement_proposal(
         self,
@@ -329,8 +311,7 @@ class GmChatMixin:
             if valid_turn_ids is not None
             else ("1=1", [])
         )
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 f"""
                 SELECT id, movement_proposals_json
@@ -354,8 +335,6 @@ class GmChatMixin:
                     if prop.id == proposal_id:
                         return str(row["id"]), prop
             return None
-        finally:
-            conn.close()
 
     def update_gm_movement_proposal_status(
         self,
@@ -373,8 +352,7 @@ class GmChatMixin:
             if valid_turn_ids is not None
             else ("1=1", [])
         )
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             rows = conn.execute(
                 f"""
                 SELECT id, movement_proposals_json
@@ -414,16 +392,12 @@ class GmChatMixin:
                     "UPDATE gm_chat_messages SET movement_proposals_json = ? WHERE id = ? AND campaign_id = ?",
                     (json.dumps([p.model_dump() for p in parsed]), row["id"], campaign_id),
                 )
-                conn.commit()
                 return updated_prop
             return None
-        finally:
-            conn.close()
 
     def list_all_gm_messages(self, campaign_id: str) -> list[dict[str, Any]]:
         """Return raw GM Talk rows across all branches of a campaign for `.zcc` v2 export."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
@@ -434,5 +408,3 @@ class GmChatMixin:
                 (campaign_id,),
             ).fetchall()
             return [dict(r) for r in rows]
-        finally:
-            conn.close()

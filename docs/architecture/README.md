@@ -36,7 +36,7 @@ New domain logic belongs in the decomposed subpackages; root facades remain thin
 
 | Canonical Subpackage / Directory | Compatibility Facade / Barrel |
 | :--- | :--- |
-| `backend/app/db/repos/` | `backend/app/db/repository.py` |
+| `backend/app/db/subrepos/` & `backend/app/db/repos/` | `backend/app/db/repository.py` |
 | `backend/app/db/migrations/` | `backend/app/db/repos/schema_init.py` |
 | `backend/app/db/vector_math.py` | `backend/app/db/vector_store.py` |
 | `backend/app/engine/affective/` | `backend/app/engine/affective_engine.py` |

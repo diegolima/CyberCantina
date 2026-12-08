@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from app.db.repos import (
-    AdminMessagesMixin,
     AuthUsersMixin,
     CampaignEdgesMixin,
     CampaignItemsMixin,
@@ -17,24 +16,17 @@ from app.db.repos import (
     CampaignSpatialHydrationMixin,
     CampaignsMixin,
     ChapterBoundaryConflictError,
-    ChaptersMixin,
     CharacterAlreadyInBranchError,
     CharactersMixin,
-    ChloromancerMixin,
     DuplicatePersonaItemError,
     ForbiddenMovementPlanError,
-    GmChatMixin,
     LeafCharacterRemovalForbiddenError,
     MediaAssetsMixin,
-    NotesMixin,
     PersonasMixin,
-    PromptPresetsMixin,
     RepositoryBase,
     STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS,
     SaveWorldValidationError,
     SchemaInitMixin,
-    SystemPromptsMixin,
-    ThemesMixin,
     TurnsBundlesMixin,
     TurnsEpisodesRollbackMixin,
     TurnsHydrationMixin,
@@ -56,15 +48,23 @@ from app.db.repos import (
     slugify_tag,
     utc_now_iso,
 )
+from app.db.subrepos import (
+    AdminMessagesRepo,
+    ChaptersRepo,
+    ChloromancerRepo,
+    ComposedRepoFacade,
+    GmChatRepo,
+    NotesRepo,
+    PromptPresetsRepo,
+    SystemPromptsRepo,
+    ThemesRepo,
+    UserModelSettingsRepo,
+)
 from app.db.vector_store import embed_text, embed_texts
 
 
 class CantinaRepository(
-    AdminMessagesMixin,
-    NotesMixin,
-    ThemesMixin,
-    ChloromancerMixin,
-    GmChatMixin,
+    ComposedRepoFacade,
     CampaignOverridesMixin,
     CampaignPartiesMixin,
     CampaignEdgesMixin,
@@ -75,15 +75,12 @@ class CantinaRepository(
     CampaignLoreEntriesMixin,
     CampaignPersonaItemsMixin,
     CampaignPropsMixin,
-    ChaptersMixin,
     TurnsBundlesMixin,
     TurnsEpisodesRollbackMixin,
     TurnsPostClerkMixin,
     TurnsSaveMixin,
     TurnsSubtreeDeleteMixin,
     TurnsHydrationMixin,
-    SystemPromptsMixin,
-    PromptPresetsMixin,
     CampaignsMixin,
     PersonasMixin,
     CharactersMixin,
@@ -100,6 +97,35 @@ class CantinaRepository(
     RepositoryBase,
 ):
     """Data access layer with native turn-tree and spatial graph traversal."""
+
+    def __init__(self, db_path: str, media_dir: str | None = None) -> None:
+        super().__init__(db_path, media_dir=media_dir)
+        self.chloromancer = ChloromancerRepo(self.db)
+        self.system_prompts = SystemPromptsRepo(self.db)
+        self.user_model_settings = UserModelSettingsRepo(self.db)
+        self.notes = NotesRepo(self.db)
+        self.admin_messages = AdminMessagesRepo(self.db)
+        self.gm_chat = GmChatRepo(self.db)
+        self.themes = ThemesRepo(
+            self.db,
+            unlink_asset_file=lambda row: self._unlink_asset_file(row),
+        )
+        self.prompt_presets = PromptPresetsRepo(
+            self.db,
+            get_campaign=lambda cid: self.get_campaign(cid),
+            get_user_model_settings=lambda uid: self.get_user_model_settings(uid),
+            list_system_prompt_overrides=lambda: self.list_system_prompt_overrides(),
+        )
+        self.chapters = ChaptersRepo(
+            self.db,
+            get_campaign=lambda cid, owner_id=None: self.get_campaign(cid, owner_id=owner_id),
+            get_branch_turn_chain=lambda leaf_id, campaign_id=None: self.get_branch_turn_chain(
+                leaf_id, campaign_id=campaign_id
+            ),
+            get_campaign_state_bundle=lambda cid, owner_id=None: self.get_campaign_state_bundle(
+                cid, owner_id=owner_id
+            ),
+        )
 
 
 __all__ = [

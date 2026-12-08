@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
+from collections.abc import Callable
 
 from app.config import settings
+from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
 from app.errors import DomainBadRequestError, DomainForbiddenError
 from app.prompts import (
@@ -16,7 +19,9 @@ from app.prompts import (
     get_prompt_category,
     is_preset_prompt_key,
 )
-from app.schemas.prompt import PromptPresetRecord
+from app.schemas.auth import UserModelSettingsPayload
+from app.schemas.prompt import PromptPresetRecord, SystemPromptOverrideRecord
+from app.schemas.turn import CampaignRecord
 
 _PRESET_KEY_SET: frozenset[str] = frozenset(PRESET_PROMPT_KEYS)
 _SYSTEM_KEY_SET: frozenset[str] = frozenset(SYSTEM_PROMPT_KEYS)
@@ -48,7 +53,7 @@ def _compact_preset_prompts(
 
 
 def _row_to_preset_record(
-    row: object,
+    row: sqlite3.Row,
     *,
     disallowed_categories: set[str] | None = None,
 ) -> PromptPresetRecord:
@@ -82,8 +87,21 @@ def _row_to_preset_record(
     )
 
 
-class PromptPresetsMixin:
-    """Prompt preset CRUD and policy-aware effective prompt resolution."""
+class PromptPresetsRepo:
+    """Composed sub-repository for prompt preset CRUD and effective prompt resolution."""
+
+    def __init__(
+        self,
+        db: ConnectionManager,
+        *,
+        get_campaign: Callable[[str], CampaignRecord],
+        get_user_model_settings: Callable[[str], UserModelSettingsPayload | None],
+        list_system_prompt_overrides: Callable[[], dict[str, SystemPromptOverrideRecord]],
+    ) -> None:
+        self.db = db
+        self._get_campaign = get_campaign
+        self._get_user_model_settings = get_user_model_settings
+        self._list_system_prompt_overrides = list_system_prompt_overrides
 
     def list_prompt_presets(
         self,
@@ -92,8 +110,7 @@ class PromptPresetsMixin:
         disallowed_categories: set[str] | None = None,
     ) -> list[PromptPresetRecord]:
         """List all available prompt presets (built-in system presets plus user-owned presets)."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             if user_id:
                 rows = conn.execute(
                     """
@@ -118,8 +135,6 @@ class PromptPresetsMixin:
                 _row_to_preset_record(r, disallowed_categories=disallowed_categories)
                 for r in rows
             ]
-        finally:
-            conn.close()
 
     def get_prompt_preset(
         self,
@@ -128,8 +143,7 @@ class PromptPresetsMixin:
         disallowed_categories: set[str] | None = None,
     ) -> PromptPresetRecord | None:
         """Fetch a single prompt preset by ID, populated with merged preset fallback prompts."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             r = conn.execute(
                 """
                 SELECT id, owner_id, name, description, is_builtin, prompts_json, created_at, updated_at
@@ -141,8 +155,6 @@ class PromptPresetsMixin:
             if not r:
                 return None
             return _row_to_preset_record(r, disallowed_categories=disallowed_categories)
-        finally:
-            conn.close()
 
     def create_prompt_preset(
         self,
@@ -161,8 +173,7 @@ class PromptPresetsMixin:
         stored_dict = (
             {**PRESET_FACTORY_DEFAULT_PROMPTS, **sparse} if is_builtin else sparse
         )
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO prompt_presets (id, owner_id, name, description, is_builtin, prompts_json, created_at, updated_at)
@@ -179,9 +190,6 @@ class PromptPresetsMixin:
                     now,
                 ),
             )
-            conn.commit()
-        finally:
-            conn.close()
 
         return PromptPresetRecord(
             id=pid,
@@ -236,8 +244,7 @@ class PromptPresetsMixin:
         sparse = _compact_preset_prompts(candidate_prompts, strict=True)
         now = utc_now_iso()
 
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 UPDATE prompt_presets
@@ -246,9 +253,6 @@ class PromptPresetsMixin:
                 """,
                 (new_name, new_desc, json.dumps(sparse), now, preset_id),
             )
-            conn.commit()
-        finally:
-            conn.close()
 
         return PromptPresetRecord(
             id=preset_id,
@@ -273,8 +277,7 @@ class PromptPresetsMixin:
         if user_id and existing.owner_id and existing.owner_id != user_id:
             raise DomainForbiddenError("Cannot delete a preset owned by another user.")
 
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 "UPDATE user_model_settings SET active_prompt_preset_id = NULL WHERE active_prompt_preset_id = ?",
                 (preset_id,),
@@ -284,17 +287,13 @@ class PromptPresetsMixin:
                 (preset_id,),
             )
             conn.execute("DELETE FROM prompt_presets WHERE id = ?", (preset_id,))
-            conn.commit()
             return True
-        finally:
-            conn.close()
 
     def set_user_active_prompt_preset(
         self, user_id: str, preset_id: str | None
     ) -> None:
         """Set or clear the active prompt preset for a user without modifying other settings."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             now = utc_now_iso()
             conn.execute(
                 """
@@ -306,9 +305,6 @@ class PromptPresetsMixin:
                 """,
                 (user_id, preset_id, now),
             )
-            conn.commit()
-        finally:
-            conn.close()
 
     def reset_prompt_preset(
         self, preset_id: str, user_id: str | None = None
@@ -323,8 +319,7 @@ class PromptPresetsMixin:
             raise DomainForbiddenError("Cannot reset a preset owned by another user.")
 
         now = utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 UPDATE prompt_presets
@@ -333,9 +328,6 @@ class PromptPresetsMixin:
                 """,
                 ("{}", now, preset_id),
             )
-            conn.commit()
-        finally:
-            conn.close()
 
         return PromptPresetRecord(
             id=preset_id,
@@ -355,16 +347,13 @@ class PromptPresetsMixin:
             return is_admin
         if not user_id:
             return True
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 "SELECT role FROM users WHERE id = ?", (user_id,)
             ).fetchone()
             if not row:
                 return False
             return row["role"] == "admin"
-        finally:
-            conn.close()
 
     def resolve_effective_prompts(
         self,
@@ -380,7 +369,7 @@ class PromptPresetsMixin:
         # 1. Campaign-level preset override takes precedence
         if campaign_id:
             try:
-                camp = self.get_campaign(campaign_id)
+                camp = self._get_campaign(campaign_id)
                 if camp.prompt_preset_id:
                     preset_id = camp.prompt_preset_id
             except Exception:
@@ -389,7 +378,7 @@ class PromptPresetsMixin:
         # 2. User active preset
         if not preset_id and user_id:
             try:
-                ums = self.get_user_model_settings(user_id)
+                ums = self._get_user_model_settings(user_id)
                 if ums and ums.active_prompt_preset_id:
                     preset_id = ums.active_prompt_preset_id
             except Exception:
@@ -414,7 +403,7 @@ class PromptPresetsMixin:
                         resolved[key] = preset.prompts[key]
 
         # 4. Server-global System Prompt overrides apply to all users on top of defaults
-        for sys_key, rec in self.list_system_prompt_overrides().items():
+        for sys_key, rec in self._list_system_prompt_overrides().items():
             if sys_key in _SYSTEM_KEY_SET:
                 resolved[sys_key] = rec.template
 

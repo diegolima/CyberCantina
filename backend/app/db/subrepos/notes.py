@@ -1,16 +1,21 @@
-"""User notes persistence and row mapping."""
+"""User notes persistence composed sub-repository."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 import uuid
-from app.schemas.note import UserNoteRecord
+
+from app.db.connection import ConnectionManager
 from app.db.repos.base import slugify_tag, utc_now_iso
+from app.schemas.note import UserNoteRecord
 
 
-class NotesMixin:
+class NotesRepo:
     """User notes persistence and row mapping."""
+
+    def __init__(self, db: ConnectionManager) -> None:
+        self.db = db
 
     def _row_to_user_note(self, r: sqlite3.Row) -> UserNoteRecord:
         return UserNoteRecord(
@@ -26,8 +31,7 @@ class NotesMixin:
 
     def list_user_notes(self, owner_id: str) -> list[UserNoteRecord]:
         """List all notes belonging to the specified owner, including federated character creator notes."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT id, owner_id, title, content, tags_json, is_starred, created_at, updated_at
@@ -89,15 +93,12 @@ class NotesMixin:
                 key=lambda n: (1 if n.is_starred else 0, n.updated_at),
                 reverse=True,
             )
-        finally:
-            conn.close()
 
     def get_user_note(self, note_id: str, owner_id: str) -> UserNoteRecord | None:
         """Fetch a specific note if it belongs to the owner, supporting virtual character creator notes."""
         if note_id.startswith("char_note_"):
             char_id = note_id[len("char_note_") :]
-            conn = self._connect()
-            try:
+            with self.db.connection() as conn:
                 row = conn.execute(
                     """
                     SELECT id, name, creator_notes, tags_json, created_at
@@ -131,11 +132,8 @@ class NotesMixin:
                     created_at=row["created_at"],
                     updated_at=row["created_at"],
                 )
-            finally:
-                conn.close()
 
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 """
                 SELECT id, owner_id, title, content, tags_json, is_starred, created_at, updated_at
@@ -145,8 +143,6 @@ class NotesMixin:
                 (note_id, owner_id),
             ).fetchone()
             return self._row_to_user_note(row) if row else None
-        finally:
-            conn.close()
 
     def create_user_note(
         self,
@@ -162,8 +158,7 @@ class NotesMixin:
         nid = note_id or f"note_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
         clean_tags = [t.strip().lstrip("#") for t in (tags or []) if t and t.strip()]
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO user_notes (id, owner_id, title, content, tags_json, is_starred, created_at, updated_at)
@@ -180,7 +175,6 @@ class NotesMixin:
                     now,
                 ),
             )
-            conn.commit()
             return UserNoteRecord(
                 id=nid,
                 owner_id=owner_id,
@@ -191,8 +185,6 @@ class NotesMixin:
                 created_at=now,
                 updated_at=now,
             )
-        finally:
-            conn.close()
 
     def update_user_note(
         self,
@@ -207,8 +199,7 @@ class NotesMixin:
         """Update an existing note belonging to the owner, supporting virtual character creator notes."""
         if note_id.startswith("char_note_"):
             char_id = note_id[len("char_note_") :]
-            conn = self._connect()
-            try:
+            with self.db.transaction() as conn:
                 row = conn.execute(
                     "SELECT id, creator_notes FROM characters WHERE id = ? AND (owner_id = ? OR owner_id IS NULL) AND pending_deletion = 0",
                     (char_id, owner_id),
@@ -220,9 +211,6 @@ class NotesMixin:
                     "UPDATE characters SET creator_notes = ? WHERE id = ?",
                     (new_content, char_id),
                 )
-                conn.commit()
-            finally:
-                conn.close()
             return self.get_user_note(note_id, owner_id)
 
         existing = self.get_user_note(note_id, owner_id)
@@ -239,8 +227,7 @@ class NotesMixin:
         new_starred = existing.is_starred if is_starred is None else is_starred
         now = utc_now_iso()
 
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 UPDATE user_notes
@@ -257,7 +244,6 @@ class NotesMixin:
                     owner_id,
                 ),
             )
-            conn.commit()
             return UserNoteRecord(
                 id=note_id,
                 owner_id=owner_id,
@@ -268,31 +254,21 @@ class NotesMixin:
                 created_at=existing.created_at,
                 updated_at=now,
             )
-        finally:
-            conn.close()
 
     def delete_user_note(self, note_id: str, owner_id: str) -> bool:
         """Delete an existing note belonging to the owner. Returns True if deleted, False if not found."""
         if note_id.startswith("char_note_"):
             char_id = note_id[len("char_note_") :]
-            conn = self._connect()
-            try:
+            with self.db.transaction() as conn:
                 cursor = conn.execute(
                     "UPDATE characters SET creator_notes = '' WHERE id = ? AND (owner_id = ? OR owner_id IS NULL)",
                     (char_id, owner_id),
                 )
-                conn.commit()
                 return cursor.rowcount > 0
-            finally:
-                conn.close()
 
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             cursor = conn.execute(
                 "DELETE FROM user_notes WHERE id = ? AND owner_id = ?",
                 (note_id, owner_id),
             )
-            conn.commit()
             return cursor.rowcount > 0
-        finally:
-            conn.close()

@@ -110,5 +110,8 @@ include = [
     "app/providers",
     "app/engine/movement",
     "app/security",
+    "app/db/connection.py",
+    "app/db/provider_store.py",
+    "app/db/subrepos",
 ]
 exclude = ["**/__pycache__"]

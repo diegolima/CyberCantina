@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, UTC
 from typing import Any
 from app.schemas.auth import PasskeyInfo, UserProfile, UserRole, validate_display_name_value, validate_username_value
 from app.db.repos.base import _delete_campaign_rows, utc_now_iso, WEBAUTHN_CHALLENGE_TTL_SECONDS
-from app.db.repos.user_model_settings import UserModelSettingsMixin
 from app.errors import DomainBadRequestError
 
 
@@ -28,7 +27,7 @@ def _check_display_name(raw: str) -> str:
         raise DomainBadRequestError(msg, internal_detail=str(exc)) from exc
 
 
-class AuthUsersMixin(UserModelSettingsMixin):
+class AuthUsersMixin:
     """Users, passkeys, sessions, and per-user model settings persistence."""
 
     def count_users(self) -> int:
@@ -781,22 +780,14 @@ class AuthUsersMixin(UserModelSettingsMixin):
             return None
 
     def delete_session(self, session_id_hash: str) -> None:
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute("DELETE FROM user_sessions WHERE id = ?", (session_id_hash,))
-            conn.commit()
-        finally:
-            conn.close()
 
     def delete_all_user_sessions(
         self, user_id: str, except_session_hash: str | None = None
     ) -> None:
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             if except_session_hash:
                 conn.execute("DELETE FROM user_sessions WHERE user_id = ? AND id != ?", (user_id, except_session_hash))
             else:
                 conn.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
-            conn.commit()
-        finally:
-            conn.close()

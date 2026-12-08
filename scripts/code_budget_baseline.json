@@ -13,7 +13,6 @@
     "frontend/src/components/world/mechanics/mechanicsCatalog.ts": "Static Game Mechanics Codex catalog"
   },
   "files": {
-    "backend/app/db/repos/auth_users.py": 802,
     "backend/app/db/repos/campaigns.py": 1080,
     "backend/app/db/repos/character_versions.py": 1173,
     "backend/app/db/repos/media_assets.py": 1178,

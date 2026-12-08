@@ -366,11 +366,23 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/db/__init__.py` | Database, graph repository, and vector store layer. |
+| `backend/app/db/connection.py` | Shared SQLite connection lifecycle and transaction Unit-of-Work manager. |
 | `backend/app/db/provider_store.py` | SQLite persistence for LLM providers (tenant-scoped, optimistic concurrency, sealed secrets). |
 | `backend/app/db/repository.py` | Branch-aware SQLite repository for Worlds, Characters, Spatial Graph, and Turn Trees. |
 | `backend/app/db/seed.py` | Default showcase scenario seeder ('The Green Lie' & 'Yulia Halim'). |
 | `backend/app/db/seed_catalog.py` | Central registry and version-check helpers for built-in showcase seeds. |
 | `backend/app/db/seed_updates.py` | Player-triggered update and dismissal operations for seeded worlds and characters. |
+| `backend/app/db/subrepos/__init__.py` | Composed domain sub-repositories and typed forwarding facade. |
+| `backend/app/db/subrepos/admin_messages.py` | Admin communication messages persistence composed sub-repository. |
+| `backend/app/db/subrepos/chapters.py` | Branch-aware SQLite persistence for user-defined campaign chapters. |
+| `backend/app/db/subrepos/chloromancer.py` | Chloromancer housekeeping run-history composed sub-repository. |
+| `backend/app/db/subrepos/facade.py` | Explicit typed forwarding facade delegating composed sub-repository methods. |
+| `backend/app/db/subrepos/gm_chat.py` | Branch-aware SQLite persistence for out-of-character Neuromancer GM Talk messages. |
+| `backend/app/db/subrepos/notes.py` | User notes persistence composed sub-repository. |
+| `backend/app/db/subrepos/prompt_presets.py` | Prompt preset CRUD (sparse preset overrides) and policy-aware effective prompt resolution. |
+| `backend/app/db/subrepos/system_prompts.py` | Server-global Admin System Prompt sparse overrides composed sub-repository. |
+| `backend/app/db/subrepos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
+| `backend/app/db/subrepos/user_model_settings.py` | Per-user model settings persistence composed sub-repository. |
 | `backend/app/db/turn_verbatim.py` | Pure verbatim turn vector specification builder, whisper sanitizer, and missing-turn collector. |
 | `backend/app/db/vector_backfill.py` | Idempotent async vector backfill helpers for turn_verbatim and legacy location Major Events. |
 | `backend/app/db/vector_math.py` | Embedding helpers, lexical TF-IDF activations, MMR, and RRF math. |
@@ -398,7 +410,6 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/db/repos/__init__.py` | Domain repository mixins composed into CantinaRepository. |
-| `backend/app/db/repos/admin_messages.py` | Admin communication messages persistence and lifecycle queries. |
 | `backend/app/db/repos/arrival_descriptions.py` | Pure helpers for resolving cosmetic first-visit arrival description cards. |
 | `backend/app/db/repos/auth_users.py` | Users, passkeys, sessions, and per-user model settings persistence. |
 | `backend/app/db/repos/base.py` | Core SQLite connection, media helpers, and vector/provider bindings. |
@@ -416,18 +427,12 @@ erDiagram
 | `backend/app/db/repos/campaign_spatial/parties_and_plans.py` | NPC party creation/disbanding and campaign movement plan mutations. |
 | `backend/app/db/repos/campaign_spatial/plan_merge.py` | Pure helper functions for merging and validating layered MovementPlan updates. |
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
-| `backend/app/db/repos/chapters.py` | Branch-aware SQLite persistence for user-defined campaign chapters. |
+| `backend/app/db/repos/chapters.py` | Compatibility shim preserving ``ChapterBoundaryConflictError`` import path. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
-| `backend/app/db/repos/chloromancer.py` | Chloromancer housekeeping run-history persistence. |
-| `backend/app/db/repos/gm_chat.py` | Branch-aware SQLite persistence for out-of-character Neuromancer GM Talk messages. |
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
-| `backend/app/db/repos/notes.py` | User notes persistence and row mapping. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
-| `backend/app/db/repos/prompt_presets.py` | Prompt preset CRUD (sparse preset overrides) and policy-aware effective prompt resolution. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
-| `backend/app/db/repos/system_prompts.py` | Server-global Admin System Prompt sparse overrides persistence. |
-| `backend/app/db/repos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
 | `backend/app/db/repos/turns/__init__.py` | Turn repository mixins compatibility facade. |
 | `backend/app/db/repos/turns/bundles.py` | Active branch state bundle assembly, turn deltas, and secret masking filters. |
 | `backend/app/db/repos/turns/episodes_and_rollback.py` | Episodic chunk vector persistence, last-turn deletion, and branch rollback. |
@@ -435,7 +440,6 @@ erDiagram
 | `backend/app/db/repos/turns/props_and_hydration.py` | Location prop resolution and turn/character snapshot hydration. |
 | `backend/app/db/repos/turns/save_turn.py` | Turn node and initial snapshot persistence mixin. |
 | `backend/app/db/repos/turns/subtree_delete.py` | Branch Graph subtree preview and atomic subtree/branch deletion repository mixin. |
-| `backend/app/db/repos/user_model_settings.py` | Per-user model settings persistence mixin. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
 | `backend/app/db/repos/worlds/create.py` | World draft persistence and async pre-embedding creation mixin. |

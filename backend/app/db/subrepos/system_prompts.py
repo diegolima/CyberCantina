@@ -1,20 +1,23 @@
-"""Server-global Admin System Prompt sparse overrides persistence."""
+"""Server-global Admin System Prompt sparse overrides composed sub-repository."""
 
 from __future__ import annotations
 
+from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
 from app.errors import DomainBadRequestError
 from app.prompts import FACTORY_DEFAULT_PROMPTS, is_system_prompt_key
 from app.schemas.prompt import SystemPromptOverrideRecord
 
 
-class SystemPromptsMixin:
+class SystemPromptsRepo:
     """CRUD operations for server-global sparse System Prompt overrides."""
+
+    def __init__(self, db: ConnectionManager) -> None:
+        self.db = db
 
     def list_system_prompt_overrides(self) -> dict[str, SystemPromptOverrideRecord]:
         """Return all persisted server-global system prompt overrides keyed by prompt_key."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT prompt_key, template, updated_at, updated_by
@@ -34,8 +37,6 @@ class SystemPromptsMixin:
                     updated_by=r["updated_by"],
                 )
             return out
-        finally:
-            conn.close()
 
     def get_system_prompt_override(
         self, prompt_key: str
@@ -43,8 +44,7 @@ class SystemPromptsMixin:
         """Fetch a single system prompt override record if present."""
         if not is_system_prompt_key(prompt_key):
             return None
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 """
                 SELECT prompt_key, template, updated_at, updated_by
@@ -61,22 +61,17 @@ class SystemPromptsMixin:
                 updated_at=str(row["updated_at"]),
                 updated_by=row["updated_by"],
             )
-        finally:
-            conn.close()
 
     def has_system_prompt_override(self, prompt_key: str) -> bool:
         """Return True when a system prompt key has an explicit server-global override."""
         if not is_system_prompt_key(prompt_key):
             return False
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 "SELECT 1 FROM system_prompt_overrides WHERE prompt_key = ?",
                 (prompt_key,),
             ).fetchone()
             return row is not None
-        finally:
-            conn.close()
 
     def upsert_system_prompt_override(
         self,
@@ -96,8 +91,7 @@ class SystemPromptsMixin:
             return None
 
         now = utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO system_prompt_overrides (prompt_key, template, updated_at, updated_by)
@@ -109,9 +103,6 @@ class SystemPromptsMixin:
                 """,
                 (prompt_key, template, now, updated_by),
             )
-            conn.commit()
-        finally:
-            conn.close()
 
         return SystemPromptOverrideRecord(
             prompt_key=prompt_key,
@@ -124,23 +115,15 @@ class SystemPromptsMixin:
         """Delete a single system prompt override, restoring Factory Default."""
         if not is_system_prompt_key(prompt_key):
             raise KeyError(f"Unknown system prompt key '{prompt_key}'")
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             cur = conn.execute(
                 "DELETE FROM system_prompt_overrides WHERE prompt_key = ?",
                 (prompt_key,),
             )
-            conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     def reset_all_system_prompt_overrides(self) -> int:
         """Delete all server-global system prompt overrides."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             cur = conn.execute("DELETE FROM system_prompt_overrides")
-            conn.commit()
             return int(cur.rowcount or 0)
-        finally:
-            conn.close()

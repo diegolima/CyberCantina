@@ -1,4 +1,4 @@
-"""Chloromancer housekeeping run-history persistence."""
+"""Chloromancer housekeeping run-history composed sub-repository."""
 
 from __future__ import annotations
 
@@ -6,11 +6,15 @@ import json
 import uuid
 from typing import Any
 
+from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
 
 
-class ChloromancerMixin:
+class ChloromancerRepo:
     """Persistence helpers for Chloromancer background housekeeping runs."""
+
+    def __init__(self, db: ConnectionManager) -> None:
+        self.db = db
 
     def record_chloromancer_run(
         self,
@@ -23,12 +27,12 @@ class ChloromancerMixin:
         items_affected: int = 0,
         details: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Record a Chloromancer housekeeping execution and prune old history rows."""
         run_id = f"chloro_{uuid.uuid4().hex[:12]}"
         fin = finished_at or utc_now_iso()
         details_obj = details or {}
         details_json = json.dumps(details_obj)
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO chloromancer_runs (
@@ -55,9 +59,6 @@ class ChloromancerMixin:
                 )
                 """
             )
-            conn.commit()
-        finally:
-            conn.close()
         return {
             "id": run_id,
             "job_id": job_id,
@@ -72,9 +73,9 @@ class ChloromancerMixin:
     def list_chloromancer_runs(
         self, *, job_id: str | None = None, limit: int = 20
     ) -> list[dict[str, Any]]:
+        """List recent Chloromancer housekeeping runs."""
         safe_limit = max(1, min(100, int(limit)))
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             if job_id:
                 rows = conn.execute(
                     """
@@ -94,8 +95,6 @@ class ChloromancerMixin:
                     """,
                     (safe_limit,),
                 ).fetchall()
-        finally:
-            conn.close()
         results: list[dict[str, Any]] = []
         for r in rows:
             try:

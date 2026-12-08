@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 from datetime import datetime, UTC
 
+from app.db.connection import ConnectionManager
 from app.errors import DomainConflictError, DomainNotFoundError
 from app.providers.openai_compat import get_openai_compat_provider
 from app.schemas.provider import (
@@ -53,9 +54,16 @@ def models_digest(models: list[ProviderModelInfo]) -> str:
 class ProviderStore:
     """CRUD over the ``providers`` and ``app_meta`` tables."""
 
-    def __init__(self, db_path: str, secret_box: SecretBox | None = None) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        secret_box: SecretBox | None = None,
+        *,
+        db: ConnectionManager | None = None,
+    ) -> None:
         self.db_path = db_path
         self._box = secret_box
+        self.db = db if db is not None else ConnectionManager(db_path=db_path)
 
     @property
     def box(self) -> SecretBox:
@@ -64,11 +72,7 @@ class ProviderStore:
         return self._box
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        return conn
+        return self.db.connect()
 
     # ------------------------------------------------------------------ mapping
     @staticmethod

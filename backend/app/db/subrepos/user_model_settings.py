@@ -1,20 +1,23 @@
-"""Per-user model settings persistence mixin."""
+"""Per-user model settings persistence composed sub-repository."""
 
 from __future__ import annotations
 
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 
 from app.config import ModelProfile, ModelRoutingConfig
+from app.db.connection import ConnectionManager
 from app.schemas.auth import UserModelSettingsPayload
 
 
-class UserModelSettingsMixin:
+class UserModelSettingsRepo:
     """CRUD helpers for per-user model settings overrides."""
+
+    def __init__(self, db: ConnectionManager) -> None:
+        self.db = db
 
     def get_user_model_settings(self, user_id: str) -> UserModelSettingsPayload | None:
         """Fetch per-user model settings overrides if present."""
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 """
                 SELECT actor_profile_json, clerk_profile_json, working_memory_turns,
@@ -103,15 +106,12 @@ class UserModelSettingsMixin:
                 chapter_temperature=row["chapter_temperature"] if "chapter_temperature" in rkeys else None,
                 model_routing=routing_cfg,
             )
-        finally:
-            conn.close()
 
     def save_user_model_settings(
         self, user_id: str, payload: UserModelSettingsPayload
     ) -> UserModelSettingsPayload:
         """Upsert per-user model settings overrides."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             now = datetime.now(UTC).isoformat()
             actor_json = (
                 payload.actor_profile.model_dump_json()
@@ -207,16 +207,9 @@ class UserModelSettingsMixin:
                     now,
                 ),
             )
-            conn.commit()
             return payload
-        finally:
-            conn.close()
 
     def delete_user_model_settings(self, user_id: str) -> None:
         """Remove per-user model settings overrides, reverting back to global defaults."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             conn.execute("DELETE FROM user_model_settings WHERE user_id = ?", (user_id,))
-            conn.commit()
-        finally:
-            conn.close()

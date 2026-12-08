@@ -12,6 +12,7 @@ from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 import numpy as np
+from app.db.connection import ConnectionManager
 from app.db.provider_store import ProviderStore
 from app.db.vector_math import (
     _location_lore_vector_fields as _location_lore_vector_fields,
@@ -517,6 +518,11 @@ class RepositoryBase:
     def __init__(self, db_path: str, media_dir: str | None = None) -> None:
         self.db_path = db_path
         self.media_dir = media_dir or str(Path(db_path).resolve().parent / "data" / "media")
+        self.db = ConnectionManager(
+            db_path=self.db_path,
+            media_dir=self.media_dir,
+            connect_fn=self._open_connection_via_facade,
+        )
         self.vector_store = VectorStore(db_path)
 
     def _copy_character_media(self, src_character_id: str, dst_character_id: str) -> None:
@@ -632,31 +638,17 @@ class RepositoryBase:
     @property
     def providers(self) -> ProviderStore:
         """Provider persistence bound to this repository's database."""
-        return ProviderStore(self.db_path)
+        return ProviderStore(self.db_path, db=self.db)
+
+    def _open_connection_via_facade(self) -> sqlite3.Connection:
+        return self._connect()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        conn.execute("PRAGMA busy_timeout = 5000;")
-        return conn
+        return self.db.open_raw_connection()
 
     def vacuum_and_checkpoint_wal(self) -> tuple[int, int]:
         """Truncate the WAL and run VACUUM to reclaim freed SQLite pages on disk.
 
         Returns ``(bytes_before, bytes_after)`` of the primary database file.
         """
-        db_file = Path(self.db_path)
-        bytes_before = db_file.stat().st_size if db_file.exists() else 0
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
-        try:
-            conn.execute("PRAGMA busy_timeout = 10000;")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            conn.execute("VACUUM;")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-        finally:
-            conn.close()
-        bytes_after = db_file.stat().st_size if db_file.exists() else 0
-        return bytes_before, bytes_after
+        return self.db.vacuum_and_checkpoint_wal()

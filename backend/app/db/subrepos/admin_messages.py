@@ -1,10 +1,12 @@
-"""Admin communication messages persistence and lifecycle queries."""
+"""Admin communication messages persistence composed sub-repository."""
 
 from __future__ import annotations
 
+import sqlite3
 import uuid
 from typing import Any, Literal
 
+from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
 from app.errors import DomainBadRequestError
 
@@ -29,7 +31,7 @@ def _derive_message_status(
     return "live"
 
 
-def _row_to_admin_message(row: Any, now_iso: str) -> dict[str, Any]:
+def _row_to_admin_message(row: sqlite3.Row, now_iso: str) -> dict[str, Any]:
     deleted_at = row["deleted_at"]
     starts_at = row["starts_at"]
     expires_at = row["expires_at"]
@@ -56,14 +58,16 @@ def _row_to_admin_message(row: Any, now_iso: str) -> dict[str, Any]:
     }
 
 
-class AdminMessagesMixin:
+class AdminMessagesRepo:
     """Persistence helpers for admin communication messages."""
+
+    def __init__(self, db: ConnectionManager) -> None:
+        self.db = db
 
     def list_active_admin_messages(self, now_iso: str | None = None) -> list[dict[str, Any]]:
         """List non-deleted, non-expired messages (including future-scheduled) ordered by urgency & sort_order."""
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 f"""
                 SELECT * FROM admin_messages
@@ -73,15 +77,12 @@ class AdminMessagesMixin:
                 """,
                 (now,),
             ).fetchall()
-        finally:
-            conn.close()
         return [_row_to_admin_message(r, now) for r in rows]
 
     def list_archived_admin_messages(self, now_iso: str | None = None) -> list[dict[str, Any]]:
         """List soft-deleted and expired messages, newest archive event first."""
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM admin_messages
@@ -91,8 +92,6 @@ class AdminMessagesMixin:
                 """,
                 (now,),
             ).fetchall()
-        finally:
-            conn.close()
         return [_row_to_admin_message(r, now) for r in rows]
 
     def list_visible_admin_messages(
@@ -102,8 +101,7 @@ class AdminMessagesMixin:
     ) -> list[dict[str, Any]]:
         """List currently live messages for 'login' or 'home' (including 'both'), ordered by urgency & sort_order."""
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             rows = conn.execute(
                 f"""
                 SELECT * FROM admin_messages
@@ -115,8 +113,6 @@ class AdminMessagesMixin:
                 """,
                 (placement_target, now, now),
             ).fetchall()
-        finally:
-            conn.close()
         return [_row_to_admin_message(r, now) for r in rows]
 
     def get_admin_message(
@@ -124,14 +120,11 @@ class AdminMessagesMixin:
     ) -> dict[str, Any] | None:
         """Fetch a single admin message by ID."""
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.connection() as conn:
             row = conn.execute(
                 "SELECT * FROM admin_messages WHERE id = ?",
                 (message_id,),
             ).fetchone()
-        finally:
-            conn.close()
         if not row:
             return None
         return _row_to_admin_message(row, now)
@@ -151,8 +144,7 @@ class AdminMessagesMixin:
         """Insert a new admin message at the end of its urgency group with revision=1."""
         now = now_iso or utc_now_iso()
         msg_id = f"msg_{uuid.uuid4().hex}"
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             max_row = conn.execute(
                 """
                 SELECT COALESCE(MAX(sort_order), -1) AS max_order
@@ -187,13 +179,12 @@ class AdminMessagesMixin:
                     now,
                 ),
             )
-            conn.commit()
             created = conn.execute(
                 "SELECT * FROM admin_messages WHERE id = ?",
                 (msg_id,),
             ).fetchone()
-        finally:
-            conn.close()
+        if created is None:
+            raise RuntimeError(f"Failed to read newly inserted admin message '{msg_id}'.")
         return _row_to_admin_message(created, now)
 
     def update_admin_message(
@@ -211,8 +202,7 @@ class AdminMessagesMixin:
     ) -> dict[str, Any] | None:
         """Update an active or archived admin message, bumping revision and restoring if archived."""
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             existing = conn.execute(
                 "SELECT * FROM admin_messages WHERE id = ?",
                 (message_id,),
@@ -273,13 +263,12 @@ class AdminMessagesMixin:
                     message_id,
                 ),
             )
-            conn.commit()
             updated = conn.execute(
                 "SELECT * FROM admin_messages WHERE id = ?",
                 (message_id,),
             ).fetchone()
-        finally:
-            conn.close()
+        if updated is None:
+            return None
         return _row_to_admin_message(updated, now)
 
     def soft_delete_admin_message(
@@ -287,8 +276,7 @@ class AdminMessagesMixin:
     ) -> bool:
         """Soft-delete an admin message by setting deleted_at."""
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             cur = conn.execute(
                 """
                 UPDATE admin_messages
@@ -297,10 +285,7 @@ class AdminMessagesMixin:
                 """,
                 (now, now, message_id),
             )
-            conn.commit()
             return cur.rowcount > 0
-        finally:
-            conn.close()
 
     def reorder_admin_messages(
         self,
@@ -313,8 +298,7 @@ class AdminMessagesMixin:
         if len(ordered_ids) != len(set(ordered_ids)):
             raise DomainBadRequestError("Duplicate message IDs in reorder payload.")
         now = now_iso or utc_now_iso()
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             active_rows = conn.execute(
                 """
                 SELECT id FROM admin_messages
@@ -340,17 +324,13 @@ class AdminMessagesMixin:
                     "UPDATE admin_messages SET sort_order = ? WHERE id = ?",
                     (idx, mid),
                 )
-            conn.commit()
-        finally:
-            conn.close()
         return self.list_active_admin_messages(now)
 
     def purge_expired_and_deleted_admin_messages(
         self, cutoff_iso: str
     ) -> dict[str, int]:
         """Permanently delete messages soft-deleted or expired prior to cutoff_iso."""
-        conn = self._connect()
-        try:
+        with self.db.transaction() as conn:
             rows = conn.execute(
                 """
                 SELECT id, deleted_at, expires_at
@@ -375,11 +355,8 @@ class AdminMessagesMixin:
                 f"DELETE FROM admin_messages WHERE id IN ({placeholders})",
                 ids,
             )
-            conn.commit()
             return {
                 "total_purged": len(ids),
                 "deleted_purged": deleted_purged,
                 "expired_purged": expired_purged,
             }
-        finally:
-            conn.close()
