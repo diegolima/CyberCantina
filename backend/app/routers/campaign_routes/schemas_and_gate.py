@@ -178,6 +178,19 @@ class ItemEquipToggleRequest(BaseModel):
     lore_id: str | None = None
 
 
+class PersonaItemActionRequest(BaseModel):
+    item: str = ""
+    item_id: str | None = None
+    action: Literal["equip", "unequip", "remove", "add", "update"]
+    target: Literal["equipped", "inventory"] | None = None
+    new_name: str | None = None
+    note: str | None = None
+    flags: list[ItemFlag] | None = None
+    lore_id: str | None = None
+    is_secret: bool | None = None
+    trigger_keywords: list[str] | None = None
+
+
 def _coerce_legacy_api_distance(data: Any) -> Any:
     if not isinstance(data, dict):
         return data

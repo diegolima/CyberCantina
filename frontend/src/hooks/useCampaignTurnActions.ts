@@ -24,6 +24,7 @@ import type {
   LocationProp,
   LocationOverrideOptions,
   MemoryShard,
+  PersonaItemActionPayload,
   Phase3AgentProgressItem,
   Phase3TurnProgress,
   Phase4AgentProgressItem,
@@ -740,6 +741,20 @@ export function useCampaignTurnActions({
     }
   };
 
+  const handleMutatePersonaItem = async (payload: PersonaItemActionPayload) => {
+    if (!bundle || isStreaming || isPhase4Running) return;
+    try {
+      const updated = await api.mutateCampaignPersonaItem(
+        bundle.campaign.id,
+        payload
+      );
+      setBundle(updated);
+    } catch (err) {
+      console.error("Failed to manage persona inventory:", err);
+      throw err;
+    }
+  };
+
   const handleUpdateCampaignMemories = async (
     characterId: string,
     memoryShards: MemoryShard[]
@@ -1004,6 +1019,7 @@ export function useCampaignTurnActions({
     handleUpdateCampaignWorldSettings,
     handleUpdateCampaignRoutingMode,
     handleToggleItemEquip,
+    handleMutatePersonaItem,
     handleUpdateCampaignMemories,
     handleSaveCampaignWorldLore,
     handleToggleCampaignLoreReveal,

@@ -23,6 +23,7 @@ from app.db.repos.campaign_lore_items import (
     CampaignLoreEntriesMixin,
     CampaignLoreItemsMixin,
     CampaignLoreMixin,
+    CampaignPersonaItemsMixin,
     CampaignPropsMixin,
 )
 from app.db.repos.campaign_map_update import CampaignMapUpdateMixin
@@ -70,7 +71,7 @@ __all__ = [
     "AdminMessagesMixin", "AuthUsersMixin", "CampaignEdgesMixin", "CampaignItemsMixin",
     "CampaignLoreEntriesMixin", "CampaignLoreItemsMixin", "CampaignLoreMixin",
     "CampaignMapOpsMixin", "CampaignMapUpdateMixin", "CampaignOverridesMixin",
-    "CampaignPartiesMixin", "CampaignPropsMixin", "CampaignSpatialHydrationMixin",
+    "CampaignPartiesMixin", "CampaignPersonaItemsMixin", "CampaignPropsMixin", "CampaignSpatialHydrationMixin",
     "CampaignsMixin", "ChapterBoundaryConflictError", "ChaptersMixin",
     "CharacterAlreadyInBranchError", "CharacterVersionsMixin", "CharactersMixin",
     "ChloromancerMixin", "ForbiddenMovementPlanError", "GmChatMixin",

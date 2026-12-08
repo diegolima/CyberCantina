@@ -1972,7 +1972,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "Inventory Locks",
         rangeOrTag: "permanent · artifact",
         meaning:
-          "permanent prevents Phase 5 Clerk from silently dropping essential gear; artifact links an item to a World Codex Artifact entry.",
+          "permanent guards essential items against accidental deletion or Phase 5 drops; artifact links an item (on NPCs or your Persona) to a World Codex Artifact entry.",
         accent: "amber",
       },
       {

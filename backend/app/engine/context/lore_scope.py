@@ -13,16 +13,10 @@ from app.config import (
 from app.engine.movement import get_in_transit_character_ids
 from app.schemas.character import (
     CharacterJoinMetadata,
-    CharacterRecord,
-    CharacterStateSnapshot,
-    ItemInstance,
-    coerce_item_list,
-    normalize_item_key,
 )
 from app.schemas.turn import (
     EpisodicChunkRecord,
     PreTurnAnalysis,
-    RecalledMemoryItem,
     TurnNodeRecord,
 )
 from app.schemas.world import (
@@ -444,210 +438,6 @@ def is_lore_substantively_in_working_window(
     return (matched_count / len(lore_tokens)) >= overlap_threshold
 
 
-def _item_matches_turn_signal(
-    item: ItemInstance,
-    signal_lower: str,
-    artifact_lore: LoreNode | None = None,
-) -> bool:
-    """Return True only when item name (or linked artifact title/tags) is explicitly referenced in turn signal."""
-    if not signal_lower:
-        return False
-
-    clean_key = normalize_item_key(item.name)
-    if clean_key and _tag_matches_text(clean_key, signal_lower):
-        return True
-
-    raw_tokens = re.findall(r"[a-z0-9]+", clean_key)
-    distinctive_tokens = [
-        tok
-        for tok in raw_tokens
-        if len(tok) >= 4
-        and tok not in _ITEM_SIGNAL_ADJECTIVES
-        and tok not in _LORE_OVERLAP_STOPWORDS
-    ]
-    if any(_tag_matches_text(tok, signal_lower) for tok in distinctive_tokens):
-        return True
-
-    if raw_tokens:
-        head_noun = raw_tokens[-1]
-        if (
-            len(head_noun) >= 3
-            and head_noun not in _ITEM_SIGNAL_ADJECTIVES
-            and head_noun not in _LORE_OVERLAP_STOPWORDS
-            and _tag_matches_text(head_noun, signal_lower)
-        ):
-            return True
-
-    if artifact_lore is not None:
-        if _tag_matches_text(artifact_lore.title, signal_lower):
-            return True
-        if any(_tag_matches_text(tag, signal_lower) for tag in artifact_lore.entity_tags):
-            return True
-
-    return False
-
-
-def resolve_triggered_item_lore(
-    *,
-    world: WorldRecord,
-    branch_turns: list[TurnNodeRecord],
-    episodic_chunks: list[EpisodicChunkRecord],
-    present_characters: list[CharacterRecord],
-    all_character_states: dict[str, CharacterStateSnapshot],
-    pre_turn: PreTurnAnalysis,
-    user_message: str,
-    narrator_directive: str | None,
-    shared_scene_items: list[RecalledMemoryItem],
-    per_character_recalled_items: dict[str, list[RecalledMemoryItem]],
-    is_narrator: bool = False,
-    working_memory_turns: int | None = None,
-) -> tuple[list[RecalledMemoryItem], dict[str, list[RecalledMemoryItem]]]:
-    """Conditionally inject relevant item notes and linked world artifact lore with Zone 3 hygiene & epistemic isolation."""
-    signal_parts = [
-        user_message or "",
-        narrator_directive or "",
-        *(pre_turn.mentioned_entities if pre_turn else []),
-        *(pre_turn.memory_search_queries if pre_turn else []),
-    ]
-    signal_lower = " ".join(p for p in signal_parts if p).lower()
-
-    updated_shared = list(shared_scene_items)
-    updated_per_char: dict[str, list[RecalledMemoryItem]] = {
-        cid: list(items) for cid, items in per_character_recalled_items.items()
-    }
-    for c in present_characters:
-        updated_per_char.setdefault(c.id, [])
-
-    if not signal_lower.strip():
-        return updated_shared, updated_per_char
-
-    world_artifacts_by_id: dict[str, LoreNode] = {
-        ln.id: ln
-        for ln in world.lore_nodes
-        if ln.category == "artifact" and ln.location_id is None
-    }
-
-    primary_speaker_id = (
-        None
-        if is_narrator
-        else (
-            pre_turn.active_speaker_id
-            if pre_turn.active_speaker_id in {c.id for c in present_characters}
-            else (present_characters[0].id if present_characters else None)
-        )
-    )
-    shared_window = get_character_working_window(
-        branch_turns,
-        episodic_chunks,
-        character_id=primary_speaker_id,
-        is_narrator=is_narrator,
-        working_memory_turns=working_memory_turns,
-        join_meta=(
-            all_character_states[primary_speaker_id].join_meta
-            if primary_speaker_id and primary_speaker_id in all_character_states
-            else None
-        ),
-    )
-
-    # Also suppress any RAG-recalled world artifact lore already substantively present in Zone 3
-    if world_artifacts_by_id and shared_window:
-        updated_shared = [
-            m
-            for m in updated_shared
-            if not (
-                m.id in world_artifacts_by_id
-                and is_lore_substantively_in_working_window(m.content, shared_window)
-            )
-        ]
-
-    for c in present_characters:
-        c_state = all_character_states.get(c.id)
-        if c_state is None:
-            continue
-        c_window = get_character_working_window(
-            branch_turns,
-            episodic_chunks,
-            character_id=c.id,
-            is_narrator=False,
-            working_memory_turns=working_memory_turns,
-            join_meta=c_state.join_meta,
-        )
-        char_entries: list[tuple[str, ItemInstance]] = [
-            *(("equipped", it) for it in coerce_item_list(list(c_state.equipped))),
-            *(("inventory", it) for it in coerce_item_list(list(c_state.inventory))),
-        ]
-        for bucket_kind, item in char_entries:
-            artifact_lore = (
-                world_artifacts_by_id.get(item.lore_id) if item.lore_id else None
-            )
-            if not artifact_lore and not item.note.strip():
-                continue
-            if not _item_matches_turn_signal(item, signal_lower, artifact_lore):
-                continue
-
-            # 1. World Artifact Lore (shared scene lore, deduplicated against RAG vector_store)
-            if artifact_lore is not None:
-                if normalize_item_key(item.name) != artifact_lore.title.strip().lower():
-                    prov_title = f"{artifact_lore.title} (held by {c.name} as '{item.name}')"
-                else:
-                    prov_title = f"{artifact_lore.title} (held by {c.name})"
-
-                if is_lore_substantively_in_working_window(
-                    artifact_lore.content, shared_window
-                ):
-                    updated_shared = [
-                        m for m in updated_shared if m.id != artifact_lore.id
-                    ]
-                else:
-                    existing_idx = next(
-                        (
-                            i
-                            for i, m in enumerate(updated_shared)
-                            if m.id == artifact_lore.id
-                        ),
-                        None,
-                    )
-                    if existing_idx is not None:
-                        updated_shared[existing_idx] = updated_shared[
-                            existing_idx
-                        ].model_copy(update={"title": prov_title})
-                    else:
-                        updated_shared.append(
-                            RecalledMemoryItem(
-                                id=artifact_lore.id,
-                                source_type="lore",
-                                title=prov_title,
-                                content=artifact_lore.content,
-                                score=1.0,
-                            )
-                        )
-
-            # 2. Personal Mini-Lore Note (strictly epistemically isolated to holder, or visible equipped on narrator)
-            clean_note = item.note.strip()
-            if clean_note:
-                eff_window = shared_window if is_narrator else c_window
-                if not is_lore_substantively_in_working_window(clean_note, eff_window):
-                    note_mem_id = f"item_lore:{c.id}:{item.id}"
-                    note_mem = RecalledMemoryItem(
-                        id=note_mem_id,
-                        source_type="item_lore",
-                        title=f"{c.name}'s {item.name}",
-                        content=clean_note,
-                        score=1.0,
-                    )
-                    holder_list = updated_per_char.setdefault(c.id, [])
-                    if not any(m.id == note_mem_id for m in holder_list):
-                        holder_list.append(note_mem)
-                    if (
-                        is_narrator
-                        and bucket_kind == "equipped"
-                        and not any(m.id == note_mem_id for m in updated_shared)
-                    ):
-                        updated_shared.append(note_mem)
-
-    return updated_shared, updated_per_char
-
-
 def _select_scoped_lore_for_turn(
     lore_nodes: Sequence[LoreNode],
     *,
@@ -1027,3 +817,17 @@ def compute_lca_transition_cue(
         return f"\n  <narrative_exit_cue>{_truncate_cue_text(raw, 200)}</narrative_exit_cue>"
 
     return ""
+
+
+def _item_matches_turn_signal(*args: Any, **kwargs: Any) -> bool:
+    """Compatibility forwarder to ``app.engine.context.item_lore._item_matches_turn_signal``."""
+    from app.engine.context.item_lore import _item_matches_turn_signal as _impl
+
+    return _impl(*args, **kwargs)
+
+
+def resolve_triggered_item_lore(*args: Any, **kwargs: Any):
+    """Compatibility forwarder to ``app.engine.context.item_lore.resolve_triggered_item_lore``."""
+    from app.engine.context.item_lore import resolve_triggered_item_lore as _impl
+
+    return _impl(*args, **kwargs)

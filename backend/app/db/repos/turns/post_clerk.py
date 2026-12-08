@@ -17,8 +17,13 @@ from app.db.repos.base import (
     _parse_join_meta_json,
 )
 from app.db.repos.turns.props_and_hydration import _merge_spawned_props
-from app.schemas.character import CharacterStateSnapshot, coerce_item_list, dump_items_json
-from app.schemas.persona import PersonaTurnStateSnapshot
+from app.schemas.character import (
+    CharacterStateSnapshot,
+    coerce_item_list,
+    dump_items_json,
+    normalize_item_key,
+)
+from app.schemas.persona import PersonaItemInstance, PersonaTurnStateSnapshot
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
 from app.schemas.turn import PostTurnStateDelta, SpawnedLocationProp, TurnNodeRecord, WorldStateSnapshot
 
@@ -181,16 +186,92 @@ class TurnsPostClerkMixin:
         )
 
     @staticmethod
+    def _merge_live_clerk_persona_items(
+        clerk_equipped: list[PersonaItemInstance],
+        clerk_inventory: list[PersonaItemInstance],
+        live_equipped: list[PersonaItemInstance],
+        live_inventory: list[PersonaItemInstance],
+        *,
+        claimed_player_items: list[PersonaItemInstance] | None,
+    ) -> tuple[list[PersonaItemInstance], list[PersonaItemInstance]]:
+        """Preserve authoritative live persona inventory edits while appending Phase 5 claimed props."""
+        if claimed_player_items is not None:
+            merged_eq = list(live_equipped)
+            merged_inv = list(live_inventory)
+            present_ids = {it.id for it in [*merged_eq, *merged_inv]}
+            present_keys = {normalize_item_key(it.name) for it in [*merged_eq, *merged_inv]}
+            for claimed in claimed_player_items:
+                ck = normalize_item_key(claimed.name)
+                if claimed.id not in present_ids and ck not in present_keys:
+                    merged_inv.append(claimed)
+                    present_ids.add(claimed.id)
+                    present_keys.add(ck)
+            return merged_eq, merged_inv
+
+        live_by_id: dict[str, PersonaItemInstance] = {}
+        live_by_key: dict[str, PersonaItemInstance] = {}
+        for li in [*live_equipped, *live_inventory]:
+            live_by_id[li.id] = li
+            k = normalize_item_key(li.name)
+            if k and k not in live_by_key:
+                live_by_key[k] = li
+
+        def _overlay(items: list[PersonaItemInstance]) -> list[PersonaItemInstance]:
+            out: list[PersonaItemInstance] = []
+            for it in items:
+                live = live_by_id.get(it.id) or live_by_key.get(normalize_item_key(it.name))
+                if live is not None:
+                    it = it.model_copy(
+                        update={
+                            "id": live.id,
+                            "note": live.note,
+                            "flags": list(live.flags),
+                            "lore_id": live.lore_id,
+                            "is_secret": live.is_secret,
+                            "trigger_keywords": list(live.trigger_keywords),
+                        }
+                    )
+                out.append(it)
+            return out
+
+        return _overlay(clerk_equipped), _overlay(clerk_inventory)
+
+    @classmethod
     def _upsert_post_clerk_persona_and_characters_conn(
+        cls,
         conn: sqlite3.Connection,
         *,
         turn_id: str,
         updated_character_state: CharacterStateSnapshot,
         extra_character_states: list[CharacterStateSnapshot] | None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None,
+        claimed_player_items: list[PersonaItemInstance] | None = None,
     ) -> None:
         """Upsert updated persona_turn_states and live-merged character_states rows."""
         if updated_persona_turn_state is not None:
+            live_pts = conn.execute(
+                "SELECT equipped_json, inventory_json FROM persona_turn_states WHERE turn_id = ?",
+                (turn_id,),
+            ).fetchone()
+            if live_pts:
+                live_eq = [
+                    PersonaItemInstance.model_validate(it)
+                    for it in json.loads(live_pts["equipped_json"] or "[]")
+                ]
+                live_inv = [
+                    PersonaItemInstance.model_validate(it)
+                    for it in json.loads(live_pts["inventory_json"] or "[]")
+                ]
+                merged_p_eq, merged_p_inv = cls._merge_live_clerk_persona_items(
+                    list(updated_persona_turn_state.equipped),
+                    list(updated_persona_turn_state.inventory),
+                    live_eq,
+                    live_inv,
+                    claimed_player_items=claimed_player_items,
+                )
+            else:
+                merged_p_eq = list(updated_persona_turn_state.equipped)
+                merged_p_inv = list(updated_persona_turn_state.inventory)
             conn.execute(
                 """
                 INSERT INTO persona_turn_states (
@@ -205,8 +286,8 @@ class TurnsPostClerkMixin:
                 """,
                 (
                     turn_id,
-                    json.dumps([it.model_dump() for it in updated_persona_turn_state.equipped]),
-                    json.dumps([it.model_dump() for it in updated_persona_turn_state.inventory]),
+                    json.dumps([it.model_dump() for it in merged_p_eq]),
+                    json.dumps([it.model_dump() for it in merged_p_inv]),
                     normalize_physical_stance(updated_persona_turn_state.physical_stance),
                     sanitize_physical_context(updated_persona_turn_state.physical_context),
                 ),
@@ -296,6 +377,7 @@ class TurnsPostClerkMixin:
         updated_character_state: CharacterStateSnapshot,
         extra_character_states: list[CharacterStateSnapshot] | None = None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
+        claimed_player_items: list[PersonaItemInstance] | None = None,
     ) -> TurnNodeRecord:
         """Commit Phase 4 Post-Turn Clerk mutations (clock advance, spatial move, affect notes)."""
         conn = self._connect()
@@ -322,6 +404,7 @@ class TurnsPostClerkMixin:
                 updated_character_state=updated_character_state,
                 extra_character_states=extra_character_states,
                 updated_persona_turn_state=updated_persona_turn_state,
+                claimed_player_items=claimed_player_items,
             )
             conn.commit()
         finally:

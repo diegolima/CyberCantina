@@ -694,7 +694,7 @@ describe("World Codex Helpers & Components (v0.20.0)", () => {
         kind="persona"
         persona={persona}
         personaTurnState={personaTurnState}
-        initialPersonaSubtab="gear"
+        initialPersonaSubtab="inventory"
         loreNodes={world.lore_nodes}
         onJumpToLore={() => {}}
       />

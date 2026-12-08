@@ -9,6 +9,7 @@ import type {
   LoreNode,
   MechanicsSubcategoryId,
   MemoryShard,
+  PersonaItemActionPayload,
   PersonaRecord,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
@@ -89,6 +90,7 @@ export interface WorldCodexTabProps {
   ) => Promise<void> | void;
   onToggleLoreReveal?: (loreId: string, revealed: boolean) => Promise<void> | void;
   onItemAction?: (payload: ItemEquipActionPayload) => Promise<void> | void;
+  onPersonaItemAction?: (payload: PersonaItemActionPayload) => Promise<void> | void;
   onSaveMemories?: (characterId: string, shards: MemoryShard[]) => Promise<void>;
   onRelocateCharacter?: (characterId: string, locationId: string) => Promise<void> | void;
   onOverrideCharacterPhysicalState?: (

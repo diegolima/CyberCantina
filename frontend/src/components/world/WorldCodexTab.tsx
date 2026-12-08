@@ -38,6 +38,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
     onSaveCampaignContainerLore,
     onToggleLoreReveal,
     onItemAction,
+    onPersonaItemAction,
     onSaveMemories,
     onRelocateCharacter,
     onOverrideCharacterPhysicalState,
@@ -293,6 +294,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             onSaveCampaignContainerLore={onSaveCampaignContainerLore}
             onToggleLoreReveal={onToggleLoreReveal}
             onItemAction={onItemAction}
+            onPersonaItemAction={onPersonaItemAction}
             onSaveMemories={onSaveMemories}
             onRelocateCharacter={onRelocateCharacter}
             onOverrideCharacterPhysicalState={onOverrideCharacterPhysicalState}

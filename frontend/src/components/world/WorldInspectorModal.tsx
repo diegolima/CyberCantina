@@ -56,6 +56,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     isAdmin = false,
     activeBranchTurns = [],
     onToggleItemEquip,
+    onMutatePersonaItem,
     onUpdateCampaignMemories,
     onOverrideCharacterLocation,
     onOverrideCharacterPhysicalState,
@@ -223,6 +224,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onReturnToStoryMajorEvents={onReturnToStoryMajorEvents}
             onScheduleDirtyChange={s.setCodexScheduleDirty}
             onItemAction={onToggleItemEquip}
+            onPersonaItemAction={onMutatePersonaItem}
             onSaveMemories={onUpdateCampaignMemories}
             onRelocateCharacter={onOverrideCharacterLocation}
             onOverrideCharacterPhysicalState={onOverrideCharacterPhysicalState}

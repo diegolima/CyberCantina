@@ -20,6 +20,7 @@ import {
   type MovementPlanSuggestResponse,
   type MovementPlanUpdatePayload,
   type PartyRecord,
+  type PersonaItemActionPayload,
   type PersonaRecord,
   type PersonaTurnStateSnapshot,
   type PhysicalStateOverridePayload,
@@ -117,6 +118,7 @@ export interface WorldInspectorModalProps {
   activeBranchTurns?: readonly TurnNodeRecord[];
   initialCodexFocus?: CodexFocusRequest | null;
   onToggleItemEquip?: (payload: ItemEquipActionPayload) => Promise<void> | void;
+  onMutatePersonaItem?: (payload: PersonaItemActionPayload) => Promise<void> | void;
   onUpdateCampaignMemories?: (
     characterId: string,
     shards: MemoryShard[]

@@ -484,6 +484,7 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             present_characters=ctx.scene_characters,
             all_character_states=ctx.updated_states_by_char,
             persona_snapshot=ctx.persona_snapshot,
+            current_player_state=ctx.current_player_state,
             speaker_id=gossip_speaker_id,
         )
         ctx.updated_states_by_char, ctx.current_player_state = (

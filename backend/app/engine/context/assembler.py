@@ -42,6 +42,9 @@ from app.schemas.world import (
 )
 from typing import Any
 
+from app.engine.context.item_lore import (
+    resolve_phase2_item_lore_and_known_personas,
+)
 from app.engine.context.lore_scope import (
     _PROMPT_SAFETY_MARGIN_TOKENS,
     did_character_witness_chunk,
@@ -50,11 +53,9 @@ from app.engine.context.lore_scope import (
     get_character_working_window,
     get_immediate_level1_container,
     logger,
-    resolve_triggered_item_lore,
     was_character_present_on_turn,
 )
 from app.engine.context.zone1_static import (
-    build_all_character_known_personas,
     build_zone1_ensemble_system_prompt,
     build_zone1_narrator_system_prompt,
     build_zone1_solo_system_prompt,
@@ -295,19 +296,24 @@ async def resolve_phase2_turn_context(
         for c in present_characters
     }
 
-    shared_items, per_char_items = resolve_triggered_item_lore(
-        world=world,
-        branch_turns=branch_turns,
-        episodic_chunks=episodic_chunks,
-        present_characters=present_characters,
-        all_character_states=all_character_states,
-        pre_turn=pre_turn,
-        user_message=user_message,
-        narrator_directive=narrator_directive,
-        shared_scene_items=recall_bundle.shared_scene_items,
-        per_character_recalled_items=recall_bundle.by_character,
-        is_narrator=is_narrator,
-        working_memory_turns=working_memory_turns,
+    shared_items, per_char_items, per_char_known = (
+        resolve_phase2_item_lore_and_known_personas(
+            world=world,
+            branch_turns=branch_turns,
+            episodic_chunks=episodic_chunks,
+            present_characters=present_characters,
+            all_character_states=all_character_states,
+            pre_turn=pre_turn,
+            user_message=user_message,
+            narrator_directive=narrator_directive,
+            shared_scene_items=recall_bundle.shared_scene_items,
+            per_character_recalled_items=recall_bundle.by_character,
+            is_narrator=is_narrator,
+            working_memory_turns=working_memory_turns,
+            persona_snapshot=persona_snapshot,
+            current_player_state=current_player_state,
+            decomposed_message=decomp,
+        )
     )
 
     # Phase D: Dynamic Turn Elevation for compacted chunks and verbatim turns
@@ -353,12 +359,6 @@ async def resolve_phase2_turn_context(
         )
         for cid, items in per_char_items.items()
     }
-
-    per_char_known = build_all_character_known_personas(
-        persona_snapshot=persona_snapshot,
-        current_player_state=current_player_state,
-        all_character_states=all_character_states,
-    )
 
     eff_arrivals_cue = (
         recent_arrivals_cue

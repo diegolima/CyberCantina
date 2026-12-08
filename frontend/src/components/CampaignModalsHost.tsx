@@ -305,6 +305,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             onTransferCampaignProp={turnActions.handleTransferCampaignProp}
             onSaveCampaignMap={turnActions.handleSaveCampaignMap}
             onToggleItemEquip={turnActions.handleToggleItemEquip}
+            onMutatePersonaItem={turnActions.handleMutatePersonaItem}
             onUpdateCampaignMemories={turnActions.handleUpdateCampaignMemories}
             onOverrideCharacterLocation={
               turnActions.handleOverrideCharacterLocation

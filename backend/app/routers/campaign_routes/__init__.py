@@ -20,6 +20,7 @@ from app.routers.campaign_routes.schemas_and_gate import (
     PartyLocationOverrideRequest,
     PartyCreateRequest,
     ItemEquipToggleRequest,
+    PersonaItemActionRequest,
     LinkedLocationCreateRequest,
     CampaignEdgeCreateRequest,
     CampaignEdgeDistanceUpdateRequest,
@@ -97,6 +98,9 @@ from app.routers.campaign_routes.save_world_routes import (
     get_campaign_save_world_preview,
     save_world_from_campaign,
 )
+from app.routers.campaign_routes.persona_routes import (
+    mutate_campaign_persona_item,
+)
 
 __all__ = [
     "logger",
@@ -109,6 +113,7 @@ __all__ = [
     "PartyLocationOverrideRequest",
     "PartyCreateRequest",
     "ItemEquipToggleRequest",
+    "PersonaItemActionRequest",
     "LinkedLocationCreateRequest",
     "CampaignEdgeCreateRequest",
     "CampaignEdgeDistanceUpdateRequest",
@@ -173,4 +178,5 @@ __all__ = [
     "delete_campaign_chapter",
     "get_campaign_save_world_preview",
     "save_world_from_campaign",
+    "mutate_campaign_persona_item",
 ]

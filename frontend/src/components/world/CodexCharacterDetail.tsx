@@ -26,6 +26,7 @@ import {
   MapExternalFocusIntent,
   MechanicsTopicId,
   MemoryShard,
+  PersonaItemActionPayload,
   PersonaRecord,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
@@ -39,6 +40,7 @@ import { PhysicalStateControl } from "../shared/PhysicalStateControl";
 import type { CodexCharacterSubtab } from "../../types/appShell";
 export type { CodexCharacterSubtab };
 import { CampaignCharacterInventoryTab } from "./codexCharacter/CampaignCharacterInventoryTab";
+import { CampaignPersonaInventoryTab } from "./codexCharacter/CampaignPersonaInventoryTab";
 import { CampaignCharacterMediaTab } from "./codexCharacter/CampaignCharacterMediaTab";
 import { CampaignCharacterMemoriesTab } from "./codexCharacter/CampaignCharacterMemoriesTab";
 import {
@@ -52,9 +54,26 @@ import type { CodexCampaignCharacterEntry } from "./codexHelpers";
 export type CodexPersonaSubtab =
   | "bio"
   | "appearance"
-  | "gear"
+  | "inventory"
   | "lore"
   | "media";
+
+function normalizePersonaSubtab(
+  raw: CodexPersonaSubtab | string | undefined
+): CodexPersonaSubtab {
+  if (!raw) return "bio";
+  if (raw === "gear") return "inventory";
+  if (
+    raw === "bio" ||
+    raw === "appearance" ||
+    raw === "inventory" ||
+    raw === "lore" ||
+    raw === "media"
+  ) {
+    return raw;
+  }
+  return "bio";
+}
 
 interface CodexCharacterDetailProps {
   kind: "persona" | "character";
@@ -72,6 +91,7 @@ interface CodexCharacterDetailProps {
   activeBranchTurns?: readonly TurnNodeRecord[];
   isMutatingLocked?: boolean;
   onItemAction?: (payload: ItemEquipActionPayload) => Promise<void> | void;
+  onPersonaItemAction?: (payload: PersonaItemActionPayload) => Promise<void> | void;
   onSaveMemories?: (characterId: string, shards: MemoryShard[]) => Promise<void>;
   onRelocateCharacter?: (characterId: string, locationId: string) => Promise<void> | void;
   onOverrideCharacterPhysicalState?: (
@@ -111,7 +131,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   kind, persona, personaTurnState, characterEntry, loreNodes, onJumpToLore,
   initialSubtab, initialPersonaSubtab, focusNonce = 0, locations = [],
   activeWorldName, characterNameMap = {}, activeBranchTurns = [],
-  isMutatingLocked = false, onItemAction, onSaveMemories, onRelocateCharacter,
+  isMutatingLocked = false, onItemAction, onPersonaItemAction, onSaveMemories, onRelocateCharacter,
   onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
   onOverridePlayerPhysicalState, onOpenMechanicsHelp,
   canUndoRemove = false, onRemoveLeafAddedCharacter,
@@ -122,7 +142,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
     resolveCharacterInitialTab(initialSubtab, hasState)
   );
   const [activePersonaTab, setActivePersonaTab] = useState<CodexPersonaSubtab>(
-    () => initialPersonaSubtab ?? "bio"
+    () => normalizePersonaSubtab(initialPersonaSubtab)
   );
   const [activeBioDrawer, setActiveBioDrawer] = useState<
     "creator_notes" | "opening_scene" | null
@@ -152,7 +172,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
 
   useEffect(() => {
     if (kind !== "persona" || !persona) return;
-    setActivePersonaTab(initialPersonaSubtab ?? "bio");
+    setActivePersonaTab(normalizePersonaSubtab(initialPersonaSubtab));
   }, [kind, persona?.id, initialPersonaSubtab, focusNonce]);
 
   const worldArtifactNodes = useMemo(
@@ -243,6 +263,9 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
           {/* Persona Subtabs Bar */}
           <div className="codex-char-tabs" role="tablist" aria-label="Persona dossier sections">
             <div className="codex-char-tab-row">
+              {isCampaignMode && (
+                <span className="codex-char-tab-row-label">Profile</span>
+              )}
               <button
                 type="button"
                 role="tab"
@@ -263,19 +286,21 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                 <Eye size={12} />
                 <span>Appearance</span>
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activePersonaTab === "gear"}
-                className={`codex-char-tab ${activePersonaTab === "gear" ? "active" : ""}`}
-                onClick={() => setActivePersonaTab("gear")}
-              >
-                <Package size={12} />
-                <span>Gear</span>
-                <span className="codex-char-tab-badge">
-                  {equipped.length + inventory.length}
-                </span>
-              </button>
+              {!isCampaignMode && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activePersonaTab === "inventory"}
+                  className={`codex-char-tab ${activePersonaTab === "inventory" ? "active" : ""}`}
+                  onClick={() => setActivePersonaTab("inventory")}
+                >
+                  <Package size={12} />
+                  <span>Inventory</span>
+                  <span className="codex-char-tab-badge">
+                    {equipped.length + inventory.length}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 role="tab"
@@ -299,6 +324,25 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                 <span className="codex-char-tab-badge">{gallery.length}</span>
               </button>
             </div>
+
+            {isCampaignMode && (
+              <div className="codex-char-tab-row codex-char-tab-row--live">
+                <span className="codex-char-tab-row-label">Live</span>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activePersonaTab === "inventory"}
+                  className={`codex-char-tab codex-char-tab--live ${activePersonaTab === "inventory" ? "active" : ""}`}
+                  onClick={() => setActivePersonaTab("inventory")}
+                >
+                  <Package size={12} />
+                  <span>Inventory</span>
+                  <span className="codex-char-tab-badge">
+                    {equipped.length + inventory.length}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Persona Tab Panels */}
@@ -344,51 +388,18 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               </div>
             )}
 
-            {activePersonaTab === "gear" && (
-              <div className="codex-section-card">
-                <div className="codex-section-label">
-                  <Package size={12} /> Gear ({equipped.length} equipped · {inventory.length} carried)
-                </div>
-                {equipped.length === 0 && inventory.length === 0 ? (
-                  <div className="codex-muted-note">No items recorded.</div>
-                ) : (
-                  <div className="codex-local-lore-list">
-                    {equipped.map((item) => (
-                      <div key={`eq-${item.id || item.name}`} className="codex-local-lore-item">
-                        <div className="codex-local-lore-head">
-                          <strong>{item.name}</strong>
-                          <div className="codex-badge-row">
-                            <span className="badge codex-badge--emerald">Equipped</span>
-                            {item.is_secret && (
-                              <span className="badge codex-badge--amber">
-                                <Lock size={10} /> Secret
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        {item.note && <p className="codex-prose-text">{item.note}</p>}
-                      </div>
-                    ))}
-                    {inventory.map((item) => (
-                      <div key={`inv-${item.id || item.name}`} className="codex-local-lore-item">
-                        <div className="codex-local-lore-head">
-                          <strong>{item.name}</strong>
-                          <div className="codex-badge-row">
-                            <span className="badge codex-badge--muted">Carried</span>
-                            {item.is_secret && (
-                              <span className="badge codex-badge--amber">
-                                <Lock size={10} /> Secret
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        {item.note && <p className="codex-prose-text">{item.note}</p>}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            <CampaignPersonaInventoryTab
+              persona={persona}
+              equippedList={equipped}
+              inventoryList={inventory}
+              worldArtifactNodes={worldArtifactNodes}
+              activeWorldName={activeWorldName}
+              isCampaignMode={isCampaignMode}
+              isMutatingLocked={isMutatingLocked}
+              isActive={activePersonaTab === "inventory"}
+              onPersonaItemAction={onPersonaItemAction}
+              onJumpToLore={onJumpToLore}
+            />
 
             {activePersonaTab === "lore" && (
               <div className="codex-section-card">

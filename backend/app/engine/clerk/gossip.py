@@ -224,6 +224,7 @@ def verify_prose_gossip_exchanges(
     present_characters: list[CharacterRecord],
     all_character_states: dict[str, CharacterStateSnapshot],
     persona_snapshot: PersonaRecord | None,
+    current_player_state: PersonaTurnStateSnapshot | None = None,
     speaker_id: str | None = None,
 ) -> list[PersonaGossipEvent]:
     """Inspect raw_prose to verify if an NPC possessing a secret verbalized it in quoted dialogue.
@@ -269,7 +270,12 @@ def verify_prose_gossip_exchanges(
     if persona_snapshot.age and persona_snapshot.age_is_secret:
         trait_keywords_map["age"] = [str(persona_snapshot.age).strip().lower()]
 
-    for it in persona_snapshot.equipped + persona_snapshot.inventory:
+    player_items = (
+        (current_player_state.equipped + current_player_state.inventory)
+        if current_player_state is not None
+        else (persona_snapshot.equipped + persona_snapshot.inventory)
+    )
+    for it in player_items:
         if it.is_secret:
             kws = list(it.trigger_keywords) or [it.name.lower()]
             trait_keywords_map[it.id] = [k.strip().lower() for k in kws if k.strip()]

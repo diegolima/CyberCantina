@@ -20,6 +20,7 @@ import type {
   MemoryShard,
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
+  PersonaItemActionPayload,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
   TurnBookmarkSummaryResponse,
@@ -218,6 +219,18 @@ export const campaignsApi = {
   toggleItemEquip: (campaignId: string, payload: ItemEquipActionPayload) =>
     fetchJson<CampaignStateBundle>(
       `${API_BASE}/campaigns/${campaignId}/item-equip`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  mutateCampaignPersonaItem: (
+    campaignId: string,
+    payload: PersonaItemActionPayload
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${campaignId}/persona-items`,
       {
         method: "POST",
         body: JSON.stringify(payload),

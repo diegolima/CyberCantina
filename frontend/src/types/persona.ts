@@ -8,8 +8,22 @@ export interface PersonaItemInstance {
   name: string;
   note: string;
   flags: ItemFlag[];
+  lore_id?: string | null;
   is_secret: boolean;
   trigger_keywords: string[];
+}
+
+export interface PersonaItemActionPayload {
+  item?: string;
+  item_id?: string | null;
+  action: "equip" | "unequip" | "remove" | "add" | "update";
+  target?: "equipped" | "inventory";
+  new_name?: string;
+  note?: string;
+  flags?: ItemFlag[];
+  lore_id?: string | null;
+  is_secret?: boolean;
+  trigger_keywords?: string[];
 }
 
 export interface PersonaLoreEntry {

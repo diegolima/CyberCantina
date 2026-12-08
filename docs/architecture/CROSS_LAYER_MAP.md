@@ -80,6 +80,7 @@
 | `DELETE` | `/api/campaigns/{campaign_id}/parties/{party_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_party` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/parties/{party_id}/location-override` | `app.routers.campaign_routes.spatial_routes.override_campaign_party_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/parties/{party_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_party_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/persona-items` | `app.routers.campaign_routes.persona_routes.mutate_campaign_persona_item` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/persona-state` | `app.routers.campaign_routes.crud_and_state.get_campaign_player_turn_state` | `Union` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/player-physical-state-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_player_physical_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
@@ -401,6 +402,7 @@ erDiagram
 | `backend/app/db/repos/campaign_lore_items/items.py` | Campaign character/persona inventory item equip/add/update/remove mixin. |
 | `backend/app/db/repos/campaign_lore_items/lore.py` | Campaign scoped world/location/container lore update mixins. |
 | `backend/app/db/repos/campaign_lore_items/lore_entries.py` | Campaign single-lore entry upserts, reveal toggles, and major-event CRUD. |
+| `backend/app/db/repos/campaign_lore_items/persona_items.py` | Campaign player persona inventory item add/equip/unequip/update/remove mixin. |
 | `backend/app/db/repos/campaign_lore_items/props.py` | Campaign location prop overrides, reveal toggles, and inventory transfers. |
 | `backend/app/db/repos/campaign_map_update.py` | Campaign full map bulk update and spatial synchronization. |
 | `backend/app/db/repos/campaign_spatial/__init__.py` | Campaign spatial repository mixins compatibility facade. |
@@ -550,6 +552,7 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/context/__init__.py` | Phase 2 context scoping, Zone 1-4 prompt building, and turn bundle assembly. |
 | `backend/app/engine/context/assembler.py` | Phase 2 turn context resolver and 4-zone prompt message assembler. |
+| `backend/app/engine/context/item_lore.py` | Triggered NPC and player persona item mini-lore and linked World Artifact injection. |
 | `backend/app/engine/context/lore_scope.py` | Token budget estimation, actor context ceilings, working windows, container chains, and lore scoping. |
 | `backend/app/engine/context/zone1_static.py` | Zone 1 KV-cached static system prompt assembly and discovered-persona views. |
 | `backend/app/engine/context/zone2_episodic.py` | Zone 2 LOD episodic memory rendering, vector recall packing, and compacted turn elevation. |
@@ -796,6 +799,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/chapter_routes.py` | REST and SSE streaming endpoints for user-defined campaign chapters. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
+| `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
@@ -1316,8 +1320,10 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/CampaignCharacterRelocateRow.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterScheduleTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterStateTab.tsx` |
+| `frontend/src/components/world/codexCharacter/CampaignPersonaInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CharacterLocationPill.tsx` |
 | `frontend/src/components/world/codexCharacter/CodexDossierHeader.tsx` |
+| `frontend/src/components/world/codexCharacter/PersonaInventoryItemCard.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |

@@ -10,6 +10,7 @@ import type {
   LoreNode,
   MechanicsTopicId,
   MemoryShard,
+  PersonaItemActionPayload,
   PersonaRecord,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
@@ -116,6 +117,7 @@ export interface CodexDetailPaneProps {
   ) => Promise<void> | void;
   onToggleLoreReveal?: (loreId: string, revealed: boolean) => Promise<void> | void;
   onItemAction?: (payload: ItemEquipActionPayload) => Promise<void> | void;
+  onPersonaItemAction?: (payload: PersonaItemActionPayload) => Promise<void> | void;
   onSaveMemories?: (characterId: string, shards: MemoryShard[]) => Promise<void>;
   onRelocateCharacter?: (characterId: string, locationId: string) => Promise<void> | void;
   onOverrideCharacterPhysicalState?: (
@@ -194,6 +196,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onSaveCampaignContainerLore,
     onToggleLoreReveal,
     onItemAction,
+    onPersonaItemAction,
     onSaveMemories,
     onRelocateCharacter,
     onOverrideCharacterPhysicalState,
@@ -327,7 +330,10 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
             personaTurnState={effectivePersonaTurnState}
             loreNodes={loreNodes}
             onJumpToLore={onJumpToLoreId}
+            activeWorldName={activeWorldName}
+            isCampaignMode={isCampaignMode}
             isMutatingLocked={isMutatingLocked}
+            onPersonaItemAction={onPersonaItemAction}
             onOverridePlayerPhysicalState={onOverridePlayerPhysicalState}
             onOpenMechanicsHelp={(topicId, returnTarget) =>
               onOpenMechanicsTopic(topicId, returnTarget ?? null)
@@ -519,6 +525,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           activeBranchTurns={activeBranchTurns}
           isMutatingLocked={isMutatingLocked}
           onItemAction={onItemAction}
+          onPersonaItemAction={onPersonaItemAction}
           onSaveMemories={onSaveMemories}
           onRelocateCharacter={onRelocateCharacter}
           onOverrideCharacterPhysicalState={onOverrideCharacterPhysicalState}

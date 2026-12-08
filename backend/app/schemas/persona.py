@@ -6,7 +6,12 @@ import hashlib
 import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
-from app.schemas.character import GalleryImage, ItemFlag
+from app.schemas.character import (
+    GalleryImage,
+    ItemFlag,
+    VALID_ITEM_FLAGS,
+    strip_item_location_affixes,
+)
 from app.schemas.physical import (
     PhysicalStance as PhysicalStance,
     normalize_physical_stance,
@@ -19,10 +24,8 @@ DisclosureDetectionMode = Literal["llm_intent", "token_matching", "hybrid"]
 
 def normalize_persona_item_key(raw: str) -> str:
     """Normalize item name for stable deterministic ID derivation."""
-    cleaned = re.sub(r"\s+", " ", (raw or "").strip().lower())
-    cleaned = re.sub(r"^\[(?:worn|carried|equipped|held|stashed|clothing|item|object)\]\s*", "", cleaned, flags=re.I)
-    cleaned = re.sub(r"\s*\((?:worn|carried|equipped|held|stashed|clothing|item|object)\)$", "", cleaned, flags=re.I).strip()
-    return cleaned or "item"
+    cleaned = strip_item_location_affixes((raw or "").lower())
+    return cleaned or re.sub(r"\s+", " ", (raw or "").strip().lower()) or "item"
 
 
 def deterministic_persona_item_id(name: str) -> str:
@@ -46,6 +49,10 @@ class PersonaItemInstance(BaseModel):
         description="Sensory details, function, or secret properties.",
     )
     flags: list[ItemFlag] = Field(default_factory=list)
+    lore_id: str | None = Field(
+        default=None,
+        description="Linked World LoreNode ID if flagged as a world artifact.",
+    )
     is_secret: bool = Field(
         default=True,
         description="Whether this item is concealed from characters until revealed.",
@@ -69,14 +76,24 @@ class PersonaItemInstance(BaseModel):
                 "name": clean,
                 "note": "",
                 "flags": [],
+                "lore_id": None,
                 "is_secret": True,
                 "trigger_keywords": [clean.lower()],
             }
         if isinstance(data, dict):
-            raw_name = str(data.get("name") or "").strip()[:160]
+            raw_name = re.sub(r"\s+", " ", str(data.get("name") or "").strip())[:160]
             if not raw_name:
                 raise ValueError("Item name cannot be empty.")
             item_id = str(data.get("id") or "").strip() or deterministic_persona_item_id(raw_name)
+            raw_note = re.sub(r"\s+", " ", str(data.get("note") or "").strip())[:300]
+            raw_lore = str(data.get("lore_id") or "").strip() or None
+            raw_flags = data.get("flags") if isinstance(data.get("flags"), list) else []
+            dedup_flags: list[str] = []
+            for flag in raw_flags:
+                if isinstance(flag, str):
+                    fc = flag.strip().lower()
+                    if fc in VALID_ITEM_FLAGS and fc not in dedup_flags:
+                        dedup_flags.append(fc)
             kws = data.get("trigger_keywords")
             if not isinstance(kws, list):
                 kws = [raw_name.lower()]
@@ -84,9 +101,28 @@ class PersonaItemInstance(BaseModel):
                 **data,
                 "id": item_id,
                 "name": raw_name,
+                "note": raw_note,
+                "flags": dedup_flags,
+                "lore_id": raw_lore,
                 "trigger_keywords": [str(k).strip().lower() for k in kws if str(k).strip()],
             }
         return data
+
+    @model_validator(mode="after")
+    def _normalize_flag_invariants(self) -> "PersonaItemInstance":
+        if not self.id or not self.id.strip():
+            self.id = deterministic_persona_item_id(self.name)
+        self.lore_id = (self.lore_id or "").strip() or None
+        dedup: list[ItemFlag] = []
+        for f in self.flags:
+            if f in VALID_ITEM_FLAGS and f not in dedup:
+                dedup.append(f)
+        if self.lore_id and "artifact" not in dedup:
+            dedup.append("artifact")
+        elif not self.lore_id and "artifact" in dedup:
+            dedup = [f for f in dedup if f != "artifact"]
+        self.flags = dedup
+        return self
 
 
 class PersonaLoreEntry(BaseModel):

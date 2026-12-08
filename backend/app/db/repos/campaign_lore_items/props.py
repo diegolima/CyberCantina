@@ -341,6 +341,7 @@ class CampaignPropsMixin:
                             name=target_prop.name,
                             note=target_prop.note,
                             flags=list(target_prop.flags),
+                            lore_id=target_prop.lore_id,
                             is_secret=False,
                             trigger_keywords=[target_prop.name.lower()],
                         )

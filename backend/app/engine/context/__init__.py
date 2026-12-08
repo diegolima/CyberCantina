@@ -28,8 +28,6 @@ from app.engine.context.lore_scope import (
     did_character_witness_chunk,
     get_character_working_window,
     is_lore_substantively_in_working_window,
-    _item_matches_turn_signal,
-    resolve_triggered_item_lore,
     _select_scoped_lore_for_turn,
     select_active_location_lore_for_turn,
     select_active_container_lore_for_turn,
@@ -39,6 +37,12 @@ from app.engine.context.lore_scope import (
     get_immediate_level1_container,
     _truncate_cue_text,
     compute_lca_transition_cue,
+)
+from app.engine.context.item_lore import (
+    _item_matches_turn_signal,
+    resolve_phase2_item_lore_and_known_personas,
+    resolve_same_turn_reveal_audience_ids,
+    resolve_triggered_item_lore,
 )
 from app.engine.context.zone1_static import (
     DiscoveredPersonaView,

@@ -87,6 +87,7 @@ from app.routers.campaign_routes.schemas_and_gate import (  # noqa: F401
     PartyLocationOverrideRequest,
     PartyCreateRequest,
     ItemEquipToggleRequest,
+    PersonaItemActionRequest,
     LinkedLocationCreateRequest,
     CampaignEdgeCreateRequest,
     CampaignEdgeDistanceUpdateRequest,
@@ -166,4 +167,7 @@ from app.routers.campaign_routes.gm_routes import (  # noqa: F401
 from app.routers.campaign_routes.save_world_routes import (  # noqa: F401
     get_campaign_save_world_preview,
     save_world_from_campaign,
+)
+from app.routers.campaign_routes.persona_routes import (  # noqa: F401
+    mutate_campaign_persona_item,
 )
