@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.auth import get_current_user, require_admin
 from app.db.repos.base import utc_now_iso
 from app.dependencies import get_repo
+from app.routers.error_boundary import http_error_boundary
 from app.schemas.admin_messages import (
     AdminMessageListResponse,
     AdminMessageRecord,
@@ -96,13 +97,13 @@ def admin_reorder_messages(
     """Reorder active messages within a single urgency group without bumping revision."""
     repo = get_repo()
     _require_multi_user_mode(repo)
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid admin message reorder request."
+    ):
         rows = repo.reorder_admin_messages(
             urgency=req.urgency,
             ordered_ids=req.ordered_ids,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return [AdminMessageRecord.model_validate(r) for r in rows]
 
 

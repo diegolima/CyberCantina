@@ -42,6 +42,7 @@ from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.movement import is_world_clock_parseable
 from app.engine.parties import default_party_name
 from app.engine.routine_extractor import suggest_unit_movement_plan
+from app.errors import AppDomainError
 from app.providers.local_relay import (
     RelayRemoteError,
     RelayUnavailableError,
@@ -49,6 +50,7 @@ from app.providers.local_relay import (
     relay_user_context,
 )
 from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
+from app.routers.error_boundary import http_error_boundary
 from app.routers.media import stage_and_commit_linked_video
 from app.schemas.auth import UserProfile
 from app.schemas.party import MovementPlanSuggestRequest, MovementPlanSuggestResponse
@@ -63,6 +65,7 @@ from app.schemas.world import (
     WorldWizardDraft,
     WorldWizardSeed,
 )
+from app.security.log_sanitize import sanitize_log_value
 from app.wizards.world_wizard import generate_world_draft, reimagine_world_map
 
 logger = logging.getLogger("cybercantina.routers.worlds")
@@ -82,12 +85,11 @@ def get_world(
     base_only: bool = True,
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
-    try:
+    with http_error_boundary(
+        not_found_detail="World not found.",
+        bad_request_detail="Invalid world request.",
+    ):
         return get_repo().get_world(world_id, base_only=base_only, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/wizards/world/draft", response_model=WorldWizardDraft)
@@ -103,8 +105,14 @@ async def wizard_draft_world(
             profile=eff_actor,
             prompt_template=effective_prompts.get("wizard_world_system"),
         )
+    except (HTTPException, AppDomainError):
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.exception("World wizard draft failed: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to generate world draft. Check your model provider and try again.",
+        ) from exc
 
 
 @router.post("/api/wizards/world/reimagine-map", response_model=WorldMapDraft)
@@ -120,8 +128,14 @@ async def wizard_reimagine_map(
             profile=eff_actor,
             prompt_template=effective_prompts.get("wizard_map_reimagine_system"),
         )
+    except (HTTPException, AppDomainError):
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.exception("World map reimagine failed: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to reimagine world map. Check your model provider and try again.",
+        ) from exc
 
 
 @router.post("/api/wizards/world/commit", response_model=WorldRecord)
@@ -139,14 +153,13 @@ async def update_world(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
     """Update a world in-place if unused, or silently fork a new version if used by campaigns."""
-    try:
+    with http_error_boundary(
+        not_found_detail="World not found.",
+        bad_request_detail="Invalid world update.",
+    ):
         return await get_repo().aupdate_world(
             world_id, payload, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 class ConvertLocationToContainerRequest(BaseModel):
@@ -166,7 +179,10 @@ def convert_location_to_container(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
     """Wrap an existing Level 0 location inside a new Level 1 container."""
-    try:
+    with http_error_boundary(
+        not_found_detail="World or location not found.",
+        bad_request_detail="Cannot convert location to container.",
+    ):
         return get_repo().convert_location_to_container(
             world_id,
             location_id,
@@ -175,10 +191,6 @@ def convert_location_to_container(
             migrate_lore=req.migrate_lore,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete(
@@ -194,7 +206,10 @@ def delete_world_container(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
     """Delete a container from a world with explicit child reassignment/unparenting and Level 1 lore disposal."""
-    try:
+    with http_error_boundary(
+        not_found_detail="World or container not found.",
+        bad_request_detail="Cannot delete container.",
+    ):
         return get_repo().delete_location_container(
             world_id,
             container_id,
@@ -203,10 +218,6 @@ def delete_world_container(
             lore_disposal=lore_disposal,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/api/worlds/{world_id}")
@@ -217,14 +228,13 @@ def delete_world(
 ) -> dict[str, int | str | bool]:
     """Mark a world as pending deletion (hiding it from the UI) and trigger background pruning."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="World not found.",
+        bad_request_detail="Invalid world deletion request.",
+    ):
         result = repo.mark_world_pending_deletion(world_id, owner_id=current_user.id)
         background_tasks.add_task(run_entity_pruner)
         return result
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/worlds/{world_id}/seed-update", response_model=WorldSeedUpdateResponse)
@@ -236,7 +246,10 @@ def apply_world_seed_update(
 ) -> WorldSeedUpdateResponse:
     """Apply a built-in seed update to a library world (in-place, CoW-forked, or copy-and-update)."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="World not found.",
+        bad_request_detail="Invalid seed update request.",
+    ):
         with get_user_media_lock(current_user.id):
             updated_world, preserved_copy = update_seeded_world_for_user(
                 repo,
@@ -250,10 +263,6 @@ def apply_world_seed_update(
             updated_world=updated_world,
             preserved_copy=preserved_copy,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/worlds/{world_id}/seed-update/dismiss", response_model=WorldRecord)
@@ -263,13 +272,12 @@ def dismiss_world_seed_update(
 ) -> WorldRecord:
     """Dismiss the current seed update version badge for a library world."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="World not found.",
+        bad_request_detail="Invalid seed update dismissal request.",
+    ):
         with get_user_media_lock(current_user.id):
             return dismiss_seeded_world_update(repo, current_user.id, world_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ------------------------------------------------------------------
@@ -322,10 +330,8 @@ async def upload_world_media(
     """Upload a landscape/scene image to a saved world (CoW-forking if campaigns exist)."""
     enforce_upload_policy(current_user, "image")
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="World not found."):
         repo.get_world(world_id, base_only=True, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     file_bytes = await read_upload_bytes_bounded(file, 20 * 1024 * 1024)
     if not file_bytes:
@@ -375,10 +381,8 @@ async def upload_world_video(
     """Upload an MP4/WebM video linked to an existing world image or extracting a first-frame poster."""
     enforce_upload_policy(current_user, "video")
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="World not found."):
         world = repo.get_world(world_id, base_only=True, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     clean_linked_id = (
         linked_image_id.strip()
@@ -429,21 +433,18 @@ def delete_world_media_video(
 ) -> WorldRecord:
     """Delete only the linked video on a world image while keeping the image itself."""
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="World not found."):
         world = repo.get_world(world_id, base_only=True, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     target_media = next((m for m in world.media if m.id == media_id), None)
     if target_media is None:
         raise HTTPException(status_code=404, detail=f"Media '{media_id}' not found on world '{world_id}'.")
 
-    try:
+    with http_error_boundary(
+        not_found_detail="Linked video not found.",
+        bad_request_detail="Invalid world media video deletion request.",
+    ):
         deleted = repo.delete_linked_video(media_id, owner_id=current_user.id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail=f"No linked video found for media '{media_id}'.")
     return repo.get_world(world_id, base_only=True, owner_id=current_user.id)
@@ -457,14 +458,13 @@ def update_world_media_label(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
     """Update a world media item's label (CoW-forking if campaigns reference the world)."""
-    try:
+    with http_error_boundary(
+        not_found_detail="World media not found.",
+        bad_request_detail="Invalid world media label update.",
+    ):
         return get_repo().update_world_media_label(
             world_id, media_id, req.label, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.put("/api/worlds/{world_id}/media/reorder", response_model=WorldRecord)
@@ -474,14 +474,13 @@ def reorder_world_media(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
     """Reorder media items on a world (first image becomes the Home card primary visual)."""
-    try:
+    with http_error_boundary(
+        not_found_detail="World not found.",
+        bad_request_detail="Invalid world media reorder request.",
+    ):
         return get_repo().reorder_world_media(
             world_id, req.ordered_media_ids, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/api/worlds/{world_id}/media/{media_id}/impact")
@@ -491,12 +490,10 @@ def get_world_media_delete_impact(
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, str | int | bool]:
     """Return active campaign count (including sibling CoW forks) referencing media_id."""
-    try:
+    with http_error_boundary(not_found_detail="World media not found."):
         return get_repo().get_world_media_usage_summary(
             world_id, media_id, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/api/worlds/{world_id}/delete-impact")
@@ -505,10 +502,8 @@ def get_world_delete_impact(
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, str | int]:
     """Return direct and sibling-fork campaign impact for deleting world_id."""
-    try:
+    with http_error_boundary(not_found_detail="World not found."):
         return get_repo().get_world_delete_impact(world_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.delete("/api/worlds/{world_id}/media/{media_id}", response_model=WorldRecord)
@@ -518,12 +513,10 @@ def delete_world_media(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorldRecord:
     """Hard-delete a world media item (DB row + physical file) to reclaim quota immediately."""
-    try:
+    with http_error_boundary(not_found_detail="World media not found."):
         return get_repo().delete_world_media(
             world_id, media_id, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post(

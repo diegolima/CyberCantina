@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.db.repos.base import utc_now_iso
+from app.errors import DomainBadRequestError
 from app.prompts import FACTORY_DEFAULT_PROMPTS, is_system_prompt_key
 from app.schemas.prompt import SystemPromptOverrideRecord
 
@@ -88,7 +89,7 @@ class SystemPromptsMixin:
         if not is_system_prompt_key(prompt_key):
             raise KeyError(f"Unknown system prompt key '{prompt_key}'")
         if not template or not template.strip():
-            raise ValueError("System prompt template must not be blank.")
+            raise DomainBadRequestError("System prompt template must not be blank.")
 
         if template == FACTORY_DEFAULT_PROMPTS[prompt_key]:
             self.delete_system_prompt_override(prompt_key)

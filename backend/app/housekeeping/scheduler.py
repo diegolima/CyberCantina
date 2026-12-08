@@ -12,6 +12,7 @@ from typing import Any
 
 from app.config import settings
 from app.db.repository import CantinaRepository
+from app.errors import DomainConflictError, DomainNotFoundError
 from app.housekeeping.purge_admin_messages import run_admin_messages_purge
 from app.housekeeping.purge_inactive import run_inactive_user_purge
 from app.schemas.housekeeping import (
@@ -23,11 +24,11 @@ from app.schemas.housekeeping import (
 logger = logging.getLogger("cybercantina.housekeeping.scheduler")
 
 
-class JobNotFoundError(KeyError):
+class JobNotFoundError(DomainNotFoundError):
     """Raised when an unknown Chloromancer job ID is requested."""
 
 
-class JobAlreadyRunningError(RuntimeError):
+class JobAlreadyRunningError(DomainConflictError, RuntimeError):
     """Raised when a Chloromancer job is already executing."""
 
 

@@ -46,7 +46,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.telemetry` | `app.schemas` |
 | `app.engine.world_clock` | `app.schemas` |
 | `app.errors` | *(leaf / none)* |
-| `app.housekeeping` | `app.config`, `app.db`, `app.schemas`, `app.security` |
+| `app.housekeeping` | `app.config`, `app.db`, `app.errors`, `app.schemas`, `app.security` |
 | `app.main` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.llm_client`, `app.errors`, `app.housekeeping`, `app.providers`, `app.routers`, `app.security` |
 | `app.prompts` | *(leaf / none)* |
 | `app.providers` | `app.config`, `app.db`, `app.schemas`, `app.security` |
@@ -54,7 +54,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.schemas` | `app.config` |
 | `app.security` | *(leaf / none)* |
 | `app.services` | `app.config`, `app.db`, `app.dependencies`, `app.schemas`, `app.security`, `app.wizards` |
-| `app.wizards` | `app.config`, `app.db`, `app.engine.llm_client`, `app.prompts`, `app.schemas` |
+| `app.wizards` | `app.config`, `app.db`, `app.engine.llm_client`, `app.errors`, `app.prompts`, `app.schemas` |
 
 ## Full Module Graph (`tach show --mermaid`)
 
@@ -293,6 +293,7 @@ graph TD
     app.errors
     app.housekeeping --> app.config
     app.housekeeping --> app.db
+    app.housekeeping --> app.errors
     app.housekeeping --> app.schemas
     app.housekeeping --> app.security
     app.main --> app.auth
@@ -358,6 +359,7 @@ graph TD
     app.wizards --> app.config
     app.wizards --> app.db
     app.wizards --> app.engine.llm_client
+    app.wizards --> app.errors
     app.wizards --> app.prompts
     app.wizards --> app.schemas
 ```

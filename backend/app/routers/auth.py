@@ -37,6 +37,7 @@ from app.dependencies import (
     issue_session_response,
 )
 from app.providers.seeder import auto_provision_webgpu_for_user
+from app.routers.error_boundary import http_error_boundary
 from app.schemas.admin_messages import PublicAdminMessage
 from app.schemas.auth import (
     AdminChangeUsernameRequest,
@@ -132,15 +133,15 @@ def initial_setup(
         )
 
     pwd_hash = hash_password(req.password) if req.password else None
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid initial setup request.",
+    ):
         admin_user = repo.create_user(
             username=clean_username,
             display_name=req.display_name or clean_username,
             password_hash=pwd_hash,
             role="admin",
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     repo.claim_unowned_entities(admin_user.id)
     seed_showcase_for_user(repo, admin_user.id, restore_missing_only=True)
@@ -224,15 +225,15 @@ def register_user(
         )
 
     pwd_hash = hash_password(req.password)
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid user registration request.",
+    ):
         user = repo.create_user(
             username=req.username,
             display_name=req.display_name or req.username,
             password_hash=pwd_hash,
             role="user",
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     auto_provision_webgpu_for_user(repo, user.id, settings)
     seed_showcase_for_user(repo, user.id)
@@ -348,10 +349,10 @@ def update_my_profile(
     current_user: UserProfile = Depends(get_current_user),
 ) -> UserProfile:
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid profile update.",
+    ):
         return repo.update_user_display_name(current_user.id, req.display_name)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/profile/password", response_model=AuthStatusResponse)
@@ -393,10 +394,10 @@ def change_my_password(
     else:
         new_hash = hash_password(req.new_password)
 
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid password update.",
+    ):
         updated_user = repo.update_user_password_hash(current_user.id, new_hash)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return AuthStatusResponse(
         setup_required=False,
@@ -507,10 +508,10 @@ def delete_my_passkey(
             status_code=400,
             detail="Current password confirmation failed.",
         )
-    try:
+    with http_error_boundary(
+        not_found_detail="Passkey not found.",
+    ):
         repo.delete_passkey(current_user.id, credential_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return repo.get_user_by_id(current_user.id)
 
 
@@ -664,15 +665,15 @@ def admin_create_user(
             detail="A password is required when creating a user account.",
         )
     pwd_hash = hash_password(req.password)
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid user creation request.",
+    ):
         created = repo.create_user(
             username=req.username,
             display_name=req.display_name or req.username,
             password_hash=pwd_hash,
             role=req.role,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if created.role == "user":
         auto_provision_webgpu_for_user(repo, created.id, settings)
     seed_showcase_for_user(repo, created.id)
@@ -686,12 +687,11 @@ def admin_change_username(
     _admin: UserProfile = Depends(require_admin),
 ) -> UserProfile:
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="User not found.",
+        bad_request_detail="Invalid username update.",
+    ):
         return repo.update_user_username(user_id, req.username)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post(
@@ -706,12 +706,11 @@ def admin_reset_user_password(
     repo = get_repo()
     generated_pwd = generate_random_password(16)
     pwd_hash = hash_password(generated_pwd)
-    try:
+    with http_error_boundary(
+        not_found_detail="User not found.",
+        bad_request_detail="Invalid password reset request.",
+    ):
         updated = repo.update_user_password_hash(user_id, pwd_hash)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     keep_hash = (
         hash_session_token(raw_token)
@@ -733,10 +732,10 @@ def admin_delete_user(
     admin_user: UserProfile = Depends(require_admin),
 ) -> dict[str, str]:
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="User not found.",
+    ):
         target_user = repo.get_user_by_id(user_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     if target_user.role == "admin":
         if repo.count_admin_users() <= 1:

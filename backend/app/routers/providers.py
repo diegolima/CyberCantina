@@ -11,8 +11,6 @@ from fastapi.responses import JSONResponse
 from app.auth import get_current_user
 from app.config import settings
 from app.db.provider_store import (
-    ProviderNameConflictError,
-    ProviderNotFoundError,
     ProviderStore,
     ProviderVersionConflictError,
 )
@@ -24,6 +22,7 @@ from app.providers.probe import ProbeRateLimited, probe_service
 from app.providers.references import clear_user_overrides, find_references
 from app.providers.resolver import visibility_problem
 from app.providers.webgpu_catalog import get_webgpu_model_infos
+from app.routers.error_boundary import http_error_boundary
 from app.schemas.auth import UserProfile
 from app.schemas.provider import (
     ClientProbeReport,
@@ -204,7 +203,10 @@ async def create_provider(
     url = _validate_url(raw_url, provider_type=payload.type, allow_private=allow_private)
     await _check_url_policy(url, provider_type=payload.type, allow_private=allow_private)
     store = _store()
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid provider configuration.",
+        value_error_status=422,
+    ):
         record = store.create(
             name=payload.name,
             type=payload.type,
@@ -226,10 +228,6 @@ async def create_provider(
                 probed_at=datetime.now(UTC).isoformat(),
             )
             record = store.get(record.id) or record
-    except ProviderNameConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _to_response(record, user)
 
 
@@ -334,28 +332,27 @@ async def update_provider(
                     )
 
     try:
-        updated = store.update(
-            provider_id,
-            expected_version=payload.expected_version,
-            name=payload.name,
-            color=payload.color,
-            is_enabled=payload.is_enabled,
-            base_url=new_url,
-            bearer_token=raw_token or None,
-            clear_bearer_token=clear_token,
-            credential_storage=next_storage,
-            prompt_cache_ttl=payload.prompt_cache_ttl,
-        )
-    except ProviderNameConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        with http_error_boundary(
+            not_found_detail="Provider not found.",
+            bad_request_detail="Invalid provider configuration.",
+            value_error_status=422,
+        ):
+            updated = store.update(
+                provider_id,
+                expected_version=payload.expected_version,
+                name=payload.name,
+                color=payload.color,
+                is_enabled=payload.is_enabled,
+                base_url=new_url,
+                bearer_token=raw_token or None,
+                clear_bearer_token=clear_token,
+                credential_storage=next_storage,
+                prompt_cache_ttl=payload.prompt_cache_ttl,
+            )
     except ProviderVersionConflictError as exc:
         raise HTTPException(
             status_code=409, detail="This provider was changed elsewhere. Reload and try again."
         ) from exc
-    except ProviderNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Provider not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     probe_service.invalidate(provider_id)
     return _to_response(updated, user)
 

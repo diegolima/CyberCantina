@@ -10,6 +10,7 @@ from typing import Any
 
 from app.db.repos.base import utc_now_iso
 from app.db.repos.media_assets import build_asset_url
+from app.errors import DomainBadRequestError
 from app.schemas.theme import (
     BUILTIN_THEMES,
     DEFAULT_THEME_ID,
@@ -225,7 +226,7 @@ class ThemesMixin:
         """Create a new custom theme owned by user_id, verifying any referenced theme asset ownership."""
         clean_name = sanitize_plain_label(name)[:60]
         if not clean_name:
-            raise ValueError("Theme name cannot be empty.")
+            raise DomainBadRequestError("Theme name cannot be empty.")
         clean_desc = sanitize_plain_label(description)[:200]
         tid = theme_id or f"thm_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
@@ -237,7 +238,7 @@ class ThemesMixin:
                 (user_id,),
             ).fetchone()
             if int(count_row["cnt"] or 0) >= MAX_CUSTOM_THEMES_PER_USER:
-                raise ValueError(
+                raise DomainBadRequestError(
                     f"Maximum of {MAX_CUSTOM_THEMES_PER_USER} custom themes reached."
                 )
 
@@ -325,7 +326,7 @@ class ThemesMixin:
 
             sanitized_name = sanitize_plain_label(name)[:60] if isinstance(name, str) else ""
             if isinstance(name, str) and not sanitized_name:
-                raise ValueError("Theme name cannot be empty.")
+                raise DomainBadRequestError("Theme name cannot be empty.")
             new_name = sanitized_name if sanitized_name else str(row["name"])
             new_desc = (
                 sanitize_plain_label(description)[:200]

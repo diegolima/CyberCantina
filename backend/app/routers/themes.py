@@ -21,6 +21,8 @@ from app.dependencies import (
     render_webp_bytes,
     safe_resolve_asset_path,
 )
+from app.errors import AppDomainError
+from app.routers.error_boundary import http_error_boundary
 from app.schemas.auth import UserProfile
 from app.schemas.theme import (
     ThemeActivateRequest,
@@ -77,7 +79,9 @@ def create_theme(
 ) -> ThemeRecord:
     """Create a new custom UI theme immediately (ready for background uploads)."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid theme request.",
+    ):
         created = repo.create_user_theme(
             current_user.id,
             name=req.name,
@@ -85,8 +89,6 @@ def create_theme(
             config=req.config,
             activate=req.activate,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     logger.info(
         "User '%s' created UI theme '%s' (%s)",
         sanitize_log_value(current_user.username),
@@ -105,7 +107,10 @@ def duplicate_theme(
     """Clone a built-in preset or user-owned custom theme into a new custom theme."""
     repo = get_repo()
     body = req or ThemeDuplicateRequest()
-    try:
+    with http_error_boundary(
+        not_found_detail="Theme not found.",
+        bad_request_detail="Invalid theme request.",
+    ):
         with get_user_media_lock(current_user.id):
             duplicated = repo.duplicate_theme(
                 current_user.id,
@@ -113,10 +118,6 @@ def duplicate_theme(
                 name=body.name,
                 activate=body.activate,
             )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Theme not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return duplicated
 
 
@@ -128,7 +129,12 @@ def update_theme(
 ) -> ThemeRecord:
     """Update a user-owned custom theme's colors, atmosphere, fallback colors, and labels."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="Theme not found.",
+        bad_request_detail="Invalid theme request.",
+        forbidden_detail="Built-in themes cannot be modified or deleted.",
+        permission_error_status=400,
+    ):
         updated = repo.update_user_theme(
             current_user.id,
             theme_id,
@@ -137,12 +143,6 @@ def update_theme(
             config=req.config,
             allow_asset_replace=False,
         )
-    except PermissionError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Theme not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return updated
 
 
@@ -153,15 +153,16 @@ def delete_theme(
 ) -> dict[str, object]:
     """Delete a user-owned custom theme and clean up any unreferenced background media."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        forbidden_detail="Built-in themes cannot be modified or deleted.",
+        permission_error_status=400,
+    ):
         with get_user_media_lock(current_user.id):
             deleted = repo.delete_user_theme(current_user.id, theme_id)
             if deleted:
                 active_id = repo.get_active_theme_id(current_user.id)
             else:
                 active_id = ""
-    except PermissionError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Theme not found.")
     return {
@@ -247,13 +248,15 @@ async def upload_theme_background(
                 raise
 
     try:
-        return await asyncio.to_thread(_commit_slot_upload)
-    except HTTPException:
+        with http_error_boundary(
+            not_found_detail="Theme not found.",
+            bad_request_detail="Invalid theme request.",
+            forbidden_detail="Built-in themes cannot be modified or deleted.",
+            permission_error_status=400,
+        ):
+            return await asyncio.to_thread(_commit_slot_upload)
+    except (HTTPException, AppDomainError):
         raise
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Theme not found.") from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.warning(
             "Failed to persist theme background for '%s': %s",
@@ -271,10 +274,10 @@ def clear_theme_background(
 ) -> ThemeRecord:
     """Clear a custom theme's background slot image back to its fallback color."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="Theme not found.",
+        forbidden_detail="Built-in themes cannot be modified or deleted.",
+        permission_error_status=400,
+    ):
         with get_user_media_lock(current_user.id):
             return repo.clear_theme_background_asset(current_user.id, theme_id, slot)
-    except PermissionError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Theme not found.") from exc

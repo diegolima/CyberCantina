@@ -6,15 +6,17 @@ import json
 import uuid
 from datetime import datetime, timedelta, UTC
 from typing import Any
-from app.schemas.auth import (
-    PasskeyInfo,
-    UserProfile,
-    UserRole,
-    validate_display_name_value,
-    validate_username_value,
-)
+from app.schemas.auth import PasskeyInfo, UserProfile, UserRole, validate_display_name_value, validate_username_value
 from app.db.repos.base import _delete_campaign_rows, utc_now_iso, WEBAUTHN_CHALLENGE_TTL_SECONDS
 from app.db.repos.user_model_settings import UserModelSettingsMixin
+from app.errors import DomainBadRequestError
+
+
+def _check_auth_field(validator, raw: str) -> str:
+    try:
+        return validator(raw)
+    except ValueError as exc:
+        raise DomainBadRequestError(str(exc)) from exc
 
 
 class AuthUsersMixin(UserModelSettingsMixin):
@@ -75,12 +77,8 @@ class AuthUsersMixin(UserModelSettingsMixin):
         role: UserRole = "user",
         user_id: str | None = None,
     ) -> UserProfile:
-        clean_username = validate_username_value(username)
-        clean_display = (
-            validate_display_name_value(display_name)
-            if (display_name and display_name.strip())
-            else clean_username
-        )
+        clean_username = _check_auth_field(validate_username_value, username)
+        clean_display = _check_auth_field(validate_display_name_value, display_name) if (display_name and display_name.strip()) else clean_username
         u_id = user_id or f"user_{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
 
@@ -91,7 +89,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
                 (clean_username,),
             ).fetchone()
             if existing:
-                raise ValueError(f"Username '{clean_username}' is already taken")
+                raise DomainBadRequestError(f"Username '{clean_username}' is already taken")
 
             conn.execute(
                 """
@@ -202,7 +200,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         return [self.get_user_by_id(r["id"]) for r in rows]
 
     def update_user_display_name(self, user_id: str, display_name: str) -> UserProfile:
-        clean_name = validate_display_name_value(display_name)
+        clean_name = _check_auth_field(validate_display_name_value, display_name)
         now = utc_now_iso()
         conn = self._connect()
         try:
@@ -218,7 +216,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
         return self.get_user_by_id(user_id)
 
     def update_user_username(self, user_id: str, new_username: str) -> UserProfile:
-        clean_username = validate_username_value(new_username)
+        clean_username = _check_auth_field(validate_username_value, new_username)
         now = utc_now_iso()
         conn = self._connect()
         try:
@@ -227,7 +225,7 @@ class AuthUsersMixin(UserModelSettingsMixin):
                 (clean_username, user_id),
             ).fetchone()
             if existing:
-                raise ValueError(f"Username '{clean_username}' is already taken")
+                raise DomainBadRequestError(f"Username '{clean_username}' is already taken")
 
             cur = conn.execute(
                 "UPDATE users SET username = ?, updated_at = ? WHERE id = ?",
@@ -254,11 +252,11 @@ class AuthUsersMixin(UserModelSettingsMixin):
 
             if password_hash is None:
                 if row["role"] != "admin":
-                    raise ValueError("Standard user accounts cannot have a blank password")
+                    raise DomainBadRequestError("Standard user accounts cannot have a blank password")
                 cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
                 total_users = int(cnt_row["cnt"]) if cnt_row else 0
                 if total_users > 1:
-                    raise ValueError(
+                    raise DomainBadRequestError(
                         "Admin accounts cannot have a blank password while other users exist in the system"
                     )
 

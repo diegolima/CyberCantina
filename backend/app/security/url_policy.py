@@ -25,9 +25,10 @@ _LOCAL_NAME_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa
 class UrlBlockedError(ValueError):
     """Raised when a provider URL is malformed or violates the outbound network policy."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, user_message: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.user_message: str = user_message or message
 
 
 @dataclass(frozen=True)

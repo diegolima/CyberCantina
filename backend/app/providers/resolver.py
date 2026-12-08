@@ -24,21 +24,29 @@ UnavailableCode = Literal[
 class ProviderUnavailableError(RuntimeError):
     """A role references a provider that cannot be used right now (never silently substituted)."""
 
+    _CODE_MESSAGES: dict[UnavailableCode, str] = {
+        "not_found": "the provider no longer exists",
+        "not_visible": "the provider is not available to this account",
+        "disabled": "the provider is disabled",
+        "byop_disabled": "personal providers are currently disabled by the administrator",
+        "browser_storage_disabled": "browser-stored provider credentials are disabled by the administrator",
+        "no_token": "the provider credential could not be decrypted",
+    }
+
     def __init__(self, code: UnavailableCode, *, role: str, provider_id: str | None, detail: str = "") -> None:
         self.code: UnavailableCode = code
         self.role = role
         self.provider_id = provider_id
-        messages = {
-            "not_found": "the provider no longer exists",
-            "not_visible": "the provider is not available to this account",
-            "disabled": "the provider is disabled",
-            "byop_disabled": "personal providers are currently disabled by the administrator",
-            "browser_storage_disabled": "browser-stored provider credentials are disabled by the administrator",
-            "no_token": "the provider credential could not be decrypted",
-        }
+        msg = self._CODE_MESSAGES.get(code, code)
         super().__init__(
-            f"The {role} model's provider is unavailable: {messages.get(code, code)}. {detail}".strip()
+            f"The {role} model's provider is unavailable: {msg}. {detail}".strip()
         )
+
+    @property
+    def user_message(self) -> str:
+        """Curated client-safe availability message without internal details."""
+        msg = self._CODE_MESSAGES.get(self.code, "the provider is unavailable")
+        return f"The {self.role} model's provider is unavailable: {msg}."
 
 
 def visibility_problem(record: ProviderRecord, user_id: str | None) -> UnavailableCode | None:

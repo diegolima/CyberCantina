@@ -8,6 +8,7 @@ from typing import Any
 
 from app.db.repos.base import format_lore_vector_fields, utc_now_iso
 from app.db.repository import CantinaRepository
+from app.errors import DomainBadRequestError
 from app.db.seed import (
     _build_yulia_halim_draft,
     _load_showcase_world_json,
@@ -555,11 +556,11 @@ def update_seeded_world_for_user(
         seed_key = w_row["seed_key"]
         spec = get_seed_spec(seed_key, entity_type="world")
         if spec is None or seed_key != SHOWCASE_WORLD_SEED_KEY:
-            raise ValueError("Only built-in seeded worlds can be updated.")
+            raise DomainBadRequestError("Only built-in seeded worlds can be updated.")
 
         is_modified = bool(w_row["seed_modified"])
         if mode == "copy_and_update" and not is_modified:
-            raise ValueError("Save Copy & Update is only available for modified seeded worlds.")
+            raise DomainBadRequestError("Save Copy & Update is only available for modified seeded worlds.")
 
         usage_row = conn.execute(
             "SELECT COUNT(*) AS cnt FROM campaigns WHERE world_id = ?",
@@ -829,11 +830,11 @@ def update_seeded_character_for_user(
         seed_key = c_row["seed_key"]
         spec = get_seed_spec(seed_key, entity_type="character")
         if spec is None or seed_key != SHOWCASE_CHARACTER_SEED_KEY:
-            raise ValueError("Only built-in seeded characters can be updated.")
+            raise DomainBadRequestError("Only built-in seeded characters can be updated.")
 
         is_modified = bool(c_row["seed_modified"])
         if mode == "copy_and_update" and not is_modified:
-            raise ValueError("Save Copy & Update is only available for modified seeded characters.")
+            raise DomainBadRequestError("Save Copy & Update is only available for modified seeded characters.")
 
         usage_row = conn.execute(
             """
@@ -965,7 +966,7 @@ def dismiss_seeded_world_update(
             raise KeyError(f"World '{world_id}' not found")
         spec = get_seed_spec(row["seed_key"], entity_type="world")
         if spec is None:
-            raise ValueError("Only built-in seeded worlds can dismiss seed updates.")
+            raise DomainBadRequestError("Only built-in seeded worlds can dismiss seed updates.")
         conn.execute(
             "UPDATE worlds SET dismissed_seed_version = ? WHERE id = ?",
             (spec.latest_version, world_id),
@@ -995,7 +996,7 @@ def dismiss_seeded_character_update(
             raise KeyError(f"Character '{character_id}' not found")
         spec = get_seed_spec(row["seed_key"], entity_type="character")
         if spec is None:
-            raise ValueError("Only built-in seeded characters can dismiss seed updates.")
+            raise DomainBadRequestError("Only built-in seeded characters can dismiss seed updates.")
         conn.execute(
             "UPDATE characters SET dismissed_seed_version = ? WHERE id = ?",
             (spec.latest_version, character_id),

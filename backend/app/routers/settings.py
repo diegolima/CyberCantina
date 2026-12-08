@@ -37,6 +37,7 @@ from app.providers.local_relay import relay_tab_context, relay_user_context
 from app.providers.probe import probe_service
 from app.providers.resolver import ProviderUnavailableError, resolve_endpoint
 from app.providers.settings_service import CredentialPurgeRequiredError, apply_settings
+from app.security.log_sanitize import sanitize_log_value
 from app.security.url_policy import UrlBlockedError, assert_url_allowed, normalize_base_url
 from app.schemas.auth import (
     EffectiveWarning,
@@ -105,7 +106,8 @@ async def get_ollama_status(
         try:
             await assert_url_allowed(normalize_base_url(base_url), allow_private=True)
         except UrlBlockedError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            logger.warning("Blocked Ollama probe URL: %s", sanitize_log_value(str(exc)))
+            raise HTTPException(status_code=422, detail=exc.user_message) from exc
         return await query_ollama_status(base_url)
     if provider_id:
         record = get_repo().providers.get(provider_id)
@@ -115,7 +117,8 @@ async def get_ollama_status(
         try:
             endpoint = resolve_endpoint(probe_profile, user_id=current_user.id, role="model")
         except ProviderUnavailableError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            logger.warning("Provider unavailable during probe: %s", sanitize_log_value(str(exc)))
+            raise HTTPException(status_code=409, detail=exc.user_message) from exc
         assert endpoint is not None
         return await query_ollama_status(endpoint.root_url, bearer_token=endpoint.bearer_token)
     eff = resolve_effective_models(current_user.id)

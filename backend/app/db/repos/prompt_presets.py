@@ -7,6 +7,7 @@ import uuid
 
 from app.config import settings
 from app.db.repos.base import utc_now_iso
+from app.errors import DomainBadRequestError, DomainForbiddenError
 from app.prompts import (
     FACTORY_DEFAULT_PROMPTS,
     PRESET_FACTORY_DEFAULT_PROMPTS,
@@ -33,13 +34,13 @@ def _compact_preset_prompts(
     for key, val in prompts.items():
         if not is_preset_prompt_key(key):
             if strict:
-                raise ValueError(
+                raise DomainBadRequestError(
                     f"Prompt key '{key}' is not customizable in Prompt Presets."
                 )
             continue
         if not isinstance(val, str):
             if strict:
-                raise ValueError(f"Prompt template for '{key}' must be a string.")
+                raise DomainBadRequestError(f"Prompt template for '{key}' must be a string.")
             continue
         if val != PRESET_FACTORY_DEFAULT_PROMPTS[key]:
             compacted[key] = val
@@ -209,11 +210,11 @@ class PromptPresetsMixin:
         if not existing:
             raise KeyError(f"Preset '{preset_id}' not found")
         if existing.is_builtin:
-            raise ValueError(
+            raise DomainBadRequestError(
                 "Built-in presets cannot be edited directly. Clone or create a new custom preset instead."
             )
         if user_id and existing.owner_id and existing.owner_id != user_id:
-            raise PermissionError("Cannot modify a preset owned by another user.")
+            raise DomainForbiddenError("Cannot modify a preset owned by another user.")
 
         new_name = name if name is not None else existing.name
         new_desc = description if description is not None else existing.description
@@ -225,11 +226,11 @@ class PromptPresetsMixin:
         if prompts is not None:
             for k, v in prompts.items():
                 if not is_preset_prompt_key(k):
-                    raise ValueError(
+                    raise DomainBadRequestError(
                         f"Prompt key '{k}' is not customizable in Prompt Presets."
                     )
                 if not isinstance(v, str):
-                    raise ValueError(f"Prompt template for '{k}' must be a string.")
+                    raise DomainBadRequestError(f"Prompt template for '{k}' must be a string.")
                 candidate_prompts[k] = v
 
         sparse = _compact_preset_prompts(candidate_prompts, strict=True)
@@ -268,9 +269,9 @@ class PromptPresetsMixin:
         if not existing:
             return False
         if existing.is_builtin:
-            raise ValueError("Built-in system presets cannot be deleted.")
+            raise DomainBadRequestError("Built-in system presets cannot be deleted.")
         if user_id and existing.owner_id and existing.owner_id != user_id:
-            raise PermissionError("Cannot delete a preset owned by another user.")
+            raise DomainForbiddenError("Cannot delete a preset owned by another user.")
 
         conn = self._connect()
         try:
@@ -317,9 +318,9 @@ class PromptPresetsMixin:
         if not existing:
             raise KeyError(f"Preset '{preset_id}' not found")
         if existing.is_builtin:
-            raise ValueError("Built-in presets cannot be reset.")
+            raise DomainBadRequestError("Built-in presets cannot be reset.")
         if user_id and existing.owner_id and existing.owner_id != user_id:
-            raise PermissionError("Cannot reset a preset owned by another user.")
+            raise DomainForbiddenError("Cannot reset a preset owned by another user.")
 
         now = utc_now_iso()
         conn = self._connect()

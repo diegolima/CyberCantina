@@ -795,6 +795,7 @@ erDiagram
 | `backend/app/routers/campaigns.py` | Campaign Management, Turn Streaming & Spatial State API Router. |
 | `backend/app/routers/characters.py` | Characters, versioning, SillyTavern importer, and character media router. |
 | `backend/app/routers/enrich.py` | Router for the AI Magic Wand text enrichment service. |
+| `backend/app/routers/error_boundary.py` | Shared non-campaign router error translation boundary. |
 | `backend/app/routers/import_export.py` | FastAPI router for native CyberCantina archive (.zcc) export, auto-detect inspect, and commit. |
 | `backend/app/routers/local_relay.py` | WebSocket endpoint and status API for the browser-local inference relay. |
 | `backend/app/routers/mechanics.py` | Mechanics and dice preview API router. |

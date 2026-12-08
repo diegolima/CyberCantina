@@ -11,6 +11,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 from PIL import Image
 
+from app.errors import DomainBadRequestError
+
 
 class SillyTavernRawCard(BaseModel):
     """Normalized intermediate representation of a SillyTavern character card."""
@@ -145,10 +147,10 @@ def parse_sillytavern_json(raw_json_str: str) -> SillyTavernRawCard:
     try:
         data = json.loads(raw_json_str)
     except Exception as exc:
-        raise ValueError(f"Invalid JSON string: {exc}") from exc
+        raise DomainBadRequestError("Invalid JSON in character card.", internal_detail=str(exc)) from exc
 
     if not isinstance(data, dict):
-        raise ValueError("Root card JSON must be an object.")
+        raise DomainBadRequestError("Root card JSON must be an object.")
 
     # Determine if V2 specification wrapper
     card_dict: dict[str, Any] = data
@@ -245,7 +247,7 @@ def extract_card_from_bytes(
     if file_bytes.startswith(b"\x89PNG\r\n\x1a\n") or filename_lower.endswith(".png"):
         json_str = _extract_png_chara_chunk(file_bytes)
         if not json_str:
-            raise ValueError(
+            raise DomainBadRequestError(
                 "Uploaded PNG does not contain a SillyTavern 'chara' or 'ccv3' character metadata chunk."
             )
         card = parse_sillytavern_json(json_str)
@@ -265,7 +267,8 @@ def extract_card_from_bytes(
             image_format=None,
         )
     except Exception as exc:
-        raise ValueError(
-            f"Failed to parse file as SillyTavern card: {exc}. "
-            "Please upload a valid .json card or a .png character card with embedded metadata."
+        raise DomainBadRequestError(
+            "Failed to parse file as SillyTavern card. "
+            "Please upload a valid .json card or a .png character card with embedded metadata.",
+            internal_detail=str(exc),
         ) from exc

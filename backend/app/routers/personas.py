@@ -21,6 +21,7 @@ from app.dependencies import (
     safe_resolve_asset_path,
     safe_resolve_persona_media_path,
 )
+from app.routers.error_boundary import http_error_boundary
 from app.routers.media import stage_and_commit_linked_video
 from app.schemas.auth import UserProfile
 from app.schemas.character import GalleryImage
@@ -100,18 +101,11 @@ async def update_persona(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Persona '{persona_id}' not found.",
         )
-    try:
+    with http_error_boundary(
+        not_found_detail="Persona not found.",
+        bad_request_detail="Invalid persona request.",
+    ):
         return repo.update_persona(persona_id, payload, owner_id=user.id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
 
 
 @router.delete("/{persona_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -132,13 +126,11 @@ async def delete_persona(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Persona '{persona_id}' not found.",
         )
-    try:
+    with http_error_boundary(
+        not_found_detail="Persona not found.",
+        bad_request_detail="Invalid persona request.",
+    ):
         repo.delete_persona(persona_id, owner_id=user.id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
 
 
 @media_router.get("/api/media/personas/{persona_id}/{category}/{filename}")

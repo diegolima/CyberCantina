@@ -8,6 +8,7 @@ import sqlite3
 import uuid
 from datetime import datetime, UTC
 
+from app.errors import DomainConflictError, DomainNotFoundError
 from app.providers.openai_compat import get_openai_compat_provider
 from app.schemas.provider import (
     ProviderModelInfo,
@@ -19,11 +20,20 @@ from app.schemas.provider import (
 from app.security.secret_box import SecretBox, load_secret_box
 
 
-class ProviderNotFoundError(KeyError):
+class ProviderNotFoundError(DomainNotFoundError):
     """No provider with that id (or not visible to the caller)."""
 
+    default_detail = "Provider not found."
 
-class ProviderNameConflictError(ValueError):
+    def __init__(self, provider_id: str | None = None, *, internal_detail: str | None = None) -> None:
+        super().__init__(
+            self.default_detail,
+            internal_detail=internal_detail if internal_detail is not None else provider_id,
+        )
+        self.provider_id = provider_id
+
+
+class ProviderNameConflictError(DomainConflictError):
     """Another provider already uses this name within the uniqueness scope."""
 
 

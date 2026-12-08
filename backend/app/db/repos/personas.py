@@ -30,12 +30,8 @@ from app.schemas.physical import (
     sanitize_physical_context,
 )
 from app.db.repos.base import _sanitize_persona_media, utc_now_iso
-from app.security.media_path import (
-    PathTraversalError,
-    safe_resolve_persona_media_dir,
-    safe_resolve_persona_media_file_path,
-    validate_safe_persona_id,
-)
+from app.errors import DomainBadRequestError
+from app.security.media_path import PathTraversalError, safe_resolve_persona_media_dir, safe_resolve_persona_media_file_path, validate_safe_persona_id
 
 _PERSONA_MEDIA_URL_RE = re.compile(
     r"^/api/media/personas/([a-zA-Z0-9_-]+)/(portraits|gallery)/([a-zA-Z0-9_.-]+)$"
@@ -267,7 +263,7 @@ class PersonasMixin:
     ) -> PersonaRecord:
         """Update an existing master persona."""
         if is_default_persona_id(persona_id):
-            raise ValueError("The default 'User' persona is hard-coded and cannot be modified.")
+            raise DomainBadRequestError("The default 'User' persona is hard-coded and cannot be modified.")
         existing = self.get_persona(persona_id, owner_id=owner_id)
         if not existing:
             raise KeyError(f"Persona '{persona_id}' not found")
@@ -400,7 +396,7 @@ class PersonasMixin:
     ) -> bool:
         """Delete a persona and immediately reclaim any private media_assets owned solely by it."""
         if is_default_persona_id(persona_id):
-            raise ValueError("The default 'User' persona is hard-coded and cannot be deleted.")
+            raise DomainBadRequestError("The default 'User' persona is hard-coded and cannot be deleted.")
         conn = self._connect()
         orphan_assets: list[dict[str, Any]] = []
         try:
@@ -438,7 +434,7 @@ class PersonasMixin:
     ) -> PersonaRecord:
         """Update only the primary portrait URL for a non-default persona."""
         if is_default_persona_id(persona_id):
-            raise ValueError("The default 'User' persona is hard-coded and cannot be modified.")
+            raise DomainBadRequestError("The default 'User' persona is hard-coded and cannot be modified.")
         existing = self.get_persona(persona_id, owner_id=owner_id)
         if not existing:
             raise KeyError(f"Persona '{persona_id}' not found")
@@ -466,7 +462,7 @@ class PersonasMixin:
     ) -> PersonaRecord:
         """Update only the photo album list for a non-default persona."""
         if is_default_persona_id(persona_id):
-            raise ValueError("The default 'User' persona is hard-coded and cannot be modified.")
+            raise DomainBadRequestError("The default 'User' persona is hard-coded and cannot be modified.")
         existing = self.get_persona(persona_id, owner_id=owner_id)
         if not existing:
             raise KeyError(f"Persona '{persona_id}' not found")

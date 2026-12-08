@@ -43,7 +43,10 @@ from app.dependencies import (
     safe_resolve_asset_path,
     safe_resolve_media_path,
 )
+from app.errors import AppDomainError
+from app.routers.error_boundary import http_error_boundary
 from app.routers.media import stage_and_commit_linked_video
+from app.security.log_sanitize import sanitize_log_value
 from app.security.media_path import (
     PathTraversalError,
     safe_resolve_public_character_media_file_path,
@@ -109,10 +112,8 @@ def get_character(
     character_id: str,
     current_user: UserProfile = Depends(get_current_user),
 ) -> CharacterRecord:
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         return get_repo().get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get(
@@ -123,12 +124,10 @@ def list_character_versions(
     character_id: str,
     current_user: UserProfile = Depends(get_current_user),
 ) -> list[CharacterVersionSummary]:
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         return get_repo().list_character_versions(
             character_id, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get(
@@ -140,12 +139,10 @@ def get_character_version(
     version: int,
     current_user: UserProfile = Depends(get_current_user),
 ) -> CharacterRecord:
-    try:
+    with http_error_boundary(not_found_detail="Character version not found."):
         return get_repo().get_character_version(
             character_id, version, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post(
@@ -159,14 +156,13 @@ async def restore_character_version(
 ) -> CharacterRecord:
     """Restore a historical version snapshot as the latest version of the character."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="Character version not found.",
+        bad_request_detail="Invalid character version restore request.",
+    ):
         return await repo.arestore_character_version(
             character_id, version, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/wizards/character/draft", response_model=CharacterWizardDraft)
@@ -185,8 +181,11 @@ async def wizard_draft_character(
     try:
         from app.wizards.char_gen.draft_pipeline import resolve_character_wizard_prompt_kwargs
         return await generate_character_draft(seed, world=world, profile=eff_actor, **resolve_character_wizard_prompt_kwargs(repo, current_user.id))
+    except (HTTPException, AppDomainError):
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.exception("Character wizard draft failed: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=502, detail="Failed to generate character draft. Check your model provider and try again.") from exc
 
 
 @router.post(
@@ -207,10 +206,8 @@ async def wizard_import_sillytavern_card(
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    try:
+    with http_error_boundary(bad_request_detail="Invalid SillyTavern character card."):
         pkg = extract_card_from_bytes(file_bytes, filename=file.filename or "")
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     preassigned_id = f"char_{uuid.uuid4().hex[:10]}"
     repo.stage_character_media_ownership(current_user.id, preassigned_id)
@@ -229,8 +226,11 @@ async def wizard_import_sillytavern_card(
             profile=eff_actor,
             prompt_template=effective_prompts.get("wizard_character_sillytavern_system"),
         )
+    except (HTTPException, AppDomainError):
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Card distillation failed: {exc}") from exc
+        logger.exception("SillyTavern card distillation failed: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=502, detail="Card distillation failed. Check your model provider and try again.") from exc
 
     media_warning: str | None = None
     # If raw PNG artwork is available, process and stage default portrait and gallery image
@@ -258,14 +258,10 @@ async def wizard_import_sillytavern_card(
                 def _stage_card_media() -> str | None:
                     portrait_id = f"por_{uuid.uuid4().hex[:10]}"
                     portrait_filename = f"{portrait_id}.webp"
-                    portrait_path = safe_resolve_asset_path(
-                        "images", portrait_filename, media_dir=repo.media_dir
-                    )
+                    portrait_path = safe_resolve_asset_path("images", portrait_filename, media_dir=repo.media_dir)
                     gallery_id = f"img_{uuid.uuid4().hex[:10]}"
                     gallery_filename = f"{gallery_id}.webp"
-                    gallery_path = safe_resolve_asset_path(
-                        "images", gallery_filename, media_dir=repo.media_dir
-                    )
+                    gallery_path = safe_resolve_asset_path("images", gallery_filename, media_dir=repo.media_dir)
                     needed_bytes = len(portrait_webp) + len(gallery_webp)
                     with get_user_media_lock(current_user.id):
                         quota = get_user_quota_bytes(current_user)
@@ -361,15 +357,13 @@ async def wizard_commit_character(
                 status_code=400,
                 detail=f"World '{req.world_id}' not found or access denied.",
             ) from exc
-    try:
+    with http_error_boundary(bad_request_detail="Invalid character draft."):
         return await repo.acreate_character_from_draft(
             req.draft,
             world_id=req.world_id,
             character_id=req.character_id,
             owner_id=current_user.id,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post(
@@ -453,14 +447,13 @@ async def update_character(
                 status_code=400,
                 detail=f"World '{payload.world_id}' not found or access denied.",
             ) from exc
-    try:
+    with http_error_boundary(
+        not_found_detail="Character not found.",
+        bad_request_detail="Invalid character update.",
+    ):
         return await repo.aupdate_character(
             character_id, payload, owner_id=current_user.id
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.delete("/api/characters/{character_id}")
@@ -471,14 +464,12 @@ def delete_character(
 ) -> dict[str, int | str | bool]:
     """Mark a character as pending deletion (hiding it from the UI) and trigger background pruning."""
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         result = repo.mark_character_pending_deletion(
             character_id, owner_id=current_user.id
         )
         background_tasks.add_task(run_entity_pruner)
         return result
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 # ------------------------------------------------------------------
@@ -500,9 +491,11 @@ def get_public_character_media(
             settings.media_dir, version_tag, seed_slug, category, filename
         )
     except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        logger.warning("Public character media path rejected: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=403, detail="Access denied: invalid media path.") from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("Invalid public character media params: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=400, detail="Invalid media path parameters.") from exc
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Media asset not found.")
@@ -554,10 +547,8 @@ async def upload_character_portrait(
         )
 
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     file_bytes = await read_upload_bytes_bounded(file, 20 * 1024 * 1024)
     if not file_bytes:
@@ -641,10 +632,8 @@ def delete_character_portrait(
         )
 
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     if clean_emotion in char.portraits:
         old_url = char.portraits.get(clean_emotion)
@@ -679,10 +668,8 @@ async def upload_character_gallery_image(
     """Upload an image to the character's photo album."""
     enforce_upload_policy(current_user, "image")
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     file_bytes = await read_upload_bytes_bounded(file, 20 * 1024 * 1024)
     if not file_bytes:
@@ -743,10 +730,8 @@ def get_character_gallery_image_impact(
 ) -> dict[str, str | int | bool]:
     """Return active campaign count and linked video info before deleting a character gallery image."""
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     matching_item = next((it for it in char.gallery if it.id == image_id), None)
     if not matching_item:
@@ -770,10 +755,8 @@ async def upload_character_gallery_video(
     """Upload an MP4/WebM video linked to an existing album image or creating one from its first frame."""
     enforce_upload_policy(current_user, "video")
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     clean_linked_id = (
         linked_image_id.strip()
@@ -832,10 +815,8 @@ def delete_character_gallery_video(
 ) -> CharacterRecord:
     """Delete only the linked video on a character gallery image while keeping the image itself."""
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     matching_item = next((it for it in char.gallery if it.id == image_id), None)
     if not matching_item:
@@ -856,10 +837,8 @@ def delete_character_gallery_image(
 ) -> CharacterRecord:
     """Remove a photo from the character's album (immediately deleting private image + linked video to free quota)."""
     repo = get_repo()
-    try:
+    with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     matching_item = next((it for it in char.gallery if it.id == image_id), None)
     if not matching_item:
@@ -900,7 +879,10 @@ def apply_character_seed_update(
 ) -> CharacterSeedUpdateResponse:
     """Apply a built-in seed update to a library character (in-place, CoW-forked, or copy-and-update)."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="Character not found.",
+        bad_request_detail="Invalid seed update request.",
+    ):
         with get_user_media_lock(current_user.id):
             updated_character, preserved_copy = update_seeded_character_for_user(
                 repo,
@@ -914,10 +896,6 @@ def apply_character_seed_update(
             updated_character=updated_character,
             preserved_copy=preserved_copy,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/characters/{character_id}/seed-update/dismiss", response_model=CharacterRecord)
@@ -927,10 +905,9 @@ def dismiss_character_seed_update(
 ) -> CharacterRecord:
     """Dismiss the current seed update version badge for a library character."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="Character not found.",
+        bad_request_detail="Invalid seed update dismissal request.",
+    ):
         with get_user_media_lock(current_user.id):
             return dismiss_seeded_character_update(repo, current_user.id, character_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc

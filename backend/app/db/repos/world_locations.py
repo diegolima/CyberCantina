@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Literal
 import uuid
+from app.errors import DomainBadRequestError
 from app.schemas.turn import ImprovisedLinkSpec, ImprovisedLocationSpec
 from app.schemas.world import (
     COMPASS_PASSAGE_NAMES,
@@ -103,22 +104,20 @@ class WorldLocationsMixin:
         dest_container: LocationContainer | None = None
         if reassign_to_container_id is not None:
             if reassign_to_container_id == container_id:
-                raise ValueError("Cannot reassign children to the container being deleted.")
+                raise DomainBadRequestError("Cannot reassign children to the container being deleted.")
             dest_container = cont_by_id.get(reassign_to_container_id)
             if not dest_container:
-                raise ValueError(
-                    f"Target container '{reassign_to_container_id}' does not exist in world '{world_id}'."
-                )
+                raise DomainBadRequestError(f"Target container '{reassign_to_container_id}' does not exist in world '{world_id}'.")
 
         if (child_containers or child_locations) and not dest_container and not unparent_children:
-            raise ValueError(
+            raise DomainBadRequestError(
                 f"Container '{target.name}' contains child nodes; specify reassign_to_container_id or confirm unparent_children."
             )
 
         if dest_container:
             for cc in child_containers:
                 if cc.depth >= dest_container.depth:
-                    raise ValueError(
+                    raise DomainBadRequestError(
                         f"Child container '{cc.name}' (depth {cc.depth}) cannot be reassigned into '{dest_container.name}' (depth {dest_container.depth})."
                     )
 
@@ -145,7 +144,7 @@ class WorldLocationsMixin:
         if target.depth == 1 and target.lore_nodes:
             if lore_disposal == "reassign":
                 if not dest_container or dest_container.depth != 1:
-                    raise ValueError(
+                    raise DomainBadRequestError(
                         "Level 1 container lore can only be reassigned to a target container of depth 1."
                     )
                 for rc in remaining_containers:
@@ -168,7 +167,7 @@ class WorldLocationsMixin:
                         ln.model_copy(update={"id": "", "location_id": None, "container_id": None})
                     )
             elif lore_disposal != "delete":
-                raise ValueError(f"Unsupported lore_disposal mode '{lore_disposal}'.")
+                raise DomainBadRequestError(f"Unsupported lore_disposal mode '{lore_disposal}'.")
 
         payload = WorldUpdatePayload(
             name=orig.name,
@@ -200,7 +199,7 @@ class WorldLocationsMixin:
 
         parent_cont = cont_by_id.get(target_loc.container_id) if target_loc.container_id else None
         if parent_cont and parent_cont.depth <= 1:
-            raise ValueError(
+            raise DomainBadRequestError(
                 f"Cannot wrap '{target_loc.name}' into a Level 1 container because its parent '{parent_cont.name}' is already depth {parent_cont.depth}."
             )
 
@@ -755,7 +754,7 @@ class WorldLocationsMixin:
     ) -> tuple[LocationEdge, bool]:
         """Connect two existing locations branch-safely with a newly improvised direct route."""
         if from_location_id == to_location_id:
-            raise ValueError("Cannot create an improvised link from a location to itself")
+            raise DomainBadRequestError("Cannot create an improvised link from a location to itself")
 
         effective_turns: set[str] | None = None
         if valid_turn_ids is not None:

@@ -55,7 +55,8 @@ def get_unified_media_asset(
     try:
         clean_id = validate_safe_asset_id(asset_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("Invalid media asset ID: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=400, detail="Invalid media asset ID.") from exc
 
     asset = repo.get_media_asset(clean_id)
     if not asset or not repo.user_can_access_asset(current_user.id, clean_id):
@@ -64,9 +65,11 @@ def get_unified_media_asset(
     try:
         target = repo.resolve_asset_disk_path(asset)
     except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        logger.warning("Media asset path traversal rejected: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=403, detail="Access denied: invalid media path.") from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.warning("Invalid media asset path: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=400, detail="Invalid media path parameters.") from exc
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Media asset not found.")

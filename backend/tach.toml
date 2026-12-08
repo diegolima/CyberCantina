@@ -464,6 +464,7 @@ depends_on = [
     "app.config",
     "app.db",
     "app.engine.llm_client",
+    "app.errors",
     "app.prompts",
     "app.schemas",
 ]
@@ -484,6 +485,7 @@ path = "app.housekeeping"
 depends_on = [
     "app.config",
     "app.db",
+    "app.errors",
     "app.schemas",
     "app.security",
 ]

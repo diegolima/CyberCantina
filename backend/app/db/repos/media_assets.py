@@ -17,14 +17,11 @@ from app.db.repos.base import (
     build_world_media_url,
     utc_now_iso,
 )
+from app.errors import DomainBadRequestError, DomainForbiddenError
 from app.schemas.character import CharacterRecord, GalleryImage
 from app.schemas.persona import PersonaRecord
 from app.security.log_sanitize import sanitize_log_value
-from app.security.media_path import (
-    PathTraversalError,
-    safe_resolve_asset_file_path,
-    safe_resolve_world_media_file_path,
-)
+from app.security.media_path import PathTraversalError, safe_resolve_asset_file_path, safe_resolve_world_media_file_path
 
 logger = logging.getLogger("cybercantina.db.media_assets")
 
@@ -288,11 +285,11 @@ class MediaAssetsMixin:
             if not parent_row:
                 raise KeyError(f"Parent media asset '{parent_image_id}' not found")
             if bool(parent_row["is_public"]):
-                raise PermissionError("Built-in public media assets cannot be modified.")
+                raise DomainForbiddenError("Built-in public media assets cannot be modified.")
             if str(parent_row["media_type"]) != "image" or str(parent_row["entity_scope"]) != entity_scope:
-                raise ValueError("Target media asset is not a compatible image for this entity scope.")
+                raise DomainBadRequestError("Target media asset is not a compatible image for this entity scope.")
             if owner_id is not None and parent_row["owner_id"] != owner_id:
-                raise PermissionError("Unauthorized access to parent image asset.")
+                raise DomainForbiddenError("Unauthorized access to parent image asset.")
 
             old_row = conn.execute(
                 "SELECT * FROM media_assets WHERE parent_image_id = ? AND media_type = 'video'",
@@ -300,7 +297,7 @@ class MediaAssetsMixin:
             ).fetchone()
             if old_row:
                 if owner_id is not None and old_row["owner_id"] not in (None, owner_id):
-                    raise PermissionError("Unauthorized access to existing linked video asset.")
+                    raise DomainForbiddenError("Unauthorized access to existing linked video asset.")
                 replaced = dict(old_row)
                 conn.execute("DELETE FROM media_assets WHERE id = ?", (old_row["id"],))
 
@@ -345,7 +342,7 @@ class MediaAssetsMixin:
             if not row:
                 return False
             if row["is_public"]:
-                raise ValueError("Built-in public video assets cannot be deleted.")
+                raise DomainBadRequestError("Built-in public video assets cannot be deleted.")
             if owner_id is not None and row["owner_id"] != owner_id:
                 raise KeyError(f"Video for image '{parent_image_id}' not found")
             deleted_row = dict(row)
@@ -415,9 +412,9 @@ class MediaAssetsMixin:
                 continue
             parsed_path = urlparse(cleaned).path
             if ".." in parsed_path.split("/"):
-                raise ValueError("Unauthorized media asset reference.")
+                raise DomainBadRequestError("Unauthorized media asset reference.")
             if not parsed_path.startswith("/api/media/"):
-                raise ValueError("Unauthorized media asset reference.")
+                raise DomainBadRequestError("Unauthorized media asset reference.")
             local_paths.append(parsed_path)
 
         if not local_paths:
@@ -437,28 +434,28 @@ class MediaAssetsMixin:
                         (aid,),
                     ).fetchone()
                     if row is None or (not bool(row["is_public"]) and row["owner_id"] != user_id):
-                        raise ValueError("Unauthorized media asset reference.")
+                        raise DomainBadRequestError("Unauthorized media asset reference.")
                     continue
                 char_m = _CHARACTER_MEDIA_URL_RE.fullmatch(path)
                 if char_m is not None:
                     if not self.user_can_access_character(user_id, char_m.group(1)):
-                        raise ValueError("Unauthorized media asset reference.")
+                        raise DomainBadRequestError("Unauthorized media asset reference.")
                     continue
                 pers_m = _PERSONA_MEDIA_URL_RE.fullmatch(path)
                 if pers_m is not None:
                     if not self.user_can_access_persona_media(
                         user_id, pers_m.group(1), pers_m.group(2), pers_m.group(3)
                     ):
-                        raise ValueError("Unauthorized media asset reference.")
+                        raise DomainBadRequestError("Unauthorized media asset reference.")
                     continue
                 world_m = _WORLD_MEDIA_URL_RE.fullmatch(path)
                 if world_m is not None:
                     if not self.user_can_access_world_media(
                         user_id, world_m.group(1), world_m.group(2)
                     ):
-                        raise ValueError("Unauthorized media asset reference.")
+                        raise DomainBadRequestError("Unauthorized media asset reference.")
                     continue
-                raise ValueError("Unauthorized media asset reference.")
+                raise DomainBadRequestError("Unauthorized media asset reference.")
         finally:
             if own_conn:
                 conn.close()

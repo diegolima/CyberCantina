@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.auth import get_current_user, require_admin
 from app.config import settings
 from app.dependencies import get_repo
+from app.routers.error_boundary import http_error_boundary
 from app.prompts import (
     PRESET_FACTORY_DEFAULT_PROMPTS,
     PRESET_PROMPTS_METADATA,
@@ -235,7 +236,9 @@ def create_prompt_preset(
     if payload.prompts:
         base_prompts.update(payload.prompts)
 
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid prompt preset request.",
+    ):
         return repo.create_prompt_preset(
             owner_id=current_user.id,
             name=payload.name,
@@ -243,8 +246,6 @@ def create_prompt_preset(
             prompts=base_prompts,
             is_builtin=False,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.put("/api/prompts/presets/{preset_id}", response_model=PromptPresetRecord)
@@ -263,7 +264,11 @@ def update_prompt_preset(
             perms=perms,
             disallowed=disallowed,
         )
-    try:
+    with http_error_boundary(
+        not_found_detail="Prompt preset not found.",
+        bad_request_detail="Invalid prompt preset update.",
+        forbidden_detail="Cannot modify a preset owned by another user.",
+    ):
         updated = repo.update_prompt_preset(
             preset_id,
             name=payload.name,
@@ -275,12 +280,6 @@ def update_prompt_preset(
             updated.id,
             disallowed_categories=disallowed,
         ) or updated
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.delete("/api/prompts/presets/{preset_id}")
@@ -290,7 +289,10 @@ def delete_prompt_preset(
 ) -> dict[str, Any]:
     """Delete a custom prompt preset."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid prompt preset deletion.",
+        forbidden_detail="Cannot delete a preset owned by another user.",
+    ):
         deleted = repo.delete_prompt_preset(
             preset_id,
             user_id=current_user.id,
@@ -298,10 +300,6 @@ def delete_prompt_preset(
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Preset '{preset_id}' not found")
         return {"status": "deleted", "id": preset_id}
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.post("/api/prompts/presets/{preset_id}/reset", response_model=PromptPresetRecord)
@@ -311,17 +309,15 @@ def reset_prompt_preset(
 ) -> PromptPresetRecord:
     """Reset a custom prompt preset back to factory default prompt templates."""
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        not_found_detail="Prompt preset not found.",
+        bad_request_detail="Invalid prompt preset reset.",
+        forbidden_detail="Cannot reset a preset owned by another user.",
+    ):
         return repo.reset_prompt_preset(
             preset_id,
             user_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.put("/api/campaigns/{campaign_id}/prompt-preset", response_model=CampaignRecord)
@@ -343,14 +339,14 @@ def set_campaign_prompt_preset(
                 status_code=404,
                 detail=f"Preset '{payload.preset_id}' not found or access denied.",
             )
-    try:
+    with http_error_boundary(
+        not_found_detail="Campaign not found.",
+    ):
         return repo.set_campaign_prompt_preset(
             campaign_id,
             payload.preset_id,
             owner_id=current_user.id,
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/api/admin/system-prompts", response_model=SystemPromptsAdminResponse)
@@ -371,14 +367,14 @@ def update_admin_system_prompt(
     if not is_system_prompt_key(prompt_key):
         raise HTTPException(status_code=404, detail=f"System prompt '{prompt_key}' not found")
     repo = get_repo()
-    try:
+    with http_error_boundary(
+        bad_request_detail="Invalid system prompt override.",
+    ):
         repo.upsert_system_prompt_override(
             prompt_key,
             payload.template,
             updated_by=admin_user.id,
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _build_admin_system_prompts_response(repo)
 
 

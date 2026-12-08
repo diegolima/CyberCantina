@@ -6,6 +6,7 @@ import dataclasses
 import io
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -33,6 +34,7 @@ from app.providers.effective_routing import (
 )
 from app.providers.resolver import ProviderUnavailableError, attach_endpoint, resolve_endpoint
 from app.schemas.auth import AuthSessionResponse, EffectiveWarning, UserProfile
+from app.security.log_sanitize import sanitize_log_value
 from app.security.media_path import (
     PathTraversalError,
     safe_resolve_asset_file_path,
@@ -513,6 +515,23 @@ def issue_session_response(
     )
 
 
+def _resolve_media_path_or_http(
+    resolver: Callable[..., Path],
+    media_dir: str | Path | None,
+    *args: str,
+) -> Path:
+    """Resolve a media path and map security/validation failures to curated HTTP errors."""
+    base_dir = media_dir if media_dir is not None else settings.media_dir
+    try:
+        return resolver(base_dir, *args)
+    except PathTraversalError as exc:
+        logger.warning("Media path traversal rejected: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=403, detail="Access denied: invalid media path.") from exc
+    except ValueError as exc:
+        logger.warning("Invalid media path parameters: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=400, detail="Invalid media path parameters.") from exc
+
+
 def safe_resolve_media_path(
     character_id: str,
     category: str,
@@ -521,13 +540,7 @@ def safe_resolve_media_path(
     media_dir: str | Path | None = None,
 ) -> Path:
     """Safely validate and resolve a media file path to prevent directory traversal."""
-    base_dir = media_dir if media_dir is not None else settings.media_dir
-    try:
-        return safe_resolve_media_file_path(base_dir, character_id, category, filename)
-    except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _resolve_media_path_or_http(safe_resolve_media_file_path, media_dir, character_id, category, filename)
 
 
 def safe_resolve_persona_media_path(
@@ -538,13 +551,7 @@ def safe_resolve_persona_media_path(
     media_dir: str | Path | None = None,
 ) -> Path:
     """Safely validate and resolve a persona media file path to prevent directory traversal."""
-    base_dir = media_dir if media_dir is not None else settings.media_dir
-    try:
-        return safe_resolve_persona_media_file_path(base_dir, persona_id, category, filename)
-    except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _resolve_media_path_or_http(safe_resolve_persona_media_file_path, media_dir, persona_id, category, filename)
 
 
 def safe_resolve_world_media_path(
@@ -554,13 +561,7 @@ def safe_resolve_world_media_path(
     media_dir: str | Path | None = None,
 ) -> Path:
     """Safely validate and resolve a world media file path to prevent directory traversal."""
-    base_dir = media_dir if media_dir is not None else settings.media_dir
-    try:
-        return safe_resolve_world_media_file_path(base_dir, category, filename)
-    except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _resolve_media_path_or_http(safe_resolve_world_media_file_path, media_dir, category, filename)
 
 
 def safe_resolve_asset_path(
@@ -570,13 +571,7 @@ def safe_resolve_asset_path(
     media_dir: str | Path | None = None,
 ) -> Path:
     """Safely validate and resolve an asset path within media_dir/assets/{category}."""
-    base_dir = media_dir if media_dir is not None else settings.media_dir
-    try:
-        return safe_resolve_asset_file_path(base_dir, category, filename)
-    except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _resolve_media_path_or_http(safe_resolve_asset_file_path, media_dir, category, filename)
 
 
 def enforce_upload_policy(user: UserProfile, category: str) -> None:
@@ -604,15 +599,9 @@ def safe_resolve_public_character_media_path(
     media_dir: str | Path | None = None,
 ) -> Path:
     """Safely validate and resolve a shared public character media file path."""
-    base_dir = media_dir if media_dir is not None else settings.media_dir
-    try:
-        return safe_resolve_public_character_media_file_path(
-            base_dir, version_tag, seed_slug, category, filename
-        )
-    except PathTraversalError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _resolve_media_path_or_http(
+        safe_resolve_public_character_media_file_path, media_dir, version_tag, seed_slug, category, filename
+    )
 
 
 _USER_MEDIA_LOCKS: dict[str, threading.Lock] = {}
@@ -759,7 +748,8 @@ def render_webp_bytes(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid image format: {exc}") from exc
+        logger.warning("Failed processing uploaded image: %s", sanitize_log_value(str(exc)))
+        raise HTTPException(status_code=400, detail="Invalid image format.") from exc
 
 
 def format_mb(num_bytes: int) -> str:

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, UTC
 import numpy as np
 from app.db.seed_catalog import compute_seed_update_info
 from app.db.vector_store import combine_entry_text, embed_text
+from app.errors import DomainBadRequestError
 from app.schemas.character import (
     BaselinePsyche,
     CharacterRecord,
@@ -67,14 +68,14 @@ class CharactersMixin(CharacterVersionsMixin):
         try:
             if character_id is not None:
                 if conn.execute("SELECT 1 FROM characters WHERE id = ?", (c_id,)).fetchone():
-                    raise ValueError(f"Character ID '{c_id}' already exists.")
+                    raise DomainBadRequestError(f"Character ID '{c_id}' already exists.")
                 if owner_id is not None:
                     staged_row = conn.execute(
                         "SELECT user_id FROM staged_character_ownership WHERE character_id = ?",
                         (c_id,),
                     ).fetchone()
                     if staged_row and staged_row["user_id"] != owner_id:
-                        raise ValueError("Access denied for staged character ID.")
+                        raise DomainBadRequestError("Access denied for staged character ID.")
             for it in [*draft.equipped, *draft.inventory]:
                 if it.lore_id:
                     _validate_world_artifact_lore_id(conn, world_id, it.lore_id)

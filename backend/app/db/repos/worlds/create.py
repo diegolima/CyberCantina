@@ -15,6 +15,7 @@ from app.db.repos.base import (
 )
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.vector_store import combine_entry_text
+from app.errors import DomainBadRequestError
 from app.schemas.world import (
     MAX_EDGE_DISTANCE_METERS,
     OPPOSITE_COMPASS,
@@ -55,7 +56,7 @@ class WorldsCreateMixin:
             if cont.parent_container_id:
                 mapped_parent_id = cont_id_map.get(cont.parent_container_id)
                 if not mapped_parent_id:
-                    raise ValueError(
+                    raise DomainBadRequestError(
                         f"Container '{cont.name}' references missing parent '{cont.parent_container_id}'."
                     )
             ghost_coords_json = json.dumps(
@@ -114,7 +115,7 @@ class WorldsCreateMixin:
             raw_cont_id = getattr(loc, "container_id", None)
             mapped_loc_cont = cont_id_map.get(raw_cont_id) if raw_cont_id else None
             if raw_cont_id and not mapped_loc_cont:
-                raise ValueError(
+                raise DomainBadRequestError(
                     f"Location '{loc.name}' references missing container '{raw_cont_id}'."
                 )
             is_portal = 1 if (mapped_loc_cont is not None and getattr(loc, "is_entry_exit", False)) else 0

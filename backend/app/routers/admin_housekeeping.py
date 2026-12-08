@@ -7,8 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth import require_admin
 from app.dependencies import get_repo
 from app.housekeeping import (
-    JobAlreadyRunningError,
-    JobNotFoundError,
     chloromancer_scheduler,
     compute_purge_preview,
 )
@@ -51,17 +49,12 @@ async def admin_chloromancer_run_job(
 ) -> ChloromancerRunRecord:
     """Manually trigger a registered Chloromancer housekeeping job."""
     repo = get_repo()
-    try:
-        result = await chloromancer_scheduler.run_job(
-            job_id,
-            trigger="manual",
-            actor_user_id=admin.id,
-            repo=repo,
-        )
-    except JobNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except JobAlreadyRunningError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    result = await chloromancer_scheduler.run_job(
+        job_id,
+        trigger="manual",
+        actor_user_id=admin.id,
+        repo=repo,
+    )
 
     if result is None:
         raise HTTPException(status_code=500, detail=f"Job '{job_id}' returned no run record.")

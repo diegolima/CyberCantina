@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Literal
 
 from app.db.repos.base import utc_now_iso
+from app.errors import DomainBadRequestError
 
 _URGENCY_ORDER_SQL = (
     "CASE urgency WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END"
@@ -310,7 +311,7 @@ class AdminMessagesMixin:
     ) -> list[dict[str, Any]]:
         """Persist sort_order within a single urgency group without changing message revision."""
         if len(ordered_ids) != len(set(ordered_ids)):
-            raise ValueError("Duplicate message IDs in reorder payload.")
+            raise DomainBadRequestError("Duplicate message IDs in reorder payload.")
         now = now_iso or utc_now_iso()
         conn = self._connect()
         try:
@@ -328,7 +329,7 @@ class AdminMessagesMixin:
             active_set = set(active_ids)
             for mid in ordered_ids:
                 if mid not in active_set:
-                    raise ValueError(
+                    raise DomainBadRequestError(
                         f"Message '{mid}' is not an active '{urgency}' message."
                     )
 
