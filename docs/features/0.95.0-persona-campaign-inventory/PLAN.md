@@ -1,8 +1,8 @@
 ---
 feature: persona-campaign-inventory
-target_version: TBD
+target_version: 0.95.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
@@ -127,6 +127,6 @@ last_updated: 2026-12-08
 ## Stage 6: Planned Wiki Updates (Applied at Merge Time to `../cybercantina-wiki`)
 *(Deferred until merge to `main` so parallel worktrees do not collide.)*
 
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document the Persona **Inventory** live tab in the Codex, Quick-Add, Equip/Unequip secrecy auto-flip (`Public` ↔ `Secret`), manual visibility & trigger keyword overrides, mini-lore notes, and `Permanent` / `Artifact` flags.
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document how live player persona inventory items, visibility/trigger keywords, mini-lore notes, and linked World Artifacts interact with NPC discovery, gossip, and narration.
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Update any reference to Persona `"Gear"` → `"Inventory"` if present.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document the Persona **Inventory** live tab in the Codex, Quick-Add, Equip/Unequip secrecy auto-flip (`Public` ↔ `Secret`), manual visibility & trigger keyword overrides, mini-lore notes, and `Permanent` / `Artifact` flags.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document how live player persona inventory items, visibility/trigger keywords, mini-lore notes, and linked World Artifacts interact with NPC discovery, gossip, and narration.
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Update any reference to Persona `"Gear"` → `"Inventory"` if present.

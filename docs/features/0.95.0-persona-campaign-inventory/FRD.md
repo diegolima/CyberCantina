@@ -1,15 +1,15 @@
 ---
 feature: persona-campaign-inventory
-target_version: TBD
+target_version: 0.95.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Feature Requirements Document (FRD)
 ## Campaign Player Persona Inventory Management, Item Lore & Secrecy
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`v0.95.0`)
 
 ---
 
