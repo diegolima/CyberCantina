@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import type { ModelProfile } from "../../types";
 import { cloneSamplers, getSamplerPresetLabel } from "../../utils/samplerPresets";
 import { ModelPicker } from "../models/ModelPicker";
@@ -97,12 +97,14 @@ export const ChapterModelOverrideControl: React.FC<ChapterModelOverrideControlPr
   onSamplersValidityChange,
 }) => {
   const isEnabled = value != null;
+  const onSamplersValidityChangeRef = useRef(onSamplersValidityChange);
+  onSamplersValidityChangeRef.current = onSamplersValidityChange;
 
   useEffect(() => {
     if (!isEnabled) {
-      onSamplersValidityChange?.(true);
+      onSamplersValidityChangeRef.current?.(true);
     }
-  }, [isEnabled, onSamplersValidityChange]);
+  }, [isEnabled]);
 
   const handleToggle = (checked: boolean) => {
     if (disabled) return;

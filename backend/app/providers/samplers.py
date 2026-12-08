@@ -221,7 +221,7 @@ def resolve_sampler_values(
 
 
 def _ceiling_for_provider(provider_type: str, target_format: SamplerWireFormat) -> frozenset[str]:
-    if target_format == "ollama" or provider_type in ("ollama", "browser_ollama"):
+    if target_format == "ollama":
         return OLLAMA_SAMPLER_KEYS
     if provider_type == "webgpu":
         return WEBGPU_SAMPLER_KEYS
@@ -232,6 +232,24 @@ def _ceiling_for_provider(provider_type: str, target_format: SamplerWireFormat) 
     if provider_type == "nanogpt":
         return NANOGPT_SAMPLER_KEYS
     return OPENAI_COMPAT_SAMPLER_KEYS
+
+
+def _gate_dependent_wire_keys(wire: dict[str, int | float]) -> dict[str, int | float]:
+    """Ensure dependent sampler keys are never sent when their gate key was filtered out."""
+    dry_mult = wire.get("dry_multiplier")
+    if dry_mult is None or float(dry_mult) <= 0.0:
+        wire.pop("dry_base", None)
+        wire.pop("dry_allowed_length", None)
+
+    xtc_prob = wire.get("xtc_probability")
+    if xtc_prob is None or float(xtc_prob) <= 0.0:
+        wire.pop("xtc_threshold", None)
+
+    rep_val = wire.get("repetition_penalty") if "repetition_penalty" in wire else wire.get("repeat_penalty")
+    if rep_val is None or float(rep_val) == 1.0:
+        wire.pop("repeat_last_n", None)
+
+    return wire
 
 
 def resolve_wire_samplers(
@@ -264,7 +282,7 @@ def resolve_wire_samplers(
             elif key not in supported_set:
                 continue
             filtered_canonical[key] = val
-        return filtered_canonical
+        return _gate_dependent_wire_keys(filtered_canonical)
 
     is_claude = "claude" in (model or "").lower()
     ceiling = _ceiling_for_provider(provider_type, target_format)
@@ -288,4 +306,4 @@ def resolve_wire_samplers(
                 continue
         wire[wire_key] = val
 
-    return wire
+    return _gate_dependent_wire_keys(wire)

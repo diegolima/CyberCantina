@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.config import ModelProfile, settings
 from app.dependencies import _resolve_effective_clerk_profile, resolve_chapter_profile
@@ -27,6 +27,7 @@ from app.providers.samplers import (
     resolve_wire_samplers,
 )
 from app.schemas.character import BaselinePsyche, CharacterRecord, CharacterStateSnapshot, CognitionBlock
+from app.schemas.llm_tools import LlmToolDefinition
 from app.schemas.provider import ProviderModelInfo, ProviderRecord
 from app.schemas.turn import (
     CampaignRecord,
@@ -70,6 +71,15 @@ def test_sampler_normalization_and_validation() -> None:
         ProseSamplerConfig(preset="custom", dry_multiplier=float("inf"))
     with pytest.raises(ValidationError):
         ProseSamplerConfig(preset="custom", min_p=0.9)
+    with pytest.raises(ValidationError):
+        ProseSamplerConfig(preset="custom", top_p=0.01)
+    with pytest.raises(ValidationError):
+        ProseSamplerConfig(preset="custom", dry_allowed_length=0)
+    with pytest.raises(ValidationError):
+        ProseSamplerConfig(preset="custom", repeat_penalty=2.5)
+
+    # Unknown preset normalizes cleanly to default (None).
+    assert normalize_prose_samplers(ProseSamplerConfig(preset="bogus")) is None  # type: ignore[arg-type]
 
 
 def test_dependent_parameter_gating_and_provider_filtering() -> None:
@@ -139,6 +149,26 @@ def test_dependent_parameter_gating_and_provider_filtering() -> None:
         supported_parameters=("temperature", "top_p", "frequency_penalty", "repetition_penalty"),
     )
     assert set(or_wire.keys()) == {"frequency_penalty", "repetition_penalty"}
+
+    # Ollama -> OpenAI-compat fallthrough preserves repetition_penalty and OpenAI-compat ceiling.
+    ollama_oai_fallthrough = resolve_wire_samplers(
+        anti,
+        target_format="openai",
+        provider_type="ollama",
+        model="qwen2.5:14b",
+    )
+    assert "repeat_penalty" not in ollama_oai_fallthrough
+    assert ollama_oai_fallthrough["repetition_penalty"] == SAMPLER_PRESETS["anti_cliche"]["repeat_penalty"]
+
+    # Post-filter dependent-parameter gating drops orphaned base/threshold/window keys.
+    orphaned = resolve_wire_samplers(
+        anti,
+        target_format="openai",
+        provider_type="openai_compat",
+        model="custom-llm",
+        supported_parameters=("temperature", "dry_base", "dry_allowed_length", "xtc_threshold", "repeat_last_n"),
+    )
+    assert orphaned == {}
 
 
 def test_openrouter_catalog_and_resolver_supported_parameters(monkeypatch) -> None:
@@ -223,6 +253,24 @@ def test_clerk_isolation_strips_samplers(monkeypatch) -> None:
         warnings=[],
     )
     assert same_model_clerk.samplers is None
+
+    # Separate-model Clerk with accidental stale samplers also gets stripped to None.
+    separate_clerk_with_samplers = ModelProfile(
+        model="clerk-8b",
+        temperature=0.2,
+        max_tokens=768,
+        samplers=ProseSamplerConfig(preset="balanced"),
+    )
+    stripped_separate = _resolve_effective_clerk_profile(
+        clerk_src=separate_clerk_with_samplers,
+        actor=actor,
+        default_clerk=default_clerk,
+        mirror=False,
+        user_id=None,
+        clerk_from_user=False,
+        warnings=[],
+    )
+    assert stripped_separate.samplers is None
 
     # Routed clerk derivation strips samplers.
     routed_clerk = _derive_clerk_from_actor(actor, default_clerk)
@@ -325,6 +373,207 @@ async def test_openai_http_400_and_422_tiered_fallback_and_structured_isolation(
     assert "min_p" in sent_payloads[1]
     assert "min_p" not in sent_payloads[2]
     assert sent_payloads[2]["frequency_penalty"] == SAMPLER_PRESETS["anti_cliche"]["frequency_penalty"]
+
+    # complete_structured and complete_with_tools NEVER forward samplers even with an Actor profile.
+    class _StructuredOut(BaseModel):
+        verdict: str
+
+    class _StructuredAndToolsHttpClient:
+        async def post(self, url: str, headers: dict, json: dict, timeout: float):
+            sent_payloads.append(dict(json))
+            msg = (
+                {"content": "", "tool_calls": [{"id": "tc1", "function": {"name": "ping", "arguments": "{}"}}]}
+                if "tools" in json
+                else {"content": '{"verdict": "ok"}'}
+            )
+            return _FakeResp(
+                200,
+                {
+                    "choices": [{"message": msg, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                },
+            )
+
+    monkeypatch.setattr(client, "get_http_client", AsyncMock(return_value=_StructuredAndToolsHttpClient()))
+    sent_payloads.clear()
+    structured = await client.complete_structured(
+        [{"role": "user", "content": "json"}],
+        _StructuredOut,
+        profile=profile,
+    )
+    assert structured.verdict == "ok"
+    assert len(sent_payloads) == 1
+    assert not any(
+        k in sent_payloads[0]
+        for k in ("min_p", "frequency_penalty", "repetition_penalty", "dry_multiplier")
+    )
+
+    sent_payloads.clear()
+    tool_res = await client.complete_with_tools(
+        [{"role": "user", "content": "use tool"}],
+        [LlmToolDefinition(name="ping", description="ping", parameters={"type": "object", "properties": {}})],
+        profile=profile,
+    )
+    assert len(tool_res.tool_calls) == 1
+    assert len(sent_payloads) == 1
+    assert not any(
+        k in sent_payloads[0]
+        for k in ("min_p", "frequency_penalty", "repetition_penalty", "dry_multiplier")
+    )
+
+
+@pytest.mark.asyncio
+async def test_openai_stream_combined_retries_ollama_and_relay_gates(monkeypatch) -> None:
+    stream_payloads: list[dict] = []
+
+    class _FakeStreamResp:
+        def __init__(self, status_code: int, body: dict | list[bytes]) -> None:
+            self.status_code = status_code
+            self._body = body
+            self._raw = json.dumps(body).encode("utf-8") if isinstance(body, dict) else b"".join(body)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aread(self) -> bytes:
+            return self._raw
+
+        async def aiter_lines(self):
+            assert isinstance(self._body, list)
+            for chunk in self._body:
+                yield chunk.decode("utf-8").rstrip("\r\n")
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"HTTP {self.status_code}",
+                    request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+                    response=httpx.Response(self.status_code, content=self._raw),
+                )
+
+    class _FakeStreamClient:
+        def stream(self, method: str, url: str, headers: dict, json: dict, timeout: float):
+            stream_payloads.append(dict(json))
+            if "stream_options" in json:
+                return _FakeStreamResp(400, {"error": "Unsupported parameter: stream_options"})
+            if "reasoning" in json:
+                return _FakeStreamResp(400, {"error": "Unsupported reasoning parameter"})
+            if "dry_multiplier" in json or "repeat_last_n" in json:
+                return _FakeStreamResp(422, {"detail": "Opaque validation error"})
+            if "min_p" in json or "repetition_penalty" in json:
+                return _FakeStreamResp(400, {"error": "Bad request"})
+            if "frequency_penalty" in json or "top_p" in json:
+                return _FakeStreamResp(422, {"detail": "Still rejected"})
+            return _FakeStreamResp(
+                200,
+                [
+                    b'data: {"choices":[{"delta":{"content":"Streamed ok"}}]}\n',
+                    b'data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n',
+                    b"data: [DONE]\n",
+                ],
+            )
+
+    monkeypatch.setattr(
+        "app.engine.llm.discovery_and_target.resolve_system_profile",
+        lambda _p, _r: ResolvedEndpoint(
+            provider_id="p_or",
+            type="openrouter",
+            root_url="https://openrouter.ai/api/v1",
+            bearer_token="k",
+        ),
+    )
+    client = LLMClient()
+    monkeypatch.setattr(client, "get_http_client", AsyncMock(return_value=_FakeStreamClient()))
+    custom_all_tiers = ModelProfile(
+        provider_id="p_or",
+        model="custom/strict",
+        samplers=ProseSamplerConfig(
+            preset="custom",
+            top_p=0.9,
+            min_p=0.05,
+            frequency_penalty=0.1,
+            repeat_penalty=1.05,
+        ),
+    )
+    chunks = [
+        c
+        async for c in client.stream_chat(
+            [{"role": "user", "content": "narrate"}],
+            profile=custom_all_tiers,
+            disable_reasoning=True,
+            apply_samplers=True,
+        )
+    ]
+    assert "".join(chunks) == "Streamed ok"
+    # stream_options (1) + reasoning ({effort:none}->{exclude:true}->pop = 2) + Tier 2 (1) + Tier 3 (1) = 5 stripped steps (6 requests inside range(8))
+    assert len(stream_payloads) == 6
+    assert "temperature" in stream_payloads[-1]
+    assert "max_tokens" in stream_payloads[-1]
+    assert not any(k in stream_payloads[-1] for k in ("min_p", "repetition_penalty", "frequency_penalty", "top_p"))
+
+    # Native Ollama streaming respects apply_samplers gate.
+    ollama_payloads: list[dict] = []
+
+    class _FakeOllamaStreamClient:
+        def stream(self, method: str, url: str, headers: dict, json: dict, timeout: float):
+            ollama_payloads.append(dict(json))
+            return _FakeStreamResp(
+                200,
+                [b'{"message":{"content":"Ollama ok"},"done":true,"done_reason":"stop"}\n'],
+            )
+
+    monkeypatch.setattr(
+        "app.engine.llm.discovery_and_target.resolve_system_profile",
+        lambda _p, _r: ResolvedEndpoint(
+            provider_id="p_ol",
+            type="ollama",
+            root_url="http://localhost:11434",
+        ),
+    )
+    monkeypatch.setattr(client, "get_http_client", AsyncMock(return_value=_FakeOllamaStreamClient()))
+    ol_profile = ModelProfile(
+        provider_id="p_ol",
+        model="qwen2.5:14b",
+        samplers=ProseSamplerConfig(preset="anti_cliche"),
+    )
+    _ = [c async for c in client.stream_chat([{"role": "user", "content": "hi"}], profile=ol_profile, apply_samplers=False)]
+    _ = [c async for c in client.stream_chat([{"role": "user", "content": "hi"}], profile=ol_profile, apply_samplers=True)]
+    assert "repeat_penalty" not in ollama_payloads[0]["options"]
+    assert ollama_payloads[1]["options"]["repeat_penalty"] == SAMPLER_PRESETS["anti_cliche"]["repeat_penalty"]
+    assert "dry_multiplier" not in ollama_payloads[1]["options"]
+
+    # Relay streaming forwards canonical samplers (keeping repeat_penalty) only when apply_samplers=True.
+    relay_calls: list[dict] = []
+
+    class _FakeRelayHub:
+        async def stream(self, **kwargs):
+            relay_calls.append(dict(kwargs))
+            yield "Relay ok"
+
+    monkeypatch.setattr(
+        "app.engine.llm.discovery_and_target.resolve_system_profile",
+        lambda _p, _r: ResolvedEndpoint(
+            provider_id="p_rel",
+            type="browser_ollama",
+            root_url="http://localhost:11434",
+            credential_storage="browser",
+        ),
+    )
+    monkeypatch.setattr("app.engine.llm_client.local_relay_hub", _FakeRelayHub(), raising=False)
+    monkeypatch.setattr("app.engine.llm.transport_relay.local_relay_hub", _FakeRelayHub())
+    rel_profile = ModelProfile(
+        provider_id="p_rel",
+        model="llama3.1:8b",
+        samplers=ProseSamplerConfig(preset="balanced"),
+    )
+    _ = [c async for c in client.stream_chat([{"role": "user", "content": "hi"}], profile=rel_profile, apply_samplers=False)]
+    _ = [c async for c in client.stream_chat([{"role": "user", "content": "hi"}], profile=rel_profile, apply_samplers=True)]
+    assert "samplers" not in relay_calls[0]
+    assert relay_calls[1]["samplers"]["repeat_penalty"] == SAMPLER_PRESETS["balanced"]["repeat_penalty"]
+    assert relay_calls[1]["samplers"]["dry_multiplier"] == SAMPLER_PRESETS["balanced"]["dry_multiplier"]
 
 
 @pytest.mark.asyncio
@@ -469,3 +718,49 @@ async def test_phase4_prose_and_chapter_novelizer_pass_apply_samplers(monkeypatc
     ]
     assert any(e.get("event") == "delta" for e in chap_events)
     assert calls[-1]["apply_samplers"] is True
+
+    # Minimal-signature fake without apply_samplers still works via inspect.signature guard.
+    class _MinimalLLM:
+        async def stream_chat(self, messages, *, profile=None, disable_reasoning=False):
+            yield "Minimal ok."
+
+        async def complete_structured(self, *args, **kwargs):
+            raise RuntimeError("skip metadata")
+
+    minimal_llm = _MinimalLLM()
+    monkeypatch.setattr("app.engine.phase4_prose.llm_client", minimal_llm)
+    if "app.engine.phase3_actor" in _sys.modules:
+        monkeypatch.setattr(_sys.modules["app.engine.phase3_actor"], "llm_client", minimal_llm)
+
+    min_p4 = [
+        ev
+        async for ev in stream_phase4_prose(
+            messages=[{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+            user_message="hi",
+            character=char,
+            previous_state=state,
+            active_location=loc,
+            neighbors=[],
+            recalled_items=[],
+            pre_turn=pre,
+            profile=actor_prof,
+            is_narrator=True,
+        )
+    ]
+    assert any(e.get("event") == "prose_delta" for e in min_p4)
+
+    min_chap = [
+        ev
+        async for ev in stream_chapter_novelization(
+            [turn],
+            bundle,
+            world_name="Test World",
+            chapter_number=1,
+            chapter_profile=actor_prof,
+            clerk_profile=ModelProfile(model="clerk"),
+            chapter_max_tokens=1024,
+            resolved_prompts={},
+            llm=minimal_llm,  # type: ignore[arg-type]
+        )
+    ]
+    assert any(e.get("event") == "delta" for e in min_chap)

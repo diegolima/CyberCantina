@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import type {
   ProseSamplerConfig,
@@ -81,10 +81,12 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
   }, []);
 
   const invalidCount = Object.keys(invalidFields).length;
+  const onValidityChangeRef = useRef(onValidityChange);
+  onValidityChangeRef.current = onValidityChange;
 
   useEffect(() => {
-    onValidityChange?.(invalidCount === 0);
-  }, [invalidCount, onValidityChange]);
+    onValidityChangeRef.current?.(invalidCount === 0);
+  }, [invalidCount]);
 
   const handleSelectPreset = (presetId: SamplerPresetId) => {
     if (disabled) return;

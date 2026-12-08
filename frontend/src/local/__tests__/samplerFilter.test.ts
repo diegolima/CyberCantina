@@ -1,20 +1,50 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runBrowserOllamaChat } from "../ollamaDriver";
 import { runRemoteProviderChat } from "../remoteProviderDriver";
+import { WebGpuDriver } from "../webgpuDriver";
 import {
   extractSupportedParameters,
   filterOllamaSamplers,
   filterOpenAiSamplers,
   filterWebGpuSamplers,
+  parseAiHordeModels,
+  parseOpenRouterModels,
   stripNextSamplerTier,
 } from "../samplerFilter";
 
 describe("samplerFilter", () => {
-  it("extracts supported_parameters cleanly", () => {
+  it("extracts supported_parameters cleanly and parses OpenRouter / AI Horde models", () => {
     expect(
       extractSupportedParameters({ supported_parameters: ["temperature", " min_p ", 42, ""] })
     ).toEqual(["temperature", "min_p"]);
     expect(extractSupportedParameters({})).toBeUndefined();
+
+    const orModels = parseOpenRouterModels(
+      {
+        data: [
+          {
+            id: "anthropic/claude-3.7-sonnet",
+            context_length: 200000,
+            architecture: { modality: "text->text" },
+            supported_parameters: ["temperature", "top_p", "top_k"],
+          },
+        ],
+      },
+      () => false
+    );
+    expect(orModels[0].supported_parameters).toEqual(["temperature", "top_p", "top_k"]);
+
+    const hordeModels = parseAiHordeModels(
+      [
+        {
+          id: "koboldcpp/L3-8B",
+          workers: 2,
+          supported_parameters: ["min_p", "dry_multiplier"],
+        },
+      ],
+      () => false
+    );
+    expect(hordeModels[0].supported_parameters).toEqual(["min_p", "dry_multiplier"]);
   });
 
   it("applies dependent-parameter gating and driver wire mapping", () => {
@@ -220,5 +250,195 @@ describe("browser drivers sampler integration", () => {
     expect(seenPayloads[1]).toHaveProperty("min_p", 0.06);
     expect(seenPayloads[2]).not.toHaveProperty("min_p");
     expect(seenPayloads[2]).toHaveProperty("frequency_penalty", 0.2);
+  });
+
+  it("handles remote Ollama native branch, /v1 fallback, streaming 3-tier 422/400, and WebGpuDriver", async () => {
+    const urlsAndBodies: Array<{ url: string; body: Record<string, any> }> = [];
+    let allowNative = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        urlsAndBodies.push({ url, body });
+        if (url.endsWith("/api/chat")) {
+          if (allowNative) {
+            return new Response(
+              JSON.stringify({ message: { content: "native ok" }, done: true, done_reason: "stop" }),
+              { status: 200 }
+            );
+          }
+          return new Response("native unsupported", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "oai ok" }, finish_reason: "stop" }] }),
+          { status: 200 }
+        );
+      })
+    );
+
+    const nativeRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r3",
+        driver: "ollama",
+        mode: "complete",
+        base_url: "http://localhost:11434",
+        model: "qwen2.5:14b",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 256,
+          samplers: { repeat_penalty: 1.05, dry_multiplier: 0.6 },
+        },
+      },
+      null,
+      () => {}
+    );
+    expect(nativeRes.content).toBe("native ok");
+    expect(urlsAndBodies[0].body.options).toHaveProperty("repeat_penalty", 1.05);
+    expect(urlsAndBodies[0].body.options).not.toHaveProperty("dry_multiplier");
+
+    urlsAndBodies.length = 0;
+    allowNative = false;
+    const fallbackRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r4",
+        driver: "ollama",
+        mode: "complete",
+        base_url: "http://localhost:11434",
+        model: "qwen2.5:14b",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 256,
+          samplers: { repeat_penalty: 1.05, dry_multiplier: 0.6 },
+        },
+      },
+      null,
+      () => {}
+    );
+    expect(fallbackRes.content).toBe("oai ok");
+    expect(urlsAndBodies[1].url).toContain("/v1/chat/completions");
+    expect(urlsAndBodies[1].body).toHaveProperty("repetition_penalty", 1.05);
+    expect(urlsAndBodies[1].body).toHaveProperty("dry_multiplier", 0.6);
+
+    // Streaming opaque 422 / 400 across all 3 tiers + stream_options
+    const streamPayloads: Record<string, any>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        streamPayloads.push(body);
+        if ("stream_options" in body) {
+          return new Response(JSON.stringify({ error: "stream_options unsupported" }), { status: 400 });
+        }
+        if ("dry_multiplier" in body) {
+          return new Response("Opaque validation failure", { status: 422 });
+        }
+        if ("min_p" in body) {
+          return new Response("Opaque error", { status: 400 });
+        }
+        if ("frequency_penalty" in body) {
+          return new Response("Still rejected", { status: 422 });
+        }
+        const sse = [
+          'data: {"choices":[{"delta":{"content":"streamed ok"}}]}\n\n',
+          'data: {"choices":[{"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ].join("");
+        return new Response(sse, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      })
+    );
+    const streamChunks: string[] = [];
+    const streamRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r5",
+        driver: "openai_compat",
+        mode: "stream",
+        base_url: "https://api.example.com/v1",
+        model: "gpt-custom",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 256,
+          samplers: {
+            top_p: 0.9,
+            min_p: 0.05,
+            frequency_penalty: 0.2,
+            repeat_penalty: 1.05,
+            dry_multiplier: 0.8,
+          },
+        },
+      },
+      "sk-test",
+      (d) => streamChunks.push(d)
+    );
+    expect(streamRes.content).toBe("streamed ok");
+    expect(streamChunks).toEqual(["streamed ok"]);
+    expect(streamPayloads).toHaveLength(5);
+    expect(streamPayloads[4]).toHaveProperty("temperature", 0.75);
+    expect(streamPayloads[4]).toHaveProperty("max_tokens", 256);
+
+    // WebGpuDriver filters samplers via filterWebGpuSamplers
+    const seenWebGpuCalls: Record<string, any>[] = [];
+    const fakeEngine = {
+      setInitProgressCallback: () => {},
+      reload: async () => {},
+      unload: async () => {},
+      interruptGenerate: () => {},
+      chat: {
+        completions: {
+          create: async (opts: Record<string, any>) => {
+            seenWebGpuCalls.push(opts);
+            return {
+              choices: [{ message: { content: "webgpu ok" }, finish_reason: "stop" }],
+              usage: { prompt_tokens: 4, completion_tokens: 2 },
+            };
+          },
+        },
+      },
+    };
+    const driver = new WebGpuDriver({
+      checkAdapter: async () => ({ supported: true, adapterInfo: "fake" } as any),
+      createWorker: () => ({ terminate: () => {} }) as unknown as Worker,
+      createEngine: async () => fakeEngine as any,
+      now: () => 100,
+    });
+    const wgRes = await driver.run(
+      {
+        type: "llm.request",
+        request_id: "r6",
+        driver: "webgpu",
+        mode: "complete",
+        base_url: "",
+        model: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 128,
+          samplers: {
+            top_p: 0.9,
+            min_p: 0.05,
+            frequency_penalty: 0.1,
+            repeat_penalty: 1.04,
+            dry_multiplier: 0.6,
+          },
+        },
+      },
+      () => {}
+    );
+    expect(wgRes.content).toBe("webgpu ok");
+    expect(seenWebGpuCalls[0]).toMatchObject({
+      top_p: 0.9,
+      frequency_penalty: 0.1,
+      repetition_penalty: 1.04,
+    });
+    expect(seenWebGpuCalls[0]).not.toHaveProperty("min_p");
+    expect(seenWebGpuCalls[0]).not.toHaveProperty("dry_multiplier");
   });
 });

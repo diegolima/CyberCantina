@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { SamplerFieldSpec } from "../../utils/samplerPresets";
 import { InfoTooltip } from "../shared/InfoTooltip";
@@ -51,6 +51,9 @@ export const NullableSamplerSlider: React.FC<NullableSamplerSliderProps> = ({
   const parsed = parseSamplerDraft(draft, spec);
   const isValid = Boolean(unsupportedReason) || trimmed === "" || parsed !== null;
 
+  const onValidityChangeRef = useRef(onValidityChange);
+  onValidityChangeRef.current = onValidityChange;
+
   useEffect(() => {
     if (!focused) {
       setDraft(isSet ? formatSamplerValue(value, spec) : "");
@@ -58,8 +61,8 @@ export const NullableSamplerSlider: React.FC<NullableSamplerSliderProps> = ({
   }, [isSet, value, focused, spec]);
 
   useEffect(() => {
-    onValidityChange?.(isValid);
-  }, [isValid, onValidityChange]);
+    onValidityChangeRef.current?.(isValid);
+  }, [isValid]);
 
   const effectiveDisabled = disabled || Boolean(unsupportedReason);
   const rangeValue = isSet ? value : spec.defaultAnchor;

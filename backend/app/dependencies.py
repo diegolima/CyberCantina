@@ -218,6 +218,8 @@ def _resolve_effective_clerk_profile(
                 "samplers": None,
             }
         )
+    if clerk.samplers is not None:
+        clerk = clerk.model_copy(update={"samplers": None})
     return clerk
 
 

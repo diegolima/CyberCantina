@@ -15,6 +15,7 @@ import {
   getSamplerCapabilities,
   getUnsupportedActiveSamplers,
 } from "../../../utils/samplerPresets";
+import { ChapterModelOverrideControl } from "../../auth/ChapterModelOverrideControl";
 import { ProvidersProvider } from "../../providers/ProvidersContext";
 import { ProseSamplerControl } from "../ProseSamplerControl";
 
@@ -169,6 +170,51 @@ describe("samplerPresets & profilePreferences canonicalization", () => {
     ).toBe(true);
   });
 
+  it("detects model_routing rule sampler changes and deep-clones rule samplers on draft extraction", () => {
+    const settings = makeProfileSettings();
+    settings.default_model_routing = {
+      enabled: true,
+      classifier_profile: null,
+      fallback_rule_id: null,
+      rules: [
+        {
+          id: "r1",
+          name: "Action",
+          description: "Combat scenes",
+          scope: "actor_only",
+          fast_trigger_keywords: ["sword"],
+          fast_trigger_narrative_modes: [],
+          confidence_threshold: 0.7,
+          enabled: true,
+          actor_profile: {
+            provider_id: "prov-1",
+            model: "qwen2.5:14b",
+            temperature: 0.75,
+            max_tokens: 1024,
+            timeout_seconds: 120,
+            samplers: { preset: "balanced", ...SAMPLER_PRESETS.balanced },
+          },
+          clerk_profile: null,
+        },
+      ],
+    };
+    settings.effective_model_routing = settings.default_model_routing;
+    const draftA = extractDraftFromProfileSettings(settings);
+    const draftB = extractDraftFromProfileSettings(settings);
+    draftB.modelRouting.rules[0].actor_profile.samplers = {
+      preset: "custom",
+      dry_multiplier: 0.9,
+    };
+    expect(settings.default_model_routing.rules[0].actor_profile.samplers?.preset).toBe(
+      "balanced"
+    );
+    expect(
+      serializeProfileModelPayload(buildUserModelSettingsPayload(draftA, settings))
+    ).not.toBe(
+      serializeProfileModelPayload(buildUserModelSettingsPayload(draftB, settings))
+    );
+  });
+
   it("reports provider capability notices accurately", () => {
     const ollamaCaps = getSamplerCapabilities({
       providerType: "ollama",
@@ -224,5 +270,34 @@ describe("ProseSamplerControl SSR", () => {
       formatSamplersSummary({ preset: "balanced", ...SAMPLER_PRESETS.balanced })
     );
     expect(html).toContain("Unsupported");
+
+    const claudeHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ProseSamplerControl
+          value={{ preset: "grounded", ...SAMPLER_PRESETS.grounded }}
+          onChange={vi.fn()}
+          providerType="openrouter"
+          model="anthropic/claude-3.7-sonnet"
+        />
+      </ProvidersProvider>
+    );
+    expect(claudeHtml).toContain("Claude omits Top-P when Temperature is set");
+
+    const inheritHintHtml = ReactDOMServer.renderToStaticMarkup(
+      <ChapterModelOverrideControl
+        idPrefix="test-chap"
+        value={null}
+        fallbackProfile={{
+          provider_id: "prov-1",
+          model: "qwen2.5:14b",
+          temperature: 0.75,
+          max_tokens: 1024,
+          timeout_seconds: 120,
+          samplers: { preset: "anti_cliche" },
+        }}
+        onChange={vi.fn()}
+      />
+    );
+    expect(inheritHintHtml).toContain("inherit your Primary Actor preset (Anti-Cliché)");
   });
 });
