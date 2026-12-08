@@ -10,6 +10,8 @@ export interface DisclosureSectionProps {
   /** Auto-expand as soon as something inside becomes invalid. */
   forceOpenOnInvalid?: boolean;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: React.ReactNode;
 }
 
@@ -20,9 +22,20 @@ export const DisclosureSection: React.FC<DisclosureSectionProps> = ({
   invalidCount = 0,
   forceOpenOnInvalid = true,
   defaultOpen = false,
+  open: controlledOpen,
+  onOpenChange,
   children,
 }) => {
-  const [open, setOpen] = useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(open) : next;
+    if (controlledOpen === undefined) {
+      setInternalOpen(resolved);
+    }
+    onOpenChange?.(resolved);
+  };
 
   useEffect(() => {
     if (forceOpenOnInvalid && invalidCount > 0) setOpen(true);

@@ -62,6 +62,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
 }) => {
   const providerStore = useProviders();
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [chapterSamplersValid, setChapterSamplersValid] = useState(true);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -155,6 +156,13 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
               setAppSettingsForm({
                 ...appSettingsForm,
                 actor_profile: { ...appSettingsForm.actor_profile, context_size: v },
+              })
+            }
+            actorSamplers={appSettingsForm.actor_profile.samplers ?? null}
+            onActorSamplers={(v) =>
+              setAppSettingsForm({
+                ...appSettingsForm,
+                actor_profile: { ...appSettingsForm.actor_profile, samplers: v },
               })
             }
             clerkSelection={{
@@ -573,6 +581,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                     value={appSettingsForm.chapter_actor_profile ?? null}
                     fallbackProfile={appSettingsForm.actor_profile}
                     systemOnly={true}
+                    onSamplersValidityChange={setChapterSamplersValid}
                     onChange={(next) =>
                       setAppSettingsForm({
                         ...appSettingsForm,
@@ -660,6 +669,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
               disabled={
                 savingSettings ||
                 modelsDeckInvalid > 0 ||
+                !chapterSamplersValid ||
                 (providerStore.providers.length > 0 &&
                   (!appSettingsForm.actor_profile.provider_id ||
                     !appSettingsForm.actor_profile.model ||

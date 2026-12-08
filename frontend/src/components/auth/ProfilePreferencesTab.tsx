@@ -22,12 +22,15 @@ import { ModelRoutingPanel } from "./ModelRoutingPanel";
 import {
   buildUserModelSettingsPayload,
   canAutoSaveProfileModels,
+  createInitialProfileDraft,
   extractDraftFromProfileSettings,
   formatModelWarningMessage,
+  isActorProfileOverridden,
   ProfileModelDraft,
   ProfilePrefSubTab,
   serializeProfileModelPayload,
 } from "../../utils/profilePreferences";
+import { cloneSamplers } from "../../utils/samplerPresets";
 import { ModelDeck } from "../models/ModelDeck";
 import {
   DEFAULT_ACTOR_CONTEXT_SIZE,
@@ -56,47 +59,10 @@ export interface ProfilePreferencesTabProps {
 
 type AutoSaveState = "idle" | "saving" | "saved" | "paused" | "error";
 
-const INITIAL_DRAFT: ProfileModelDraft = {
-  actorProviderId: null,
-  actorModel: "",
-  actorTemp: 0.75,
-  actorTokens: 1024,
-  actorKeepAlive: 30,
-  actorContextSize: DEFAULT_ACTOR_CONTEXT_SIZE,
-  clerkProviderId: null,
-  clerkModel: "",
-  clerkTemp: 0.2,
-  clerkTokens: 768,
-  clerkKeepAlive: 30,
-  clerkContextSize: DEFAULT_CLERK_CONTEXT_SIZE,
-  clerkMirrorsActor: false,
-  clerkRunOnCpu: false,
-  workingMemoryTurns: 12,
-  minWorkingMemoryTurns: 4,
-  lodSummaryChunks: 6,
-  lodImportanceBonus: 2,
-  zone2BudgetSharePct: 45,
-  recallBudgetProseTokens: 450,
-  recallBudgetCognitionTokens: 450,
-  maxSceneFlags: 10,
-  agentDispatchMode: "sequential",
-  personaDisclosureMode: "llm_intent",
-  gmModelRole: "primary",
-  gmTemperature: 0.5,
-  gmMaxTokens: 1024,
-  gmToolsEnabled: false,
-  chapterActorProfile: null,
-  chapterMaxTokens: 4096,
-  chapterContextSize: null,
-  chapterTemperature: 0.7,
-  activePromptPresetId: null,
-  modelRouting: {
-    enabled: false,
-    classifier_profile: null,
-    fallback_rule_id: null,
-    rules: [],
-  },
-};
+const INITIAL_DRAFT: ProfileModelDraft = createInitialProfileDraft(
+  DEFAULT_ACTOR_CONTEXT_SIZE,
+  DEFAULT_CLERK_CONTEXT_SIZE
+);
 
 const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorValues = {
   workingMemoryTurns: 12,
@@ -412,6 +378,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
         actorTokens: def.max_tokens,
         actorKeepAlive: def.keep_alive_minutes ?? 30,
         actorContextSize: def.context_size ?? DEFAULT_ACTOR_CONTEXT_SIZE,
+        actorSamplers: cloneSamplers(def.samplers),
       },
       { immediate: true }
     );
@@ -435,16 +402,11 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     );
   };
 
-  const isActorOverridden =
-    !!modelSettings?.user_actor_profile ||
-    draft.actorModel !== modelSettings?.default_actor_profile.model ||
-    (draft.actorProviderId ?? null) !==
-      (modelSettings?.default_actor_profile.provider_id ?? null) ||
-    draft.actorTemp !== modelSettings?.default_actor_profile.temperature ||
-    draft.actorTokens !== modelSettings?.default_actor_profile.max_tokens ||
-    draft.actorContextSize !==
-      (modelSettings?.default_actor_profile.context_size ??
-        DEFAULT_ACTOR_CONTEXT_SIZE);
+  const isActorOverridden = isActorProfileOverridden(
+    modelSettings,
+    draft,
+    DEFAULT_ACTOR_CONTEXT_SIZE
+  );
 
   const isClerkOverridden =
     !!modelSettings?.user_clerk_profile ||
@@ -818,6 +780,8 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
                 onActorKeepAlive={(v) => updateDraft({ actorKeepAlive: v })}
                 actorContextSize={draft.actorContextSize}
                 onActorContextSize={(v) => updateDraft({ actorContextSize: v })}
+                actorSamplers={draft.actorSamplers}
+                onActorSamplers={(v) => updateDraft({ actorSamplers: v }, { immediate: true })}
                 actorOverridden={isActorOverridden}
                 onResetActor={handleResetActor}
                 clerkSelection={{
@@ -974,7 +938,16 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
             isLocked={isLocked}
             clerkMirrorsActor={draft.clerkMirrorsActor}
             singleUserMode={singleUserMode}
-            defaultActorProfile={modelSettings?.effective_actor_profile ?? null}
+            defaultActorProfile={
+              modelSettings
+                ? {
+                    ...modelSettings.effective_actor_profile,
+                    provider_id: draft.actorProviderId,
+                    model: draft.actorModel,
+                    samplers: draft.actorSamplers,
+                  }
+                : null
+            }
             onChangeField={(key, val, opts) =>
               updateDraft({ [key]: val } as Partial<ProfileModelDraft>, opts)
             }

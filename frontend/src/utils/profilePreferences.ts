@@ -5,8 +5,10 @@ import type {
   ModelProfile,
   ModelRoutingConfig,
   ProfileModelSettingsResponse,
+  ProseSamplerConfig,
   UserModelSettingsPayload,
 } from "../types";
+import { canonicalizeSamplers, cloneSamplers, samplersEqual } from "./samplerPresets";
 
 export type ProfileTopTab = "appearance" | "preferences" | "account";
 export type ProfilePrefSubTab = "providers" | "models" | "prompts" | "behavior";
@@ -30,6 +32,7 @@ export interface ProfileModelDraft {
   actorTokens: number;
   actorKeepAlive: number;
   actorContextSize: number;
+  actorSamplers: ProseSamplerConfig | null;
   clerkProviderId: string | null;
   clerkModel: string;
   clerkTemp: number;
@@ -67,6 +70,50 @@ export const EMPTY_MODEL_ROUTING_CONFIG: ModelRoutingConfig = {
   rules: [],
 };
 
+/** Create an empty initial ProfileModelDraft before profile settings finish loading. */
+export function createInitialProfileDraft(
+  actorContextSize = FALLBACK_ACTOR_CONTEXT_SIZE,
+  clerkContextSize = FALLBACK_CLERK_CONTEXT_SIZE
+): ProfileModelDraft {
+  return {
+    actorProviderId: null,
+    actorModel: "",
+    actorTemp: 0.75,
+    actorTokens: 1024,
+    actorKeepAlive: 30,
+    actorContextSize,
+    actorSamplers: null,
+    clerkProviderId: null,
+    clerkModel: "",
+    clerkTemp: 0.2,
+    clerkTokens: 768,
+    clerkKeepAlive: 30,
+    clerkContextSize,
+    clerkMirrorsActor: false,
+    clerkRunOnCpu: false,
+    workingMemoryTurns: 12,
+    minWorkingMemoryTurns: 4,
+    lodSummaryChunks: 6,
+    lodImportanceBonus: 2,
+    zone2BudgetSharePct: 45,
+    recallBudgetProseTokens: 450,
+    recallBudgetCognitionTokens: 450,
+    maxSceneFlags: 10,
+    agentDispatchMode: "sequential",
+    personaDisclosureMode: "llm_intent",
+    gmModelRole: "primary",
+    gmTemperature: 0.5,
+    gmMaxTokens: 1024,
+    gmToolsEnabled: false,
+    chapterActorProfile: null,
+    chapterMaxTokens: 4096,
+    chapterContextSize: null,
+    chapterTemperature: 0.7,
+    activePromptPresetId: null,
+    modelRouting: { ...EMPTY_MODEL_ROUTING_CONFIG, rules: [] },
+  };
+}
+
 function cloneModelRouting(cfg?: ModelRoutingConfig | null): ModelRoutingConfig {
   if (!cfg) {
     return {
@@ -84,7 +131,10 @@ function cloneModelRouting(cfg?: ModelRoutingConfig | null): ModelRoutingConfig 
       ...r,
       fast_trigger_keywords: [...(r.fast_trigger_keywords ?? [])],
       fast_trigger_narrative_modes: [...(r.fast_trigger_narrative_modes ?? [])],
-      actor_profile: { ...r.actor_profile },
+      actor_profile: {
+        ...r.actor_profile,
+        samplers: cloneSamplers(r.actor_profile.samplers),
+      },
       clerk_profile: r.clerk_profile ? { ...r.clerk_profile } : null,
     })),
   };
@@ -211,6 +261,7 @@ export function extractDraftFromProfileSettings(
       activeActor.context_size ??
       data.default_actor_profile.context_size ??
       FALLBACK_ACTOR_CONTEXT_SIZE,
+    actorSamplers: cloneSamplers(activeActor.samplers),
     clerkProviderId: activeClerk.provider_id ?? null,
     clerkModel: activeClerk.model,
     clerkTemp: activeClerk.temperature,
@@ -286,7 +337,7 @@ export function extractDraftFromProfileSettings(
       const src = useDefaults
         ? data.default_chapter_actor_profile
         : (data.user_chapter_actor_profile ?? data.default_chapter_actor_profile);
-      return src ? { ...src } : null;
+      return src ? { ...src, samplers: cloneSamplers(src.samplers) } : null;
     })(),
     chapterMaxTokens: useDefaults
       ? (data.default_chapter_max_tokens ?? 4096)
@@ -320,6 +371,7 @@ export function buildUserModelSettingsPayload(
       max_tokens: draft.actorTokens,
       keep_alive_minutes: draft.actorKeepAlive,
       context_size: draft.actorContextSize,
+      samplers: canonicalizeSamplers(draft.actorSamplers),
     },
     clerk_profile: {
       ...settings.effective_clerk_profile,
@@ -348,7 +400,10 @@ export function buildUserModelSettingsPayload(
     gm_max_tokens: draft.gmMaxTokens,
     gm_tools_enabled: draft.gmToolsEnabled,
     chapter_actor_profile: draft.chapterActorProfile
-      ? { ...draft.chapterActorProfile }
+      ? {
+          ...draft.chapterActorProfile,
+          samplers: canonicalizeSamplers(draft.chapterActorProfile.samplers),
+        }
       : null,
     chapter_max_tokens: draft.chapterMaxTokens,
     chapter_context_size: draft.chapterContextSize,
@@ -371,6 +426,7 @@ export function serializeProfileModelPayload(
           keep_alive_minutes: payload.actor_profile.keep_alive_minutes ?? 30,
           context_size:
             payload.actor_profile.context_size ?? FALLBACK_ACTOR_CONTEXT_SIZE,
+          samplers: canonicalizeSamplers(payload.actor_profile.samplers),
         }
       : null,
     clerk_profile: payload.clerk_profile
@@ -405,6 +461,7 @@ export function serializeProfileModelPayload(
       ? {
           provider_id: payload.chapter_actor_profile.provider_id ?? null,
           model: payload.chapter_actor_profile.model,
+          samplers: canonicalizeSamplers(payload.chapter_actor_profile.samplers),
         }
       : null,
     chapter_max_tokens: payload.chapter_max_tokens ?? null,
@@ -451,6 +508,39 @@ export function canAutoSaveProfileModels(opts: {
     }
   }
   return true;
+}
+
+/** Determine whether the user's Actor profile differs from system defaults. */
+export function isActorProfileOverridden(
+  modelSettings: ProfileModelSettingsResponse | null,
+  draft: ProfileModelDraft,
+  fallbackActorContextSize = FALLBACK_ACTOR_CONTEXT_SIZE
+): boolean {
+  if (!modelSettings) return false;
+  const def = modelSettings.default_actor_profile;
+  return (
+    Boolean(modelSettings.user_actor_profile) ||
+    draft.actorModel !== def.model ||
+    (draft.actorProviderId ?? null) !== (def.provider_id ?? null) ||
+    draft.actorTemp !== def.temperature ||
+    draft.actorTokens !== def.max_tokens ||
+    draft.actorContextSize !== (def.context_size ?? fallbackActorContextSize) ||
+    !samplersEqual(draft.actorSamplers, def.samplers)
+  );
+}
+
+/** Determine whether a chapter model override differs from defaults (including samplers). */
+export function isChapterProfileChanged(
+  current: ModelProfile | null | undefined,
+  defaults: ModelProfile | null | undefined
+): boolean {
+  if ((current == null) !== (defaults == null)) return true;
+  if (!current || !defaults) return false;
+  return (
+    (current.provider_id ?? null) !== (defaults.provider_id ?? null) ||
+    (current.model ?? "") !== (defaults.model ?? "") ||
+    !samplersEqual(current.samplers, defaults.samplers)
+  );
 }
 
 /** Human-readable label for EffectiveWarning role codes. */

@@ -293,6 +293,7 @@ class LocalRelayHub:
         timeout: float,
         provider_id: str | None = None,
         tools: list[dict[str, Any]] | None = None,
+        samplers: dict[str, int | float] | None = None,
     ) -> RelayCompletionResult:
         session = self._pick_session(user_id, relay_tab_context.get())
         request_id = f"req_{uuid.uuid4().hex}"
@@ -316,6 +317,8 @@ class LocalRelayHub:
         }
         if tools:
             options_payload["tools"] = tools
+        if samplers:
+            options_payload["samplers"] = dict(samplers)
         payload = {
             "type": "llm.request",
             "request_id": request_id,
@@ -353,6 +356,7 @@ class LocalRelayHub:
         usage_out: list[RelayStreamUsage] | None = None,
         prompt_cache_ttl: str = "off",
         cache_breakpoints: Sequence[int] | None = None,
+        samplers: dict[str, int | float] | None = None,
     ) -> AsyncIterator[str]:
         session = self._pick_session(user_id, relay_tab_context.get())
         request_id = f"req_{uuid.uuid4().hex}"
@@ -382,6 +386,8 @@ class LocalRelayHub:
             ]
             if safe_bps:
                 options_payload["cache_breakpoints"] = safe_bps
+        if samplers:
+            options_payload["samplers"] = dict(samplers)
         payload = {
             "type": "llm.request",
             "request_id": request_id,

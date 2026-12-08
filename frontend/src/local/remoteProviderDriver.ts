@@ -12,6 +12,13 @@ import {
   type RelayLlmMessage,
   type RelayLlmRequest,
 } from "./types";
+import {
+  filterOllamaSamplers,
+  filterOpenAiSamplers,
+  parseAiHordeModels,
+  parseOpenRouterModels,
+  stripNextSamplerTier,
+} from "./samplerFilter";
 
 const MAX_CACHE_BREAKPOINTS = 4;
 const RESPONSE_FORMAT_ERR_MARKERS = [
@@ -261,56 +268,6 @@ function parseOpenAiModels(payload: any): ProviderModelInfo[] {
   return models;
 }
 
-function parseOpenRouterModels(payload: any): ProviderModelInfo[] {
-  const raw = Array.isArray(payload?.data) ? payload.data : [];
-  return raw
-    .filter((item: any) => typeof item?.id === "string" && item.id.trim())
-    .map((item: any) => {
-      const modelId = String(item.id);
-      const modality = String(item?.architecture?.modality || "");
-      const isEmbed =
-        modality.toLowerCase().includes("embedding") || isEmbeddingName(modelId);
-      const ctx = item?.context_length;
-      const paramSize =
-        typeof ctx === "number" && ctx > 0 ? `${Math.floor(ctx / 1000)}k ctx` : "";
-      const family = modelId.includes("/") ? modelId.split("/")[0] : "";
-      return {
-        name: modelId,
-        size_mb: 0,
-        parameter_size: paramSize,
-        quantization_level: "",
-        family,
-        is_embedding: isEmbed,
-      };
-    });
-}
-
-function parseAiHordeModels(payload: any): ProviderModelInfo[] {
-  const raw = Array.isArray(payload?.data)
-    ? payload.data
-    : Array.isArray(payload)
-      ? payload
-      : [];
-  const models: ProviderModelInfo[] = [];
-  for (const item of raw) {
-    const id = typeof item === "string" ? item : String(item?.id || item?.name || "");
-    if (!id.trim()) continue;
-    const workers = typeof item?.workers === "number" ? item.workers : 0;
-    const queued = typeof item?.queued === "number" ? item.queued : 0;
-    models.push({
-      name: id,
-      size_mb: 0,
-      parameter_size: workers > 0 ? `${workers} worker${workers === 1 ? "" : "s"}` : "",
-      quantization_level: "",
-      family: id.includes("/") ? id.split("/")[0] : "",
-      is_embedding: isEmbeddingName(id),
-      workers,
-      queued,
-    });
-  }
-  return models;
-}
-
 function parseNanoGptModels(chatPayload: any, embedPayload?: any): ProviderModelInfo[] {
   const seen = new Set<string>();
   const models: ProviderModelInfo[] = [];
@@ -511,6 +468,7 @@ class OpenAiCompatAdapter {
       messages: wireMessages,
       temperature: req.options.temperature,
       max_tokens: maxTokens,
+      ...filterOpenAiSamplers(req.options.samplers, req.driver, req.model),
       stream: req.mode === "stream",
     };
     if (req.mode === "complete" && req.options.tools && req.options.tools.length > 0) {
@@ -556,7 +514,7 @@ class OpenAiCompatAdapter {
         messages: stripPromptCacheControl(activePayload.messages),
       };
     }
-    return null;
+    return stripNextSamplerTier(activePayload);
   }
 
   async resolveModelFallback(
@@ -663,7 +621,7 @@ class OpenRouterAdapter extends ReasoningObjectOpenAiAdapter {
         signal: ctx.signal,
       });
       if (modelsResp.ok) {
-        models = parseOpenRouterModels(await modelsResp.json());
+        models = parseOpenRouterModels(await modelsResp.json(), isEmbeddingName);
       }
     } catch {
       // Key check succeeded; model list fallback handled by server catalog if available.
@@ -764,7 +722,7 @@ class AiHordeAdapter extends OpenAiCompatAdapter {
   }
 
   override parseModels(payload: any): ProviderModelInfo[] {
-    return parseAiHordeModels(payload);
+    return parseAiHordeModels(payload, isEmbeddingName);
   }
 
   override async probe(ctx: ProbeContext): Promise<ProviderProbeResponse> {
@@ -1293,6 +1251,7 @@ export async function runRemoteProviderChat(
       const opts: Record<string, unknown> = {
         temperature: req.options.temperature,
         num_predict: req.options.max_tokens,
+        ...filterOllamaSamplers(req.options.samplers),
       };
       if (req.options.context_size != null) {
         opts.num_ctx = req.options.context_size;
@@ -1447,7 +1406,7 @@ export async function runRemoteProviderChat(
           `Provider model '${req.model}' does not support native tools.`
         );
       }
-      for (let retryAttempt = 0; retryAttempt < 5 && resp.status === 400; retryAttempt += 1) {
+      for (let retryAttempt = 0; retryAttempt < 7 && (resp.status === 400 || resp.status === 422); retryAttempt += 1) {
         let nextPayload: Record<string, unknown> | null = null;
         if ("stream_options" in activePayload && errLower.includes("stream_options")) {
           const stripped = { ...activePayload };

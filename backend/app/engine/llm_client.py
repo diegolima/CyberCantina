@@ -87,6 +87,7 @@ class LLMClient:
         json_mode: bool = False,
         json_schema: dict[str, Any] | None = None,
         disable_reasoning: bool = False,
+        apply_samplers: bool = False,
     ) -> str:
         """Execute a non-streaming chat completion call against Ollama or OpenAI-compatible server."""
         active_profile = profile or settings.clerk_profile
@@ -101,6 +102,7 @@ class LLMClient:
                 messages=messages, active_profile=active_profile, target=target,
                 temperature=temp, max_tokens=max_tok, json_mode=json_mode,
                 json_schema=json_schema, disable_reasoning=disable_reasoning, started_at=started_at,
+                apply_samplers=apply_samplers,
             )
 
         client = await self.get_http_client(timeout=active_profile.timeout_seconds)
@@ -110,6 +112,7 @@ class LLMClient:
                 client=client, messages=messages, active_profile=active_profile, target=target,
                 temperature=temp, max_tokens=max_tok, json_mode=json_mode,
                 json_schema=json_schema, started_at=started_at,
+                apply_samplers=apply_samplers,
             )
             if ollama_result is not None:
                 return ollama_result
@@ -118,6 +121,7 @@ class LLMClient:
             client=client, messages=messages, active_profile=active_profile, target=target,
             temperature=temp, max_tokens=max_tok, json_mode=json_mode,
             json_schema=json_schema, disable_reasoning=disable_reasoning, started_at=started_at,
+            apply_samplers=apply_samplers,
         )
 
     async def complete_structured(
@@ -212,6 +216,7 @@ class LLMClient:
         profile: ModelProfile | None = None,
         disable_reasoning: bool = False,
         cache_breakpoints: Sequence[int] | None = None,
+        apply_samplers: bool = False,
     ) -> AsyncIterator[str]:
         """Stream token deltas from Ollama (/api/chat or /v1/chat/completions) or OpenRouter."""
         active_profile = profile or settings.actor_profile
@@ -222,6 +227,7 @@ class LLMClient:
             async with aclosing(stream_chat_relay(
                 messages=messages, active_profile=active_profile, target=target,
                 disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints, started_at=started_at,
+                apply_samplers=apply_samplers,
             )) as stream:
                 async for delta in stream:
                     yield delta
@@ -232,6 +238,7 @@ class LLMClient:
             async with aclosing(try_stream_chat_ollama(
                 client=client, messages=messages, active_profile=active_profile, target=target,
                 started_at=started_at, stream_state=stream_state,
+                apply_samplers=apply_samplers,
             )) as stream:
                 async for delta in stream:
                     yield delta
@@ -240,6 +247,7 @@ class LLMClient:
         async with aclosing(stream_chat_openai(
             client=client, messages=messages, active_profile=active_profile, target=target,
             disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints, started_at=started_at,
+            apply_samplers=apply_samplers,
         )) as stream:
             async for delta in stream:
                 yield delta

@@ -871,6 +871,90 @@
       ]
     },
     {
+      "id": "directing-prose-samplers",
+      "subcategory_id": "directing",
+      "title": "Prose Samplers & Anti-Repetition Presets",
+      "short_title": "Prose Samplers",
+      "keywords": [
+        "samplers",
+        "anti-slop",
+        "anti-repetition",
+        "preset",
+        "balanced",
+        "anti-cliche",
+        "grounded",
+        "dry",
+        "xtc",
+        "min_p",
+        "top_p",
+        "repeat_penalty",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "in_one_line": "Optional Actor-only decoding presets (Default, Balanced, Anti-Cliché, Grounded, or Custom) curb repetitive phrasing during Phase 4 storytelling and Chapter Novelization without touching Clerk or JSON logic.",
+      "scales": [
+        {
+          "label": "Default",
+          "range_or_tag": "Zero extra fields",
+          "meaning": "Uses the provider and model defaults with zero extra sampling parameters."
+        },
+        {
+          "label": "Balanced",
+          "range_or_tag": "Preset (8 params)",
+          "meaning": "Subtle anti-repetition and Min-P filtering without flattening character voice."
+        },
+        {
+          "label": "Anti-Cliché",
+          "range_or_tag": "Preset (10 params)",
+          "meaning": "Stronger sequence-repetition breaking (DRY, light XTC, and penalties) for trope-heavy models."
+        },
+        {
+          "label": "Grounded",
+          "range_or_tag": "Preset (6 params)",
+          "meaning": "Tighter tail truncation and mild penalties for crisp, focused dialogue and action."
+        },
+        {
+          "label": "Custom",
+          "range_or_tag": "Advanced overrides",
+          "meaning": "Manual Advanced Samplers overrides tailored to your model."
+        }
+      ],
+      "how_it_changes": [
+        "Configure Anti-Repetition Presets on Primary Actor (Model Deck), Situational Routing rules (Target Actor), or dedicated Chapter Novelization models; leaving Chapter models inherited reuses your Primary Actor preset.",
+        "Expand Advanced Samplers only when you want fine-grained Core (Top-P, Min-P, Top-K, Frequency/Presence/Repeat Penalty) or Extended Anti-Slop (DRY & XTC) sliders; editing any slider automatically promotes the preset to Custom."
+      ],
+      "effect_on_play": [
+        "Applies strictly to Phase 4 Actor prose and Chapter Novelization streaming—never to Phase 1 routing/checks, Phase 3 cognition, Phase 5 Clerk/CARE memory updates, or tool calls.",
+        "Unsupported parameters for a backend (such as DRY/XTC on Ollama or Top-P alongside Temperature on Claude) are filtered automatically, with a 3-tier HTTP 400/422 fallback so turns never fail on strict gateways."
+      ],
+      "under_the_hood": {
+        "title": null,
+        "summary": "Engine-native samplers run inside the inference server during token decoding, preserving live SSE streaming and 4-zone KV-cache prefixes with zero extra round-trips.",
+        "items": [
+          {
+            "label": "Balanced Preset",
+            "value": "Min-P 0.05, Freq 0.1, Pres 0.1, Rep 1.03, DRY 0.5",
+            "detail": null
+          },
+          {
+            "label": "Anti-Cliché Preset",
+            "value": "Min-P 0.06, Freq 0.2, Pres 0.25, DRY 0.8, XTC 0.1",
+            "detail": null
+          },
+          {
+            "label": "Grounded Preset",
+            "value": "Top-P 0.85, Min-P 0.08, Freq 0.08, Rep 1.03",
+            "detail": null
+          }
+        ]
+      },
+      "related_topic_ids": [
+        "directing-narrator-clock",
+        "timelines-chapters",
+        "memory-context-health"
+      ]
+    },
+    {
       "id": "spatial-parties",
       "subcategory_id": "spatial",
       "title": "Parties & Strict Co-Location (/party)",

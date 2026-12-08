@@ -13,6 +13,15 @@ from typing import Final, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.providers.endpoint import ResolvedEndpoint
+from app.providers.samplers import (  # noqa: F401
+    SAMPLER_PRESETS,
+    ProseSamplerConfig,
+    SamplerPresetId,
+    SamplerWireFormat,
+    normalize_prose_samplers,
+    resolve_sampler_values,
+    resolve_wire_samplers,
+)
 
 logger = logging.getLogger("cybercantina.config")
 
@@ -83,6 +92,15 @@ class ModelProfile(BaseModel):
         le=262144,
         description="Ollama context window (num_ctx) in tokens; None uses the role default (12288 Actor, 8192 Clerk).",
     )
+    samplers: ProseSamplerConfig | None = Field(
+        default=None,
+        description="Optional prose-only decoding & anti-repetition sampler configuration (ignored for Clerk/Classifier).",
+    )
+
+    @field_validator("samplers", mode="after")
+    @classmethod
+    def _normalize_samplers(cls, value: ProseSamplerConfig | None) -> ProseSamplerConfig | None:
+        return normalize_prose_samplers(value)
 
 
 class EmbeddingProfile(BaseModel):

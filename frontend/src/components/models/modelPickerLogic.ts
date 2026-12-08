@@ -51,6 +51,20 @@ export function modelAfterProviderChange(currentModel: string, newProviderModels
   return match ? match.name : "";
 }
 
+/** Return model-level `supported_parameters` from live or cached catalog when advertised. */
+export function resolveModelSupportedParameters(
+  provider: LLMProvider | undefined,
+  live: ProviderProbeResponse | undefined,
+  model: string
+): readonly string[] | null {
+  if (!provider || !model.trim()) return null;
+  const { models } = modelsForProvider(provider, live);
+  const hit = models.find((m) => sameModel(m.name, model));
+  return hit?.supported_parameters && hit.supported_parameters.length > 0
+    ? hit.supported_parameters
+    : null;
+}
+
 export function pickerIssues(
   value: RoleSelection,
   provider: LLMProvider | undefined,

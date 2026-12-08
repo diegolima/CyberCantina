@@ -201,6 +201,7 @@ def _resolve_effective_clerk_profile(
                 "resolved": actor.resolved,
                 "run_on_cpu": False,
                 "context_size": actor.context_size,
+                "samplers": None,
             }
         )
     clerk = _finalize_profile(
@@ -214,6 +215,7 @@ def _resolve_effective_clerk_profile(
             update={
                 "run_on_cpu": False,
                 "context_size": actor.context_size,
+                "samplers": None,
             }
         )
     return clerk

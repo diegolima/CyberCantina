@@ -18,6 +18,7 @@ from app.providers.models import (
     parse_openai_models,
 )
 from app.providers.openrouter_catalog import openrouter_catalog_service
+from app.providers.samplers import OPENAI_COMPAT_SAMPLER_KEYS, SAMPLER_FALLBACK_TIERS
 from app.schemas.provider import ProbeErrorCode, ProviderModelInfo
 from app.security.url_policy import (
     AIHORDE_DEFAULT_BASE_URL,
@@ -298,6 +299,7 @@ class OpenAICompatProvider:
         tool_choice: str | None = None,
         prompt_cache_ttl: str = "off",
         cache_breakpoints: Sequence[int] | None = None,
+        samplers: dict[str, int | float] | None = None,
     ) -> dict[str, Any]:
         eff_max_tokens = max(max_tokens, self.min_max_tokens) if self.min_max_tokens else max_tokens
         wire_messages = (
@@ -324,6 +326,14 @@ class OpenAICompatProvider:
             payload["tool_choice"] = tool_choice or "auto"
         if disable_reasoning:
             self.apply_disable_reasoning(payload)
+        if samplers:
+            claude_model = is_claude_model_id(model)
+            for key, val in samplers.items():
+                if key not in OPENAI_COMPAT_SAMPLER_KEYS:
+                    continue
+                if claude_model and key == "top_p":
+                    continue
+                payload[key] = val
         return payload
 
     def apply_disable_reasoning(self, payload: dict[str, Any]) -> None:
@@ -350,6 +360,12 @@ class OpenAICompatProvider:
             retry = dict(payload)
             retry["messages"] = strip_prompt_cache_control(payload.get("messages"))
             return retry
+        for tier_keys in SAMPLER_FALLBACK_TIERS:
+            if any(key in payload for key in tier_keys):
+                retry = dict(payload)
+                for key in tier_keys:
+                    retry.pop(key, None)
+                return retry
         return None
 
     def request_semaphore(self, headers: dict[str, str]) -> contextlib.AbstractAsyncContextManager[Any]:

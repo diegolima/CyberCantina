@@ -34,6 +34,7 @@ from app.providers.openai_compat import (
     get_openai_compat_provider,
     is_openai_compat_provider,
 )
+from app.providers.samplers import resolve_wire_samplers
 from app.schemas.llm_tools import LlmToolCompletionResult
 from app.security.log_sanitize import sanitize_log_value
 
@@ -45,6 +46,36 @@ def _resolve_adapter_and_endpoint(target: CallTarget) -> tuple[Any, str, dict[st
     get_url = resolve_llm_facade_attr("get_chat_completions_url", get_chat_completions_url)
     adapter = get_adapter(target.provider_type) or DEFAULT_OPENAI_COMPAT_PROVIDER
     return adapter, get_url(target), target.openai_headers
+
+
+def _attach_samplers_kwarg(
+    adapter: Any,
+    build_kwargs: dict[str, Any],
+    *,
+    active_profile: ModelProfile,
+    target: CallTarget,
+    apply_samplers: bool,
+) -> None:
+    if not apply_samplers:
+        return
+    wire_samplers = resolve_wire_samplers(
+        getattr(active_profile, "samplers", None),
+        target_format="openai",
+        provider_type=target.provider_type,
+        model=active_profile.model,
+        supported_parameters=target.supported_parameters,
+    )
+    if not wire_samplers:
+        return
+    try:
+        sig = inspect.signature(adapter.build_chat_payload)
+        has_varkw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+        if has_varkw or "samplers" in sig.parameters:
+            build_kwargs["samplers"] = wire_samplers
+    except (ValueError, TypeError):
+        pass
 
 
 async def complete_text_openai(
@@ -59,19 +90,28 @@ async def complete_text_openai(
     json_schema: dict[str, Any] | None,
     disable_reasoning: bool,
     started_at: float,
+    apply_samplers: bool = False,
 ) -> str:
     """Execute non-streaming text completion against an OpenAI-compatible ``/chat/completions`` endpoint."""
     adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
-    oai_payload = adapter.build_chat_payload(
-        model=active_profile.model,
-        messages=messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        stream=False,
-        json_mode=json_mode,
-        json_schema=json_schema,
-        disable_reasoning=disable_reasoning,
+    build_kwargs: dict[str, Any] = {
+        "model": active_profile.model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": False,
+        "json_mode": json_mode,
+        "json_schema": json_schema,
+        "disable_reasoning": disable_reasoning,
+    }
+    _attach_samplers_kwarg(
+        adapter,
+        build_kwargs,
+        active_profile=active_profile,
+        target=target,
+        apply_samplers=apply_samplers,
     )
+    oai_payload = adapter.build_chat_payload(**build_kwargs)
 
     async with adapter.request_semaphore(headers):
         active_payload = dict(oai_payload)
@@ -79,7 +119,7 @@ async def complete_text_openai(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
         attempt = 0
-        while resp.status_code == 400 and attempt < 4:
+        while resp.status_code in (400, 422) and attempt < 7:
             if _is_safety_http_error(resp.status_code, resp.text):
                 raise ContentFilterBlockedError(
                     f"http_{resp.status_code}",
@@ -306,6 +346,7 @@ def _build_openai_stream_payload(
     messages: list[dict[str, str]],
     disable_reasoning: bool,
     cache_breakpoints: Sequence[int] | None,
+    apply_samplers: bool = False,
 ) -> dict[str, Any]:
     build_kwargs: dict[str, Any] = {
         "model": active_profile.model,
@@ -315,6 +356,13 @@ def _build_openai_stream_payload(
         "stream": True,
         "disable_reasoning": disable_reasoning,
     }
+    _attach_samplers_kwarg(
+        adapter,
+        build_kwargs,
+        active_profile=active_profile,
+        target=target,
+        apply_samplers=apply_samplers,
+    )
     if cache_breakpoints and target.prompt_cache_ttl in ("5m", "1h"):
         try:
             sig = inspect.signature(adapter.build_chat_payload)
@@ -345,7 +393,7 @@ async def _handle_openai_stream_error_status(
     bad_request_attempt: int,
 ) -> tuple[bool, dict[str, Any], str, int]:
     """Handle HTTP >= 400 stream responses; returns ``(should_retry, payload, model, bad_req_attempts)``."""
-    if resp.status_code == 400:
+    if resp.status_code in (400, 422):
         err_text = (await resp.aread()).decode("utf-8", errors="ignore").lower()
         if _is_safety_http_error(resp.status_code, err_text):
             raise ContentFilterBlockedError(
@@ -496,6 +544,7 @@ async def stream_chat_openai(
     disable_reasoning: bool,
     cache_breakpoints: Sequence[int] | None,
     started_at: float,
+    apply_samplers: bool = False,
 ) -> AsyncIterator[str]:
     """Stream SSE text deltas from an OpenAI-compatible ``/chat/completions`` endpoint."""
     adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
@@ -509,12 +558,13 @@ async def stream_chat_openai(
         messages=messages,
         disable_reasoning=disable_reasoning,
         cache_breakpoints=cache_breakpoints,
+        apply_samplers=apply_samplers,
     )
     current_model = str(active_profile.model)
     bad_request_attempt = 0
 
     async with adapter.request_semaphore(headers):
-        for attempt in range(5):
+        for attempt in range(8):
             try:
                 stream_ok = False
                 async with client.stream(
@@ -557,5 +607,5 @@ async def stream_chat_openai(
             except ContentFilterBlockedError:
                 raise
             except Exception:
-                if attempt == 4 or not is_oai_compat(target.provider_type):
+                if attempt == 7 or not is_oai_compat(target.provider_type):
                     raise

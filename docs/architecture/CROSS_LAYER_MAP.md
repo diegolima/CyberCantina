@@ -769,6 +769,7 @@ erDiagram
 | `backend/app/providers/probe.py` | Provider health probing: bounded, single-flight, cached, SSRF-checked, secret-safe. |
 | `backend/app/providers/references.py` | Find (and clear) everything that points at a provider: system roles and per-user overrides. |
 | `backend/app/providers/resolver.py` | Resolve a role profile's ``provider_id`` to a callable endpoint, enforcing visibility at call time. |
+| `backend/app/providers/samplers.py` | Leaf module defining Actor prose sampler schemas, canonical presets, and wire capability filtering. |
 | `backend/app/providers/seeder.py` | One-way migration: derive providers from the pre-existing actor/clerk/embedding settings. |
 | `backend/app/providers/settings_service.py` | Applying admin settings: reference validation, BYOP coupling, revision check, atomic persist. |
 | `backend/app/providers/webgpu_catalog.py` | Curated WebGPU (WebLLM) model catalog and context ceilings. |
@@ -844,6 +845,7 @@ erDiagram
 | `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, Governance, and Documentation. |
 | `backend/app/schemas/provider.py` | Pydantic schemas and domain records for LLM providers. |
 | `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
+| `backend/app/schemas/samplers.py` | Pydantic schema re-exports for Actor prose sampler presets and configuration. |
 | `backend/app/schemas/seed.py` | Leaf schemas for showcase/seed update inspection, confirmation, and dismissal. |
 | `backend/app/schemas/telemetry.py` | Leaf Pydantic v2 schemas for per-turn LLM token usage and Context Health telemetry. |
 | `backend/app/schemas/theme.py` | Leaf Pydantic schemas and built-in presets for customizable UI themes. |
@@ -1178,7 +1180,9 @@ erDiagram
 | `frontend/src/components/models/ModelDeck.tsx` |
 | `frontend/src/components/models/ModelPicker.tsx` |
 | `frontend/src/components/models/ModelRoleEditor.tsx` |
+| `frontend/src/components/models/NullableSamplerSlider.tsx` |
 | `frontend/src/components/models/NumericSliderField.tsx` |
+| `frontend/src/components/models/ProseSamplerControl.tsx` |
 | `frontend/src/components/models/ThemedPickerDropdown.tsx` |
 | `frontend/src/components/models/modelFormatting.ts` |
 | `frontend/src/components/models/modelLimits.ts` |
@@ -1373,6 +1377,7 @@ erDiagram
 | `frontend/src/local/credentialVault.ts` |
 | `frontend/src/local/ollamaDriver.ts` |
 | `frontend/src/local/remoteProviderDriver.ts` |
+| `frontend/src/local/samplerFilter.ts` |
 | `frontend/src/local/types.ts` |
 | `frontend/src/local/webgpu.worker.ts` |
 | `frontend/src/local/webgpuCapabilities.ts` |
@@ -1451,6 +1456,7 @@ erDiagram
 | `frontend/src/utils/profilePreferences.ts` |
 | `frontend/src/utils/promptGovernance.ts` |
 | `frontend/src/utils/pwa.ts` |
+| `frontend/src/utils/samplerPresets.ts` |
 | `frontend/src/utils/scheduleHelpers.ts` |
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |

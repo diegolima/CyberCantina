@@ -7,6 +7,7 @@ from typing import Literal
 from app.config import ModelProfile, settings
 from app.db.provider_store import ProviderStore
 from app.providers.endpoint import ResolvedEndpoint
+from app.providers.openrouter_catalog import openrouter_catalog_service
 from app.schemas.provider import ProviderRecord
 from app.security.secret_box import SecretDecryptionError
 
@@ -85,6 +86,18 @@ def resolve_endpoint(
             token = active.bearer_token(record)
         except SecretDecryptionError as exc:
             raise ProviderUnavailableError("no_token", role=role, provider_id=profile.provider_id) from exc
+    supported_params: tuple[str, ...] | None = None
+    target_model = (profile.model or "").strip()
+    if target_model:
+        candidate_models = record.cached_models or (
+            openrouter_catalog_service.get_cached_models_sync()
+            if record.type == "openrouter"
+            else []
+        )
+        for info in candidate_models:
+            if info.name == target_model and info.supported_parameters:
+                supported_params = tuple(info.supported_parameters)
+                break
     return ResolvedEndpoint(
         provider_id=record.id,
         type=record.type,
@@ -97,6 +110,7 @@ def resolve_endpoint(
         prompt_cache_ttl=record.prompt_cache_ttl,
         provider_name=record.name,
         provider_color=record.color,
+        supported_parameters=supported_params,
     )
 
 

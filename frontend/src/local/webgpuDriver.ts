@@ -13,6 +13,7 @@ import {
   recommendFallbackModel,
 } from "./webgpuCapabilities";
 import { clampWebGpuContext } from "./webgpuCatalog";
+import { filterWebGpuSamplers } from "./samplerFilter";
 
 export interface WebGpuStateListener {
   onProgress?: (progress: WebGpuProgress | null) => void;
@@ -314,11 +315,14 @@ export class WebGpuDriver {
       // Start generation timing strictly after ensureEngine() so cold downloads/shader compiles never pollute tok/s.
       const genStartMs = this.deps.now();
 
+      const webGpuSamplers = filterWebGpuSamplers(req.options.samplers);
+
       if (req.mode === "stream") {
         const chunks = await engine.chat.completions.create({
           messages,
           temperature: req.options.temperature,
           max_tokens: req.options.max_tokens,
+          ...webGpuSamplers,
           stream: true,
           stream_options: { include_usage: true },
         });
@@ -395,6 +399,7 @@ export class WebGpuDriver {
         messages,
         temperature: req.options.temperature,
         max_tokens: req.options.max_tokens,
+        ...webGpuSamplers,
         stream: false,
         response_format,
       });

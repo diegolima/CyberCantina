@@ -26,3 +26,4 @@ class ResolvedEndpoint:
     prompt_cache_ttl: str = "off"
     provider_name: str | None = None
     provider_color: str = "neutral"
+    supported_parameters: tuple[str, ...] | None = None

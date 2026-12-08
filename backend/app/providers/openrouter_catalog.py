@@ -55,6 +55,12 @@ def parse_openrouter_models_payload(payload: dict[str, Any]) -> list[ProviderMod
         param_size = f"{ctx // 1000}k ctx" if isinstance(ctx, int) and ctx > 0 else ""
 
         family = model_id.split("/")[0] if "/" in model_id else ""
+        raw_params = item.get("supported_parameters")
+        supported_params = (
+            [str(p).strip() for p in raw_params if isinstance(p, str) and p.strip()]
+            if isinstance(raw_params, list)
+            else []
+        )
 
         models.append(
             ProviderModelInfo(
@@ -65,6 +71,7 @@ def parse_openrouter_models_payload(payload: dict[str, Any]) -> list[ProviderMod
                 family=family,
                 is_embedding=is_embed,
                 context_length=ctx if isinstance(ctx, int) and ctx > 0 else None,
+                supported_parameters=supported_params,
             )
         )
     return models

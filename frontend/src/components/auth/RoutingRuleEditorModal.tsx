@@ -10,7 +10,9 @@ import type {
 import { TagChipsInput } from "../TagChipsInput";
 import { DisclosureSection } from "../models/DisclosureSection";
 import { ModelPicker } from "../models/ModelPicker";
+import { resolveModelSupportedParameters } from "../models/modelPickerLogic";
 import { NumericSliderField } from "../models/NumericSliderField";
+import { ProseSamplerControl } from "../models/ProseSamplerControl";
 import {
   CONFIDENCE_THRESHOLD_SPEC,
   DEFAULT_ACTOR_CONTEXT_SIZE,
@@ -21,6 +23,7 @@ import {
 import { useProviders } from "../providers/ProvidersContext";
 import { InfoTooltip } from "../shared/InfoTooltip";
 import { shouldWarnMirroredClerk } from "../chat/routingHelpers";
+import { cloneSamplers } from "../../utils/samplerPresets";
 
 const NARRATIVE_MODE_OPTIONS: readonly {
   value: NarrativeModeTrigger;
@@ -86,7 +89,10 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
     ...rule,
     fast_trigger_keywords: [...(rule.fast_trigger_keywords ?? [])],
     fast_trigger_narrative_modes: [...(rule.fast_trigger_narrative_modes ?? [])],
-    actor_profile: { ...rule.actor_profile },
+    actor_profile: {
+      ...rule.actor_profile,
+      samplers: cloneSamplers(rule.actor_profile.samplers),
+    },
     clerk_profile: rule.clerk_profile ? { ...rule.clerk_profile } : null,
   }));
 
@@ -97,6 +103,7 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
   const [tempValid, setTempValid] = useState(true);
   const [tokensValid, setTokensValid] = useState(true);
   const [contextValid, setContextValid] = useState(true);
+  const [samplersValid, setSamplersValid] = useState(true);
 
   const actorProvider = store.byId(draft.actor_profile.provider_id ?? null);
   const isActorOllama =
@@ -104,9 +111,15 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
     actorProvider.type === "ollama" ||
     actorProvider.type === "browser_ollama";
   const isActorWebGpu = actorProvider?.type === "webgpu";
-  const actorProbeProtocol = draft.actor_profile.provider_id
-    ? store.status[draft.actor_profile.provider_id]?.result?.protocol
+  const actorProbeResult = draft.actor_profile.provider_id
+    ? store.status[draft.actor_profile.provider_id]?.result
     : undefined;
+  const actorProbeProtocol = actorProbeResult?.protocol;
+  const actorSupportedParams = resolveModelSupportedParameters(
+    actorProvider,
+    actorProbeResult,
+    draft.actor_profile.model
+  );
   const isActorNativeOllama =
     (isActorOllama && actorProbeProtocol !== "openai_compat") || isActorWebGpu;
   const showContextSlider =
@@ -136,6 +149,7 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
     !thresholdValid ||
     !tempValid ||
     !tokensValid ||
+    !samplersValid ||
     (showContextSlider && !contextValid);
 
   const advancedParts: string[] = [
@@ -435,6 +449,23 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
                     )}
                   </div>
                 )}
+                <ProseSamplerControl
+                  value={draft.actor_profile.samplers ?? null}
+                  onChange={(nextSamplers) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      actor_profile: {
+                        ...prev.actor_profile,
+                        samplers: nextSamplers,
+                      },
+                    }))
+                  }
+                  providerType={actorProvider?.type ?? null}
+                  model={draft.actor_profile.model}
+                  protocol={actorProbeProtocol ?? null}
+                  supportedParameters={actorSupportedParams}
+                  onValidityChange={setSamplersValid}
+                />
               </div>
             </div>
 

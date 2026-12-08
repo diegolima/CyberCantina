@@ -5,6 +5,7 @@ import {
   RelayDriverResult,
   RelayLlmRequest,
 } from "./types";
+import { filterOllamaSamplers } from "./samplerFilter";
 
 const EMBED_KEYWORDS = [
   "embed",
@@ -289,6 +290,7 @@ export async function runBrowserOllamaChat(
   const opts: Record<string, unknown> = {
     temperature: req.options.temperature,
     num_predict: req.options.max_tokens,
+    ...filterOllamaSamplers(req.options.samplers),
   };
   if (req.options.context_size != null) {
     opts.num_ctx = req.options.context_size;

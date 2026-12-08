@@ -27,6 +27,7 @@ from app.providers.local_relay import (
     local_relay_hub,
     relay_user_context,
 )
+from app.providers.samplers import resolve_wire_samplers
 from app.providers.webgpu_catalog import get_webgpu_max_context
 from app.schemas.llm_tools import LlmToolCompletionResult
 
@@ -52,27 +53,42 @@ async def complete_text_relay(
     json_schema: dict[str, Any] | None,
     disable_reasoning: bool,
     started_at: float,
+    apply_samplers: bool = False,
 ) -> str:
     """Execute a non-streaming text completion over the browser local relay."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
     ctx = _resolve_relay_ctx_size(active_profile, target.provider_type)
-    try:
-        res = await relay_hub.complete(
-            user_id=target.owner_id or target.caller_user_id or relay_user_context.get(),
-            driver=target.provider_type,  # type: ignore[arg-type]
-            base_url=target.root_url,
+    canonical_samplers = (
+        resolve_wire_samplers(
+            getattr(active_profile, "samplers", None),
+            target_format="canonical",
+            provider_type=target.provider_type,
             model=active_profile.model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            context_size=ctx,
-            keep_alive=format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
-            json_mode=json_mode,
-            json_schema=json_schema,
-            disable_reasoning=disable_reasoning,
-            timeout=active_profile.timeout_seconds,
-            provider_id=target.provider_id,
+            supported_parameters=target.supported_parameters,
         )
+        if apply_samplers
+        else {}
+    )
+    complete_kwargs: dict[str, Any] = {
+        "user_id": target.owner_id or target.caller_user_id or relay_user_context.get(),
+        "driver": target.provider_type,
+        "base_url": target.root_url,
+        "model": active_profile.model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "context_size": ctx,
+        "keep_alive": format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
+        "json_mode": json_mode,
+        "json_schema": json_schema,
+        "disable_reasoning": disable_reasoning,
+        "timeout": active_profile.timeout_seconds,
+        "provider_id": target.provider_id,
+    }
+    if canonical_samplers:
+        complete_kwargs["samplers"] = canonical_samplers
+    try:
+        res = await relay_hub.complete(**complete_kwargs)
     except RelayRemoteError as exc:
         if _is_safety_relay_error(exc):
             raise ContentFilterBlockedError(
@@ -192,31 +208,46 @@ async def stream_chat_relay(
     disable_reasoning: bool,
     cache_breakpoints: Sequence[int] | None,
     started_at: float,
+    apply_samplers: bool = False,
 ) -> AsyncIterator[str]:
     """Stream text deltas from the browser local relay with guaranteed telemetry recording."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
     ctx = _resolve_relay_ctx_size(active_profile, target.provider_type)
+    canonical_samplers = (
+        resolve_wire_samplers(
+            getattr(active_profile, "samplers", None),
+            target_format="canonical",
+            provider_type=target.provider_type,
+            model=active_profile.model,
+            supported_parameters=target.supported_parameters,
+        )
+        if apply_samplers
+        else {}
+    )
     usage_out: list[RelayStreamUsage] = []
     output_parts: list[str] = []
     first_token_at: float | None = None
+    stream_kwargs: dict[str, Any] = {
+        "user_id": target.owner_id or target.caller_user_id or relay_user_context.get(),
+        "driver": target.provider_type,
+        "base_url": target.root_url,
+        "model": active_profile.model,
+        "messages": messages,
+        "temperature": active_profile.temperature,
+        "max_tokens": active_profile.max_tokens,
+        "context_size": ctx,
+        "keep_alive": format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
+        "disable_reasoning": disable_reasoning,
+        "timeout": active_profile.timeout_seconds,
+        "provider_id": target.provider_id,
+        "usage_out": usage_out,
+        "prompt_cache_ttl": target.prompt_cache_ttl,
+        "cache_breakpoints": cache_breakpoints,
+    }
+    if canonical_samplers:
+        stream_kwargs["samplers"] = canonical_samplers
     try:
-        async for delta in relay_hub.stream(
-            user_id=target.owner_id or target.caller_user_id or relay_user_context.get(),
-            driver=target.provider_type,  # type: ignore[arg-type]
-            base_url=target.root_url,
-            model=active_profile.model,
-            messages=messages,
-            temperature=active_profile.temperature,
-            max_tokens=active_profile.max_tokens,
-            context_size=ctx,
-            keep_alive=format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
-            disable_reasoning=disable_reasoning,
-            timeout=active_profile.timeout_seconds,
-            provider_id=target.provider_id,
-            usage_out=usage_out,
-            prompt_cache_ttl=target.prompt_cache_ttl,
-            cache_breakpoints=cache_breakpoints,
-        ):
+        async for delta in relay_hub.stream(**stream_kwargs):
             if delta and first_token_at is None:
                 first_token_at = time.monotonic()
             output_parts.append(delta)

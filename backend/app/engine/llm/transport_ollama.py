@@ -26,6 +26,7 @@ from app.engine.llm.errors_and_tools import (
     _parse_tool_calls,
 )
 from app.engine.llm.telemetry_and_cache import _ns_to_ms, _record_llm_telemetry
+from app.providers.samplers import resolve_wire_samplers
 from app.schemas.llm_tools import LlmToolCompletionResult
 
 
@@ -166,8 +167,20 @@ async def try_complete_text_ollama(
     json_mode: bool,
     json_schema: dict[str, Any] | None,
     started_at: float,
+    apply_samplers: bool = False,
 ) -> str | None:
     """Attempt native Ollama ``/api/chat`` completion, returning ``None`` to fall through to OpenAI-compat."""
+    wire_samplers = (
+        resolve_wire_samplers(
+            getattr(active_profile, "samplers", None),
+            target_format="ollama",
+            provider_type=target.provider_type,
+            model=active_profile.model,
+            supported_parameters=target.supported_parameters,
+        )
+        if apply_samplers
+        else {}
+    )
     ollama_chat_url = f"{target.root_url}/api/chat"
     ollama_payload: dict[str, Any] = {
         "model": active_profile.model,
@@ -175,7 +188,12 @@ async def try_complete_text_ollama(
         "stream": False,
         "think": False,
         "keep_alive": format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
-        "options": _build_ollama_options(active_profile, temperature=temperature, num_predict=max_tokens),
+        "options": _build_ollama_options(
+            active_profile,
+            temperature=temperature,
+            num_predict=max_tokens,
+            samplers=wire_samplers or None,
+        ),
     }
     if json_schema is not None:
         ollama_payload["format"] = json_schema
@@ -200,7 +218,10 @@ async def try_complete_text_ollama(
             ollama_retries += 1
             retry_payload = {k: v for k, v in ollama_payload.items() if k != "think"}
             retry_payload["options"] = _build_ollama_options(
-                active_profile, temperature=temperature, num_predict=max(max_tokens * 3, 4096)
+                active_profile,
+                temperature=temperature,
+                num_predict=max(max_tokens * 3, 4096),
+                samplers=wire_samplers or None,
             )
             resp = await client.post(
                 ollama_chat_url,
@@ -399,8 +420,20 @@ async def try_stream_chat_ollama(
     target: CallTarget,
     started_at: float,
     stream_state: dict[str, bool],
+    apply_samplers: bool = False,
 ) -> AsyncIterator[str]:
     """Stream from native Ollama ``/api/chat``; leaves ``entered_http_200=False`` on fallthrough."""
+    wire_samplers = (
+        resolve_wire_samplers(
+            getattr(active_profile, "samplers", None),
+            target_format="ollama",
+            provider_type=target.provider_type,
+            model=active_profile.model,
+            supported_parameters=target.supported_parameters,
+        )
+        if apply_samplers
+        else {}
+    )
     ollama_chat_url = f"{target.root_url}/api/chat"
     ollama_payload: dict[str, Any] = {
         "model": active_profile.model,
@@ -412,6 +445,7 @@ async def try_stream_chat_ollama(
             active_profile,
             temperature=active_profile.temperature,
             num_predict=active_profile.max_tokens,
+            samplers=wire_samplers or None,
         ),
     }
     try:

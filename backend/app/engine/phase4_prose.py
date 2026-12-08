@@ -335,6 +335,30 @@ def build_offline_simulated_prose(
     return action_prose
 
 
+def _build_phase4_stream_kwargs(
+    effective_client: Any,
+    actor_prof: ModelProfile,
+    cache_breakpoints: list[int] | None,
+) -> dict[str, Any]:
+    stream_kwargs: dict[str, Any] = {
+        "profile": actor_prof,
+        "disable_reasoning": True,
+    }
+    try:
+        sig = inspect.signature(effective_client.stream_chat)
+        has_varkw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in sig.parameters.values()
+        )
+        if cache_breakpoints and (has_varkw or "cache_breakpoints" in sig.parameters):
+            stream_kwargs["cache_breakpoints"] = cache_breakpoints
+        if has_varkw or "apply_samplers" in sig.parameters:
+            stream_kwargs["apply_samplers"] = True
+    except (ValueError, TypeError):
+        pass
+    return stream_kwargs
+
+
 async def stream_phase4_prose(
     *,
     messages: list[dict[str, str]],
@@ -404,20 +428,9 @@ async def stream_phase4_prose(
     async def _token_generator() -> AsyncIterator[str]:
         try:
             cache_breakpoints = compute_four_zone_cache_breakpoints(messages)
-            stream_kwargs: dict[str, Any] = {
-                "profile": actor_prof,
-                "disable_reasoning": True,
-            }
-            if cache_breakpoints:
-                try:
-                    sig = inspect.signature(effective_client.stream_chat)
-                    if "cache_breakpoints" in sig.parameters or any(
-                        p.kind == inspect.Parameter.VAR_KEYWORD
-                        for p in sig.parameters.values()
-                    ):
-                        stream_kwargs["cache_breakpoints"] = cache_breakpoints
-                except (ValueError, TypeError):
-                    pass
+            stream_kwargs = _build_phase4_stream_kwargs(
+                effective_client, actor_prof, cache_breakpoints
+            )
             with telemetry_phase_scope("phase4_prose", prose_label):
                 async for delta in effective_client.stream_chat(messages, **stream_kwargs):
                     yield delta

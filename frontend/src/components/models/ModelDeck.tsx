@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
+import type { ProseSamplerConfig } from "../../types";
+import { canonicalizeSamplers, getSamplerPresetLabel } from "../../utils/samplerPresets";
 import { clampWebGpuContext } from "../../local/webgpuCatalog";
 import { useProviders } from "../providers/ProvidersContext";
 import { IntegerField } from "./IntegerField";
@@ -12,8 +14,12 @@ import {
   formatContextTokens,
   maxTokensSpec,
 } from "./modelLimits";
-import { RoleSelection } from "./modelPickerLogic";
+import {
+  RoleSelection,
+  resolveModelSupportedParameters,
+} from "./modelPickerLogic";
 import { NumericSliderField } from "./NumericSliderField";
+import { ProseSamplerControl } from "./ProseSamplerControl";
 import { formatValue } from "./sliderMath";
 
 export interface ModelDeckProps {
@@ -31,6 +37,8 @@ export interface ModelDeckProps {
   onActorKeepAlive?: (v: number) => void;
   actorContextSize?: number;
   onActorContextSize?: (v: number) => void;
+  actorSamplers?: ProseSamplerConfig | null;
+  onActorSamplers?: (v: ProseSamplerConfig | null) => void;
   actorOverridden?: boolean;
   onResetActor?: () => void;
 
@@ -98,6 +106,8 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
   onActorKeepAlive,
   actorContextSize = DEFAULT_ACTOR_CONTEXT_SIZE,
   onActorContextSize,
+  actorSamplers = null,
+  onActorSamplers,
   actorOverridden = false,
   onResetActor,
 
@@ -155,6 +165,7 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
   const [actorTokensValid, setActorTokensValid] = useState(true);
   const [actorKeepAliveValid, setActorKeepAliveValid] = useState(true);
   const [actorContextValid, setActorContextValid] = useState(true);
+  const [actorSamplersValid, setActorSamplersValid] = useState(true);
 
   // Validity tracking for Clerk
   const [clerkTempValid, setClerkTempValid] = useState(true);
@@ -174,9 +185,15 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
     actorProvider.type === "ollama" ||
     actorProvider.type === "browser_ollama";
   const isActorWebGpu = actorProvider?.type === "webgpu";
-  const actorProbeProtocol = actorSelection.providerId
-    ? store.status[actorSelection.providerId]?.result?.protocol
+  const actorProbeResult = actorSelection.providerId
+    ? store.status[actorSelection.providerId]?.result
     : undefined;
+  const actorProbeProtocol = actorProbeResult?.protocol;
+  const actorSupportedParams = resolveModelSupportedParameters(
+    actorProvider,
+    actorProbeResult,
+    actorSelection.model
+  );
   const isActorNativeOllama =
     (isActorOllama && actorProbeProtocol !== "openai_compat") || isActorWebGpu;
 
@@ -215,7 +232,8 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
     (actorTempValid ? 0 : 1) +
     (actorTokensValid ? 0 : 1) +
     (isActorOllama && onActorKeepAlive && !actorKeepAliveValid ? 1 : 0) +
-    (isActorNativeOllama && onActorContextSize && !actorContextValid ? 1 : 0);
+    (isActorNativeOllama && onActorContextSize && !actorContextValid ? 1 : 0) +
+    (onActorSamplers && !actorSamplersValid ? 1 : 0);
   const clerkInvalid =
     (clerkTempValid ? 0 : 1) +
     (clerkTokensValid ? 0 : 1) +
@@ -230,9 +248,13 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
   }, [totalInvalid, onInvalidChange]);
 
   // Summaries
+  const actorPresetSuffix =
+    canonicalizeSamplers(actorSamplers) !== null
+      ? ` · ${getSamplerPresetLabel(actorSamplers)}`
+      : "";
   const actorSummary = isActorNativeOllama
-    ? `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens · ${formatContextTokens(actorContextSize)} ctx`
-    : `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens`;
+    ? `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens · ${formatContextTokens(actorContextSize)} ctx${actorPresetSuffix}`
+    : `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens${actorPresetSuffix}`;
   const clerkSummary = isClerkNativeOllama
     ? `Temp ${formatValue(clerkTemp, 2)} · ${clerkTokens} max tokens · ${formatContextTokens(effectiveClerkContext)} ctx`
     : `Temp ${formatValue(clerkTemp, 2)} · ${clerkTokens} max tokens`;
@@ -342,6 +364,18 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
                   disabled={isLocked}
                   onCommit={onActorKeepAlive}
                   onValidityChange={setActorKeepAliveValid}
+                />
+              )}
+              {onActorSamplers && (
+                <ProseSamplerControl
+                  value={actorSamplers}
+                  onChange={onActorSamplers}
+                  providerType={actorProvider?.type ?? null}
+                  model={actorSelection.model}
+                  protocol={actorProbeProtocol ?? null}
+                  supportedParameters={actorSupportedParams}
+                  disabled={isLocked}
+                  onValidityChange={setActorSamplersValid}
                 />
               )}
               {actorHints.map((hint, idx) => (

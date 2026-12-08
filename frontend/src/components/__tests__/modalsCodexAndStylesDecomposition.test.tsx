@@ -461,6 +461,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       "09a-providers-and-model-deck.css",
       "09b-situational-routing.css",
       "09c-model-config-wizard.css",
+      "09d-prose-samplers.css",
       "10-home.css",
       "11a-prompt-presets.css",
       "11b-admin-messages.css",

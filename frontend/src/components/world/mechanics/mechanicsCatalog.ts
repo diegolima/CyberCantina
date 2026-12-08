@@ -23,6 +23,11 @@ import {
   TELEMETRY_PHASE_ORDER,
 } from "../../chat/contextHealthHelpers";
 import { CONTAINER_DEPTH_LABELS } from "../../map/topologyProjection";
+import {
+  SAMPLER_PRESETS,
+  SAMPLER_PRESET_META,
+  SAMPLER_PRESET_ORDER,
+} from "../../../utils/samplerPresets";
 
 export type MechanicsAccent =
   | "cyan"
@@ -1066,6 +1071,79 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "directing-whispers-privacy",
       "care-dyadic-bonds",
       "memory-lore-flags",
+    ],
+  },
+  {
+    id: "directing-prose-samplers",
+    subcategoryId: "directing",
+    title: "Prose Samplers & Anti-Repetition Presets",
+    shortTitle: "Prose Samplers",
+    keywords: [
+      "samplers",
+      "anti-slop",
+      "anti-repetition",
+      "preset",
+      "balanced",
+      "anti-cliche",
+      "grounded",
+      "dry",
+      "xtc",
+      "min_p",
+      "top_p",
+      "repeat_penalty",
+      "frequency_penalty",
+      "presence_penalty",
+    ],
+    inOneLine:
+      "Optional Actor-only decoding presets (Default, Balanced, Anti-Cliché, Grounded, or Custom) curb repetitive phrasing during Phase 4 storytelling and Chapter Novelization without touching Clerk or JSON logic.",
+    scales: SAMPLER_PRESET_ORDER.map((presetId) => ({
+      label: SAMPLER_PRESET_META[presetId].label,
+      rangeOrTag:
+        presetId === "default"
+          ? "Zero extra fields"
+          : presetId === "custom"
+            ? "Advanced overrides"
+            : `Preset (${Object.keys(SAMPLER_PRESETS[presetId]).length} params)`,
+      meaning: SAMPLER_PRESET_META[presetId].description,
+      accent:
+        presetId === "anti_cliche"
+          ? "amber"
+          : presetId === "balanced"
+            ? "emerald"
+            : presetId === "grounded"
+              ? "cyan"
+              : "muted",
+    })),
+    howItChanges: [
+      "Configure Anti-Repetition Presets on Primary Actor (Model Deck), Situational Routing rules (Target Actor), or dedicated Chapter Novelization models; leaving Chapter models inherited reuses your Primary Actor preset.",
+      "Expand Advanced Samplers only when you want fine-grained Core (Top-P, Min-P, Top-K, Frequency/Presence/Repeat Penalty) or Extended Anti-Slop (DRY & XTC) sliders; editing any slider automatically promotes the preset to Custom.",
+    ],
+    effectOnPlay: [
+      "Applies strictly to Phase 4 Actor prose and Chapter Novelization streaming—never to Phase 1 routing/checks, Phase 3 cognition, Phase 5 Clerk/CARE memory updates, or tool calls.",
+      "Unsupported parameters for a backend (such as DRY/XTC on Ollama or Top-P alongside Temperature on Claude) are filtered automatically, with a 3-tier HTTP 400/422 fallback so turns never fail on strict gateways.",
+    ],
+    underTheHood: {
+      summary:
+        "Engine-native samplers run inside the inference server during token decoding, preserving live SSE streaming and 4-zone KV-cache prefixes with zero extra round-trips.",
+      items: [
+        {
+          label: "Balanced Preset",
+          value: `Min-P ${SAMPLER_PRESETS.balanced.min_p}, Freq ${SAMPLER_PRESETS.balanced.frequency_penalty}, Pres ${SAMPLER_PRESETS.balanced.presence_penalty}, Rep ${SAMPLER_PRESETS.balanced.repeat_penalty}, DRY ${SAMPLER_PRESETS.balanced.dry_multiplier}`,
+        },
+        {
+          label: "Anti-Cliché Preset",
+          value: `Min-P ${SAMPLER_PRESETS.anti_cliche.min_p}, Freq ${SAMPLER_PRESETS.anti_cliche.frequency_penalty}, Pres ${SAMPLER_PRESETS.anti_cliche.presence_penalty}, DRY ${SAMPLER_PRESETS.anti_cliche.dry_multiplier}, XTC ${SAMPLER_PRESETS.anti_cliche.xtc_probability}`,
+        },
+        {
+          label: "Grounded Preset",
+          value: `Top-P ${SAMPLER_PRESETS.grounded.top_p}, Min-P ${SAMPLER_PRESETS.grounded.min_p}, Freq ${SAMPLER_PRESETS.grounded.frequency_penalty}, Rep ${SAMPLER_PRESETS.grounded.repeat_penalty}`,
+        },
+      ],
+    },
+    relatedTopicIds: [
+      "directing-narrator-clock",
+      "timelines-chapters",
+      "memory-context-health",
     ],
   },
 

@@ -1,0 +1,228 @@
+import ReactDOMServer from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { ProfileModelSettingsResponse } from "../../../types";
+import {
+  buildUserModelSettingsPayload,
+  extractDraftFromProfileSettings,
+  isActorProfileOverridden,
+  isChapterProfileChanged,
+  serializeProfileModelPayload,
+} from "../../../utils/profilePreferences";
+import {
+  SAMPLER_PRESETS,
+  canonicalizeSamplers,
+  formatSamplersSummary,
+  getSamplerCapabilities,
+  getUnsupportedActiveSamplers,
+} from "../../../utils/samplerPresets";
+import { ProvidersProvider } from "../../providers/ProvidersContext";
+import { ProseSamplerControl } from "../ProseSamplerControl";
+
+function makeProfileSettings(): ProfileModelSettingsResponse {
+  const actor = {
+    provider_id: "prov-1",
+    model: "qwen2.5:14b",
+    temperature: 0.75,
+    max_tokens: 1024,
+    timeout_seconds: 120,
+    keep_alive_minutes: 30,
+    context_size: 12288,
+    samplers: null,
+  };
+  const clerk = {
+    provider_id: "prov-1",
+    model: "qwen2.5:7b",
+    temperature: 0.2,
+    max_tokens: 768,
+    timeout_seconds: 120,
+    keep_alive_minutes: 30,
+    context_size: 8192,
+  };
+  return {
+    allow_user_model_overrides: true,
+    allow_user_providers: false,
+    provider_credential_store: "prefer_server",
+    warnings: [],
+    effective_clerk_mirrors_actor: false,
+    user_clerk_mirrors_actor: null,
+    default_clerk_mirrors_actor: false,
+    has_override: false,
+    effective_actor_profile: actor,
+    effective_clerk_profile: clerk,
+    effective_working_memory_turns: 12,
+    effective_max_scene_flags: 10,
+    effective_agent_dispatch_mode: "sequential",
+    effective_persona_disclosure_mode: "llm_intent",
+    effective_min_working_memory_turns: 4,
+    effective_lod_summary_chunks: 6,
+    effective_lod_importance_bonus: 2,
+    effective_zone2_budget_share_pct: 45,
+    effective_recall_budget_prose_tokens: 450,
+    effective_recall_budget_cognition_tokens: 450,
+    effective_gm_model_role: "primary",
+    effective_gm_temperature: 0.5,
+    effective_gm_max_tokens: 1024,
+    effective_gm_tools_enabled: false,
+    effective_chapter_actor_profile: null,
+    effective_chapter_max_tokens: 4096,
+    effective_chapter_context_size: null,
+    effective_chapter_temperature: 0.7,
+    effective_model_routing: {
+      enabled: false,
+      classifier_profile: null,
+      fallback_rule_id: null,
+      rules: [],
+    },
+    active_prompt_preset_id: null,
+    default_actor_profile: actor,
+    default_clerk_profile: clerk,
+    default_working_memory_turns: 12,
+    default_max_scene_flags: 10,
+    default_agent_dispatch_mode: "sequential",
+    default_persona_disclosure_mode: "llm_intent",
+    default_min_working_memory_turns: 4,
+    default_lod_summary_chunks: 6,
+    default_lod_importance_bonus: 2,
+    default_zone2_budget_share_pct: 45,
+    default_recall_budget_prose_tokens: 450,
+    default_recall_budget_cognition_tokens: 450,
+    default_gm_model_role: "primary",
+    default_gm_temperature: 0.5,
+    default_gm_max_tokens: 1024,
+    default_gm_tools_enabled: false,
+    default_chapter_actor_profile: null,
+    default_chapter_max_tokens: 4096,
+    default_chapter_context_size: null,
+    default_chapter_temperature: 0.7,
+    default_model_routing: {
+      enabled: false,
+      classifier_profile: null,
+      fallback_rule_id: null,
+      rules: [],
+    },
+  };
+}
+
+describe("samplerPresets & profilePreferences canonicalization", () => {
+  it("canonicalizes default and empty custom to null and stamps named presets", () => {
+    expect(canonicalizeSamplers(null)).toBeNull();
+    expect(canonicalizeSamplers({ preset: "default" })).toBeNull();
+    expect(canonicalizeSamplers({ preset: "custom" })).toBeNull();
+    expect(
+      canonicalizeSamplers({ preset: "balanced", top_p: 0.1 })
+    ).toEqual({
+      preset: "balanced",
+      ...SAMPLER_PRESETS.balanced,
+    });
+  });
+
+  it("treats null and { preset: 'default' } identically in autosave signatures & override detection", () => {
+    const settings = makeProfileSettings();
+    const draftNull = extractDraftFromProfileSettings(settings);
+    const payloadNull = buildUserModelSettingsPayload(draftNull, settings);
+    const payloadDefault = buildUserModelSettingsPayload(
+      { ...draftNull, actorSamplers: { preset: "default" } },
+      settings
+    );
+    expect(serializeProfileModelPayload(payloadNull)).toBe(
+      serializeProfileModelPayload(payloadDefault)
+    );
+    expect(
+      isActorProfileOverridden(settings, {
+        ...draftNull,
+        actorSamplers: { preset: "default" },
+      })
+    ).toBe(false);
+    expect(
+      isActorProfileOverridden(settings, {
+        ...draftNull,
+        actorSamplers: { preset: "balanced" },
+      })
+    ).toBe(true);
+  });
+
+  it("detects chapter sampler changes in serialization and isChapterProfileChanged", () => {
+    const settings = makeProfileSettings();
+    const draftA = extractDraftFromProfileSettings(settings);
+    draftA.chapterActorProfile = {
+      provider_id: "prov-1",
+      model: "qwen2.5:14b",
+      temperature: 0.7,
+      max_tokens: 4096,
+      timeout_seconds: 120,
+      samplers: null,
+    };
+    const draftB = {
+      ...draftA,
+      chapterActorProfile: {
+        ...draftA.chapterActorProfile,
+        samplers: { preset: "anti_cliche" as const },
+      },
+    };
+    expect(
+      serializeProfileModelPayload(buildUserModelSettingsPayload(draftA, settings))
+    ).not.toBe(
+      serializeProfileModelPayload(buildUserModelSettingsPayload(draftB, settings))
+    );
+    expect(
+      isChapterProfileChanged(draftA.chapterActorProfile, draftB.chapterActorProfile)
+    ).toBe(true);
+  });
+
+  it("reports provider capability notices accurately", () => {
+    const ollamaCaps = getSamplerCapabilities({
+      providerType: "ollama",
+      model: "qwen2.5:14b",
+    });
+    const skipped = getUnsupportedActiveSamplers(
+      { preset: "anti_cliche" },
+      ollamaCaps
+    );
+    expect(skipped.map((s) => s.key)).toEqual([
+      "dry_multiplier",
+      "dry_base",
+      "dry_allowed_length",
+      "xtc_probability",
+      "xtc_threshold",
+    ]);
+
+    const claudeCaps = getSamplerCapabilities({
+      providerType: "openrouter",
+      model: "anthropic/claude-3.7-sonnet",
+    });
+    expect(claudeCaps.claudeTopPBlocked).toBe(true);
+    expect(
+      getUnsupportedActiveSamplers({ preset: "grounded" }, claudeCaps).map(
+        (s) => s.key
+      )
+    ).toEqual(["top_p", "repeat_last_n"]);
+  });
+});
+
+describe("ProseSamplerControl SSR", () => {
+  it("renders upfront 5-option preset bar, collapsed Advanced Samplers, and Ollama capability notice", () => {
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ProseSamplerControl
+          value={{ preset: "balanced", ...SAMPLER_PRESETS.balanced }}
+          onChange={vi.fn()}
+          providerType="ollama"
+          model="qwen2.5:14b"
+        />
+      </ProvidersProvider>
+    );
+    expect(html).toContain("Anti-Repetition Preset");
+    expect(html).toContain("Default");
+    expect(html).toContain("Balanced");
+    expect(html).toContain("Anti-Cliché");
+    expect(html).toContain("Grounded");
+    expect(html).toContain("Custom");
+    expect(html).toContain("Advanced Samplers");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Skipped on Ollama:");
+    expect(html).toContain(
+      formatSamplersSummary({ preset: "balanced", ...SAMPLER_PRESETS.balanced })
+    );
+    expect(html).toContain("Unsupported");
+  });
+});

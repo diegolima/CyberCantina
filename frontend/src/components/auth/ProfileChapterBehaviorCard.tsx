@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import type { ModelProfile } from "../../types";
+import { isChapterProfileChanged } from "../../utils/profilePreferences";
+import { cloneSamplers } from "../../utils/samplerPresets";
 import { IntegerField } from "../models/IntegerField";
 import { ChapterModelOverrideControl } from "./ChapterModelOverrideControl";
 
@@ -125,9 +127,10 @@ export const ProfileChapterBehaviorCard: React.FC<ProfileChapterBehaviorCardProp
   };
   const currentChapterModel = values.chapterActorProfile ?? null;
   const defaultChapterModel = defaults.chapterActorProfile ?? null;
-  const chapterModelChanged =
-    (currentChapterModel?.provider_id ?? null) !== (defaultChapterModel?.provider_id ?? null) ||
-    (currentChapterModel?.model ?? "") !== (defaultChapterModel?.model ?? "");
+  const chapterModelChanged = isChapterProfileChanged(
+    currentChapterModel,
+    defaultChapterModel
+  );
 
   return (
     <section className="behavior-card">
@@ -145,6 +148,9 @@ export const ProfileChapterBehaviorCard: React.FC<ProfileChapterBehaviorCardProp
             fallbackProfile={fallbackProfile}
             systemOnly={false}
             disabled={isLocked}
+            onSamplersValidityChange={(valid) =>
+              setFieldValidity("chapterSamplers", valid)
+            }
             onChange={(next) =>
               onChangeField("chapterActorProfile", next, { immediate: true })
             }
@@ -160,7 +166,12 @@ export const ProfileChapterBehaviorCard: React.FC<ProfileChapterBehaviorCardProp
                 onReset={() =>
                   onChangeField(
                     "chapterActorProfile",
-                    defaultChapterModel ? { ...defaultChapterModel } : null,
+                    defaultChapterModel
+                      ? {
+                          ...defaultChapterModel,
+                          samplers: cloneSamplers(defaultChapterModel.samplers),
+                        }
+                      : null,
                     { immediate: true }
                   )
                 }

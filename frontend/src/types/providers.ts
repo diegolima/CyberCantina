@@ -1,6 +1,29 @@
 import type { ModelRoutingConfig } from "./routing";
 import type { AgentDispatchMode } from "./turn";
 
+export type SamplerPresetId =
+  | "default"
+  | "balanced"
+  | "anti_cliche"
+  | "grounded"
+  | "custom";
+
+export interface ProseSamplerConfig {
+  preset: SamplerPresetId;
+  top_p?: number | null;
+  min_p?: number | null;
+  top_k?: number | null;
+  frequency_penalty?: number | null;
+  presence_penalty?: number | null;
+  repeat_penalty?: number | null;
+  repeat_last_n?: number | null;
+  dry_multiplier?: number | null;
+  dry_base?: number | null;
+  dry_allowed_length?: number | null;
+  xtc_probability?: number | null;
+  xtc_threshold?: number | null;
+}
+
 export interface ModelProfile {
   /** Provider that serves this role (connection details live on the provider). */
   provider_id?: string | null;
@@ -13,6 +36,7 @@ export interface ModelProfile {
   run_on_cpu?: boolean;
   keep_alive_minutes?: number;
   context_size?: number | null;
+  samplers?: ProseSamplerConfig | null;
 }
 
 export interface AppSettings {

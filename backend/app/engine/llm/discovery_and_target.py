@@ -16,6 +16,7 @@ from app.providers.models import parse_aihorde_models, parse_ollama_tags
 from app.providers.openai_compat import OPENAI_COMPAT_PROVIDER_TYPES, get_openai_compat_provider
 from app.providers.probe import bearer_headers
 from app.providers.resolver import ProviderUnavailableError, resolve_system_profile
+from app.providers.samplers import OLLAMA_SAMPLER_KEYS
 from app.security.log_sanitize import sanitize_log_value
 from app.security.url_policy import UrlBlockedError, assert_url_allowed, normalize_base_url
 
@@ -100,12 +101,17 @@ def _build_ollama_options(
     *,
     temperature: float,
     num_predict: int,
+    samplers: dict[str, int | float] | None = None,
 ) -> dict[str, Any]:
-    """Build native Ollama options dict, injecting num_ctx and num_gpu when configured."""
+    """Build native Ollama options dict, injecting num_ctx, num_gpu, and allowed samplers when configured."""
     opts: dict[str, Any] = {
         "temperature": temperature,
         "num_predict": num_predict,
     }
+    if samplers:
+        for key, val in samplers.items():
+            if key in OLLAMA_SAMPLER_KEYS:
+                opts[key] = val
     ctx = getattr(profile, "context_size", None)
     if ctx is not None:
         opts["num_ctx"] = int(ctx)
@@ -129,6 +135,7 @@ class CallTarget:
     prompt_cache_ttl: str = "off"
     provider_name: str | None = None
     provider_color: str | None = None
+    supported_parameters: tuple[str, ...] | None = None
 
 
 def _public_referer_url() -> str:
@@ -173,6 +180,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
                 prompt_cache_ttl=endpoint.prompt_cache_ttl,
                 provider_name=endpoint.provider_name,
                 provider_color=endpoint.provider_color,
+                supported_parameters=endpoint.supported_parameters,
             )
         if endpoint.network_restricted:
             try:
@@ -197,6 +205,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
                 prompt_cache_ttl=endpoint.prompt_cache_ttl,
                 provider_name=endpoint.provider_name,
                 provider_color=endpoint.provider_color,
+                supported_parameters=endpoint.supported_parameters,
             )
 
         native = bearer_headers(endpoint.bearer_token)
@@ -212,6 +221,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
             provider_id=endpoint.provider_id,
             provider_name=endpoint.provider_name,
             provider_color=endpoint.provider_color,
+            supported_parameters=endpoint.supported_parameters,
         )
     legacy_token = profile.api_key if profile.api_key not in ("", "ollama") else None
     return CallTarget(

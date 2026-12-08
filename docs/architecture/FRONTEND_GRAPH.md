@@ -106,9 +106,11 @@ flowchart TD
     b_7 --> b_21
     b_7 --> b_22
     b_8 --> b_12
+    b_8 --> b_13
     b_8 --> b_18
     b_8 --> b_20
     b_8 --> b_21
+    b_8 --> b_22
     b_9 --> b_1
     b_9 --> b_2
     b_9 --> b_10
@@ -187,7 +189,7 @@ flowchart TD
 | `components/chat` | 49 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
 | `components/inspector` | 14 | `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 63 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
-| `components/models` | 12 | `components/providers`, `local`, `providers`, `types` |
+| `components/models` | 14 | `components/providers`, `components/shared`, `local`, `providers`, `types`, `utils` |
 | `components/newCampaign` | 6 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/party` | 13 | `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
@@ -197,9 +199,9 @@ flowchart TD
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 36 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 12 | `api`, `providers`, `types`, `utils` |
-| `local` | 8 | `types` |
+| `local` | 9 | `types` |
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 25 | *(leaf)* |
-| `utils` | 34 | `local`, `types` |
+| `utils` | 35 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

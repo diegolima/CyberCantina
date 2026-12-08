@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import inspect
 import logging
 from typing import AsyncIterator
 
@@ -394,6 +395,25 @@ def _fallback_metadata_from_prose(
     return title[:120], summary[:280]
 
 
+def _build_chapter_stream_kwargs(
+    client: LLMClient,
+    chapter_profile: ModelProfile,
+) -> dict[str, object]:
+    kwargs: dict[str, object] = {
+        "profile": chapter_profile,
+        "disable_reasoning": True,
+    }
+    try:
+        sig = inspect.signature(client.stream_chat)
+        if "apply_samplers" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        ):
+            kwargs["apply_samplers"] = True
+    except (ValueError, TypeError):
+        pass
+    return kwargs
+
+
 async def stream_chapter_novelization(
     turns: list[TurnNodeRecord],
     bundle: CampaignStateBundle,
@@ -499,10 +519,10 @@ async def stream_chapter_novelization(
             yield {"event": "delta", "text": sep}
 
         tag_filter = ChapterTagStreamFilter()
+        chap_stream_kwargs = _build_chapter_stream_kwargs(client, chapter_profile)
         async for raw_delta in client.stream_chat(
             messages,
-            profile=chapter_profile,
-            disable_reasoning=True,
+            **chap_stream_kwargs,  # type: ignore[arg-type]
         ):
             clean_delta = tag_filter.feed(raw_delta)
             if clean_delta:

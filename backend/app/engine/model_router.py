@@ -260,6 +260,7 @@ def _derive_clerk_from_actor(
             "context_size": actor_profile.context_size
             or default_clerk.context_size
             or DEFAULT_CLERK_CONTEXT_SIZE,
+            "samplers": None,
         }
     )
 
