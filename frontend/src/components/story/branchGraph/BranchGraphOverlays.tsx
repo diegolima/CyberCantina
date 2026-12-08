@@ -15,6 +15,7 @@ import {
   Navigation,
   ScrollText,
   Sparkles,
+  Trash2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   type EpisodeSummaryVariant,
 } from "../branchGraphLayout";
 import { formatEpisodeRange, truncateInline } from "./branchGraphTextHelpers";
+import { isDeletableBranchGraphNode } from "./branchGraphDeleteHelpers";
 
 export interface BranchGraphToolbarProps {
   model: BranchGraphModel;
@@ -160,6 +162,7 @@ export interface BranchGraphDetailBarProps {
   selectedEpisodeVariantInfo: { index: number; variant: EpisodeSummaryVariant } | null;
   isMutatingLocked: boolean;
   isSwitching: boolean;
+  isDeleting?: boolean;
   showAllSwipes: boolean;
   expandedAnchors: Set<string>;
   onStepEpisodeVariant: (episodeId: string, delta: number) => void;
@@ -168,6 +171,7 @@ export interface BranchGraphDetailBarProps {
   onZoomToTurn: (turnId: string) => void;
   onBranchFromTurn: (turnId: string) => void;
   onToggleExpandedAnchor: (anchorId: string) => void;
+  onRequestDelete?: (node: BranchGraphNode) => void;
 }
 
 export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
@@ -176,6 +180,7 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
   selectedEpisodeVariantInfo,
   isMutatingLocked,
   isSwitching,
+  isDeleting = false,
   showAllSwipes,
   expandedAnchors,
   onStepEpisodeVariant,
@@ -184,6 +189,7 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
   onZoomToTurn,
   onBranchFromTurn,
   onToggleExpandedAnchor,
+  onRequestDelete,
 }) => {
   if (!selectedNode) return null;
 
@@ -490,6 +496,25 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
                     selectedNode.hiddenSwipes.length === 1 ? "swipe" : "swipes"
                   }`}
             </span>
+          </button>
+        )}
+
+        {/* Subtree / branch deletion trigger (non-root turn/waypoint/swipe nodes only) */}
+        {onRequestDelete && isDeletableBranchGraphNode(selectedNode) && (
+          <button
+            type="button"
+            className="btn btn-danger"
+            data-branch-delete-btn="true"
+            disabled={isMutatingLocked || isSwitching || isDeleting}
+            onClick={() => onRequestDelete(selectedNode)}
+            title={
+              selectedNode.isExpandedSwipe
+                ? `Delete this unfollowed swipe from Turn #${selectedNode.depth}`
+                : `Delete Turn #${selectedNode.depth} and its descendants…`
+            }
+          >
+            <Trash2 size={13} />
+            <span>Delete…</span>
           </button>
         )}
       </div>

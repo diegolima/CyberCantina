@@ -32,6 +32,7 @@ import type {
   PhysicalStateOverridePayload,
   TurnBookmarkUpdatePayload,
   TurnNodeRecord,
+  TurnSubtreeDeleteOptions,
   WorldLoreNodeDraft,
   WorldRecord,
 } from "../types";
@@ -924,6 +925,16 @@ export function useCampaignTurnActions({
     setCampaignWorld(updatedWorld);
   };
 
+  const handleDeleteTurnSubtree = async (turnId: string, options?: Omit<TurnSubtreeDeleteOptions, "signal">): Promise<CampaignStateBundle | undefined> => {
+    if (!bundle || isStreaming || isPhase4Running) return undefined;
+    setStreamError(null);
+    setPendingLocationOverrideId(null);
+    const updated = await api.deleteTurnSubtree(bundle.campaign.id, turnId, options);
+    setBundle(updated);
+    setCampaignWorld(await api.getWorld(updated.campaign.world_id));
+    return updated;
+  };
+
   const handleUpdateTurnBookmark = async (
     turnId: string,
     payload: TurnBookmarkUpdatePayload
@@ -1034,6 +1045,7 @@ export function useCampaignTurnActions({
     handleSaveCampaignMap,
     handleCheckoutTurn,
     handleDeleteLastTurn,
+    handleDeleteTurnSubtree,
     handleUpdateTurnBookmark,
     handleSummarizeTurnForBookmark,
   };

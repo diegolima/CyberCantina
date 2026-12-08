@@ -119,6 +119,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           onZoomToTurn={shellModals.handleZoomToStoryTurn}
           onSwitchTimeline={shellModals.handleSwitchStoryTimeline}
           onBranchFromTurn={shellModals.handleBranchFromStoryTurn}
+          onDeleteTurnSubtree={turnActions.handleDeleteTurnSubtree}
           onUpdateMajorEvent={turnActions.handleUpdateCampaignMajorEvent}
           onDeleteMajorEvent={turnActions.handleDeleteCampaignMajorEvent}
           onOpenMajorEventInCodex={shellModals.handleOpenStoryMajorEventInCodex}

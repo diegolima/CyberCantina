@@ -95,6 +95,8 @@
 | `DELETE` | `/api/campaigns/{campaign_id}/turns/{turn_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_turn` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `PATCH` | `/api/campaigns/{campaign_id}/turns/{turn_id}/bookmark` | `app.routers.campaign_routes.crud_and_state.update_campaign_turn_bookmark` | `TurnNodeRecord` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/bookmark-summary` | `app.routers.campaign_routes.crud_and_state.summarize_campaign_turn_for_bookmark` | `TurnBookmarkSummaryResponse` | `frontend/src/api/campaigns.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/turns/{turn_id}/delete-preview` | `app.routers.campaign_routes.turn_delete_routes.preview_campaign_turn_subtree_delete` | `TurnDeletePreviewResponse` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/delete-subtree` | `app.routers.campaign_routes.turn_delete_routes.delete_campaign_turn_subtree` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/retry-phase5` | `app.routers.campaign_routes.turn_streaming.retry_turn_phase5` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/world-settings` | `app.routers.campaign_routes.crud_and_state.update_campaign_world_settings` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/characters` | `app.routers.characters.list_characters` | `list` | `frontend/src/api/characters.ts` |
@@ -429,6 +431,7 @@ erDiagram
 | `backend/app/db/repos/turns/post_clerk.py` | Phase 5 post-clerk turn snapshot and character-state commit mixin. |
 | `backend/app/db/repos/turns/props_and_hydration.py` | Location prop resolution and turn/character snapshot hydration. |
 | `backend/app/db/repos/turns/save_turn.py` | Turn node and initial snapshot persistence mixin. |
+| `backend/app/db/repos/turns/subtree_delete.py` | Branch Graph subtree preview and atomic subtree/branch deletion repository mixin. |
 | `backend/app/db/repos/user_model_settings.py` | Per-user model settings persistence mixin. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
@@ -803,6 +806,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
+| `backend/app/routers/campaign_routes/turn_delete_routes.py` | Campaign Branch Graph turn-subtree preview and deletion REST endpoints. |
 | `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
 | `backend/app/routers/campaign_routes/turn_exec/context_setup.py` | Campaign turn execution setup: branch/room loading, slash commands, and message validation. |
 | `backend/app/routers/campaign_routes/turn_exec/phase1_to_3.py` | Campaign turn execution Phases 1-3: routing, pre-analysis, discovery, RAG context, and cognition. |
@@ -842,6 +846,7 @@ erDiagram
 | `backend/app/schemas/telemetry.py` | Leaf Pydantic v2 schemas for per-turn LLM token usage and Context Health telemetry. |
 | `backend/app/schemas/theme.py` | Leaf Pydantic schemas and built-in presets for customizable UI themes. |
 | `backend/app/schemas/turn/__init__.py` | Turn pipeline, mechanics/RNG, state snapshot, and campaign tree schemas. |
+| `backend/app/schemas/turn/delete_preview.py` | Schemas for Branch Graph subtree deletion previews and execution requests. |
 | `backend/app/schemas/turn/post_turn_deltas.py` | Character post-turn deltas, arbitration rulings, and consolidated state deltas. |
 | `backend/app/schemas/turn/post_turn_world.py` | Post-turn improvised topology, extracted memories, and world delta schemas. |
 | `backend/app/schemas/turn/pre_turn.py` | Pre-turn analysis, whispers, dice/choice specs, and snapshot preamble schemas. |
@@ -1279,11 +1284,14 @@ erDiagram
 | `frontend/src/components/story/StoryChaptersTab.tsx` |
 | `frontend/src/components/story/StoryMajorEventsTab.tsx` |
 | `frontend/src/components/story/StoryModal.tsx` |
+| `frontend/src/components/story/branchGraph/BranchGraphDeleteModal.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphEpisodeNodes.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphOverlays.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphSvgStage.tsx` |
 | `frontend/src/components/story/branchGraph/BranchGraphTurnNodes.tsx` |
+| `frontend/src/components/story/branchGraph/branchGraphDeleteHelpers.ts` |
 | `frontend/src/components/story/branchGraph/branchGraphTextHelpers.ts` |
+| `frontend/src/components/story/branchGraph/useBranchGraphDeleteState.ts` |
 | `frontend/src/components/story/branchGraph/useBranchGraphViewport.ts` |
 | `frontend/src/components/story/branchGraphLayout.ts` |
 | `frontend/src/components/story/chapterHelpers.ts` |
@@ -1410,6 +1418,7 @@ erDiagram
 | `frontend/src/types/telemetry.ts` |
 | `frontend/src/types/theme.ts` |
 | `frontend/src/types/turn.ts` |
+| `frontend/src/types/turnDelete.ts` |
 | `frontend/src/types/world.ts` |
 
 #### `utils`

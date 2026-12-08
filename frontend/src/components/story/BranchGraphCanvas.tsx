@@ -1,10 +1,12 @@
 import React from "react";
-import type { CampaignStateBundle } from "../../types";
+import type { CampaignStateBundle, TurnSubtreeDeleteOptions } from "../../types";
+import { BranchGraphDeleteModal } from "./branchGraph/BranchGraphDeleteModal";
 import {
   BranchGraphDetailBar,
   BranchGraphToolbar,
 } from "./branchGraph/BranchGraphOverlays";
 import { BranchGraphSvgStage } from "./branchGraph/BranchGraphSvgStage";
+import { useBranchGraphDeleteState } from "./branchGraph/useBranchGraphDeleteState";
 import { useBranchGraphViewport } from "./branchGraph/useBranchGraphViewport";
 
 export interface BranchGraphCanvasProps {
@@ -19,6 +21,11 @@ export interface BranchGraphCanvasProps {
   onZoomToTurn: (turnId: string) => void;
   onSwitchTimeline: (tipTurnId: string) => Promise<void> | void;
   onBranchFromTurn: (turnId: string) => Promise<void> | void;
+  onDeleteTurnSubtree?: (
+    turnId: string,
+    options?: Omit<TurnSubtreeDeleteOptions, "signal">
+  ) => Promise<CampaignStateBundle | undefined | void> | void;
+  onDeleteModalOpenChange?: (isOpen: boolean) => void;
 }
 
 export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
@@ -30,6 +37,8 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
   onZoomToTurn,
   onSwitchTimeline,
   onBranchFromTurn,
+  onDeleteTurnSubtree,
+  onDeleteModalOpenChange,
 }) => {
   const g = useBranchGraphViewport({
     bundle,
@@ -39,6 +48,19 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
     focusSelectedOnMount,
     onSwitchTimeline,
     onBranchFromTurn,
+  });
+
+  const del = useBranchGraphDeleteState({
+    campaignId: bundle.campaign.id,
+    activeLeafId: g.activeLeafId,
+    model: g.model,
+    selectedNode: g.selectedNode,
+    isMutatingLocked,
+    isSwitching: g.isSwitching,
+    episodeExpandOverrides: g.episodeExpandOverrides,
+    onSelectNodeId: g.setSelectedNodeId,
+    onDeleteTurnSubtree,
+    onDeleteModalOpenChange,
   });
 
   if (g.model.nodes.length === 0) {
@@ -78,6 +100,7 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
         isPanning={g.isPanning}
         effectiveSelectedId={g.effectiveSelectedId}
         selectedPath={g.selectedPath}
+        deleteHighlightSets={del.deleteHighlightSets}
         expandedAnchors={g.expandedAnchors}
         showAllSwipes={g.showAllSwipes}
         isMutatingLocked={isMutatingLocked}
@@ -100,6 +123,7 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
         selectedEpisodeVariantInfo={selectedEpisodeVariantInfo}
         isMutatingLocked={isMutatingLocked}
         isSwitching={g.isSwitching}
+        isDeleting={del.isDeleting}
         showAllSwipes={g.showAllSwipes}
         expandedAnchors={g.expandedAnchors}
         onStepEpisodeVariant={g.stepEpisodeVariant}
@@ -108,6 +132,21 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
         onZoomToTurn={onZoomToTurn}
         onBranchFromTurn={(id) => void g.handleTriggerBranchFrom(id)}
         onToggleExpandedAnchor={g.toggleExpandedAnchor}
+        onRequestDelete={onDeleteTurnSubtree ? del.openDeleteModal : undefined}
+      />
+
+      <BranchGraphDeleteModal
+        isOpen={Boolean(del.deleteTargetNode)}
+        targetNode={del.deleteTargetNode}
+        preview={del.deletePreview}
+        isLoadingPreview={del.isLoadingPreview}
+        previewError={del.previewError}
+        deleteError={del.deleteError}
+        scope={del.deleteScope}
+        isDeleting={del.isDeleting}
+        onScopeChange={del.handleScopeChange}
+        onCancel={del.closeDeleteModal}
+        onConfirm={() => void del.confirmDelete()}
       />
     </div>
   );

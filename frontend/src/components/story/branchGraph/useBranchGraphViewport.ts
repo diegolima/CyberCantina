@@ -557,6 +557,8 @@ export function useBranchGraphViewport({
   return {
     stageRef,
     model,
+    activeLeafId,
+    episodeExpandOverrides,
     effectiveSelectedId,
     selectedNode,
     selectedPath,

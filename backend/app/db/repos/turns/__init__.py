@@ -12,6 +12,7 @@ from app.db.repos.turns.props_and_hydration import (
     resolve_effective_location_props,
 )
 from app.db.repos.turns.save_turn import TurnsSaveMixin
+from app.db.repos.turns.subtree_delete import TurnsSubtreeDeleteMixin
 from app.db.vector_store import embed_text
 
 
@@ -21,6 +22,7 @@ class TurnsBranchesMixin(
     TurnsPostClerkMixin,
     TurnsSaveMixin,
     TurnsHydrationMixin,
+    TurnsSubtreeDeleteMixin,
 ):
     """Compatibility composite combining all turn/branch repository mixins."""
 
@@ -32,6 +34,7 @@ __all__ = [
     "TurnsHydrationMixin",
     "TurnsPostClerkMixin",
     "TurnsSaveMixin",
+    "TurnsSubtreeDeleteMixin",
     "_merge_spawned_props",
     "_redact_unrevealed_props_from_location",
     "embed_text",

@@ -937,3 +937,146 @@
   padding: 6px 2px 2px;
 }
 
+/* Branch Graph Subtree Deletion Modal & Rose Highlighting */
+.branch-edge--delete {
+  filter: drop-shadow(0 0 4px rgba(244, 63, 94, 0.45));
+}
+
+.modal-backdrop.branch-graph-delete-backdrop {
+  z-index: 80;
+  background: rgba(2, 6, 23, 0.38);
+  backdrop-filter: none;
+}
+
+.modal-panel.branch-graph-delete-panel {
+  width: min(540px, 94vw);
+  border-color: var(--rose-border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.branch-graph-delete-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--rose-fg);
+}
+
+.branch-graph-delete-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  overflow-y: auto;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+.branch-graph-delete-scope-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.branch-graph-delete-scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-dark-soft);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.branch-graph-delete-scope-option.is-selected {
+  border-color: var(--rose-border);
+  background: var(--rose-bg-subtle);
+}
+
+.branch-graph-delete-scope-option input {
+  margin-top: 3px;
+}
+
+.branch-graph-delete-scope-option span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.branch-graph-delete-scope-option small {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.branch-graph-delete-loading {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--surface-dark-soft);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.branch-graph-delete-impact-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-dark-med);
+  border: 1px solid var(--border-subtle);
+}
+
+.branch-graph-delete-impact-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.branch-graph-delete-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.branch-graph-delete-callout--amber {
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-fg-soft);
+}
+
+.branch-graph-delete-callout--purple {
+  background: var(--purple-bg-subtle);
+  border: 1px solid var(--purple-border);
+  color: var(--purple-fg-soft);
+}
+
+.branch-graph-delete-callout--danger {
+  background: var(--rose-bg);
+  border: 1px solid var(--rose-border);
+  color: var(--rose-fg-soft);
+}
+
+.branch-graph-delete-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.77rem;
+}
+
+.branch-graph-delete-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+

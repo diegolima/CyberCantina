@@ -8,6 +8,7 @@ export interface BranchGraphEpisodeNodeProps {
   variantIndex: number;
   variant: EpisodeSummaryVariant;
   isSelected: boolean;
+  isDeleteHighlighted?: boolean;
   strokeColor: string;
   onSelect: (e: React.MouseEvent) => void;
   onDoubleClick: (e: React.MouseEvent) => void;
@@ -21,6 +22,7 @@ export const BranchGraphEpisodeNode: React.FC<BranchGraphEpisodeNodeProps> = ({
   variantIndex: variantIdx,
   variant,
   isSelected,
+  isDeleteHighlighted = false,
   strokeColor,
   onSelect,
   onDoubleClick,
@@ -72,6 +74,7 @@ export const BranchGraphEpisodeNode: React.FC<BranchGraphEpisodeNodeProps> = ({
       data-graph-node-kind="episode"
       data-episode-id={ep.id}
       data-episode-bookmarks={ep.bookmarkCount > 0 ? ep.bookmarkCount : undefined}
+      data-delete-highlighted={isDeleteHighlighted ? "true" : undefined}
       transform={`translate(${node.x}, ${topY})`}
       style={{ cursor: "pointer" }}
       onClick={onSelect}
@@ -84,7 +87,7 @@ export const BranchGraphEpisodeNode: React.FC<BranchGraphEpisodeNodeProps> = ({
         width={node.width}
         height={node.height}
         rx={10}
-        fill="rgba(15, 23, 42, 0.55)"
+        fill={isDeleteHighlighted ? "rgba(136, 19, 55, 0.25)" : "rgba(15, 23, 42, 0.55)"}
         stroke={strokeColor}
         strokeWidth={0.9}
         opacity={0.45}
@@ -96,7 +99,9 @@ export const BranchGraphEpisodeNode: React.FC<BranchGraphEpisodeNodeProps> = ({
         height={node.height}
         rx={10}
         fill={
-          isSelected
+          isDeleteHighlighted
+            ? "rgba(136, 19, 55, 0.42)"
+            : isSelected
             ? "rgba(14, 116, 144, 0.3)"
             : variant.kind === "in_progress"
             ? "rgba(30, 41, 59, 0.92)"
@@ -105,7 +110,7 @@ export const BranchGraphEpisodeNode: React.FC<BranchGraphEpisodeNodeProps> = ({
             : "rgba(24, 24, 44, 0.92)"
         }
         stroke={strokeColor}
-        strokeWidth={isSelected ? 2.4 : node.isActiveLeaf ? 2.1 : 1.5}
+        strokeWidth={isDeleteHighlighted || isSelected ? 2.4 : node.isActiveLeaf ? 2.1 : 1.5}
       />
 
       {/* Top Row: Range + Badge */}
@@ -113,7 +118,9 @@ export const BranchGraphEpisodeNode: React.FC<BranchGraphEpisodeNodeProps> = ({
         x={12}
         y={19}
         fill={
-          isSelected
+          isDeleteHighlighted
+            ? "#fda4af"
+            : isSelected
             ? "#67e8f9"
             : variant.kind === "in_progress"
             ? "#cbd5e1"

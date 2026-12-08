@@ -8,6 +8,7 @@ export * from "./seed";
 export * from "./mechanics";
 export * from "./telemetry";
 export * from "./turn";
+export * from "./turnDelete";
 export * from "./providers";
 export * from "./routing";
 export * from "./auth";

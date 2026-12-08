@@ -1642,9 +1642,9 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
       {
         label: "Delete",
-        rangeOrTag: "Leaf-Only Safe",
+        rangeOrTag: "Chat Rewind vs. Graph Subtree",
         meaning:
-          "Removes only a true leaf turn (and unfollowed unbookmarked sibling swipes) using an inline two-tap confirmation (Delete → Confirm?, rendered as a compact trash icon at rest on narrow phones); blocked on interior turns that have descendants.",
+          "Chat's inline two-tap Delete removes only a true leaf turn (and unfollowed unbookmarked sibling swipes). In Story → Timelines, clicking Delete… (or pressing Delete/Backspace) on any non-root turn node opens a blast-radius confirmation modal highlighting affected nodes in rose, warning on bookmarked turns, offering an option to prune an entire alternate branch back to its fork, and blocking closed Campaign Chapters on any timeline.",
         accent: "amber",
       },
     ],
@@ -1706,6 +1706,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     effectOnPlay: [
       "Click any bookmark in Story → Bookmarks to scroll straight to it on the active branch or locate it on an alternate branch inside the Branch Graph.",
+      "Select any non-root turn, waypoint, or expanded swipe node in the Branch Graph and click Delete… (or press Delete/Backspace) to preview and delete its subtree—or prune an entire alternate branch back to its fork—while collapsed Episode cards must be expanded first so you see the exact cut turn.",
       "Personal bookmark notes help you track theories and pacing without polluting context tokens.",
     ],
     relatedTopicIds: [

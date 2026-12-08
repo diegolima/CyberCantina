@@ -101,6 +101,10 @@ from app.routers.campaign_routes.save_world_routes import (
 from app.routers.campaign_routes.persona_routes import (
     mutate_campaign_persona_item,
 )
+from app.routers.campaign_routes.turn_delete_routes import (
+    preview_campaign_turn_subtree_delete,
+    delete_campaign_turn_subtree,
+)
 
 __all__ = [
     "logger",
@@ -179,4 +183,6 @@ __all__ = [
     "get_campaign_save_world_preview",
     "save_world_from_campaign",
     "mutate_campaign_persona_item",
+    "preview_campaign_turn_subtree_delete",
+    "delete_campaign_turn_subtree",
 ]

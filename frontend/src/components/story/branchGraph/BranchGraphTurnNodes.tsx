@@ -5,6 +5,7 @@ import { clampLines, truncateInline } from "./branchGraphTextHelpers";
 export interface BranchGraphTurnNodeProps {
   node: BranchGraphNode;
   isSelected: boolean;
+  isDeleteHighlighted?: boolean;
   isInExpandedEpisode: boolean;
   isSwipeAnchorExpanded: boolean;
   strokeColor: string;
@@ -17,6 +18,7 @@ export interface BranchGraphTurnNodeProps {
 export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
   node,
   isSelected,
+  isDeleteHighlighted = false,
   isInExpandedEpisode,
   isSwipeAnchorExpanded,
   strokeColor,
@@ -34,6 +36,7 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
         data-graph-interactive="true"
         data-graph-node-id={node.id}
         data-graph-node-kind="waypoint"
+        data-delete-highlighted={isDeleteHighlighted ? "true" : undefined}
         transform={`translate(${node.x}, ${topY})`}
         style={{ cursor: "pointer" }}
         onClick={onSelect}
@@ -47,18 +50,24 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
           rx={node.height / 2}
           fill={fillColor}
           stroke={strokeColor}
-          strokeWidth={isSelected ? 2.2 : 1.4}
+          strokeWidth={isDeleteHighlighted ? 2.2 : isSelected ? 2.2 : 1.4}
         />
         <circle
           cx={16}
           cy={node.height / 2}
           r={4}
-          fill={node.isActiveBranch ? "#34d399" : "#94a3b8"}
+          fill={
+            isDeleteHighlighted
+              ? "#fb7185"
+              : node.isActiveBranch
+              ? "#34d399"
+              : "#94a3b8"
+          }
         />
         <text
           x={27}
           y={node.height / 2 + 4}
-          fill="#e2e8f0"
+          fill={isDeleteHighlighted ? "#fecdd3" : "#e2e8f0"}
           fontSize="11"
           fontWeight="600"
         >
@@ -97,6 +106,7 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
       data-graph-node-kind={node.kind}
       data-bookmarked={node.isBookmarked ? "true" : undefined}
       data-in-expanded-episode={isInExpandedEpisode ? "true" : undefined}
+      data-delete-highlighted={isDeleteHighlighted ? "true" : undefined}
       transform={`translate(${node.x}, ${topY})`}
       style={{ cursor: "pointer" }}
       onClick={onSelect}
@@ -110,7 +120,7 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
         rx={10}
         fill={fillColor}
         stroke={strokeColor}
-        strokeWidth={isSelected ? 2.4 : node.isActiveLeaf ? 2 : 1.3}
+        strokeWidth={isDeleteHighlighted ? 2.4 : isSelected ? 2.4 : node.isActiveLeaf ? 2 : 1.3}
         strokeDasharray={node.isExpandedSwipe ? "5 3" : undefined}
         opacity={node.isExpandedSwipe && !isSelected ? 0.82 : 1}
       />
@@ -133,7 +143,9 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
         x={turnLabelX}
         y={20}
         fill={
-          isInExpandedEpisode
+          isDeleteHighlighted
+            ? "#fda4af"
+            : isInExpandedEpisode
             ? isSelected
               ? "#fde68a"
               : "#fbbf24"

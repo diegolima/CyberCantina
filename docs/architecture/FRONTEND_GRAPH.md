@@ -193,13 +193,13 @@ flowchart TD
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
-| `components/story` | 19 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/story` | 22 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/world` | 36 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `hooks` | 12 | `api`, `providers`, `types`, `utils` |
 | `local` | 8 | `types` |
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
-| `types` | 24 | *(leaf)* |
+| `types` | 25 | *(leaf)* |
 | `utils` | 34 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

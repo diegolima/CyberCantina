@@ -9,6 +9,7 @@ import {
 import { formatEpisodeRange } from "./branchGraphTextHelpers";
 import { BranchGraphEpisodeNode } from "./BranchGraphEpisodeNodes";
 import { BranchGraphTurnNode } from "./BranchGraphTurnNodes";
+import type { BranchDeleteHighlightSets } from "./branchGraphDeleteHelpers";
 
 export interface BranchGraphSvgStageProps {
   stageRef: React.RefObject<HTMLDivElement>;
@@ -18,6 +19,7 @@ export interface BranchGraphSvgStageProps {
   isPanning: boolean;
   effectiveSelectedId: string | null;
   selectedPath: { nodeIds: Set<string>; edgeIds: Set<string> };
+  deleteHighlightSets?: BranchDeleteHighlightSets;
   expandedAnchors: Set<string>;
   showAllSwipes: boolean;
   isMutatingLocked: boolean;
@@ -41,6 +43,7 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
   isPanning,
   effectiveSelectedId,
   selectedPath,
+  deleteHighlightSets,
   expandedAnchors,
   showAllSwipes,
   isMutatingLocked,
@@ -111,6 +114,17 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
             orient="auto-start-reverse"
           >
             <path d="M 1 2 L 8 5 L 1 8 z" fill="#22d3ee" />
+          </marker>
+          <marker
+            id="branch-arrow-delete"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 1 2 L 8 5 L 1 8 z" fill="#fb7185" />
           </marker>
         </defs>
 
@@ -204,12 +218,15 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
             const fromNode = model.nodeById[edge.fromId];
             const toNode = model.nodeById[edge.toId];
             if (!fromNode || !toNode) return null;
+            const isDeleteEdge = Boolean(deleteHighlightSets?.edgeIds.has(edge.id));
             const isSelectedEdge = selectedPath.edgeIds.has(edge.id);
             const isInsideExpandedEpisode =
               fromNode.memberEpisodeId !== null &&
               fromNode.memberEpisodeId === toNode.memberEpisodeId;
             const d = buildBranchEdgePath(fromNode, toNode);
-            const stroke = isInsideExpandedEpisode
+            const stroke = isDeleteEdge
+              ? "#fb7185"
+              : isInsideExpandedEpisode
               ? isSelectedEdge || edge.isActiveBranch
                 ? "#f59e0b"
                 : "rgba(245, 158, 11, 0.72)"
@@ -220,12 +237,14 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
               : edge.isExpandedSwipe
               ? "rgba(148, 163, 184, 0.35)"
               : "rgba(148, 163, 184, 0.45)";
-            const strokeWidth = isSelectedEdge
+            const strokeWidth = isDeleteEdge || isSelectedEdge
               ? 2.75
               : edge.isActiveBranch || isInsideExpandedEpisode
               ? 2.25
               : 1.5;
-            const markerEnd = isInsideExpandedEpisode
+            const markerEnd = isDeleteEdge
+              ? "url(#branch-arrow-delete)"
+              : isInsideExpandedEpisode
               ? "url(#branch-arrow-active)"
               : isSelectedEdge || edge.isActiveBranch
               ? "url(#branch-arrow-selected)"
@@ -245,6 +264,7 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
               <g key={edge.id}>
                 <path
                   data-edge-id={edge.id}
+                  data-delete-highlighted={isDeleteEdge ? "true" : undefined}
                   d={d}
                   fill="none"
                   stroke={stroke}
@@ -252,7 +272,9 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
                   strokeDasharray={edge.isExpandedSwipe ? "5 4" : undefined}
                   markerEnd={markerEnd}
                   className={
-                    isInsideExpandedEpisode
+                    isDeleteEdge
+                      ? "branch-edge branch-edge--delete"
+                      : isInsideExpandedEpisode
                       ? "branch-edge branch-edge--episode"
                       : isSelectedEdge
                       ? "branch-edge branch-edge--selected"
@@ -305,8 +327,14 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
             const inSelectedPath = selectedPath.nodeIds.has(node.id);
             const isInExpandedEpisode = node.memberEpisodeId !== null;
             const isSwipeAnchorExpanded = showAllSwipes || expandedAnchors.has(node.id);
+            const isDeleteHighlighted =
+              node.kind === "episode"
+                ? Boolean(deleteHighlightSets?.episodeIds.has(node.id))
+                : Boolean(deleteHighlightSets?.nodeIds.has(node.id));
 
-            const strokeColor = isInExpandedEpisode
+            const strokeColor = isDeleteHighlighted
+              ? "#fb7185"
+              : isInExpandedEpisode
               ? isSelected
                 ? "#fbbf24"
                 : inSelectedPath || node.isActiveBranch
@@ -336,7 +364,9 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
               ? "rgba(167, 139, 250, 0.65)"
               : "rgba(148, 163, 184, 0.28)";
 
-            const fillColor = isInExpandedEpisode
+            const fillColor = isDeleteHighlighted
+              ? "rgba(244, 63, 94, 0.22)"
+              : isInExpandedEpisode
               ? isSelected
                 ? "rgba(245, 158, 11, 0.24)"
                 : node.isActiveLeaf
@@ -378,6 +408,7 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
                   variantIndex={variantIndex}
                   variant={variant}
                   isSelected={isSelected}
+                  isDeleteHighlighted={isDeleteHighlighted}
                   strokeColor={strokeColor}
                   onSelect={handleNodeClick}
                   onDoubleClick={handleNodeDoubleClick}
@@ -392,6 +423,7 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
                 key={node.id}
                 node={node}
                 isSelected={isSelected}
+                isDeleteHighlighted={isDeleteHighlighted}
                 isInExpandedEpisode={isInExpandedEpisode}
                 isSwipeAnchorExpanded={isSwipeAnchorExpanded}
                 strokeColor={strokeColor}

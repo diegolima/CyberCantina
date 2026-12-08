@@ -171,3 +171,7 @@ from app.routers.campaign_routes.save_world_routes import (  # noqa: F401
 from app.routers.campaign_routes.persona_routes import (  # noqa: F401
     mutate_campaign_persona_item,
 )
+from app.routers.campaign_routes.turn_delete_routes import (  # noqa: F401
+    delete_campaign_turn_subtree,
+    preview_campaign_turn_subtree_delete,
+)

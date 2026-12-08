@@ -25,7 +25,9 @@ import type {
   PhysicalStateOverridePayload,
   TurnBookmarkSummaryResponse,
   TurnBookmarkUpdatePayload,
+  TurnDeletePreviewResponse,
   TurnNodeRecord,
+  TurnSubtreeDeleteOptions,
   WorldLoreNodeDraft,
 } from "../types";
 import { API_BASE, fetchJson } from "./client";
@@ -466,6 +468,37 @@ export const campaignsApi = {
       `${API_BASE}/campaigns/${campaignId}/turns/last`,
       {
         method: "DELETE",
+      }
+    ),
+
+  previewTurnSubtreeDelete: (
+    campaignId: string,
+    turnId: string,
+    options?: TurnSubtreeDeleteOptions
+  ) => {
+    const params = new URLSearchParams({
+      scope: options?.scope ?? "subtree",
+      include_anchored_swipes: String(options?.include_anchored_swipes ?? true),
+    });
+    return fetchJson<TurnDeletePreviewResponse>(
+      `${API_BASE}/campaigns/${campaignId}/turns/${turnId}/delete-preview?${params.toString()}`,
+      { signal: options?.signal }
+    );
+  },
+
+  deleteTurnSubtree: (
+    campaignId: string,
+    turnId: string,
+    options?: Omit<TurnSubtreeDeleteOptions, "signal">
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${campaignId}/turns/${turnId}/delete-subtree`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          scope: options?.scope ?? "subtree",
+          include_anchored_swipes: options?.include_anchored_swipes ?? true,
+        }),
       }
     ),
 

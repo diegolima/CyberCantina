@@ -11,6 +11,7 @@ import uuid
 import numpy as np
 
 from app.db.repos.base import (
+    _chunked,
     _dump_arc_objective_json,
     _dump_care_state_json,
     _dump_join_meta_json,
@@ -252,22 +253,13 @@ class TurnsEpisodesRollbackMixin:
         ]
 
     @staticmethod
-    def _prune_deleted_turn_memories_and_spatial_conn(
+    def _prune_deleted_turn_character_memories_conn(
         conn: sqlite3.Connection,
         *,
         campaign_id: str,
-        world_id: str,
-        campaign_character_id: str,
-        deleted_ids: list[str],
+        deleted_set: set[str],
     ) -> None:
-        """Remove turn-anchored vectors, memory shards, improvised lore/spatial rows, and orphan cast."""
-        placeholders = ",".join("?" for _ in deleted_ids)
-        conn.execute(
-            f"DELETE FROM vector_entries WHERE campaign_id = ? AND anchor_turn_id IN ({placeholders})",
-            [campaign_id, *deleted_ids],
-        )
-        _prune_vector_superseded_turn_ids(conn, deleted_ids, campaign_id=campaign_id)
-        deleted_set = set(deleted_ids)
+        """Remove or clear deleted turn anchors and supersession markers from character memory shards."""
         mem_rows = conn.execute(
             "SELECT character_id, memory_shards_json FROM campaign_character_memories WHERE campaign_id = ?",
             (campaign_id,),
@@ -306,35 +298,103 @@ class TurnsEpisodesRollbackMixin:
                     (json.dumps(kept_shards), utc_now_iso(), campaign_id, mem_row["character_id"]),
                 )
 
-        conn.execute(
-            f"DELETE FROM lore_nodes WHERE campaign_id = ? AND created_at_turn_id IN ({placeholders})",
-            [campaign_id, *deleted_ids],
+    @classmethod
+    def _prune_deleted_turn_memories_and_spatial_conn(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        campaign_id: str,
+        world_id: str,
+        campaign_character_id: str,
+        deleted_ids: list[str],
+    ) -> None:
+        """Remove turn-anchored vectors, memory shards, improvised lore/spatial rows, and orphan cast."""
+        if not deleted_ids:
+            return
+        batches = _chunked(deleted_ids)
+
+        # Phase 1: Non-FK cleanup (vectors, memory shards, improvised lore & tombstones)
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"DELETE FROM vector_entries WHERE campaign_id = ? AND anchor_turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
+            conn.execute(
+                f"""
+                DELETE FROM vector_entries
+                WHERE location_id IN (
+                    SELECT id FROM location_nodes WHERE world_id = ? AND created_at_turn_id IN ({placeholders})
+                )
+                """,
+                [world_id, *batch],
+            )
+            conn.execute(
+                f"""
+                DELETE FROM vector_entries
+                WHERE container_id IN (
+                    SELECT id FROM location_containers WHERE world_id = ? AND created_at_turn_id IN ({placeholders})
+                )
+                """,
+                [world_id, *batch],
+            )
+        _prune_vector_superseded_turn_ids(conn, deleted_ids, campaign_id=campaign_id)
+        cls._prune_deleted_turn_character_memories_conn(
+            conn, campaign_id=campaign_id, deleted_set=set(deleted_ids)
         )
-        conn.execute(
-            f"DELETE FROM campaign_lore_tombstones WHERE campaign_id = ? AND turn_id IN ({placeholders})",
-            [campaign_id, *deleted_ids],
-        )
-        conn.execute(f"DELETE FROM turn_nodes WHERE id IN ({placeholders})", deleted_ids)
-        conn.execute(
-            f"UPDATE location_edges SET superseded_at_turn_id = NULL WHERE world_id = ? AND superseded_at_turn_id IN ({placeholders})",
-            [world_id, *deleted_ids],
-        )
-        conn.execute(
-            f"UPDATE location_nodes SET superseded_at_turn_id = NULL WHERE world_id = ? AND superseded_at_turn_id IN ({placeholders})",
-            [world_id, *deleted_ids],
-        )
-        conn.execute(
-            f"DELETE FROM location_edges WHERE world_id = ? AND created_at_turn_id IN ({placeholders})",
-            [world_id, *deleted_ids],
-        )
-        conn.execute(
-            f"DELETE FROM location_nodes WHERE world_id = ? AND created_at_turn_id IN ({placeholders})",
-            [world_id, *deleted_ids],
-        )
-        conn.execute(
-            f"DELETE FROM location_containers WHERE world_id = ? AND created_at_turn_id IN ({placeholders})",
-            [world_id, *deleted_ids],
-        )
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"DELETE FROM lore_nodes WHERE campaign_id = ? AND created_at_turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
+            conn.execute(
+                f"DELETE FROM campaign_lore_tombstones WHERE campaign_id = ? AND turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
+
+        # Phase 2: Delete turn_nodes (ON DELETE CASCADE removes snapshots, states, chunks, gm_chat)
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(f"DELETE FROM turn_nodes WHERE id IN ({placeholders})", batch)
+
+        # Phase 3: Reset supersessions and delete improvised spatial rows in FK order
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"UPDATE location_edges SET superseded_at_turn_id = NULL WHERE world_id = ? AND superseded_at_turn_id IN ({placeholders})",
+                [world_id, *batch],
+            )
+            conn.execute(
+                f"UPDATE location_nodes SET superseded_at_turn_id = NULL WHERE world_id = ? AND superseded_at_turn_id IN ({placeholders})",
+                [world_id, *batch],
+            )
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"DELETE FROM location_edges WHERE world_id = ? AND created_at_turn_id IN ({placeholders})",
+                [world_id, *batch],
+            )
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"DELETE FROM location_nodes WHERE world_id = ? AND created_at_turn_id IN ({placeholders})",
+                [world_id, *batch],
+            )
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"DELETE FROM location_containers WHERE world_id = ? AND created_at_turn_id IN ({placeholders})",
+                [world_id, *batch],
+            )
+
+        # Phase 4: Clear surviving cast join anchors pointing at deleted turns and prune orphans
+        for batch in batches:
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"UPDATE campaign_characters SET joined_at_turn_id = NULL WHERE campaign_id = ? AND joined_at_turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
         conn.execute(
             """
             DELETE FROM campaign_characters

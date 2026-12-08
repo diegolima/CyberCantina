@@ -84,6 +84,13 @@ from app.schemas.turn.records_and_requests import (
     CampaignCharacterMemoriesUpdateRequest,
     TurnSubmitRequest,
 )
+from app.schemas.turn.delete_preview import (
+    TurnDeleteScope,
+    TurnDeleteBookmarkSummary,
+    TurnDeleteBlockingChapter,
+    TurnDeletePreviewResponse,
+    TurnSubtreeDeleteRequest,
+)
 
 __all__ = [
     "MentionTargetScope",
@@ -155,6 +162,11 @@ __all__ = [
     "CampaignMapUpdatePayload",
     "CampaignCharacterMemoriesUpdateRequest",
     "TurnSubmitRequest",
+    "TurnDeleteScope",
+    "TurnDeleteBookmarkSummary",
+    "TurnDeleteBlockingChapter",
+    "TurnDeletePreviewResponse",
+    "TurnSubtreeDeleteRequest",
     "CanonicalOutcomeTier",
     "CharacterStateSnapshot",
     "RelationalEventSpec",

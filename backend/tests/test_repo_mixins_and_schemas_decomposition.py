@@ -70,7 +70,7 @@ def test_schema_subpackages_preserve_all_exports_and_transitive_reexports() -> N
 
     assert len(set(char_mod.__all__)) == 62
     assert len(set(world_mod.__all__)) == 118
-    assert len(set(turn_mod.__all__)) == 73  # 69 defined + 4 transitive
+    assert len(set(turn_mod.__all__)) == 78  # 74 defined + 4 transitive
 
     for mod in (char_mod, world_mod, turn_mod):
         for sym in mod.__all__:
@@ -116,6 +116,7 @@ def test_repo_subpackages_preserve_all_exports_and_compat_composites() -> None:
                 "TurnsPostClerkMixin",
                 "TurnsEpisodesRollbackMixin",
                 "TurnsBundlesMixin",
+                "TurnsSubtreeDeleteMixin",
                 "resolve_effective_location_props",
                 "_redact_unrevealed_props_from_location",
                 "_merge_spawned_props",

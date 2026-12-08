@@ -9,7 +9,13 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { CampaignMajorEventUpdatePayload, CampaignStateBundle, MechanicsTopicId, ModelRoutingConfig } from "../../types";
+import type {
+  CampaignMajorEventUpdatePayload,
+  CampaignStateBundle,
+  MechanicsTopicId,
+  ModelRoutingConfig,
+  TurnSubtreeDeleteOptions,
+} from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { BranchGraphCanvas } from "./BranchGraphCanvas";
@@ -57,6 +63,10 @@ export interface StoryModalProps {
   onZoomToTurn: (turnId: string) => void;
   onSwitchTimeline: (tipTurnId: string) => Promise<void> | void;
   onBranchFromTurn: (turnId: string) => Promise<void> | void;
+  onDeleteTurnSubtree?: (
+    turnId: string,
+    options?: Omit<TurnSubtreeDeleteOptions, "signal">
+  ) => Promise<CampaignStateBundle | undefined | void> | void;
   onUpdateMajorEvent?: (
     turnId: string,
     payload: CampaignMajorEventUpdatePayload
@@ -89,6 +99,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   onZoomToTurn,
   onSwitchTimeline,
   onBranchFromTurn,
+  onDeleteTurnSubtree,
   onUpdateMajorEvent,
   onDeleteMajorEvent,
   onOpenMajorEventInCodex,
@@ -113,6 +124,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   const [expandedMajorEventKey, setExpandedMajorEventKey] = useState<string | null>(
     initialExpandedMajorEventKey
   );
+  const [isBranchDeleteModalOpen, setIsBranchDeleteModalOpen] = useState(false);
 
   const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
 
@@ -123,8 +135,16 @@ export const StoryModal: React.FC<StoryModalProps> = ({
       setFocusedTimelineTurnId(null);
       setBookmarkQuery("");
       setExpandedMajorEventKey(initialExpandedMajorEventKey);
+    } else {
+      setIsBranchDeleteModalOpen(false);
     }
   }, [isOpen, initialTab, initialChapterId, initialExpandedMajorEventKey]);
+
+  useEffect(() => {
+    if (activeTab !== "timelines") {
+      setIsBranchDeleteModalOpen(false);
+    }
+  }, [activeTab]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const chapterLeaveGuardRef = useRef<((onProceed: () => void) => boolean) | null>(
@@ -141,6 +161,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   useModalDialog({
     isOpen,
     onClose: handleRequestClose,
+    disableEscape: isBranchDeleteModalOpen,
     dialogRef,
   });
 
@@ -472,6 +493,8 @@ export const StoryModal: React.FC<StoryModalProps> = ({
                 onZoomToTurn={onZoomToTurn}
                 onSwitchTimeline={onSwitchTimeline}
                 onBranchFromTurn={onBranchFromTurn}
+                onDeleteTurnSubtree={onDeleteTurnSubtree}
+                onDeleteModalOpenChange={setIsBranchDeleteModalOpen}
               />
             </div>
           )}
