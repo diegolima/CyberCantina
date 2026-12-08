@@ -1,17 +1,17 @@
 ---
 feature: campaign-slop-diagnostics
-target_version: TBD
+target_version: 0.99.0
 epic: prose-anti-slop-and-samplers
 github_issue: 14
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Pre-Implementation Architectural Review
 ## Campaign Slop & Repetition Diagnostics
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.99.0`)  
 **Epic:** [prose-anti-slop-and-samplers](../../epics/prose-anti-slop-and-samplers.md)
 
 ---

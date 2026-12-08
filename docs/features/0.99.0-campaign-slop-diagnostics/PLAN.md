@@ -1,10 +1,10 @@
 ---
 feature: campaign-slop-diagnostics
-target_version: TBD
+target_version: 0.99.0
 epic: prose-anti-slop-and-samplers
 github_issue: 14
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
@@ -95,6 +95,6 @@ last_updated: 2026-12-08
 
 ## Stage 6: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/campaign-slop-diagnostics` to `main`.)*
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` (Section 5: Diagnostics): Document the **Prose Variety** tab inside **Context Health** (lookback window, Repeated Phrases, Mannerisms & Body Tics, Sentence Openers, Lexical Diversity / MATTR, and one-click `+ @narrator:` corrective hints + jump to Actor Samplers).
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` (Ephemeral Prose Guidance `@narrator:`): Note the shortcut from **Context Health → Prose Variety** to insert targeted `@narrator:` hints directly into the composer.
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` (Section 5: Diagnostics): Document the **Prose Variety** tab inside **Context Health** (lookback window, Repeated Phrases, Mannerisms & Body Tics, Sentence Openers, Lexical Diversity / MATTR, and one-click `+ @narrator:` corrective hints + jump to Actor Samplers).
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` (Ephemeral Prose Guidance `@narrator:`): Note the shortcut from **Context Health → Prose Variety** to insert targeted `@narrator:` hints directly into the composer.
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
