@@ -23,6 +23,7 @@ import type {
   PersonaItemActionPayload,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
+  ProseDiagnosticsResponse,
   TurnBookmarkSummaryResponse,
   TurnBookmarkUpdatePayload,
   TurnDeletePreviewResponse,
@@ -583,4 +584,18 @@ export const campaignsApi = {
         body: JSON.stringify(payload),
       }
     ),
+
+  getProseDiagnostics: (
+    campaignId: string,
+    opts?: { window?: number; leafTurnId?: string | null; signal?: AbortSignal }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.window != null) params.set("window", String(opts.window));
+    if (opts?.leafTurnId) params.set("leaf_turn_id", opts.leafTurnId);
+    const qs = params.toString();
+    return fetchJson<ProseDiagnosticsResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/prose-diagnostics${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
+  },
 };

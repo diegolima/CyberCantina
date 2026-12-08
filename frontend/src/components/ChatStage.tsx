@@ -9,9 +9,11 @@ import {
 import { useGmTalk } from "../hooks/useGmTalk";
 import { useMagicWand } from "../hooks/useMagicWand";
 import {
+  appendNarratorGuidanceHint,
   extractClientNarratorGuidance,
   stripNarratorGuidanceLines,
 } from "../utils/mentions";
+import { applyTopNarratorHints } from "./chat/proseDiagnosticsHelpers";
 import { getLatestBranchTurnId } from "./chat/arrivalHelpers";
 import { type ChatStageProps } from "./chat/chatHelpers";
 import { ChatComposer } from "./chat/ChatComposer";
@@ -683,6 +685,29 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         initialTab={contextHealthInitialTab}
         onOpenSettings={onOpenSettings}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
+        composerInputText={inputText}
+        onInsertNarratorHint={(hintText) => {
+          const res = appendNarratorGuidanceHint(inputTextRef.current, hintText);
+          if (res.status === "added") {
+            setInputText(res.nextText);
+          }
+          return res.status;
+        }}
+        onApplyTopNarratorHints={(hints) => {
+          const res = applyTopNarratorHints(inputTextRef.current, hints);
+          if (res.addedCount > 0) {
+            setInputText(res.nextText);
+          }
+          return {
+            addedCount: res.addedCount,
+            duplicateCount: res.duplicateCount,
+            limitReached: res.limitReached,
+          };
+        }}
+        onFocusComposer={() => {
+          setIsContextHealthOpen(false);
+          requestAnimationFrame(() => textareaRef.current?.focus());
+        }}
       />
     </main>
   );

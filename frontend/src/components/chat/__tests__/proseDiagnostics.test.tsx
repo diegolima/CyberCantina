@@ -1,0 +1,300 @@
+import ReactDOMServer from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { AppendNarratorHintStatus } from "../../../utils/mentions";
+import type {
+  CampaignStateBundle,
+  CharacterRecord,
+  LocationNode,
+  ProseDiagnosticsResponse,
+  TurnNodeRecord,
+} from "../../../types";
+import { ContextHealthModal } from "../ContextHealthModal";
+import { ContextHealthProseTab } from "../ContextHealthProseTab";
+import { applyTopNarratorHints } from "../proseDiagnosticsHelpers";
+import { PROSE_GUIDANCE_MAX_CHARS } from "../../../utils/mentions";
+
+function makeBundle(): CampaignStateBundle {
+  const loc: LocationNode = {
+    id: "loc_1",
+    world_id: "w_1",
+    name: "Cantina",
+    summary: "Neon bar",
+    description: "Humid air.",
+    environmental_tags: [],
+    is_starting_location: true,
+    is_hub: true,
+  };
+  const char: CharacterRecord = {
+    id: "c_1",
+    version: 1,
+    world_id: "w_1",
+    name: "Kira",
+    tagline: "Fixer",
+    physical_appearance: "Jacket",
+    core_persona: "Sharp",
+    communication_style: ["dry"],
+    quirks_flaws: [],
+    moral_code: ["Pragmatic"],
+    baseline_psyche: {
+      mood_label: "Alert",
+      valence: 0.1,
+      arousal: 0.3,
+      core_drive: "Survive",
+      core_fear: "Exposure",
+      default_want: "Watch",
+      default_plan: "Wait",
+    },
+    voice_anchors: [],
+    equipped: [],
+    inventory: [],
+    memory_shards: [],
+    initial_message: "Sit.",
+    tags: [],
+    creator: "test",
+    creator_notes: "",
+    portraits: {},
+    gallery: [],
+    pending_deletion: false,
+    created_at: "2026-01-01T00:00:00Z",
+  };
+  const turn: TurnNodeRecord = {
+    id: "t_1",
+    campaign_id: "camp_1",
+    depth_index: 1,
+    user_message: "Look around.",
+    actor_id: "c_1",
+    raw_prose: "Dust drifted.",
+    cognition: {
+      recall: "",
+      feeling: "",
+      valence: 0,
+      arousal: 0,
+      want: "",
+      plan: "",
+    },
+    pre_turn: {
+      user_sentiment: "neutral",
+      subtext_interpretation: "calm",
+      mentioned_entities: [],
+      memory_search_queries: [],
+      spatial_intent: "stay",
+      mechanics_check: {
+        requires_roll: false,
+        action_description: "",
+        skill_or_approach: "",
+        difficulty_class: 12,
+        relevant_modifier: 0,
+      },
+    },
+    world_snapshot: {
+      turn_id: "t_1",
+      world_timestamp: "2026-01-01 12:00",
+      active_location_id: "loc_1",
+      scene_flags: [],
+    },
+    character_state: {
+      turn_id: "t_1",
+      character_id: "c_1",
+      current_location_id: "loc_1",
+      mood_label: "Calm",
+      valence: 0,
+      arousal: 0,
+      active_want: "Watch",
+      active_plan: "Wait",
+      relationship_notes: {},
+      inventory: [],
+    },
+    recalled_items: [],
+    created_at: "2026-01-01T00:00:00Z",
+  };
+  return {
+    campaign: {
+      id: "camp_1",
+      name: "Diag Campaign",
+      world_id: "w_1",
+      character_id: "c_1",
+      active_leaf_turn_id: "t_1",
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    active_branch_turns: [turn],
+    all_turn_nodes: [turn],
+    current_world_snapshot: turn.world_snapshot,
+    current_character_state: turn.character_state,
+    character_records: { c_1: char },
+    active_location: loc,
+    neighbor_locations: [],
+    visible_locations: [loc],
+    episodic_chunks: [],
+  };
+}
+
+const SAMPLE_ELEVATED_REPORT: ProseDiagnosticsResponse = {
+  campaign_id: "camp_1",
+  leaf_turn_id: "t_1",
+  window_requested: 20,
+  analyzed_turn_count: 6,
+  total_words: 420,
+  total_sentences: 32,
+  lexical_diversity_mattr: 0.58,
+  overall_status: "elevated",
+  repeated_phrases: [
+    {
+      phrase: "static hummed",
+      ngram_size: 2,
+      count: 4,
+      turn_count: 3,
+      turn_depths: [2, 4, 6],
+      sample_snippet: "Static hummed above the concourse relay.",
+      severity: "medium",
+      hint_text: "Vary imagery instead of reusing 'static hummed'.",
+    },
+  ],
+  mannerism_hits: [
+    {
+      family_id: "breath_exhale",
+      family_label: "Breath & Sigh Tics",
+      matched_variants: ["let out a breath"],
+      count: 5,
+      turn_count: 4,
+      turn_depths: [1, 2, 4, 6],
+      speaker_names: ["Kira"],
+      severity: "high",
+      hint_text: "Vary physical beats instead of repeating breath or sigh cues.",
+    },
+  ],
+  sentence_openers: [
+    {
+      opener: "she felt",
+      count: 6,
+      turn_count: 4,
+      share_pct: 18.8,
+      turn_depths: [1, 3, 5, 6],
+      severity: "high",
+      hint_text: "Vary sentence openings instead of starting lines with 'she felt'.",
+    },
+  ],
+  corrective_hints: [
+    {
+      id: "mannerism:breath_exhale",
+      category: "mannerism",
+      label: "Breath & Sigh Tics (5x)",
+      hint_text: "Vary physical beats instead of repeating breath or sigh cues.",
+      severity: "high",
+      target_term: "Breath & Sigh Tics",
+    },
+    {
+      id: "opener:she_felt",
+      category: "opener",
+      label: "Opener 'she felt' (18.8%)",
+      hint_text: "Vary sentence openings instead of starting lines with 'she felt'.",
+      severity: "high",
+      target_term: "she felt",
+    },
+  ],
+};
+
+describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
+  it("applies top hints sequentially with partial-fit enforcement at 1000 chars", () => {
+    const nearCap = `@narrator: ${"a".repeat(PROSE_GUIDANCE_MAX_CHARS - 35)}`;
+    const res = applyTopNarratorHints(nearCap, [
+      "Keep imagery concrete.",
+      "This second hint is definitely longer than fifteen characters and overflows.",
+    ]);
+    expect(res.addedCount).toBe(1);
+    expect(res.limitReached).toBe(true);
+    expect(res.nextText).toContain("@narrator: Keep imagery concrete.");
+    expect(res.nextText).not.toContain("second hint");
+  });
+
+  it("renders elevated report, added toggle state, clean state, insufficient_data, and error state", () => {
+    const elevatedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        leafTurnId="t_1"
+        composerInputText="@narrator: Vary physical beats instead of repeating breath or sigh cues."
+        onInsertNarratorHint={vi.fn<() => AppendNarratorHintStatus>(() => "added")}
+        onApplyTopNarratorHints={vi.fn(() => ({
+          addedCount: 1,
+          duplicateCount: 1,
+          limitReached: false,
+        }))}
+        onOpenSettings={vi.fn()}
+        initialDiagnostics={SAMPLE_ELEVATED_REPORT}
+      />
+    );
+    expect(elevatedHtml).toContain("Elevated Repetition");
+    expect(elevatedHtml).toContain("Breath &amp; Sigh Tics");
+    expect(elevatedHtml).toContain("static hummed");
+    expect(elevatedHtml).toContain("she felt...");
+    expect(elevatedHtml).toContain("Added");
+    expect(elevatedHtml).toContain("Actor Samplers");
+    expect(elevatedHtml).toContain("58%");
+
+    const cleanHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        initialDiagnostics={{
+          ...SAMPLE_ELEVATED_REPORT,
+          overall_status: "clean",
+          repeated_phrases: [],
+          mannerism_hits: [],
+          sentence_openers: [],
+          corrective_hints: [],
+        }}
+      />
+    );
+    expect(cleanHtml).toContain("No notable repetition detected");
+
+    const insufHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        initialDiagnostics={{
+          ...SAMPLE_ELEVATED_REPORT,
+          analyzed_turn_count: 1,
+          overall_status: "insufficient_data",
+          repeated_phrases: [],
+          mannerism_hits: [],
+          sentence_openers: [],
+          corrective_hints: [],
+        }}
+      />
+    );
+    expect(insufHtml).toContain("Need at least 3 generated turns on this branch");
+
+    const errHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        initialDiagnosticsError="Diagnostics unavailable."
+      />
+    );
+    expect(errHtml).toContain("Diagnostics unavailable.");
+    expect(errHtml).toContain("Retry");
+  });
+
+  it("gates Prose Variety tab on bundle presence in ContextHealthModal", () => {
+    const withBundle = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={vi.fn()}
+        telemetry={null}
+        bundle={makeBundle()}
+        initialTab="prose_variety"
+        initialDiagnostics={SAMPLE_ELEVATED_REPORT}
+      />
+    );
+    expect(withBundle).toContain("Prose Variety");
+    expect(withBundle).toContain("Elevated Repetition");
+
+    const withoutBundle = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={vi.fn()}
+        telemetry={null}
+        bundle={null}
+        initialTab="prose_variety"
+      />
+    );
+    expect(withoutBundle).not.toContain('id="context-health-tab-prose-variety"');
+    expect(withoutBundle).toContain("No turn telemetry recorded yet.");
+  });
+});

@@ -1,9 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  PROSE_GUIDANCE_MAX_CHARS,
+  appendNarratorGuidanceHint,
   buildMentionPickerItems,
   decomposeClientUserMessage,
   extractClientNarratorGuidance,
   formatNarratorGuidanceLines,
+  hasNarratorGuidanceHint,
   normalizeQuotes,
   parseWhisperContent,
   stripNarratorGuidanceLines,
@@ -188,5 +191,30 @@ describe("mentions utility", () => {
 
     const partyInvite = buildMentionPickerItems(mockCharacters, "", "party_invite");
     expect(partyInvite.every((item) => item.kind === "character")).toBe(true);
+  });
+
+  it("appends @narrator hints idempotently while preserving commands, whispers, and the 1000-char cap", () => {
+    const first = appendNarratorGuidanceHint("", "Vary sentence openers.");
+    expect(first).toEqual({
+      status: "added",
+      nextText: "@narrator: Vary sentence openers.",
+    });
+    expect(hasNarratorGuidanceHint(first.nextText, "Vary sentence openers.")).toBe(true);
+
+    const dup = appendNarratorGuidanceHint(first.nextText, "@narrator: vary sentence openers.");
+    expect(dup).toEqual({ status: "duplicate", nextText: first.nextText });
+
+    const mixed = appendNarratorGuidanceHint(
+      '/narrate Rain hammers the dock.\n@Elena: "Move fast."',
+      "Avoid repeating heavy silence cues."
+    );
+    expect(mixed.status).toBe("added");
+    expect(mixed.nextText).toBe(
+      '/narrate Rain hammers the dock.\n@Elena: "Move fast."\n@narrator: Avoid repeating heavy silence cues.'
+    );
+
+    const nearFull = `@narrator: ${"x".repeat(PROSE_GUIDANCE_MAX_CHARS - 5)}`;
+    const overflow = appendNarratorGuidanceHint(nearFull, "Extra hint that overflows limit.");
+    expect(overflow).toEqual({ status: "limit_reached", nextText: nearFull });
   });
 });

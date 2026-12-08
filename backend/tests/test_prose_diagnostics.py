@@ -1,0 +1,461 @@
+"""Unit and API integration tests for clean-room campaign prose repetition diagnostics."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.db.repository import CantinaRepository
+from app.schemas.character import (
+    BaselinePsyche,
+    CharacterRecord,
+    CharacterStateSnapshot,
+    CognitionBlock,
+)
+from app.schemas.persona import PersonaCreatePayload, PersonaRecord
+from app.schemas.turn import (
+    CampaignRecord,
+    CampaignStateBundle,
+    PreTurnAnalysis,
+    TurnNodeRecord,
+    WorldStateSnapshot,
+)
+from app.schemas.world import LocationNode, LocationNodeDraft
+from app.services.prose_diagnostics import analyze_campaign_prose, resolve_branch_prose_turns
+from tests.factories import seed_character, seed_world
+
+
+def _make_turn(
+    *,
+    turn_id: str,
+    depth_index: int,
+    raw_prose: str,
+    parent_turn_id: str | None = None,
+    user_message: str = "Player action.",
+    actor_id: str = "char_kira",
+    cognition_names: dict[str, str] | None = None,
+) -> TurnNodeRecord:
+    return TurnNodeRecord(
+        id=turn_id,
+        campaign_id="camp_diag",
+        parent_turn_id=parent_turn_id,
+        depth_index=depth_index,
+        user_message=user_message,
+        actor_id=actor_id,
+        raw_prose=raw_prose,
+        cognition=CognitionBlock(),
+        cognition_character_names=cognition_names or {},
+        pre_turn=PreTurnAnalysis(
+            user_sentiment="neutral",
+            subtext_interpretation="scene beat",
+            spatial_intent="stay",
+        ),
+        world_snapshot=WorldStateSnapshot(
+            turn_id=turn_id,
+            world_timestamp="2094-11-14 23:00",
+            active_location_id="loc_bar",
+        ),
+        character_state=CharacterStateSnapshot(
+            turn_id=turn_id,
+            character_id="char_kira",
+            current_location_id="loc_bar",
+            mood_label="Calm",
+            active_want="Watch the room",
+            active_plan="Stay alert",
+        ),
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+
+def _make_bundle(
+    turns: list[TurnNodeRecord],
+    *,
+    active_turns: list[TurnNodeRecord] | None = None,
+    persona_name: str = "Deckard Zero",
+) -> CampaignStateBundle:
+    loc = LocationNode(
+        id="loc_bar",
+        world_id="w_1",
+        name="Afterlife Lounge",
+        summary="Dim chrome bar.",
+        description="Neon light reflects on synth-oak tables.",
+        is_starting_location=True,
+        is_hub=True,
+    )
+    char = CharacterRecord(
+        id="char_kira",
+        world_id="w_1",
+        name="Kira Vance",
+        tagline="Orbital fixer",
+        core_persona="Sharp and guarded.",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Survive",
+            core_fear="Exposure",
+            default_want="Hold the booth",
+            default_plan="Observe everything",
+        ),
+        created_at="2026-01-01T00:00:00Z",
+    )
+    active = active_turns if active_turns is not None else turns
+    leaf_id = active[-1].id if active else None
+    persona = PersonaRecord(
+        id="pers_1",
+        owner_id="u_1",
+        name=persona_name,
+        created_at="2026-01-01T00:00:00Z",
+        updated_at="2026-01-01T00:00:00Z",
+    )
+    return CampaignStateBundle(
+        campaign=CampaignRecord(
+            id="camp_diag",
+            name="Diag Test",
+            world_id="w_1",
+            character_id="char_kira",
+            persona_id="pers_1",
+            persona_snapshot=persona,
+            active_leaf_turn_id=leaf_id,
+            created_at="2026-01-01T00:00:00Z",
+        ),
+        active_branch_turns=active,
+        all_turn_nodes=turns,
+        current_world_snapshot=active[-1].world_snapshot if active else WorldStateSnapshot(
+            turn_id="t0", world_timestamp="2094-11-14 23:00", active_location_id="loc_bar"
+        ),
+        current_character_state=active[-1].character_state if active else CharacterStateSnapshot(
+            turn_id="t0",
+            character_id="char_kira",
+            current_location_id="loc_bar",
+            mood_label="Calm",
+            active_want="Watch",
+            active_plan="Observe",
+        ),
+        character_records={"char_kira": char},
+        active_location=loc,
+        neighbor_locations=[],
+        visible_locations=[loc],
+        episodic_chunks=[],
+    )
+
+
+def test_insufficient_data_and_turn0_user_message_exclusion() -> None:
+    t0 = _make_turn(
+        turn_id="t0",
+        depth_index=0,
+        raw_prose=(
+            "Her jaw tightened as she let out a breath in the heavy silence. "
+            "She felt the static hum across the docking floor. "
+            "She felt the cold chrome rail beneath her palm."
+        ),
+    )
+    t1 = _make_turn(
+        turn_id="t1",
+        depth_index=1,
+        parent_turn_id="t0",
+        user_message="Let out a breath! Let out a breath! She felt the door lock.",
+        raw_prose="Dust spiraled beneath amber floodlights as mechanics wheeled an engine block past the bay.",
+    )
+    t2 = _make_turn(
+        turn_id="t2",
+        depth_index=2,
+        parent_turn_id="t1",
+        user_message="Eyes widened in disbelief.",
+        raw_prose="Hydraulic valves hissed beside the cargo gantry while sparks rained over stacked alloy crates.",
+    )
+    bundle = _make_bundle([t0, t1, t2])
+    report = analyze_campaign_prose(bundle, window=20)
+    assert report.overall_status == "insufficient_data"
+    assert report.analyzed_turn_count == 2
+    assert report.repeated_phrases == []
+    assert report.mannerism_hits == []
+    assert report.sentence_openers == []
+
+
+def test_clean_varied_prose_and_proper_noun_immunity() -> None:
+    t0 = _make_turn(turn_id="t0", depth_index=0, raw_prose="Seed intro text.")
+    t1 = _make_turn(
+        turn_id="t1",
+        depth_index=1,
+        parent_turn_id="t0",
+        raw_prose=(
+            'Kira Vance checked the freight manifest beside Afterlife Lounge while Deckard Zero watched the rain. '
+            '"Schedule the courier flight before dawn," Detective Reyes ordered from the stairwell. '
+            "Copper condensation traced slow channels down the reinforced viewport."
+        ),
+        cognition_names={"char_other": "Detective Reyes"},
+    )
+    t2 = _make_turn(
+        turn_id="t2",
+        depth_index=2,
+        parent_turn_id="t1",
+        raw_prose=(
+            'Inside Afterlife Lounge, Kira Vance slid an encrypted ledger toward Deckard Zero across scarred fiberglass. '
+            '"Tell Detective Reyes we already cleared customs," she added quietly. '
+            "Sodium lamps hummed above crates of orbital gyroscope parts."
+        ),
+        cognition_names={"char_other": "Detective Reyes"},
+    )
+    t3 = _make_turn(
+        turn_id="t3",
+        depth_index=3,
+        parent_turn_id="t2",
+        raw_prose=(
+            'Across Afterlife Lounge, Kira Vance flagged down a porter while Deckard Zero pocketed the brass token. '
+            '"Nobody leaves without a stamp," Detective Reyes warned near the turnstile. '
+            "Steam billowed from an auxiliary exhaust duct above the catwalk."
+        ),
+        cognition_names={"char_other": "Detective Reyes"},
+    )
+    report = analyze_campaign_prose(_make_bundle([t0, t1, t2, t3]), window=20)
+    assert report.analyzed_turn_count == 3
+    assert report.overall_status == "clean"
+    assert report.repeated_phrases == []
+    assert report.mannerism_hits == []
+    assert report.sentence_openers == []
+    assert 0.0 < report.lexical_diversity_mattr <= 1.0
+
+
+def test_detects_phrases_subsumption_mannerisms_openers_and_caps_turn_size() -> None:
+    t0 = _make_turn(turn_id="t0", depth_index=0, raw_prose="Opening seed.")
+    t1 = _make_turn(
+        turn_id="t1",
+        depth_index=1,
+        parent_turn_id="t0",
+        actor_id="char_kira",
+        raw_prose=(
+            'The corridor hummed with ozone tension as Dr. Hale unlocked the hatch. '
+            'The corridor smelled faintly of burned solder and rainwater. '
+            '"Wait here," she whispered. Her gaze flickered as static hummed across the deck. '
+            "Below murmur of voices nothing stirred inside."
+        ),
+    )
+    t2 = _make_turn(
+        turn_id="t2",
+        depth_index=2,
+        parent_turn_id="t1",
+        actor_id="char_kira",
+        raw_prose=(
+            "The corridor echoed with distant magnetic locks. "
+            "She let out a breath while static hummed through the broken intercom relay. "
+            "Her eyes widened behind cracked lenses as static hummed across the hull."
+        ),
+    )
+    t3 = _make_turn(
+        turn_id="t3",
+        depth_index=3,
+        parent_turn_id="t2",
+        actor_id="__narrator__",
+        raw_prose=(
+            "The corridor felt narrower below flickering sodium bulbs. "
+            "Heavy neon light bathed the broken intercom relay in crimson glare. "
+            "She let out a breath as her gaze lingered on the rusted bolt near the broken intercom relay. "
+            '"Hold the door," she said twice.'
+        ),
+    )
+    # Include an oversized >20,000 char tail on turn 4 to confirm linear capping never spikes
+    tail_noise = " uniquechunk " * 2500
+    t4 = _make_turn(
+        turn_id="t4",
+        depth_index=4,
+        parent_turn_id="t3",
+        actor_id="char_kira",
+        raw_prose=(
+            "The corridor shook beneath thruster wash as dust spilled from steel ribs. "
+            "Static hummed loudly inside the broken intercom relay. "
+            '"Below the deck!" "Look outside!" "Stay down!" '
+            + tail_noise
+        ),
+    )
+
+    report = analyze_campaign_prose(_make_bundle([t0, t1, t2, t3, t4]), window=20)
+    assert report.analyzed_turn_count == 4
+    assert report.overall_status == "elevated"
+
+    # Subsumption keeps longer "broken intercom relay" rather than standalone sub-bigram if subsumed
+    phrases_map = {item.phrase: item for item in report.repeated_phrases}
+    assert "broken intercom relay" in phrases_map
+    assert "intercom relay" not in phrases_map
+    assert phrases_map["broken intercom relay"].hint_text
+    assert len(phrases_map["broken intercom relay"].sample_snippet) <= 140
+
+    # Mannerism token-sequence matcher finds breath_exhale & gaze_eyes, NOT "Below murmur" substring false positive
+    man_map = {item.family_id: item for item in report.mannerism_hits}
+    assert "breath_exhale" in man_map
+    assert "gaze_eyes" in man_map
+    assert "voice_hush" not in man_map
+    assert man_map["breath_exhale"].speaker_names == ["Kira Vance", "Narrator"]
+    assert man_map["breath_exhale"].hint_text
+
+    # Sentence opener detects "the corridor" while ignoring quoted dialogue starters
+    openers_map = {item.opener: item for item in report.sentence_openers}
+    assert "the corridor" in openers_map
+    assert openers_map["the corridor"].hint_text
+    assert len(report.corrective_hints) >= 3
+    assert all(len(h.hint_text) <= 160 for h in report.corrective_hints)
+
+
+def test_branch_scoping_historical_leaf_and_cycle_guard() -> None:
+    t0 = _make_turn(turn_id="t0", depth_index=0, raw_prose="Root seed.")
+    t1 = _make_turn(
+        turn_id="t1",
+        depth_index=1,
+        parent_turn_id="t0",
+        raw_prose="Rain soaked the pier planks while lantern light rippled across dark tidewater.",
+    )
+    # Main branch t2/t3 remain varied and clean
+    t2_main = _make_turn(
+        turn_id="t2_main",
+        depth_index=2,
+        parent_turn_id="t1",
+        raw_prose="Gulls wheeled overhead as diesel trawlers idled along the concrete seawall.",
+    )
+    t3_main = _make_turn(
+        turn_id="t3_main",
+        depth_index=3,
+        parent_turn_id="t2_main",
+        raw_prose="Inspectors tallied zinc canisters under canvas awnings before curfew.",
+    )
+    # Alternate dead-end branch has heavy cliché spam
+    t2_alt = _make_turn(
+        turn_id="t2_alt",
+        depth_index=2,
+        parent_turn_id="t1",
+        raw_prose="She let out a breath and jaw tightened over the broken neon sign.",
+    )
+    t3_alt = _make_turn(
+        turn_id="t3_alt",
+        depth_index=3,
+        parent_turn_id="t2_alt",
+        raw_prose="He let out a breath and jaw tightened near the broken neon sign.",
+    )
+
+    bundle = _make_bundle(
+        [t0, t1, t2_main, t3_main, t2_alt, t3_alt],
+        active_turns=[t0, t1, t2_main, t3_main],
+    )
+    # Main branch ignores alternate branch clichés
+    main_report = analyze_campaign_prose(bundle, window=20)
+    assert main_report.overall_status == "clean"
+    assert main_report.mannerism_hits == []
+
+    # Historical / alternate leaf inspection walks only that branch ancestor chain
+    alt_report = analyze_campaign_prose(bundle, window=20, leaf_turn_id="t3_alt")
+    assert alt_report.leaf_turn_id == "t3_alt"
+    assert alt_report.analyzed_turn_count == 3
+    assert any(h.family_id == "breath_exhale" for h in alt_report.mannerism_hits)
+
+    # Cycle guard terminates cleanly if parent_turn_id links cyclically
+    cyc_a = _make_turn(turn_id="cyc_a", depth_index=1, parent_turn_id="cyc_b", raw_prose="Turn A.")
+    cyc_b = _make_turn(turn_id="cyc_b", depth_index=2, parent_turn_id="cyc_a", raw_prose="Turn B.")
+    cyc_bundle = _make_bundle([cyc_a, cyc_b], active_turns=[cyc_a, cyc_b])
+    leaf, resolved = resolve_branch_prose_turns(cyc_bundle, window=20, leaf_turn_id="cyc_b")
+    assert leaf == "cyc_b"
+    assert [t.id for t in resolved] == ["cyc_a", "cyc_b"]
+
+
+def test_prose_diagnostics_http_route_ownership_and_bounds(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    client, repo, _ = api_env
+    headers_a, user_a, _ = api_user_factory("prose_diag_owner")
+    headers_b, _, _ = api_user_factory("prose_diag_other")
+
+    world = seed_world(
+        repo,
+        owner_id=user_a,
+        name="Vesper Station",
+        locations=[
+            LocationNodeDraft(
+                key="hub",
+                name="Docking Concourse",
+                summary="Orbital concourse.",
+                description="Aluminum struts frame the dock.",
+                is_starting_location=True,
+                is_hub=True,
+            )
+        ],
+    )
+    persona = repo.create_persona(
+        PersonaCreatePayload(name="Vex Mercer", persona_bio="Pilot"),
+        owner_id=user_a,
+    )
+    char = seed_character(repo, owner_id=user_a, world_id=world.id, name="Sora Lin")
+    campaign = repo.create_campaign(
+        name="Diagnostics API Test",
+        world_id=world.id,
+        character_id=char.id,
+        persona_id=persona.id,
+        owner_id=user_a,
+    )
+    bundle0 = repo.get_campaign_state_bundle(campaign.id, owner_id=user_a)
+    parent = bundle0.active_branch_turns[0]
+    for depth in (1, 2, 3):
+        parent = repo.save_turn_node(
+            turn_id=f"diag_t_{depth}",
+            campaign_id=campaign.id,
+            parent_turn_id=parent.id,
+            depth_index=depth,
+            user_message=f"Turn {depth} action.",
+            actor_id=char.id,
+            raw_prose=(
+                f"Turn {depth} unfolded slowly. Sora Lin let out a breath and watched her jaw tightened "
+                "near the tarnished brass latch in quiet focus."
+            ),
+            cognition=CognitionBlock(),
+            pre_turn=PreTurnAnalysis(
+                user_sentiment="neutral",
+                subtext_interpretation="beat",
+                spatial_intent="stay",
+            ),
+            world_snapshot=parent.world_snapshot.model_copy(update={"turn_id": f"diag_t_{depth}"}),
+            character_state=parent.character_state.model_copy(update={"turn_id": f"diag_t_{depth}"}),
+            recalled_items=[],
+        )
+
+    # Owner gets 200 diagnostics with expected hits
+    res_ok = client.get(
+        f"/api/campaigns/{campaign.id}/prose-diagnostics",
+        headers=headers_a,
+        params={"window": 10},
+    )
+    assert res_ok.status_code == 200
+    data = res_ok.json()
+    assert data["campaign_id"] == campaign.id
+    assert data["analyzed_turn_count"] == 3
+    assert data["overall_status"] in ("mild", "elevated")
+    assert any(m["family_id"] == "breath_exhale" for m in data["mannerism_hits"])
+    assert not any("sora" in p["phrase"] or "vex" in p["phrase"] for p in data["repeated_phrases"])
+
+    # Another user receives 404 (tenant isolation)
+    res_foreign = client.get(
+        f"/api/campaigns/{campaign.id}/prose-diagnostics",
+        headers=headers_b,
+    )
+    assert res_foreign.status_code == 404
+
+    # Unknown leaf_turn_id receives 404
+    res_bad_turn = client.get(
+        f"/api/campaigns/{campaign.id}/prose-diagnostics",
+        headers=headers_a,
+        params={"leaf_turn_id": "nonexistent_turn"},
+    )
+    assert res_bad_turn.status_code == 404
+
+    # Out-of-bounds window fails validation with 422
+    assert (
+        client.get(
+            f"/api/campaigns/{campaign.id}/prose-diagnostics",
+            headers=headers_a,
+            params={"window": 3},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            f"/api/campaigns/{campaign.id}/prose-diagnostics",
+            headers=headers_a,
+            params={"window": 100},
+        ).status_code
+        == 422
+    )

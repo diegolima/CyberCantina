@@ -28,6 +28,8 @@ import {
   SAMPLER_PRESET_META,
   SAMPLER_PRESET_ORDER,
 } from "../../../utils/samplerPresets";
+import { PROSE_GUIDANCE_MAX_CHARS } from "../../../utils/mentions";
+import { PROSE_DIAGNOSTICS_WINDOWS } from "../../chat/proseDiagnosticsHelpers";
 
 export type MechanicsAccent =
   | "cyan"
@@ -1142,7 +1144,75 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     },
     relatedTopicIds: [
       "directing-narrator-clock",
+      "directing-prose-diagnostics",
       "timelines-chapters",
+      "memory-context-health",
+    ],
+  },
+  {
+    id: "directing-prose-diagnostics",
+    subcategoryId: "directing",
+    title: "Campaign Prose Variety & Slop Diagnostics",
+    shortTitle: "Prose Variety",
+    keywords: [
+      "prose variety",
+      "slop",
+      "repetition",
+      "diagnostics",
+      "mannerism",
+      "cliche",
+      "ngram",
+      "openers",
+      "mattr",
+      "@narrator",
+    ],
+    inOneLine:
+      "Zero-LLM statistical diagnostics inside Context Health analyze recent branch turns for repeated phrases, body-language tics, and sentence openers across any provider, with one-click @narrator hints.",
+    scales: [
+      {
+        label: "Clean",
+        rangeOrTag: "Healthy variety",
+        meaning: "No recurring phrases, mannerisms, or opener loops crossed repetition thresholds.",
+        accent: "emerald",
+      },
+      {
+        label: "Mild Repetition",
+        rangeOrTag: "Watch list",
+        meaning: "A few repeated beats or lower MATTR lexical diversity appeared in recent turns.",
+        accent: "amber",
+      },
+      {
+        label: "Elevated Repetition",
+        rangeOrTag: "High signal",
+        meaning: "Multiple recurring clichés, phrases, or sentence-starter patterns are crowding recent prose.",
+        accent: "rose",
+      },
+    ],
+    howItChanges: [
+      `Open Context Health → Prose Variety and switch lookback windows (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}) to inspect generated turns (excluding Turn #0 author seed text).`,
+      `Click + @narrator: on any finding—or Add Top Hints—to stage concise positive variation cues directly into your composer (up to ${PROSE_GUIDANCE_MAX_CHARS} characters of @narrator guidance) without mutating Zone 1 prompts.`,
+    ],
+    effectOnPlay: [
+      "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers.",
+      "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically so normal story names are never flagged.",
+    ],
+    underTheHood: {
+      summary:
+        "Runs pure-Python sentence-bounded 2–4 n-gram subsumption, contiguous token-sequence tic matching, narrative opener ratios, and 50-word MATTR on your active branch ancestor chain with zero LLM calls.",
+      items: [
+        {
+          label: "Window Sizes",
+          value: PROSE_DIAGNOSTICS_WINDOWS.map((w) => `${w} turns`).join(" / "),
+        },
+        {
+          label: "Minimum Data",
+          value: "At least 3 generated turns (depth > 0)",
+        },
+      ],
+    },
+    relatedTopicIds: [
+      "directing-prose-samplers",
+      "directing-whispers-privacy",
       "memory-context-health",
     ],
   },

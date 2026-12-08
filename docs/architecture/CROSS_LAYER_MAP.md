@@ -86,6 +86,7 @@
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_prop_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/transfer` | `app.routers.campaign_routes.spatial_routes.transfer_campaign_prop` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/prose-diagnostics` | `app.routers.campaign_routes.prose_diagnostics_routes.get_campaign_prose_diagnostics` | `ProseDiagnosticsResponse` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/save-world` | `app.routers.campaign_routes.save_world_routes.save_world_from_campaign` | `CampaignSaveWorldResponse` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/save-world-preview` | `app.routers.campaign_routes.save_world_routes.get_campaign_save_world_preview` | `CampaignSaveWorldPreviewResponse` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/state` | `app.routers.campaign_routes.crud_and_state.get_campaign_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -806,6 +807,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
+| `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop and repetition diagnostics endpoint. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
@@ -843,6 +845,7 @@ erDiagram
 | `backend/app/schemas/persona.py` | User persona, knowledge visibility, and dynamic state schemas. |
 | `backend/app/schemas/physical.py` | Leaf physical stance & motion continuity schemas, normalization, and staleness resolution. |
 | `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, Governance, and Documentation. |
+| `backend/app/schemas/prose_diagnostics.py` | Leaf Pydantic v2 schemas for clean-room campaign prose repetition diagnostics. |
 | `backend/app/schemas/provider.py` | Pydantic schemas and domain records for LLM providers. |
 | `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
 | `backend/app/schemas/samplers.py` | Pydantic schema re-exports for Actor prose sampler presets and configuration. |
@@ -885,6 +888,8 @@ erDiagram
 | :--- | :--- |
 | `backend/app/services/__init__.py` | Application-layer services orchestrating domain workflows (`import_export_service`). |
 | `backend/app/services/import_export_service.py` | Facade for packaging, inspecting, and ingesting CyberCantina archives (.zcc). |
+| `backend/app/services/prose_diagnostics.py` | Clean-room statistical analyzer for campaign prose repetition, clichés, openers, and MATTR. |
+| `backend/app/services/prose_diagnostics_lexicon.py` | Clean-room static stopwords, abbreviations, and roleplay tic-family lexicons for prose diagnostics. |
 | `backend/app/services/video_processor.py` | Streaming upload staging, ffprobe container/codec validation, and ffmpeg first-frame extraction. |
 | `backend/app/services/zcc/__init__.py` | Modular CyberCantina (.zcc) import, export, staging, and campaign I/O subpackage. |
 | `backend/app/services/zcc/campaign_export.py` | Campaign bundle extraction helpers for .zcc v2 archive export. |
@@ -1039,6 +1044,7 @@ erDiagram
 | `frontend/src/components/chat/ContextHealthEpisodicTab.tsx` |
 | `frontend/src/components/chat/ContextHealthModal.tsx` |
 | `frontend/src/components/chat/ContextHealthPill.tsx` |
+| `frontend/src/components/chat/ContextHealthProseTab.tsx` |
 | `frontend/src/components/chat/ContextHealthRoutingTab.tsx` |
 | `frontend/src/components/chat/DirectorChoicesDrawer.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
@@ -1071,6 +1077,7 @@ erDiagram
 | `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
 | `frontend/src/components/chat/hooks/useTurnSubmission.ts` |
+| `frontend/src/components/chat/proseDiagnosticsHelpers.ts` |
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
 | `frontend/src/components/chat/routingHelpers.ts` |
 | `frontend/src/components/chat/stage/ChatStageHeader.tsx` |
@@ -1418,6 +1425,7 @@ erDiagram
 | `frontend/src/types/persona.ts` |
 | `frontend/src/types/physical.ts` |
 | `frontend/src/types/prompts.ts` |
+| `frontend/src/types/proseDiagnostics.ts` |
 | `frontend/src/types/providers.ts` |
 | `frontend/src/types/pwa.ts` |
 | `frontend/src/types/routing.ts` |

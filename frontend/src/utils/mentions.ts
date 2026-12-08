@@ -124,6 +124,54 @@ export function stripNarratorGuidanceLines(rawText: string): string {
   return extractClientNarratorGuidance(rawText).cleanText;
 }
 
+export type AppendNarratorHintStatus = "added" | "duplicate" | "limit_reached";
+
+export function normalizeNarratorHintText(hintText: string): string {
+  const collapsed = normalizeQuotes(hintText || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const stripped = collapsed.replace(/^@narrator\s*:\s*/i, "").trim();
+  return stripped;
+}
+
+export function hasNarratorGuidanceHint(
+  rawText: string,
+  hintText: string
+): boolean {
+  const normalizedHint = normalizeNarratorHintText(hintText).toLowerCase();
+  if (!normalizedHint || !rawText) return false;
+  const { proseGuidance } = extractClientNarratorGuidance(rawText);
+  if (!proseGuidance) return false;
+  return proseGuidance
+    .split("\n")
+    .some((line) => normalizeNarratorHintText(line).toLowerCase() === normalizedHint);
+}
+
+export function appendNarratorGuidanceHint(
+  rawText: string,
+  hintText: string
+): { nextText: string; status: AppendNarratorHintStatus } {
+  const normalizedHint = normalizeNarratorHintText(hintText);
+  if (!normalizedHint) {
+    return { nextText: rawText, status: "duplicate" };
+  }
+  if (hasNarratorGuidanceHint(rawText, normalizedHint)) {
+    return { nextText: rawText, status: "duplicate" };
+  }
+  const { proseGuidance } = extractClientNarratorGuidance(rawText);
+  const existingLen = proseGuidance ? proseGuidance.length : 0;
+  const addedLen = (existingLen > 0 ? 1 : 0) + normalizedHint.length;
+  if (existingLen + addedLen > PROSE_GUIDANCE_MAX_CHARS) {
+    return { nextText: rawText, status: "limit_reached" };
+  }
+  const line = `@narrator: ${normalizedHint}`;
+  const trimmedEnd = rawText.replace(/\s+$/, "");
+  return {
+    nextText: trimmedEnd ? `${trimmedEnd}\n${line}` : line,
+    status: "added",
+  };
+}
+
 export function parseWhisperContent(content: string): { speech: string[]; sensory: string[] } {
   const normalized = normalizeQuotes(content).trim();
   if (!normalized) {

@@ -19,12 +19,14 @@ import type {
   MechanicsTopicId,
   ModelRoutingConfig,
   Phase4BudgetReport,
+  ProseDiagnosticsResponse,
   RecalledMemoryItem,
   TelemetryPhaseKey,
   TurnNodeRecord,
   TurnTelemetry,
   WorldRecord,
 } from "../../types";
+import type { AppendNarratorHintStatus } from "../../utils/mentions";
 import { LoreIndexPanel, buildLoreIndexEntries } from "../inspector/LoreIndexModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
@@ -46,6 +48,7 @@ import {
   formatCacheTotalsPair,
   formatDurationMs,
 } from "./proseTelemetryHelpers";
+import { ContextHealthProseTab } from "./ContextHealthProseTab";
 import { ContextHealthRoutingTab } from "./ContextHealthRoutingTab";
 import {
   formatRoutingSourceLabel,
@@ -57,6 +60,7 @@ export type ContextHealthTab =
   | "scene_recall"
   | "episodic_memory"
   | "lore_index"
+  | "prose_variety"
   | "routing";
 
 const RECALL_SOURCE_LABEL: Record<RecalledMemoryItem["source_type"], string> = {
@@ -86,6 +90,16 @@ interface ContextHealthModalProps {
   onOpenSettings?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   initialExpandedPhases?: Partial<Record<TelemetryPhaseKey, boolean>>;
+  composerInputText?: string;
+  onInsertNarratorHint?: (hintText: string) => AppendNarratorHintStatus;
+  onApplyTopNarratorHints?: (hints: readonly string[]) => {
+    addedCount: number;
+    duplicateCount: number;
+    limitReached: boolean;
+  };
+  onFocusComposer?: () => void;
+  initialDiagnostics?: ProseDiagnosticsResponse | null;
+  initialDiagnosticsError?: string | null;
 }
 
 const ZoneBreakdownBar: React.FC<{
@@ -151,12 +165,24 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   onOpenSettings,
   onOpenMechanicsHelp,
   initialExpandedPhases,
+  composerInputText = "",
+  onInsertNarratorHint,
+  onApplyTopNarratorHints,
+  onFocusComposer,
+  initialDiagnostics,
+  initialDiagnosticsError = null,
 }) => {
   const showRoutingTab =
     Boolean(routingConfig?.enabled) ||
     hasMeaningfulRoutingData(inspectedTurn?.routing);
-  const [activeTab, setActiveTab] = useState<ContextHealthTab>(
-    initialTab === "routing" && !showRoutingTab ? "telemetry" : initialTab
+  const showProseVarietyTab = Boolean(bundle);
+  const resolveInitialTab = (tab: ContextHealthTab): ContextHealthTab => {
+    if (tab === "routing" && !showRoutingTab) return "telemetry";
+    if (tab === "prose_variety" && !showProseVarietyTab) return "telemetry";
+    return tab;
+  };
+  const [activeTab, setActiveTab] = useState<ContextHealthTab>(() =>
+    resolveInitialTab(initialTab)
   );
   const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>(() => ({
     ...(initialExpandedPhases ?? {}),
@@ -175,17 +201,24 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab(
-      initialTab === "routing" && !showRoutingTab ? "telemetry" : initialTab
+      initialTab === "routing" && !showRoutingTab
+        ? "telemetry"
+        : initialTab === "prose_variety" && !showProseVarietyTab
+        ? "telemetry"
+        : initialTab
     );
     setShowAllFlags(false);
     setExpandedRecalls(new Set());
-  }, [isOpen, inspectedTurnId, initialTab, showRoutingTab]);
+  }, [isOpen, inspectedTurnId, initialTab, showRoutingTab, showProseVarietyTab]);
 
   useEffect(() => {
-    if (activeTab === "routing" && !showRoutingTab) {
+    if (
+      (activeTab === "routing" && !showRoutingTab) ||
+      (activeTab === "prose_variety" && !showProseVarietyTab)
+    ) {
       setActiveTab("telemetry");
     }
-  }, [activeTab, showRoutingTab]);
+  }, [activeTab, showRoutingTab, showProseVarietyTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -424,6 +457,21 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
               </span>
             )}
           </button>
+          {showProseVarietyTab && (
+            <button
+              type="button"
+              role="tab"
+              id="context-health-tab-prose-variety"
+              aria-selected={activeTab === "prose_variety"}
+              className={`context-health-tab${
+                activeTab === "prose_variety" ? " active" : ""
+              }`}
+              onClick={() => setActiveTab("prose_variety")}
+            >
+              <Sparkles size={13} />
+              <span>Prose Variety</span>
+            </button>
+          )}
           {showRoutingTab && (
             <button
               type="button"
@@ -913,6 +961,30 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {activeTab === "prose_variety" && showProseVarietyTab && (
+            <ContextHealthProseTab
+              campaignId={bundle?.campaign.id ?? null}
+              leafTurnId={
+                inspectedTurn?.id ?? bundle?.campaign.active_leaf_turn_id ?? null
+              }
+              composerInputText={composerInputText}
+              onInsertNarratorHint={onInsertNarratorHint}
+              onApplyTopNarratorHints={onApplyTopNarratorHints}
+              onFocusComposer={onFocusComposer}
+              onOpenSettings={
+                onOpenSettings
+                  ? () => {
+                      onClose();
+                      onOpenSettings();
+                    }
+                  : undefined
+              }
+              onOpenHelp={handleOpenHelpFromModal}
+              initialDiagnostics={initialDiagnostics}
+              initialDiagnosticsError={initialDiagnosticsError}
+            />
           )}
 
           {activeTab === "routing" && showRoutingTab && (

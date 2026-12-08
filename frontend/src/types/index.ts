@@ -7,6 +7,7 @@ export * from "./world";
 export * from "./seed";
 export * from "./mechanics";
 export * from "./telemetry";
+export * from "./proseDiagnostics";
 export * from "./turn";
 export * from "./turnDelete";
 export * from "./providers";

@@ -158,6 +158,7 @@ export type MechanicsTopicId =
   | "directing-narrator-clock"
   | "directing-knowledge-gossip"
   | "directing-prose-samplers"
+  | "directing-prose-diagnostics"
   | "spatial-parties"
   | "spatial-hierarchy-portals"
   | "spatial-links-travel"

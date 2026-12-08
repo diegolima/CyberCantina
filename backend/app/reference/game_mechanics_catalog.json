@@ -950,7 +950,73 @@
       },
       "related_topic_ids": [
         "directing-narrator-clock",
+        "directing-prose-diagnostics",
         "timelines-chapters",
+        "memory-context-health"
+      ]
+    },
+    {
+      "id": "directing-prose-diagnostics",
+      "subcategory_id": "directing",
+      "title": "Campaign Prose Variety & Slop Diagnostics",
+      "short_title": "Prose Variety",
+      "keywords": [
+        "prose variety",
+        "slop",
+        "repetition",
+        "diagnostics",
+        "mannerism",
+        "cliche",
+        "ngram",
+        "openers",
+        "mattr",
+        "@narrator"
+      ],
+      "in_one_line": "Zero-LLM statistical diagnostics inside Context Health analyze recent branch turns for repeated phrases, body-language tics, and sentence openers across any provider, with one-click @narrator hints.",
+      "scales": [
+        {
+          "label": "Clean",
+          "range_or_tag": "Healthy variety",
+          "meaning": "No recurring phrases, mannerisms, or opener loops crossed repetition thresholds."
+        },
+        {
+          "label": "Mild Repetition",
+          "range_or_tag": "Watch list",
+          "meaning": "A few repeated beats or lower MATTR lexical diversity appeared in recent turns."
+        },
+        {
+          "label": "Elevated Repetition",
+          "range_or_tag": "High signal",
+          "meaning": "Multiple recurring clichés, phrases, or sentence-starter patterns are crowding recent prose."
+        }
+      ],
+      "how_it_changes": [
+        "Open Context Health → Prose Variety and switch lookback windows (Last 10, Last 20, Last 35) to inspect generated turns (excluding Turn #0 author seed text).",
+        "Click + @narrator: on any finding—or Add Top Hints—to stage concise positive variation cues directly into your composer (up to 1000 characters of @narrator guidance) without mutating Zone 1 prompts."
+      ],
+      "effect_on_play": [
+        "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers.",
+        "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically so normal story names are never flagged."
+      ],
+      "under_the_hood": {
+        "title": null,
+        "summary": "Runs pure-Python sentence-bounded 2–4 n-gram subsumption, contiguous token-sequence tic matching, narrative opener ratios, and 50-word MATTR on your active branch ancestor chain with zero LLM calls.",
+        "items": [
+          {
+            "label": "Window Sizes",
+            "value": "10 turns / 20 turns / 35 turns",
+            "detail": null
+          },
+          {
+            "label": "Minimum Data",
+            "value": "At least 3 generated turns (depth > 0)",
+            "detail": null
+          }
+        ]
+      },
+      "related_topic_ids": [
+        "directing-prose-samplers",
+        "directing-whispers-privacy",
         "memory-context-health"
       ]
     },

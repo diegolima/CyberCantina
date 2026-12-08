@@ -175,3 +175,6 @@ from app.routers.campaign_routes.turn_delete_routes import (  # noqa: F401
     delete_campaign_turn_subtree,
     preview_campaign_turn_subtree_delete,
 )
+from app.routers.campaign_routes.prose_diagnostics_routes import (  # noqa: F401
+    get_campaign_prose_diagnostics,
+)

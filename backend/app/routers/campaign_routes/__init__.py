@@ -105,6 +105,9 @@ from app.routers.campaign_routes.turn_delete_routes import (
     preview_campaign_turn_subtree_delete,
     delete_campaign_turn_subtree,
 )
+from app.routers.campaign_routes.prose_diagnostics_routes import (
+    get_campaign_prose_diagnostics,
+)
 
 __all__ = [
     "logger",
@@ -185,4 +188,5 @@ __all__ = [
     "mutate_campaign_persona_item",
     "preview_campaign_turn_subtree_delete",
     "delete_campaign_turn_subtree",
+    "get_campaign_prose_diagnostics",
 ]

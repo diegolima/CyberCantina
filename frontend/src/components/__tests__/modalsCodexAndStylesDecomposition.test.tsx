@@ -450,6 +450,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       "04a-chat-stage-and-arrival.css",
       "04b-choices-cognition-and-dice.css",
       "04c-whispers-telemetry-and-routing.css",
+      "04d-prose-diagnostics.css",
       "05a-composer-mentions-and-slash.css",
       "05b-gm-talk-drawer.css",
       "05c-gm-proposals-and-routing.css",
