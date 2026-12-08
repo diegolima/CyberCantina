@@ -620,6 +620,11 @@ def _resolve_npc_parties_at_start(
         ):
             continue
 
+        if (leader_follows or leader_neighbor) and npc_party.movement_plan is not None and npc_party.movement_plan.depart_next_turn:
+            disarmed_party_updates[npc_party.id] = npc_party.model_copy(
+                update={"movement_plan": disarm_route_departure(npc_party.movement_plan)}
+            )
+
         if leader_follows:
             l_dest = state.new_player_location_id
             state.followed_player_ids.append(lid)

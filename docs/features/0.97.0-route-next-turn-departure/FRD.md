@@ -1,15 +1,15 @@
 ---
 feature: route-next-turn-departure
-target_version: TBD
+target_version: 0.97.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Feature Requirements Document (FRD)
 ## Opt-In Next-Turn Route Departure (`depart_next_turn`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.97.0`)  
 **Builds On:** [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md) (`v0.64.0`–`v0.68.0`), [Off-Screen Schedule Refinement](../0.86.0-offscreen-schedule-refinement/FRD.md) (`v0.86.0`), & [Character Schedule Insight](../0.93.0-character-schedule-insight/FRD.md) (`v0.93.0`)
 
 ---

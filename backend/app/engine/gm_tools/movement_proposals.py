@@ -321,6 +321,7 @@ def _build_validated_set_draft(
     active_loc_id: str,
     unit_location_id: str | None,
     is_in_party: bool,
+    is_in_transit: bool,
 ) -> tuple[GmMovementPlanProposalDraft | None, dict[str, Any] | None]:
     has_raw_routine = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
     has_raw_appts = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
@@ -382,6 +383,7 @@ def _build_validated_set_draft(
         depart_next_turn
         and route_stops
         and not is_in_party
+        and not is_in_transit
         and unit_location_id == active_loc_id
         and not (route_stops[0].location_id == unit_location_id and route_stops[0].linger_minutes > 0)
     ):
@@ -572,6 +574,7 @@ def _tool_propose_movement_plan(
             active_loc_id=active_loc_id,
             unit_location_id=unit_location_id,
             is_in_party=is_in_party,
+            is_in_transit=bool(existing_raw_plan and existing_raw_plan.in_transit),
         )
         if err_payload is not None or maybe_draft is None:
             return err_payload or {"status": "validation_error", "error": "Invalid movement plan."}, sources, None

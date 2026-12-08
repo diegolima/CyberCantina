@@ -42,6 +42,7 @@ from app.schemas.party import (
 )
 from app.schemas.persona import PersonaCreatePayload
 from app.schemas.turn import (
+    CharacterAgentDelta,
     CharacterStateSnapshot,
     PreTurnAnalysis,
     WorldStateSnapshot,
@@ -562,7 +563,27 @@ def test_phase3_and_zone4_route_departure_prompts_and_narrator_fallback_guard() 
     )
     assert "<route_departure_directive>" not in ctx_fol_suppressed
 
-    # Phase 4 Zone 4 emits <route_departure> on both character turns and is_narrator=True turns, redacting secrets
+    # /party invite targeting NPC-party leader suppresses follower's <route_departure_directive>
+    ctx_fol_leader_invited = render_cognition_party_context(
+        character_id="c_fol",
+        character_name="Kael",
+        active_parties=[npc_party],
+        active_location_id="hub",
+        pre_turn=PreTurnAnalysis(
+            spatial_intent="stay",
+            party_action=PartyActionSpec(kind="invite", target_character_ids=["c_lead"]),
+        ),
+        character_name_map={"c_lead": "Vex", "c_fol": "Kael"},
+        character_state=fol_state,
+        all_character_states={"c_lead": lead_state, "c_fol": fol_state},
+        world_edges=edges,
+        location_names=loc_names,
+        valid_location_ids={l.id for l in locs},
+        non_secret_reachable_location_ids={"hub", "plaza"},
+    )
+    assert "<route_departure_directive>" not in ctx_fol_leader_invited
+
+    # Phase 4 Zone 4 emits <route_departure> on both character turns and is_narrator=True turns, redacting secrets & escaping names
     for is_narrator in (False, True):
         z4 = render_zone4_party_and_movement_blocks(
             active_parties=[npc_party],
@@ -570,7 +591,7 @@ def test_phase3_and_zone4_route_departure_prompts_and_narrator_fallback_guard() 
             active_location_name="Station Hub",
             present_characters=[_char_stub("c_lead", "Vex"), _char_stub("c_fol", "Kael")],
             pre_turn=PreTurnAnalysis(spatial_intent="stay"),
-            character_name_map={"c_lead": "Vex", "c_fol": "Kael"},
+            character_name_map={"c_lead": "Vex <Prime>", "c_fol": "Kael & Co"},
             character_states={"c_lead": lead_state, "c_fol": fol_state},
             world_edges=edges,
             location_names=loc_names,
@@ -578,6 +599,7 @@ def test_phase3_and_zone4_route_departure_prompts_and_narrator_fallback_guard() 
             is_narrator=is_narrator,
         )
         assert "<route_departure>" in z4
+        assert "Vex &lt;Prime&gt;, Kael &amp; Co" in z4
         assert "Hidden Vault" not in z4
         assert "<character_schedule_context>" not in z4
 
@@ -925,12 +947,13 @@ async def test_gm_talk_propose_masking_and_confirm_roundtrip(
     persona = repo.create_persona(PersonaCreatePayload(name="Runner"), user_id)
     w, hub_id, plaza_id, _ = _seed_hub_plaza_vault_world(repo, user_id)
     c1 = seed_character(repo, owner_id=user_id, world_id=w.id, name="Mira")
+    c_buddy = seed_character(repo, owner_id=user_id, world_id=w.id, name="Buddy")
     c_off = seed_character(repo, owner_id=user_id, world_id=w.id, name="Offscreen")
     camp = repo.create_campaign(
         name="GM Depart Test",
         world_id=w.id,
         character_id=c1.id,
-        character_ids=[c1.id, c_off.id],
+        character_ids=[c1.id, c_buddy.id, c_off.id],
         persona_id=persona.id,
         owner_id=user_id,
     )
@@ -1059,3 +1082,275 @@ async def test_gm_talk_propose_masking_and_confirm_roundtrip(
     bundle_after = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
     mira_plan = bundle_after.character_states[c1.id].movement_plan
     assert mira_plan is not None and mira_plan.depart_next_turn is True
+
+    # 5. Partial update (appointments only) preserves depart_next_turn=True; replacing stops resets False; clear_route clears False
+    repo.update_character_movement_plan(
+        camp.id,
+        c1.id,
+        appointments=[AppointmentEntry(scheduled_arrival_at="2084-06-15 12:00", location_id=hub_id, label="Later", linger_minutes=15)],
+        owner_id=user_id,
+    )
+    mira_appt = repo.get_campaign_state_bundle(camp.id, owner_id=user_id).character_states[c1.id].movement_plan
+    assert mira_appt is not None and mira_appt.depart_next_turn is True
+
+    repo.update_character_movement_plan(
+        camp.id,
+        c1.id,
+        mode="manual",
+        route_stops=[RouteStop(location_id=plaza_id, linger_minutes=0)],
+        owner_id=user_id,
+    )
+    mira_replaced = repo.get_campaign_state_bundle(camp.id, owner_id=user_id).character_states[c1.id].movement_plan
+    assert mira_replaced is not None and mira_replaced.depart_next_turn is False
+
+    # Re-arm then clear_route
+    repo.update_character_movement_plan(
+        camp.id,
+        c1.id,
+        mode="manual",
+        route_stops=[RouteStop(location_id=plaza_id, linger_minutes=0)],
+        depart_next_turn=True,
+        owner_id=user_id,
+    )
+    repo.update_character_movement_plan(camp.id, c1.id, clear_route=True, owner_id=user_id)
+    mira_cleared = repo.get_campaign_state_bundle(camp.id, owner_id=user_id).character_states[c1.id].movement_plan
+    assert mira_cleared is not None and mira_cleared.depart_next_turn is False
+
+    # 6. GM Talk coercion when in_party, in_transit, or blocked edge
+    party_bundle = repo.create_npc_party(camp.id, [c1.id, c_buddy.id], name="Duo", owner_id=user_id)
+    vis_p = _compute_branch_visibility(party_bundle)
+    _, _, prop_in_party = await execute_gm_tool(
+        repo,
+        bundle=party_bundle,
+        vis=vis_p,
+        base_world_ids=set(),
+        call=LlmToolCall(
+            id="tc_in_party",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "character",
+                "unit_id_or_name": "Mira",
+                "action": "set",
+                "mode": "manual",
+                "route_stops": [{"location_id": plaza_id, "linger_minutes": 0}],
+                "depart_next_turn": True,
+                "rationale": "In party coerced.",
+            },
+        ),
+        emitted_proposals=[],
+    )
+    assert prop_in_party is not None and prop_in_party.draft.depart_next_turn is False
+
+    # Coerce when in_transit=True in SQLite leaf turn or next hop blocked
+    import json as _json
+    duo_id = next(p.id for p in party_bundle.current_world_snapshot.parties if p.name == "Duo")
+    repo.disband_party(camp.id, duo_id, owner_id=user_id)
+    in_transit_plan = build_movement_plan(
+        mode="manual",
+        current_location_id=hub_id,
+        player_location_id=plaza_id,
+        route_stops=[RouteStop(location_id=plaza_id, linger_minutes=0)],
+        edges=w.edges,
+    ).model_copy(update={"in_transit": True, "waypoints": [hub_id, plaza_id]})
+    bundle_t = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    with repo._connect() as conn:
+        conn.execute(
+            "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
+            (_json.dumps(in_transit_plan.model_dump()), bundle_t.active_branch_turns[-1].id, c1.id),
+        )
+        conn.commit()
+    _, _, prop_transit = await execute_gm_tool(
+        repo,
+        bundle=repo.get_campaign_state_bundle(camp.id, owner_id=user_id),
+        vis=_compute_branch_visibility(bundle_t),
+        base_world_ids=set(),
+        call=LlmToolCall(
+            id="tc_transit",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "character",
+                "unit_id_or_name": "Mira",
+                "action": "set",
+                "mode": "manual",
+                "route_stops": [{"location_id": plaza_id, "linger_minutes": 0}],
+                "depart_next_turn": True,
+                "rationale": "Transit coerced.",
+            },
+        ),
+        emitted_proposals=[],
+    )
+    assert prop_transit is not None and prop_transit.draft.depart_next_turn is False
+
+    from app.engine.gm_tools.movement_proposals import _build_validated_set_draft
+    draft_blk, _ = _build_validated_set_draft(
+        {"route_stops": [{"location_id": plaza_id, "linger_minutes": 0}]},
+        unit_kind="character",
+        unit_id=c_buddy.id,
+        unit_name="Buddy",
+        eff_mode="manual",
+        clock_parseable=True,
+        speed=1.0,
+        dwell=0,
+        loop=False,
+        depart_next_turn=True,
+        rationale="Blocked.",
+        allowed_locs={l.id: l for l in w.locations},
+        edges=[e.model_copy(update={"is_blocked": True}) for e in w.edges],
+        active_loc_id=hub_id,
+        unit_location_id=hub_id,
+        is_in_party=False,
+        is_in_transit=False,
+    )
+    assert draft_blk is not None and draft_blk.depart_next_turn is False
+
+
+def test_audit_negative_cases_party_unpause_stay_behind_narrator_dedup_and_leader_neighbor() -> None:
+    locs, edges = _map_hub_plaza_vault(long_hp=True)
+    valid_ids = {l.id for l in locs}
+    loc_names = {l.id: l.name for l in locs}
+
+    # 1. Mode 1 player-exit unpause on NPC parties (dwell=0 vs dwell>0)
+    p_move_plan = build_movement_plan(
+        mode="manual",
+        current_location_id="hub",
+        player_location_id="hub",
+        route_stops=[RouteStop(location_id="plaza", linger_minutes=0)],
+        edges=edges,
+        depart_next_turn=False,
+    )
+    p_dwell_plan = build_movement_plan(
+        mode="manual",
+        current_location_id="hub",
+        player_location_id="hub",
+        route_stops=[RouteStop(location_id="hub", linger_minutes=12), RouteStop(location_id="plaza", linger_minutes=0)],
+        edges=edges,
+        depart_next_turn=False,
+    )
+    p_move = PartyRecord(id="pm", name="Movers", leader_id="c1", member_ids=["c1", "c2"], location_id="hub", movement_plan=p_move_plan)
+    p_dwell = PartyRecord(id="pd", name="Dwellers", leader_id="c3", member_ids=["c3", "c4"], location_id="hub", movement_plan=p_dwell_plan)
+    out_parties, _, _, _ = advance_all_offscreen_movements(
+        parties=[p_move, p_dwell],
+        character_states={},
+        character_names={"c1": "A", "c2": "B", "c3": "C", "c4": "D"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="hub",
+        new_player_location_id="plaza",
+        elapsed_minutes=5.0,
+        skip_party_ids={"pm", "pd"},
+        prev_world_timestamp="2084-06-15 08:00",
+        new_world_timestamp="2084-06-15 08:05",
+    )
+    by_id = {p.id: p for p in out_parties}
+    assert by_id["pm"].movement_plan is not None and by_id["pm"].movement_plan.status == "moving"
+    assert by_id["pd"].movement_plan is not None and by_id["pd"].movement_plan.status == "dwelling"
+    assert by_id["pd"].movement_plan.dwell_remaining_minutes == pytest.approx(12.0)
+
+    # 2. Armed solo staying behind on player_moved=True executes route departure immediately
+    armed = build_movement_plan(
+        mode="manual",
+        current_location_id="hub",
+        player_location_id="hub",
+        route_stops=[RouteStop(location_id="plaza", linger_minutes=0)],
+        edges=edges,
+        depart_next_turn=True,
+    )
+    stay_updates: dict[str, MovementPlan | None] = {}
+    stay_dep_chars: set[str] = set()
+    _, stay_locs, stay_delta = resolve_phase5_spatial_and_parties(
+        prior_parties=[],
+        start_location_id="hub",
+        new_player_location_id="plaza",
+        all_character_locations={"c1": "hub"},
+        cognitions={},
+        char_deltas={},
+        valid_neighbor_ids={"plaza"},
+        is_narrator_turn=False,
+        party_action=None,
+        turn_id="t_stay",
+        name_map={"c1": "Vex"},
+        prior_char_movement_plans={"c1": armed},
+        updated_char_plans_out=stay_updates,
+        edges=edges,
+        valid_location_ids=valid_ids,
+        turn_elapsed_minutes=5.0,
+        location_names=loc_names,
+        excused_departed_char_ids_out=stay_dep_chars,
+    )
+    assert stay_locs["c1"] == "hub"
+    assert "c1" in stay_dep_chars
+    assert stay_updates["c1"] is not None and stay_updates["c1"].in_transit is True
+    assert stay_delta is not None and any(e.kind == "route_departure" for e in stay_delta.movement_events)
+
+    # 3. Narrator player_moved=True: accompanying follower has zero duplicate in followed_player_ids,
+    #    and accompanying armed leader disarms party's depart_next_turn
+    p_narr_split = PartyRecord(id="pns", name="Split", leader_id="c1", member_ids=["c1", "c2"], location_id="hub", movement_plan=armed)
+    _, _, narr_split_delta = resolve_phase5_spatial_and_parties(
+        prior_parties=[p_narr_split],
+        start_location_id="hub",
+        new_player_location_id="plaza",
+        all_character_locations={"c1": "hub", "c2": "hub"},
+        cognitions={},
+        char_deltas={},
+        valid_neighbor_ids={"plaza"},
+        is_narrator_turn=True,
+        party_action=None,
+        turn_id="t_nar_split",
+        name_map={"c1": "Lead", "c2": "Fol"},
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=loc_names,
+        world_accompanying_char_ids={"c2"},
+    )
+    assert narr_split_delta is not None
+    assert narr_split_delta.followed_player_ids == ["c2"]
+
+    p_narr_lead_fol = PartyRecord(id="pnl", name="LeadFol", leader_id="c1", member_ids=["c1", "c2"], location_id="hub", movement_plan=armed)
+    parties_nl, _, _ = resolve_phase5_spatial_and_parties(
+        prior_parties=[p_narr_lead_fol],
+        start_location_id="hub",
+        new_player_location_id="plaza",
+        all_character_locations={"c1": "hub", "c2": "hub"},
+        cognitions={},
+        char_deltas={},
+        valid_neighbor_ids={"plaza"},
+        is_narrator_turn=True,
+        party_action=None,
+        turn_id="t_nar_lead",
+        name_map={"c1": "Lead", "c2": "Fol"},
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=loc_names,
+        world_accompanying_char_ids={"c1"},
+    )
+    stay_cluster = next((p for p in parties_nl if p.id == "pnl"), None)
+    assert stay_cluster is None or stay_cluster.movement_plan is None or stay_cluster.movement_plan.depart_next_turn is False
+
+    # 4. 3-member armed NPC party where leader moves_to_neighbor on stay turn: staying 2-member cluster has depart_next_turn=False
+    p3_nbr = PartyRecord(id="p3n", name="Trio", leader_id="c1", member_ids=["c1", "c2", "c3"], location_id="hub", movement_plan=armed)
+    parties_3n, locs_3n, _ = resolve_phase5_spatial_and_parties(
+        prior_parties=[p3_nbr],
+        start_location_id="hub",
+        new_player_location_id="hub",
+        all_character_locations={"c1": "hub", "c2": "hub", "c3": "hub"},
+        cognitions={},
+        char_deltas={
+            "c1": CharacterAgentDelta(
+                mood_label="Steady",
+                location_transition="move_to_neighbor",
+                target_location_id="plaza",
+            )
+        },
+        valid_neighbor_ids={"plaza"},
+        is_narrator_turn=False,
+        party_action=None,
+        turn_id="t_nbr",
+        name_map={"c1": "A", "c2": "B", "c3": "C"},
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=loc_names,
+    )
+    assert locs_3n["c1"] == "plaza"
+    for rp in parties_3n:
+        if rp.location_id == "hub" and rp.movement_plan is not None:
+            assert rp.movement_plan.depart_next_turn is False

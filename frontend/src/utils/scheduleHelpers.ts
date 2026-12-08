@@ -395,8 +395,8 @@ export function isGmProposalRouteDepartureEligible(params: {
     edges,
     unlockLore,
     revealedEdgeIds,
-    knownSecretLinks: existingPlan?.known_secret_links,
-    bypassBlockedLinks: existingPlan?.bypass_blocked_links,
+    knownSecretLinks: [],
+    bypassBlockedLinks: [],
     unitSpeedModifier,
   });
 }

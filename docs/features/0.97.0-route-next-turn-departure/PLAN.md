@@ -1,14 +1,14 @@
 ---
 feature: route-next-turn-departure
-target_version: TBD
+target_version: 0.97.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Implementation Plan — Opt-In Next-Turn Route Departure
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.97.0`)
 
 ## Stage 0: Feature Package Lifecycle
 - [x] Create isolated worktree `.worktrees/route-next-turn-departure` (`feat/route-next-turn-departure`)
@@ -118,7 +118,7 @@ last_updated: 2026-12-08
   - `(cd frontend && npx tsc --typeRoots ./node_modules/@types --noEmit) && npm --prefix frontend run mechanics:check && npm --prefix frontend run arch:check && npm --prefix frontend run css:audit && npm --prefix frontend run build && npm --prefix frontend test`
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check`
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] Planned sibling `../cybercantina-wiki` updates (deferred until merge step):
+- [x] Planned sibling `../cybercantina-wiki` updates (applied at merge time):
   - `Playing-Directing-and-Mechanics.md` (document `"Depart next turn"` option on Routes, safety guards, and turn departure pills)
   - `Live-Inspector-Map-and-Timeline.md` (document `"Depart next turn"` toggle in Party Modal / Character Schedule tab, `"Departing next turn"` status badge, and GM Talk `propose_movement_plan`)
   - `Architecture-Turn-Pipeline.md` (document `<route_departure_directive>`, `<route_departure>` across character & Narrator turns, `route_departure` Phase 5 step, and Mode 1 player-exit unpause)

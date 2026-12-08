@@ -234,13 +234,14 @@ def _collect_zone4_route_departures(
         if not eligible:
             continue
         departing_party_ids.add(p.id)
-        dep_names: list[str] = [names.get(p.leader_id, p.leader_id)]
+        dep_names: list[str] = [html.escape(names.get(p.leader_id, p.leader_id), quote=False)]
         stay_names: list[str] = []
         for mid in p.member_ids:
             if mid == p.leader_id:
                 continue
             mst = character_states.get(mid) if character_states else None
             m_stance = mst.physical_stance if mst is not None else "unspecified"
+            safe_m_name = html.escape(names.get(mid, mid), quote=False)
             if is_route_departure_suppressed(
                 mid,
                 physical_stance=m_stance,
@@ -248,9 +249,9 @@ def _collect_zone4_route_departures(
                 choice_resolution=pre_turn.choice_resolutions.get(mid),
                 is_narrator=is_narrator,
             ):
-                stay_names.append(names.get(mid, mid))
+                stay_names.append(safe_m_name)
             else:
-                dep_names.append(names.get(mid, mid))
+                dep_names.append(safe_m_name)
         dest_str = format_route_departure_destination(target_loc, stop_lbl, is_secret, loc_names)
         stay_note = f" Remaining behind in {safe_room}: {', '.join(stay_names)}." if stay_names else ""
         route_lines.append(

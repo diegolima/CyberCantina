@@ -386,7 +386,9 @@ def apply_armed_party_route_result(
     """Apply an executed `ArmedPartyRouteResult` onto Phase 5 resolution state."""
     state.excused_handled_cids.update(npc_party.member_ids)  # type: ignore[attr-defined]
     state.stayed_behind_ids.extend(res.stayed_behind_ids)  # type: ignore[attr-defined]
-    state.followed_player_ids.extend(res.followed_player_ids)  # type: ignore[attr-defined]
+    for fid in res.followed_player_ids:
+        if fid not in state.followed_player_ids:  # type: ignore[attr-defined]
+            state.followed_player_ids.append(fid)  # type: ignore[attr-defined]
     state.end_locs.update(res.end_locs)  # type: ignore[attr-defined]
     state.excused_in_transit_char_ids.update(res.in_transit_char_ids)  # type: ignore[attr-defined]
     state.excused_departed_char_ids.update(res.departed_char_ids)  # type: ignore[attr-defined]
@@ -452,10 +454,14 @@ def resolve_narrator_armed_route_departures(
             USER_PARTY_MEMBER_ID in p.member_ids
             or p.location_id != state.start_location_id  # type: ignore[attr-defined]
             or (p.movement_plan and p.movement_plan.in_transit)
-            or p.leader_id in followed_set
             or p.movement_plan is None
             or not p.movement_plan.depart_next_turn
         ):
+            continue
+        if p.leader_id in followed_set:
+            disarmed_party_updates[p.id] = p.model_copy(
+                update={"movement_plan": disarm_route_departure(p.movement_plan)}
+            )
             continue
         res = run_armed_npc_party_route_departure(
             p,

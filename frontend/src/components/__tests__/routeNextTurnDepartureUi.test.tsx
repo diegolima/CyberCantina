@@ -391,6 +391,28 @@ describe("Opt-In Next-Turn Route Departure UI", () => {
         ...base,
       })
     ).toBe(false);
+    // Bypass override from an existing plan does not carry into GM proposal eligibility
+    expect(
+      isGmProposalRouteDepartureEligible({
+        action: "set",
+        unitKind: "character",
+        unitId: KIRA.id,
+        parties: [],
+        characterStates: {
+          [KIRA.id]: makeSnap(
+            KIRA.id,
+            HUB.id,
+            makePlan({
+              bypass_blocked_links: [
+                { from_location_id: HUB.id, to_location_id: PLAZA.id, bidirectional: true },
+              ],
+            })
+          ),
+        },
+        ...base,
+        edges: [{ ...EDGES[0], is_blocked: true }],
+      })
+    ).toBe(false);
   });
 
   it("renders Depart next turn toggle in ScheduleEditor when eligible, hides in draftMode/Stop-0 linger/in-party, and updates status badge", () => {
@@ -430,6 +452,26 @@ describe("Opt-In Next-Turn Route Departure UI", () => {
       />
     );
     expect(eligibleHtml).toContain("Depart next turn");
+    expect(eligibleHtml).toMatch(/checked=""[^>]*\/><span>Depart next turn<\/span>/);
+
+    const unarmedHtml = renderToStaticMarkup(
+      <ScheduleEditor
+        unitKind="solo"
+        unitId={KIRA.id}
+        unitLabel="Kira"
+        currentLocationId={HUB.id}
+        playerLocationId={HUB.id}
+        existingPlan={unarmedPlan}
+        locations={[HUB, PLAZA]}
+        edges={EDGES.filter((e) => !e.is_secret)}
+        revealedEdgeIds={["e_hub_plaza"]}
+        unlockLore={false}
+        isLocked={false}
+        worldTimestamp="2084-06-15 08:00"
+      />
+    );
+    expect(unarmedHtml).toContain("Depart next turn");
+    expect(unarmedHtml).not.toMatch(/checked=""[^>]*\/><span>Depart next turn<\/span>/);
 
     const draftHtml = renderToStaticMarkup(
       <ScheduleEditor
@@ -541,6 +583,20 @@ describe("Opt-In Next-Turn Route Departure UI", () => {
       />
     );
     expect(cardHtml).toContain("Depart next turn");
+    expect(cardHtml).toMatch(/checked=""[^>]*\/><span>Depart next turn<\/span>/);
+
+    const offscreenHiddenHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={propSet}
+        unlockLore={false}
+        visibleLocations={[HUB, PLAZA]}
+        visibleEdges={EDGES.filter((e) => !e.is_secret)}
+        revealedEdgeIds={["e_hub_plaza"]}
+        activeLocationId={PLAZA.id}
+        characterStates={{ [KIRA.id]: makeSnap(KIRA.id, HUB.id) }}
+      />
+    );
+    expect(offscreenHiddenHtml).not.toContain("Depart next turn");
 
     const partyMemberHiddenHtml = renderToStaticMarkup(
       <GmMovementProposalCard
@@ -664,5 +720,43 @@ describe("Opt-In Next-Turn Route Departure UI", () => {
     const gmTopic = MECHANICS_ARTICLES.find((a) => a.id === "gm-neuromancer");
     expect(JSON.stringify(partiesTopic)).toContain("Depart next turn");
     expect(JSON.stringify(gmTopic)).toContain("Depart next turn");
+
+    // Visible destination note & chronological ordering with excused_departure
+    const visibleCombinedTurn: TurnNodeRecord = {
+      ...turnPlayer,
+      post_turn: {
+        ...turnPlayer.post_turn!,
+        party_event_delta: {
+          ...turnPlayer.post_turn!.party_event_delta!,
+          movement_events: [
+            {
+              unit_kind: "solo",
+              unit_id: SOLIS.id,
+              unit_name: "Solis",
+              kind: "route_departure",
+              from_location_id: HUB.id,
+              to_location_id: PLAZA.id,
+              next_waypoint_id: PLAZA.id,
+              note: "Solis departed toward Market Plaza.",
+            },
+            {
+              unit_kind: "solo",
+              unit_id: KIRA.id,
+              unit_name: "Kira",
+              kind: "excused_departure",
+              from_location_id: HUB.id,
+              to_location_id: PLAZA.id,
+              next_waypoint_id: PLAZA.id,
+              note: "Kira excused themselves and headed toward Market Plaza.",
+            },
+          ],
+        },
+      },
+    };
+    const combinedPills = formatMaskedExcusedDepartures(visibleCombinedTurn, bundlePlayer);
+    expect(combinedPills.map((p) => p.safeText)).toEqual([
+      "Solis departed toward Market Plaza.",
+      "Kira excused themselves and headed toward Market Plaza.",
+    ]);
   });
 });
