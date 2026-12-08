@@ -1,17 +1,17 @@
 ---
 feature: audit-phase2c-backend-typing-and-ruff
-target_version: TBD
+target_version: 0.103.0
 epic: engineering-hardening-and-guardrails
 github_issue: 18
 document_type: frd
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 2C: Backend Static Typing (`pyright`) & Expanded `ruff` (`F1`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.103.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#18](https://github.com/diegolima/CyberCantina/issues/18)
 
@@ -58,7 +58,7 @@ From [engineering-hardening-and-guardrails.md](../../epics/engineering-hardening
   - Leaf helper module `backend/app/schemas/json_schema.py` (typed with `from pydantic.config import JsonDict`, staying strictly inside `app.schemas`) providing `require_schema_properties(*, exclude: tuple[str, ...] = ())` (covering `7` require-all models plus `CharacterAgentDelta` excluding `("valence_delta", "arousal_delta")` and `SpatialExitPlan` excluding `("clamped_from_meters",)`) and `require_schema_keys(keys: Sequence[str])` (covering `PreTurnLLMOutput` and `PreTurnWithRoutingLLMOutput`).
   - Binding `.get("flags")` once before `isinstance(..., list)`, narrowing `rx`/`ry` in `entities.py`, typing `_resolve_clock_plan_departure` with `datetime` instead of `object` (and removing the stale `# type: ignore` comments at `plan_builder.py:308,318`), updating `advancement.py:486` return annotation to `MovementPlan | None`, adding `_warning_code_from_unavailable(code: UnavailableCode)` in `app/providers/effective_routing.py` mapping `"not_visible"` -> `"not_found"` (keeping `EffectiveWarning.code` and frontend `EffectiveWarning` anti-enumeration unchanged), fixing `EmbeddingProfile` (`app/config.py:106`) narrowing in `seeder.py:214`, typing `_inflight: asyncio.Task[None] | None` in `openrouter_catalog.py:90`, and narrowing `sockaddr[0]` in `url_policy.py:128`.
 - Zero blanket `# type: ignore` suppressions; any strictly unavoidable localized `# type: ignore[rule]` or `# pyright: ignore[rule]` must document the specific rule code and rationale.
-- **Acceptance:** `uv sync --all-extras --frozen`, `cd backend && .venv/bin/pyright`, and `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` all exit `0` with `0 errors, 0 warnings, 0 informations`.
+- **Acceptance:** `uv sync --all-extras --frozen` and `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` (or bare `pyright` inside an activated virtualenv / system environment) exit `0` with `0 errors, 0 warnings, 0 informations`.
 
 ### B. Expanded `ruff` Rule Set & Clean Sweep (`backend/pyproject.toml`)
 - Update `[tool.ruff.lint]` in `backend/pyproject.toml`:
@@ -80,7 +80,7 @@ From [engineering-hardening-and-guardrails.md](../../epics/engineering-hardening
   - `_warning_code_from_unavailable("not_visible") == "not_found"` in `app/providers/effective_routing.py`.
   - Edge-case guards repaired for `pyright` (`entities.py` `None`/bool ghost coords and `raw_flags=None`, `samplers.py` preset normalization, `url_policy.py` non-string sockaddr guard, and `advancement.py` optional `MovementPlan` returns).
 - Wire `pyright` into `.github/workflows/ci.yml` inside the `Backend Tests (pytest)` job right after `ruff check` and `tach check`.
-- Update `AGENTS.md` Backend Required Checks to include `.venv/bin/pyright`.
+- Update `AGENTS.md` Backend Required Checks to include `.venv/bin/pyright --pythonpath .venv/bin/python`.
 - Record planned `../cybercantina-wiki/Developer-Guide-and-Roadmap.md` update in `PLAN.md` for merge time.
 
 ### D. Explicit Out of Scope

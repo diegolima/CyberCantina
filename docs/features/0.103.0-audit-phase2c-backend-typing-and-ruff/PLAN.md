@@ -1,11 +1,11 @@
 ---
 feature: audit-phase2c-backend-typing-and-ruff
-target_version: TBD
+target_version: 0.103.0
 epic: engineering-hardening-and-guardrails
 github_issue: 18
 document_type: plan
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Implementation Plan
@@ -31,7 +31,7 @@ last_updated: 2026-12-08
   - `include = ["app/schemas", "app/providers", "app/engine/movement", "app/security"]`
   - `exclude = ["**/__pycache__"]`
   - Omit `venvPath`/`venv` so local `.venv` and CI system Python both resolve cleanly.
-- [x] Regenerate `backend/uv.lock` (`cd backend && env -u VIRTUAL_ENV uv lock && env -u VIRTUAL_ENV uv sync --all-extras --frozen`) and verify both `cd backend && .venv/bin/pyright` and `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` run offline and reproduce the expected 82 baseline diagnostics.
+- [x] Regenerate `backend/uv.lock` (`cd backend && env -u VIRTUAL_ENV uv lock && env -u VIRTUAL_ENV uv sync --all-extras --frozen`) and verify `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` runs offline and reproduces the expected 82 baseline diagnostics.
 
 ---
 
@@ -55,7 +55,7 @@ last_updated: 2026-12-08
   - `app/providers/openrouter_catalog.py`: fix `self._inflight` type annotation at line `90` from `asyncio.Task[list[ProviderModelInfo]] | None` to `asyncio.Task[None] | None` (`177`).
   - `app/providers/seeder.py`: narrow `EmbeddingProfile` (`app/config.py:106`) cleanly via `isinstance(profile, EmbeddingProfile)` (`214`).
   - `app/security/url_policy.py`: narrow `raw_addr = info[4][0]; if not isinstance(raw_addr, str): continue` before `.split("%")[0]` (`128`).
-- [x] Verify both `cd backend && .venv/bin/pyright` and `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` exit `0` (`0 errors, 0 warnings`).
+- [x] Verify `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` exits `0` (`0 errors, 0 warnings`).
 
 ---
 
@@ -79,10 +79,10 @@ last_updated: 2026-12-08
   - `_warning_code_from_unavailable("not_visible") == "not_found"` in `app/providers/effective_routing.py`.
   - `pyright`-hardened guards (`url_policy.py` sockaddr filtering, `entities.py` coordinate/flags validation, `samplers.py` preset canonicalization, `advancement.py` optional `MovementPlan` handling).
 - [x] Update `.github/workflows/ci.yml` (`Backend Tests (pytest)` job) to run `pyright` right after `ruff check` and `tach check`.
-- [x] Update `AGENTS.md` Backend Required Checks to include `.venv/bin/pyright`.
+- [x] Update `AGENTS.md` Backend Required Checks to include `.venv/bin/pyright --pythonpath .venv/bin/python`.
 - [x] Run complete verification suite inside `.worktrees/audit-phase2c-backend-typing-and-ruff/`:
   - `cd backend && env -u VIRTUAL_ENV uv sync --all-extras --frozen`
-  - `cd backend && .venv/bin/ruff check app tests ../scripts/generate_arch_docs.py ../scripts/check_code_budgets.py && .venv/bin/pyright && .venv/bin/pyright --pythonpath .venv/bin/python && .venv/bin/tach check`
+  - `cd backend && .venv/bin/ruff check app tests ../scripts/generate_arch_docs.py ../scripts/check_code_budgets.py && .venv/bin/pyright --pythonpath .venv/bin/python && .venv/bin/tach check`
   - `cd backend && .venv/bin/pytest -n 8 tests`
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check` (updating `docs/architecture/` for new `app/schemas/json_schema.py`)
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check-clean-caps` (only run `--ratchet` if `--check-clean-caps` reports graduated baseline entries).
@@ -90,4 +90,4 @@ last_updated: 2026-12-08
 ---
 
 ## Stage 5: Planned Wiki Updates (apply at merge time)
-- [ ] Update `../cybercantina-wiki/Developer-Guide-and-Roadmap.md` (Development Workflow / Quality Gates & Verification sections) to document backend `pyright` (`cd backend && .venv/bin/pyright`) alongside the expanded `ruff` ruleset (`B`, `UP`, `SIM`, `ASYNC`, `RUF`, selective `S`).
+- [x] Update `../cybercantina-wiki/Developer-Guide-and-Roadmap.md` (Development Workflow / Quality Gates & Verification sections) to document backend `pyright` (`cd backend && .venv/bin/pyright --pythonpath .venv/bin/python`) alongside the expanded `ruff` ruleset (`B`, `UP`, `SIM`, `ASYNC`, `RUF`, selective `S`) — consolidated into Phase 2D merge wiki update.

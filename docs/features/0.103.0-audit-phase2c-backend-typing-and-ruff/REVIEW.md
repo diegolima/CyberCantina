@@ -1,11 +1,11 @@
 ---
 feature: audit-phase2c-backend-typing-and-ruff
-target_version: TBD
+target_version: 0.103.0
 epic: engineering-hardening-and-guardrails
 github_issue: 18
 document_type: review
-status: draft
-last_updated: 2026-12-08
+status: completed
+last_updated: 2026-12-09
 ---
 
 # Pre-Implementation Adversarial Review
@@ -24,7 +24,7 @@ last_updated: 2026-12-08
 
 ### Trap 2: Runtime `nodeenv` Fetch & CI Virtualenv Mismatch in `pyright`
 - **Problem:** Plain `pyright` on PyPI downloads Node at runtime via `nodeenv` on first invocation (slow and fragile behind proxies/offline sandboxes). Conversely, setting `venvPath = "."` and `venv = ".venv"` in `[tool.pyright]` causes CI (`actions/setup-python@v6`, which runs `pip install -e ".[dev]"` into system Python rather than `.venv`) to fail looking for `.venv`.
-- **Mitigation:** Use `"pyright[nodejs]>=1.1.400"` (which bundles Node via `nodejs-wheel-binaries`) and omit `venvPath`/`venv` from `[tool.pyright]`, specifying only `pythonVersion = "3.14"`, `typeCheckingMode = "standard"`, `include = [...]`, and `exclude = [...]`. Verify both `cd backend && .venv/bin/pyright` and `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` (wired into Stages 1 & 4).
+- **Mitigation:** Use `"pyright[nodejs]>=1.1.400"` (which bundles Node via `nodejs-wheel-binaries`) and omit `venvPath`/`venv` from `[tool.pyright]`, specifying only `pythonVersion = "3.14"`, `typeCheckingMode = "standard"`, `include = [...]`, and `exclude = [...]`. Verify unactivated `.venv` runs with `cd backend && .venv/bin/pyright --pythonpath .venv/bin/python` and CI runs with `pyright --pythonpath "$(which python)"` (wired into Stages 1 & 4).
 
 ### Trap 3: Pydantic v2 `json_schema_extra` `JsonValue` Narrowing (`56` of `82` pyright errors) & Architecture Docs Sync
 - **Problem:** `56` of the `82` initial `pyright` errors come from inline lambdas across all `11` models using dynamic `json_schema_extra` (`7` require-all models, `2` exclude models — `CharacterAgentDelta` excluding `("valence_delta", "arousal_delta")` and `SpatialExitPlan` excluding `("clamped_from_meters",)` — and `2` allowlist models — `PreTurnLLMOutput` and `PreTurnWithRoutingLLMOutput`), where `schema` is typed `dict[str, JsonValue]`. Refactoring these clumsily could drop `required` keys from local 12B Ollama/llama.cpp JSON schemas (per `AGENTS.md` Constrained JSON Schemas rule), trigger `tach.toml` violations, or cause `generate_arch_docs.py --check` to fail in CI because adding a new module changes `BACKEND_GRAPH.md` / `CROSS_LAYER_MAP.md`.
