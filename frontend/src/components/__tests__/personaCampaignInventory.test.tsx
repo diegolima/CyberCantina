@@ -9,6 +9,11 @@ import type {
 import { CodexCharacterDetail } from "../world/CodexCharacterDetail";
 import { CodexDetailPane } from "../world/codex/CodexDetailPane";
 import { CampaignPersonaInventoryTab } from "../world/codexCharacter/CampaignPersonaInventoryTab";
+import {
+  PersonaInventoryItemCard,
+  buildPersonaItemUpdatePayload,
+  resolveInitialEditLoreId,
+} from "../world/codexCharacter/PersonaInventoryItemCard";
 
 function makePersona(): PersonaRecord {
   return {
@@ -103,6 +108,9 @@ describe("Campaign Persona Inventory UI & Codex Tabs", () => {
     expect(html).toContain("Equip");
     // Tombstoned / missing lore_id renders graceful fallback badge without broken jump link
     expect(html).toContain("Dead Relic");
+    const jumpMatches = html.match(/codex-artifact-jump/g) || [];
+    expect(jumpMatches).toHaveLength(1);
+    expect(html).toContain(" Artifact</span>");
   });
 
   it("renders read-only Inventory without Quick-Add or mutation buttons outside campaign mode", () => {
@@ -124,8 +132,184 @@ describe("Campaign Persona Inventory UI & Codex Tabs", () => {
     expect(html).not.toContain("Add Item");
     expect(html).not.toContain(">Equip<");
     expect(html).not.toContain(">Unequip<");
+    expect(html).not.toContain("item-remove-btn");
     expect(html).toContain("Reinforced Coat");
     expect(html).toContain("Obsidian Seal");
+  });
+
+  it("disables mutation controls when isMutatingLocked is true", () => {
+    const persona = makePersona();
+    const html = renderToStaticMarkup(
+      <CampaignPersonaInventoryTab
+        persona={persona}
+        equippedList={persona.equipped}
+        inventoryList={persona.inventory}
+        worldArtifactNodes={makeWorldArtifacts()}
+        activeWorldName="Test Sector"
+        isCampaignMode={true}
+        isMutatingLocked={true}
+        isActive={true}
+        onPersonaItemAction={() => {}}
+      />
+    );
+
+    expect(html).toContain('disabled="" title="Locked while turn/Clerk is running"');
+    expect((html.match(/disabled=""/g) || []).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("renders expanded PersonaInventoryItemCard controls in editable and read-only states", () => {
+    const persona = makePersona();
+    const sealItem = persona.inventory[0];
+    const editableHtml = renderToStaticMarkup(
+      <PersonaInventoryItemCard
+        item={sealItem}
+        bucket="inventory"
+        canEdit={true}
+        effectiveLocked={false}
+        isExpanded={true}
+        isSavingItemEdit={false}
+        activeWorldName="Test Sector"
+        worldArtifactNodes={makeWorldArtifacts()}
+        linkedTitle="Obsidian Seal Lore"
+        editItemName={sealItem.name}
+        editItemNote={sealItem.note}
+        editIsSecret={true}
+        editTriggerKeywords={["seal", "obsidian"]}
+        editIsPermanent={true}
+        editIsArtifact={true}
+        editLoreId="lore_art_1"
+        onChangeEditName={() => {}}
+        onChangeEditNote={() => {}}
+        onToggleEditSecret={() => {}}
+        onChangeEditTriggerKeywords={() => {}}
+        onChangeEditPermanent={() => {}}
+        onChangeEditArtifact={() => {}}
+        onChangeEditLoreId={() => {}}
+        onToggleExpand={() => {}}
+        onMoveBucket={() => {}}
+        onRemove={() => {}}
+        onCancelEdit={() => {}}
+        onSaveEdit={() => {}}
+      />
+    );
+    expect(editableHtml).toContain("Reveal Trigger Keywords");
+    expect(editableHtml).toContain("tag-chips-field-wrap");
+    expect(editableHtml).toContain("Secret (Concealed from NPCs &amp; Narrator)");
+    expect(editableHtml).toContain("Equip auto-sets Public; Unequip auto-sets Secret (editable here).");
+    expect(editableHtml).toContain("Requires confirmation before removing");
+    expect(editableHtml).toContain("Linked World Artifact Lore Entry");
+    expect(editableHtml).toContain("Save Item");
+
+    // Artifact checked without world artifacts -> disables Save and shows world warning
+    const emptyArtHtml = renderToStaticMarkup(
+      <PersonaInventoryItemCard
+        item={sealItem}
+        bucket="inventory"
+        canEdit={true}
+        effectiveLocked={false}
+        isExpanded={true}
+        isSavingItemEdit={false}
+        activeWorldName="Test Sector"
+        worldArtifactNodes={[]}
+        editItemName={sealItem.name}
+        editItemNote={sealItem.note}
+        editIsSecret={true}
+        editTriggerKeywords={["seal"]}
+        editIsPermanent={false}
+        editIsArtifact={true}
+        editLoreId=""
+        onChangeEditName={() => {}}
+        onChangeEditNote={() => {}}
+        onToggleEditSecret={() => {}}
+        onChangeEditTriggerKeywords={() => {}}
+        onChangeEditPermanent={() => {}}
+        onChangeEditArtifact={() => {}}
+        onChangeEditLoreId={() => {}}
+        onToggleExpand={() => {}}
+        onMoveBucket={() => {}}
+        onRemove={() => {}}
+        onCancelEdit={() => {}}
+        onSaveEdit={() => {}}
+      />
+    );
+    expect(emptyArtHtml).toContain("entries exist in");
+    expect(emptyArtHtml).toContain("Test Sector");
+    expect(emptyArtHtml).toContain("disabled=\"\"");
+
+    // Read-only expanded hides edit-only instructions and Save button
+    const readOnlyHtml = renderToStaticMarkup(
+      <PersonaInventoryItemCard
+        item={sealItem}
+        bucket="inventory"
+        canEdit={false}
+        effectiveLocked={true}
+        isExpanded={true}
+        isSavingItemEdit={false}
+        worldArtifactNodes={makeWorldArtifacts()}
+        linkedTitle="Obsidian Seal Lore"
+        editItemName={sealItem.name}
+        editItemNote={sealItem.note}
+        editIsSecret={true}
+        editTriggerKeywords={["seal"]}
+        editIsPermanent={true}
+        editIsArtifact={true}
+        editLoreId="lore_art_1"
+        onChangeEditName={() => {}}
+        onChangeEditNote={() => {}}
+        onToggleEditSecret={() => {}}
+        onChangeEditTriggerKeywords={() => {}}
+        onChangeEditPermanent={() => {}}
+        onChangeEditArtifact={() => {}}
+        onChangeEditLoreId={() => {}}
+        onToggleExpand={() => {}}
+        onMoveBucket={() => {}}
+        onRemove={() => {}}
+        onCancelEdit={() => {}}
+        onSaveEdit={() => {}}
+      />
+    );
+    expect(readOnlyHtml).not.toContain("Equip auto-sets Public");
+    expect(readOnlyHtml).not.toContain("Save Item");
+    expect(readOnlyHtml).toContain(">Close<");
+  });
+
+  it("buildPersonaItemUpdatePayload & resolveInitialEditLoreId preserve rename keyword sync and clear tombstoned lore", () => {
+    const persona = makePersona();
+    const sealItem = persona.inventory[0];
+    const deadRelic = persona.inventory[1];
+
+    expect(resolveInitialEditLoreId(sealItem, makeWorldArtifacts())).toBe("lore_art_1");
+    expect(resolveInitialEditLoreId(deadRelic, makeWorldArtifacts())).toBe("");
+
+    const renameWithoutKeywordEdit = buildPersonaItemUpdatePayload({
+      item: sealItem,
+      bucket: "inventory",
+      trimmedName: "Syndicate Seal",
+      trimmedNote: sealItem.note,
+      nextFlags: ["permanent", "artifact"],
+      isArtifact: true,
+      editLoreId: "lore_art_1",
+      isSecret: true,
+      editTriggerKeywords: ["seal", "obsidian"],
+    });
+    expect(renameWithoutKeywordEdit.target).toBe("inventory");
+    expect("trigger_keywords" in renameWithoutKeywordEdit).toBe(false);
+
+    const renameWithKeywordEdit = buildPersonaItemUpdatePayload({
+      item: sealItem,
+      bucket: "inventory",
+      trimmedName: "Syndicate Seal",
+      trimmedNote: sealItem.note,
+      nextFlags: ["permanent", "artifact"],
+      isArtifact: true,
+      editLoreId: "lore_art_1",
+      isSecret: true,
+      editTriggerKeywords: ["syndicate seal", "signet"],
+    });
+    expect(renameWithKeywordEdit.trigger_keywords).toEqual([
+      "syndicate seal",
+      "signet",
+    ]);
   });
 
   it("renames Persona Gear to Inventory and splits Profile/Live rows in campaign mode", () => {

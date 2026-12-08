@@ -9,7 +9,9 @@ import {
 } from "../../../types";
 import {
   PersonaInventoryItemCard,
+  buildPersonaItemUpdatePayload,
   hasPersonaItemFlag,
+  resolveInitialEditLoreId,
 } from "./PersonaInventoryItemCard";
 
 export interface CampaignPersonaInventoryTabProps {
@@ -72,12 +74,8 @@ export const CampaignPersonaInventoryTab: React.FC<
     setEditIsSecret(Boolean(item.is_secret));
     setEditTriggerKeywords(item.trigger_keywords ?? []);
     setEditIsPermanent(hasPersonaItemFlag(item, "permanent"));
-    const isArt = hasPersonaItemFlag(item, "artifact");
-    setEditIsArtifact(isArt);
-    setEditLoreId(
-      item.lore_id ||
-        (isArt && worldArtifactNodes.length > 0 ? worldArtifactNodes[0].id : "")
-    );
+    setEditIsArtifact(hasPersonaItemFlag(item, "artifact"));
+    setEditLoreId(resolveInitialEditLoreId(item, worldArtifactNodes));
     setItemError(null);
   };
 
@@ -110,8 +108,11 @@ export const CampaignPersonaInventoryTab: React.FC<
     populateItemEditor(item);
   };
 
-  const handleSaveItemUpdate = async (item: PersonaItemInstance) => {
-    if (!canEdit || !onPersonaItemAction) return;
+  const handleSaveItemUpdate = async (
+    item: PersonaItemInstance,
+    bucket: "equipped" | "inventory"
+  ) => {
+    if (effectiveLocked || !onPersonaItemAction) return;
     const trimmedName = editItemName.trim();
     if (!trimmedName) {
       setItemError("Item name cannot be empty.");
@@ -135,17 +136,19 @@ export const CampaignPersonaInventoryTab: React.FC<
     setIsSavingItemEdit(true);
     setItemError(null);
     try {
-      await onPersonaItemAction({
-        item: item.name,
-        item_id: item.id,
-        action: "update",
-        new_name: trimmedName,
-        note: editItemNote.trim(),
-        flags: nextFlags,
-        lore_id: editIsArtifact ? editLoreId : null,
-        is_secret: editIsSecret,
-        trigger_keywords: editTriggerKeywords,
-      });
+      await onPersonaItemAction(
+        buildPersonaItemUpdatePayload({
+          item,
+          bucket,
+          trimmedName,
+          trimmedNote: editItemNote.trim(),
+          nextFlags,
+          isArtifact: editIsArtifact,
+          editLoreId,
+          isSecret: editIsSecret,
+          editTriggerKeywords,
+        })
+      );
       setExpandedItemId(null);
       setItemSaveSuccess(`Saved "${trimmedName}" details.`);
       setTimeout(() => setItemSaveSuccess(null), 2600);
@@ -282,7 +285,7 @@ export const CampaignPersonaInventoryTab: React.FC<
                 setExpandedItemId(null);
                 setItemError(null);
               }}
-              onSaveEdit={() => handleSaveItemUpdate(item)}
+              onSaveEdit={() => handleSaveItemUpdate(item, bucket)}
               onJumpToLore={onJumpToLore}
             />
           ))}

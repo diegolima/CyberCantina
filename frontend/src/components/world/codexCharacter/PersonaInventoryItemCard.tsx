@@ -13,7 +13,12 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { ItemFlag, LoreNode, PersonaItemInstance } from "../../../types";
+import {
+  ItemFlag,
+  LoreNode,
+  PersonaItemActionPayload,
+  PersonaItemInstance,
+} from "../../../types";
 import { TagChipsInput } from "../../TagChipsInput";
 
 export function hasPersonaItemFlag(
@@ -21,6 +26,77 @@ export function hasPersonaItemFlag(
   flag: ItemFlag
 ): boolean {
   return Array.isArray(item.flags) && item.flags.includes(flag);
+}
+
+function normalizeTriggerKeywordsList(keywords: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  for (const kw of keywords ?? []) {
+    const clean = kw.trim().toLowerCase();
+    if (clean && !out.includes(clean)) {
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function resolveInitialEditLoreId(
+  item: PersonaItemInstance,
+  worldArtifactNodes: readonly LoreNode[]
+): string {
+  if (item.lore_id) {
+    return worldArtifactNodes.some((ln) => ln.id === item.lore_id)
+      ? item.lore_id
+      : "";
+  }
+  if (hasPersonaItemFlag(item, "artifact") && worldArtifactNodes.length > 0) {
+    return worldArtifactNodes[0].id;
+  }
+  return "";
+}
+
+export function buildPersonaItemUpdatePayload(args: {
+  item: PersonaItemInstance;
+  bucket: "equipped" | "inventory";
+  trimmedName: string;
+  trimmedNote: string;
+  nextFlags: ItemFlag[];
+  isArtifact: boolean;
+  editLoreId: string;
+  isSecret: boolean;
+  editTriggerKeywords: string[];
+}): PersonaItemActionPayload {
+  const {
+    item,
+    bucket,
+    trimmedName,
+    trimmedNote,
+    nextFlags,
+    isArtifact,
+    editLoreId,
+    isSecret,
+    editTriggerKeywords,
+  } = args;
+  const origKeywords = normalizeTriggerKeywordsList(item.trigger_keywords);
+  const nextKeywords = normalizeTriggerKeywordsList(editTriggerKeywords);
+  const keywordsUnchanged =
+    origKeywords.length === nextKeywords.length &&
+    origKeywords.every((kw, idx) => kw === nextKeywords[idx]);
+
+  const payload: PersonaItemActionPayload = {
+    item: item.name,
+    item_id: item.id,
+    action: "update",
+    target: bucket,
+    new_name: trimmedName,
+    note: trimmedNote,
+    flags: nextFlags,
+    lore_id: isArtifact ? editLoreId : null,
+    is_secret: isSecret,
+  };
+  if (!keywordsUnchanged) {
+    payload.trigger_keywords = nextKeywords;
+  }
+  return payload;
 }
 
 export interface PersonaInventoryItemCardProps {
@@ -245,7 +321,7 @@ export const PersonaInventoryItemCard: React.FC<
             }
             onClick={onToggleExpand}
           >
-            <Pencil size={11} />
+            {canEdit ? <Pencil size={11} /> : <Eye size={11} />}
             {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
           {canEdit &&
@@ -384,9 +460,11 @@ export const PersonaInventoryItemCard: React.FC<
                 ? "Secret (Concealed from NPCs & Narrator)"
                 : "Public (Visible in Scene)"}
             </button>
-            <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
-              Equip auto-sets Public; Unequip auto-sets Secret (editable here).
-            </span>
+            {canEdit && (
+              <span style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
+                Equip auto-sets Public; Unequip auto-sets Secret (editable here).
+              </span>
+            )}
           </div>
 
           <div className="field-group">

@@ -331,7 +331,7 @@ def _update_player_post_turn_state(
             claimed_key = normalize_item_key(claimed_prop.name)
             if all(
                 it.id != claimed_prop.id and normalize_item_key(it.name) != claimed_key
-                for it in next_player_inv
+                for it in [*ctx.current_player_state.equipped, *next_player_inv]
             ):
                 next_player_inv.append(claimed_inst)
         ctx.current_player_state = ctx.current_player_state.model_copy(

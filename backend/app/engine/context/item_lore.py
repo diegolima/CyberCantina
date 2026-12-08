@@ -413,7 +413,7 @@ def resolve_triggered_item_lore(
     world_artifacts_by_id: dict[str, LoreNode] = {
         ln.id: ln
         for ln in world.lore_nodes
-        if ln.category == "artifact" and ln.location_id is None
+        if ln.category == "artifact" and ln.location_id is None and ln.container_id is None
     }
 
     primary_speaker_id = (

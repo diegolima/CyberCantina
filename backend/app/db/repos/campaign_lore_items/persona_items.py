@@ -203,9 +203,14 @@ class CampaignPersonaItemsMixin:
         target_key: str,
         next_is_secret: bool,
     ) -> None:
-        idx = cls._persona_item_find_idx(
-            src, clean_item_id, clean_target, raw_item_low, target_key
-        )
+        if clean_item_id:
+            idx = cls._persona_item_find_idx(src, clean_item_id, "", "", "")
+            if idx is None:
+                return
+        else:
+            idx = cls._persona_item_find_idx(
+                src, None, clean_target, raw_item_low, target_key
+            )
         if idx is not None:
             moved = src.pop(idx)
             cleaned_label = strip_item_location_affixes(moved.name) or moved.name
@@ -221,7 +226,7 @@ class CampaignPersonaItemsMixin:
                     i
                     for i, dst_it in enumerate(dst)
                     if dst_it.id == moved_clean.id
-                    or normalize_item_key(dst_it.name) == moved_key
+                    or (not clean_item_id and normalize_item_key(dst_it.name) == moved_key)
                 ),
                 None,
             )
@@ -422,13 +427,20 @@ class CampaignPersonaItemsMixin:
         )
         found_bucket: list[PersonaItemInstance] | None = None
         found_idx: int | None = None
-        for bucket in search_order:
-            idx = cls._persona_item_find_idx(
-                bucket, clean_item_id, clean_target, raw_item_low, target_key
-            )
-            if idx is not None:
-                found_bucket, found_idx = bucket, idx
-                break
+        if clean_item_id:
+            for bucket in search_order:
+                idx = cls._persona_item_find_idx(bucket, clean_item_id, "", "", "")
+                if idx is not None:
+                    found_bucket, found_idx = bucket, idx
+                    break
+        else:
+            for bucket in search_order:
+                idx = cls._persona_item_find_idx(
+                    bucket, None, clean_target, raw_item_low, target_key
+                )
+                if idx is not None:
+                    found_bucket, found_idx = bucket, idx
+                    break
         if found_bucket is None or found_idx is None:
             raise ValueError(
                 f"Item '{item or clean_item_id}' not found in player persona inventory."

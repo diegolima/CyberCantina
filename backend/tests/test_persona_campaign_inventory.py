@@ -29,7 +29,12 @@ from app.schemas.turn import (
     PropClaim,
     WorldPostTurnDelta,
 )
-from app.schemas.world import LocationNodeDraft, LocationProp, WorldLoreNodeDraft
+from app.schemas.world import (
+    LocationLoreNodeDraft,
+    LocationNodeDraft,
+    LocationProp,
+    WorldLoreNodeDraft,
+)
 from app.services.import_export_service import (
     build_campaign_zcc_export_to_file,
     commit_staged_import,
@@ -57,6 +62,14 @@ def _make_persona_scenario(
                 description="Rain sheets across steel decking.",
                 is_starting_location=True,
                 is_hub=True,
+                lore_nodes=[
+                    LocationLoreNodeDraft(
+                        title="Docking Locker Cache",
+                        category="secret",
+                        content="A location-scoped secret entry.",
+                        entity_tags=["locker"],
+                    )
+                ],
                 props=[
                     LocationProp(
                         id="prop_relic_key",
@@ -80,6 +93,12 @@ def _make_persona_scenario(
                 category="artifact",
                 content="A stamped obsidian sigil granting Syndicate clearance.",
                 entity_tags=["obsidian", "seal"],
+            ),
+            WorldLoreNodeDraft(
+                title="Dock Strike History",
+                category="history",
+                content="Longshoremen shut down orbital berths in 2088.",
+                entity_tags=["strike"],
             ),
         ],
     )
@@ -263,37 +282,161 @@ async def test_phase5_claim_preserves_lore_id_and_authoritative_live_merge_preve
     assert claimed.lore_id == art_sunfire.id
     assert "artifact" in claimed.flags
 
-    # User manually deletes Armored Trenchcoat and adds a Flare Gun on t1, then retries Phase 5
+    # User manually deletes Armored Trenchcoat, adds a Flare Gun, and edits Relic Key note on t1
     empty_repo.mutate_campaign_persona_item(
         camp.id, item_id="item_coat", action="remove", owner_id=sc["user"].id
     )
     empty_repo.mutate_campaign_persona_item(
         camp.id, item="Flare Gun", action="add", target="equipped", owner_id=sc["user"].id
     )
-
-    # Re-run update_turn_post_clerk with stale turn-start snapshot + empty claimed_player_items
-    stale_pts = PersonaTurnStateSnapshot(
-        turn_id=t1.id,
-        equipped=list(sc["persona"].equipped),
-        inventory=list(sc["persona"].inventory),
-        physical_stance="standing",
-        physical_context="by the table",
+    empty_repo.mutate_campaign_persona_item(
+        camp.id,
+        item_id="prop_relic_key",
+        action="update",
+        note="Manually polished brass teeth.",
+        owner_id=sc["user"].id,
     )
-    empty_repo.update_turn_post_clerk(
-        turn_id=t1.id,
-        post_turn=b_after.active_branch_turns[-1].post_turn,
-        updated_world_snapshot=b_after.current_world_snapshot,
-        updated_character_state=b_after.character_states[npc1.id],
-        updated_persona_turn_state=stale_pts,
-        claimed_player_items=[],
+
+    # Real /retry-phase5 invocation passing parent turn's current_player_state (phase5_dispatch.py:312)
+    parent_pts = empty_repo.get_campaign_persona_turn_state(root_turn.id)
+    assert parent_pts is not None
+    monkeypatch.setattr(
+        "app.engine.clerk.stage0_dispatch._compute_world_delta",
+        lambda _ctx: _async_return(
+            WorldPostTurnDelta(
+                elapsed_minutes=2,
+                player_physical_stance="standing",
+                player_physical_context="by the table",
+                claimed_props=[],
+            )
+        ),
+    )
+    await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=sc["world"].id,
+        character=npc1,
+        completed_turn=t1,
+        active_location=loc,
+        neighbors=[],
+        present_characters=[npc1],
+        all_participants=[npc1],
+        persona_snapshot=sc["persona"],
+        current_player_state=parent_pts,
     )
     b_retry = empty_repo.get_campaign_state_bundle(camp.id, owner_id=sc["user"].id)
     pts_retry = b_retry.current_persona_turn_state
     assert pts_retry is not None
     assert all(it.id != "item_coat" for it in [*pts_retry.equipped, *pts_retry.inventory])
     assert any(it.name == "Flare Gun" and not it.is_secret for it in pts_retry.equipped)
+    kept_key = next(it for it in pts_retry.inventory if it.id == "prop_relic_key")
+    assert kept_key.note == "Manually polished brass teeth."
     assert pts_retry.physical_stance == "standing"
     assert pts_retry.physical_context == "by the table"
+
+    # Direct update_turn_post_clerk(..., claimed_player_items=None) overlays live metadata
+    b_pre_overlay = empty_repo.mutate_campaign_persona_item(
+        camp.id,
+        item="Flare Gun",
+        action="update",
+        note="Live trigger note",
+        flags=["permanent"],
+        is_secret=True,
+        trigger_keywords=["signal pistol"],
+        owner_id=sc["user"].id,
+    )
+    flare_id = next(
+        it.id for it in b_pre_overlay.current_persona_turn_state.equipped if it.name == "Flare Gun"
+    )
+    clerk_pts_stale = PersonaTurnStateSnapshot(
+        turn_id=t1.id,
+        equipped=[PersonaItemInstance(id=flare_id, name="Flare Gun", note="", is_secret=False)],
+        inventory=[],
+        physical_stance="crouched",
+        physical_context="behind crate",
+    )
+    empty_repo.update_turn_post_clerk(
+        turn_id=t1.id,
+        post_turn=b_retry.active_branch_turns[-1].post_turn,
+        updated_world_snapshot=b_retry.current_world_snapshot,
+        updated_character_state=b_retry.character_states[npc1.id],
+        updated_persona_turn_state=clerk_pts_stale,
+        claimed_player_items=None,
+    )
+    b_overlaid = empty_repo.get_campaign_state_bundle(camp.id, owner_id=sc["user"].id)
+    flare_after = next(
+        it for it in b_overlaid.current_persona_turn_state.equipped if it.id == flare_id
+    )
+    assert flare_after.note == "Live trigger note"
+    assert flare_after.flags == ["permanent"]
+    assert flare_after.is_secret is True
+    assert flare_after.trigger_keywords == ["signal pistol"]
+
+
+@pytest.mark.asyncio
+async def test_phase5_claim_deduplicates_against_equipped_item(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sc = _make_persona_scenario(
+        empty_repo,
+        equipped=[
+            PersonaItemInstance(
+                id="prop_relic_key",
+                name="Relic Key",
+                note="Already worn on lanyard.",
+                is_secret=False,
+            )
+        ],
+        inventory=[],
+    )
+    camp = sc["campaign"]
+    npc1 = sc["npc1"]
+    b0 = empty_repo.get_campaign_state_bundle(camp.id, owner_id=sc["user"].id)
+    root_turn = b0.active_branch_turns[-1]
+    t1 = empty_repo.save_turn_node(
+        turn_id="turn_eq_dedup",
+        campaign_id=camp.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        actor_id=npc1.id,
+        user_message="I inspect the Relic Key.",
+        raw_prose="*Checked.*",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(active_speaker_id=npc1.id, speaker_order=[npc1.id]),
+        world_snapshot=b0.current_world_snapshot,
+        character_state=b0.character_states[npc1.id],
+        recalled_items=[],
+    )
+    monkeypatch.setattr(
+        "app.engine.clerk.stage0_dispatch._compute_world_delta",
+        lambda _ctx: _async_return(
+            WorldPostTurnDelta(
+                elapsed_minutes=1,
+                claimed_props=[PropClaim(prop_id="prop_relic_key", holder_id="player")],
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "app.engine.phase5_clerk.run_character_post_turn_agent",
+        lambda **_kw: _async_return(CharacterAgentDelta(mood_label="Alert")),
+    )
+    await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=sc["world"].id,
+        character=npc1,
+        completed_turn=t1,
+        active_location=sc["location"],
+        neighbors=[],
+        present_characters=[npc1],
+        all_participants=[npc1],
+    )
+    b_after = empty_repo.get_campaign_state_bundle(camp.id, owner_id=sc["user"].id)
+    pts = b_after.current_persona_turn_state
+    assert pts is not None
+    assert len([it for it in pts.equipped if it.id == "prop_relic_key"]) == 1
+    assert all(it.id != "prop_relic_key" for it in pts.inventory)
 
 
 async def _async_return(val: Any) -> Any:
@@ -403,7 +546,7 @@ async def test_persona_item_crud_secrecy_auto_flip_rename_backfill_and_zcc_round
     renamed_custom = next(it for it in b6.current_persona_turn_state.inventory if it.id == compass.id)
     assert renamed_custom.trigger_keywords == ["chronometer", "rift watch"]
 
-    # Reject cross-campaign / tombstoned artifact lore_id
+    # Reject cross-campaign / cross-branch / non-artifact / location-scoped / tombstoned artifact lore_id
     other_world = seed_world(
         empty_repo,
         owner_id=user.id,
@@ -424,6 +567,129 @@ async def test_persona_item_crud_secrecy_auto_flip_rename_backfill_and_zcc_round
             action="update",
             flags=["artifact"],
             lore_id=foreign_art.id,
+            owner_id=user.id,
+        )
+
+    history_ln = next(ln for ln in sc["world"].lore_nodes if ln.category == "history")
+    with pytest.raises(ValueError, match="not a valid world-level 'artifact'"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id,
+            item_id=compass.id,
+            action="update",
+            flags=["artifact"],
+            lore_id=history_ln.id,
+            owner_id=user.id,
+        )
+
+    loc_art = next(
+        ln for ln in sc["location"].lore_nodes if ln.title == "Docking Locker Cache"
+    )
+    with pytest.raises(ValueError, match="not a valid world-level 'artifact'"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id,
+            item_id=compass.id,
+            action="update",
+            flags=["artifact"],
+            lore_id=loc_art.id,
+            owner_id=user.id,
+        )
+
+    # Same-world DIFFERENT-campaign campaign-created artifact must be rejected
+    sibling_camp = empty_repo.create_campaign(
+        name="Other Campaign Same World",
+        world_id=sc["world"].id,
+        character_id=sc["npc1"].id,
+        persona_id=sc["persona"].id,
+        opening_prose="*Elsewhere.*",
+        owner_id=user.id,
+    )
+    empty_repo.update_campaign_world_settings(
+        sibling_camp.id, CampaignWorldSettings(unlock_lore=True), owner_id=user.id
+    )
+    sib_bundle = empty_repo.update_campaign_world_lore(
+        sibling_camp.id,
+        [
+            *[
+                WorldLoreNodeDraft(
+                    id=ln.id,
+                    title=ln.title,
+                    category=ln.category,
+                    content=ln.content,
+                    entity_tags=list(ln.entity_tags),
+                )
+                for ln in sc["world"].lore_nodes
+            ],
+            WorldLoreNodeDraft(
+                title="Other Campaign Artifact",
+                category="artifact",
+                content="Forged in a separate timeline.",
+                entity_tags=["other"],
+            ),
+        ],
+        owner_id=user.id,
+    )
+    other_camp_art = next(
+        ln for ln in sib_bundle.world_lore_nodes if ln.title == "Other Campaign Artifact"
+    )
+    with pytest.raises(ValueError, match="belongs to a different campaign"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id,
+            item_id=compass.id,
+            action="update",
+            flags=["artifact"],
+            lore_id=other_camp_art.id,
+            owner_id=user.id,
+        )
+
+    # Same-campaign OTHER-branch artifact must be rejected on active branch
+    b_branch = empty_repo.save_turn_node(
+        turn_id="turn_alt_branch",
+        campaign_id=camp.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        actor_id=sc["npc1"].id,
+        user_message="Side branch",
+        raw_prose="*Branch.*",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(active_speaker_id=sc["npc1"].id),
+        world_snapshot=b6.current_world_snapshot,
+        character_state=b6.character_states[sc["npc1"].id],
+        recalled_items=[],
+    )
+    assert b_branch.id == "turn_alt_branch"
+    alt_bundle = empty_repo.update_campaign_world_lore(
+        camp.id,
+        [
+            *[
+                WorldLoreNodeDraft(
+                    id=ln.id,
+                    title=ln.title,
+                    category=ln.category,
+                    content=ln.content,
+                    entity_tags=list(ln.entity_tags),
+                )
+                for ln in sc["world"].lore_nodes
+            ],
+            WorldLoreNodeDraft(
+                title="Alternate Branch Artifact",
+                category="artifact",
+                content="Created on another branch.",
+                entity_tags=["alt"],
+            ),
+        ],
+        owner_id=user.id,
+    )
+    alt_branch_art = next(
+        ln for ln in alt_bundle.world_lore_nodes if ln.title == "Alternate Branch Artifact"
+    )
+    empty_repo.checkout_turn_branch(camp.id, t1.id, owner_id=user.id)
+    with pytest.raises(ValueError, match="does not exist on the active campaign branch"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id,
+            item_id=compass.id,
+            action="update",
+            flags=["artifact"],
+            lore_id=alt_branch_art.id,
             owner_id=user.id,
         )
 
@@ -449,6 +715,52 @@ async def test_persona_item_crud_secrecy_auto_flip_rename_backfill_and_zcc_round
             lore_id=art_seal.id,
             owner_id=user.id,
         )
+
+    # Duplicate-name cross-bucket item_id precision + empty/missing errors
+    with pytest.raises(ValueError, match="item name or item_id is required"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id, item="   ", action="add", target="inventory", owner_id=user.id
+        )
+    with pytest.raises(ValueError, match="cannot be empty"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id, item_id=compass.id, action="update", new_name="   ", owner_id=user.id
+        )
+    with pytest.raises(ValueError, match="not found"):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id,
+            item="Silver Chronometer",
+            item_id="missing_id_999",
+            action="update",
+            new_name="Broken",
+            owner_id=user.id,
+        )
+    b_dup_eq = empty_repo.mutate_campaign_persona_item(
+        camp.id, item="Iron Key", action="add", target="equipped", owner_id=user.id
+    )
+    b_dup_inv = empty_repo.mutate_campaign_persona_item(
+        camp.id, item="Iron Key", action="add", target="inventory", owner_id=user.id
+    )
+    eq_key = next(it for it in b_dup_inv.current_persona_turn_state.equipped if it.name == "Iron Key")
+    inv_key = next(it for it in b_dup_inv.current_persona_turn_state.inventory if it.name == "Iron Key")
+    assert eq_key.id != inv_key.id
+    assert b_dup_eq.current_persona_turn_state is not None
+    # Update inventory copy WITHOUT target -> must NOT touch equipped "Iron Key"
+    b_dup_upd = empty_repo.mutate_campaign_persona_item(
+        camp.id,
+        item="Iron Key",
+        item_id=inv_key.id,
+        action="update",
+        new_name="Skeleton Key",
+        owner_id=user.id,
+    )
+    assert any(
+        it.id == eq_key.id and it.name == "Iron Key"
+        for it in b_dup_upd.current_persona_turn_state.equipped
+    )
+    assert any(
+        it.id == inv_key.id and it.name == "Skeleton Key"
+        for it in b_dup_upd.current_persona_turn_state.inventory
+    )
 
     # .zcc campaign export/import preserves persona item lore_id (remapped), flags, is_secret, trigger_keywords
     archive_path, camp_label = build_campaign_zcc_export_to_file(
@@ -502,7 +814,29 @@ def test_item_lore_epistemic_isolation_solo_keywords_and_whisper_audience(
     pts = bundle.current_persona_turn_state
     assert pts is not None
 
-    # 1. Solo scene (is_narrator=False, present_characters=[]): triggers via trigger_keyword "obsidian blade"
+    # 1. Narrator scene (is_narrator=True, NPCs present): omniscient recall injects secret note + artifact into shared
+    narr_shared, _, _ = resolve_phase2_item_lore_and_known_personas(
+        world=world,
+        branch_turns=bundle.active_branch_turns,
+        episodic_chunks=[],
+        present_characters=[npc1, npc2],
+        all_character_states={
+            npc1.id: bundle.character_states[npc1.id],
+            npc2.id: bundle.character_states[npc2.id],
+        },
+        pre_turn=PreTurnAnalysis(revealed_persona_keys=[]),
+        user_message="Narrate the obsidian blade humming at Kaelen's belt.",
+        narrator_directive="Describe the blade's glow.",
+        shared_scene_items=[],
+        per_character_recalled_items={},
+        is_narrator=True,
+        persona_snapshot=sc["persona"],
+        current_player_state=pts,
+    )
+    assert any(m.id == art_seal.id for m in narr_shared)
+    assert any(m.id == "item_lore:player:item_dagger" for m in narr_shared)
+
+    # 2. Solo scene (is_narrator=False, present_characters=[]): triggers via trigger_keyword "obsidian blade"
     solo_shared, solo_per_char, _ = resolve_phase2_item_lore_and_known_personas(
         world=world,
         branch_turns=bundle.active_branch_turns,
@@ -522,7 +856,97 @@ def test_item_lore_epistemic_isolation_solo_keywords_and_whisper_audience(
     assert any(m.id == "item_lore:player:item_dagger" for m in solo_shared)
     assert solo_per_char == {}
 
-    # 2. NPC scene with whisper-only same-turn reveal to npc1 (npc2 is bystander)
+    # 3. NPC scene with UNREVEALED secret item -> neither shared nor per_char sees secret artifact or note
+    unrev_shared, unrev_per_char, _ = resolve_phase2_item_lore_and_known_personas(
+        world=world,
+        branch_turns=bundle.active_branch_turns,
+        episodic_chunks=[],
+        present_characters=[npc1, npc2],
+        all_character_states={
+            npc1.id: bundle.character_states[npc1.id],
+            npc2.id: bundle.character_states[npc2.id],
+        },
+        pre_turn=PreTurnAnalysis(revealed_persona_keys=[]),
+        user_message="I adjust my concealed dagger under my coat without showing the obsidian blade.",
+        narrator_directive=None,
+        shared_scene_items=[],
+        per_character_recalled_items={},
+        is_narrator=False,
+        persona_snapshot=sc["persona"],
+        current_player_state=pts,
+    )
+    assert all(m.id != art_seal.id for m in unrev_shared)
+    assert all(m.id != "item_lore:player:item_dagger" for m in unrev_shared)
+    assert all(m.id != art_seal.id for m in unrev_per_char[npc1.id])
+    assert all(m.id != "item_lore:player:item_dagger" for m in unrev_per_char[npc1.id])
+    assert all(m.id != art_seal.id for m in unrev_per_char[npc2.id])
+    assert all(m.id != "item_lore:player:item_dagger" for m in unrev_per_char[npc2.id])
+
+    # 4. NPC scene with PUBLIC item (is_secret=False) having note + linked artifact -> artifact shared, note per_char for both
+    pub_bundle = empty_repo.mutate_campaign_persona_item(
+        camp.id,
+        item="Sunfire Medallion",
+        action="add",
+        target="equipped",
+        note="Glows faint gold in vacuum locks.",
+        flags=["artifact"],
+        lore_id=sc["art_sunfire"].id,
+        is_secret=False,
+        owner_id=sc["user"].id,
+    )
+    pub_shared, pub_per_char, _ = resolve_phase2_item_lore_and_known_personas(
+        world=world,
+        branch_turns=bundle.active_branch_turns,
+        episodic_chunks=[],
+        present_characters=[npc1, npc2],
+        all_character_states={
+            npc1.id: bundle.character_states[npc1.id],
+            npc2.id: bundle.character_states[npc2.id],
+        },
+        pre_turn=PreTurnAnalysis(revealed_persona_keys=[]),
+        user_message="Check out my Sunfire Medallion.",
+        narrator_directive=None,
+        shared_scene_items=[],
+        per_character_recalled_items={},
+        is_narrator=False,
+        persona_snapshot=sc["persona"],
+        current_player_state=pub_bundle.current_persona_turn_state,
+    )
+    assert any(m.id == sc["art_sunfire"].id for m in pub_shared)
+    assert any("Medallion" in m.title for m in pub_per_char[npc1.id])
+    assert any("Medallion" in m.title for m in pub_per_char[npc2.id])
+
+    # 5. NPC scene with PUBLIC (non-whisper) same-turn reveal -> BOTH npc1 and npc2 receive artifact, note, and known_inventory
+    public_msg = '*holds up the blade* "Examine this obsidian blade."'
+    pub_decomp = decompose_user_message(public_msg, [npc1, npc2], {npc1.id, npc2.id})
+    shared_p, per_char_p, known_p = resolve_phase2_item_lore_and_known_personas(
+        world=world,
+        branch_turns=bundle.active_branch_turns,
+        episodic_chunks=[],
+        present_characters=[npc1, npc2],
+        all_character_states={
+            npc1.id: bundle.character_states[npc1.id],
+            npc2.id: bundle.character_states[npc2.id],
+        },
+        pre_turn=PreTurnAnalysis(revealed_persona_keys=["item_dagger"]),
+        user_message=public_msg,
+        narrator_directive=None,
+        shared_scene_items=[],
+        per_character_recalled_items={},
+        is_narrator=False,
+        persona_snapshot=sc["persona"],
+        current_player_state=pts,
+        decomposed_message=pub_decomp,
+    )
+    assert all(m.id != art_seal.id for m in shared_p)
+    assert any(m.id == art_seal.id for m in per_char_p[npc1.id])
+    assert any(m.id == art_seal.id for m in per_char_p[npc2.id])
+    assert any(m.id == "item_lore:player:item_dagger" for m in per_char_p[npc1.id])
+    assert any(m.id == "item_lore:player:item_dagger" for m in per_char_p[npc2.id])
+    assert any(it.id == "item_dagger" for it in known_p[npc1.id].known_inventory)
+    assert any(it.id == "item_dagger" for it in known_p[npc2.id].known_inventory)
+
+    # 6. NPC scene with whisper-only same-turn reveal to npc1 (npc2 is bystander)
     whisper_msg = '@Vesper: *slips the blade out* "Look at this obsidian blade."'
     decomp = decompose_user_message(whisper_msg, [npc1, npc2], {npc1.id, npc2.id})
     shared_w, per_char_w, known_w = resolve_phase2_item_lore_and_known_personas(
@@ -555,6 +979,41 @@ def test_item_lore_epistemic_isolation_solo_keywords_and_whisper_audience(
     assert all(m.id != art_seal.id for m in per_char_w[npc2.id])
     assert all(m.id != "item_lore:player:item_dagger" for m in per_char_w[npc2.id])
     assert all(it.id != "item_dagger" for it in known_w[npc2.id].known_inventory)
+
+    # 7. Working-window deduplication: if item note is already substantively in recent turn prose, omit item_lore
+    root_turn = bundle.active_branch_turns[-1]
+    t_recent = empty_repo.save_turn_node(
+        turn_id="turn_wm_dedup",
+        campaign_id=camp.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        actor_id=npc1.id,
+        user_message="Look at the coat.",
+        raw_prose="Lined with matte ceramic weave, the Armored Trenchcoat catches the neon rain.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(active_speaker_id=npc1.id),
+        world_snapshot=bundle.current_world_snapshot,
+        character_state=bundle.character_states[npc1.id],
+        recalled_items=[],
+    )
+    wm_bundle = empty_repo.get_campaign_state_bundle(camp.id, owner_id=sc["user"].id)
+    assert t_recent.id in [t.id for t in wm_bundle.active_branch_turns]
+    _, dedup_per_char, _ = resolve_phase2_item_lore_and_known_personas(
+        world=world,
+        branch_turns=wm_bundle.active_branch_turns,
+        episodic_chunks=[],
+        present_characters=[npc1],
+        all_character_states={npc1.id: wm_bundle.character_states[npc1.id]},
+        pre_turn=PreTurnAnalysis(revealed_persona_keys=[]),
+        user_message="Tell me about the Armored Trenchcoat.",
+        narrator_directive=None,
+        shared_scene_items=[],
+        per_character_recalled_items={},
+        is_narrator=False,
+        persona_snapshot=sc["persona"],
+        current_player_state=pts,
+    )
+    assert all(m.id != "item_lore:player:item_coat" for m in dedup_per_char[npc1.id])
 
 
 def test_gossip_uses_live_current_player_state_items(
@@ -598,28 +1057,107 @@ def test_gossip_uses_live_current_player_state_items(
 def test_persona_items_api_endpoint_auth_and_validation(
     empty_repo: CantinaRepository,
 ) -> None:
-    sc = _make_persona_scenario(empty_repo)
-    camp = sc["campaign"]
-    owner = sc["user"]
+    player_user = seed_user(empty_repo, role="user")
     other_user = seed_user(empty_repo, role="user")
+    world = seed_world(empty_repo, owner_id=player_user.id)
+    persona = empty_repo.create_persona(
+        PersonaCreatePayload(name="Standard Player"), owner_id=player_user.id
+    )
+    npc = seed_character(empty_repo, owner_id=player_user.id, world_id=world.id, name="Mira")
+    camp = empty_repo.create_campaign(
+        name="Non-GM Player Run",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        opening_prose="*Quiet dock.*",
+        owner_id=player_user.id,
+    )
+    assert camp.world_settings.unlock_lore is False
 
-    main_module.app.dependency_overrides[get_current_user] = lambda: owner
+    main_module.app.dependency_overrides[get_current_user] = lambda: player_user
     client = TestClient(main_module.app)
     try:
+        # 1. Add carried (GM Mode OFF, non-admin owner)
         res_add = client.post(
             f"/api/campaigns/{camp.id}/persona-items",
             json={"item": "Plasma Torch", "action": "add", "target": "inventory"},
         )
         assert res_add.status_code == 200
-        body = res_add.json()
-        pts = body["current_persona_turn_state"]
-        assert any(it["name"] == "Plasma Torch" and it["is_secret"] is True for it in pts["inventory"])
+        pts = res_add.json()["current_persona_turn_state"]
+        torch = next(it for it in pts["inventory"] if it["name"] == "Plasma Torch")
+        assert torch["is_secret"] is True
 
+        # 2. Equip -> auto-flips Public
+        res_eq = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "Plasma Torch", "item_id": torch["id"], "action": "equip"},
+        )
+        assert res_eq.status_code == 200
+        pts_eq = res_eq.json()["current_persona_turn_state"]
+        assert any(
+            it["id"] == torch["id"] and it["is_secret"] is False for it in pts_eq["equipped"]
+        )
+
+        # 3. Update note & manual secrecy
+        res_upd = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={
+                "item": "Plasma Torch",
+                "item_id": torch["id"],
+                "action": "update",
+                "note": "Runs hot in tight vents.",
+                "is_secret": True,
+            },
+        )
+        assert res_upd.status_code == 200
+        pts_upd = res_upd.json()["current_persona_turn_state"]
+        assert any(
+            it["id"] == torch["id"]
+            and it["note"] == "Runs hot in tight vents."
+            and it["is_secret"] is True
+            for it in pts_upd["equipped"]
+        )
+
+        # 4. Unequip -> auto-flips Secret
+        res_un = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "Plasma Torch", "item_id": torch["id"], "action": "unequip"},
+        )
+        assert res_un.status_code == 200
+        pts_un = res_un.json()["current_persona_turn_state"]
+        assert any(
+            it["id"] == torch["id"] and it["is_secret"] is True for it in pts_un["inventory"]
+        )
+
+        # 5. Remove
+        res_rm = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "Plasma Torch", "item_id": torch["id"], "action": "remove"},
+        )
+        assert res_rm.status_code == 200
+        pts_rm = res_rm.json()["current_persona_turn_state"]
+        assert all(
+            it["id"] != torch["id"] for it in [*pts_rm["equipped"], *pts_rm["inventory"]]
+        )
+
+        # Validation failures (400 / 422)
         res_bad = client.post(
             f"/api/campaigns/{camp.id}/persona-items",
             json={"item": "Ghost", "action": "add", "flags": ["artifact"]},
         )
         assert res_bad.status_code == 400
+
+        res_missing = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "Missing", "item_id": "nope_999", "action": "update", "new_name": "X"},
+        )
+        assert res_missing.status_code == 400
+
+        res_422 = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "Plasma Torch", "action": "bogus"},
+        )
+        assert res_422.status_code == 422
 
         # Non-owner cannot mutate
         main_module.app.dependency_overrides[get_current_user] = lambda: other_user
