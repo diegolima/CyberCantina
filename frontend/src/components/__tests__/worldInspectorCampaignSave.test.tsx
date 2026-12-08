@@ -4,6 +4,8 @@ import scheduleEditorSource from "../party/ScheduleEditor.tsx?raw";
 import spatialTopologyViewSource from "../SpatialTopologyView.tsx?raw";
 import scheduleTabSource from "../world/codexCharacter/CampaignCharacterScheduleTab.tsx?raw";
 import worldInspectorModalSource from "../world/WorldInspectorModal.tsx?raw";
+import useWorldInspectorStateSource from "../world/inspector/useWorldInspectorState.ts?raw";
+import { resolveWorldInspectorEscapeHandler } from "../world/inspector/useWorldInspectorState";
 import { WorldInspectorFooter } from "../world/inspector/WorldInspectorChrome";
 import { saveWorldInspectorChanges } from "../world/inspector/worldInspectorActions";
 import type { ScheduleSaveResult } from "../party/ScheduleEditor";
@@ -307,5 +309,40 @@ describe("WorldInspectorModal campaign sub-editor saves", () => {
     expect(scheduleEditorSource).toContain("if (saveHandleRef.current === runner)");
     expect(spatialTopologyViewSource).toContain("saveHandleRef?: React.MutableRefObject");
     expect(spatialTopologyViewSource).toContain("if (saveHandleRef.current === runner)");
+  });
+
+  it("routes Escape to handleReturnToCodex when world-sheet-map-return is active on map tab", () => {
+    const returnToCodex = vi.fn();
+    const requestClose = vi.fn();
+
+    const onMapWithReturn = resolveWorldInspectorEscapeHandler({
+      activeTab: "map",
+      hasMapReturnContext: true,
+      onReturnToCodex: returnToCodex,
+      onRequestClose: requestClose,
+    });
+    onMapWithReturn();
+    expect(returnToCodex).toHaveBeenCalledTimes(1);
+    expect(requestClose).not.toHaveBeenCalled();
+
+    const onMapWithoutReturn = resolveWorldInspectorEscapeHandler({
+      activeTab: "map",
+      hasMapReturnContext: false,
+      onReturnToCodex: returnToCodex,
+      onRequestClose: requestClose,
+    });
+    onMapWithoutReturn();
+    expect(requestClose).toHaveBeenCalledTimes(1);
+
+    const onCodexWithReturn = resolveWorldInspectorEscapeHandler({
+      activeTab: "codex",
+      hasMapReturnContext: true,
+      onReturnToCodex: returnToCodex,
+      onRequestClose: requestClose,
+    });
+    onCodexWithReturn();
+    expect(requestClose).toHaveBeenCalledTimes(2);
+
+    expect(useWorldInspectorStateSource).toContain("resolveWorldInspectorEscapeHandler({");
   });
 });

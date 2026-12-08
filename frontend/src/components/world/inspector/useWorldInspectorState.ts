@@ -35,6 +35,17 @@ import {
   type WorldInspectorModalProps,
 } from "./worldInspectorActions";
 
+export function resolveWorldInspectorEscapeHandler(params: {
+  activeTab: WorldTab;
+  hasMapReturnContext: boolean;
+  onReturnToCodex: () => void;
+  onRequestClose: () => void;
+}): () => void {
+  return params.activeTab === "map" && params.hasMapReturnContext
+    ? params.onReturnToCodex
+    : params.onRequestClose;
+}
+
 export function useWorldInspectorState({
   world,
   onClose,
@@ -382,9 +393,10 @@ export function useWorldInspectorState({
     }
   }, [effectiveIsDirty, justSaved]);
 
+  const hasMapReturn = activeTab === "map" && Boolean(mapReturnContext);
   useOverlayBackHandler({
     id: "world-sheet-map-return",
-    isOpen: activeTab === "map" && Boolean(mapReturnContext),
+    isOpen: hasMapReturn,
     priority: 10,
     onClose: handleReturnToCodex,
   });
@@ -417,7 +429,12 @@ export function useWorldInspectorState({
   const titleId = useId();
   useModalDialog({
     isOpen: true,
-    onClose: requestClose,
+    onClose: resolveWorldInspectorEscapeHandler({
+      activeTab,
+      hasMapReturnContext: Boolean(mapReturnContext),
+      onReturnToCodex: handleReturnToCodex,
+      onRequestClose: requestClose,
+    }),
     disableEscape: showExportDialog || showReimagineModal || saving,
     dialogRef,
   });

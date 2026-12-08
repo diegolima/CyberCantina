@@ -93,6 +93,66 @@ export function computeAppointmentEndTime(
   };
 }
 
+export function clampAppointmentGraceMinutes(raw: number): number {
+  if (!Number.isFinite(raw)) return DEFAULT_APPOINTMENT_GRACE_MINUTES;
+  return Math.max(
+    MIN_APPOINTMENT_GRACE_MINUTES,
+    Math.min(MAX_APPOINTMENT_GRACE_MINUTES, Math.round(raw))
+  );
+}
+
+export function resolveGraceDraftChange(raw: string): {
+  draft: string;
+  committedMinutes: number | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { draft: raw, committedMinutes: null };
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return { draft: raw, committedMinutes: null };
+  }
+  const rounded = Math.round(parsed);
+  if (
+    rounded >= MIN_APPOINTMENT_GRACE_MINUTES &&
+    rounded <= MAX_APPOINTMENT_GRACE_MINUTES
+  ) {
+    return { draft: raw, committedMinutes: rounded };
+  }
+  return { draft: raw, committedMinutes: null };
+}
+
+export function resolveGraceDraftCommit(
+  raw: string,
+  fallbackMinutes: number = DEFAULT_APPOINTMENT_GRACE_MINUTES
+): number {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return clampAppointmentGraceMinutes(fallbackMinutes);
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return clampAppointmentGraceMinutes(fallbackMinutes);
+  }
+  return clampAppointmentGraceMinutes(parsed);
+}
+
+export function applyAppointmentRowPatch(
+  row: AppointmentEntry,
+  patch: Partial<AppointmentEntry>
+): AppointmentEntry {
+  const resetsArrival =
+    "scheduled_arrival_at" in patch ||
+    "location_id" in patch ||
+    "linger_minutes" in patch;
+  return {
+    ...row,
+    ...patch,
+    arrived_at: resetsArrival ? null : (row.arrived_at ?? null),
+  };
+}
+
 export function computeLingerFromTimeRange(
   fromTimeHhmm: string,
   toTimeHhmm: string

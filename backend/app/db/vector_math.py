@@ -11,7 +11,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import numpy as np
@@ -21,6 +21,7 @@ from app.providers.openai_compat import get_openai_compat_provider
 from app.providers.probe import bearer_headers
 from app.providers.resolver import resolve_system_profile
 from app.schemas.turn import RecalledMemoryItem
+from app.schemas.world import format_lore_display_title
 
 logger = logging.getLogger("cybercantina.db.vector_math")
 
@@ -515,3 +516,33 @@ def embed_text_sync(text: str, *, is_query: bool = False) -> np.ndarray:
     """Synchronous embedding helper respecting the active EmbeddingProfile."""
     vec, _fp = embed_text_with_fingerprint_sync(text, is_query=is_query)
     return vec
+
+
+def _location_lore_vector_fields(
+    location_name: str, lore_title: str, entity_tags: list[str]
+) -> tuple[str, list[str]]:
+    """Build disambiguated vector title and keyword list including the location name."""
+    vec_title = f"{location_name} — {lore_title}"
+    seen_low: set[str] = set()
+    vec_keywords: list[str] = []
+    for kw in [location_name, *entity_tags]:
+        cleaned = kw.strip()
+        if cleaned and cleaned.lower() not in seen_low:
+            seen_low.add(cleaned.lower())
+            vec_keywords.append(cleaned)
+    return vec_title, vec_keywords
+
+
+def format_lore_vector_fields(
+    scope_kind: Literal["world", "location", "container"],
+    scope_name: str,
+    title: str,
+    category: str,
+    event_timestamp: str | None,
+    entity_tags: list[str],
+) -> tuple[str, list[str]]:
+    """Build canonical vector title (with `[date]` for history lore) and scope-enriched keywords."""
+    display_title = format_lore_display_title(title, category, event_timestamp)
+    if scope_kind == "world":
+        return display_title, list(entity_tags)
+    return _location_lore_vector_fields(scope_name, display_title, entity_tags)

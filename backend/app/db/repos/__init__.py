@@ -25,6 +25,7 @@ from app.db.repos.campaign_lore_items import (
     CampaignLoreMixin,
     CampaignPersonaItemsMixin,
     CampaignPropsMixin,
+    DuplicatePersonaItemError,
 )
 from app.db.repos.campaign_map_update import CampaignMapUpdateMixin
 from app.db.repos.campaign_spatial import (
@@ -75,7 +76,7 @@ __all__ = [
     "CampaignPartiesMixin", "CampaignPersonaItemsMixin", "CampaignPropsMixin", "CampaignSpatialHydrationMixin",
     "CampaignsMixin", "ChapterBoundaryConflictError", "ChaptersMixin",
     "CharacterAlreadyInBranchError", "CharacterVersionsMixin", "CharactersMixin",
-    "ChloromancerMixin", "ForbiddenMovementPlanError", "GmChatMixin",
+    "ChloromancerMixin", "DuplicatePersonaItemError", "ForbiddenMovementPlanError", "GmChatMixin",
     "LeafCharacterRemovalForbiddenError", "MediaAssetsMixin", "NotesMixin", "PersonasMixin",
     "PromptPresetsMixin", "RepositoryBase", "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
     "SaveWorldValidationError", "SchemaInitMixin", "SystemPromptsMixin", "ThemesMixin", "TurnsBranchesMixin", "TurnsBundlesMixin",

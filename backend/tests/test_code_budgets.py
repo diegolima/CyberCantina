@@ -133,9 +133,10 @@ def test_ratchet_regrowth_strict_mode_and_refusal_on_violation(tmp_path: Path) -
         "backend/app/legacy.py::big": 180
     }
 
-    # Shrinking from 180 -> 165 passes --check, fails --strict-ratchet, tightens via --ratchet
+    # Shrinking from 180 -> 165 passes --check and --check-clean-caps, fails --strict-ratchet, tightens via --ratchet
     _write_lines(big_py, ["def big():"] + ["    pass"] * 164)  # 165 LOC
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check"]) == 0
+    assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check-clean-caps"]) == 0
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--strict-ratchet"]) == 1
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--ratchet"]) == 0
     assert json.loads(baseline.read_text(encoding="utf-8"))["python_functions"] == {
@@ -143,10 +144,20 @@ def test_ratchet_regrowth_strict_mode_and_refusal_on_violation(tmp_path: Path) -
     }
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--strict-ratchet"]) == 0
 
-    # Shrinking to <= 150 drops entry cleanly on --ratchet
+    # Shrinking to <= 150 fails --check-clean-caps until --ratchet removes it
     _write_lines(big_py, ["def big():"] + ["    pass"] * 120)
+    assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check"]) == 0
+    assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check-clean-caps"]) == 1
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--ratchet"]) == 0
     assert json.loads(baseline.read_text(encoding="utf-8"))["python_functions"] == {}
+    assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check-clean-caps"]) == 0
+
+    # Deleted baseline file fails --check-clean-caps
+    _write_lines(root / "backend" / "app" / "temp_big.py", ["x = 1"] * 810)
+    baseline_del = _write_baseline(root, files={"backend/app/temp_big.py": 810})
+    (root / "backend" / "app" / "temp_big.py").unlink()
+    assert mod.main(["--repo-root", str(root), "--baseline", str(baseline_del), "--check"]) == 0
+    assert mod.main(["--repo-root", str(root), "--baseline", str(baseline_del), "--check-clean-caps"]) == 1
 
 
 def test_missing_malformed_tampered_caps_and_path_traversal_fail(tmp_path: Path) -> None:

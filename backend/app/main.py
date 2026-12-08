@@ -20,6 +20,7 @@ from app.providers.seeder import (
     consolidate_single_user_overrides,
     ensure_fastembed_default_and_migrate,
     ensure_first_boot_webgpu_default,
+    ensure_location_major_event_vector_backfill,
     ensure_turn_verbatim_backfill,
     reconcile_settings_references,
     seed_providers,
@@ -138,6 +139,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         repo,
         wait_for_task=fastembed_migration_task,
     )
+    loc_me_backfill_task = await ensure_location_major_event_vector_backfill(
+        repo,
+        wait_for_task=turn_backfill_task or fastembed_migration_task,
+    )
     await auto_configure_ollama_models()
     pruner_task = asyncio.create_task(_periodic_entity_pruner())
     probe_task = asyncio.create_task(_periodic_provider_probe())
@@ -146,6 +151,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await chloromancer_scheduler.stop()
+        if loc_me_backfill_task is not None:
+            loc_me_backfill_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await loc_me_backfill_task
         if turn_backfill_task is not None:
             turn_backfill_task.cancel()
             with suppress(asyncio.CancelledError):

@@ -1,0 +1,245 @@
+/* One-time dated Appointments UI */
+.appointments-section--compact {
+  padding: 8px 10px;
+}
+
+.appointments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.appointment-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.appointment-row--invalid {
+  border-color: var(--rose-border);
+  background: var(--rose-bg-subtle);
+}
+
+.appointment-row--secret {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.appointment-row-top,
+.appointment-row-bottom {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.appointment-quick-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.appointment-quick-date-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-1);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.appointment-quick-date-btn--active {
+  background: var(--cyan-bg-subtle);
+  border-color: var(--accent-cyan);
+  color: var(--cyan-fg);
+}
+
+.appointment-date-input,
+.appointment-time-input,
+.appointment-location-select,
+.appointment-label-input {
+  height: 30px;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  padding: 4px 8px;
+  box-sizing: border-box;
+}
+
+.appointment-date-input {
+  width: 128px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.appointment-time-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.appointment-time-input {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+
+.appointment-time-sep {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.appointment-next-day-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
+  white-space: nowrap;
+}
+
+.appointment-location-btn {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 120px;
+}
+
+.appointment-location-select {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 120px;
+}
+
+.appointment-label-input {
+  flex: 1 1 180px;
+  min-width: 130px;
+}
+
+.appointment-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.appointment-advanced-toggle-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.appointment-advanced-toggle-btn--active {
+  color: var(--cyan-fg);
+  border-color: var(--accent-cyan);
+  background: var(--cyan-bg-subtle);
+}
+
+.appointment-delete-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.appointment-row-advanced {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-glass-1);
+  border: 1px dashed var(--border-subtle);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.appointment-grace-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.appointment-grace-input {
+  width: 68px;
+  height: 26px;
+  font-size: 0.72rem;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.appointment-24h-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.appointments-section--compact .appointment-row {
+  padding: 6px 8px;
+}
+
+.appointments-section--compact .appointment-date-input {
+  width: 120px;
+}
+
+.appointments-section--compact .appointment-time-input {
+  width: 90px;
+}
+
+.appointment-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.appointment-status-pill--active {
+  color: var(--cyan-fg);
+  border-color: var(--cyan-border-subtle);
+}
+
+.appointment-status-pill--arrived {
+  color: var(--accent-emerald);
+  border-color: var(--emerald-border);
+}
+
+.appointment-status-pill--overdue {
+  color: var(--accent-rose);
+  border-color: var(--rose-border);
+}
+
+.appointment-secret-pill,
+.appointments-secret-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: var(--accent-amber);
+}
+
+.appointment-validation-error {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  color: var(--accent-rose);
+  background: var(--rose-bg-subtle);
+  border: 1px solid var(--rose-border);
+}
+
+.gm-movement-clock-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

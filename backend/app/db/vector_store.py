@@ -12,9 +12,10 @@ from typing import Any
 import numpy as np
 
 from app.config import settings
-from app.db.turn_verbatim import (
-    collect_missing_turn_verbatim_rows,
-    extract_turn_id_from_vector_entry_id,
+from app.db.turn_verbatim import extract_turn_id_from_vector_entry_id
+from app.db.vector_backfill import (
+    backfill_missing_location_major_event_vectors as _backfill_missing_location_major_event_vectors,
+    backfill_missing_turn_verbatim_entries,
 )
 from app.db.vector_math import (  # noqa: F401
     FASTEMBED_MODEL_NAME,
@@ -312,6 +313,7 @@ class VectorStore:
             if progress is not None:
                 progress(done, total)
         done += await self.backfill_missing_turn_verbatim(batch_size=batch_size)
+        done += await self.backfill_missing_location_major_event_vectors(batch_size=batch_size)
         return done
 
     async def backfill_missing_turn_verbatim(
@@ -322,61 +324,27 @@ class VectorStore:
         embed_batch: Callable[[Sequence[str]], Awaitable[tuple[list[np.ndarray], str]]] | None = None,
     ) -> int:
         """Index committed non-arrival turns missing turn_verbatim entries in batches."""
-        conn = self._connect()
-        try:
-            try:
-                missing = collect_missing_turn_verbatim_rows(conn, campaign_id=campaign_id)
-            except sqlite3.OperationalError:
-                return 0
-        finally:
-            conn.close()
+        return await backfill_missing_turn_verbatim_entries(
+            self._connect,
+            _resolve_batch_embeddings,
+            campaign_id=campaign_id,
+            batch_size=batch_size,
+            embed_batch=embed_batch,
+        )
 
-        if not missing:
-            return 0
-
-        inserted = 0
-        step = max(1, batch_size)
-        for start in range(0, len(missing), step):
-            batch = missing[start : start + step]
-            texts = [
-                combine_entry_text(spec.title, spec.content, spec.keywords)
-                for _cid, _wid, spec in batch
-            ]
-            if embed_batch is not None:
-                vecs, actual_fp = await embed_batch(texts)
-            else:
-                vecs, actual_fp = await _resolve_batch_embeddings(texts, is_query=False)
-            write = self._connect()
-            try:
-                for (tv_cid, tv_wid, spec), vec in zip(batch, vecs, strict=True):
-                    cur = write.execute(
-                        """
-                        INSERT OR IGNORE INTO vector_entries (
-                            id, source_type, world_id, character_id, campaign_id,
-                            anchor_turn_id, title, content, keywords_json,
-                            embedding_blob, embedding_fingerprint
-                        )
-                        VALUES (?, 'turn_verbatim', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            spec.entry_id,
-                            tv_wid,
-                            spec.character_id,
-                            tv_cid,
-                            spec.anchor_turn_id,
-                            spec.title,
-                            spec.content,
-                            json.dumps(spec.keywords),
-                            np.asarray(vec, dtype=np.float32).tobytes(),
-                            actual_fp,
-                        ),
-                    )
-                    inserted += int(cur.rowcount or 0)
-                write.commit()
-            finally:
-                write.close()
-            await asyncio.sleep(0.05)
-        return inserted
+    async def backfill_missing_location_major_event_vectors(
+        self,
+        *,
+        batch_size: int = 8,
+        embed_batch: Callable[[Sequence[str]], Awaitable[tuple[list[np.ndarray], str]]] | None = None,
+    ) -> int:
+        """Index location Major Event lore_nodes missing vector_entries rows in batches."""
+        return await _backfill_missing_location_major_event_vectors(
+            self._connect,
+            _resolve_batch_embeddings,
+            batch_size=batch_size,
+            embed_batch=embed_batch,
+        )
 
     @staticmethod
     def _load_overridden_location_ids(conn: sqlite3.Connection, campaign_id: str) -> set[str]:

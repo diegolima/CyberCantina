@@ -1,13 +1,17 @@
-import React, { useMemo } from "react";
-import { CalendarCheck, Lock, MapPin, Plus, Trash2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { CalendarCheck, Lock, MapPin, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { AppointmentEntry, LocationNode } from "../../types";
 import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
 import {
   DEFAULT_APPOINTMENT_GRACE_MINUTES,
   DEFAULT_APPOINTMENT_LINGER_MINUTES,
+  MAX_APPOINTMENT_GRACE_MINUTES,
+  MAX_APPOINTMENT_LINGER_MINUTES,
   MAX_APPOINTMENTS_PER_UNIT,
+  MIN_APPOINTMENT_GRACE_MINUTES,
   QUICK_DATE_OFFSETS,
   addDaysToWorldDate,
+  applyAppointmentRowPatch,
   computeAppointmentEndTime,
   computeLingerFromTimeRange,
   findDuplicateAppointmentIndexes,
@@ -15,6 +19,8 @@ import {
   formatAppointmentStatusLabel,
   getAppointmentValidationError,
   joinAppointmentTimestamp,
+  resolveGraceDraftChange,
+  resolveGraceDraftCommit,
   splitAppointmentTimestamp,
   suggestDefaultAppointmentTimestamp,
 } from "../../utils/appointmentHelpers";
@@ -56,11 +62,17 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
     return map;
   }, [locations]);
 
+  const [expandedAdvancedIds, setExpandedAdvancedIds] = useState<Record<string, boolean>>({});
+  const [graceDrafts, setGraceDrafts] = useState<Record<string, string>>({});
   const duplicateIndexes = findDuplicateAppointmentIndexes(appointments);
   const pastIndexes = draftMode
     ? new Set<number>()
     : findPastAppointmentIndexes(appointments, worldTimestamp);
   const validationError = getAppointmentValidationError(appointments, worldTimestamp, draftMode);
+
+  const toggleRowAdvanced = (rowKey: string) => {
+    setExpandedAdvancedIds((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
+  };
 
   const handleAdd = () => {
     if (isLocked || !clockParseable || locations.length === 0) return;
@@ -80,11 +92,25 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
 
   const updateRow = (idx: number, patch: Partial<AppointmentEntry>) => {
     onChangeAppointments(
-      appointments.map((row, i) => (i === idx ? { ...row, ...patch, arrived_at: null } : row))
+      appointments.map((row, i) => (i === idx ? applyAppointmentRowPatch(row, patch) : row))
     );
   };
 
   const removeRow = (idx: number) => {
+    const removed = appointments[idx];
+    const rowKey = removed?.id || `appt-${idx}`;
+    setExpandedAdvancedIds((prev) => {
+      if (!(rowKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
+    setGraceDrafts((prev) => {
+      if (!(rowKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
     onChangeAppointments(appointments.filter((_, i) => i !== idx));
   };
 
@@ -185,11 +211,15 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                   activeAppointmentId
                 );
                 const lingerVal = appt.linger_minutes ?? DEFAULT_APPOINTMENT_LINGER_MINUTES;
+                const is24hLinger = lingerVal === MAX_APPOINTMENT_LINGER_MINUTES;
+                const graceVal = appt.grace_minutes ?? DEFAULT_APPOINTMENT_GRACE_MINUTES;
+                const rowKey = appt.id || `appt-${idx}`;
+                const isAdvOpen = Boolean(expandedAdvancedIds[rowKey]);
                 const { endTime, crossesMidnight } = computeAppointmentEndTime(time, lingerVal);
 
                 return (
                   <div
-                    key={appt.id || `appt-${idx}`}
+                    key={rowKey}
                     className={`appointment-row${isDupe || isPast ? " appointment-row--invalid" : ""}`}
                   >
                     <div className="appointment-row-top">
@@ -226,10 +256,10 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                         <input
                           type="time"
                           aria-label={`Appointment ${idx + 1} end time`}
-                          title="End time"
+                          title={is24hLinger ? "24h linger active (disable 24h linger to set custom end time)" : "End time"}
                           className="field-input appointment-time-input"
                           value={endTime}
-                          disabled={isLocked}
+                          disabled={isLocked || is24hLinger}
                           onChange={(e) => {
                             const nextLinger = computeLingerFromTimeRange(time, e.target.value);
                             if (nextLinger !== null) {
@@ -290,16 +320,90 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                         {isDupe ? "Duplicate time" : isPast ? "Past time" : statusInfo.label}
                       </span>
 
-                      <button
-                        type="button"
-                        className="icon-btn-sm schedule-row-delete-btn appointment-delete-btn"
-                        aria-label={`Delete appointment ${idx + 1}`}
-                        disabled={isLocked}
-                        onClick={() => removeRow(idx)}
-                      >
-                        <Trash2 size={12} />
-                      </button>
+                      <div className="appointment-row-actions">
+                        <button
+                          type="button"
+                          className={`icon-btn-sm appointment-advanced-toggle-btn${
+                            isAdvOpen ? " appointment-advanced-toggle-btn--active" : ""
+                          }`}
+                          aria-expanded={isAdvOpen}
+                          aria-label={`Appointment ${idx + 1} advanced options`}
+                          title="Grace period & 24h linger options"
+                          onClick={() => toggleRowAdvanced(rowKey)}
+                        >
+                          <SlidersHorizontal size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm schedule-row-delete-btn appointment-delete-btn"
+                          aria-label={`Delete appointment ${idx + 1}`}
+                          disabled={isLocked}
+                          onClick={() => removeRow(idx)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
+
+                    {isAdvOpen && (
+                      <div className="appointment-row-advanced">
+                        <label className="appointment-grace-field">
+                          <span>Grace (min)</span>
+                          <input
+                            type="number"
+                            aria-label={`Appointment ${idx + 1} grace minutes`}
+                            className="field-input appointment-grace-input"
+                            min={MIN_APPOINTMENT_GRACE_MINUTES}
+                            max={MAX_APPOINTMENT_GRACE_MINUTES}
+                            step={5}
+                            value={graceDrafts[rowKey] ?? String(graceVal)}
+                            disabled={isLocked}
+                            onChange={(e) => {
+                              const { draft, committedMinutes } = resolveGraceDraftChange(
+                                e.target.value
+                              );
+                              setGraceDrafts((prev) => ({ ...prev, [rowKey]: draft }));
+                              if (committedMinutes !== null && committedMinutes !== graceVal) {
+                                updateRow(idx, { grace_minutes: committedMinutes });
+                              }
+                            }}
+                            onBlur={(e) => {
+                              const committed = resolveGraceDraftCommit(e.target.value, graceVal);
+                              setGraceDrafts((prev) => {
+                                if (!(rowKey in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[rowKey];
+                                return next;
+                              });
+                              if (committed !== graceVal) {
+                                updateRow(idx, { grace_minutes: committed });
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                (e.currentTarget as HTMLInputElement).blur();
+                              }
+                            }}
+                          />
+                        </label>
+                        <label className="appointment-24h-toggle">
+                          <input
+                            type="checkbox"
+                            aria-label={`Appointment ${idx + 1} 24h linger`}
+                            checked={is24hLinger}
+                            disabled={isLocked}
+                            onChange={(e) =>
+                              updateRow(idx, {
+                                linger_minutes: e.target.checked
+                                  ? MAX_APPOINTMENT_LINGER_MINUTES
+                                  : DEFAULT_APPOINTMENT_LINGER_MINUTES,
+                              })
+                            }
+                          />
+                          <span>24h linger</span>
+                        </label>
+                      </div>
+                    )}
 
                     <div className="appointment-row-bottom">
                       {!draftMode && (

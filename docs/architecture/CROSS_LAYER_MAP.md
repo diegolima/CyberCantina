@@ -372,6 +372,7 @@ erDiagram
 | `backend/app/db/seed_catalog.py` | Central registry and version-check helpers for built-in showcase seeds. |
 | `backend/app/db/seed_updates.py` | Player-triggered update and dismissal operations for seeded worlds and characters. |
 | `backend/app/db/turn_verbatim.py` | Pure verbatim turn vector specification builder, whisper sanitizer, and missing-turn collector. |
+| `backend/app/db/vector_backfill.py` | Idempotent async vector backfill helpers for turn_verbatim and legacy location Major Events. |
 | `backend/app/db/vector_math.py` | Embedding helpers, lexical TF-IDF activations, MMR, and RRF math. |
 | `backend/app/db/vector_store.py` | Hybrid semantic vector store and branch-aware memory retrieval. |
 
@@ -442,6 +443,7 @@ erDiagram
 | `backend/app/db/repos/worlds/media.py` | World media attachment CRUD, hydration, ownership, and delete-impact queries. |
 | `backend/app/db/repos/worlds/read.py` | World read queries, scoped lore/prop hydration, and payload diff helpers. |
 | `backend/app/db/repos/worlds/save_from_campaign.py` | Persist an active campaign branch's evolved world state via Save As or CoW Update Existing. |
+| `backend/app/db/repos/worlds/save_from_campaign_materialize.py` | Pure materialization and base-world diff helpers for saving a campaign world. |
 | `backend/app/db/repos/worlds/save_from_campaign_preview.py` | Preview, eligibility, and spoiler-safe projection helpers for saving a campaign world. |
 | `backend/app/db/repos/worlds/update.py` | World CoW update orchestrators and pending-deletion lifecycle operations. |
 | `backend/app/db/repos/worlds/update_graph.py` | Connection-scoped world graph and lore replacement helpers for update_world. |
@@ -649,6 +651,7 @@ erDiagram
 | `backend/app/engine/parties/__init__.py` | Pure deterministic engine helpers for parties, /party slash parsing, co-location, and prompt directives. |
 | `backend/app/engine/parties/cognition_prompts.py` | Phase 3 character cognition party, schedule-cue, invite, and travel-intent prompt rendering. |
 | `backend/app/engine/parties/commands.py` | Parsing and validation for `/party` slash commands and PartyActionSpec requests. |
+| `backend/app/engine/parties/intent_signals.py` | Travel intent enums, excused departure eligibility, and escort/mention text signals. |
 | `backend/app/engine/parties/lifecycle.py` | Core party queries, co-location strictness reconciliation, and membership lifecycle mutations. |
 | `backend/app/engine/parties/overrides.py` | Manual location override resolvers for player and individual NPC relocation. |
 | `backend/app/engine/parties/reconciliation.py` | Phase 5 spatial destination resolution, party action commit, and movement rerouting. |
@@ -1452,6 +1455,7 @@ erDiagram
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
 | `frontend/src/utils/mapPresence.ts` |
+| `frontend/src/utils/mapPresenceProjection.ts` |
 | `frontend/src/utils/markdownEditor.ts` |
 | `frontend/src/utils/mentions.ts` |
 | `frontend/src/utils/midCampaignCharacter.ts` |

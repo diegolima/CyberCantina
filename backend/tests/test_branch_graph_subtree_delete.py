@@ -700,3 +700,59 @@ def test_cross_user_tenancy_active_chapter_block_and_hidden_swipe_direct_api(
         ).status_code
         == 409
     )
+
+
+def test_subtree_delete_ownership_before_lock_and_tx_leaf_reread(
+    api_env, api_user_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repo, _ = api_env
+    import app.routers.campaigns as campaigns_facade
+
+    headers_a, owner_a, _ = api_user_factory("lock_owner_a")
+    headers_b, _owner_b, _ = api_user_factory("lock_owner_b")
+    _w, _char, camp, _t0, t1, t2, t3, a2, _a3, _a4 = _seed_branched_campaign(repo, owner_a)
+
+    locked_ids: list[str] = []
+    real_gate = campaigns_facade.campaign_turn_gate
+
+    class _SpyGate:
+        def lock_for(self, cid: str):
+            locked_ids.append(cid)
+            return real_gate.lock_for(cid)
+
+    monkeypatch.setattr(campaigns_facade, "campaign_turn_gate", _SpyGate())
+
+    # Non-owner must be rejected BEFORE allocating/acquiring campaign_turn_gate lock
+    b_res = client.post(
+        f"/api/campaigns/{camp.id}/turns/{t2.id}/delete-subtree",
+        json={"scope": "subtree"},
+        headers=headers_b,
+    )
+    assert b_res.status_code == 404
+    assert locked_ids == []
+
+    # Owner acquires the facade-resolved gate
+    a_res = client.post(
+        f"/api/campaigns/{camp.id}/turns/{a2.id}/delete-subtree",
+        json={"scope": "subtree"},
+        headers=headers_a,
+    )
+    assert a_res.status_code == 200
+    assert locked_ids == [camp.id]
+
+    # Active leaf moved concurrently after get_campaign() snapshot -> BEGIN IMMEDIATE re-read sees it
+    repo.checkout_turn_branch(camp.id, t1.id, owner_id=owner_a)
+    orig_get_campaign = repo.get_campaign
+
+    def _stale_leaf_get_campaign(cid: str, *, owner_id: str | None = None):
+        rec = orig_get_campaign(cid, owner_id=owner_id)
+        if cid == camp.id:
+            # Pretend snapshot still pointed at t1 even after DB moved back to t3
+            return rec.model_copy(update={"active_leaf_turn_id": t1.id})
+        return rec
+
+    repo.checkout_turn_branch(camp.id, t3.id, owner_id=owner_a)
+    monkeypatch.setattr(repo, "get_campaign", _stale_leaf_get_campaign)
+    updated = repo.delete_turn_subtree(camp.id, t2.id, scope="subtree", owner_id=owner_a)
+    # Because DB had active_leaf_turn_id=t3 (inside deleted subtree [t2, t3]), active leaf rolls back to t1
+    assert updated.campaign.active_leaf_turn_id == t1.id

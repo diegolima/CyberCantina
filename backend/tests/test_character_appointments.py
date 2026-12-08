@@ -26,6 +26,7 @@ from app.engine.gm_talk import _compute_branch_visibility
 from app.engine.gm_tools import execute_gm_tool, mask_gm_movement_proposals_for_player
 from app.engine.movement import (
     advance_all_offscreen_movements,
+    advance_movement_plan,
     build_movement_plan,
     execute_excused_departure_step,
     mask_movement_events_for_player,
@@ -1571,3 +1572,325 @@ async def test_api_masking_secret_preservation_party_inherit_gm_tools_and_zcc(
         {"c1": "c1_new", plaza_id: "plaza_new"},
     )
     assert "plaza_new" in remapped_gm_json
+
+
+def test_long_wait_routine_with_distant_appointment_fast_forwards_safely() -> None:
+    locs = {_loc("hub").id: "Hub", _loc("cafe").id: "Cafe", _loc("docks").id: "Docks", _loc("tower").id: "Tower"}
+    valid_ids = set(locs.keys())
+    edges = [
+        _edge("e1", "hub", "cafe", distance=700),
+        _edge("e2", "cafe", "hub", distance=700),
+        _edge("e3", "cafe", "docks", distance=700),
+        _edge("e4", "docks", "cafe", distance=700),
+        _edge("e5", "docks", "tower", distance=700),
+        _edge("e6", "tower", "docks", distance=700),
+    ]
+
+    # (a) 30-day /wait with high-frequency 12-stop/day routine (>600 ticks without FF, exceeding MAX_TICK_STEPS=512)
+    #     + appointment on day 25 arrives cleanly
+    dense_entries = [
+        RoutineEntry(
+            location_id="cafe" if h % 2 == 0 else "docks",
+            target_time=f"{h:02d}:00",
+        )
+        for h in range(1, 24, 2)
+    ]
+    daily_plan = MovementPlan(
+        mode="routine",
+        routine_entries=dense_entries,
+        appointments=[
+            AppointmentEntry(
+                id="appt_d25",
+                scheduled_arrival_at="2084-07-10 12:00",
+                location_id="tower",
+                linger_minutes=60,
+            )
+        ],
+    )
+    loc_out, plan_out, evs = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="cafe",
+        plan=daily_plan,
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=locs,
+        elapsed_minutes=30 * 24 * 60,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 08:00",
+        new_world_timestamp="2084-07-15 08:00",
+    )
+    assert plan_out is not None
+    assert any(e.kind == "appointment_completed" for e in evs)
+    assert not any(e.kind == "appointment_missed" for e in evs)
+    assert plan_out.appointments == []
+    assert loc_out in valid_ids
+
+    # (b) Weekly days_of_week routine preserves weekday parity (2084-06-15 is Thursday -> 3) and arrives on day 25
+    weekly_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[
+            RoutineEntry(location_id="cafe", target_time="08:00", days_of_week=[3]),
+            RoutineEntry(location_id="docks", target_time="18:00", days_of_week=[3]),
+        ],
+        appointments=[
+            AppointmentEntry(
+                id="appt_w25",
+                scheduled_arrival_at="2084-07-10 12:00",
+                location_id="tower",
+                linger_minutes=60,
+            )
+        ],
+    )
+    _loc_w, plan_w, evs_w = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="cafe",
+        plan=weekly_plan,
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=locs,
+        elapsed_minutes=30 * 24 * 60,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 08:00",
+        new_world_timestamp="2084-07-15 08:00",
+    )
+    assert plan_w is not None
+    assert any(e.kind == "appointment_completed" for e in evs_w)
+    assert not any(e.kind == "appointment_missed" for e in evs_w)
+
+    # (c) Multi-day travel route (> 24h leg) still reaches distant appointment without overshooting departure
+    far_edges = [
+        _edge("f1", "hub", "cafe", distance=700),
+        _edge("f2", "cafe", "hub", distance=700),
+        _edge("f3", "cafe", "tower", distance=120000),  # ~2000 min (~33.3 hours) at 60 m/min
+        _edge("f4", "tower", "cafe", distance=120000),
+    ]
+    far_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[
+            RoutineEntry(location_id="cafe", target_time="08:00"),
+            RoutineEntry(location_id="hub", target_time="20:00"),
+        ],
+        appointments=[
+            AppointmentEntry(
+                id="appt_far",
+                scheduled_arrival_at="2084-07-10 12:00",
+                location_id="tower",
+                linger_minutes=60,
+            )
+        ],
+    )
+    _loc_f, _plan_f, evs_f = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="cafe",
+        plan=far_plan,
+        edges=far_edges,
+        valid_location_ids={"hub", "cafe", "tower"},
+        location_names=locs,
+        elapsed_minutes=30 * 24 * 60,
+        start_player_location_id="docks",
+        new_player_location_id="docks",
+        prev_world_timestamp="2084-06-15 08:00",
+        new_world_timestamp="2084-07-15 08:00",
+    )
+    assert any(e.kind == "appointment_completed" for e in evs_f)
+    assert not any(e.kind == "appointment_missed" for e in evs_f)
+
+    # (d) Lingering appointment (arrived_at set) does NOT fast-forward prematurely
+    linger_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(location_id="cafe", target_time="08:00")],
+        appointments=[
+            AppointmentEntry(
+                id="appt_ling",
+                scheduled_arrival_at="2084-06-15 08:00",
+                location_id="tower",
+                linger_minutes=120,
+                arrived_at="2084-06-15 08:00",
+            )
+        ],
+    )
+    _loc_l, plan_l, evs_l = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="tower",
+        plan=linger_plan,
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=locs,
+        elapsed_minutes=60.0,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 08:30",
+        new_world_timestamp="2084-06-15 09:30",
+    )
+    assert plan_l is not None and len(plan_l.appointments) == 1
+    assert not any(e.kind == "appointment_completed" for e in evs_l)
+
+    # (e) Two widely separated appointments (day 4 and day 28) on a 12-stop/day routine during 30-day /wait
+    #     must reset fast-forward after the first completes so the second does not exhaust MAX_TICK_STEPS=512
+    two_appt_plan = MovementPlan(
+        mode="routine",
+        routine_entries=dense_entries,
+        appointments=[
+            AppointmentEntry(
+                id="appt_d4",
+                scheduled_arrival_at="2084-06-19 12:00",
+                location_id="tower",
+                linger_minutes=60,
+            ),
+            AppointmentEntry(
+                id="appt_d28",
+                scheduled_arrival_at="2084-07-13 12:00",
+                location_id="tower",
+                linger_minutes=60,
+            ),
+        ],
+    )
+    _loc_2, plan_2, evs_2 = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="cafe",
+        plan=two_appt_plan,
+        edges=edges,
+        valid_location_ids=valid_ids,
+        location_names=locs,
+        elapsed_minutes=30 * 24 * 60,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 08:00",
+        new_world_timestamp="2084-07-15 08:00",
+    )
+    assert plan_2 is not None and plan_2.appointments == []
+    assert sum(1 for e in evs_2 if e.kind == "appointment_completed") == 2
+    assert not any(e.kind == "appointment_missed" for e in evs_2)
+
+
+def test_manual_route_paused_on_scene_reconciles_appointments() -> None:
+    locs = {"hub": "Hub", "plaza": "Plaza"}
+    edges = [_edge("e1", "hub", "plaza"), _edge("e2", "plaza", "hub")]
+
+    # At appointment venue while paused_on_scene -> records arrival & completes on time
+    route_at_venue = MovementPlan(
+        mode="manual",
+        target_location_ids=["plaza"],
+        route_stops=[RouteStop(location_id="plaza", dwell_minutes=10)],
+        status="paused_on_scene",
+        appointments=[
+            AppointmentEntry(
+                id="a_here",
+                scheduled_arrival_at="2084-06-15 12:00",
+                location_id="hub",
+                linger_minutes=30,
+            )
+        ],
+    )
+    _, rec_here, _evs_here = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="hub",
+        plan=route_at_venue,
+        edges=edges,
+        valid_location_ids={"hub", "plaza"},
+        location_names=locs,
+        elapsed_minutes=30.0,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 11:45",
+        new_world_timestamp="2084-06-15 12:15",
+    )
+    assert rec_here is not None and rec_here.appointments[0].arrived_at == "2084-06-15 12:15"
+
+    # Away from appointment venue past grace window while paused_on_scene -> marks missed
+    route_away = MovementPlan(
+        mode="manual",
+        target_location_ids=["plaza"],
+        route_stops=[RouteStop(location_id="plaza", dwell_minutes=10)],
+        status="moving",
+        appointments=[
+            AppointmentEntry(
+                id="a_miss",
+                scheduled_arrival_at="2084-06-15 12:00",
+                location_id="plaza",
+                grace_minutes=15,
+            )
+        ],
+    )
+    _, rec_away, evs_away = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="hub",
+        plan=route_away,
+        edges=edges,
+        valid_location_ids={"hub", "plaza"},
+        location_names=locs,
+        elapsed_minutes=60.0,
+        start_player_location_id="hub",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 11:45",
+        new_world_timestamp="2084-06-15 12:45",
+    )
+    assert rec_away is not None and rec_away.status == "paused_on_scene"
+    assert rec_away.appointments == []
+    assert any(e.kind == "appointment_missed" for e in evs_away)
+
+    # Second paused_on_scene branch (player moved onto unit's location this turn: start != loc, new == loc)
+    _, rec_second_branch, evs_second = advance_movement_plan(
+        unit_kind="solo",
+        unit_id="c_mira",
+        unit_name="Mira",
+        party_id=None,
+        character_id="c_mira",
+        current_location_id="hub",
+        plan=route_at_venue,
+        edges=edges,
+        valid_location_ids={"hub", "plaza"},
+        location_names=locs,
+        elapsed_minutes=90.0,
+        start_player_location_id="plaza",
+        new_player_location_id="hub",
+        prev_world_timestamp="2084-06-15 11:45",
+        new_world_timestamp="2084-06-15 13:15",
+    )
+    assert rec_second_branch is not None and rec_second_branch.appointments == []
+    assert any(e.kind == "appointment_missed" for e in evs_second)
+
+
+def test_appointment_extractor_prefilter_gates_atmospheric_words() -> None:
+    # Atmospheric RP prose without commitment cue must NOT fire Clerk extractor
+    assert should_run_appointment_extractor("I walk outside.", "Dawn broke over the alley.", False) is False
+    assert should_run_appointment_extractor("She watches the street.", "The neon flickered at midnight.", False) is False
+    assert should_run_appointment_extractor("", "Dusk settled over the docks.", False) is False
+    assert should_run_appointment_extractor("It rained tonight.", "Noon heat shimmered off the chrome.", False) is False
+
+    # Committed or explicit scheduling cues still fire
+    assert should_run_appointment_extractor("See you at dusk.", "", False) is True
+    assert should_run_appointment_extractor("Let's meet tomorrow.", "", False) is True
+    assert should_run_appointment_extractor("I'll be there at midnight.", "", False) is True
+    assert should_run_appointment_extractor("Next Tuesday at the plaza?", "", False) is True
+    assert should_run_appointment_extractor("Four o'clock by the gate.", "", False) is True

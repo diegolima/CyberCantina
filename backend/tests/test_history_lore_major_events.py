@@ -1114,3 +1114,145 @@ def test_update_existing_save_location_major_events_and_negative_timestamp_guard
         assert row_m["event_timestamp"] is not None and len(row_m["event_timestamp"]) == 64
     finally:
         conn_m.close()
+
+
+def test_history_clock_filter_strict_false_clamps_overlong_timestamp() -> None:
+    from app.db.repos.worlds.history_clock_filter import is_history_lore_within_starting_clock
+    from app.schemas.world import LoreNode
+
+    long_node = LoreNode.model_construct(
+        id="ln_long",
+        world_id="w1",
+        location_id=None,
+        container_id=None,
+        campaign_id="c1",
+        created_at_turn_id="t1",
+        origin_lore_id=None,
+        is_major_event=False,
+        event_timestamp="2084-01-01 00:00 " + ("X" * 90),
+        title="Long TS",
+        category="history",
+        content="Historical note.",
+        entity_tags=[],
+    )
+    assert is_history_lore_within_starting_clock(
+        long_node,
+        "2084-06-01 00:00",
+        use_current_clock=False,
+    ) is False
+    assert is_history_lore_within_starting_clock(
+        long_node,
+        "2084-06-01 00:00",
+        use_current_clock=True,
+    ) is True
+
+
+@pytest.mark.asyncio
+async def test_location_major_event_vector_backfill_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db.provider_store import ProviderStore
+    from app.providers.seeder import (
+        LOCATION_MAJOR_EVENT_VECTOR_BACKFILL_META_KEY,
+        ensure_location_major_event_vector_backfill,
+    )
+
+    monkeypatch.delenv("CYBERCANTINA_DISABLE_AUTO_TURN_BACKFILL", raising=False)
+    repo = CantinaRepository(str(tmp_path / "loc_me_vec.db"), media_dir=str(tmp_path / "media"))
+    repo.init_db()
+    user = seed_user(repo)
+    world, locs = seed_linear_world(repo, owner_id=user.id)
+    loc_id = locs[0].id
+    loc_name = locs[0].name
+    char = seed_character(repo, owner_id=user.id, world_id=world.id, name="Kael")
+    camp = seed_campaign(repo, owner_id=user.id, world_id=world.id, character_id=char.id)
+
+    conn = repo._connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO lore_nodes (
+                id, world_id, location_id, container_id, campaign_id,
+                created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
+                title, category, content, entity_tags_json
+            )
+            VALUES (
+                'lore_evt_legacy1', ?, ?, NULL, ?, ?, NULL, 1, '2084-06-15 14:00',
+                'Dockside Riot', 'history', 'Protesters blocked Pier 4.', '["riot","pier"]'
+            )
+            """,
+            (world.id, loc_id, camp.id, camp.active_leaf_turn_id),
+        )
+        # Tombstoned legacy location major event preserves superseded_at_turn_ids_json on backfill
+        conn.execute(
+            """
+            INSERT INTO lore_nodes (
+                id, world_id, location_id, container_id, campaign_id,
+                created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
+                title, category, content, entity_tags_json
+            )
+            VALUES (
+                'lore_evt_tomb1', ?, ?, NULL, ?, ?, NULL, 1, '2084-06-16 09:00',
+                'Retconned Skirmish', 'history', 'Later deleted on a branch.', '["skirmish"]'
+            )
+            """,
+            (world.id, loc_id, camp.id, camp.active_leaf_turn_id),
+        )
+        conn.execute(
+            "INSERT INTO campaign_lore_tombstones (campaign_id, turn_id, lore_id) VALUES (?, ?, ?)",
+            (camp.id, camp.active_leaf_turn_id, "lore_evt_tomb1"),
+        )
+        # Negative case: secret location lore must NEVER be backfilled into vector_entries
+        conn.execute(
+            """
+            INSERT INTO lore_nodes (
+                id, world_id, location_id, container_id, campaign_id,
+                created_at_turn_id, origin_lore_id, is_major_event, event_timestamp,
+                title, category, content, entity_tags_json
+            )
+            VALUES (
+                'lore_sec_skip', ?, ?, NULL, ?, ?, NULL, 0, NULL,
+                'Hidden Vault', 'secret', 'Secret floor hatch.', '["vault"]'
+            )
+            """,
+            (world.id, loc_id, camp.id, camp.active_leaf_turn_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    task = await ensure_location_major_event_vector_backfill(repo, batch_size=8)
+    assert task is not None
+    await task
+
+    conn2 = repo._connect()
+    try:
+        vec = conn2.execute(
+            "SELECT * FROM vector_entries WHERE id = 'lore_evt_legacy1'"
+        ).fetchone()
+        assert vec is not None
+        assert vec["source_type"] == "location_lore"
+        assert vec["world_id"] == world.id
+        assert vec["location_id"] == loc_id
+        assert vec["campaign_id"] == camp.id
+        assert vec["anchor_turn_id"] == camp.active_leaf_turn_id
+        assert loc_name in vec["title"]
+        assert "[2084-06-15]" in vec["title"]
+
+        vec_tomb = conn2.execute(
+            "SELECT superseded_at_turn_ids_json FROM vector_entries WHERE id = 'lore_evt_tomb1'"
+        ).fetchone()
+        assert vec_tomb is not None
+        assert json.loads(vec_tomb["superseded_at_turn_ids_json"]) == [camp.active_leaf_turn_id]
+
+        assert (
+            conn2.execute("SELECT 1 FROM vector_entries WHERE id = 'lore_sec_skip'").fetchone()
+            is None
+        )
+    finally:
+        conn2.close()
+
+    assert ProviderStore(repo.db_path).get_meta(LOCATION_MAJOR_EVENT_VECTOR_BACKFILL_META_KEY) == "1"
+    # Second direct backfill call & startup helper call are idempotent (0 inserted / None returned)
+    assert await repo.vector_store.backfill_missing_location_major_event_vectors() == 0
+    assert await ensure_location_major_event_vector_backfill(repo, batch_size=8) is None

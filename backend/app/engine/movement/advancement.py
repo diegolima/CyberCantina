@@ -563,6 +563,28 @@ def _finalize_direct_plan(
     return state.loc, next_plan, state.events
 
 
+def _reconcile_early_return_appointments(
+    plan: MovementPlan,
+    *,
+    meta: AppointmentUnitMeta,
+    current_location_id: str,
+    new_world_timestamp: str | None,
+    location_names: Mapping[str, str],
+    valid_location_ids: set[str],
+) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
+    if plan.appointments and new_world_timestamp:
+        rec_plan, rec_evs = reconcile_route_appointments_after_tick(
+            plan,
+            current_location_id=current_location_id,
+            world_timestamp=new_world_timestamp,
+            meta=meta,
+            location_names=location_names,
+            valid_location_ids=valid_location_ids,
+        )
+        return current_location_id, rec_plan, rec_evs
+    return current_location_id, plan, []
+
+
 def advance_movement_plan(
     *,
     unit_kind: Literal["party", "solo"],
@@ -608,19 +630,16 @@ def advance_movement_plan(
         )
     if elapsed_minutes <= 0:
         return current_location_id, plan, []
+    unit_meta = AppointmentUnitMeta(unit_kind, unit_id, unit_name, party_id, character_id)
     if plan.status in ("arrived", "blocked"):
-        if plan.appointments and new_world_timestamp:
-            meta = AppointmentUnitMeta(unit_kind, unit_id, unit_name, party_id, character_id)
-            rec_plan, rec_evs = reconcile_route_appointments_after_tick(
-                plan,
-                current_location_id=current_location_id,
-                world_timestamp=new_world_timestamp,
-                meta=meta,
-                location_names=location_names,
-                valid_location_ids=valid_location_ids,
-            )
-            return current_location_id, rec_plan, rec_evs
-        return current_location_id, plan, []
+        return _reconcile_early_return_appointments(
+            plan,
+            meta=unit_meta,
+            current_location_id=current_location_id,
+            new_world_timestamp=new_world_timestamp,
+            location_names=location_names,
+            valid_location_ids=valid_location_ids,
+        )
 
     targets = list(plan.target_location_ids)
     route_stops = list(plan.route_stops)
@@ -632,13 +651,19 @@ def advance_movement_plan(
         and start_player_location_id
         and current_location_id == start_player_location_id
     ):
-        if plan.status != "paused_on_scene":
-            return (
-                current_location_id,
-                plan.model_copy(update={"status": "paused_on_scene"}),
-                [],
-            )
-        return current_location_id, plan, []
+        eff_paused = (
+            plan.model_copy(update={"status": "paused_on_scene"})
+            if plan.status != "paused_on_scene"
+            else plan
+        )
+        return _reconcile_early_return_appointments(
+            eff_paused,
+            meta=unit_meta,
+            current_location_id=current_location_id,
+            new_world_timestamp=new_world_timestamp,
+            location_names=location_names,
+            valid_location_ids=valid_location_ids,
+        )
 
     eff_loop = bool(plan.loop and len(dict.fromkeys(targets)) >= 2)
     status = plan.status
@@ -649,7 +674,14 @@ def advance_movement_plan(
 
     if status == "paused_on_scene":
         if not in_transit and new_player_location_id and current_location_id == new_player_location_id:
-            return current_location_id, plan, []
+            return _reconcile_early_return_appointments(
+                plan,
+                meta=unit_meta,
+                current_location_id=current_location_id,
+                new_world_timestamp=new_world_timestamp,
+                location_names=location_names,
+                valid_location_ids=valid_location_ids,
+            )
         status = "dwelling" if dwell_remaining > 1e-9 else "moving"
         status_reason = None
 

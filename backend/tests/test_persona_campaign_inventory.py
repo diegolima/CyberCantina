@@ -10,7 +10,7 @@ import pytest
 
 from app import main as main_module
 from app.auth import get_current_user
-from app.db.repository import CantinaRepository
+from app.db.repository import CantinaRepository, DuplicatePersonaItemError
 from app.engine.clerk.gossip import verify_prose_gossip_exchanges
 from app.engine.context.item_lore import resolve_phase2_item_lore_and_known_personas
 from app.engine.mentions import decompose_user_message
@@ -740,6 +740,10 @@ async def test_persona_item_crud_secrecy_auto_flip_rename_backfill_and_zcc_round
     b_dup_inv = empty_repo.mutate_campaign_persona_item(
         camp.id, item="Iron Key", action="add", target="inventory", owner_id=user.id
     )
+    with pytest.raises(DuplicatePersonaItemError):
+        empty_repo.mutate_campaign_persona_item(
+            camp.id, item="  iron key ", action="add", target="inventory", owner_id=user.id
+        )
     eq_key = next(it for it in b_dup_inv.current_persona_turn_state.equipped if it.name == "Iron Key")
     inv_key = next(it for it in b_dup_inv.current_persona_turn_state.inventory if it.name == "Iron Key")
     assert eq_key.id != inv_key.id
@@ -1140,18 +1144,20 @@ def test_persona_items_api_endpoint_auth_and_validation(
             it["id"] != torch["id"] for it in [*pts_rm["equipped"], *pts_rm["inventory"]]
         )
 
-        # Validation failures (400 / 422)
+        # Validation failures (400 / 422) return curated static messages without leaking internals
         res_bad = client.post(
             f"/api/campaigns/{camp.id}/persona-items",
             json={"item": "Ghost", "action": "add", "flags": ["artifact"]},
         )
         assert res_bad.status_code == 400
+        assert res_bad.json()["detail"] == "Invalid persona item update request."
 
         res_missing = client.post(
             f"/api/campaigns/{camp.id}/persona-items",
             json={"item": "Missing", "item_id": "nope_999", "action": "update", "new_name": "X"},
         )
         assert res_missing.status_code == 400
+        assert res_missing.json()["detail"] == "Invalid persona item update request."
 
         res_422 = client.post(
             f"/api/campaigns/{camp.id}/persona-items",
@@ -1159,12 +1165,58 @@ def test_persona_items_api_endpoint_auth_and_validation(
         )
         assert res_422.status_code == 422
 
-        # Non-owner cannot mutate
-        main_module.app.dependency_overrides[get_current_user] = lambda: other_user
-        res_other = client.post(
-            f"/api/campaigns/{camp.id}/persona-items",
-            json={"item": "Stolen", "action": "add", "target": "inventory"},
+        # Duplicate same-bucket add returns 409 Conflict with curated message; cross-bucket add still succeeds
+        assert (
+            client.post(
+                f"/api/campaigns/{camp.id}/persona-items",
+                json={"item": "Compass", "action": "add", "target": "inventory"},
+            ).status_code
+            == 200
         )
-        assert res_other.status_code in (403, 404)
+        res_dup = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "  compass ", "action": "add", "target": "inventory"},
+        )
+        assert res_dup.status_code == 409
+        assert "already exists" in res_dup.json()["detail"].lower()
+
+        res_cross = client.post(
+            f"/api/campaigns/{camp.id}/persona-items",
+            json={"item": "Compass", "action": "add", "target": "equipped"},
+        )
+        assert res_cross.status_code == 200
+
+        # Non-owner cannot mutate and does not allocate campaign_turn_gate lock
+        import app.routers.campaigns as campaigns_facade
+
+        locked_ids: list[str] = []
+        real_gate = campaigns_facade.campaign_turn_gate
+
+        class _SpyGate:
+            def lock_for(self, cid: str):
+                locked_ids.append(cid)
+                return real_gate.lock_for(cid)
+
+        old_gate = campaigns_facade.campaign_turn_gate
+        campaigns_facade.campaign_turn_gate = _SpyGate()  # type: ignore[assignment]
+        try:
+            main_module.app.dependency_overrides[get_current_user] = lambda: other_user
+            res_other = client.post(
+                f"/api/campaigns/{camp.id}/persona-items",
+                json={"item": "Stolen", "action": "add", "target": "inventory"},
+            )
+            assert res_other.status_code == 404
+            assert res_other.json()["detail"] == "Campaign not found."
+            assert locked_ids == []
+
+            main_module.app.dependency_overrides[get_current_user] = lambda: player_user
+            res_ok = client.post(
+                f"/api/campaigns/{camp.id}/persona-items",
+                json={"item": "Lantern", "action": "add", "target": "inventory"},
+            )
+            assert res_ok.status_code == 200
+            assert locked_ids == [camp.id]
+        finally:
+            campaigns_facade.campaign_turn_gate = old_gate
     finally:
         main_module.app.dependency_overrides.pop(get_current_user, None)

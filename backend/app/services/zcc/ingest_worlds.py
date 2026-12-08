@@ -480,6 +480,16 @@ def _insert_world_lore_props_and_edges(
                 ),
             )
 
+    _insert_world_edges(conn, w, new_world_id=new_world_id, id_remap=id_remap)
+
+
+def _insert_world_edges(
+    conn: sqlite3.Connection,
+    w: dict[str, Any],
+    *,
+    new_world_id: str,
+    id_remap: dict[str, str],
+) -> None:
     for edge in w.get("edges", []):
         old_edge_id = edge.get("id")
         new_edge_id = f"edge_{uuid.uuid4().hex[:10]}"

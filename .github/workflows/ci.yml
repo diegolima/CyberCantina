@@ -36,7 +36,7 @@ jobs:
           ruff check app tests ../scripts/generate_arch_docs.py ../scripts/check_code_budgets.py
           tach check
           python ../scripts/generate_arch_docs.py --check
-          python ../scripts/check_code_budgets.py --check
+          python ../scripts/check_code_budgets.py --check-clean-caps
       - name: Run pytest
         working-directory: backend
         run: pytest -n auto tests

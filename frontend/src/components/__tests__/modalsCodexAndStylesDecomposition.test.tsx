@@ -471,6 +471,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       "13a-parties-and-map-controls.css",
       "13b-spatial-consistency-and-routines.css",
       "13c-map-location-picker.css",
+      "13d-appointments.css",
       "14a-branch-graph-and-bookmarks.css",
       "14b-campaign-chapters.css",
       "15-responsive.css",

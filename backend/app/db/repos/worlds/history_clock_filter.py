@@ -27,7 +27,7 @@ def is_history_lore_within_starting_clock(
     """Return True when a lore entry is at or before `target_starting_timestamp` (or undated)."""
     if lore.category != "history":
         return True
-    clean_event_ts = normalize_lore_event_timestamp(lore.event_timestamp)
+    clean_event_ts = normalize_lore_event_timestamp(lore.event_timestamp, strict=False)
     if not clean_event_ts:
         return True
     clean_target = (target_starting_timestamp or "").strip()

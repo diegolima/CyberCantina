@@ -24,6 +24,10 @@ from app.schemas.physical import normalize_physical_stance, sanitize_physical_co
 from app.schemas.turn import CampaignStateBundle
 
 
+class DuplicatePersonaItemError(ValueError):
+    """Raised when adding a persona item whose normalized name already exists in the target bucket."""
+
+
 class CampaignPersonaItemsMixin:
     """Atomic leaf-turn player persona item add/equip/unequip/update/remove operations."""
 
@@ -342,8 +346,12 @@ class CampaignPersonaItemsMixin:
                     update={"id": f"{new_inst.id}_{uuid.uuid4().hex[:6]}"}
                 )
             dest = equipped if target == "equipped" else inventory
-            if not any(normalize_item_key(it.name) == target_key for it in dest):
-                dest.append(new_inst)
+            if any(normalize_item_key(it.name) == target_key for it in dest):
+                section = "Equipped" if target == "equipped" else "Carried"
+                raise DuplicatePersonaItemError(
+                    f"'{clean_target[:160]}' already exists in {section}."
+                )
+            dest.append(new_inst)
         elif action == "update":
             updated_pair = cls._persona_item_update_conn(
                 conn,

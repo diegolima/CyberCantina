@@ -63,7 +63,14 @@ async def delete_campaign_turn_subtree(
 ) -> CampaignStateBundle:
     """Atomically delete a turn subtree (or alternate branch) under the campaign concurrency lock."""
     payload = req or TurnSubtreeDeleteRequest()
-    async with campaign_turn_gate.lock_for(campaign_id):
+    repo = _resolve_facade_attr("get_repo", get_repo)()
+    try:
+        await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=current_user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Campaign or turn not found.") from exc
+
+    gate = _resolve_facade_attr("campaign_turn_gate", campaign_turn_gate)
+    async with gate.lock_for(campaign_id):
         try:
             return await asyncio.to_thread(
                 _resolve_facade_attr("get_repo", get_repo)().delete_turn_subtree,

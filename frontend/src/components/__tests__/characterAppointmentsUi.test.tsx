@@ -12,6 +12,8 @@ import {
 } from "../../types";
 import {
   addDaysToWorldDate,
+  applyAppointmentRowPatch,
+  clampAppointmentGraceMinutes,
   computeAppointmentEndTime,
   computeLingerFromTimeRange,
   evaluateAppointmentDisplay,
@@ -20,6 +22,8 @@ import {
   findPastAppointmentIndexes,
   getAppointmentValidationError,
   joinAppointmentTimestamp,
+  resolveGraceDraftChange,
+  resolveGraceDraftCommit,
   sortAppointments,
   splitAppointmentTimestamp,
 } from "../../utils/appointmentHelpers";
@@ -492,5 +496,67 @@ describe("Character Appointments Helpers & UI", () => {
     const gm = MECHANICS_ARTICLES.find((a) => a.id === "gm-neuromancer");
     expect(JSON.stringify(spatial)).toContain("Route > Appointment > Routine");
     expect(JSON.stringify(gm)).toContain("clear_appointments");
+  });
+
+  it("preserves arrived_at on label/grace edits and renders advanced options toggle while keeping 0m time range", () => {
+    const baseRow: AppointmentEntry = {
+      id: "appt_arr",
+      scheduled_arrival_at: "2084-06-15 12:00",
+      location_id: HUB.id,
+      label: "Lunch",
+      linger_minutes: 30,
+      grace_minutes: 60,
+      arrived_at: "2084-06-15 12:00",
+    };
+    const labelEdited = applyAppointmentRowPatch(baseRow, { label: "Briefing" });
+    expect(labelEdited.arrived_at).toBe("2084-06-15 12:00");
+    const graceEdited = applyAppointmentRowPatch(baseRow, { grace_minutes: 90 });
+    expect(graceEdited.arrived_at).toBe("2084-06-15 12:00");
+    const timeEdited = applyAppointmentRowPatch(baseRow, { scheduled_arrival_at: "2084-06-15 13:00" });
+    expect(timeEdited.arrived_at).toBeNull();
+    const locEdited = applyAppointmentRowPatch(baseRow, { location_id: PLAZA.id });
+    expect(locEdited.arrived_at).toBeNull();
+    const lingerEdited = applyAppointmentRowPatch(baseRow, { linger_minutes: 1440 });
+    expect(lingerEdited.arrived_at).toBeNull();
+
+    expect(clampAppointmentGraceMinutes(5)).toBe(15);
+    expect(clampAppointmentGraceMinutes(999)).toBe(180);
+    expect(clampAppointmentGraceMinutes(45)).toBe(45);
+    // Mid-typing grace drafts must not snap "4" or "" to 15 before blur
+    expect(resolveGraceDraftChange("")).toEqual({ draft: "", committedMinutes: null });
+    expect(resolveGraceDraftChange("4")).toEqual({ draft: "4", committedMinutes: null });
+    expect(resolveGraceDraftChange("45")).toEqual({ draft: "45", committedMinutes: 45 });
+    expect(resolveGraceDraftCommit("", 60)).toBe(60);
+    expect(resolveGraceDraftCommit("4", 60)).toBe(15);
+    expect(resolveGraceDraftCommit("999", 60)).toBe(180);
+    // Explicit 0m end-time remains 0m when start === end
+    expect(computeLingerFromTimeRange("12:00", "12:00")).toBe(0);
+
+    const apptHtml = renderToStaticMarkup(
+      <AppointmentsSection
+        unitLabel="Mira"
+        appointments={[baseRow]}
+        worldTimestamp="2084-06-15 12:10"
+        clockParseable={true}
+        locations={[HUB, PLAZA]}
+        onChangeAppointments={vi.fn()}
+      />
+    );
+    expect(apptHtml).toContain("appointment-advanced-toggle-btn");
+    expect(apptHtml).toContain("Grace period &amp; 24h linger options");
+
+    const appt24hHtml = renderToStaticMarkup(
+      <AppointmentsSection
+        unitLabel="Mira"
+        appointments={[{ ...baseRow, linger_minutes: 1440 }]}
+        worldTimestamp="2084-06-15 12:10"
+        clockParseable={true}
+        locations={[HUB, PLAZA]}
+        onChangeAppointments={vi.fn()}
+      />
+    );
+    expect(appt24hHtml).toContain("+1d");
+    expect(appt24hHtml).toContain('aria-label="Appointment 1 end time"');
+    expect(appt24hHtml).toContain("disabled");
   });
 });

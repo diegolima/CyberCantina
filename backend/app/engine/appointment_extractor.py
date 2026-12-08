@@ -84,14 +84,6 @@ _CANCEL_OR_RESCHEDULE_HINTS = (
 )
 
 _EXPLICIT_TEMPORAL_TOKENS = (
-    "tomorrow",
-    "tonight",
-    "this evening",
-    "next morning",
-    "noon",
-    "midnight",
-    "dawn",
-    "dusk",
     "o'clock",
     "next monday",
     "next tuesday",
@@ -104,6 +96,14 @@ _EXPLICIT_TEMPORAL_TOKENS = (
 
 _TIME_HINTS = (
     *_EXPLICIT_TEMPORAL_TOKENS,
+    "tomorrow",
+    "tonight",
+    "this evening",
+    "next morning",
+    "noon",
+    "midnight",
+    "dawn",
+    "dusk",
     "sunrise",
     "sunset",
     "morning",

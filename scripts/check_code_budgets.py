@@ -214,9 +214,11 @@ def _evaluate_against_baseline(
     exempt_files: dict[str, str],
     baseline_files: dict[str, int],
     baseline_fns: dict[str, int],
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str]]:
+    """Return (errors, resolved_or_missing_stale, shrunk_still_over_cap_stale)."""
     errors = _validate_exempt_files(repo_root, exempt_files)
-    stale: list[str] = []
+    clean_cap_stale: list[str] = []
+    shrunk_stale: list[str] = []
 
     for cap_key, expected_val in sorted(DEFAULT_CAPS.items()):
         actual_val = caps.get(cap_key)
@@ -225,7 +227,7 @@ def _evaluate_against_baseline(
                 f"Baseline caps mismatch for '{cap_key}': baseline has {actual_val}, expected {expected_val}"
             )
     if errors:
-        return errors, stale
+        return errors, clean_cap_stale, shrunk_stale
 
     over_files, over_fns = _over_cap_maps(scan, DEFAULT_CAPS)
     all_files = {**scan.code_files, **scan.css_files}
@@ -243,11 +245,11 @@ def _evaluate_against_baseline(
     for rel, ceiling in sorted(baseline_files.items()):
         current = all_files.get(rel)
         if current is None:
-            stale.append(f"Baseline file no longer present: {rel} (baseline {ceiling})")
+            clean_cap_stale.append(f"Baseline file no longer present: {rel} (baseline {ceiling})")
         elif rel not in over_files:
-            stale.append(f"Baseline file now within cap ({current} LOC): {rel}")
+            clean_cap_stale.append(f"Baseline file now within cap ({current} LOC): {rel}")
         elif current < ceiling:
-            stale.append(f"Baseline file shrank ({current} < {ceiling} LOC): {rel}")
+            shrunk_stale.append(f"Baseline file shrank ({current} < {ceiling} LOC): {rel}")
 
     fn_cap = DEFAULT_CAPS["python_function_loc"]
     for key, loc in sorted(over_fns.items()):
@@ -262,13 +264,13 @@ def _evaluate_against_baseline(
     for key, ceiling in sorted(baseline_fns.items()):
         current = scan.python_functions.get(key)
         if current is None:
-            stale.append(f"Baseline function no longer present: {key} (baseline {ceiling})")
+            clean_cap_stale.append(f"Baseline function no longer present: {key} (baseline {ceiling})")
         elif key not in over_fns:
-            stale.append(f"Baseline function now within cap ({current} LOC): {key}")
+            clean_cap_stale.append(f"Baseline function now within cap ({current} LOC): {key}")
         elif current < ceiling:
-            stale.append(f"Baseline function shrank ({current} < {ceiling} LOC): {key}")
+            shrunk_stale.append(f"Baseline function shrank ({current} < {ceiling} LOC): {key}")
 
-    return errors, stale
+    return errors, clean_cap_stale, shrunk_stale
 
 
 def _write_baseline_json(
@@ -319,6 +321,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline", type=Path, default=None)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Verify no new violations or regrowth (default).")
+    mode.add_argument(
+        "--check-clean-caps",
+        action="store_true",
+        help="Also fail if any baseline entry is deleted or now within global caps (allows minor shrinkage).",
+    )
     mode.add_argument("--strict-ratchet", action="store_true", help="Also fail if baseline has stale/shrunk entries.")
     mode.add_argument("--ratchet", action="store_true", help="Tighten baseline downward when checks pass.")
     mode.add_argument("--write-baseline", action="store_true", help="Write baseline from current repo scan.")
@@ -348,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     scan = scan_repo_budgets(repo_root, exempt_files)
-    errors, stale = _evaluate_against_baseline(
+    errors, clean_cap_stale, shrunk_stale = _evaluate_against_baseline(
         repo_root, scan, caps, exempt_files, base_files, base_fns
     )
 
@@ -367,14 +374,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if stale:
-        if args.strict_ratchet:
-            print("Baseline contains stale/shrunk entries (--strict-ratchet):", file=sys.stderr)
-            for item in stale:
-                print(f"  - {item}", file=sys.stderr)
-            return 1
+    all_stale = [*clean_cap_stale, *shrunk_stale]
+    if args.strict_ratchet and all_stale:
+        print("Baseline contains stale/shrunk entries (--strict-ratchet):", file=sys.stderr)
+        for item in all_stale:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+
+    if args.check_clean_caps and clean_cap_stale:
+        print("Baseline contains deleted or resolved entries (--check-clean-caps):", file=sys.stderr)
+        for item in clean_cap_stale:
+            print(f"  - {item}", file=sys.stderr)
+        return 1
+
+    if all_stale:
         print(
-            f"Code-size budgets OK ({len(stale)} baseline entries shrank or resolved; "
+            f"Code-size budgets OK ({len(all_stale)} baseline entries shrank or resolved; "
             "run --ratchet when ready to tighten)."
         )
         return 0

@@ -501,9 +501,24 @@ class TurnsSubtreeDeleteMixin:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
+            camp_row = conn.execute(
+                "SELECT active_leaf_turn_id FROM campaigns WHERE id = ?",
+                (campaign_id,),
+            ).fetchone()
+            if camp_row is None:
+                conn.rollback()
+                raise KeyError(f"Campaign '{campaign_id}' not found")
+            fresh_leaf_id = (
+                str(camp_row["active_leaf_turn_id"])
+                if camp_row["active_leaf_turn_id"]
+                else None
+            )
+            fresh_campaign = campaign.model_copy(
+                update={"active_leaf_turn_id": fresh_leaf_id}
+            )
             plan = self._resolve_subtree_plan_conn(
                 conn,
-                campaign=campaign,
+                campaign=fresh_campaign,
                 turn_id=turn_id,
                 scope=scope,
                 include_anchored_swipes=include_anchored_swipes,
@@ -517,7 +532,7 @@ class TurnsSubtreeDeleteMixin:
                     f"Cannot delete turns belonging to closed chapter(s): {titles}. Reopen or delete those chapters first."
                 )
 
-            if campaign.active_leaf_turn_id and campaign.active_leaf_turn_id in plan.deleted_set:
+            if fresh_leaf_id and fresh_leaf_id in plan.deleted_set:
                 conn.execute(
                     "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
                     (plan.surviving_parent["id"], campaign_id),
