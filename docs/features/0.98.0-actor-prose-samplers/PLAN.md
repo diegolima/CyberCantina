@@ -1,10 +1,10 @@
 ---
 feature: actor-prose-samplers
-target_version: TBD
+target_version: 0.98.0
 epic: prose-anti-slop-and-samplers
 github_issue: 13
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
@@ -127,8 +127,8 @@ last_updated: 2026-12-08
 
 ---
 
-## Stage 6: Planned Sibling Wiki Updates (Deferred Until Merge Time)
-*(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/actor-prose-samplers` to `main`.)*
-- [ ] `../cybercantina-wiki/Providers-and-Models.md`: Document the **Anti-Repetition Preset** selector (`Default`, `Balanced`, `Anti-Cliché`, `Grounded`, `Custom`), the collapsed **Advanced Samplers** drawer (Core vs. DRY/XTC), provider support differences (Ollama, WebGPU, OpenRouter, AI Horde, llama.cpp/vLLM, Claude `top_p` rule), and automatic HTTP 400/422 fallback.
-- [ ] `../cybercantina-wiki/Playing-and-Mechanics.md`: Add a short cross-reference note linking repetitive prose mitigation to Actor Sampler Presets (alongside `@narrator:` prose guidance).
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+## Stage 6: Sibling Wiki Updates (Applied at Merge Time)
+*(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` when merging `feat/actor-prose-samplers` to `main`.)*
+- [x] `../cybercantina-wiki/Providers-Models-and-Embeddings.md`: Document the **Anti-Repetition Preset** selector (`Default`, `Balanced`, `Anti-Cliché`, `Grounded`, `Custom`), the collapsed **Advanced Samplers** drawer (Core vs. DRY/XTC), provider support differences (Ollama, WebGPU, OpenRouter, AI Horde, llama.cpp/vLLM, Claude `top_p` rule), and automatic HTTP 400/422 fallback.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Add a short cross-reference note linking repetitive prose mitigation to Actor Sampler Presets (alongside `@narrator:` prose guidance).
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.

@@ -82,7 +82,7 @@ Every child feature under this epic must honor these contracts:
 
 | # | Feature | Depends On | Status | GitHub Issue | Feature Package | Summary |
 |---|---|---|---|---|---|---|
-| 1 | Actor Prose Samplers & Anti-Repetition Presets | — | `planned` | [#13](https://github.com/diegolima/CyberCantina/issues/13) | `TBD` | `ProseSamplerConfig` on `ModelProfile`, 5 canonical presets, OpenRouter `supported_parameters` parsing, provider capability filtering, 400 fallback, Browser Relay parity, progressive-disclosure `ProseSamplerControl`, and Codex `Mechanics` docs. |
+| 1 | Actor Prose Samplers & Anti-Repetition Presets | — | `completed` | [#13](https://github.com/diegolima/CyberCantina/issues/13) | [0.98.0-actor-prose-samplers](../features/0.98.0-actor-prose-samplers/) | `ProseSamplerConfig` on `ModelProfile`, 5 canonical presets, OpenRouter/AI Horde `supported_parameters` parsing, provider capability filtering, HTTP 400/422 fallback, Browser Relay parity, progressive-disclosure `ProseSamplerControl`, and Codex `Mechanics` docs. |
 | 2 | Campaign Slop & Repetition Diagnostics | #1 (UX synergy; architecturally independent) | `planned` | [#14](https://github.com/diegolima/CyberCantina/issues/14) | `TBD` | Clean-room Python n-gram, body-tic, and sentence-opener repetition analyzer over recent Phase 4 turns with one-click `@narrator:` corrective guidance chips. |
 
 ---

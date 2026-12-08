@@ -172,7 +172,7 @@ describe("samplerPresets & profilePreferences canonicalization", () => {
 
   it("detects model_routing rule sampler changes and deep-clones rule samplers on draft extraction", () => {
     const settings = makeProfileSettings();
-    settings.default_model_routing = {
+    const routing = {
       enabled: true,
       classifier_profile: null,
       fallback_rule_id: null,
@@ -180,34 +180,36 @@ describe("samplerPresets & profilePreferences canonicalization", () => {
         {
           id: "r1",
           name: "Action",
-          description: "Combat scenes",
-          scope: "actor_only",
+          condition: "Combat scenes",
+          scope: "actor_only" as const,
           fast_trigger_keywords: ["sword"],
           fast_trigger_narrative_modes: [],
           confidence_threshold: 0.7,
           enabled: true,
+          cooldown_turns: 0,
+          prompt_addendum: "",
+          strict_no_primary_fallback: false,
           actor_profile: {
             provider_id: "prov-1",
             model: "qwen2.5:14b",
             temperature: 0.75,
             max_tokens: 1024,
             timeout_seconds: 120,
-            samplers: { preset: "balanced", ...SAMPLER_PRESETS.balanced },
+            samplers: { preset: "balanced" as const, ...SAMPLER_PRESETS.balanced },
           },
           clerk_profile: null,
         },
       ],
     };
-    settings.effective_model_routing = settings.default_model_routing;
+    settings.default_model_routing = routing;
+    settings.effective_model_routing = routing;
     const draftA = extractDraftFromProfileSettings(settings);
     const draftB = extractDraftFromProfileSettings(settings);
     draftB.modelRouting.rules[0].actor_profile.samplers = {
       preset: "custom",
       dry_multiplier: 0.9,
     };
-    expect(settings.default_model_routing.rules[0].actor_profile.samplers?.preset).toBe(
-      "balanced"
-    );
+    expect(routing.rules[0].actor_profile.samplers?.preset).toBe("balanced");
     expect(
       serializeProfileModelPayload(buildUserModelSettingsPayload(draftA, settings))
     ).not.toBe(

@@ -1,17 +1,17 @@
 ---
 feature: actor-prose-samplers
-target_version: TBD
+target_version: 0.98.0
 epic: prose-anti-slop-and-samplers
 github_issue: 13
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Pre-Implementation Architectural Review
 ## Actor Prose Samplers & Anti-Repetition Presets
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.98.0`)  
 **Epic:** [prose-anti-slop-and-samplers](../../epics/prose-anti-slop-and-samplers.md)
 
 ---

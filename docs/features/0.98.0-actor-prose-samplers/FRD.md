@@ -1,17 +1,17 @@
 ---
 feature: actor-prose-samplers
-target_version: TBD
+target_version: 0.98.0
 epic: prose-anti-slop-and-samplers
 github_issue: 13
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-08
 ---
 
 # Feature Requirements Document (FRD)
 ## Actor Prose Samplers & Anti-Repetition Presets
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.98.0`)  
 **Epic:** [prose-anti-slop-and-samplers](../../epics/prose-anti-slop-and-samplers.md)  
 **GitHub Issue:** [#13](https://github.com/diegolima/CyberCantina/issues/13)  
 **Scope:**
