@@ -61,6 +61,7 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
   const canEdit =
     isPendingCard &&
     change.editable_inline &&
+    change.value_kind !== "boolean" &&
     change.op !== "remove_item" &&
     !isBusy;
   const effAfter = getEffectiveChangeValue(change, editedMap);
@@ -174,6 +175,85 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
             accentVariant="violet"
             placeholder="Add entry & press Enter…"
           />
+        </div>
+      );
+    }
+
+    if (change.value_kind === "number") {
+      const isClearedNull = effAfter === null;
+      const numericVal =
+        typeof effAfter === "number" && Number.isFinite(effAfter)
+          ? effAfter
+          : "";
+      const fallbackRestoreVal =
+        typeof change.after === "number" && Number.isFinite(change.after)
+          ? change.after
+          : typeof change.before === "number" && Number.isFinite(change.before)
+          ? change.before
+          : change.min_value ?? 0;
+      return (
+        <div className="wgm-prop-editor-box">
+          <input
+            type="number"
+            className="wgm-prop-input"
+            min={change.min_value ?? undefined}
+            max={change.max_value ?? undefined}
+            step="any"
+            disabled={Boolean(change.nullable && isClearedNull)}
+            value={numericVal}
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (raw === "") return;
+              const parsed = Number(raw);
+              if (Number.isFinite(parsed)) {
+                onUpdateEditedValue(change.change_id, parsed);
+              }
+            }}
+          />
+          {change.nullable && (
+            <label className="wgm-prop-sub-check">
+              <input
+                type="checkbox"
+                checked={isClearedNull}
+                onChange={(e) =>
+                  onUpdateEditedValue(
+                    change.change_id,
+                    e.target.checked ? null : fallbackRestoreVal
+                  )
+                }
+              />
+              <span>Clear / Inherit default</span>
+            </label>
+          )}
+        </div>
+      );
+    }
+
+    if (
+      change.value_kind === "string" &&
+      Array.isArray(change.allowed_values) &&
+      change.allowed_values.length > 0
+    ) {
+      const currentOption =
+        typeof effAfter === "string" &&
+        change.allowed_values.includes(effAfter)
+          ? effAfter
+          : change.allowed_values[0];
+      return (
+        <div className="wgm-prop-editor-box">
+          <select
+            className="wgm-prop-input"
+            value={currentOption}
+            onChange={(e) =>
+              onUpdateEditedValue(change.change_id, e.target.value)
+            }
+          >
+            {change.allowed_values.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
         </div>
       );
     }

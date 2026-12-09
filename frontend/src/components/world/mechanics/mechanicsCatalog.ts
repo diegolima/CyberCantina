@@ -1994,6 +1994,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "propose_movement_plan",
       "propose_asset_changes",
       "propose_note_change",
+      "propose_config_changes",
       "checklist proposal",
       "copy-on-write",
     ],
@@ -2025,7 +2026,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "GM Agentic Tools (Opt-In)",
         rangeOrTag: "Primary or Clerk Role",
         meaning:
-          "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_world_lore_entry and propose_movement_plan cards inside campaigns, and role-scoped Workspace read/explain & batched change-proposal tools (propose_asset_changes, propose_note_change) across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported).",
+          "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_world_lore_entry and propose_movement_plan cards inside campaigns, and role-scoped Workspace read/explain & batched change-proposal tools (propose_asset_changes, propose_note_change, propose_config_changes) across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported).",
         accent: "cyan",
       },
     ],
@@ -2035,7 +2036,8 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Ask Neuromancer to inspect active routes, routines, appointments, and paused in-party schedules (get_movement_plans) or stage a new Route with per-stop linger (and optional one-shot 'Depart next turn' flag), a weekday-aware Routine, dated Appointments, or targeted clearing (clear / clear_route / clear_routine / clear_appointments via propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply (with GM-Mode enforcement when secret venues are redacted).",
       "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card.",
       "Outside campaigns (or from Notes, Profile, or Admin during a session), click the Neuromancer compass button or press Alt+Shift+N to open Workspace Neuromancer with separate persistent history, active-modal context pinning, and @worlds:, @characters:, @personas:, @notes:, @settings:, and @mechanics: mentions.",
-      "Ask Workspace Neuromancer to propose refinements for saved Worlds, Characters, Personas (`propose_asset_changes`), or personal Notes (`propose_note_change`). Every suggestion arrives on an interactive Batched Checklist card showing Before -> After diffs, per-item checkboxes, inline text/tag-chip editing, Copy-on-Write campaign safety notices, optimistic concurrency checks, and dirty-modal conflict guards before Apply Selected writes to the library.",
+      "Ask Workspace Neuromancer to propose refinements for saved Worlds, Characters, Personas (`propose_asset_changes`), personal Notes (`propose_note_change`), or permitted Profile and Server Settings (`propose_config_changes`). Every suggestion arrives on an interactive Batched Checklist card showing Before -> After diffs, per-item checkboxes, inline text/number/enum/tag-chip editing, Copy-on-Write campaign safety notices, coupled `{provider_id, model}` & BYOP validation, optimistic concurrency checks (`settings_revision` / `updated_at`), and dirty-modal conflict guards across World/Character/Persona/Notes/Profile/Admin modals before Apply Selected writes changes.",
+      "Configuration editing strictly enforces your user role (standard users can only edit `profile_preferences` and `user_model_settings`; admins gain `global_models`, `gm_settings`, `memory_config`, `model_routing`, `server_policies`, and `chloromancer_settings`) and permanently blocklists secrets, API keys, provider `base_url`s, `provider_credential_store`, `embedding_profile`, user accounts/roles, and destructive maintenance actions.",
     ],
     effectOnPlay: [
       "Conversations with Neuromancer never advance the World Clock, mutate CARE states, or add story turns.",

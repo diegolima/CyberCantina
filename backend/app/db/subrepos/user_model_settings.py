@@ -15,8 +15,10 @@ class UserModelSettingsRepo:
     def __init__(self, db: ConnectionManager) -> None:
         self.db = db
 
-    def get_user_model_settings(self, user_id: str) -> UserModelSettingsPayload | None:
-        """Fetch per-user model settings overrides if present."""
+    def get_user_model_settings_with_meta(
+        self, user_id: str
+    ) -> tuple[UserModelSettingsPayload | None, str | None]:
+        """Fetch per-user model settings overrides plus the persisted row updated_at timestamp."""
         with self.db.connection() as conn:
             row = conn.execute(
                 """
@@ -27,13 +29,13 @@ class UserModelSettingsRepo:
                        zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
                        gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
                        chapter_actor_profile_json, chapter_max_tokens, chapter_context_size, chapter_temperature,
-                       model_routing_json
+                       model_routing_json, updated_at
                 FROM user_model_settings WHERE user_id = ?
                 """,
                 (user_id,),
             ).fetchone()
             if not row:
-                return None
+                return None, None
             rkeys = row.keys()
             actor = (
                 ModelProfile.model_validate_json(row["actor_profile_json"])
@@ -75,7 +77,7 @@ class UserModelSettingsRepo:
                     routing_cfg = ModelRoutingConfig.model_validate_json(row["model_routing_json"])
                 except Exception:
                     routing_cfg = None
-            return UserModelSettingsPayload(
+            payload = UserModelSettingsPayload(
                 actor_profile=actor,
                 clerk_profile=clerk,
                 working_memory_turns=row["working_memory_turns"],
@@ -106,6 +108,13 @@ class UserModelSettingsRepo:
                 chapter_temperature=row["chapter_temperature"] if "chapter_temperature" in rkeys else None,
                 model_routing=routing_cfg,
             )
+            updated_at = str(row["updated_at"]) if "updated_at" in rkeys and row["updated_at"] is not None else None
+            return payload, updated_at
+
+    def get_user_model_settings(self, user_id: str) -> UserModelSettingsPayload | None:
+        """Fetch per-user model settings overrides if present."""
+        payload, _updated_at = self.get_user_model_settings_with_meta(user_id)
+        return payload
 
     def save_user_model_settings(
         self, user_id: str, payload: UserModelSettingsPayload

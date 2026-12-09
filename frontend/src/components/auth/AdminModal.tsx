@@ -43,6 +43,8 @@ export interface AdminModalProps {
   onAccountDeleted?: (deletedUserId: string) => Promise<void>;
   onSettingsUpdated?: (updated: AppSettings) => void;
   onMessagesUpdated?: () => Promise<void> | void;
+  syncRevision?: number;
+  onDirtyChange?: (dirty: boolean) => void;
   renderWorkspaceGmTrigger?: (activeTab: AdminModalTab) => React.ReactNode;
 }
 
@@ -57,6 +59,8 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
   onAccountDeleted,
   onSettingsUpdated,
   onMessagesUpdated,
+  syncRevision,
+  onDirtyChange,
   renderWorkspaceGmTrigger,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminModalTab>(
@@ -99,9 +103,34 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
     },
   });
 
+  const baselineSettingsJsonRef = useRef<string | null>(null);
+  const appSettingsLoadedRef = useRef(false);
+  appSettingsLoadedRef.current = appSettingsForm !== null;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+
+  const isDirty =
+    Boolean(pendingPurgeConfirm) ||
+    (appSettingsForm !== null &&
+      baselineSettingsJsonRef.current !== null &&
+      JSON.stringify(appSettingsForm) !== baselineSettingsJsonRef.current);
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
   const loadSettings = async () => {
     try {
       const cfg = await api.getSettings();
+      baselineSettingsJsonRef.current = JSON.stringify(cfg);
       setAppSettingsForm(cfg);
       api
         .getEmbeddingStatus()
@@ -114,6 +143,20 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
 
   const loadSettingsRef = useRef(loadSettings);
   loadSettingsRef.current = loadSettings;
+
+  const lastHandledSyncRevisionRef = useRef(syncRevision);
+  useEffect(() => {
+    if (
+      syncRevision === undefined ||
+      syncRevision === lastHandledSyncRevisionRef.current
+    ) {
+      return;
+    }
+    lastHandledSyncRevisionRef.current = syncRevision;
+    if (appSettingsLoadedRef.current && !isDirtyRef.current) {
+      void loadSettingsRef.current();
+    }
+  }, [syncRevision]);
 
   useEffect(() => {
     if (
@@ -152,6 +195,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
         confirmCredentialPurge,
       });
       setPendingPurgeConfirm(null);
+      baselineSettingsJsonRef.current = JSON.stringify(updated);
       setAppSettingsForm(updated);
       setStaleEmbeddings(updated.stale_embedding_entries);
       onSettingsUpdated?.(updated);

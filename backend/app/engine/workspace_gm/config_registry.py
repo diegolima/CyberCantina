@@ -7,9 +7,33 @@ from typing import Any, Literal
 
 from app.config import AppSettings, ModelProfile
 from app.db.repository import CantinaRepository
+from app.providers.resolver import visibility_problem
 from app.schemas.auth import UserProfile
 
 ConfigRole = Literal["user", "admin"]
+
+# Hard security/structural blocklist enforced across BOTH read serialization and config proposals.
+CONFIG_BLOCKLIST_FIELDS: frozenset[str] = frozenset(
+    {
+        "db_path",
+        "media_dir",
+        "base_url",
+        "api_key",
+        "resolved",
+        "secret_enc",
+        "bearer_token",
+        "provider_credential_store",
+        "embedding_profile",
+        "active_theme_id",
+        "active_prompt_preset_id",
+        "username",
+        "display_name",
+        "role",
+        "password",
+        "passkeys",
+        "single_user_mode",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +68,13 @@ CONFIG_SECTIONS: tuple[ConfigSectionSpec, ...] = (
         min_role="user",
         writable=False,
         summary="User-visible policy flags (model overrides, BYOP, uploads, prompt categories).",
+    ),
+    ConfigSectionSpec(
+        id="global_models",
+        label="Global Models & Chapter Defaults",
+        min_role="admin",
+        writable=True,
+        summary="Server-wide default Actor, Clerk, and Chapter Novelization model profiles and token limits.",
     ),
     ConfigSectionSpec(
         id="gm_settings",
@@ -99,9 +130,50 @@ def list_visible_config_sections(*, is_admin: bool) -> list[ConfigSectionSpec]:
     return [s for s in CONFIG_SECTIONS if s.min_role == "user"]
 
 
+def list_writable_config_sections(*, is_admin: bool) -> list[ConfigSectionSpec]:
+    """Return all writable config sections permitted for the caller's role."""
+    return [
+        s
+        for s in CONFIG_SECTIONS
+        if s.writable and (is_admin or s.min_role == "user")
+    ]
+
+
 def get_config_section_spec(section_id: str) -> ConfigSectionSpec | None:
     """Look up a config section specification by ID."""
     return _SECTION_MAP.get(section_id.strip())
+
+
+def _safe_available_providers(
+    repo: CantinaRepository,
+    *,
+    user: UserProfile | None,
+    admin_system_only: bool,
+) -> list[dict[str, Any]]:
+    """Serialize enabled visible providers strictly without secrets or base URLs."""
+    records = list(repo.providers.list_system())
+    if not admin_system_only and user is not None:
+        records.extend(repo.providers.list_for_owner(user.id))
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if not rec.is_enabled:
+            continue
+        if admin_system_only:
+            if rec.scope != "system":
+                continue
+        elif user is not None and visibility_problem(rec, user.id) is not None:
+            continue
+        out.append(
+            {
+                "id": rec.id,
+                "name": rec.name,
+                "type": rec.type,
+                "scope": rec.scope,
+                "is_enabled": bool(rec.is_enabled),
+                "models": [m.name for m in rec.cached_models[:20]],
+            }
+        )
+    return out
 
 
 def _safe_profile_summary(
@@ -185,6 +257,9 @@ def _read_user_model_settings(
         "chapter_max_tokens": getattr(eff, "chapter_max_tokens", 4096),
         "chapter_context_size": getattr(eff, "chapter_context_size", None),
         "chapter_temperature": getattr(eff, "chapter_temperature", 0.7),
+        "available_providers": _safe_available_providers(
+            repo, user=user, admin_system_only=False
+        ),
     }
 
 
@@ -215,6 +290,21 @@ def _read_admin_section(
     app_settings: AppSettings,
     repo: CantinaRepository,
 ) -> dict[str, Any]:
+    if section_id == "global_models":
+        return {
+            "clerk_mirrors_actor": app_settings.clerk_mirrors_actor,
+            "actor_profile": _safe_profile_summary(app_settings.actor_profile, repo),
+            "clerk_profile": _safe_profile_summary(app_settings.clerk_profile, repo),
+            "chapter_actor_profile": _safe_profile_summary(
+                app_settings.chapter_actor_profile, repo
+            ),
+            "chapter_max_tokens": app_settings.chapter_max_tokens,
+            "chapter_context_size": app_settings.chapter_context_size,
+            "chapter_temperature": app_settings.chapter_temperature,
+            "available_providers": _safe_available_providers(
+                repo, user=None, admin_system_only=True
+            ),
+        }
     if section_id == "gm_settings":
         return {
             "gm_model_role": app_settings.gm_model_role,
@@ -247,6 +337,9 @@ def _read_admin_section(
                 }
                 for rule in cfg.rules
             ],
+            "available_providers": _safe_available_providers(
+                repo, user=None, admin_system_only=True
+            ),
         }
     if section_id == "server_policies":
         return {

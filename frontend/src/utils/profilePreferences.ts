@@ -587,3 +587,74 @@ export function formatModelWarningMessage(
   const detailSuffix = w.detail ? ` (${w.detail})` : "";
   return `Your saved ${formatModelWarningRoleLabel(w.role)}${detailSuffix} choice is not usable (${formatModelWarningReason(w.code)}). ${fallbackTail}`;
 }
+
+export interface ProfileBehaviorDefaults {
+  workingMemoryTurns: number;
+  minWorkingMemoryTurns: number;
+  lodSummaryChunks: number;
+  lodImportanceBonus: number;
+  zone2BudgetSharePct: number;
+  recallBudgetProseTokens: number;
+  recallBudgetCognitionTokens: number;
+  maxSceneFlags: number;
+  agentDispatchMode: AgentDispatchMode;
+  personaDisclosureMode: DisclosureDetectionMode;
+  gmModelRole: "primary" | "clerk";
+  gmTemperature: number;
+  gmMaxTokens: number;
+  gmToolsEnabled: boolean;
+  chapterActorProfile: ModelProfile | null;
+  chapterMaxTokens: number;
+  chapterContextSize: number | null;
+  chapterTemperature: number;
+}
+
+export const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorDefaults = {
+  workingMemoryTurns: 12,
+  minWorkingMemoryTurns: 4,
+  lodSummaryChunks: 6,
+  lodImportanceBonus: 2,
+  zone2BudgetSharePct: 45,
+  recallBudgetProseTokens: 450,
+  recallBudgetCognitionTokens: 450,
+  maxSceneFlags: 10,
+  agentDispatchMode: "sequential",
+  personaDisclosureMode: "llm_intent",
+  gmModelRole: "primary",
+  gmTemperature: 0.5,
+  gmMaxTokens: 1024,
+  gmToolsEnabled: false,
+  chapterActorProfile: null,
+  chapterMaxTokens: 4096,
+  chapterContextSize: null,
+  chapterTemperature: 0.7,
+};
+
+/** Derive baseline ProfileBehaviorDefaults from a fetched ProfileModelSettingsResponse. */
+export function getBehaviorDefaultsFromSettings(
+  settings: ProfileModelSettingsResponse | null
+): ProfileBehaviorDefaults {
+  if (!settings) return FALLBACK_BEHAVIOR_DEFAULTS;
+  return {
+    workingMemoryTurns: settings.default_working_memory_turns,
+    minWorkingMemoryTurns: settings.default_min_working_memory_turns ?? 4,
+    lodSummaryChunks: settings.default_lod_summary_chunks ?? 6,
+    lodImportanceBonus: settings.default_lod_importance_bonus ?? 2,
+    zone2BudgetSharePct: settings.default_zone2_budget_share_pct ?? 45,
+    recallBudgetProseTokens: settings.default_recall_budget_prose_tokens ?? 450,
+    recallBudgetCognitionTokens:
+      settings.default_recall_budget_cognition_tokens ?? 450,
+    maxSceneFlags: settings.default_max_scene_flags ?? 10,
+    agentDispatchMode: settings.default_agent_dispatch_mode ?? "sequential",
+    personaDisclosureMode:
+      settings.default_persona_disclosure_mode ?? "llm_intent",
+    gmModelRole: settings.default_gm_model_role ?? "primary",
+    gmTemperature: settings.default_gm_temperature ?? 0.5,
+    gmMaxTokens: settings.default_gm_max_tokens ?? 1024,
+    gmToolsEnabled: settings.default_gm_tools_enabled ?? false,
+    chapterActorProfile: settings.default_chapter_actor_profile ?? null,
+    chapterMaxTokens: settings.default_chapter_max_tokens ?? 4096,
+    chapterContextSize: settings.default_chapter_context_size ?? null,
+    chapterTemperature: settings.default_chapter_temperature ?? 0.7,
+  };
+}

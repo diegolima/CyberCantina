@@ -60,6 +60,7 @@ export type WorkspaceGmChangeOp =
 export type WorkspaceGmChangeValueKind =
   | "string"
   | "multiline"
+  | "number"
   | "boolean"
   | "string_list"
   | "object";
@@ -77,6 +78,10 @@ export interface WorkspaceGmChangeItem {
   before: unknown;
   after: unknown;
   editable_inline: boolean;
+  allowed_values?: string[] | null;
+  min_value?: number | null;
+  max_value?: number | null;
+  nullable?: boolean;
   rationale: string;
   item_status: WorkspaceGmChangeItemStatus;
 }

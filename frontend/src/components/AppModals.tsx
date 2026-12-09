@@ -503,7 +503,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
             )
           }
           onClose={requestProfileClose}
+          syncRevision={modalSync?.syncRevisions.profile}
           onAppearanceDirtyChange={setAppearanceDirty}
+          onPreferencesDirtyChange={modalSync?.onProfileDirtyChange}
           onOpenImportModal={() => {
             setAppearanceDirty(false);
             setShowProfileModal(false);
@@ -565,8 +567,8 @@ export const AppModals: React.FC<AppModalsProps> = ({
             renderModalWorkspaceGmTrigger(
               activeTab === "models" || activeTab === "providers"
                 ? buildSettingsSectionActiveContext(
-                    "gm_settings",
-                    "Global Neuromancer Defaults"
+                    "global_models",
+                    "Global Models & Chapter Defaults"
                   )
                 : buildSettingsSectionActiveContext(
                     "server_policies",
@@ -574,6 +576,8 @@ export const AppModals: React.FC<AppModalsProps> = ({
                   )
             )
           }
+          syncRevision={modalSync?.syncRevisions.admin}
+          onDirtyChange={modalSync?.onAdminDirtyChange}
           onClose={closeAdminModal}
           onCurrentUserUpdated={async (updated) => {
             setCurrentUser(updated);

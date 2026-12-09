@@ -35,6 +35,8 @@ export interface OpenModalDirtyState {
   character: { isOpen: boolean; entityId: string | null; isDirty: boolean };
   persona: { isOpen: boolean; entityId: string | null; isDirty: boolean };
   notes: { isOpen: boolean; isDirty: boolean };
+  profile?: { isOpen: boolean; isDirty: boolean };
+  admin?: { isOpen: boolean; isDirty: boolean };
 }
 
 export function getDefaultSelectedChangeIds(
@@ -102,7 +104,32 @@ export function buildEditedValuesPayload(
   for (const [cid, val] of Object.entries(editedMap)) {
     if (!selectedSet.has(cid)) continue;
     const chg = byId.get(cid);
-    if (!chg || !chg.editable_inline || chg.op === "remove_item") continue;
+    if (
+      !chg ||
+      !chg.editable_inline ||
+      chg.value_kind === "boolean" ||
+      chg.op === "remove_item"
+    ) {
+      continue;
+    }
+    if (chg.value_kind === "number") {
+      if (val === null) {
+        if (chg.nullable) {
+          out[cid] = null;
+        }
+        continue;
+      }
+      if (typeof val === "number" && Number.isFinite(val)) {
+        out[cid] = val;
+      }
+      continue;
+    }
+    if (chg.value_kind === "string" && chg.allowed_values?.length) {
+      if (typeof val === "string" && chg.allowed_values.includes(val)) {
+        out[cid] = val;
+      }
+      continue;
+    }
     if (
       chg.value_kind === "object" &&
       val &&
@@ -153,8 +180,16 @@ export function formatProposalValueSummary(val: unknown): string {
     if (val.length === 0) return "[] (none)";
     return val.map((v) => String(v)).join(", ");
   }
+  if (typeof val === "number") {
+    return Number.isFinite(val) ? String(val) : "— (empty)";
+  }
   if (typeof val === "object") {
     const rec = val as Record<string, unknown>;
+    if (typeof rec.model === "string" && rec.model) {
+      return typeof rec.provider_id === "string" && rec.provider_id
+        ? `${rec.provider_id} / ${rec.model}`
+        : rec.model;
+    }
     const titleOrName = rec.title ?? rec.name ?? rec.context ?? rec.mood_label;
     const body = rec.content ?? rec.snippet ?? rec.summary ?? rec.note;
     if (typeof titleOrName === "string" && typeof body === "string" && body) {
@@ -211,6 +246,22 @@ export function checkOpenModalDirtyConflict(
   if (proposal.target_kind === "note") {
     if (openModals.notes.isOpen && openModals.notes.isDirty) {
       return "You have an unsaved note draft open in Notes. Save or discard that draft before applying a note proposal.";
+    }
+    return null;
+  }
+
+  if (proposal.target_kind === "settings_section") {
+    const sec = proposal.target_id ?? "";
+    const isUserSection =
+      sec === "profile_preferences" || sec === "user_model_settings";
+    if (isUserSection) {
+      if (openModals.profile?.isOpen && openModals.profile.isDirty) {
+        return "You have unsaved model or behavior changes open in Profile Preferences. Let auto-save finish or fix validation errors before applying this proposal.";
+      }
+      return null;
+    }
+    if (openModals.admin?.isOpen && openModals.admin.isDirty) {
+      return "You have unsaved edits open in the Admin Panel. Save or discard those edits before applying this proposal.";
     }
     return null;
   }

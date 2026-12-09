@@ -179,7 +179,121 @@ describe("workspaceGmProposalHelpers", () => {
   it("formats target labels and value summaries cleanly", () => {
     expect(formatProposalTargetKindLabel("world")).toBe("World");
     expect(formatProposalTargetKindLabel("note")).toBe("Note");
+    expect(formatProposalTargetKindLabel("settings_section")).toBe("Settings");
     expect(formatProposalValueSummary(["a", "b"])).toBe("a, b");
     expect(formatProposalValueSummary(false)).toBe("Disabled (false)");
+    expect(formatProposalValueSummary(0)).toBe("0");
+    expect(
+      formatProposalValueSummary({ provider_id: "prov_ollama", model: "qwen2.5:14b" })
+    ).toBe("prov_ollama / qwen2.5:14b");
+  });
+
+  it("handles number, nullable, enum, boolean non-editable, and profile/admin dirty conflicts", () => {
+    const cfgProp = makeProposal({
+      domain: "config",
+      target_kind: "settings_section",
+      target_id: "gm_settings",
+      target_label: "Global Neuromancer Defaults",
+      changes: [
+        {
+          change_id: "chg_temp",
+          field_path: "gm_temperature",
+          op: "set",
+          label: "Temperature",
+          value_kind: "number",
+          before: 0.5,
+          after: 0.35,
+          min_value: 0,
+          max_value: 2,
+          nullable: false,
+          editable_inline: true,
+          rationale: "Focused",
+          item_status: "pending",
+        },
+        {
+          change_id: "chg_ctx",
+          field_path: "chapter_context_size",
+          op: "set",
+          label: "Chapter Context Size",
+          value_kind: "number",
+          before: 16384,
+          after: 32768,
+          min_value: 4096,
+          max_value: 131072,
+          nullable: true,
+          editable_inline: true,
+          rationale: "Larger context",
+          item_status: "pending",
+        },
+        {
+          change_id: "chg_role",
+          field_path: "gm_model_role",
+          op: "set",
+          label: "GM Role",
+          value_kind: "string",
+          before: "primary",
+          after: "clerk",
+          allowed_values: ["primary", "clerk"],
+          editable_inline: true,
+          rationale: "Faster",
+          item_status: "pending",
+        },
+        {
+          change_id: "chg_tools",
+          field_path: "gm_tools_enabled",
+          op: "set",
+          label: "GM Tools Enabled",
+          value_kind: "boolean",
+          before: false,
+          after: true,
+          editable_inline: false,
+          rationale: "Enable tools",
+          item_status: "pending",
+        },
+      ],
+    });
+
+    const edited = buildEditedValuesPayload(
+      ["chg_temp", "chg_ctx", "chg_role", "chg_tools"],
+      {
+        chg_temp: Number.NaN,
+        chg_ctx: null,
+        chg_role: "invalid_enum",
+        chg_tools: false,
+      },
+      cfgProp.changes
+    );
+    expect(edited).toEqual({ chg_ctx: null });
+
+    const validEdited = buildEditedValuesPayload(
+      ["chg_temp", "chg_role"],
+      { chg_temp: 0.4, chg_role: "primary" },
+      cfgProp.changes
+    );
+    expect(validEdited).toEqual({ chg_temp: 0.4, chg_role: "primary" });
+
+    const dirtyBase = {
+      world: { isOpen: false, entityId: null, isDirty: false },
+      character: { isOpen: false, entityId: null, isDirty: false },
+      persona: { isOpen: false, entityId: null, isDirty: false },
+      notes: { isOpen: false, isDirty: false },
+      profile: { isOpen: true, isDirty: false },
+      admin: { isOpen: true, isDirty: true },
+    };
+    expect(checkOpenModalDirtyConflict(cfgProp, dirtyBase)).toContain("Admin Panel");
+
+    const userCfgProp = makeProposal({
+      domain: "config",
+      target_kind: "settings_section",
+      target_id: "user_model_settings",
+      target_label: "User Model & Memory Settings",
+    });
+    expect(checkOpenModalDirtyConflict(userCfgProp, dirtyBase)).toBeNull();
+    expect(
+      checkOpenModalDirtyConflict(userCfgProp, {
+        ...dirtyBase,
+        profile: { isOpen: true, isDirty: true },
+      })
+    ).toContain("Profile Preferences");
   });
 });

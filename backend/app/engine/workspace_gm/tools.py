@@ -18,8 +18,10 @@ from app.engine.game_mechanics import (
 from app.engine.gm_talk import strip_reasoning_blocks
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm.asset_proposals import build_asset_proposal
+from app.engine.workspace_gm.config_proposals import build_config_proposal
 from app.engine.workspace_gm.config_registry import (
     list_visible_config_sections,
+    list_writable_config_sections,
     read_config_section,
 )
 from app.engine.workspace_gm.context_builder import (
@@ -33,6 +35,7 @@ from app.engine.workspace_gm.context_builder import (
 from app.engine.workspace_gm.note_proposals import build_note_proposal
 from app.engine.workspace_gm.proposals_common import (
     ProposalConflictError,
+    ProposalForbiddenError,
     ProposalNotFoundError,
     ProposalValidationError,
 )
@@ -50,16 +53,20 @@ logger = logging.getLogger("cybercantina.engine.workspace_gm")
 
 MAX_WORKSPACE_GM_TOOL_ROUNDS = 4
 MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN = 6
+_PROPOSAL_TOOL_NAMES: frozenset[str] = frozenset(
+    {"propose_asset_changes", "propose_note_change", "propose_config_changes"}
+)
 
 WORKSPACE_GM_TOOLS_ADDENDUM = (
     "=== WORKSPACE TOOLS POLICY ===\n"
     "- Read tools: `list_workspace_assets`, `get_asset`, `get_config_section`, `lookup_game_rules`.\n"
-    "- Proposal tools (staging review cards only; NEVER direct saves): `propose_asset_changes` (Worlds, Characters, Personas) "
-    "and `propose_note_change` (personal `user_notes`).\n"
-    "- Call tools when details are missing or when the user asks to edit an asset or note. Group related edits for the same asset "
-    "into ONE `propose_asset_changes` call (max 3 proposals per turn; 1 proposal per target asset).\n"
-    "- Never claim changes are saved—after staging a proposal, summarize what you proposed for user review.\n"
-    "- Configuration settings remain read-only/explain-only; never propose or claim setting edits."
+    "- Proposal tools (staging review cards only; NEVER direct saves): `propose_asset_changes` (Worlds, Characters, Personas), "
+    "`propose_note_change` (personal `user_notes`), and `propose_config_changes` (role-permitted Profile & Server settings).\n"
+    "- Inspect `get_config_section` before calling `propose_config_changes` so you propose accurate current values, "
+    "`available_providers` (`{provider_id, model}`), and valid bounds. Standard users can only edit `profile_preferences` and `user_model_settings`.\n"
+    "- Never propose edits to blocklisted fields (`base_url`, `api_key`, `provider_credential_store`, `embedding_profile`, `db_path`, `media_dir`, user accounts/roles, `active_theme_id`, or `active_prompt_preset_id`).\n"
+    "- Group related edits for one target into ONE proposal call (max 3 proposals per turn; 1 proposal per target). "
+    "Never claim changes are saved until the user applies them."
 )
 
 
@@ -76,7 +83,8 @@ def compute_tool_round_max_tokens(
     return target
 
 
-def _build_proposal_tool_definitions() -> list[LlmToolDefinition]:
+def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinition]:
+    writable_sections = [s.id for s in list_writable_config_sections(is_admin=is_admin)]
     return [
         LlmToolDefinition(
             name="propose_asset_changes",
@@ -129,11 +137,45 @@ def _build_proposal_tool_definitions() -> list[LlmToolDefinition]:
                 "required": ["mode", "summary"],
             },
         ),
+        LlmToolDefinition(
+            name="propose_config_changes",
+            description=(
+                "Stage a batched configuration change checklist for a role-permitted Profile or Server settings section. "
+                "Does NOT save automatically. Inspect get_config_section first for current values and available_providers. "
+                "Model selection uses field='<role>.provider_model' with value={'provider_id': ..., 'model': ...}."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "section": {
+                        "type": "string",
+                        "enum": writable_sections,
+                        "description": "Target writable configuration section ID.",
+                    },
+                    "summary": {"type": "string", "description": "Brief 1-sentence summary of the proposed configuration updates."},
+                    "patches": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "field": {"type": "string", "description": "Writable field path inside the section (e.g. 'gm_tools_enabled', 'actor_profile.provider_model', 'actor_profile.temperature', 'model_routing.rules')."},
+                                "op": {"type": "string", "enum": ["set", "add_item", "update_item", "remove_item"]},
+                                "value": {"description": "Replacement scalar, null (for nullable fields), {'provider_id', 'model'}, or routing rule object."},
+                                "target_id": {"type": "string", "description": "Existing routing rule ID for model_routing.rules update_item/remove_item."},
+                                "rationale": {"type": "string", "description": "Short explanation of why this setting change helps."},
+                            },
+                            "required": ["field", "op", "rationale"],
+                        },
+                    },
+                },
+                "required": ["section", "summary", "patches"],
+            },
+        ),
     ]
 
 
 def build_workspace_gm_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinition]:
-    """Build the 6-tool Workspace Neuromancer catalog scoped to the caller's role."""
+    """Build the 7-tool Workspace Neuromancer catalog scoped to the caller's role."""
     visible_sections = [s.id for s in list_visible_config_sections(is_admin=is_admin)]
     return [
         LlmToolDefinition(
@@ -198,7 +240,7 @@ def build_workspace_gm_tool_definitions(*, is_admin: bool) -> list[LlmToolDefini
                 "required": ["query"],
             },
         ),
-        *_build_proposal_tool_definitions(),
+        *_build_proposal_tool_definitions(is_admin=is_admin),
     ]
 
 
@@ -222,6 +264,9 @@ def _describe_tool_status(name: str, args: dict[str, Any] | None) -> str:
         mode = str(payload.get("mode") or "update")
         target = str(payload.get("note_id_or_title") or payload.get("title") or "note")
         return f"Drafting note {mode} for {target[:32]}…"
+    if name == "propose_config_changes":
+        sec = str(payload.get("section") or "settings")
+        return f"Drafting config proposal for {sec}…"
     return f"Running {name}…"
 
 
@@ -325,6 +370,11 @@ def _exec_proposal_tool(
     repo: CantinaRepository,
     user: UserProfile,
     call: LlmToolCall,
+    *,
+    eff: Any = None,
+    app_settings: AppSettings | None = None,
+    effective_dispatch_mode: str = "sequential",
+    effective_disclosure_mode: str = "llm_intent",
 ) -> tuple[dict[str, Any], list[WorkspaceGmSourceRef], WorkspaceGmProposal | None]:
     args = call.arguments or {}
     try:
@@ -341,6 +391,24 @@ def _exec_proposal_tool(
                 patches=raw_patches,
             )
             sources = [src]
+        elif call.name == "propose_config_changes":
+            raw_patches = args.get("patches")
+            if not isinstance(raw_patches, list):
+                return {"error": "'patches' must be a JSON array of patch objects."}, [], None
+            if app_settings is None:
+                return {"error": "Server settings context is unavailable."}, [], None
+            proposal, src = build_config_proposal(
+                repo,
+                user,
+                section_id=str(args.get("section") or ""),
+                summary=str(args.get("summary") or ""),
+                patches=raw_patches,
+                eff=eff,
+                app_settings=app_settings,
+                effective_dispatch_mode=effective_dispatch_mode,
+                effective_disclosure_mode=effective_disclosure_mode,
+            )
+            sources = [src]
         else:
             raw_tags = args.get("tags")
             clean_tags = [str(t) for t in raw_tags] if isinstance(raw_tags, list) else None
@@ -355,7 +423,12 @@ def _exec_proposal_tool(
                 tags=clean_tags,
                 is_starred=bool(args["is_starred"]) if args.get("is_starred") is not None else None,
             )
-    except (ProposalValidationError, ProposalNotFoundError, ProposalConflictError) as exc:
+    except (
+        ProposalValidationError,
+        ProposalNotFoundError,
+        ProposalConflictError,
+        ProposalForbiddenError,
+    ) as exc:
         return {"error": exc.user_message}, [], None
 
     return (
@@ -384,8 +457,16 @@ def execute_workspace_gm_tool_with_proposal(
     effective_disclosure_mode: str = "llm_intent",
 ) -> tuple[dict[str, Any], list[WorkspaceGmSourceRef], WorkspaceGmProposal | None]:
     """Execute any Workspace Neuromancer tool and return `(output, sources, staged_proposal)`."""
-    if call.name in ("propose_asset_changes", "propose_note_change"):
-        return _exec_proposal_tool(repo, user, call)
+    if call.name in _PROPOSAL_TOOL_NAMES:
+        return _exec_proposal_tool(
+            repo,
+            user,
+            call,
+            eff=eff,
+            app_settings=app_settings,
+            effective_dispatch_mode=effective_dispatch_mode,
+            effective_disclosure_mode=effective_disclosure_mode,
+        )
     out, srcs = execute_workspace_gm_tool(
         repo,
         user=user,
@@ -410,8 +491,16 @@ def execute_workspace_gm_tool(
 ) -> tuple[dict[str, Any], list[WorkspaceGmSourceRef]]:
     """Execute one read-only Workspace Neuromancer tool strictly within user/role permissions."""
     args = call.arguments or {}
-    if call.name in ("propose_asset_changes", "propose_note_change"):
-        out, srcs, _prop = _exec_proposal_tool(repo, user, call)
+    if call.name in _PROPOSAL_TOOL_NAMES:
+        out, srcs, _prop = _exec_proposal_tool(
+            repo,
+            user,
+            call,
+            eff=eff,
+            app_settings=app_settings,
+            effective_dispatch_mode=effective_dispatch_mode,
+            effective_disclosure_mode=effective_disclosure_mode,
+        )
         return out, srcs
     if call.name == "list_workspace_assets":
         return _exec_list_assets(repo, user, args), []
@@ -568,7 +657,7 @@ async def run_workspace_gm_tool_loop(
             total_calls += 1
             label = _describe_tool_status(tc.name, tc.arguments)
             yield ("tool_status", {"tool_name": tc.name, "label": label, "phase": "running"})
-            if tc.name in ("propose_asset_changes", "propose_note_change") and len(staged_proposals) >= MAX_PROPOSALS_PER_TURN:
+            if tc.name in _PROPOSAL_TOOL_NAMES and len(staged_proposals) >= MAX_PROPOSALS_PER_TURN:
                 tool_out: dict[str, Any] = {
                     "error": f"Proposal limit reached (max {MAX_PROPOSALS_PER_TURN} proposals per turn)."
                 }

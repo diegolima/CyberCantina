@@ -76,6 +76,7 @@ WorkspaceGmChangeOp = Literal["set", "add_item", "update_item", "remove_item"]
 WorkspaceGmChangeValueKind = Literal[
     "string",
     "multiline",
+    "number",
     "boolean",
     "string_list",
     "object",
@@ -136,6 +137,10 @@ class WorkspaceGmChangeItem(BaseModel):
     before: Any = None
     after: Any = None
     editable_inline: bool = True
+    allowed_values: list[str] | None = None
+    min_value: float | None = None
+    max_value: float | None = None
+    nullable: bool = False
     rationale: str = ""
     item_status: WorkspaceGmChangeItemStatus = "pending"
 

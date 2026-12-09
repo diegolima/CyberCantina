@@ -26,10 +26,12 @@ from app.engine.gm_talk import ReasoningTagStreamFilter
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm import (
     ProposalConflictError,
+    ProposalForbiddenError,
     ProposalNotFoundError,
     ProposalValidationError,
     WorkspaceGmPreparedContext,
     apply_asset_proposal,
+    apply_config_proposal,
     apply_note_proposal,
     apply_workspace_non_tool_fallback,
     build_workspace_gm_context,
@@ -480,13 +482,27 @@ async def apply_workspace_gm_proposal(
                 selected_items=selected_items,
                 edited_values=req.edited_values,
             )
+        elif proposal.domain == "config":
+            forked, applied_target_id, updated_asset = apply_config_proposal(
+                repo,
+                current_user,
+                proposal,
+                selected_items=selected_items,
+                edited_values=req.edited_values,
+                eff=resolve_effective_models(current_user.id),
+                app_settings=settings,
+                effective_dispatch_mode=get_effective_agent_dispatch_mode(current_user.id),
+                effective_disclosure_mode=get_effective_persona_disclosure_mode(current_user.id),
+            )
         else:
             raise HTTPException(
                 status_code=400,
-                detail="This proposal domain is not supported by asset apply.",
+                detail="This proposal domain is not supported by apply.",
             )
     except HTTPException:
         raise
+    except ProposalForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=exc.user_message) from exc
     except ProposalValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.user_message) from exc
     except ProposalNotFoundError as exc:

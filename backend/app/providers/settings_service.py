@@ -132,6 +132,10 @@ def apply_settings(
             settings.chapter_max_tokens = updated.chapter_max_tokens
             settings.chapter_context_size = updated.chapter_context_size
             settings.chapter_temperature = updated.chapter_temperature
+            settings.gm_model_role = updated.gm_model_role
+            settings.gm_temperature = updated.gm_temperature
+            settings.gm_max_tokens = updated.gm_max_tokens
+            settings.gm_tools_enabled = updated.gm_tools_enabled
             settings.model_routing = updated.model_routing
             settings.settings_revision = settings.settings_revision + 1
             persist(settings)

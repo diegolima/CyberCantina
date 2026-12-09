@@ -38,6 +38,8 @@ export interface ProfileModalProps {
   onOpenImportModal?: () => void;
   onOpenAdminTab?: (tab: "providers" | "models") => void;
   onAppearanceDirtyChange?: (dirty: boolean) => void;
+  onPreferencesDirtyChange?: (dirty: boolean) => void;
+  syncRevision?: number;
   onUserUpdated: (updated: UserProfile, singleUserMode?: boolean) => void;
   onAccountReset: () => Promise<void>;
   onAccountDeleted: () => Promise<void>;
@@ -61,6 +63,8 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   onOpenImportModal,
   onOpenAdminTab,
   onAppearanceDirtyChange,
+  onPreferencesDirtyChange,
+  syncRevision,
   onUserUpdated,
   onAccountReset,
   onAccountDeleted,
@@ -223,6 +227,8 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
               initialModelSettings={initialModelSettings}
               wizardOpen={wizardOpen}
               onWizardOpenChange={setWizardOpen}
+              syncRevision={syncRevision}
+              onDirtyChange={onPreferencesDirtyChange}
             />
           )}
 

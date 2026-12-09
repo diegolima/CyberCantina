@@ -152,12 +152,12 @@ def _seed_env(tmp_path: Path) -> tuple[CantinaRepository, Any, Any, Any, Any, An
     return repo, user, other, prov, world, char, persona, eff
 
 
-def test_context_serializes_item_voice_shard_ids_and_6_tools(tmp_path: Path) -> None:
+def test_context_serializes_item_voice_shard_ids_and_7_tools(tmp_path: Path) -> None:
     repo, user, _other, _prov, world, char, persona, eff = _seed_env(tmp_path)
     tools = build_workspace_gm_tool_definitions(is_admin=False)
     names = {t.name for t in tools}
-    assert len(tools) == 6
-    assert {"propose_asset_changes", "propose_note_change"} <= names
+    assert len(tools) == 7
+    assert {"propose_asset_changes", "propose_note_change", "propose_config_changes"} <= names
 
     prep = build_workspace_gm_context(
         repo,

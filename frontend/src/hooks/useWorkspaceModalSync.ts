@@ -13,10 +13,16 @@ export interface UseWorkspaceModalSyncOptions {
   characterInspectorId: string | null;
   personaEditorId: string | null;
   notesModalOpen: boolean;
+  profileModalOpen?: boolean;
+  adminModalOpen?: boolean;
   refreshWorlds: () => Promise<WorldRecord[]>;
   refreshCharacters: () => Promise<CharacterRecord[]>;
   refreshPersonas: () => Promise<PersonaRecord[]>;
   refreshNotes: () => Promise<void>;
+  refreshAppSettings?: () => Promise<void>;
+  refreshProfileModels?: () => Promise<void>;
+  refreshAuthStatus?: () => Promise<unknown>;
+  refreshWorkspaceGmStatus?: () => Promise<void>;
   onWorldSynced: (
     updatedWorld: WorldRecord | null,
     options: { oldId?: string | null; forked: boolean }
@@ -39,6 +45,8 @@ export interface WorkspaceModalSyncRevisions {
   character: number;
   persona: number;
   note: number;
+  profile: number;
+  admin: number;
 }
 
 export interface WorkspaceModalSyncBindings {
@@ -47,6 +55,8 @@ export interface WorkspaceModalSyncBindings {
   onCharacterDirtyChange: (dirty: boolean) => void;
   onPersonaDirtyChange: (dirty: boolean) => void;
   onNotesDirtyChange: (dirty: boolean) => void;
+  onProfileDirtyChange: (dirty: boolean) => void;
+  onAdminDirtyChange: (dirty: boolean) => void;
 }
 
 export function useWorkspaceModalSync({
@@ -54,10 +64,16 @@ export function useWorkspaceModalSync({
   characterInspectorId,
   personaEditorId,
   notesModalOpen,
+  profileModalOpen = false,
+  adminModalOpen = false,
   refreshWorlds,
   refreshCharacters,
   refreshPersonas,
   refreshNotes,
+  refreshAppSettings,
+  refreshProfileModels,
+  refreshAuthStatus,
+  refreshWorkspaceGmStatus,
   onWorldSynced,
   onCharacterSynced,
   onPersonaSynced,
@@ -67,6 +83,8 @@ export function useWorkspaceModalSync({
   const [charDirty, setCharDirty] = useState(false);
   const [personaDirty, setPersonaDirty] = useState(false);
   const [notesDirty, setNotesDirty] = useState(false);
+  const [profileDirty, setProfileDirty] = useState(false);
+  const [adminDirty, setAdminDirty] = useState(false);
 
   const [syncRevisions, setSyncRevisions] =
     useState<WorkspaceModalSyncRevisions>({
@@ -74,6 +92,8 @@ export function useWorkspaceModalSync({
       character: 0,
       persona: 0,
       note: 0,
+      profile: 0,
+      admin: 0,
     });
 
   const openModalState = useMemo<OpenModalDirtyState>(
@@ -97,6 +117,14 @@ export function useWorkspaceModalSync({
         isOpen: notesModalOpen,
         isDirty: notesDirty,
       },
+      profile: {
+        isOpen: Boolean(profileModalOpen),
+        isDirty: profileDirty,
+      },
+      admin: {
+        isOpen: Boolean(adminModalOpen),
+        isDirty: adminDirty,
+      },
     }),
     [
       worldInspectorId,
@@ -107,6 +135,10 @@ export function useWorkspaceModalSync({
       personaDirty,
       notesModalOpen,
       notesDirty,
+      profileModalOpen,
+      profileDirty,
+      adminModalOpen,
+      adminDirty,
     ]
   );
 
@@ -156,15 +188,37 @@ export function useWorkspaceModalSync({
       if (resp.target_kind === "note") {
         await refreshNotes();
         setSyncRevisions((prev) => ({ ...prev, note: prev.note + 1 }));
+        return;
+      }
+
+      if (resp.target_kind === "settings_section") {
+        const sec = resp.target_id || resp.proposal.target_id || "";
+        const isUserSection =
+          sec === "profile_preferences" || sec === "user_model_settings";
+        await Promise.all([
+          isUserSection ? Promise.resolve() : refreshAppSettings?.(),
+          refreshProfileModels?.(),
+          refreshAuthStatus?.(),
+          refreshWorkspaceGmStatus?.(),
+        ]);
+        setSyncRevisions((prev) => ({
+          ...prev,
+          profile: prev.profile + 1,
+          admin: isUserSection ? prev.admin : prev.admin + 1,
+        }));
       }
     },
     [
       onCharacterSynced,
       onPersonaSynced,
       onWorldSynced,
+      refreshAppSettings,
+      refreshAuthStatus,
       refreshCharacters,
       refreshNotes,
       refreshPersonas,
+      refreshProfileModels,
+      refreshWorkspaceGmStatus,
       refreshWorlds,
       remapActiveContextId,
     ]
@@ -177,6 +231,8 @@ export function useWorkspaceModalSync({
       onCharacterDirtyChange: setCharDirty,
       onPersonaDirtyChange: setPersonaDirty,
       onNotesDirtyChange: setNotesDirty,
+      onProfileDirtyChange: setProfileDirty,
+      onAdminDirtyChange: setAdminDirty,
     }),
     [syncRevisions]
   );

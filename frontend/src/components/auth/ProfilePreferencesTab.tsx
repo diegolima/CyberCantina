@@ -25,6 +25,7 @@ import {
   createInitialProfileDraft,
   extractDraftFromProfileSettings,
   formatModelWarningMessage,
+  getBehaviorDefaultsFromSettings,
   isActorProfileOverridden,
   ProfileModelDraft,
   ProfilePrefSubTab,
@@ -55,6 +56,8 @@ export interface ProfilePreferencesTabProps {
   initialModelSettings?: ProfileModelSettingsResponse | null;
   wizardOpen?: boolean;
   onWizardOpenChange?: (open: boolean) => void;
+  syncRevision?: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type AutoSaveState = "idle" | "saving" | "saved" | "paused" | "error";
@@ -63,55 +66,6 @@ const INITIAL_DRAFT: ProfileModelDraft = createInitialProfileDraft(
   DEFAULT_ACTOR_CONTEXT_SIZE,
   DEFAULT_CLERK_CONTEXT_SIZE
 );
-
-const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorValues = {
-  workingMemoryTurns: 12,
-  minWorkingMemoryTurns: 4,
-  lodSummaryChunks: 6,
-  lodImportanceBonus: 2,
-  zone2BudgetSharePct: 45,
-  recallBudgetProseTokens: 450,
-  recallBudgetCognitionTokens: 450,
-  maxSceneFlags: 10,
-  agentDispatchMode: "sequential",
-  personaDisclosureMode: "llm_intent",
-  gmModelRole: "primary",
-  gmTemperature: 0.5,
-  gmMaxTokens: 1024,
-  gmToolsEnabled: false,
-  chapterActorProfile: null,
-  chapterMaxTokens: 4096,
-  chapterContextSize: null,
-  chapterTemperature: 0.7,
-};
-
-function getBehaviorDefaultsFromSettings(
-  settings: ProfileModelSettingsResponse | null
-): ProfileBehaviorValues {
-  if (!settings) return FALLBACK_BEHAVIOR_DEFAULTS;
-  return {
-    workingMemoryTurns: settings.default_working_memory_turns,
-    minWorkingMemoryTurns: settings.default_min_working_memory_turns ?? 4,
-    lodSummaryChunks: settings.default_lod_summary_chunks ?? 6,
-    lodImportanceBonus: settings.default_lod_importance_bonus ?? 2,
-    zone2BudgetSharePct: settings.default_zone2_budget_share_pct ?? 45,
-    recallBudgetProseTokens: settings.default_recall_budget_prose_tokens ?? 450,
-    recallBudgetCognitionTokens:
-      settings.default_recall_budget_cognition_tokens ?? 450,
-    maxSceneFlags: settings.default_max_scene_flags ?? 10,
-    agentDispatchMode: settings.default_agent_dispatch_mode ?? "sequential",
-    personaDisclosureMode:
-      settings.default_persona_disclosure_mode ?? "llm_intent",
-    gmModelRole: settings.default_gm_model_role ?? "primary",
-    gmTemperature: settings.default_gm_temperature ?? 0.5,
-    gmMaxTokens: settings.default_gm_max_tokens ?? 1024,
-    gmToolsEnabled: settings.default_gm_tools_enabled ?? false,
-    chapterActorProfile: settings.default_chapter_actor_profile ?? null,
-    chapterMaxTokens: settings.default_chapter_max_tokens ?? 4096,
-    chapterContextSize: settings.default_chapter_context_size ?? null,
-    chapterTemperature: settings.default_chapter_temperature ?? 0.7,
-  };
-}
 
 export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   activePrefTab,
@@ -125,6 +79,8 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   initialModelSettings = null,
   wizardOpen,
   onWizardOpenChange,
+  syncRevision,
+  onDirtyChange,
 }) => {
   const providerStore = useProviders();
   const [modelSettings, setModelSettings] =
@@ -134,6 +90,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   const [modelsDeckInvalid, setModelsDeckInvalid] = useState(0);
   const [behaviorInvalid, setBehaviorInvalid] = useState(0);
   const [saveState, setSaveState] = useState<AutoSaveState>("idle");
+  const [hasPendingDraft, setHasPendingDraft] = useState(false);
   const [draft, setDraft] = useState<ProfileModelDraft>(() =>
     initialModelSettings
       ? extractDraftFromProfileSettings(initialModelSettings)
@@ -164,12 +121,14 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   const setErrorMsgRef = useRef(setErrorMsg);
   const hasExplicitSubTabRef = useRef(hasExplicitSubTab);
   const onWizardOpenChangeRef = useRef(onWizardOpenChange);
+  const onDirtyChangeRef = useRef(onDirtyChange);
 
   setActivePrefTabRef.current = setActivePrefTab;
   setErrorMsgRef.current = setErrorMsg;
   hasExplicitSubTabRef.current = hasExplicitSubTab;
   singleUserModeRef.current = singleUserMode;
   onWizardOpenChangeRef.current = onWizardOpenChange;
+  onDirtyChangeRef.current = onDirtyChange;
 
   useEffect(() => {
     allowOverridesRef.current = Boolean(singleUserMode || modelSettings?.allow_user_model_overrides);
@@ -230,6 +189,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       setModelSettings(data);
       setDraft(hydrated);
       setSaveState("idle");
+      setHasPendingDraft(false);
 
       if (
         !hasExplicitSubTabRef.current &&
@@ -252,6 +212,38 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
   useEffect(() => {
     void loadProfileModels();
   }, [loadProfileModels]);
+
+  const preferencesDirty =
+    hasPendingDraft ||
+    (saveState !== "idle" && saveState !== "saved") ||
+    modelsDeckInvalid > 0 ||
+    behaviorInvalid > 0;
+  const preferencesDirtyRef = useRef(preferencesDirty);
+  preferencesDirtyRef.current = preferencesDirty;
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(preferencesDirty);
+  }, [preferencesDirty]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  const lastHandledSyncRevisionRef = useRef(syncRevision);
+  useEffect(() => {
+    if (
+      syncRevision === undefined ||
+      syncRevision === lastHandledSyncRevisionRef.current
+    ) {
+      return;
+    }
+    lastHandledSyncRevisionRef.current = syncRevision;
+    if (!preferencesDirtyRef.current) {
+      void loadProfileModels();
+    }
+  }, [syncRevision, loadProfileModels]);
 
   useEffect(() => {
     if (singleUserMode && (activePrefTab === "providers" || activePrefTab === "models")) {
@@ -302,6 +294,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     if (sig === lastPersistedSigRef.current) {
       clearSaveTimer();
       pendingPayloadRef.current = null;
+      setHasPendingDraft(false);
       setSaveState((cur) => (cur === "paused" ? "idle" : cur));
       return;
     }
@@ -309,6 +302,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     if (!canSaveNow) {
       clearSaveTimer();
       pendingPayloadRef.current = null;
+      setHasPendingDraft(false);
       if (singleUserMode || modelSettings.allow_user_model_overrides) {
         setSaveState("paused");
       }
@@ -316,10 +310,12 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     }
 
     pendingPayloadRef.current = payload;
+    setHasPendingDraft(true);
     clearSaveTimer();
     const delay = nextDelayRef.current;
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
+      setHasPendingDraft(false);
       void persistPayload(payload, sig);
     }, delay);
   }, [modelSettings, modelLoading, draft, canSaveNow, persistPayload, singleUserMode]);
@@ -336,6 +332,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     const payload = pendingPayloadRef.current;
     const sig = serializeProfileModelPayload(payload);
     clearSaveTimer();
+    setHasPendingDraft(false);
     void persistPayload(payload, sig);
   }, [canSaveNow, modelSettings, persistPayload]);
 

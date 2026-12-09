@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any
 
 from app.schemas.character import CharacterRecord
@@ -73,6 +74,12 @@ class ProposalConflictError(WorkspaceProposalError):
     """Raised when optimistic concurrency or proposal state checks fail."""
 
     status_code = 409
+
+
+class ProposalForbiddenError(WorkspaceProposalError):
+    """Raised when the caller lacks permission to stage or apply a proposal."""
+
+    status_code = 403
 
 
 def _canonical_sha256(payload: Any) -> str:
@@ -236,7 +243,35 @@ def merge_inline_edited_value(change: WorkspaceGmChangeItem, edited_values: dict
             raise ProposalValidationError(
                 f"Edited value for '{change.label}' exceeds {MAX_INLINE_EDIT_CHARS} characters."
             )
-        return raw_edit.strip() if vk == "string" else raw_edit
+        cleaned_str = raw_edit.strip() if vk == "string" else raw_edit
+        if vk == "string" and change.allowed_values and cleaned_str not in change.allowed_values:
+            raise ProposalValidationError(
+                f"Edited value for '{change.label}' must be one of the allowed options."
+            )
+        return cleaned_str
+    if vk == "number":
+        if raw_edit is None:
+            if change.nullable:
+                return None
+            raise ProposalValidationError(f"Edited value for '{change.label}' cannot be empty.")
+        if isinstance(raw_edit, bool) or not isinstance(raw_edit, (int, float)):
+            raise ProposalValidationError(f"Edited value for '{change.label}' must be a valid number.")
+        num = float(raw_edit)
+        if not math.isfinite(num):
+            raise ProposalValidationError(f"Edited value for '{change.label}' must be a finite number.")
+        if change.min_value is not None and num < float(change.min_value):
+            raise ProposalValidationError(
+                f"Edited value for '{change.label}' cannot be less than {change.min_value}."
+            )
+        if change.max_value is not None and num > float(change.max_value):
+            raise ProposalValidationError(
+                f"Edited value for '{change.label}' cannot exceed {change.max_value}."
+            )
+        if isinstance(raw_edit, int) and (
+            isinstance(change.after, int) or isinstance(change.before, int)
+        ):
+            return raw_edit
+        return int(num) if (num.is_integer() and isinstance(change.after, int)) else raw_edit
     if vk == "boolean":
         if not isinstance(raw_edit, bool):
             raise ProposalValidationError(f"Edited value for '{change.label}' must be a boolean.")

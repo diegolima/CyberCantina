@@ -111,6 +111,11 @@ class ComposedRepoFacade:
         return self.system_prompts.reset_all_system_prompt_overrides()
 
     # ------------------------------------------------------------------ User Model Settings
+    def get_user_model_settings_with_meta(
+        self, user_id: str
+    ) -> tuple[UserModelSettingsPayload | None, str | None]:
+        return self.user_model_settings.get_user_model_settings_with_meta(user_id)
+
     def get_user_model_settings(self, user_id: str) -> UserModelSettingsPayload | None:
         return self.user_model_settings.get_user_model_settings(user_id)
 

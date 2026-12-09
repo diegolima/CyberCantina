@@ -752,6 +752,11 @@ erDiagram
 | `backend/app/engine/workspace_gm/availability.py` | Effective GM model availability evaluator for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/character_proposal_collections.py` | Collection build/apply helpers for Character sparse-patch proposals (items, voice_anchors, memory_shards). |
 | `backend/app/engine/workspace_gm/character_proposals.py` | Character sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/config_proposal_admin.py` | Admin global configuration proposal builder and atomic applier. |
+| `backend/app/engine/workspace_gm/config_proposal_common.py` | Shared snapshot hashing, hard blocklist, and typed validators for Workspace Neuromancer config proposals. |
+| `backend/app/engine/workspace_gm/config_proposal_routing.py` | Shared situational routing (`model_routing.*`) proposal builder and applier for user & admin scopes. |
+| `backend/app/engine/workspace_gm/config_proposal_user.py` | User settings (`profile_preferences` & `user_model_settings`) proposal builder and atomic applier. |
+| `backend/app/engine/workspace_gm/config_proposals.py` | Unified facade dispatching user and admin configuration proposals and atomic applies. |
 | `backend/app/engine/workspace_gm/config_registry.py` | Role-scoped configuration allowlist and secret/path/admin redaction for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/context_builder.py` | Bounded context assembly, untrusted-asset fencing, and non-tool fallback for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/mentions.py` | Role-scoped `@` mention search across saved library assets, config sections, and mechanics. |

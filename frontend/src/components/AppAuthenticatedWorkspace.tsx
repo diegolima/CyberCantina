@@ -117,6 +117,8 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
     characterInspectorId: catalog.inspectingCharacter?.id ?? null,
     personaEditorId: catalog.editingPersona?.id ?? null,
     notesModalOpen: catalog.showNotesModal,
+    profileModalOpen: auth.showProfileModal,
+    adminModalOpen: auth.showAdminModal,
     refreshWorlds: async () => {
       const wList = await api.listWorlds();
       catalog.setWorlds(wList);
@@ -136,6 +138,20 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
       const nList = await api.listNotes();
       catalog.setNotes(nList);
     },
+    refreshAppSettings: async () => {
+      const cfg = await api.getSettings().catch(() => null);
+      if (cfg) {
+        auth.setAppSettings(cfg);
+      }
+    },
+    refreshProfileModels: async () => {
+      const pm = await api.getProfileModels().catch(() => null);
+      if (pm) {
+        auth.setProfileModels(pm);
+      }
+    },
+    refreshAuthStatus: auth.refreshAuthStatus,
+    refreshWorkspaceGmStatus: () => workspaceGm.refreshStatus(true),
     onWorldSynced: (freshWorld, { oldId, forked }) => {
       if (!freshWorld) return;
       if (catalog.activeWorld?.id === oldId || catalog.activeWorld?.id === freshWorld.id) {
