@@ -660,6 +660,21 @@ CREATE TABLE IF NOT EXISTS gm_chat_messages (
 CREATE INDEX IF NOT EXISTS idx_gm_chat_messages_campaign
     ON gm_chat_messages(campaign_id, anchor_turn_id, created_at);
 
+-- Out-of-campaign Workspace Neuromancer assistant messages (user-scoped)
+CREATE TABLE IF NOT EXISTS workspace_gm_messages (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    active_context_json TEXT NULL,
+    mentions_json TEXT NOT NULL DEFAULT '[]',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    proposals_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_gm_messages_user_created
+    ON workspace_gm_messages(user_id, created_at ASC);
+
 -- User-defined story chapters anchored to contiguous branch turn spans
 CREATE TABLE IF NOT EXISTS campaign_chapters (
     id TEXT PRIMARY KEY,

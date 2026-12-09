@@ -5,6 +5,7 @@ import type { useCampaignShellModals } from "../hooks/useCampaignShellModals";
 import type { useCampaignTurnActions } from "../hooks/useCampaignTurnActions";
 import type { usePwaLifecycle } from "../hooks/usePwaLifecycle";
 import type { useWorkspaceCatalogAndNotes } from "../hooks/useWorkspaceCatalogAndNotes";
+import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
 import type { useNavigationHistory } from "../providers/NavigationHistoryContext";
 import type {
   CampaignStateBundle,
@@ -51,6 +52,9 @@ export interface CampaignModalsHostProps {
   turnActions: ReturnType<typeof useCampaignTurnActions>;
   nav: ReturnType<typeof useNavigationHistory>;
   pwa: ReturnType<typeof usePwaLifecycle>;
+  workspaceGm?: UseWorkspaceGmReturn;
+  onOpenProviders?: () => void;
+  onOpenGuidedSetup?: () => void;
 }
 
 export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
@@ -69,6 +73,9 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
   turnActions,
   nav,
   pwa,
+  workspaceGm,
+  onOpenProviders,
+  onOpenGuidedSetup,
 }) => {
   const liftedCodexCharacters = useMemo(
     () =>
@@ -537,6 +544,9 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         seedUpdateRevision={catalog.seedUpdateRevision}
         onConfirmSeedUpdate={catalog.handleConfirmSeedUpdate}
         onDismissSeedUpdate={catalog.handleDismissSeedUpdate}
+        workspaceGm={workspaceGm}
+        onOpenProviders={onOpenProviders}
+        onOpenGuidedSetup={onOpenGuidedSetup}
       />
 
       <NavigationGuardModal

@@ -1,0 +1,47 @@
+"""Out-of-campaign Global Workspace Neuromancer engine package."""
+
+from __future__ import annotations
+
+from app.engine.workspace_gm.availability import evaluate_workspace_gm_availability
+from app.engine.workspace_gm.config_registry import (
+    CONFIG_SECTIONS,
+    ConfigSectionSpec,
+    get_config_section_spec,
+    list_visible_config_sections,
+    read_config_section,
+)
+from app.engine.workspace_gm.context_builder import (
+    WorkspaceGmPreparedContext,
+    apply_workspace_non_tool_fallback,
+    build_workspace_gm_context,
+    fence_untrusted_asset,
+)
+from app.engine.workspace_gm.mentions import search_workspace_gm_mentions
+from app.engine.workspace_gm.tools import (
+    MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN,
+    MAX_WORKSPACE_GM_TOOL_ROUNDS,
+    build_workspace_gm_tool_definitions,
+    compute_tool_round_max_tokens,
+    execute_workspace_gm_tool,
+    run_workspace_gm_tool_loop,
+)
+
+__all__ = [
+    "CONFIG_SECTIONS",
+    "ConfigSectionSpec",
+    "MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN",
+    "MAX_WORKSPACE_GM_TOOL_ROUNDS",
+    "WorkspaceGmPreparedContext",
+    "apply_workspace_non_tool_fallback",
+    "build_workspace_gm_context",
+    "build_workspace_gm_tool_definitions",
+    "compute_tool_round_max_tokens",
+    "evaluate_workspace_gm_availability",
+    "execute_workspace_gm_tool",
+    "fence_untrusted_asset",
+    "get_config_section_spec",
+    "list_visible_config_sections",
+    "read_config_section",
+    "run_workspace_gm_tool_loop",
+    "search_workspace_gm_mentions",
+]

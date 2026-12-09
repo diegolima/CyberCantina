@@ -1,8 +1,11 @@
 import React, { useState } from "react";
 import { api } from "../api";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
+import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
 import { useTheme } from "../providers/ThemeContext";
 import type { ProfileInitialTab } from "../utils/profilePreferences";
+import { buildSettingsSectionActiveContext } from "../utils/workspaceGmHelpers";
+import { WorkspaceGmTriggerButton } from "./workspaceGm";
 import { AdminModal, ProfileModal } from "./AuthModals";
 import { DeleteConfirmationModal, type DeleteTarget } from "./DeleteConfirmationModal";
 import {
@@ -149,6 +152,9 @@ export interface AppModalsProps {
   seedUpdateRevision: number;
   onConfirmSeedUpdate: (mode: SeedUpdateMode, copyName?: string) => Promise<void>;
   onDismissSeedUpdate: () => Promise<void>;
+  workspaceGm?: UseWorkspaceGmReturn;
+  onOpenProviders?: () => void;
+  onOpenGuidedSetup?: () => void;
 }
 
 export const AppModals: React.FC<AppModalsProps> = ({
@@ -241,10 +247,35 @@ export const AppModals: React.FC<AppModalsProps> = ({
   seedUpdateRevision,
   onConfirmSeedUpdate,
   onDismissSeedUpdate,
+  workspaceGm,
+  onOpenProviders,
+  onOpenGuidedSetup,
 }) => {
   const { invalidateThemeCache, refreshThemes } = useTheme();
   const [showThemeImportModal, setShowThemeImportModal] = useState(false);
   const [appearanceDirty, setAppearanceDirty] = useState(false);
+
+  const renderModalWorkspaceGmTrigger = (
+    context?: Parameters<UseWorkspaceGmReturn["toggleDrawer"]>[0]
+  ) =>
+    workspaceGm ? (
+      <WorkspaceGmTriggerButton
+        variant="modal-header"
+        availability={workspaceGm.availability}
+        isOpen={workspaceGm.isOpen}
+        onClick={() => workspaceGm.toggleDrawer(context ?? null)}
+        onOpenProviders={onOpenProviders}
+        onOpenGuidedSetup={onOpenGuidedSetup}
+      />
+    ) : null;
+
+  const closeAdminModal = () => {
+    setShowAdminModal(false);
+    setAdminInitialOpenWizard?.(false);
+    workspaceGm?.clearActiveContextIfMatch("settings_section");
+    void api.getProfileModels().then(setProfileModels).catch(() => {});
+    void workspaceGm?.refreshStatus(true);
+  };
 
   useOverlayBackHandler({
     id: "seed-update-modal",
@@ -276,7 +307,9 @@ export const AppModals: React.FC<AppModalsProps> = ({
       setShowProfileModal(false);
       setProfileInitialSubTab(undefined);
       setProfileInitialOpenWizard?.(false);
+      workspaceGm?.clearActiveContextIfMatch("settings_section");
       void api.getProfileModels().then(setProfileModels).catch(() => {});
+      void workspaceGm?.refreshStatus(true);
     },
   });
 
@@ -289,11 +322,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
   useOverlayBackHandler({
     id: "admin-modal",
     isOpen: Boolean(showAdminModal && currentUser && currentUser.role === "admin"),
-    onClose: () => {
-      setShowAdminModal(false);
-      setAdminInitialOpenWizard?.(false);
-      void api.getProfileModels().then(setProfileModels).catch(() => {});
-    },
+    onClose: closeAdminModal,
   });
 
   useOverlayBackHandler({
@@ -380,10 +409,19 @@ export const AppModals: React.FC<AppModalsProps> = ({
           worlds={worlds}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
-          onClose={() => setInspectingCharacter(null)}
+          workspaceGmTrigger={renderModalWorkspaceGmTrigger({
+            kind: "character",
+            id: inspectingCharacter.id,
+            label: inspectingCharacter.name,
+          })}
+          onClose={() => {
+            workspaceGm?.clearActiveContextIfMatch("character", inspectingCharacter.id);
+            setInspectingCharacter(null);
+          }}
           onRequestSeedUpdate={(c) => setSeedUpdateTarget({ kind: "character", character: c })}
           onSaved={async (updatedChar, closeModal = true) => {
             if (closeModal) {
+              workspaceGm?.clearActiveContextIfMatch("character", inspectingCharacter.id);
               setInspectingCharacter(null);
             } else {
               setInspectingCharacter(updatedChar);
@@ -405,10 +443,19 @@ export const AppModals: React.FC<AppModalsProps> = ({
           world={inspectingWorld}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
-          onClose={() => setInspectingWorld(null)}
+          workspaceGmTrigger={renderModalWorkspaceGmTrigger({
+            kind: "world",
+            id: inspectingWorld.id,
+            label: inspectingWorld.name,
+          })}
+          onClose={() => {
+            workspaceGm?.clearActiveContextIfMatch("world", inspectingWorld.id);
+            setInspectingWorld(null);
+          }}
           onRequestSeedUpdate={(w) => setSeedUpdateTarget({ kind: "world", world: w })}
           onSaved={async (updatedWorld, closeModal = true) => {
             if (closeModal) {
+              workspaceGm?.clearActiveContextIfMatch("world", inspectingWorld.id);
               setInspectingWorld(null);
             } else {
               setInspectingWorld(updatedWorld);
@@ -437,6 +484,19 @@ export const AppModals: React.FC<AppModalsProps> = ({
           initialTab={profileInitialTab}
           initialSubTab={profileInitialSubTab}
           initialOpenWizard={profileInitialOpenWizard}
+          renderWorkspaceGmTrigger={(activeTab, activePrefTab) =>
+            renderModalWorkspaceGmTrigger(
+              activeTab === "preferences" && activePrefTab === "models"
+                ? buildSettingsSectionActiveContext(
+                    "user_model_settings",
+                    "User Model & Memory Settings"
+                  )
+                : buildSettingsSectionActiveContext(
+                    "profile_preferences",
+                    "Profile Preferences"
+                  )
+            )
+          }
           onClose={requestProfileClose}
           onAppearanceDirtyChange={setAppearanceDirty}
           onOpenImportModal={() => {
@@ -496,11 +556,20 @@ export const AppModals: React.FC<AppModalsProps> = ({
           initialTab={adminInitialTab}
           initialOpenWizard={adminInitialOpenWizard}
           inactiveUserPurgeDays={inactiveUserPurgeDays}
-          onClose={() => {
-            setShowAdminModal(false);
-            setAdminInitialOpenWizard?.(false);
-            void api.getProfileModels().then(setProfileModels).catch(() => {});
-          }}
+          renderWorkspaceGmTrigger={(activeTab) =>
+            renderModalWorkspaceGmTrigger(
+              activeTab === "models" || activeTab === "providers"
+                ? buildSettingsSectionActiveContext(
+                    "gm_settings",
+                    "Global Neuromancer Defaults"
+                  )
+                : buildSettingsSectionActiveContext(
+                    "server_policies",
+                    "Server Access & Upload Policies"
+                  )
+            )
+          }
+          onClose={closeAdminModal}
           onCurrentUserUpdated={async (updated) => {
             setCurrentUser(updated);
             await refreshAuthStatus();
@@ -514,6 +583,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
             setAppSettings(updated);
             void refreshAuthStatus();
             void api.getProfileModels().then(setProfileModels).catch(() => {});
+            void workspaceGm?.refreshStatus(true);
           }}
           onMessagesUpdated={onMessagesUpdated}
         />
@@ -529,7 +599,19 @@ export const AppModals: React.FC<AppModalsProps> = ({
           activeCampaignName={bundle?.campaign?.name}
           activeWorldName={(campaignWorld || activeWorld)?.name}
           activeCharacterName={(campaignCharacter || activeCharacter)?.name}
+          renderWorkspaceGmTrigger={(selectedNote) =>
+            renderModalWorkspaceGmTrigger(
+              selectedNote
+                ? {
+                    kind: "note",
+                    id: selectedNote.id,
+                    label: selectedNote.title || "Untitled Note",
+                  }
+                : null
+            )
+          }
           onClose={() => {
+            workspaceGm?.clearActiveContextIfMatch("note");
             setShowNotesModal(false);
             setNotesModalInitialId(undefined);
           }}
@@ -545,7 +627,17 @@ export const AppModals: React.FC<AppModalsProps> = ({
           isDefault={Boolean(editingPersona && activePersona?.id === editingPersona.id)}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
+          workspaceGmTrigger={renderModalWorkspaceGmTrigger(
+            editingPersona
+              ? {
+                  kind: "persona",
+                  id: editingPersona.id,
+                  label: editingPersona.name,
+                }
+              : null
+          )}
           onClose={() => {
+            workspaceGm?.clearActiveContextIfMatch("persona", editingPersona?.id);
             setShowPersonaModal(false);
             setEditingPersona(null);
           }}
@@ -557,6 +649,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
               handleSetDefaultPersona(savedPersona);
             }
             if (closeModal) {
+              workspaceGm?.clearActiveContextIfMatch("persona", editingPersona?.id);
               setShowPersonaModal(false);
               setEditingPersona(null);
             } else {
@@ -575,6 +668,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
                 localStorage.removeItem(DEFAULT_PERSONA_STORAGE_KEY);
               } catch {}
             }
+            workspaceGm?.clearActiveContextIfMatch("persona", editingPersona?.id);
             setShowPersonaModal(false);
             setEditingPersona(null);
           }}

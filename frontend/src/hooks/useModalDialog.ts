@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef } from "react";
+import {
+  type DialogStackEntry,
+  isTopDialogEntry,
+  shouldAllowCompanionTabPassthrough,
+} from "../utils/workspaceGmHelpers";
 
-const openDialogStack: string[] = [];
+const openDialogStack: DialogStackEntry[] = [];
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -32,13 +37,14 @@ export interface UseModalDialogOptions {
   isOpen?: boolean;
   onClose?: () => void;
   disableEscape?: boolean;
+  companion?: boolean;
   dialogRef: React.RefObject<HTMLElement | null>;
 }
 
 /**
  * Stack-aware, SSR-safe dialog accessibility hook:
  * - Maintains a module-level stack so nested dialogs never fight over focus or Escape.
- * - Traps Tab / Shift+Tab within the topmost dialog.
+ * - Traps Tab / Shift+Tab within the topmost dialog (allowing companion drawer passthrough when topmost).
  * - Routes Escape to `onClose` for the topmost dialog (unless `disableEscape`).
  * - Restores focus to the triggering element on close.
  */
@@ -46,6 +52,7 @@ export function useModalDialog({
   isOpen = true,
   onClose,
   disableEscape = false,
+  companion = false,
   dialogRef,
 }: UseModalDialogOptions): void {
   const dialogId = useId();
@@ -57,7 +64,7 @@ export function useModalDialog({
   useEffect(() => {
     if (!isOpen || typeof document === "undefined") return;
 
-    openDialogStack.push(dialogId);
+    openDialogStack.push({ id: dialogId, companion });
     const previousActive =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -74,7 +81,7 @@ export function useModalDialog({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (openDialogStack[openDialogStack.length - 1] !== dialogId) return;
+      if (!isTopDialogEntry(openDialogStack, dialogId)) return;
       if (e.defaultPrevented) return;
 
       if (e.key === "Escape") {
@@ -87,6 +94,33 @@ export function useModalDialog({
       }
 
       if (e.key !== "Tab") return;
+      const active = document.activeElement;
+      const inCompanionDrawer = Boolean(
+        active instanceof HTMLElement &&
+          active.closest('[data-workspace-gm-drawer="true"]')
+      );
+      if (
+        shouldAllowCompanionTabPassthrough(openDialogStack, inCompanionDrawer)
+      ) {
+        // Companion drawer handles natural Tab flow when it sits above a base modal.
+        if (companion) {
+          const panel = dialogRef.current;
+          if (!panel) return;
+          const focusable = getFocusableElements(panel);
+          if (focusable.length === 0) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          if (e.shiftKey && (active === first || active === panel)) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+
       const panel = dialogRef.current;
       if (!panel) return;
       const focusable = getFocusableElements(panel);
@@ -98,7 +132,6 @@ export function useModalDialog({
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
 
       if (!panel.contains(active)) {
         e.preventDefault();
@@ -122,13 +155,15 @@ export function useModalDialog({
     document.addEventListener("keydown", handleKeyDown, false);
     return () => {
       document.removeEventListener("keydown", handleKeyDown, false);
-      const idx = openDialogStack.lastIndexOf(dialogId);
-      if (idx !== -1) {
-        openDialogStack.splice(idx, 1);
+      for (let idx = openDialogStack.length - 1; idx >= 0; idx -= 1) {
+        if (openDialogStack[idx].id === dialogId) {
+          openDialogStack.splice(idx, 1);
+          break;
+        }
       }
       if (previousActive && previousActive.isConnected) {
         previousActive.focus();
       }
     };
-  }, [dialogId, dialogRef, isOpen]);
+  }, [companion, dialogId, dialogRef, isOpen]);
 }

@@ -42,6 +42,10 @@ export interface ProfileModalProps {
   onAccountReset: () => Promise<void>;
   onAccountDeleted: () => Promise<void>;
   onDefaultsRestored?: () => Promise<void>;
+  renderWorkspaceGmTrigger?: (
+    activeTab: ProfileTopTab,
+    activePrefTab: ProfilePrefSubTab
+  ) => React.ReactNode;
 }
 
 const ProfileModalInner: React.FC<ProfileModalProps> = ({
@@ -61,6 +65,7 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
   onAccountReset,
   onAccountDeleted,
   onDefaultsRestored,
+  renderWorkspaceGmTrigger,
 }) => {
   const [activeTab, setActiveTab] = useState<ProfileTopTab>(() =>
     resolveProfileInitialTab(initialTab)
@@ -134,14 +139,17 @@ const ProfileModalInner: React.FC<ProfileModalProps> = ({
             <User size={18} color="var(--accent-amber)" />
             User Profile &amp; Preferences
           </span>
-          <button
-            type="button"
-            className="btn"
-            onClick={onClose}
-            aria-label="Close User Profile"
-          >
-            <X size={15} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {renderWorkspaceGmTrigger?.(activeTab, activePrefTab)}
+            <button
+              type="button"
+              className="btn"
+              onClick={onClose}
+              aria-label="Close User Profile"
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
         {/* Profile Modal Tabs (Preferences -> Appearance -> Account) */}

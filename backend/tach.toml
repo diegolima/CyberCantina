@@ -209,6 +209,7 @@ depends_on = [
     "app.engine.movement",
     "app.engine.parties",
     "app.engine.telemetry",
+    "app.engine.workspace_gm",
     "app.engine.world_clock",
     "app.prompts",
     "app.providers",
@@ -327,6 +328,7 @@ depends_on = [
     "app.engine.routine_extractor",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
+    "app.engine.workspace_gm",
     "app.engine.world_clock",
     "app.prompts",
     "app.schemas",
@@ -459,6 +461,19 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.workspace_gm"
+depends_on = [
+    "app.config",
+    "app.db",
+    "app.engine.game_mechanics",
+    "app.engine.gm_talk",
+    "app.engine.llm_client",
+    "app.providers",
+    "app.schemas",
+    "app.security",
+]
+
+[[modules]]
 path = "app.wizards"
 depends_on = [
     "app.config",
@@ -521,6 +536,7 @@ depends_on = [
     "app.engine.routine_extractor",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
+    "app.engine.workspace_gm",
     "app.engine.world_clock",
     "app.errors",
     "app.housekeeping",

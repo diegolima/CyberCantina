@@ -153,6 +153,7 @@ export interface WorldInspectorModalProps {
   onOpenPartyModal?: (focusPartyId?: string) => void;
   onSaveWorldToLibrary?: () => void;
   onReturnToStoryMajorEvents?: () => void;
+  workspaceGmTrigger?: React.ReactNode;
 }
 
 export function createInitialWorldGlobalRules(

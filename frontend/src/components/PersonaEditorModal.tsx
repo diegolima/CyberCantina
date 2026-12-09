@@ -49,6 +49,7 @@ interface PersonaEditorModalProps {
   onSaved: (persona: PersonaRecord, closeModal?: boolean) => void;
   onDeleted?: (personaId: string) => Promise<void> | void;
   onSetDefault?: (persona: PersonaRecord) => void;
+  workspaceGmTrigger?: React.ReactNode;
 }
 
 export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
@@ -60,6 +61,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   onSaved,
   onDeleted,
   onSetDefault,
+  workspaceGmTrigger,
 }) => {
   const isDefaultPersonaRecord = Boolean(
     persona?.id?.startsWith("persona_default_") || persona?.id === "persona_default_user"
@@ -67,10 +69,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   const [clonedMode, setClonedMode] = useState(false);
   const isReadOnly = isDefaultPersonaRecord && !clonedMode;
   const isEditing = Boolean(persona) && !clonedMode;
-
   const [activeTab, setActiveTab] = useState<PersonaTab>("base");
-
-  // Base Tab Fields
   const [name, setName] = useState(persona?.name ?? "");
   const [tagline, setTagline] = useState(persona?.tagline ?? "");
   const [species, setSpecies] = useState(persona?.species ?? "Human");
@@ -80,11 +79,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   const [pronouns, setPronouns] = useState(persona?.pronouns ?? "");
   const [personaBio, setPersonaBio] = useState(persona?.persona_bio ?? "");
   const [tags, setTags] = useState<string[]>(persona?.tags ?? []);
-
-  // Appearance Tab Fields
   const [buildAndHeight, setBuildAndHeight] = useState(persona?.build_and_height ?? "");
-
-  // Media Tab Fields
   const [portraitUrl, setPortraitUrl] = useState<string | null>(persona?.portrait_url ?? null);
   const [gallery, setGallery] = useState<GalleryImage[]>(
     persona?.gallery ? JSON.parse(JSON.stringify(persona.gallery)) : []
@@ -418,17 +413,13 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            className="btn"
-            onClick={requestClose}
-            aria-label="Close modal"
-          >
-            <X size={15} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {workspaceGmTrigger}
+            <button type="button" className="btn" onClick={requestClose} aria-label="Close modal">
+              <X size={15} />
+            </button>
+          </div>
         </div>
-
-        {/* Modal Tabs */}
         <div className="modal-tabs modal-tabs-emerald" role="tablist">
           <button
             type="button"

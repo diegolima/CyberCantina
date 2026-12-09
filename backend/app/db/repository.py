@@ -59,6 +59,7 @@ from app.db.subrepos import (
     SystemPromptsRepo,
     ThemesRepo,
     UserModelSettingsRepo,
+    WorkspaceGmRepo,
 )
 from app.db.vector_store import embed_text, embed_texts
 
@@ -106,6 +107,7 @@ class CantinaRepository(
         self.notes = NotesRepo(self.db)
         self.admin_messages = AdminMessagesRepo(self.db)
         self.gm_chat = GmChatRepo(self.db)
+        self.workspace_gm = WorkspaceGmRepo(self.db)
         self.themes = ThemesRepo(
             self.db,
             unlink_asset_file=lambda row: self._unlink_asset_file(row),

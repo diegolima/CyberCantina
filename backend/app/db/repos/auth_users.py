@@ -377,9 +377,10 @@ class AuthUsersMixin:
             private_assets = [dict(r) for r in private_media_rows]
             conn.execute("DELETE FROM media_assets WHERE owner_id = ? AND is_public = 0", (user_id,))
 
-            # 4. Delete user private notes, personas, and custom UI themes (resetting active theme)
+            # 4. Delete user private notes, workspace GM chat history, personas, and custom UI themes (resetting active theme)
             persona_media_refs = self.list_user_persona_media_files(user_id)
             conn.execute("DELETE FROM user_notes WHERE owner_id = ?", (user_id,))
+            conn.execute("DELETE FROM workspace_gm_messages WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM personas WHERE owner_id = ?", (user_id,))
             conn.execute("DELETE FROM user_themes WHERE owner_id = ?", (user_id,))
             conn.execute(

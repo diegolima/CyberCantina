@@ -19,21 +19,7 @@ import {
 import { api } from "../../api";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
-import {
-  CharacterBaseTab,
-  CharacterAppearanceTab,
-  CharacterPersonalityTab,
-  CharacterVoiceTab,
-  CharacterUnsupportedTab,
-  CharacterBaseData,
-  CharacterAppearanceData,
-  CharacterPersonalityData,
-  CharacterVoiceData,
-  appendLegacyBio,
-  buildUnsupportedFieldsState,
-  filterRemainingUnsupportedFields,
-  mergeUniqueDistinctiveFeatures,
-} from ".";
+import { CharacterBaseTab, CharacterAppearanceTab, CharacterPersonalityTab, CharacterVoiceTab, CharacterUnsupportedTab, CharacterBaseData, CharacterAppearanceData, CharacterPersonalityData, CharacterVoiceData, appendLegacyBio, buildUnsupportedFieldsState, filterRemainingUnsupportedFields, mergeUniqueDistinctiveFeatures } from ".";
 import type {
   AppSettings,
   CharacterRecord,
@@ -61,6 +47,7 @@ interface CharacterInspectorModalProps {
   onClose: () => void;
   onSaved: (updated: CharacterRecord, closeModal?: boolean) => void;
   onRequestSeedUpdate?: (character: CharacterRecord) => void;
+  workspaceGmTrigger?: React.ReactNode;
 }
 
 type CharacterTab =
@@ -83,6 +70,7 @@ export const CharacterInspectorModal: React.FC<
   onClose,
   onSaved,
   onRequestSeedUpdate,
+  workspaceGmTrigger,
 }) => {
   const [activeTab, setActiveTab] = useState<CharacterTab>("base");
   const [name, setName] = useState(character.name);
@@ -649,9 +637,12 @@ export const CharacterInspectorModal: React.FC<
               </div>
             )}
           </div>
-          <button type="button" className="btn" onClick={requestClose} aria-label="Close modal">
-            <X size={15} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {workspaceGmTrigger}
+            <button type="button" className="btn" onClick={requestClose} aria-label="Close modal">
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
         {!viewingHistory &&

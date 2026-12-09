@@ -12,6 +12,7 @@ from app.db.subrepos.prompt_presets import PromptPresetsRepo
 from app.db.subrepos.system_prompts import SystemPromptsRepo
 from app.db.subrepos.themes import ThemesRepo
 from app.db.subrepos.user_model_settings import UserModelSettingsRepo
+from app.db.subrepos.workspace_gm import WorkspaceGmRepo
 
 __all__ = [
     "AdminMessagesRepo",
@@ -25,4 +26,5 @@ __all__ = [
     "SystemPromptsRepo",
     "ThemesRepo",
     "UserModelSettingsRepo",
+    "WorkspaceGmRepo",
 ]

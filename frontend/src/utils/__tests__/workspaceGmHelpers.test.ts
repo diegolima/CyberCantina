@@ -1,0 +1,233 @@
+import { describe, expect, it } from "vitest";
+import type { LLMProvider, WorkspaceGmStatusResponse } from "../../types";
+import {
+  computeWorkspaceGmAvailability,
+  detectWorkspaceGmMentionTrigger,
+  insertWorkspaceGmMentionToken,
+  isTopDialogEntry,
+  shouldAllowCompanionTabPassthrough,
+  shouldToggleWorkspaceGmShortcut,
+  type DialogStackEntry,
+} from "../workspaceGmHelpers";
+
+function makeStatus(
+  overrides: Partial<WorkspaceGmStatusResponse> = {}
+): WorkspaceGmStatusResponse {
+  return {
+    available: true,
+    reason_code: "ok",
+    detail: "Neuromancer is ready.",
+    gm_model_role: "primary",
+    gm_model_name: "qwen2.5:14b",
+    gm_temperature: 0.5,
+    gm_max_tokens: 1024,
+    gm_tools_enabled: true,
+    provider_id: "prov_1",
+    provider_type: "ollama",
+    provider_transport: "server",
+    relay_connected: false,
+    ...overrides,
+  };
+}
+
+function makeProvider(overrides: Partial<LLMProvider> = {}): LLMProvider {
+  return {
+    id: "prov_1",
+    name: "Test Provider",
+    type: "ollama",
+    scope: "user",
+    owner_id: null,
+    color: "cyan",
+    is_enabled: true,
+    base_url: null,
+    has_bearer_token: false,
+    credential_storage: "server",
+    prompt_cache_ttl: "off",
+    usable: true,
+    unusable_reason: null,
+    cached_models: [],
+    last_probed_at: null,
+    last_error_code: null,
+    version: 1,
+    created_at: "2026-12-09T00:00:00Z",
+    updated_at: "2026-12-09T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("computeWorkspaceGmAvailability", () => {
+  it("gates missing browser credential and suppresses Providers CTA for standard users without BYOP", () => {
+    const res = computeWorkspaceGmAvailability(
+      makeStatus({
+        provider_type: "openrouter",
+        provider_transport: "browser_relay",
+        relay_connected: true,
+      }),
+      {
+        wsState: "connected",
+        allProviders: [
+          makeProvider({
+            type: "openrouter",
+            credential_storage: "browser",
+          }),
+        ],
+        webgpuSupported: true,
+        webgpuError: null,
+        hasBrowserCredential: false,
+        canConfigureProviders: false,
+      }
+    );
+    expect(res.available).toBe(false);
+    expect(res.reasonCode).toBe("provider_auth_error");
+    expect(res.actionKind).toBeNull();
+  });
+
+  it("offers guided_setup action when no model/provider is configured and user can configure providers", () => {
+    const res = computeWorkspaceGmAvailability(
+      makeStatus({
+        available: false,
+        reason_code: "no_model",
+        detail: "No model is configured.",
+      }),
+      {
+        wsState: "idle",
+        allProviders: [],
+        webgpuSupported: null,
+        webgpuError: null,
+        hasBrowserCredential: false,
+        canConfigureProviders: true,
+      }
+    );
+    expect(res.available).toBe(false);
+    expect(res.actionKind).toBe("guided_setup");
+  });
+
+  it("rejects WebGPU when browser reports unsupported", () => {
+    const res = computeWorkspaceGmAvailability(
+      makeStatus({
+        provider_type: "webgpu",
+        provider_transport: "browser_relay",
+        relay_connected: true,
+      }),
+      {
+        wsState: "connected",
+        allProviders: [makeProvider({ type: "webgpu" })],
+        webgpuSupported: false,
+        webgpuError: "No WebGPU adapter",
+        hasBrowserCredential: false,
+        canConfigureProviders: true,
+      }
+    );
+    expect(res.available).toBe(false);
+    expect(res.reasonCode).toBe("provider_unusable");
+    expect(res.reasonDetail).toContain("No WebGPU adapter");
+  });
+});
+
+describe("shouldToggleWorkspaceGmShortcut", () => {
+  it("matches Alt+Shift+N on non-editable targets and ignores inputs or blocked dialogs", () => {
+    expect(
+      shouldToggleWorkspaceGmShortcut({
+        key: "N",
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        target: { tagName: "DIV" },
+      })
+    ).toBe(true);
+
+    expect(
+      shouldToggleWorkspaceGmShortcut({
+        key: "n",
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        target: { tagName: "TEXTAREA" },
+      })
+    ).toBe(false);
+
+    expect(
+      shouldToggleWorkspaceGmShortcut({
+        key: "N",
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        target: { tagName: "DIV", isContentEditable: true },
+      })
+    ).toBe(false);
+
+    expect(
+      shouldToggleWorkspaceGmShortcut({
+        key: "N",
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        target: {
+          tagName: "DIV",
+          closest: () => ({}),
+        },
+      })
+    ).toBe(false);
+  });
+});
+
+describe("useModalDialog companion stack precedence", () => {
+  it("allows companion Tab passthrough over a base modal and gives Escape precedence to topmost blocking dialog", () => {
+    const stackWithDrawerTop: DialogStackEntry[] = [
+      { id: "world_modal", companion: false },
+      { id: "workspace_gm", companion: true },
+    ];
+    expect(isTopDialogEntry(stackWithDrawerTop, "workspace_gm")).toBe(true);
+    expect(isTopDialogEntry(stackWithDrawerTop, "world_modal")).toBe(false);
+    expect(
+      shouldAllowCompanionTabPassthrough(stackWithDrawerTop, true)
+    ).toBe(true);
+
+    // Higher-priority blocking confirmation opened after the drawer takes precedence
+    const stackWithConfirmTop: DialogStackEntry[] = [
+      { id: "world_modal", companion: false },
+      { id: "workspace_gm", companion: true },
+      { id: "delete_confirm", companion: false },
+    ];
+    expect(isTopDialogEntry(stackWithConfirmTop, "delete_confirm")).toBe(true);
+    expect(isTopDialogEntry(stackWithConfirmTop, "workspace_gm")).toBe(false);
+    expect(
+      shouldAllowCompanionTabPassthrough(stackWithConfirmTop, true)
+    ).toBe(false);
+  });
+});
+
+describe("workspace @mention trigger & insertion", () => {
+  it("detects @browse, @settings:, and @search modes and pins candidates", () => {
+    expect(detectWorkspaceGmMentionTrigger("Check @", 7)?.mode).toBe("browse");
+    const cat = detectWorkspaceGmMentionTrigger("Inspect @settings:chloro", 24);
+    expect(cat?.mode).toBe("category");
+    expect(cat?.category).toBe("settings");
+    expect(cat?.query).toBe("chloro");
+
+    const inserted = insertWorkspaceGmMentionToken(
+      "Inspect @settings:chloro",
+      cat!,
+      {
+        kind: "settings_section",
+        id: "chloromancer_settings",
+        label: "Chloromancer Housekeeping Schedule",
+      },
+      []
+    );
+    expect(inserted.nextText).toContain(
+      "@Chloromancer Housekeeping Schedule "
+    );
+    expect(inserted.nextMentions).toEqual([
+      {
+        kind: "settings_section",
+        id: "chloromancer_settings",
+        label: "Chloromancer Housekeeping Schedule",
+      },
+    ]);
+  });
+});

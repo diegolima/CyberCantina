@@ -94,6 +94,7 @@ export interface HomeScreenProps {
     preassignedId?: string,
     mediaWarning?: string | null
   ) => void;
+  workspaceGmTrigger?: React.ReactNode;
 }
 
 interface HomeCardProps {
@@ -282,6 +283,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   canInstallApp = false,
   onInstallApp,
   onOpenCharacterWizardWithDraft,
+  workspaceGmTrigger,
 }) => {
   const relay = useOptionalLocalRelay();
   const { themes, effectiveTheme, refreshThemes } = useTheme();
@@ -486,8 +488,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <span className="home-nav-btn-label">Install App</span>
             </button>
           )}
-
-          {/* Notes button */}
+          {workspaceGmTrigger}
           <button
             type="button"
             className="home-nav-btn"
@@ -505,8 +506,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <span className="home-nav-badge">{notesCount}</span>
             )}
           </button>
-
-          {/* Admin area button (role-gated) */}
           {currentUser?.role === "admin" && (
             <button
               type="button"
@@ -519,8 +518,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <span className="home-nav-btn-label">Admin Area</span>
             </button>
           )}
-
-          {/* User profile widget */}
           {currentUser && (
             <button
               type="button"

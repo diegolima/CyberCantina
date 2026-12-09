@@ -97,10 +97,13 @@ export function resolvePanelLayoutState({
  */
 export function getShellClassNames(
   state: PanelLayoutState,
-  hasCampaign: boolean
+  hasCampaign: boolean,
+  workspaceGmOpen = false
 ): string {
   if (!hasCampaign) {
-    return "studio-shell no-campaign";
+    return workspaceGmOpen
+      ? "studio-shell no-campaign app-shell--workspace-gm-open"
+      : "studio-shell no-campaign";
   }
   const classes = ["studio-shell"];
   if (state.leftMode === "rail") {
@@ -114,6 +117,9 @@ export function getShellClassNames(
     classes.push("studio-shell--inspector-hidden");
   } else if (state.rightMode === "overlay") {
     classes.push("studio-shell--right-overlay");
+  }
+  if (workspaceGmOpen) {
+    classes.push("app-shell--workspace-gm-open");
   }
   return classes.join(" ");
 }

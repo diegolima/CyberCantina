@@ -1848,9 +1848,13 @@
       "keywords": [
         "neuromancer",
         "gm talk",
+        "workspace neuromancer",
+        "alt+shift+n",
         "ooc",
         "/gm",
         "@mechanics",
+        "@worlds",
+        "@settings",
         "game rules",
         "draft codex",
         "agentic tools",
@@ -1861,29 +1865,35 @@
         "get_movement_plans",
         "propose_movement_plan"
       ],
-      "in_one_line": "Neuromancer is your out-of-character GM assistant for recapping turns, querying lore, checking CyberCantina rules via @mechanics, and drafting human-confirmed Codex entries or NPC movement plans.",
+      "in_one_line": "Neuromancer is your out-of-character GM assistant inside campaigns (recaps, Codex & schedules via /gm) and your global Workspace companion on the Home screen and workspace/settings modals (Alt+Shift+N).",
       "scales": [
         {
           "label": "/gm [question]",
           "range_or_tag": "Aliases: /neuromancer",
-          "meaning": "Opens the ~50% slide-out drawer above the composer (or sends an OOC question immediately without spending a turn)."
+          "meaning": "Opens Campaign GM Talk above the composer without spending a turn."
         },
         {
-          "label": "Spoiler Boundary",
-          "range_or_tag": "Tracks GM Mode",
-          "meaning": "Spoiler-Safe hides unrevealed secrets, unvisited areas, secret routine stops/rationales, and NPC private thoughts; GM Mode unlocks full behind-the-scenes visibility."
+          "label": "Workspace Mode",
+          "range_or_tag": "Alt+Shift+N · Home & Modals",
+          "meaning": "Opens the docked right-hand Workspace Neuromancer drawer from Home or World/Character/Persona/Notes/Profile/Admin modals when your effective GM model is configured and healthy."
+        },
+        {
+          "label": "Spoiler & RBAC Boundary",
+          "range_or_tag": "Tracks GM Mode & Role",
+          "meaning": "In campaigns, Spoiler-Safe hides unrevealed secrets and secret routine stops while GM Mode unlocks full behind-the-scenes visibility. In Workspace mode, Neuromancer strictly respects your user role and never exposes admin-only settings, credentials, URLs, or another user's assets."
         },
         {
           "label": "GM Agentic Tools (Opt-In)",
           "range_or_tag": "Primary or Clerk Role",
-          "meaning": "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_world_lore_entry and propose_movement_plan cards; can run on Clerk while prose stays on Primary."
+          "meaning": "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_world_lore_entry and propose_movement_plan cards inside campaigns, and role-scoped Workspace read/explain tools across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported)."
         }
       ],
       "how_it_changes": [
-        "Type @ inside GM Mode to browse or live-search Characters, Lore, Locations, Containers, Turns, and Game Mechanics (@mechanics:).",
-        "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
+        "Inside a campaign, type @ inside GM Mode to browse or live-search Characters, Lore, Locations, Containers, Turns, and Game Mechanics (@mechanics:).",
+        "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; inside campaigns, mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
         "Ask Neuromancer to inspect active routes, routines, appointments, and paused in-party schedules (get_movement_plans) or stage a new Route with per-stop linger (and optional one-shot 'Depart next turn' flag), a weekday-aware Routine, dated Appointments, or targeted clearing (clear / clear_route / clear_routine / clear_appointments via propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply (with GM-Mode enforcement when secret venues are redacted).",
-        "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card."
+        "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card.",
+        "Outside campaigns (or from Notes, Profile, or Admin during a session), click the Neuromancer compass button or press Alt+Shift+N to open Workspace Neuromancer with separate persistent history, active-modal context pinning, and @worlds:, @characters:, @personas:, @notes:, @settings:, and @mechanics: mentions."
       ],
       "effect_on_play": [
         "Conversations with Neuromancer never advance the World Clock, mutate CARE states, or add story turns.",

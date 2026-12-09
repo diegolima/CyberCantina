@@ -9,6 +9,10 @@ import { LiveInspector } from "./components/LiveInspector";
 import { NotesFlyout } from "./components/NotesDrawer";
 import { PwaUpdateBanner } from "./components/shared/PwaUpdateBanner";
 import { ServerUnreachableScreen } from "./components/shared/ServerUnreachableScreen";
+import {
+  WorkspaceGmDrawer,
+  WorkspaceGmTriggerButton,
+} from "./components/workspaceGm";
 import { countVisibleTimelines } from "./components/story/branchGraphLayout";
 import { useAppAuthAndBootstrap } from "./hooks/useAppAuthAndBootstrap";
 import { useCampaignShellModals } from "./hooks/useCampaignShellModals";
@@ -17,6 +21,7 @@ import { usePwaLifecycle } from "./hooks/usePwaLifecycle";
 import { useResponsiveCampaignLayout } from "./hooks/useResponsiveCampaignLayout";
 import { useVisualViewport } from "./hooks/useVisualViewport";
 import { useWorkspaceCatalogAndNotes } from "./hooks/useWorkspaceCatalogAndNotes";
+import { useWorkspaceGm } from "./hooks/useWorkspaceGm";
 import { LocalRelayProvider } from "./providers/LocalRelayContext";
 import {
   NavigationHistoryProvider,
@@ -26,6 +31,7 @@ import { ThemeProvider } from "./providers/ThemeContext";
 import type {
   CampaignStateBundle,
   CharacterRecord,
+  UserProfile,
   WorldRecord,
 } from "./types";
 import {
@@ -228,7 +234,128 @@ const AppShell: React.FC = () => {
         canEditWebGpuModel={auth.webgpuEditPermissions.canEditWebGpuModel}
         onSwitchWebGpuModel={auth.handleSwitchWebGpuModel}
       >
-        <div className={getShellClassNames(layout, Boolean(bundle))}>
+        <AppAuthenticatedWorkspace
+          currentUser={auth.currentUser}
+          bundle={bundle}
+          setBundle={setBundle}
+          campaignWorld={campaignWorld}
+          setCampaignWorld={setCampaignWorld}
+          campaignCharacter={campaignCharacter}
+          setCampaignCharacter={setCampaignCharacter}
+          campaignParticipants={campaignParticipants}
+          activeLeafTurn={activeLeafTurn}
+          isCampaignMutatingLocked={isCampaignMutatingLocked}
+          catalog={catalog}
+          auth={auth}
+          layout={layout}
+          shellModals={shellModals}
+          turnActions={turnActions}
+          nav={nav}
+          pwa={pwa}
+          storyMetrics={storyMetrics}
+          showNotesFlyout={showNotesFlyout}
+          setShowNotesFlyout={setShowNotesFlyout}
+        />
+      </LocalRelayProvider>
+    </ThemeProvider>
+  );
+};
+
+interface AppAuthenticatedWorkspaceProps {
+  currentUser: UserProfile;
+  bundle: CampaignStateBundle | null;
+  setBundle: React.Dispatch<React.SetStateAction<CampaignStateBundle | null>>;
+  campaignWorld: WorldRecord | null;
+  setCampaignWorld: React.Dispatch<React.SetStateAction<WorldRecord | null>>;
+  campaignCharacter: CharacterRecord | null;
+  setCampaignCharacter: React.Dispatch<
+    React.SetStateAction<CharacterRecord | null>
+  >;
+  campaignParticipants: CharacterRecord[];
+  activeLeafTurn: CampaignStateBundle["active_branch_turns"][number] | null;
+  isCampaignMutatingLocked: boolean;
+  catalog: ReturnType<typeof useWorkspaceCatalogAndNotes>;
+  auth: ReturnType<typeof useAppAuthAndBootstrap>;
+  layout: ReturnType<typeof useResponsiveCampaignLayout>;
+  shellModals: ReturnType<typeof useCampaignShellModals>;
+  turnActions: ReturnType<typeof useCampaignTurnActions>;
+  nav: ReturnType<typeof useNavigationHistory>;
+  pwa: ReturnType<typeof usePwaLifecycle>;
+  storyMetrics: {
+    timelineCount: number;
+    chapterCount: number;
+    storyAttention: boolean;
+  };
+  showNotesFlyout: boolean;
+  setShowNotesFlyout: React.Dispatch<React.SetStateAction<boolean>>;
+}
+
+function AppAuthenticatedWorkspace({
+  currentUser,
+  bundle,
+  setBundle,
+  campaignWorld,
+  setCampaignWorld,
+  campaignCharacter,
+  setCampaignCharacter,
+  campaignParticipants,
+  activeLeafTurn,
+  isCampaignMutatingLocked,
+  catalog,
+  auth,
+  layout,
+  shellModals,
+  turnActions,
+  nav,
+  pwa,
+  storyMetrics,
+  showNotesFlyout,
+  setShowNotesFlyout,
+}: AppAuthenticatedWorkspaceProps) {
+  const allowUserProviders = Boolean(
+    auth.profileModels?.allow_user_providers ??
+      auth.appSettings?.allow_user_providers
+  );
+  const handleOpenProviders = useCallback(() => {
+    if (currentUser.role === "admin") {
+      auth.setAdminInitialTab("providers");
+      auth.setAdminInitialOpenWizard(false);
+      auth.setShowAdminModal(true);
+    } else {
+      auth.setProfileInitialTab("preferences");
+      auth.setProfileInitialSubTab("providers");
+      auth.setProfileInitialOpenWizard(false);
+      auth.setShowProfileModal(true);
+    }
+  }, [auth, currentUser.role]);
+  const handleOpenGuidedSetup = useCallback(() => {
+    if (currentUser.role === "admin") {
+      auth.setAdminInitialTab("providers");
+      auth.setAdminInitialOpenWizard(true);
+      auth.setShowAdminModal(true);
+    } else {
+      auth.setProfileInitialTab("preferences");
+      auth.setProfileInitialSubTab("providers");
+      auth.setProfileInitialOpenWizard(true);
+      auth.setShowProfileModal(true);
+    }
+  }, [auth, currentUser.role]);
+
+  const workspaceGm = useWorkspaceGm({
+    currentUser,
+    profileModels: auth.profileModels,
+    appSettings: auth.appSettings,
+    allowUserProviders,
+  });
+
+  return (
+        <div
+          className={getShellClassNames(
+            layout,
+            Boolean(bundle),
+            workspaceGm.isOpen
+          )}
+        >
           {bundle && layout.showBackdrop && (
             <div
               className="drawer-backdrop"
@@ -284,7 +411,7 @@ const AppShell: React.FC = () => {
             notes={catalog.notes}
             showNotesFlyout={showNotesFlyout}
             setShowNotesFlyout={setShowNotesFlyout}
-            currentUser={auth.currentUser}
+            currentUser={currentUser}
             singleUserMode={auth.singleUserMode}
             setNotesModalInitialId={catalog.setNotesModalInitialId}
             setShowNotesModal={catalog.setShowNotesModal}
@@ -436,35 +563,20 @@ const AppShell: React.FC = () => {
                 auth.setAdminInitialOpenWizard(false);
                 auth.setShowAdminModal(true);
               }}
-              onOpenProviders={() => {
-                if (auth.currentUser?.role === "admin") {
-                  auth.setAdminInitialTab("providers");
-                  auth.setAdminInitialOpenWizard(false);
-                  auth.setShowAdminModal(true);
-                } else {
-                  auth.setProfileInitialTab("preferences");
-                  auth.setProfileInitialSubTab("providers");
-                  auth.setProfileInitialOpenWizard(false);
-                  auth.setShowProfileModal(true);
-                }
-              }}
-              onOpenGuidedSetup={() => {
-                if (auth.currentUser?.role === "admin") {
-                  auth.setAdminInitialTab("providers");
-                  auth.setAdminInitialOpenWizard(true);
-                  auth.setShowAdminModal(true);
-                } else {
-                  auth.setProfileInitialTab("preferences");
-                  auth.setProfileInitialSubTab("providers");
-                  auth.setProfileInitialOpenWizard(true);
-                  auth.setShowProfileModal(true);
-                }
-              }}
+              onOpenProviders={handleOpenProviders}
+              onOpenGuidedSetup={handleOpenGuidedSetup}
+              workspaceGmTrigger={
+                <WorkspaceGmTriggerButton
+                  variant="home"
+                  availability={workspaceGm.availability}
+                  isOpen={workspaceGm.isOpen}
+                  onClick={() => workspaceGm.toggleDrawer()}
+                  onOpenProviders={handleOpenProviders}
+                  onOpenGuidedSetup={handleOpenGuidedSetup}
+                />
+              }
               effectiveActorModel={auth.effectiveActorModel}
-              allowUserProviders={Boolean(
-                auth.profileModels?.allow_user_providers ??
-                  auth.appSettings?.allow_user_providers
-              )}
+              allowUserProviders={allowUserProviders}
               onOpenNotes={() => {
                 catalog.setNotesModalInitialId(undefined);
                 catalog.setShowNotesModal(true);
@@ -607,12 +719,61 @@ const AppShell: React.FC = () => {
             turnActions={turnActions}
             nav={nav}
             pwa={pwa}
+            workspaceGm={workspaceGm}
+            onOpenProviders={handleOpenProviders}
+            onOpenGuidedSetup={handleOpenGuidedSetup}
+          />
+          <WorkspaceGmDrawer
+            isOpen={workspaceGm.isOpen}
+            isExpanded={workspaceGm.isExpanded}
+            activeContext={workspaceGm.activeContext}
+            messages={workspaceGm.messages}
+            status={workspaceGm.status}
+            isLoading={workspaceGm.isLoading}
+            isStreaming={workspaceGm.isStreaming}
+            streamingText={workspaceGm.streamingText}
+            streamingSources={workspaceGm.streamingSources}
+            toolStatus={workspaceGm.toolStatus}
+            toolNotice={workspaceGm.toolNotice}
+            error={workspaceGm.error}
+            clearConfirm={workspaceGm.clearConfirm}
+            isClearing={workspaceGm.isClearing}
+            copiedId={workspaceGm.copiedId}
+            expandedSources={workspaceGm.expandedSources}
+            draftText={workspaceGm.draftText}
+            pinnedMentions={workspaceGm.pinnedMentions}
+            mentionTrigger={workspaceGm.mentionTrigger}
+            mentionPopoverOpen={workspaceGm.mentionPopoverOpen}
+            mentionItems={workspaceGm.mentionItems}
+            mentionLoading={workspaceGm.mentionLoading}
+            mentionSelectedIndex={workspaceGm.mentionSelectedIndex}
+            textareaRef={workspaceGm.textareaRef}
+            onClose={workspaceGm.closeDrawer}
+            onToggleExpanded={workspaceGm.toggleExpanded}
+            onClearActiveContext={workspaceGm.clearActiveContext}
+            onClearChat={() => void workspaceGm.handleClearChat()}
+            onCopyMessage={workspaceGm.copyMessage}
+            onToggleSources={workspaceGm.toggleSources}
+            onOpenMechanicsHelp={
+              bundle ? shellModals.handleOpenMechanicsGuide : undefined
+            }
+            onDismissToolNotice={workspaceGm.dismissToolNotice}
+            onDismissError={workspaceGm.dismissError}
+            onSendMessage={() => void workspaceGm.sendMessage()}
+            onStopStreaming={workspaceGm.stopStreaming}
+            onDraftChange={workspaceGm.handleDraftChange}
+            onDraftCursorChange={workspaceGm.handleDraftCursorChange}
+            onSelectCategory={workspaceGm.handleSelectCategory}
+            onSelectCandidate={workspaceGm.handleSelectCandidate}
+            onPopCategoryToBrowse={workspaceGm.handlePopCategoryToBrowse}
+            onDismissMentionPopover={workspaceGm.dismissMentionPopover}
+            onSetMentionSelectedIndex={workspaceGm.setMentionSelectedIndex}
+            onRemovePinnedMention={workspaceGm.handleRemovePinnedMention}
+            onInsertAtTrigger={workspaceGm.insertAtTrigger}
           />
         </div>
-      </LocalRelayProvider>
-    </ThemeProvider>
   );
-};
+}
 
 export const App: React.FC = () => (
   <NavigationHistoryProvider>

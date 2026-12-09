@@ -43,6 +43,7 @@ export interface AdminModalProps {
   onAccountDeleted?: (deletedUserId: string) => Promise<void>;
   onSettingsUpdated?: (updated: AppSettings) => void;
   onMessagesUpdated?: () => Promise<void> | void;
+  renderWorkspaceGmTrigger?: (activeTab: AdminModalTab) => React.ReactNode;
 }
 
 const AdminModalInner: React.FC<AdminModalProps> = ({
@@ -56,6 +57,7 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
   onAccountDeleted,
   onSettingsUpdated,
   onMessagesUpdated,
+  renderWorkspaceGmTrigger,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminModalTab>(
     singleUserMode && initialTab === "communication"
@@ -260,9 +262,12 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
             <UserCog size={18} color="var(--accent-amber)" />
             Admin Settings
           </span>
-          <button type="button" className="btn" onClick={onClose}>
-            <X size={15} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {renderWorkspaceGmTrigger?.(activeTab)}
+            <button type="button" className="btn" onClick={onClose}>
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
         {/* Admin Modal Tabs */}

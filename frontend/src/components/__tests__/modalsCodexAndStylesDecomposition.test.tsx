@@ -432,7 +432,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
     expect(newCampHtml).toContain("Launch Campaign");
   });
 
-  it("verifies styles.css declares @layer ordering, imports all 45 split partials in order, removes legacy files, and keeps every partial <= 900 LOC", async () => {
+  it("verifies styles.css declares @layer ordering, imports all 46 split partials in order, removes legacy files, and keeps every partial <= 900 LOC", async () => {
     const nodeFsSpecifier = "node:fs";
     const fs = (await import(/* @vite-ignore */ nodeFsSpecifier)) as {
       readFileSync: (fileUrl: URL, encoding: "utf-8") => string;
@@ -470,6 +470,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       ["05d-mentions-and-slash.css", "features"],
       ["05b-gm-talk-drawer.css", "features"],
       ["05c-gm-proposals-and-routing.css", "features"],
+      ["05e-workspace-gm-drawer.css", "features"],
       ["06a-inspector-panel-and-lore.css", "features"],
       ["06b-map-links-stance-and-schedule.css", "features"],
       ["07a-modals-forms-and-auth.css", "features"],

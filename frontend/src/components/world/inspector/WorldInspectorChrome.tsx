@@ -32,6 +32,7 @@ export interface WorldInspectorHeaderAndTabsProps {
   onSelectTab: (tab: WorldTab) => void;
   onRequestClose: () => void;
   onRequestSeedUpdate?: (world: WorldRecord) => void;
+  workspaceGmTrigger?: React.ReactNode;
 }
 
 export const WorldInspectorHeaderAndTabs: React.FC<
@@ -53,6 +54,7 @@ export const WorldInspectorHeaderAndTabs: React.FC<
   onSelectTab,
   onRequestClose,
   onRequestSeedUpdate,
+  workspaceGmTrigger,
 }) => (
   <>
     <div className="modal-header">
@@ -90,14 +92,17 @@ export const WorldInspectorHeaderAndTabs: React.FC<
           </span>
         )}
       </span>
-      <button
-        type="button"
-        className="btn"
-        onClick={onRequestClose}
-        aria-label="Close modal"
-      >
-        <X size={15} />
-      </button>
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        {!isCampaignMode && mode === "inspector" ? workspaceGmTrigger : null}
+        <button
+          type="button"
+          className="btn"
+          onClick={onRequestClose}
+          aria-label="Close modal"
+        >
+          <X size={15} />
+        </button>
+      </div>
     </div>
 
     {!isCampaignMode &&

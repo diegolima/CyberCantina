@@ -14,6 +14,7 @@ from app.db.subrepos.prompt_presets import PromptPresetsRepo
 from app.db.subrepos.system_prompts import SystemPromptsRepo
 from app.db.subrepos.themes import ThemesRepo
 from app.db.subrepos.user_model_settings import UserModelSettingsRepo
+from app.db.subrepos.workspace_gm import WorkspaceGmRepo
 from app.schemas.auth import UserModelSettingsPayload
 from app.schemas.chapter import (
     CampaignChapterRecord,
@@ -36,6 +37,12 @@ from app.schemas.prompt import PromptPresetRecord, SystemPromptOverrideRecord
 from app.schemas.theme import ThemeBackgroundSlot, ThemeConfig, ThemeRecord
 from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
 from app.schemas.world import WorldLoreNodeDraft
+from app.schemas.workspace_gm import (
+    WorkspaceGmActiveContext,
+    WorkspaceGmMentionRef,
+    WorkspaceGmMessage,
+    WorkspaceGmSourceRef,
+)
 
 
 class ComposedRepoFacade:
@@ -47,6 +54,7 @@ class ComposedRepoFacade:
     notes: NotesRepo
     admin_messages: AdminMessagesRepo
     gm_chat: GmChatRepo
+    workspace_gm: WorkspaceGmRepo
     themes: ThemesRepo
     prompt_presets: PromptPresetsRepo
     chapters: ChaptersRepo
@@ -326,6 +334,33 @@ class ComposedRepoFacade:
 
     def list_all_gm_messages(self, campaign_id: str) -> list[dict[str, Any]]:
         return self.gm_chat.list_all_gm_messages(campaign_id)
+
+    # ------------------------------------------------------------------ Workspace GM
+    def list_workspace_gm_messages(
+        self, user_id: str, *, limit: int = 100
+    ) -> list[WorkspaceGmMessage]:
+        return self.workspace_gm.list_workspace_gm_messages(user_id, limit=limit)
+
+    def append_workspace_gm_message_pair(
+        self,
+        user_id: str,
+        user_content: str,
+        active_context: WorkspaceGmActiveContext | None,
+        user_mentions: list[WorkspaceGmMentionRef],
+        assistant_content: str,
+        sources: list[WorkspaceGmSourceRef],
+    ) -> tuple[WorkspaceGmMessage, WorkspaceGmMessage]:
+        return self.workspace_gm.append_workspace_gm_message_pair(
+            user_id,
+            user_content,
+            active_context,
+            user_mentions,
+            assistant_content,
+            sources,
+        )
+
+    def clear_workspace_gm_messages(self, user_id: str) -> int:
+        return self.workspace_gm.clear_workspace_gm_messages(user_id)
 
     # ------------------------------------------------------------------ Themes
     def count_theme_asset_references(

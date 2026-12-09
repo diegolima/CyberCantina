@@ -73,6 +73,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     onOpenPartyModal,
     onSaveWorldToLibrary,
     onReturnToStoryMajorEvents,
+    workspaceGmTrigger,
   } = props;
 
   const s = useWorldInspectorState(props);
@@ -109,6 +110,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
           onSelectTab={s.handleSelectTab}
           onRequestClose={s.requestClose}
           onRequestSeedUpdate={onRequestSeedUpdate}
+          workspaceGmTrigger={mode === "inspector" ? workspaceGmTrigger : undefined}
         />
 
         <div className="modal-body">

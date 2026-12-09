@@ -19,6 +19,7 @@ export * from "./persona";
 export * from "./party";
 export * from "./physical";
 export * from "./gm";
+export * from "./workspaceGm";
 export * from "./importExport";
 export * from "./navigation";
 export * from "./pwa";

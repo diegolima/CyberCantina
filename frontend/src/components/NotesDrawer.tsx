@@ -402,6 +402,7 @@ interface NotesModalProps {
   ) => Promise<UserNote | void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onToggleStar: (note: UserNote) => Promise<void>;
+  renderWorkspaceGmTrigger?: (selectedNote: UserNote | null) => React.ReactNode;
 }
 
 export const NotesModal: React.FC<NotesModalProps> = ({
@@ -416,12 +417,11 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   onSaveNote,
   onDeleteNote,
   onToggleStar,
+  renderWorkspaceGmTrigger,
 }) => {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initialSelectedId || null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTagFilter, setSelectedTagFilter] = useState<string | null>(null);
-
-  // Editor form state
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [formTitle, setFormTitle] = useState("");
   const [formContent, setFormContent] = useState("");
@@ -613,7 +613,6 @@ export const NotesModal: React.FC<NotesModalProps> = ({
         className="notes-modal-dialog"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
         <div className="notes-modal-header">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <StickyNote size={20} color="var(--accent-amber)" />
@@ -624,9 +623,14 @@ export const NotesModal: React.FC<NotesModalProps> = ({
               <Lock size={11} /> Private to you • Never seen by AI
             </div>
           </div>
-          <button type="button" className="btn btn-ghost" onClick={requestClose} aria-label="Close modal" title="Close (Esc)">
-            <X size={16} />
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {renderWorkspaceGmTrigger?.(
+              isCreatingNew ? null : (notes.find((n) => n.id === selectedNoteId) ?? null)
+            )}
+            <button type="button" className="btn btn-ghost" onClick={requestClose} aria-label="Close modal" title="Close (Esc)">
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {/* Modal Body: Split Master-Detail Layout */}

@@ -205,6 +205,11 @@
 | `POST` | `/api/wizards/world/commit` | `app.routers.worlds.wizard_commit_world` | `WorldRecord` | `frontend/src/api/worlds.ts` |
 | `POST` | `/api/wizards/world/draft` | `app.routers.worlds.wizard_draft_world` | `WorldWizardDraft` | `frontend/src/api/worlds.ts` |
 | `POST` | `/api/wizards/world/reimagine-map` | `app.routers.worlds.wizard_reimagine_map` | `WorldMapDraft` | `frontend/src/api/worlds.ts` |
+| `POST` | `/api/workspace/gm/chat` | `app.routers.workspace_gm.stream_workspace_gm_chat` | — | `frontend/src/api/workspaceGm.ts` |
+| `GET` | `/api/workspace/gm/mentions` | `app.routers.workspace_gm.search_workspace_gm_mention_candidates` | `WorkspaceGmMentionsResponse` | *(backend-only / test / SSE)* |
+| `DELETE` | `/api/workspace/gm/messages` | `app.routers.workspace_gm.clear_workspace_gm_messages` | `dict` | `frontend/src/api/workspaceGm.ts` |
+| `GET` | `/api/workspace/gm/messages` | `app.routers.workspace_gm.get_workspace_gm_messages` | `WorkspaceGmMessagesResponse` | `frontend/src/api/workspaceGm.ts` |
+| `GET` | `/api/workspace/gm/status` | `app.routers.workspace_gm.get_workspace_gm_status` | `WorkspaceGmStatusResponse` | *(backend-only / test / SSE)* |
 | `GET` | `/api/worlds` | `app.routers.worlds.list_worlds` | `list` | `frontend/src/api/worlds.ts` |
 | `DELETE` | `/api/worlds/{world_id}` | `app.routers.worlds.delete_world` | `dict` | `frontend/src/api/worlds.ts` |
 | `GET` | `/api/worlds/{world_id}` | `app.routers.worlds.get_world` | `WorldRecord` | `frontend/src/api/worlds.ts` |
@@ -288,6 +293,7 @@ erDiagram
     users ||--o{ user_sessions : references
     users ||--o{ user_themes : references
     users ||--o{ webauthn_challenges : references
+    users ||--o{ workspace_gm_messages : references
     media_assets ||--o{ world_media_links : references
     worlds ||--o{ world_media_links : references
     location_nodes ||--o{ world_state_snapshots : references
@@ -336,6 +342,7 @@ erDiagram
 | `chloromancer_runs` | — |
 | `admin_messages` | — |
 | `gm_chat_messages` | `campaigns`, `turn_nodes` |
+| `workspace_gm_messages` | `users` |
 | `campaign_chapters` | `campaigns`, `turn_nodes` |
 | `schema_migrations` | — |
 
@@ -383,6 +390,7 @@ erDiagram
 | `backend/app/db/subrepos/system_prompts.py` | Server-global Admin System Prompt sparse overrides composed sub-repository. |
 | `backend/app/db/subrepos/themes.py` | User UI theme library CRUD, active selection, and background asset refcounting. |
 | `backend/app/db/subrepos/user_model_settings.py` | Per-user model settings persistence composed sub-repository. |
+| `backend/app/db/subrepos/workspace_gm.py` | User-scoped SQLite persistence for out-of-campaign Workspace Neuromancer messages. |
 | `backend/app/db/turn_verbatim.py` | Pure verbatim turn vector specification builder, whisper sanitizer, and missing-turn collector. |
 | `backend/app/db/vector_backfill.py` | Idempotent async vector backfill helpers for turn_verbatim and legacy location Major Events. |
 | `backend/app/db/vector_math.py` | Embedding helpers, lexical TF-IDF activations, MMR, and RRF math. |
@@ -404,6 +412,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0001_prompt_governance_and_system_prompts.py` | Add server-global system_prompt_overrides table and compact custom presets to sparse diffs. |
 | `backend/app/db/migrations/versions/m0002_chapter_actor_profile.py` | Add optional chapter_actor_profile_json column to user_model_settings. |
 | `backend/app/db/migrations/versions/m0003_lore_event_timestamp.py` | Add event_timestamp to lore_nodes and backfill legacy Major Event titles/records. |
+| `backend/app/db/migrations/versions/m0004_workspace_gm_messages.py` | Create workspace_gm_messages table for out-of-campaign Workspace Neuromancer. |
 
 #### `app.db.repos`
 
@@ -732,6 +741,17 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/telemetry.py` | Turn-scoped ContextVar telemetry collector and Context Health classifier. |
 
+#### `app.engine.workspace_gm`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/workspace_gm/__init__.py` | Out-of-campaign Global Workspace Neuromancer engine package. |
+| `backend/app/engine/workspace_gm/availability.py` | Effective GM model availability evaluator for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/config_registry.py` | Role-scoped configuration allowlist and secret/path/admin redaction for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/context_builder.py` | Bounded context assembly, untrusted-asset fencing, and non-tool fallback for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/mentions.py` | Role-scoped `@` mention search across saved library assets, config sections, and mechanics. |
+| `backend/app/engine/workspace_gm/tools.py` | Compact read-only tool definitions, RBAC-enforced executors, and bounded tool loop for Workspace Neuromancer. |
+
 #### `app.engine.world_clock`
 
 | File | Summary |
@@ -810,6 +830,7 @@ erDiagram
 | `backend/app/routers/providers.py` | Provider fleet API: tenant-scoped CRUD, probing, and policy enforcement. |
 | `backend/app/routers/settings.py` | Health, Ollama status, runtime settings, and user model overrides router. |
 | `backend/app/routers/themes.py` | Router for user UI theme library management, activation, and background media uploads. |
+| `backend/app/routers/workspace_gm.py` | Global Workspace Neuromancer REST & SSE streaming routes. |
 | `backend/app/routers/worlds.py` | Worlds and world creation wizard router. |
 
 #### `app.routers.campaign_routes`
@@ -876,6 +897,7 @@ erDiagram
 | `backend/app/schemas/turn/progress_and_episodes.py` | Turn pipeline SSE progress events and episodic chunk schemas. |
 | `backend/app/schemas/turn/records_and_requests.py` | Turn node records, campaign bundles, deltas, and turn submit payloads. |
 | `backend/app/schemas/unsupported.py` | Shared bounded validation helpers for entity unsupported_fields extension containers. |
+| `backend/app/schemas/workspace_gm.py` | Leaf Pydantic v2 schemas for Global Workspace Neuromancer out-of-campaign assistant. |
 | `backend/app/schemas/world/__init__.py` | World settings, spatial topology graph, and lore schemas. |
 | `backend/app/schemas/world/drafts.py` | World wizard seed, LLM output, and topology draft schemas. |
 | `backend/app/schemas/world/edges_and_directions.py` | Edge distance, speed, compass direction, and lore-category normalizers. |
@@ -972,6 +994,7 @@ erDiagram
 | `frontend/src/api/settings.ts` |
 | `frontend/src/api/stream.ts` |
 | `frontend/src/api/themes.ts` |
+| `frontend/src/api/workspaceGm.ts` |
 | `frontend/src/api/worlds.ts` |
 
 #### `components (root)`
@@ -1336,6 +1359,15 @@ erDiagram
 | `frontend/src/components/wizard/WorldWizardModal.tsx` |
 | `frontend/src/components/wizard/genreFallbacks.ts` |
 
+#### `components/workspaceGm`
+
+| File |
+| :--- |
+| `frontend/src/components/workspaceGm/WorkspaceGmDrawer.tsx` |
+| `frontend/src/components/workspaceGm/WorkspaceGmMentionPopover.tsx` |
+| `frontend/src/components/workspaceGm/WorkspaceGmTriggerButton.tsx` |
+| `frontend/src/components/workspaceGm/index.ts` |
+
 #### `components/world`
 
 | File |
@@ -1397,6 +1429,7 @@ erDiagram
 | `frontend/src/hooks/useResponsiveCampaignLayout.ts` |
 | `frontend/src/hooks/useVisualViewport.ts` |
 | `frontend/src/hooks/useWorkspaceCatalogAndNotes.ts` |
+| `frontend/src/hooks/useWorkspaceGm.ts` |
 
 #### `local`
 
@@ -1455,6 +1488,7 @@ erDiagram
 | `frontend/src/types/theme.ts` |
 | `frontend/src/types/turn.ts` |
 | `frontend/src/types/turnDelete.ts` |
+| `frontend/src/types/workspaceGm.ts` |
 | `frontend/src/types/world.ts` |
 
 #### `utils`
@@ -1497,6 +1531,7 @@ erDiagram
 | `frontend/src/utils/unsupportedFields.ts` |
 | `frontend/src/utils/visualViewport.ts` |
 | `frontend/src/utils/webgpuProfileSwitch.ts` |
+| `frontend/src/utils/workspaceGmHelpers.ts` |
 
 #### `vite-env.d`
 

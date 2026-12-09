@@ -54,6 +54,7 @@ from app.routers.personas import media_router as persona_media_router, router as
 from app.routers.prompts import router as prompts_router
 from app.routers.providers import router as providers_router
 from app.routers.settings import router as settings_router
+from app.routers.workspace_gm import router as workspace_gm_router
 from app.routers.worlds import router as worlds_router
 from app.security.log_sanitize import sanitize_log_value
 from app.security.transport import should_emit_hsts
@@ -273,6 +274,7 @@ def create_app() -> FastAPI:
     app_instance.include_router(campaigns_router)
     app_instance.include_router(enrich_router)
     app_instance.include_router(import_export_router)
+    app_instance.include_router(workspace_gm_router)
     return app_instance
 
 

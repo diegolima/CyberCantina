@@ -1,0 +1,300 @@
+/* Workspace Neuromancer Companion Drawer & Global Triggers */
+
+.wgm-trigger-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.wgm-home-trigger:hover:not(:disabled),
+.wgm-modal-trigger:hover:not(:disabled) {
+  border-color: var(--violet-border);
+  background: var(--violet-bg-subtle);
+  color: var(--violet-fg);
+}
+
+.wgm-modal-trigger {
+  padding: 5px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wgm-trigger--active {
+  border-color: var(--violet-border);
+  background: var(--violet-bg);
+  color: var(--violet-fg-soft);
+}
+
+.wgm-trigger--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.wgm-unavailable-info-btn {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wgm-unavailable-info-btn:hover {
+  border-color: var(--violet-border);
+  color: var(--text-primary);
+}
+
+.wgm-unavailable-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 248px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-popover);
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  font-weight: 400;
+}
+
+.wgm-unavailable-text {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-soft);
+  line-height: 1.4;
+}
+
+.wgm-unavailable-admin-hint {
+  margin: 0;
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.wgm-unavailable-action-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  font-size: 0.74rem;
+  border-color: var(--violet-border);
+  color: var(--violet-fg);
+}
+
+.wgm-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--workspace-gm-width, 420px);
+  max-width: 100vw;
+  height: 100vh;
+  height: var(--app-viewport-height, 100dvh);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--violet-border);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wgm-drawer--expanded {
+  width: min(620px, 92vw);
+}
+
+.wgm-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-dark-deep);
+  flex-shrink: 0;
+}
+
+.wgm-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wgm-context-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wgm-context-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  background: var(--violet-bg);
+  border: 1px solid var(--violet-border);
+  color: var(--violet-fg-soft);
+  max-width: 100%;
+}
+
+.wgm-context-kind {
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+}
+
+.wgm-context-clear-btn {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 1px;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.8;
+}
+
+.wgm-context-clear-btn:hover {
+  opacity: 1;
+}
+
+.wgm-advisory-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 14px;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--cyan-fg);
+  background: var(--cyan-bg-subtle);
+  border-bottom: 1px solid var(--cyan-border-subtle);
+  flex-shrink: 0;
+}
+
+.wgm-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+.wgm-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--violet-border-subtle);
+  background: var(--bg-deep);
+  flex-shrink: 0;
+}
+
+.wgm-mention-popover {
+  bottom: calc(100% + 6px);
+  left: 14px;
+  right: 14px;
+}
+
+.wgm-pinned-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.wgm-pinned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wgm-pinned-remove {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.8;
+}
+
+.wgm-pinned-remove:hover {
+  opacity: 1;
+}
+
+.wgm-composer-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  border: 1px solid var(--violet-border-subtle);
+}
+
+.wgm-composer-box:focus-within {
+  border-color: var(--violet-border);
+}
+
+.wgm-textarea {
+  width: 100%;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  outline: none;
+}
+
+.wgm-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wgm-send-btn,
+.wgm-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  font-size: 0.78rem;
+}
+
+.wgm-stop-btn {
+  border-color: var(--rose-border);
+  background: var(--rose-bg-subtle);
+  color: var(--rose-fg);
+}
+
+@media (min-width: 1101px) {
+  .app-shell--workspace-gm-open .home-screen {
+    padding-right: var(--workspace-gm-width, 420px);
+  }
+
+  .app-shell--workspace-gm-open .modal-backdrop {
+    padding-right: calc(var(--workspace-gm-width, 420px) + 12px);
+  }
+}
