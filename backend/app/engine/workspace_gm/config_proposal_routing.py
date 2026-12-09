@@ -51,6 +51,7 @@ def _build_routing_rules_change(
             repo=repo,
             default_actor=app_settings.actor_profile,
             default_clerk=app_settings.clerk_profile,
+            app_settings=app_settings,
         )
         return WorkspaceGmChangeItem(
             change_id=f"chg_{uuid.uuid4().hex[:8]}",
@@ -76,6 +77,7 @@ def _build_routing_rules_change(
             repo=repo,
             default_actor=app_settings.actor_profile,
             default_clerk=app_settings.clerk_profile,
+            app_settings=app_settings,
         )
         return WorkspaceGmChangeItem(
             change_id=f"chg_{uuid.uuid4().hex[:8]}",
@@ -143,7 +145,8 @@ def build_routing_change_item(
         )
     if norm == "model_routing.fallback_rule_id" and op == "set":
         spec = ScalarFieldSpec("Fallback Routing Rule ID", "string", nullable=True)
-        val = validate_scalar_value(spec, raw_val, field_label=spec.label)
+        raw_scalar = validate_scalar_value(spec, raw_val, field_label=spec.label)
+        val = (raw_scalar or "").strip() or None if isinstance(raw_scalar, str) else None
         if val is not None and not any(r.id == val for r in routing.rules):
             raise ProposalValidationError("Fallback rule ID must reference an existing routing rule.")
         return WorkspaceGmChangeItem(
@@ -181,6 +184,7 @@ def build_routing_change_item(
                 user=user,
                 admin_system_only=admin_system_only,
                 repo=repo,
+                app_settings=app_settings,
             )
             before_pair = (
                 {"provider_id": routing.classifier_profile.provider_id, "model": routing.classifier_profile.model}
@@ -242,6 +246,7 @@ def apply_routing_change(
     fallback_classifier: ModelProfile,
     default_actor: ModelProfile,
     default_clerk: ModelProfile,
+    app_settings: AppSettings | None = None,
 ) -> None:
     """Mutate a `ModelRoutingConfig` in place for one validated routing change item."""
     if chg.field_path == "model_routing.enabled":
@@ -252,11 +257,12 @@ def apply_routing_change(
         ))
         return
     if chg.field_path == "model_routing.fallback_rule_id":
-        val = validate_scalar_value(
+        raw_scalar = validate_scalar_value(
             ScalarFieldSpec("Fallback Routing Rule ID", "string", nullable=True),
             eff_val,
             field_label="Fallback Routing Rule ID",
         )
+        val = (raw_scalar or "").strip() or None if isinstance(raw_scalar, str) else None
         if val is not None and not any(r.id == val for r in routing.rules):
             raise ProposalValidationError("Fallback rule ID must reference an existing routing rule.")
         routing.fallback_rule_id = val
@@ -281,6 +287,7 @@ def apply_routing_change(
                 user=user,
                 admin_system_only=admin_system_only,
                 repo=repo,
+                app_settings=app_settings,
             )
             routing.classifier_profile = routing.classifier_profile.model_copy(update=pair)
             return
@@ -300,6 +307,7 @@ def apply_routing_change(
                 repo=repo,
                 default_actor=default_actor,
                 default_clerk=default_clerk,
+                app_settings=app_settings,
             )
             if chg.target_id:
                 rule_obj = rule_obj.model_copy(update={"id": chg.target_id})
@@ -319,6 +327,7 @@ def apply_routing_change(
                 repo=repo,
                 default_actor=default_actor,
                 default_clerk=default_clerk,
+                app_settings=app_settings,
             )
             routing.rules = rules
             return

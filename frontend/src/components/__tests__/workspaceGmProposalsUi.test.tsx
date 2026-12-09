@@ -69,6 +69,23 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
     expect(html).toContain("Select all");
     expect(html).toContain("Apply Selected (2)");
     expect(html).toContain("Dismiss");
+
+    const noteCreateHtml = renderToStaticMarkup(
+      <WorkspaceGmProposalCard
+        messageId="msg_note"
+        proposal={makeProposal({
+          domain: "note",
+          target_kind: "note",
+          operation: "create",
+          target_id: null,
+          target_label: "Session Log",
+          will_fork_cow: true,
+          campaigns_using: 2,
+        })}
+      />
+    );
+    expect(noteCreateHtml).toContain("Session Log");
+    expect(noteCreateHtml).not.toContain("Copy-on-Write copy");
   });
 
   it("renders dirty-modal conflict alert Banner and hides actions when resolved", () => {

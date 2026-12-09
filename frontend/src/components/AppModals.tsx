@@ -528,6 +528,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
           }}
           onAccountReset={async () => {
             invalidateThemeCache();
+            workspaceGm?.resetLocalHistory();
             await refreshThemes();
             await loadWorkspaceData();
           }}

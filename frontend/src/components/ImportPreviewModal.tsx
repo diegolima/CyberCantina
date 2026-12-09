@@ -235,7 +235,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        tabIndex={-1}
+        tabIndex={-1} data-workspace-gm-shortcut-blocked="true"
         className="modal-panel"
         style={{ maxWidth: 680 }}
       >

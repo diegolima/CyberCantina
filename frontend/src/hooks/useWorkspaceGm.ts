@@ -3,12 +3,8 @@ import { workspaceGmApi } from "../api/workspaceGm";
 import { getProviderCredential } from "../local/credentialVault";
 import { useOptionalLocalRelay } from "../providers/LocalRelayContext";
 import type {
-  AppSettings,
-  ProfileModelSettingsResponse,
-  UserProfile,
   WorkspaceGmActiveContext,
   WorkspaceGmActiveContextKind,
-  WorkspaceGmAvailability,
   WorkspaceGmMentionCandidate,
   WorkspaceGmMentionCategory,
   WorkspaceGmMentionRef,
@@ -27,85 +23,11 @@ import {
   shouldToggleWorkspaceGmShortcut,
   syncWorkspacePinnedMentionsWithText,
   WORKSPACE_GM_MENTION_CATEGORIES,
-  type WorkspaceGmMentionTrigger,
 } from "../utils/workspaceGmHelpers";
 import { useOverlayBackHandler } from "./useOverlayBackHandler";
+import type { UseWorkspaceGmOptions, UseWorkspaceGmReturn } from "./workspaceGmTypes";
 
-export interface UseWorkspaceGmOptions {
-  currentUser: UserProfile | null;
-  profileModels: ProfileModelSettingsResponse | null;
-  appSettings: AppSettings | null;
-  allowUserProviders: boolean;
-}
-
-export interface UseWorkspaceGmReturn {
-  isOpen: boolean;
-  isExpanded: boolean;
-  activeContext: WorkspaceGmActiveContext | null;
-  messages: WorkspaceGmMessage[];
-  status: WorkspaceGmStatusResponse | null;
-  availability: WorkspaceGmAvailability;
-  isLoading: boolean;
-  isStreaming: boolean;
-  streamingText: string;
-  streamingSources: WorkspaceGmSourceRef[];
-  streamingProposals: WorkspaceGmProposal[];
-  toolStatus: string | null;
-  toolNotice: string | null;
-  error: string | null;
-  clearConfirm: boolean;
-  isClearing: boolean;
-  copiedId: string | null;
-  expandedSources: Record<string, boolean>;
-  draftText: string;
-  pinnedMentions: WorkspaceGmMentionRef[];
-  mentionTrigger: WorkspaceGmMentionTrigger | null;
-  mentionPopoverOpen: boolean;
-  mentionItems: WorkspaceGmMentionCandidate[];
-  mentionLoading: boolean;
-  mentionSelectedIndex: number;
-  textareaRef: React.RefObject<HTMLTextAreaElement>;
-  openDrawer: (context?: WorkspaceGmActiveContext | null) => void;
-  closeDrawer: () => void;
-  toggleDrawer: (context?: WorkspaceGmActiveContext | null) => void;
-  toggleExpanded: () => void;
-  setActiveContext: (context: WorkspaceGmActiveContext | null) => void;
-  clearActiveContext: () => void;
-  clearActiveContextIfMatch: (
-    kind: WorkspaceGmActiveContextKind,
-    id?: string
-  ) => void;
-  remapActiveContextId: (
-    kind: WorkspaceGmActiveContextKind,
-    oldId: string,
-    newId: string,
-    newLabel?: string
-  ) => void;
-  replaceMessageProposal: (
-    messageId: string,
-    updatedProposal: WorkspaceGmProposal
-  ) => void;
-  refreshStatus: (probe?: boolean) => Promise<void>;
-  sendMessage: (
-    overrideText?: string,
-    overrideMentions?: WorkspaceGmMentionRef[]
-  ) => Promise<void>;
-  stopStreaming: () => void;
-  handleClearChat: () => Promise<void>;
-  copyMessage: (id: string, content: string) => void;
-  toggleSources: (id: string) => void;
-  dismissError: () => void;
-  dismissToolNotice: () => void;
-  setMentionSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
-  handleDraftChange: (nextText: string, cursorPos: number) => void;
-  handleDraftCursorChange: (cursorPos: number) => void;
-  handleSelectCategory: (category: WorkspaceGmMentionCategory) => void;
-  handleSelectCandidate: (candidate: WorkspaceGmMentionCandidate) => void;
-  handlePopCategoryToBrowse: () => boolean;
-  dismissMentionPopover: () => void;
-  handleRemovePinnedMention: (ref: WorkspaceGmMentionRef) => void;
-  insertAtTrigger: () => void;
-}
+export type { UseWorkspaceGmOptions, UseWorkspaceGmReturn } from "./workspaceGmTypes";
 
 export function useWorkspaceGm({
   currentUser,
@@ -170,11 +92,6 @@ export function useWorkspaceGm({
   const canConfigureProviders =
     userRole === "admin" || allowUserProviders;
 
-  const hasBrowserCredential = useMemo(() => {
-    if (!userId || !status?.provider_id) return false;
-    return Boolean(getProviderCredential(userId, status.provider_id));
-  }, [userId, status?.provider_id]);
-
   const availability = useMemo(
     () =>
       computeWorkspaceGmAvailability(status, {
@@ -182,16 +99,18 @@ export function useWorkspaceGm({
         allProviders: relayAllProviders,
         webgpuSupported: relayWebgpuSupported,
         webgpuError: relayWebgpuError,
-        hasBrowserCredential,
+        hasBrowserCredential: Boolean(
+          userId && status?.provider_id && getProviderCredential(userId, status.provider_id)
+        ),
         canConfigureProviders,
       }),
     [
       status,
+      userId,
       relayWsState,
       relayAllProviders,
       relayWebgpuSupported,
       relayWebgpuError,
-      hasBrowserCredential,
       canConfigureProviders,
     ]
   );
@@ -236,39 +155,42 @@ export function useWorkspaceGm({
     }
   }, [userId]);
 
-  // Reset state on user switch/logout
-  useEffect(() => {
+  const resetLocalHistory = useCallback(() => {
     streamAbortRef.current?.abort();
     hasLoadedHistoryRef.current = false;
     setMessages([]);
     setActiveContext(null);
+    setDraftText("");
+    setDraftCursorPos(0);
+    setPinnedMentions([]);
     setStreamingText("");
+    streamingTextRef.current = "";
     setStreamingSources([]);
+    setStreamingProposals([]);
     setToolStatus(null);
     setToolNotice(null);
     setError(null);
+    setClearConfirm(false);
+    setExpandedSources({});
     setIsStreaming(false);
+  }, []);
+
+  // Reset state on user switch/logout
+  useEffect(() => {
+    resetLocalHistory();
     setIsOpen(false);
     if (userId) {
       void refreshStatus(false);
     } else {
       setStatus(null);
     }
-  }, [userId, refreshStatus]);
+  }, [userId, refreshStatus, resetLocalHistory]);
 
   // Refresh availability when effective model settings or relay state change
   useEffect(() => {
     if (!userId) return;
     void refreshStatus(false);
-  }, [
-    userId,
-    profileModels,
-    appSettings,
-    relayWsState,
-    relayAllProviders.length,
-    relayWebgpuSupported,
-    refreshStatus,
-  ]);
+  }, [userId, profileModels, appSettings, relayWsState, relayAllProviders, relayWebgpuSupported, refreshStatus]);
 
   const openDrawer = useCallback(
     (context?: WorkspaceGmActiveContext | null) => {
@@ -292,13 +214,23 @@ export function useWorkspaceGm({
 
   const toggleDrawer = useCallback(
     (context?: WorkspaceGmActiveContext | null) => {
-      if (isOpen) {
-        closeDrawer();
-      } else {
+      if (!isOpen) {
         openDrawer(context);
+        return;
       }
+      if (context !== undefined) {
+        const nextKind = context?.kind ?? null;
+        const nextId = context?.id ?? null;
+        const curKind = activeContext?.kind ?? null;
+        const curId = activeContext?.id ?? null;
+        if (nextKind !== curKind || nextId !== curId) {
+          openDrawer(context);
+          return;
+        }
+      }
+      closeDrawer();
     },
-    [isOpen, closeDrawer, openDrawer]
+    [isOpen, activeContext, closeDrawer, openDrawer]
   );
 
   useOverlayBackHandler({
@@ -316,7 +248,10 @@ export function useWorkspaceGm({
   useEffect(() => {
     if (!userId || typeof window === "undefined") return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!shouldToggleWorkspaceGmShortcut(e)) return;
+      const hasBlockingDialog =
+        typeof document !== "undefined" &&
+        Boolean(document.querySelector('[data-workspace-gm-shortcut-blocked="true"]'));
+      if (!shouldToggleWorkspaceGmShortcut(e, hasBlockingDialog)) return;
       if (!isOpen && !availabilityRef.current.available) return;
       e.preventDefault();
       toggleDrawerRef.current();
@@ -602,6 +537,7 @@ export function useWorkspaceGm({
 
       const ctrl = new AbortController();
       streamAbortRef.current = ctrl;
+      let settled = false;
 
       try {
         await workspaceGmApi.streamWorkspaceGmChat(
@@ -633,6 +569,7 @@ export function useWorkspaceGm({
               setStreamingText(streamingTextRef.current);
             },
             onDone: (done) => {
+              settled = true;
               if (!isMountedRef.current) return;
               setMessages((prev) => [
                 ...prev.filter((m) => m.id !== optimisticUser.id),
@@ -647,6 +584,7 @@ export function useWorkspaceGm({
               setIsStreaming(false);
             },
             onError: (detail) => {
+              settled = true;
               if (!isMountedRef.current) return;
               setMessages((prev) =>
                 prev.filter((m) => m.id !== optimisticUser.id)
@@ -661,6 +599,17 @@ export function useWorkspaceGm({
           },
           ctrl.signal
         );
+        if (!settled && isMountedRef.current) {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
+          if (!ctrl.signal.aborted) {
+            setError("Neuromancer stream ended unexpectedly before completing. Please try again.");
+          }
+          setStreamingText("");
+          streamingTextRef.current = "";
+          setStreamingProposals([]);
+          setToolStatus(null);
+          setIsStreaming(false);
+        }
       } catch (err) {
         if (!isMountedRef.current) return;
         setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
@@ -774,6 +723,7 @@ export function useWorkspaceGm({
     handleClearChat,
     copyMessage,
     toggleSources,
+    resetLocalHistory,
     dismissError,
     dismissToolNotice,
     setMentionSelectedIndex,

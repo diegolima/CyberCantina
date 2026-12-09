@@ -351,6 +351,7 @@ def validate_provider_model_pair(
     user: UserProfile | None,
     admin_system_only: bool,
     repo: CantinaRepository,
+    app_settings: AppSettings | None = None,
 ) -> dict[str, str]:
     """Validate an atomic `{provider_id, model}` object patch without connection secrets."""
     if not isinstance(raw, dict):
@@ -379,6 +380,7 @@ def validate_provider_model_pair(
                 user_id=user.id if user is not None else None,
                 role=role,
                 store=repo.providers,
+                app_settings=app_settings,
             )
         except ProviderUnavailableError as exc:
             raise ProposalValidationError(exc.user_message) from exc
@@ -392,6 +394,7 @@ def _clean_nested_routing_profile(
     user: UserProfile | None,
     admin_system_only: bool,
     repo: CantinaRepository,
+    app_settings: AppSettings | None,
     fallback_profile: ModelProfile,
     require_provider: bool,
 ) -> ModelProfile:
@@ -413,6 +416,7 @@ def _clean_nested_routing_profile(
             user=user,
             admin_system_only=admin_system_only,
             repo=repo,
+            app_settings=app_settings,
         )
     elif require_provider:
         raise ProposalValidationError(f"{role} must specify a valid provider_id and model.")
@@ -428,12 +432,21 @@ def validate_routing_rule_patch(
     repo: CantinaRepository,
     default_actor: ModelProfile,
     default_clerk: ModelProfile,
+    app_settings: AppSettings | None = None,
 ) -> ModelRoutingRule:
     """Shared validation for situational ModelRoutingRule add/update across user & admin scopes."""
     if not isinstance(raw_val, dict):
         raise ProposalValidationError("Routing rule value must be a structured rule object.")
     _scan_nested_forbidden_keys(raw_val)
-    merged: dict[str, Any] = existing_rule.model_dump() if existing_rule is not None else {}
+    _stripped_profile_keys = {"base_url", "api_key", "resolved"}
+    merged: dict[str, Any] = {}
+    if existing_rule is not None:
+        merged = existing_rule.model_dump()
+        for prof_key in ("actor_profile", "clerk_profile"):
+            if isinstance(merged.get(prof_key), dict):
+                merged[prof_key] = {
+                    pk: pv for pk, pv in merged[prof_key].items() if pk not in _stripped_profile_keys
+                }
     allowed_keys = {
         "name",
         "enabled",
@@ -449,21 +462,49 @@ def validate_routing_rule_patch(
         "clerk_profile",
     }
     for k, v in raw_val.items():
-        if k in allowed_keys:
+        if k not in allowed_keys:
+            continue
+        if existing_rule is not None and k == "actor_profile":
+            if v is None:
+                raise ProposalValidationError("Routing actor_profile cannot be null.")
+            if isinstance(v, dict):
+                base_actor = {
+                    pk: pv
+                    for pk, pv in existing_rule.actor_profile.model_dump().items()
+                    if pk not in _stripped_profile_keys
+                }
+                merged["actor_profile"] = {**base_actor, **v}
+            else:
+                merged["actor_profile"] = v
+        elif existing_rule is not None and k == "clerk_profile":
+            if isinstance(v, dict) and existing_rule.clerk_profile is not None:
+                base_clerk = {
+                    pk: pv
+                    for pk, pv in existing_rule.clerk_profile.model_dump().items()
+                    if pk not in _stripped_profile_keys
+                }
+                merged["clerk_profile"] = {**base_clerk, **v}
+            else:
+                merged["clerk_profile"] = v
+        else:
             merged[k] = v
     if existing_rule is not None:
         merged["id"] = existing_rule.id
     actor_raw = merged.get("actor_profile")
-    if actor_raw is not None:
-        merged["actor_profile"] = _clean_nested_routing_profile(
-            actor_raw,
-            role="routing actor",
-            user=user,
-            admin_system_only=admin_system_only,
-            repo=repo,
-            fallback_profile=default_actor,
-            require_provider=False,
-        ).model_dump()
+    if actor_raw is None:
+        raise ProposalValidationError(
+            "Routing rule requires an 'actor_profile' with 'provider_id' and 'model'."
+        )
+    merged["actor_profile"] = _clean_nested_routing_profile(
+        actor_raw,
+        role="routing actor",
+        user=user,
+        admin_system_only=admin_system_only,
+        repo=repo,
+        app_settings=app_settings,
+        fallback_profile=default_actor,
+        require_provider=True,
+    ).model_dump()
     clerk_raw = merged.get("clerk_profile")
     if clerk_raw is not None:
         merged["clerk_profile"] = _clean_nested_routing_profile(
@@ -472,8 +513,9 @@ def validate_routing_rule_patch(
             user=user,
             admin_system_only=admin_system_only,
             repo=repo,
+            app_settings=app_settings,
             fallback_profile=default_clerk,
-            require_provider=False,
+            require_provider=True,
         ).model_dump()
     try:
         rule = ModelRoutingRule.model_validate(merged)

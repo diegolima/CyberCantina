@@ -89,7 +89,10 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
 
       <p className="wgm-proposal-summary">{proposal.summary}</p>
 
-      {isPending && proposal.will_fork_cow && (
+      {isPending &&
+        proposal.operation !== "create" &&
+        Boolean(proposal.target_id) &&
+        proposal.will_fork_cow && (
         <div className="wgm-proposal-cow-banner" role="note">
           <Copy size={13} />
           <span>
@@ -100,7 +103,11 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
         </div>
       )}
 
-      {!isPending && proposal.applied_target_id && proposal.applied_target_id !== proposal.target_id && (
+      {!isPending &&
+        proposal.operation !== "create" &&
+        Boolean(proposal.target_id) &&
+        Boolean(proposal.applied_target_id) &&
+        proposal.applied_target_id !== proposal.target_id && (
         <div className="wgm-proposal-cow-banner" role="note">
           <Copy size={13} />
           <span>Saved to new CoW copy ({proposal.applied_target_id}).</span>

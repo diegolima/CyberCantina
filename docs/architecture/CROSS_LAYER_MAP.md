@@ -1449,6 +1449,7 @@ erDiagram
 | `frontend/src/hooks/useWorkspaceGm.ts` |
 | `frontend/src/hooks/useWorkspaceGmProposals.ts` |
 | `frontend/src/hooks/useWorkspaceModalSync.ts` |
+| `frontend/src/hooks/workspaceGmTypes.ts` |
 
 #### `local`
 

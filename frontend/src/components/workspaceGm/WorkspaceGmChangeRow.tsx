@@ -65,6 +65,9 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
     change.op !== "remove_item" &&
     !isBusy;
   const effAfter = getEffectiveChangeValue(change, editedMap);
+  const [numberDraft, setNumberDraft] = useState<string>(() =>
+    typeof effAfter === "number" && Number.isFinite(effAfter) ? String(effAfter) : ""
+  );
 
   const renderObjectSubfieldEditor = (obj: Record<string, unknown>) => {
     const editableEntries = Object.entries(obj).filter(([key]) =>
@@ -181,10 +184,6 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
 
     if (change.value_kind === "number") {
       const isClearedNull = effAfter === null;
-      const numericVal =
-        typeof effAfter === "number" && Number.isFinite(effAfter)
-          ? effAfter
-          : "";
       const fallbackRestoreVal =
         typeof change.after === "number" && Number.isFinite(change.after)
           ? change.after
@@ -200,13 +199,25 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
             max={change.max_value ?? undefined}
             step="any"
             disabled={Boolean(change.nullable && isClearedNull)}
-            value={numericVal}
+            value={isClearedNull ? "" : numberDraft}
             onChange={(e) => {
-              const raw = e.target.value;
-              if (raw === "") return;
-              const parsed = Number(raw);
+              const nextText = e.target.value;
+              setNumberDraft(nextText);
+              const trimmed = nextText.trim();
+              if (trimmed === "") return;
+              const parsed = Number(trimmed);
               if (Number.isFinite(parsed)) {
                 onUpdateEditedValue(change.change_id, parsed);
+              }
+            }}
+            onBlur={() => {
+              const trimmed = numberDraft.trim();
+              if (trimmed === "" || !Number.isFinite(Number(trimmed))) {
+                setNumberDraft(
+                  typeof effAfter === "number" && Number.isFinite(effAfter)
+                    ? String(effAfter)
+                    : ""
+                );
               }
             }}
           />
@@ -215,12 +226,12 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
               <input
                 type="checkbox"
                 checked={isClearedNull}
-                onChange={(e) =>
-                  onUpdateEditedValue(
-                    change.change_id,
-                    e.target.checked ? null : fallbackRestoreVal
-                  )
-                }
+                onChange={(e) => {
+                  const cleared = e.target.checked;
+                  const nextVal = cleared ? null : fallbackRestoreVal;
+                  setNumberDraft(cleared ? "" : String(fallbackRestoreVal));
+                  onUpdateEditedValue(change.change_id, nextVal);
+                }}
               />
               <span>Clear / Inherit default</span>
             </label>
@@ -284,14 +295,43 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
       );
     }
 
+    const isNullableStringClear = Boolean(change.nullable && effAfter === null);
+    const fallbackStringRestore =
+      typeof change.after === "string"
+        ? change.after
+        : typeof change.before === "string"
+        ? change.before
+        : "";
     return (
       <div className="wgm-prop-editor-box">
         <input
           type="text"
           className="wgm-prop-input"
-          value={typeof effAfter === "string" ? effAfter : String(effAfter ?? "")}
+          disabled={isNullableStringClear}
+          value={
+            isNullableStringClear
+              ? ""
+              : typeof effAfter === "string"
+              ? effAfter
+              : String(effAfter ?? "")
+          }
           onChange={(e) => onUpdateEditedValue(change.change_id, e.target.value)}
         />
+        {change.nullable && (
+          <label className="wgm-prop-sub-check">
+            <input
+              type="checkbox"
+              checked={isNullableStringClear}
+              onChange={(e) =>
+                onUpdateEditedValue(
+                  change.change_id,
+                  e.target.checked ? null : fallbackStringRestore
+                )
+              }
+            />
+            <span>Clear / Inherit default</span>
+          </label>
+        )}
       </div>
     );
   };
@@ -346,7 +386,16 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
           <button
             type="button"
             className="wgm-prop-edit-btn"
-            onClick={() => setIsEditing((prev) => !prev)}
+            onClick={() => {
+              if (!isEditing && change.value_kind === "number") {
+                setNumberDraft(
+                  typeof effAfter === "number" && Number.isFinite(effAfter)
+                    ? String(effAfter)
+                    : ""
+                );
+              }
+              setIsEditing((prev) => !prev);
+            }}
             aria-label={isEditing ? `Finish editing ${change.label}` : `Edit ${change.label}`}
           >
             <Pencil size={11} />

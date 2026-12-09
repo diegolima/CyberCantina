@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.config import AppSettings, persist_settings
+from app.config import MAX_ROUTING_RULES, AppSettings, persist_settings
 from app.db.repository import CantinaRepository
 from app.engine.workspace_gm.config_proposal_common import (
     ADMIN_CHLOROMANCER_SPECS,
@@ -352,6 +352,16 @@ def build_admin_config_proposal(
                     routing=app_settings.model_routing,
                 )
             )
+        added_rules = sum(
+            1 for c in changes if c.field_path == "model_routing.rules" and c.op == "add_item"
+        )
+        removed_rules = sum(
+            1 for c in changes if c.field_path == "model_routing.rules" and c.op == "remove_item"
+        )
+        if len(app_settings.model_routing.rules) + added_rules - removed_rules > MAX_ROUTING_RULES:
+            raise ProposalValidationError(
+                f"Situational routing cannot exceed {MAX_ROUTING_RULES} rules."
+            )
 
     label = _SECTION_LABELS[section_id]
     snap_hash = compute_admin_section_snapshot_hash(section_id, app_settings)
@@ -507,6 +517,7 @@ def apply_admin_config_proposal(
             repo.providers,
             persist=persist_fn,
             confirm_credential_purge=False,
+            strict_revision=True,
         )
     except HTTPException as exc:
         if exc.status_code == 409:

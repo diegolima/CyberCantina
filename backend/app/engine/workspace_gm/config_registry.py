@@ -149,6 +149,7 @@ def _safe_available_providers(
     *,
     user: UserProfile | None,
     admin_system_only: bool,
+    app_settings: AppSettings | None = None,
 ) -> list[dict[str, Any]]:
     """Serialize enabled visible providers strictly without secrets or base URLs."""
     records = list(repo.providers.list_system())
@@ -161,7 +162,10 @@ def _safe_available_providers(
         if admin_system_only:
             if rec.scope != "system":
                 continue
-        elif user is not None and visibility_problem(rec, user.id) is not None:
+        elif (
+            user is not None
+            and visibility_problem(rec, user.id, app_settings=app_settings) is not None
+        ):
             continue
         out.append(
             {
@@ -174,6 +178,39 @@ def _safe_available_providers(
             }
         )
     return out
+
+
+def _safe_routing_summary(cfg: Any, repo: CantinaRepository) -> dict[str, Any]:
+    """Serialize a ModelRoutingConfig cleanly without endpoint URLs or secrets."""
+    if cfg is None:
+        return {
+            "enabled": False,
+            "fallback_rule_id": None,
+            "classifier_profile": None,
+            "rules": [],
+        }
+    return {
+        "enabled": bool(cfg.enabled),
+        "fallback_rule_id": cfg.fallback_rule_id,
+        "classifier_profile": _safe_profile_summary(cfg.classifier_profile, repo),
+        "rules": [
+            {
+                "id": rule.id,
+                "name": rule.name,
+                "enabled": bool(rule.enabled),
+                "condition": rule.condition,
+                "confidence_threshold": rule.confidence_threshold,
+                "fast_trigger_keywords": list(rule.fast_trigger_keywords),
+                "fast_trigger_narrative_modes": list(rule.fast_trigger_narrative_modes),
+                "scope": rule.scope,
+                "cooldown_turns": rule.cooldown_turns,
+                "strict_no_primary_fallback": bool(rule.strict_no_primary_fallback),
+                "actor_profile": _safe_profile_summary(rule.actor_profile, repo),
+                "clerk_profile": _safe_profile_summary(rule.clerk_profile, repo),
+            }
+            for rule in cfg.rules
+        ],
+    }
 
 
 def _safe_profile_summary(
@@ -257,8 +294,12 @@ def _read_user_model_settings(
         "chapter_max_tokens": getattr(eff, "chapter_max_tokens", 4096),
         "chapter_context_size": getattr(eff, "chapter_context_size", None),
         "chapter_temperature": getattr(eff, "chapter_temperature", 0.7),
+        "model_routing": _safe_routing_summary(getattr(eff, "model_routing", None), repo),
         "available_providers": _safe_available_providers(
-            repo, user=user, admin_system_only=False
+            repo,
+            user=user,
+            admin_system_only=False,
+            app_settings=app_settings,
         ),
     }
 
@@ -315,32 +356,11 @@ def _read_admin_section(
     if section_id == "memory_config":
         return app_settings.memory_config.model_dump()
     if section_id == "model_routing":
-        cfg = app_settings.model_routing
-        return {
-            "enabled": cfg.enabled,
-            "fallback_rule_id": cfg.fallback_rule_id,
-            "classifier_profile": _safe_profile_summary(cfg.classifier_profile, repo),
-            "rules": [
-                {
-                    "id": rule.id,
-                    "name": rule.name,
-                    "enabled": rule.enabled,
-                    "condition": rule.condition,
-                    "confidence_threshold": rule.confidence_threshold,
-                    "fast_trigger_keywords": list(rule.fast_trigger_keywords),
-                    "fast_trigger_narrative_modes": list(rule.fast_trigger_narrative_modes),
-                    "scope": rule.scope,
-                    "cooldown_turns": rule.cooldown_turns,
-                    "strict_no_primary_fallback": rule.strict_no_primary_fallback,
-                    "actor_profile": _safe_profile_summary(rule.actor_profile, repo),
-                    "clerk_profile": _safe_profile_summary(rule.clerk_profile, repo),
-                }
-                for rule in cfg.rules
-            ],
-            "available_providers": _safe_available_providers(
-                repo, user=None, admin_system_only=True
-            ),
-        }
+        summary = _safe_routing_summary(app_settings.model_routing, repo)
+        summary["available_providers"] = _safe_available_providers(
+            repo, user=None, admin_system_only=True, app_settings=app_settings
+        )
+        return summary
     if section_id == "server_policies":
         return {
             "allow_self_registration": app_settings.allow_self_registration,

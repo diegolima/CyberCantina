@@ -15,7 +15,16 @@ import { ApiError, api } from "../../api";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import { AdminPromptsTab } from "../prompts/AdminPromptsTab";
-import { AppSettings, UserProfile } from "../../types";
+import { AppSettings, SettingsUpdateResponse, UserProfile } from "../../types";
+
+export function stripSettingsUpdateMeta(
+  updated: SettingsUpdateResponse | AppSettings
+): AppSettings {
+  const copy = { ...updated } as Record<string, unknown>;
+  delete copy.embedding_reindex_required;
+  delete copy.stale_embedding_entries;
+  return copy as unknown as AppSettings;
+}
 import { FeedbackModal } from "./FeedbackModal";
 import { ProvidersManager } from "../providers/ProvidersManager";
 import { ProvidersProvider } from "../providers/ProvidersContext";
@@ -194,11 +203,12 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
       const updated = await api.updateSettings(appSettingsForm, {
         confirmCredentialPurge,
       });
+      const cleanForm = stripSettingsUpdateMeta(updated);
       setPendingPurgeConfirm(null);
-      baselineSettingsJsonRef.current = JSON.stringify(updated);
-      setAppSettingsForm(updated);
+      baselineSettingsJsonRef.current = JSON.stringify(cleanForm);
+      setAppSettingsForm(cleanForm);
       setStaleEmbeddings(updated.stale_embedding_entries);
-      onSettingsUpdated?.(updated);
+      onSettingsUpdated?.(cleanForm);
       setStatusMsg(
         updated.embedding_reindex_required
           ? "Settings saved. Stored memories use a different embedding model and are ignored until reindexed."
@@ -477,9 +487,11 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
               onOpenModelsTab={() => handleSelectTab("models")}
               appSettingsForm={appSettingsForm}
               onAdminSettingsApplied={(updated) => {
-                setAppSettingsForm(updated);
+                const cleanForm = stripSettingsUpdateMeta(updated);
+                baselineSettingsJsonRef.current = JSON.stringify(cleanForm);
+                setAppSettingsForm(cleanForm);
                 setStaleEmbeddings(updated.stale_embedding_entries);
-                onSettingsUpdated?.(updated);
+                onSettingsUpdated?.(cleanForm);
                 setStatusMsg("Guided model setup saved.");
               }}
             />
@@ -552,7 +564,11 @@ const AdminModalInner: React.FC<AdminModalProps> = ({
       )}
 
       {pendingPurgeConfirm && (
-        <div className="modal-backdrop" style={{ zIndex: 1200 }}>
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 1200 }}
+          data-workspace-gm-shortcut-blocked="true"
+        >
           <div className="modal-panel" style={{ maxWidth: 480, padding: 0 }}>
             <div
               className="modal-header"

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type {
   CharacterRecord,
   PersonaRecord,
@@ -86,6 +86,15 @@ export function useWorkspaceModalSync({
   const [profileDirty, setProfileDirty] = useState(false);
   const [adminDirty, setAdminDirty] = useState(false);
 
+  const worldInspectorIdRef = useRef(worldInspectorId);
+  worldInspectorIdRef.current = worldInspectorId;
+  const charInspectorIdRef = useRef(characterInspectorId);
+  charInspectorIdRef.current = characterInspectorId;
+  const personaEditorIdRef = useRef(personaEditorId);
+  personaEditorIdRef.current = personaEditorId;
+  const charDirtyRef = useRef(charDirty);
+  charDirtyRef.current = charDirty;
+
   const [syncRevisions, setSyncRevisions] =
     useState<WorkspaceModalSyncRevisions>({
       world: 0,
@@ -153,13 +162,33 @@ export function useWorkspaceModalSync({
 
       if (resp.target_kind === "world") {
         // Refresh both worlds and characters because World CoW forks repoint world_id links.
-        const [wList] = await Promise.all([refreshWorlds(), refreshCharacters()]);
+        const [wList, cList] = await Promise.all([refreshWorlds(), refreshCharacters()]);
         const freshWorld = wList.find((w) => w.id === newId) ?? null;
         onWorldSynced(freshWorld, { oldId, forked: resp.forked });
-        if (resp.forked && oldId) {
+        if (oldId) {
           remapActiveContextId("world", oldId, newId, newName);
         }
-        setSyncRevisions((prev) => ({ ...prev, world: prev.world + 1 }));
+        const curWorldId = worldInspectorIdRef.current;
+        const shouldSyncWorld =
+          curWorldId !== null && (curWorldId === oldId || curWorldId === newId);
+        const curCharId = charInspectorIdRef.current;
+        let shouldSyncCharAfterWorldFork = false;
+        if (resp.forked && curCharId && !charDirtyRef.current) {
+          const freshOpenChar = cList.find((c) => c.id === curCharId) ?? null;
+          if (freshOpenChar) {
+            onCharacterSynced(freshOpenChar, { oldId: curCharId, forked: false });
+            shouldSyncCharAfterWorldFork = true;
+          }
+        }
+        if (shouldSyncWorld || shouldSyncCharAfterWorldFork) {
+          setSyncRevisions((prev) => ({
+            ...prev,
+            world: shouldSyncWorld ? prev.world + 1 : prev.world,
+            character: shouldSyncCharAfterWorldFork
+              ? prev.character + 1
+              : prev.character,
+          }));
+        }
         return;
       }
 
@@ -167,13 +196,16 @@ export function useWorkspaceModalSync({
         const cList = await refreshCharacters();
         const freshChar = cList.find((c) => c.id === newId) ?? null;
         onCharacterSynced(freshChar, { oldId, forked: resp.forked });
-        if (resp.forked && oldId) {
+        if (oldId) {
           remapActiveContextId("character", oldId, newId, newName);
         }
-        setSyncRevisions((prev) => ({
-          ...prev,
-          character: prev.character + 1,
-        }));
+        const curCharId = charInspectorIdRef.current;
+        if (curCharId !== null && (curCharId === oldId || curCharId === newId)) {
+          setSyncRevisions((prev) => ({
+            ...prev,
+            character: prev.character + 1,
+          }));
+        }
         return;
       }
 
@@ -181,12 +213,28 @@ export function useWorkspaceModalSync({
         const pList = await refreshPersonas();
         const freshPersona = pList.find((p) => p.id === newId) ?? null;
         onPersonaSynced(freshPersona);
-        setSyncRevisions((prev) => ({ ...prev, persona: prev.persona + 1 }));
+        if (oldId) {
+          remapActiveContextId("persona", oldId, newId, newName);
+        }
+        const curPersonaId = personaEditorIdRef.current;
+        if (
+          curPersonaId !== null &&
+          (curPersonaId === oldId || curPersonaId === newId)
+        ) {
+          setSyncRevisions((prev) => ({ ...prev, persona: prev.persona + 1 }));
+        }
         return;
       }
 
       if (resp.target_kind === "note") {
         await refreshNotes();
+        const noteLabel =
+          typeof resp.updated_asset?.title === "string"
+            ? resp.updated_asset.title.trim() || "(Untitled Note)"
+            : resp.proposal.target_label;
+        if (oldId) {
+          remapActiveContextId("note", oldId, newId, noteLabel);
+        }
         setSyncRevisions((prev) => ({ ...prev, note: prev.note + 1 }));
         return;
       }

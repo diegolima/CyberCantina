@@ -62,6 +62,7 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
             aria-modal="true"
             aria-labelledby={titleId}
             tabIndex={-1}
+            data-workspace-gm-shortcut-blocked="true"
             className="modal-panel"
             style={{ width: "min(480px, 92vw)" }}
           >

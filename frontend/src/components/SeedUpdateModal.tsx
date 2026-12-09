@@ -55,6 +55,7 @@ export const SeedUpdateModal: React.FC<SeedUpdateModalProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
+        data-workspace-gm-shortcut-blocked="true"
         className="modal-panel seed-update-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >

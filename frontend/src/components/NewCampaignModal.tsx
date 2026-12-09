@@ -54,6 +54,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
         aria-modal="true"
         aria-labelledby={s.titleId}
         tabIndex={-1}
+        data-workspace-gm-shortcut-blocked="true"
         className="modal-panel"
         style={{
           width: "min(660px, 95vw)",

@@ -23,6 +23,8 @@ from app.engine.workspace_gm import (
 from app.routers import workspace_gm as workspace_gm_router
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult
 from app.schemas.persona import PersonaCreatePayload
+from app.schemas.provider import ProviderProbeResponse
+from app.schemas.world import WorldGlobalRules
 from app.schemas.workspace_gm import (
     MAX_WORKSPACE_GM_PINNED_MENTIONS,
     MAX_WORKSPACE_HISTORY_MESSAGES,
@@ -243,10 +245,36 @@ def test_workspace_gm_routes_tool_loop_fallback_unavailable_and_no_leak(
     monkeypatch.setattr(workspace_gm_router, "get_effective_agent_dispatch_mode", lambda _uid: "sequential")
     monkeypatch.setattr(workspace_gm_router, "get_effective_persona_disclosure_mode", lambda _uid: "llm_intent")
     monkeypatch.setattr(settings, "db_path", repo.db_path)
+    probe_state = {"reachable": True, "error_code": None}
+
+    async def _mock_probe(*_args: Any, **_kwargs: Any) -> ProviderProbeResponse:
+        return ProviderProbeResponse(
+            reachable=bool(probe_state["reachable"]),
+            protocol="ollama_native" if probe_state["reachable"] else None,
+            error_code=probe_state["error_code"],
+            probed_at="2026-12-09T10:00:00Z",
+        )
+
+    monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.probe", _mock_probe)
+    monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.user_limiter.check", lambda _key: None)
     main_module.app.dependency_overrides[get_current_user] = lambda: user
     client = TestClient(main_module.app)
 
     try:
+        # 0. REST endpoints: GET /status, GET /messages, GET /mentions
+        status_resp = client.get("/api/workspace/gm/status")
+        assert status_resp.status_code == 200
+        assert status_resp.json()["available"] is True
+        assert status_resp.json()["gm_model_name"] == "qwen2.5:14b"
+
+        msgs_initial = client.get("/api/workspace/gm/messages")
+        assert msgs_initial.status_code == 200
+        assert msgs_initial.json()["messages"] == []
+
+        mentions_resp = client.get("/api/workspace/gm/mentions", params={"category": "mechanics", "q": "neuromancer"})
+        assert mentions_resp.status_code == 200
+        assert any(item["id"] == "gm-neuromancer" for item in mentions_resp.json()["items"])
+
         # 1. Tool loop executes with >= 2048 max_tokens floor and persists pair
         seen_max_tokens: list[int | None] = []
         round_n = 0
@@ -310,14 +338,98 @@ def test_workspace_gm_routes_tool_loop_fallback_unavailable_and_no_leak(
         assert err_detail == "Neuromancer could not generate a response. Check your model provider and try again."
 
         # 4. Unavailable provider rejects pre-flight with HTTP 409 Conflict
+        probe_state["reachable"] = False
+        probe_state["error_code"] = "connect_refused"
+        resp_unreachable = client.post("/api/workspace/gm/chat", json={"message": "Hello"})
+        assert resp_unreachable.status_code == 409
+
+        prev_fallback = settings.allow_offline_fallback
+        try:
+            settings.allow_offline_fallback = True
+            resp_fallback_off = client.post("/api/workspace/gm/chat", json={"message": "Hello"})
+            assert resp_fallback_off.status_code == 409
+        finally:
+            settings.allow_offline_fallback = prev_fallback
+
+        probe_state["reachable"] = True
+        probe_state["error_code"] = None
         eff.actor = ModelProfile(provider_id=prov.id, model="")
         resp_409 = client.post("/api/workspace/gm/chat", json={"message": "Hello"})
         assert resp_409.status_code == 409
         assert resp_409.json()["detail"] == "No model is configured for Neuromancer."
 
-        # 5. Clear endpoint
+        # 5. gm_tools_enabled=False bypasses tools cleanly with no fallback notice
+        eff.actor = ModelProfile(provider_id=prov.id, model="qwen2.5:14b", max_tokens=512, context_size=12288)
+        eff.gm_tools_enabled = False
+        tools_called = False
+
+        async def _should_not_call_tools(*_args, **_kwargs):
+            nonlocal tools_called
+            tools_called = True
+            return LlmToolCompletionResult(content="bad", tool_calls=[])
+
+        async def _plain_stream(*_args, **_kwargs):
+            yield "Direct non-tool answer."
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _should_not_call_tools)
+        monkeypatch.setattr(workspace_gm_router.llm_client, "stream_chat", _plain_stream)
+        resp_plain = client.post("/api/workspace/gm/chat", json={"message": "Plain chat"})
+        assert resp_plain.status_code == 200
+        plain_events = _parse_sse(resp_plain.text)
+        assert tools_called is False
+        assert not any(k == "notice" for k, _ in plain_events)
+        assert "".join(v["text"] for k, v in plain_events if k == "token") == "Direct non-tool answer."
+
+        # 6. Per-round tool_max_tokens recalculates and clamps on tight context growth
+        eff.gm_tools_enabled = True
+        eff.actor = ModelProfile(provider_id=prov.id, model="qwen2.5:14b", max_tokens=512, context_size=4096)
+        dense_world = seed_world(
+            repo,
+            owner_id=user.id,
+            name="Dense Station",
+            global_rules=WorldGlobalRules(
+                genre="Sci-Fi",
+                tone="Stark",
+                setting_overview="Sector grid telemetry log: " + ("relay-node " * 450),
+            ),
+        )
+        clamp_max_tokens: list[int | None] = []
+        clamp_round = 0
+
+        async def _clamping_tools(*_args, **kwargs):
+            nonlocal clamp_round
+            clamp_max_tokens.append(kwargs.get("max_tokens"))
+            clamp_round += 1
+            if clamp_round == 1:
+                return LlmToolCompletionResult(
+                    content="Fetching dense telemetry.",
+                    tool_calls=[
+                        LlmToolCall(
+                            id="call_big_world",
+                            name="get_asset",
+                            arguments={"kind": "world", "id_or_name": dense_world.id, "section": "overview"},
+                        )
+                    ],
+                )
+            return LlmToolCompletionResult(content="Clamped synthesis.", tool_calls=[])
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _clamping_tools)
+        resp_clamp = client.post(
+            "/api/workspace/gm/chat",
+            json={"message": "Analyze grid sector details: " + ("alpha-sector " * 250)},
+        )
+        assert resp_clamp.status_code == 200
+        assert len(clamp_max_tokens) == 2
+        assert clamp_max_tokens[0] is not None and clamp_max_tokens[1] is not None
+        assert clamp_max_tokens[1] < clamp_max_tokens[0]
+
+        # 7. GET /messages and DELETE /messages
+        msgs_resp = client.get("/api/workspace/gm/messages")
+        assert msgs_resp.status_code == 200
+        assert len(msgs_resp.json()["messages"]) == 8
+
         del_resp = client.delete("/api/workspace/gm/messages")
         assert del_resp.status_code == 200
-        assert del_resp.json() == {"cleared": True, "deleted": 4}
+        assert del_resp.json() == {"cleared": True, "deleted": 8}
     finally:
         main_module.app.dependency_overrides.clear()

@@ -371,7 +371,7 @@ class PersonaCreatePayload(BaseModel):
 class PersonaUpdatePayload(BaseModel):
     """Payload to update an existing persona in the master gallery."""
 
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
     tagline: str | None = Field(default=None, max_length=200)
     species: str | None = None
     age: str | None = None

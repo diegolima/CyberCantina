@@ -182,9 +182,10 @@ export interface ShortcutKeyEventLike {
 const EDITABLE_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
 
 export function shouldToggleWorkspaceGmShortcut(
-  event: ShortcutKeyEventLike
+  event: ShortcutKeyEventLike,
+  hasBlockingDialog = false
 ): boolean {
-  if (event.defaultPrevented) return false;
+  if (hasBlockingDialog || event.defaultPrevented) return false;
   if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) {
     return false;
   }
@@ -226,7 +227,13 @@ export function shouldAllowCompanionTabPassthrough(
 ): boolean {
   if (!activeInsideCompanionDrawer) return false;
   const top = stack[stack.length - 1];
-  return Boolean(top && top.companion);
+  if (!top) return false;
+  if (top.companion) return true;
+  // Allow companion Tab flow when opened alongside a single base modal, while
+  // still trapping Tab inside nested confirmation dialogs stacked above it.
+  const hasCompanion = stack.some((entry) => entry.companion);
+  const nonCompanionCount = stack.filter((entry) => !entry.companion).length;
+  return hasCompanion && nonCompanionCount <= 1;
 }
 
 export interface WorkspaceGmMentionTrigger {

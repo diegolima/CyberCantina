@@ -113,12 +113,18 @@ def _validate_memory_shard(
     merged["content"] = sanitize_character_markup(str(merged.get("content") or "")).strip()
     if not merged["title"] or not merged["content"]:
         raise ProposalValidationError("Memory shard requires both 'title' and 'content'.")
-    raw_kw = merged.get("keywords") or []
-    merged["keywords"] = [
-        k
-        for k in (sanitize_character_markup(str(kw), single_line=True).strip() for kw in raw_kw)
-        if k
-    ]
+    raw_kw = merged.get("keywords")
+    if raw_kw is None:
+        clean_kw: list[str] = []
+    elif isinstance(raw_kw, list):
+        clean_kw = [
+            k
+            for k in (sanitize_character_markup(str(kw), single_line=True).strip() for kw in raw_kw[:30])
+            if k
+        ]
+    else:
+        raise ProposalValidationError("Memory shard keywords must be a list of strings.")
+    merged["keywords"] = clean_kw
     try:
         shard = MemoryShard.model_validate(merged)
     except (ValidationError, ValueError) as exc:

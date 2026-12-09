@@ -124,8 +124,24 @@ export function buildEditedValuesPayload(
       }
       continue;
     }
-    if (chg.value_kind === "string" && chg.allowed_values?.length) {
-      if (typeof val === "string" && chg.allowed_values.includes(val)) {
+    if (chg.value_kind === "string") {
+      if (val === null) {
+        if (chg.nullable) {
+          out[cid] = null;
+        }
+        continue;
+      }
+      if (typeof val === "string") {
+        if (chg.nullable && val.trim() === "") {
+          out[cid] = null;
+          continue;
+        }
+        if (chg.allowed_values?.length) {
+          if (chg.allowed_values.includes(val)) {
+            out[cid] = val;
+          }
+          continue;
+        }
         out[cid] = val;
       }
       continue;

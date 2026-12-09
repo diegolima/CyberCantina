@@ -111,6 +111,18 @@ def _lore_to_diff_dict(ln: LoreNode) -> dict[str, Any]:
     }
 
 
+def _sanitize_lore_tags(raw_tags: Any) -> list[str]:
+    if raw_tags is None:
+        return []
+    if not isinstance(raw_tags, list):
+        raise ProposalValidationError("Lore entity_tags must be a list of strings.")
+    return [
+        t
+        for t in (sanitize_character_markup(str(x), single_line=True).strip() for x in raw_tags[:30])
+        if t
+    ]
+
+
 def _validate_lore_dict(
     raw: Any,
     *,
@@ -128,6 +140,13 @@ def _validate_lore_dict(
     lore_id = existing.id if existing is not None else f"lore_{uuid.uuid4().hex[:10]}"
     title_clean = sanitize_character_markup(str(merged.get("title") or ""), single_line=True)
     content_clean = sanitize_character_markup(str(merged.get("content") or ""))
+    tags_clean = _sanitize_lore_tags(merged.get("entity_tags"))
+    raw_ts = merged.get("event_timestamp")
+    ts_clean = (
+        sanitize_character_markup(str(raw_ts), single_line=True).strip() or None
+        if raw_ts is not None
+        else None
+    )
     try:
         validated = LoreNode(
             id=lore_id,
@@ -137,8 +156,8 @@ def _validate_lore_dict(
             title=title_clean,
             category=merged.get("category", "culture"),
             content=content_clean,
-            entity_tags=merged.get("entity_tags") or [],
-            event_timestamp=merged.get("event_timestamp"),
+            entity_tags=tags_clean,
+            event_timestamp=ts_clean,
         )
     except (ValidationError, ValueError) as exc:
         raise ProposalValidationError("Lore entry failed World lore scope/tag validation.") from exc
@@ -533,6 +552,13 @@ def _apply_lore_collection_edit(
             raise ProposalValidationError("Invalid lore node payload.")
         title_clean = sanitize_character_markup(str(eff_after.get("title") or ""), single_line=True)
         content_clean = sanitize_character_markup(str(eff_after.get("content") or ""))
+        tags_clean = _sanitize_lore_tags(eff_after.get("entity_tags"))
+        raw_ts = eff_after.get("event_timestamp")
+        ts_clean = (
+            sanitize_character_markup(str(raw_ts), single_line=True).strip() or None
+            if raw_ts is not None
+            else None
+        )
         try:
             node = LoreNode(
                 id=chg.target_id or f"lore_{uuid.uuid4().hex[:10]}",
@@ -542,8 +568,8 @@ def _apply_lore_collection_edit(
                 title=title_clean,
                 category=eff_after.get("category", "culture"),
                 content=content_clean,
-                entity_tags=eff_after.get("entity_tags") or [],
-                event_timestamp=eff_after.get("event_timestamp"),
+                entity_tags=tags_clean,
+                event_timestamp=ts_clean,
             )
         except (ValidationError, ValueError) as exc:
             raise ProposalValidationError("Edited lore entry failed validation.") from exc
@@ -652,9 +678,12 @@ async def apply_world_proposal(
                 subkey = fp.split(".", 1)[1]
                 if subkey == "environmental_tags":
                     loc_obj.environmental_tags = [
-                        sanitize_character_markup(str(t), single_line=True).strip()
-                        for t in (eff_val or [])
-                        if str(t).strip()
+                        clean_t
+                        for clean_t in (
+                            sanitize_character_markup(str(t), single_line=True).strip()
+                            for t in (eff_val or [])
+                        )
+                        if clean_t
                     ]
                 else:
                     clean_s = sanitize_character_markup(
@@ -683,9 +712,12 @@ async def apply_world_proposal(
                 subkey = fp.split(".", 1)[1]
                 if subkey == "environmental_tags":
                     cont_obj.environmental_tags = [
-                        sanitize_character_markup(str(t), single_line=True).strip()
-                        for t in (eff_val or [])
-                        if str(t).strip()
+                        clean_t
+                        for clean_t in (
+                            sanitize_character_markup(str(t), single_line=True).strip()
+                            for t in (eff_val or [])
+                        )
+                        if clean_t
                     ]
                 else:
                     clean_s = sanitize_character_markup(

@@ -68,8 +68,23 @@ def _find_persona_owned(repo: CantinaRepository, user: UserProfile, id_or_name: 
     return match
 
 
+def _clean_keyword_list(raw: Any, label: str) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ProposalValidationError(f"{label} must be a list of text strings.")
+    return [
+        k
+        for k in (sanitize_character_markup(str(item), single_line=True).strip() for item in raw[:30])
+        if k
+    ]
+
+
 def _validate_persona_item(
-    raw: Any, *, existing: PersonaItemInstance | None = None
+    raw: Any,
+    *,
+    existing: PersonaItemInstance | None = None,
+    assigned_id: str | None = None,
 ) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ProposalValidationError("Persona item must be a structured object.")
@@ -79,6 +94,12 @@ def _validate_persona_item(
             merged[key] = raw[key]
     if existing is not None:
         merged["id"] = existing.id
+    elif not str(merged.get("id") or "").strip():
+        merged["id"] = assigned_id or f"pitem_{uuid.uuid4().hex[:10]}"
+    if "trigger_keywords" in merged:
+        merged["trigger_keywords"] = _clean_keyword_list(
+            merged.get("trigger_keywords"), "Persona item trigger keywords"
+        )
     try:
         item = PersonaItemInstance.model_validate(merged)
     except (ValidationError, ValueError) as exc:
@@ -109,6 +130,10 @@ def _validate_persona_lore(
         merged["id"] = f"plore_{uuid.uuid4().hex[:10]}"
     merged["title"] = sanitize_character_markup(str(merged.get("title") or ""), single_line=True).strip()
     merged["content"] = sanitize_character_markup(str(merged.get("content") or "")).strip()
+    if "trigger_keywords" in merged:
+        merged["trigger_keywords"] = _clean_keyword_list(
+            merged.get("trigger_keywords"), "Persona lore trigger keywords"
+        )
     try:
         entry = PersonaLoreEntry.model_validate(merged)
     except (ValidationError, ValueError) as exc:
@@ -283,6 +308,10 @@ def _build_persona_change(
             clean = clean.strip()
         if non_empty and not clean.strip():
             raise ProposalValidationError(f"'{label}' cannot be empty.")
+        if field == "name" and len(clean) > 100:
+            raise ProposalValidationError("Persona Name cannot exceed 100 characters.")
+        if field == "tagline" and len(clean) > 200:
+            raise ProposalValidationError("Tagline cannot exceed 200 characters.")
         if clean == before_val:
             return None
         return WorkspaceGmChangeItem(
@@ -413,6 +442,10 @@ def apply_persona_proposal(
                 clean = clean.strip()
             if _PERSONA_SCALAR_FIELDS[fp][2] and not clean.strip():
                 raise ProposalValidationError(f"{_PERSONA_SCALAR_FIELDS[fp][0]} cannot be empty.")
+            if fp == "name" and len(clean) > 100:
+                raise ProposalValidationError("Persona Name cannot exceed 100 characters.")
+            if fp == "tagline" and len(clean) > 200:
+                raise ProposalValidationError("Tagline cannot exceed 200 characters.")
             patch_kwargs[fp] = clean
         elif fp in _PERSONA_LIST_FIELDS:
             patch_kwargs[fp] = [
@@ -425,7 +458,7 @@ def apply_persona_proposal(
             if chg.op == "remove_item":
                 bucket[:] = [it for it in bucket if it.get("id") != chg.target_id]
             elif chg.op == "add_item":
-                bucket.append(_validate_persona_item(eff_val))
+                bucket.append(_validate_persona_item(eff_val, assigned_id=chg.target_id))
             elif chg.op == "update_item":
                 idx = next((i for i, it in enumerate(bucket) if it.get("id") == chg.target_id), None)
                 if idx is None:

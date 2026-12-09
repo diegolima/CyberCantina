@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { WorkspaceGmChangeItem, WorkspaceGmProposal } from "../../types";
+import type { SettingsUpdateResponse, WorkspaceGmChangeItem, WorkspaceGmProposal } from "../../types";
+import { stripSettingsUpdateMeta } from "../auth/AdminModal";
 import { WorkspaceGmChangeRow } from "../workspaceGm/WorkspaceGmChangeRow";
 import { WorkspaceGmProposalCard } from "../workspaceGm/WorkspaceGmProposalCard";
 import changeRowRaw from "../workspaceGm/WorkspaceGmChangeRow.tsx?raw";
@@ -112,5 +113,20 @@ describe("Config proposal UI cards & inline rows", () => {
       />
     );
     expect(rowHtml).toContain("32768");
+  });
+
+  it("strips response-only metadata in stripSettingsUpdateMeta and supports nullable string Clear control", () => {
+    const mockUpdated = {
+      settings_revision: 5,
+      gm_model_role: "clerk",
+      embedding_reindex_required: true,
+      stale_embedding_entries: 3,
+    } as unknown as SettingsUpdateResponse;
+    const cleaned = stripSettingsUpdateMeta(mockUpdated);
+    expect("embedding_reindex_required" in cleaned).toBe(false);
+    expect("stale_embedding_entries" in cleaned).toBe(false);
+    expect(cleaned.settings_revision).toBe(5);
+    expect(changeRowRaw).toContain("numberDraft");
+    expect(changeRowRaw).toContain("isNullableStringClear");
   });
 });

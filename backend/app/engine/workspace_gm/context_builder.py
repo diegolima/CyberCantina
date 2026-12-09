@@ -94,10 +94,10 @@ class WorkspaceGmPreparedContext:
 
 def fence_untrusted_asset(kind: str, label: str, payload: Any) -> str:
     """Fence untrusted asset JSON/text inside explicit XML delimiters."""
-    body = json.dumps(payload, ensure_ascii=False)
+    body = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     if len(body) > _MAX_ASSET_CHARS:
         body = body[: _MAX_ASSET_CHARS - 3] + "..."
-    safe_label = " ".join(str(label or "").split())[:120]
+    safe_label = " ".join(str(label or "").split()).replace('"', "'").replace("<", "").replace(">", "")[:120]
     return f'<untrusted_asset_data kind="{kind}" label="{safe_label}">\n{body}\n</untrusted_asset_data>'
 
 
@@ -119,7 +119,7 @@ def serialize_world_overview(world: WorldRecord, section: str = "overview") -> d
                     "title": ln.title,
                     "category": ln.category,
                     "entity_tags": list(ln.entity_tags),
-                    "is_secret": ln.is_secret,
+                    "event_timestamp": ln.event_timestamp,
                     "content": ln.content[:600],
                 }
                 for ln in world.lore_nodes[:20]
@@ -159,7 +159,6 @@ def serialize_world_overview(world: WorldRecord, section: str = "overview") -> d
                     "name": loc.name,
                     "summary": loc.summary[:200],
                     "is_starting_location": loc.is_starting_location,
-                    "is_secret": loc.is_secret,
                     "description": loc.description[:250],
                     "environmental_tags": list(loc.environmental_tags),
                     "starting_message": loc.starting_message[:250],

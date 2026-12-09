@@ -123,6 +123,10 @@ export function useModalDialog({
 
       const panel = dialogRef.current;
       if (!panel) return;
+      if (companion && !panel.contains(active)) {
+        // Non-blocking companion drawer never yanks Tab focus out of HomeScreen or side-by-side modals.
+        return;
+      }
       const focusable = getFocusableElements(panel);
       if (focusable.length === 0) {
         e.preventDefault();

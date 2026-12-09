@@ -15,7 +15,7 @@ from app.engine.game_mechanics import (
     load_mechanics_catalog,
     search_mechanics_articles,
 )
-from app.engine.gm_talk import strip_reasoning_blocks
+from app.engine.gm_talk import _estimate_tokens, strip_reasoning_blocks
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm.asset_proposals import build_asset_proposal
 from app.engine.workspace_gm.config_proposals import build_config_proposal
@@ -285,6 +285,16 @@ def _find_by_id_or_name(items: list[Any], query: str, attr: str = "name") -> Any
     return None
 
 
+def _coerce_int_limit(raw: Any, default: int, lo: int, hi: int) -> int:
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(val, hi))
+
+
 def _exec_list_assets(
     repo: CantinaRepository,
     user: UserProfile,
@@ -292,7 +302,7 @@ def _exec_list_assets(
 ) -> dict[str, Any]:
     kind = args.get("kind")
     q_cf = str(args.get("query") or "").strip().casefold()
-    limit = max(1, min(int(args.get("limit") or 12), 25))
+    limit = _coerce_int_limit(args.get("limit"), 12, 1, 25)
     results: list[dict[str, str]] = []
 
     if kind in (None, "world"):
@@ -438,8 +448,13 @@ def _exec_proposal_tool(
             "target_kind": proposal.target_kind,
             "target_id": proposal.target_id,
             "target_label": proposal.target_label,
+            "will_fork_cow": proposal.will_fork_cow,
+            "campaigns_using": proposal.campaigns_using,
             "change_count": len(proposal.changes),
-            "note": "Staged for explicit user approval in the checklist UI; NOT saved yet.",
+            "note": (
+                "Staged for explicit user approval in the checklist UI; NOT saved yet. "
+                "Do not call this proposal tool again for this target in this turn."
+            ),
         },
         sources,
         proposal,
@@ -527,7 +542,7 @@ def execute_workspace_gm_tool(
             return {"error": "Unknown configuration section."}, []
     if call.name == "lookup_game_rules":
         query = str(args.get("query") or "").strip()
-        limit = max(1, min(int(args.get("limit") or 2), 3))
+        limit = _coerce_int_limit(args.get("limit"), 2, 1, 3)
         if not query:
             return {"error": "Missing mechanics query."}, []
         hits = search_mechanics_articles(query, limit=limit, min_score=1)
@@ -596,7 +611,6 @@ async def run_workspace_gm_tool_loop(
     if convo and convo[0].get("role") == "system":
         convo[0] = {"role": "system", "content": f"{convo[0]['content']}\n\n{WORKSPACE_GM_TOOLS_ADDENDUM}"}
 
-    tool_max_tokens = compute_tool_round_max_tokens(gm_profile, prep.estimated_prompt_tokens)
     extra_sources: list[WorkspaceGmSourceRef] = []
     tool_trace: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     staged_proposals: list[WorkspaceGmProposal] = []
@@ -604,6 +618,10 @@ async def run_workspace_gm_tool_loop(
     total_calls = 0
 
     for round_idx in range(MAX_WORKSPACE_GM_TOOL_ROUNDS):
+        est_convo_tokens = sum(
+            _estimate_tokens(json.dumps(m, ensure_ascii=False)) for m in convo
+        )
+        tool_max_tokens = compute_tool_round_max_tokens(gm_profile, est_convo_tokens)
         try:
             result = await active_llm.complete_with_tools(
                 convo,

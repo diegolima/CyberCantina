@@ -281,7 +281,7 @@ export const CharacterWizardModal: React.FC<CharacterWizardModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        tabIndex={-1}
+        tabIndex={-1} data-workspace-gm-shortcut-blocked="true"
         className="modal-panel"
       >
         <div className="modal-header">

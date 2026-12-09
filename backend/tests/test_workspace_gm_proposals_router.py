@@ -27,6 +27,7 @@ from app.schemas.character import (
 )
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult
 from app.schemas.persona import PersonaCreatePayload
+from app.schemas.provider import ProviderProbeResponse
 from app.schemas.world import LocationNodeDraft, WorldGlobalRules, WorldLoreNodeDraft
 from app.schemas.workspace_gm import WorkspaceGmActiveContext, WorkspaceGmMentionRef
 from tests.factories import seed_user, seed_world
@@ -200,6 +201,16 @@ def test_sse_proposal_staging_dedupe_apply_cow_dismiss_and_negative_leak(
     monkeypatch.setattr(workspace_gm_router, "get_effective_persona_disclosure_mode", lambda _uid: "llm_intent")
     monkeypatch.setattr(settings, "db_path", repo.db_path)
 
+    async def _healthy_probe(*_args: Any, **_kwargs: Any) -> ProviderProbeResponse:
+        return ProviderProbeResponse(
+            reachable=True,
+            protocol="ollama_native",
+            probed_at="2026-12-09T10:00:00Z",
+        )
+
+    monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.probe", _healthy_probe)
+    monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.user_limiter.check", lambda _key: None)
+
     client = TestClient(main_module.app)
     main_module.app.dependency_overrides[get_current_user] = lambda: user
 
@@ -364,5 +375,77 @@ def test_sse_proposal_staging_dedupe_apply_cow_dismiss_and_negative_leak(
         assert res_leak.status_code == 500
         assert res_leak.json()["detail"] == "Failed to apply selected changes. Please review and try again."
         assert "INTERNAL_SQL_SECRET_KEY_LEAK" not in res_leak.text
+
+        # 7. Inline-edited `after` persists in message history
+        hist_msgs = client.get("/api/workspace/gm/messages").json()["messages"]
+        persisted_msg = next(m for m in hist_msgs if m["id"] == asst_msg["id"])
+        persisted_char_prop = next(p for p in persisted_msg["proposals"] if p["proposal_id"] == char_prop["proposal_id"])
+        persisted_chg = next(c for c in persisted_char_prop["changes"] if c["change_id"] == first_chg)
+        assert persisted_chg["after"] == "Chief orbital engineer"
+
+        # 8. Stale World and Character revisions return HTTP 409 via router /apply
+        round_idx = 0
+
+        async def _stage_world_and_char(*_args, **_kwargs):
+            nonlocal round_idx
+            round_idx += 1
+            if round_idx == 1:
+                return LlmToolCompletionResult(
+                    content="",
+                    tool_calls=[
+                        LlmToolCall(
+                            id="w1",
+                            name="propose_asset_changes",
+                            arguments={
+                                "kind": "world",
+                                "id_or_name": world.id,
+                                "summary": "Retone Kestrel",
+                                "patches": [{"field": "global_rules.tone", "op": "set", "value": "Claustrophobic"}],
+                            },
+                        ),
+                        LlmToolCall(
+                            id="ch1",
+                            name="propose_asset_changes",
+                            arguments={
+                                "kind": "character",
+                                "id_or_name": apply_body["target_id"],
+                                "summary": "Update age",
+                                "patches": [{"field": "age", "op": "set", "value": "37"}],
+                            },
+                        ),
+                    ],
+                )
+            return LlmToolCompletionResult(content="Staged World and Character.", tool_calls=[])
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _stage_world_and_char)
+        staged_wc = _parse_sse(client.post("/api/workspace/gm/chat", json={"message": "Stage world and char"}).text)
+        wc_done = next(v for k, v in staged_wc if k == "done")["assistant_message"]
+        w_prop = next(p for p in wc_done["proposals"] if p["target_kind"] == "world")
+        c2_prop = next(p for p in wc_done["proposals"] if p["target_kind"] == "character")
+
+        # Mutate both externally via new proposals
+        from app.engine.workspace_gm.asset_proposals import build_asset_proposal, apply_asset_proposal
+        mut_w, _ = build_asset_proposal(
+            repo, user, kind="world", id_or_name=world.id, summary="Ext world",
+            patches=[{"field": "global_rules.tone", "op": "set", "value": "External tone"}],
+        )
+        import asyncio
+        asyncio.run(apply_asset_proposal(repo, user, mut_w, selected_items=mut_w.changes, edited_values={}))
+        stale_w = client.post(
+            f"/api/workspace/gm/proposals/{wc_done['id']}/{w_prop['proposal_id']}/apply",
+            json={"selected_change_ids": [w_prop["changes"][0]["change_id"]], "edited_values": {}},
+        )
+        assert stale_w.status_code == 409
+
+        mut_c, _ = build_asset_proposal(
+            repo, user, kind="character", id_or_name=apply_body["target_id"], summary="Ext char",
+            patches=[{"field": "age", "op": "set", "value": "40"}],
+        )
+        asyncio.run(apply_asset_proposal(repo, user, mut_c, selected_items=mut_c.changes, edited_values={}))
+        stale_c = client.post(
+            f"/api/workspace/gm/proposals/{wc_done['id']}/{c2_prop['proposal_id']}/apply",
+            json={"selected_change_ids": [c2_prop["changes"][0]["change_id"]], "edited_values": {}},
+        )
+        assert stale_c.status_code == 409
     finally:
         main_module.app.dependency_overrides.clear()

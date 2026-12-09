@@ -226,3 +226,34 @@ def test_config_registry_global_models_and_secret_free_providers(tmp_path: Path)
 
     user_sec = read_config_section("user_model_settings", user=user, eff=eff, app_settings=app_cfg, repo=repo)
     assert len(user_sec["data"]["available_providers"]) == 1
+    assert "model_routing" in user_sec["data"]
+    assert user_sec["data"]["model_routing"]["enabled"] is False
+
+    # BYOP provider visibility respects allow_user_providers & secret stripping
+    user_prov = repo.providers.create(
+        name="Player BYOP",
+        type="openai_compat",
+        scope="user",
+        owner_id=user.id,
+        color="amber",
+        is_enabled=True,
+        base_url="https://api.byop.example/v1",
+        bearer_token="sk-player-byop-secret",
+        network_restricted=False,
+    )
+    repo.providers.record_probe(
+        user_prov.id,
+        models=[ProviderModelInfo(name="byop-chat-1")],
+        error_code=None,
+        probed_at="2026-12-09T12:05:00+00:00",
+    )
+    byop_cfg = AppSettings(
+        allow_user_model_overrides=True,
+        allow_user_providers=True,
+        actor_profile=app_cfg.actor_profile,
+    )
+    user_byop_sec = read_config_section("user_model_settings", user=user, eff=eff, app_settings=byop_cfg, repo=repo)
+    byop_ids = {p["id"] for p in user_byop_sec["data"]["available_providers"]}
+    assert user_prov.id in byop_ids
+    assert "sk-player-byop-secret" not in json.dumps(user_byop_sec)
+    assert "https://api.byop.example" not in json.dumps(user_byop_sec)

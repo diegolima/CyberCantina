@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceGmProposal } from "../../types";
+import type { WorkspaceGmChangeItem, WorkspaceGmProposal } from "../../types";
 import {
   buildEditedValuesPayload,
   checkOpenModalDirtyConflict,
@@ -295,5 +295,70 @@ describe("workspaceGmProposalHelpers", () => {
         profile: { isOpen: true, isDirty: true },
       })
     ).toContain("Profile Preferences");
+
+    // World, Persona, and Note (update) dirty-editor conflicts + nullable string clear
+    const worldProp = makeProposal({
+      target_kind: "world",
+      target_id: "world_9",
+      target_label: "Ironveil",
+    });
+    expect(
+      checkOpenModalDirtyConflict(worldProp, {
+        ...dirtyBase,
+        world: { isOpen: true, entityId: "world_9", isDirty: true },
+      })
+    ).toContain("World");
+    expect(
+      checkOpenModalDirtyConflict(worldProp, {
+        ...dirtyBase,
+        world: { isOpen: true, entityId: "world_other", isDirty: true },
+      })
+    ).toBeNull();
+
+    const personaProp = makeProposal({
+      target_kind: "persona",
+      target_id: "per_2",
+      target_label: "Captain",
+    });
+    expect(
+      checkOpenModalDirtyConflict(personaProp, {
+        ...dirtyBase,
+        persona: { isOpen: true, entityId: "per_2", isDirty: true },
+      })
+    ).toContain("Persona");
+
+    const noteUpdateProp = makeProposal({
+      domain: "note",
+      target_kind: "note",
+      operation: "update",
+      target_id: "note_4",
+      target_label: "Dock Log",
+    });
+    expect(
+      checkOpenModalDirtyConflict(noteUpdateProp, {
+        ...dirtyBase,
+        notes: { isOpen: true, isDirty: true },
+      })
+    ).toContain("Notes");
+
+    const nullableStrChg: WorkspaceGmChangeItem = {
+      change_id: "chg_fallback",
+      field_path: "model_routing.fallback_rule_id",
+      op: "set",
+      label: "Fallback Rule",
+      value_kind: "string",
+      before: "r1",
+      after: "r2",
+      nullable: true,
+      editable_inline: true,
+      rationale: "Clear fallback",
+      item_status: "pending",
+    };
+    expect(
+      buildEditedValuesPayload(["chg_fallback"], { chg_fallback: "" }, [nullableStrChg])
+    ).toEqual({ chg_fallback: null });
+    expect(
+      buildEditedValuesPayload(["chg_fallback"], { chg_fallback: null }, [nullableStrChg])
+    ).toEqual({ chg_fallback: null });
   });
 });

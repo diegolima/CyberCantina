@@ -34,6 +34,7 @@ export const NavigationGuardModal: React.FC<NavigationGuardModalProps> = ({
         aria-modal="true"
         aria-labelledby="nav-guard-title"
         tabIndex={-1}
+        data-workspace-gm-shortcut-blocked="true"
         className="modal-panel nav-guard-panel"
         onClick={(e) => e.stopPropagation()}
       >

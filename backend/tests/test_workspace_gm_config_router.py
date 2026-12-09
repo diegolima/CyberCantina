@@ -15,6 +15,7 @@ from app.db.repository import CantinaRepository
 from app.engine.workspace_gm import build_workspace_gm_tool_definitions
 from app.routers import workspace_gm as workspace_gm_router
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult
+from app.schemas.provider import ProviderProbeResponse
 from tests.factories import seed_user
 
 
@@ -101,6 +102,16 @@ def test_sse_config_proposals_apply_role_demotion_conflict_and_leak_hygiene(
         )
         monkeypatch.setattr("app.routers.workspace_gm.get_repo", lambda: repo)
         monkeypatch.setattr("app.dependencies.get_repo", lambda: repo)
+
+        async def _healthy_probe(*_args: Any, **_kwargs: Any) -> ProviderProbeResponse:
+            return ProviderProbeResponse(
+                reachable=True,
+                protocol="ollama_native",
+                probed_at="2026-12-09T12:00:00Z",
+            )
+
+        monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.probe", _healthy_probe)
+        monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.user_limiter.check", lambda _key: None)
 
         active_user = admin
 
@@ -246,6 +257,24 @@ def test_sse_config_proposals_apply_role_demotion_conflict_and_leak_hygiene(
             saved_user = repo.get_user_model_settings(player.id)
             assert saved_user is not None
             assert saved_user.gm_temperature == 0.35
+
+            # 5b) Tampered out-of-range edited_values rejected cleanly with HTTP 400
+            fake_llm.round = 0
+            bad_resp = client.post(
+                "/api/workspace/gm/chat",
+                json={"message": "Set gm temperature for tamper check"},
+            )
+            bad_done = next(d for ev, d in _parse_sse(bad_resp.text) if ev == "done")
+            bad_prop = bad_done["assistant_message"]["proposals"][0]
+            bad_msg_id = bad_done["assistant_message"]["id"]
+            tamper_apply = client.post(
+                f"/api/workspace/gm/proposals/{bad_msg_id}/{bad_prop['proposal_id']}/apply",
+                json={
+                    "selected_change_ids": [bad_prop["changes"][0]["change_id"]],
+                    "edited_values": {bad_prop["changes"][0]["change_id"]: 9.9},
+                },
+            )
+            assert tamper_apply.status_code == 400
 
             # 6) Negative raw-exception leak test on /apply
             fake_llm.round = 0

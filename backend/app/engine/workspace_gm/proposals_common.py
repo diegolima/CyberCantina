@@ -237,6 +237,10 @@ def merge_inline_edited_value(change: WorkspaceGmChangeItem, edited_values: dict
     raw_edit = edited_values[change.change_id]
     vk = change.value_kind
     if vk in ("string", "multiline"):
+        if raw_edit is None:
+            if change.nullable:
+                return None
+            raise ProposalValidationError(f"Edited value for '{change.label}' must be text.")
         if not isinstance(raw_edit, str):
             raise ProposalValidationError(f"Edited value for '{change.label}' must be text.")
         if len(raw_edit) > MAX_INLINE_EDIT_CHARS:
@@ -244,6 +248,8 @@ def merge_inline_edited_value(change: WorkspaceGmChangeItem, edited_values: dict
                 f"Edited value for '{change.label}' exceeds {MAX_INLINE_EDIT_CHARS} characters."
             )
         cleaned_str = raw_edit.strip() if vk == "string" else raw_edit
+        if vk == "string" and change.nullable and cleaned_str == "":
+            return None
         if vk == "string" and change.allowed_values and cleaned_str not in change.allowed_values:
             raise ProposalValidationError(
                 f"Edited value for '{change.label}' must be one of the allowed options."

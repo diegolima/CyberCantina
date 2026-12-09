@@ -172,6 +172,20 @@ describe("shouldToggleWorkspaceGmShortcut", () => {
         },
       })
     ).toBe(false);
+
+    expect(
+      shouldToggleWorkspaceGmShortcut(
+        {
+          key: "n",
+          altKey: true,
+          shiftKey: true,
+          ctrlKey: false,
+          metaKey: false,
+          target: { tagName: "BUTTON" },
+        },
+        true
+      )
+    ).toBe(false);
   });
 });
 
@@ -185,6 +199,17 @@ describe("useModalDialog companion stack precedence", () => {
     expect(isTopDialogEntry(stackWithDrawerTop, "world_modal")).toBe(false);
     expect(
       shouldAllowCompanionTabPassthrough(stackWithDrawerTop, true)
+    ).toBe(true);
+
+    // Base modal focused while companion is also open still allows companion Tab passthrough
+    const stackWithSingleBaseTop: DialogStackEntry[] = [
+      { id: "workspace_gm", companion: true },
+      { id: "world_modal", companion: false },
+    ];
+    expect(isTopDialogEntry(stackWithSingleBaseTop, "workspace_gm")).toBe(false);
+    expect(isTopDialogEntry(stackWithSingleBaseTop, "world_modal")).toBe(true);
+    expect(
+      shouldAllowCompanionTabPassthrough(stackWithSingleBaseTop, true)
     ).toBe(true);
 
     // Higher-priority blocking confirmation opened after the drawer takes precedence

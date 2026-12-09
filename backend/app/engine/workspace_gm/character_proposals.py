@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from typing import Any
 
@@ -95,6 +96,20 @@ def _find_character_owned(repo: CantinaRepository, user: UserProfile, id_or_name
     return full
 
 
+def _parse_finite_float(raw: Any, default: float, label: str) -> float:
+    if raw is None:
+        return default
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise ProposalValidationError(f"{label} must be a finite number.")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ProposalValidationError(f"{label} must be a finite number.") from exc
+    if not math.isfinite(val):
+        raise ProposalValidationError(f"{label} must be a finite number.")
+    return val
+
+
 def _build_psyche_change(
     char: CharacterRecord, field: str, op: str, value: Any, rationale: str, change_id: str
 ) -> WorkspaceGmChangeItem | None:
@@ -105,13 +120,19 @@ def _build_psyche_change(
         if not isinstance(value, dict):
             raise ProposalValidationError("baseline_psyche.mood must be an object with mood_label/valence/arousal.")
         before = {"mood_label": bp.mood_label, "valence": bp.valence, "arousal": bp.arousal}
+        raw_val = value.get("valence", bp.valence) if "valence" in value else bp.valence
+        raw_aro = value.get("arousal", bp.arousal) if "arousal" in value else bp.arousal
+        if "valence" in value and value.get("valence") is None:
+            raise ProposalValidationError("Mood valence cannot be null.")
+        if "arousal" in value and value.get("arousal") is None:
+            raise ProposalValidationError("Mood arousal cannot be null.")
         after = {
             "mood_label": sanitize_character_markup(
                 str(value.get("mood_label", bp.mood_label)), single_line=True
             ).strip()
             or bp.mood_label,
-            "valence": max(-1.0, min(1.0, float(value.get("valence", bp.valence)))),
-            "arousal": max(0.0, min(1.0, float(value.get("arousal", bp.arousal)))),
+            "valence": max(-1.0, min(1.0, _parse_finite_float(raw_val, bp.valence, "Mood valence"))),
+            "arousal": max(0.0, min(1.0, _parse_finite_float(raw_aro, bp.arousal, "Mood arousal"))),
         }
         return (
             None
@@ -470,11 +491,35 @@ def _apply_psyche_field(bp_dict: dict[str, Any], field: str, eff_val: Any) -> No
     if field == "baseline_psyche.mood":
         if not isinstance(eff_val, dict):
             raise ProposalValidationError("Mood payload must be an object.")
+        if "valence" in eff_val and eff_val.get("valence") is None:
+            raise ProposalValidationError("Mood valence cannot be null.")
+        if "arousal" in eff_val and eff_val.get("arousal") is None:
+            raise ProposalValidationError("Mood arousal cannot be null.")
         bp_dict["mood_label"] = sanitize_character_markup(
             str(eff_val.get("mood_label") or bp_dict.get("mood_label") or ""), single_line=True
         ).strip()
-        bp_dict["valence"] = max(-1.0, min(1.0, float(eff_val.get("valence", bp_dict.get("valence", 0.0)))))
-        bp_dict["arousal"] = max(0.0, min(1.0, float(eff_val.get("arousal", bp_dict.get("arousal", 0.4)))))
+        bp_dict["valence"] = max(
+            -1.0,
+            min(
+                1.0,
+                _parse_finite_float(
+                    eff_val.get("valence", bp_dict.get("valence", 0.0)),
+                    float(bp_dict.get("valence", 0.0)),
+                    "Mood valence",
+                ),
+            ),
+        )
+        bp_dict["arousal"] = max(
+            0.0,
+            min(
+                1.0,
+                _parse_finite_float(
+                    eff_val.get("arousal", bp_dict.get("arousal", 0.4)),
+                    float(bp_dict.get("arousal", 0.4)),
+                    "Mood arousal",
+                ),
+            ),
+        )
     elif field == "baseline_psyche.temperament":
         bp_dict["temperament"] = TemperamentConfig.model_validate(eff_val).model_dump()
     elif field == "baseline_psyche.initial_worldview":

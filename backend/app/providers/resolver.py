@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import ClassVar, Literal
 
-from app.config import ModelProfile, settings
+from app.config import AppSettings, ModelProfile, settings
 from app.db.provider_store import ProviderStore
 from app.providers.endpoint import ResolvedEndpoint
 from app.providers.openrouter_catalog import openrouter_catalog_service
@@ -49,17 +49,23 @@ class ProviderUnavailableError(RuntimeError):
         return f"The {self.role} model's provider is unavailable: {msg}."
 
 
-def visibility_problem(record: ProviderRecord, user_id: str | None) -> UnavailableCode | None:
+def visibility_problem(
+    record: ProviderRecord,
+    user_id: str | None,
+    *,
+    app_settings: AppSettings | None = None,
+) -> UnavailableCode | None:
     """Return why ``record`` cannot be used by ``user_id`` (None => system-role context), or None."""
+    active_settings = app_settings or settings
     if record.scope == "user":
         if user_id is None or record.owner_id != user_id:
             return "not_visible"
-        if not settings.allow_user_providers:
+        if not active_settings.allow_user_providers:
             return "byop_disabled"
         if (
             record.credential_storage == "browser"
             and record.type not in ("browser_ollama", "webgpu")
-            and settings.provider_credential_store == "server_only"
+            and active_settings.provider_credential_store == "server_only"
         ):
             return "browser_storage_disabled"
     if not record.is_enabled:
@@ -73,15 +79,17 @@ def resolve_endpoint(
     user_id: str | None,
     role: str,
     store: ProviderStore | None = None,
+    app_settings: AppSettings | None = None,
 ) -> ResolvedEndpoint | None:
     """Resolve ``profile.provider_id``. Returns None for legacy profiles without a provider."""
     if not profile.provider_id:
         return None
-    active = store or ProviderStore(settings.db_path)
+    active_settings = app_settings or settings
+    active = store or ProviderStore(active_settings.db_path)
     record = active.get(profile.provider_id)
     if record is None:
         raise ProviderUnavailableError("not_found", role=role, provider_id=profile.provider_id)
-    problem = visibility_problem(record, user_id)
+    problem = visibility_problem(record, user_id, app_settings=active_settings)
     if problem:
         # Never reveal that another tenant's provider exists.
         raise ProviderUnavailableError(

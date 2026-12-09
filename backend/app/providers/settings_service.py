@@ -53,10 +53,16 @@ def apply_settings(
     persist: Callable[[AppSettings], None] = persist_settings,
     *,
     confirm_credential_purge: bool = False,
+    strict_revision: bool = False,
 ) -> SettingsApplyResult:
     """Validate and apply an admin settings update atomically. Raises HTTPException on invalid input."""
     with _APPLY_LOCK:
-        if updated.settings_revision not in (0, settings.settings_revision):
+        revision_mismatch = (
+            updated.settings_revision != settings.settings_revision
+            if strict_revision
+            else updated.settings_revision not in (0, settings.settings_revision)
+        )
+        if revision_mismatch:
             raise HTTPException(
                 status_code=409,
                 detail="Settings were changed by someone else. Reload and re-apply your edits.",

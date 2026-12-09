@@ -156,16 +156,6 @@ async def evaluate_workspace_gm_availability(
         )
 
     if not gm_profile.provider_id:
-        if (gm_profile.base_url or "").strip():
-            return _status_response(
-                available=True,
-                reason_code="ok",
-                detail="Neuromancer is ready.",
-                gm_profile=gm_profile,
-                gm_role=gm_role,
-                gm_tools_enabled=gm_tools_enabled,
-                provider_transport="legacy",
-            )
         return _status_response(
             available=False,
             reason_code="no_provider",

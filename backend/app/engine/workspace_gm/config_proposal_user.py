@@ -8,7 +8,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.config import AppSettings, ModelProfile, ModelRoutingConfig, ModelRoutingRule
+from app.config import (
+    MAX_ROUTING_RULES,
+    AppSettings,
+    ModelProfile,
+    ModelRoutingConfig,
+    ModelRoutingRule,
+)
 from app.db.repository import CantinaRepository
 from app.engine.workspace_gm.config_proposal_common import (
     PROFILE_PREFERENCE_SPECS,
@@ -176,6 +182,7 @@ def _build_role_subfield_change(
     repo: CantinaRepository,
     user: UserProfile,
     eff: Any,
+    app_settings: AppSettings,
     existing: UserModelSettingsPayload | None,
     staged_changes: list[WorkspaceGmChangeItem],
 ) -> WorkspaceGmChangeItem:
@@ -189,6 +196,7 @@ def _build_role_subfield_change(
             user=user,
             admin_system_only=False,
             repo=repo,
+            app_settings=app_settings,
         )
         before_pair = (
             {"provider_id": base_prof.provider_id, "model": base_prof.model}
@@ -334,6 +342,7 @@ def _build_user_model_changes(
                     repo=repo,
                     user=user,
                     eff=eff,
+                    app_settings=app_settings,
                     existing=existing,
                     staged_changes=changes,
                 )
@@ -416,6 +425,21 @@ def build_user_config_proposal(
         if eff_min > eff_wm:
             raise ProposalValidationError(
                 "Minimum working memory turns cannot exceed working memory turns."
+            )
+        base_routing = (
+            existing.model_routing
+            if existing and existing.model_routing is not None
+            else getattr(eff, "model_routing", ModelRoutingConfig())
+        )
+        added_rules = sum(
+            1 for c in changes if c.field_path == "model_routing.rules" and c.op == "add_item"
+        )
+        removed_rules = sum(
+            1 for c in changes if c.field_path == "model_routing.rules" and c.op == "remove_item"
+        )
+        if len(base_routing.rules) + added_rules - removed_rules > MAX_ROUTING_RULES:
+            raise ProposalValidationError(
+                f"Situational routing cannot exceed {MAX_ROUTING_RULES} rules."
             )
         label = "User Model & Memory Settings"
     else:
@@ -541,6 +565,7 @@ def apply_user_config_proposal(
                     user=user,
                     admin_system_only=False,
                     repo=repo,
+                    app_settings=app_settings,
                 )
                 prof = _ensure_role_profile_on_payload(
                     merged, role_key=role_key, eff=eff, app_settings=app_settings
@@ -573,6 +598,7 @@ def apply_user_config_proposal(
                 fallback_classifier=fallback_cls,
                 default_actor=app_settings.actor_profile,
                 default_clerk=app_settings.clerk_profile,
+                app_settings=app_settings,
             )
             continue
         raise ProposalValidationError(f"Unsupported field '{chg.field_path}'.")

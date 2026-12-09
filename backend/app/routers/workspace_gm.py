@@ -24,6 +24,7 @@ from app.dependencies import (
 )
 from app.engine.gm_talk import ReasoningTagStreamFilter
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
+from app.engine.workspace_gm.proposals_common import merge_inline_edited_value
 from app.engine.workspace_gm import (
     ProposalConflictError,
     ProposalForbiddenError,
@@ -148,14 +149,17 @@ async def _run_tool_or_fallback(
                         chunks.append(ev_val)
                         yield _sse_packet("token", {"text": ev_val})
                     elif ev_kind == "fallback_stream":
-                        async for pkt in _stream_plain_chat(
-                            active_llm=active_llm,
-                            messages=list(ev_val),
-                            gm_profile=gm_profile,
-                            tag_filter=tag_filter,
-                            chunks=chunks,
-                        ):
-                            yield pkt
+                        async with contextlib.aclosing(
+                            _stream_plain_chat(
+                                active_llm=active_llm,
+                                messages=list(ev_val),
+                                gm_profile=gm_profile,
+                                tag_filter=tag_filter,
+                                chunks=chunks,
+                            )
+                        ) as plain_it:
+                            async for pkt in plain_it:
+                                yield pkt
         except ToolsUnsupportedError:
             logger.info(
                 "Workspace GM tools unsupported for model '%s'; using Read-Only Advisory fallback.",
@@ -185,14 +189,17 @@ async def _run_tool_or_fallback(
             run_plain = True
 
     if run_plain:
-        async for pkt in _stream_plain_chat(
-            active_llm=active_llm,
-            messages=prep.messages,
-            gm_profile=gm_profile,
-            tag_filter=tag_filter,
-            chunks=chunks,
-        ):
-            yield pkt
+        async with contextlib.aclosing(
+            _stream_plain_chat(
+                active_llm=active_llm,
+                messages=prep.messages,
+                gm_profile=gm_profile,
+                tag_filter=tag_filter,
+                chunks=chunks,
+            )
+        ) as plain_it:
+            async for pkt in plain_it:
+                yield pkt
 
 
 @router.get("/api/workspace/gm/status", response_model=WorkspaceGmStatusResponse)
@@ -322,37 +329,33 @@ async def stream_workspace_gm_chat(
             chunks: list[str] = []
             merged_sources = list(prep.all_sources)
             staged_proposals: list[WorkspaceGmProposal] = []
-            async for pkt in _run_tool_or_fallback(
-                repo=repo,
-                user=current_user,
-                eff=eff,
-                prep=prep,
-                gm_profile=gm_profile,
-                gm_tools_enabled=gm_tools_enabled,
-                req=req,
-                dispatch_mode=dispatch_mode,
-                disclosure_mode=disclosure_mode,
-                active_llm=llm_client,
-                tag_filter=tag_filter,
-                chunks=chunks,
-                merged_sources=merged_sources,
-                staged_proposals=staged_proposals,
-            ):
-                yield pkt
+            async with contextlib.aclosing(
+                _run_tool_or_fallback(
+                    repo=repo,
+                    user=current_user,
+                    eff=eff,
+                    prep=prep,
+                    gm_profile=gm_profile,
+                    gm_tools_enabled=gm_tools_enabled,
+                    req=req,
+                    dispatch_mode=dispatch_mode,
+                    disclosure_mode=disclosure_mode,
+                    active_llm=llm_client,
+                    tag_filter=tag_filter,
+                    chunks=chunks,
+                    merged_sources=merged_sources,
+                    staged_proposals=staged_proposals,
+                )
+            ) as stream_it:
+                async for pkt in stream_it:
+                    yield pkt
 
             assistant_text = "".join(chunks).strip()
             if not assistant_text and staged_proposals:
-                assistant_text = (
-                    f"Staged {len(staged_proposals)} change proposal(s) for review below."
-                )
+                assistant_text = f"Staged {len(staged_proposals)} change proposal(s) for review below."
                 yield _sse_packet("token", {"text": assistant_text})
             if not assistant_text:
-                yield _sse_packet(
-                    "error",
-                    {
-                        "detail": "Neuromancer returned an empty response. Try rephrasing or adjusting max tokens."
-                    },
-                )
+                yield _sse_packet("error", {"detail": "Neuromancer returned an empty response. Try rephrasing or adjusting max tokens."})
                 return
 
             user_msg, asst_msg = repo.append_workspace_gm_message_pair(
@@ -364,24 +367,10 @@ async def stream_workspace_gm_chat(
                 sources=merged_sources,
                 assistant_proposals=staged_proposals,
             )
-            yield _sse_packet(
-                "done",
-                {
-                    "user_message": user_msg.model_dump(),
-                    "assistant_message": asst_msg.model_dump(),
-                },
-            )
+            yield _sse_packet("done", {"user_message": user_msg.model_dump(), "assistant_message": asst_msg.model_dump()})
         except RelayUnavailableError:
             logger.warning("Workspace GM relay offline for user '%s'", sanitize_log_value(current_user.id))
-            yield _sse_packet(
-                "error",
-                {
-                    "detail": (
-                        "Browser inference relay is not connected. Keep this browser tab open "
-                        "and check your Local Ollama or WebGPU provider."
-                    )
-                },
-            )
+            yield _sse_packet("error", {"detail": "Browser inference relay is not connected. Keep this browser tab open and check your Local Ollama or WebGPU provider."})
         except RelayRemoteError as exc:
             logger.warning(
                 "Workspace GM browser driver error (%s) for user '%s'",
@@ -526,7 +515,12 @@ async def apply_workspace_gm_proposal(
     resolved_at = datetime.now(UTC).isoformat()
     updated_changes = [
         chg.model_copy(
-            update={"item_status": "applied" if chg.change_id in seen_ids else "skipped"}
+            update={
+                "item_status": "applied",
+                "after": merge_inline_edited_value(chg, req.edited_values),
+            }
+            if chg.change_id in seen_ids
+            else {"item_status": "skipped"}
         )
         for chg in proposal.changes
     ]
