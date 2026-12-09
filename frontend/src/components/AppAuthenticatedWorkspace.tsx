@@ -561,6 +561,9 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
         onOpenMechanicsHelp={bundle ? shellModals.handleOpenMechanicsGuide : undefined}
         onDismissToolNotice={workspaceGm.dismissToolNotice}
         onDismissError={workspaceGm.dismissError}
+        canRetryFailedMessage={Boolean(workspaceGm.failedPrompt)}
+        onRetryFailedMessage={workspaceGm.retryFailedMessage}
+        onEditFailedMessage={workspaceGm.restoreFailedMessageToDraft}
         onSendMessage={() => void workspaceGm.sendMessage()}
         onStopStreaming={workspaceGm.stopStreaming}
         onDraftChange={workspaceGm.handleDraftChange}

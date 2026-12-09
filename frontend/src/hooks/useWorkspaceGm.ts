@@ -13,6 +13,7 @@ import type {
   WorkspaceGmSourceRef,
   WorkspaceGmStatusResponse,
 } from "../types";
+import { formatGmStreamError, type GmFailedPrompt } from "../utils/gmErrorHelpers";
 import {
   applyWorkspaceCategoryDrilldown,
   computeWorkspaceGmAvailability,
@@ -57,6 +58,7 @@ export function useWorkspaceGm({
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [toolNotice, setToolNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failedPrompt, setFailedPrompt] = useState<GmFailedPrompt<WorkspaceGmMentionRef> | null>(null);
   const [clearConfirm, setClearConfirm] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -170,6 +172,7 @@ export function useWorkspaceGm({
     setToolStatus(null);
     setToolNotice(null);
     setError(null);
+    setFailedPrompt(null);
     setClearConfirm(false);
     setExpandedSources({});
     setIsStreaming(false);
@@ -507,6 +510,7 @@ export function useWorkspaceGm({
       const mentions = overrideMentions ?? pinnedMentions;
 
       setError(null);
+      setFailedPrompt(null);
       setToolNotice(null);
       setToolStatus(null);
       setStreamingText("");
@@ -586,10 +590,8 @@ export function useWorkspaceGm({
             onError: (detail) => {
               settled = true;
               if (!isMountedRef.current) return;
-              setMessages((prev) =>
-                prev.filter((m) => m.id !== optimisticUser.id)
-              );
               setError(detail);
+              setFailedPrompt({ tempMessageId: optimisticUser.id, text, mentions });
               setStreamingText("");
               streamingTextRef.current = "";
               setStreamingProposals([]);
@@ -600,9 +602,13 @@ export function useWorkspaceGm({
           ctrl.signal
         );
         if (!settled && isMountedRef.current) {
-          setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
           if (!ctrl.signal.aborted) {
-            setError("Neuromancer stream ended unexpectedly before completing. Please try again.");
+            setError(
+              "Neuromancer stream ended unexpectedly before completing. Large multi-field edits can take longer — try again or split the request into fewer changes at a time."
+            );
+            setFailedPrompt({ tempMessageId: optimisticUser.id, text, mentions });
+          } else {
+            setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
           }
           setStreamingText("");
           streamingTextRef.current = "";
@@ -612,13 +618,13 @@ export function useWorkspaceGm({
         }
       } catch (err) {
         if (!isMountedRef.current) return;
-        setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Neuromancer request failed."
-          );
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
+          setDraftText((curr) => (curr.trim() ? curr : text));
+          setPinnedMentions((curr) => (curr.length > 0 ? curr : mentions));
+        } else {
+          setError(formatGmStreamError(err, "Neuromancer"));
+          setFailedPrompt({ tempMessageId: optimisticUser.id, text, mentions });
         }
         setStreamingText("");
         streamingTextRef.current = "";
@@ -649,6 +655,7 @@ export function useWorkspaceGm({
       await workspaceGmApi.clearWorkspaceGmMessages();
       if (!isMountedRef.current) return;
       setMessages([]);
+      setFailedPrompt(null);
       setClearConfirm(false);
     } catch (err) {
       if (isMountedRef.current) {
@@ -674,7 +681,33 @@ export function useWorkspaceGm({
     setExpandedSources((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  const dismissError = useCallback(() => setError(null), []);
+  const dismissError = useCallback(() => {
+    setError(null);
+    setFailedPrompt(null);
+  }, []);
+  const retryFailedMessage = useCallback(() => {
+    if (!failedPrompt || isStreaming) return;
+    const target = failedPrompt;
+    setFailedPrompt(null);
+    setError(null);
+    setMessages((prev) => prev.filter((m) => m.id !== target.tempMessageId));
+    void sendMessage(target.text, target.mentions);
+  }, [failedPrompt, isStreaming, sendMessage]);
+  const restoreFailedMessageToDraft = useCallback(() => {
+    if (!failedPrompt) return;
+    setDraftText(failedPrompt.text);
+    setDraftCursorPos(failedPrompt.text.length);
+    setPinnedMentions(failedPrompt.mentions);
+    setFailedPrompt(null);
+    setError(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(failedPrompt.text.length, failedPrompt.text.length);
+      }
+    });
+  }, [failedPrompt]);
   const dismissToolNotice = useCallback(() => setToolNotice(null), []);
   const toggleExpanded = useCallback(() => setIsExpanded((v) => !v), []);
 
@@ -696,6 +729,7 @@ export function useWorkspaceGm({
     toolStatus,
     toolNotice,
     error,
+    failedPrompt,
     clearConfirm,
     isClearing,
     copiedId,
@@ -725,6 +759,8 @@ export function useWorkspaceGm({
     toggleSources,
     resetLocalHistory,
     dismissError,
+    retryFailedMessage,
+    restoreFailedMessageToDraft,
     dismissToolNotice,
     setMentionSelectedIndex,
     handleDraftChange,

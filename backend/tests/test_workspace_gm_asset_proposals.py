@@ -671,3 +671,49 @@ async def test_phase2_audit_cow_repoint_validation_and_lore_map_serialization(tm
     # Stale world proposal after fork/update -> ProposalConflictError
     with pytest.raises(ProposalConflictError):
         await apply_asset_proposal(repo, user, w_prop, selected_items=w_prop.changes, edited_values={})
+
+
+def test_get_asset_world_map_allows_larger_payload_without_truncating_at_3800(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    user = seed_user(repo, username="mapper", role="user", user_id="u_mapper")
+    locs = [
+        LocationNodeCommitDraft(
+            key=f"loc_{idx}",
+            name=f"Sector {idx}",
+            summary=f"Summary for sector {idx}.",
+            description=("Rain-slicked neon catwalks overlooking cargo docks. " * 4).strip(),
+            environmental_tags=["neon", "rain"],
+            is_starting_location=(idx == 0),
+        )
+        for idx in range(12)
+    ]
+    world = repo.create_world_from_draft(
+        WorldWizardCommitPayload(
+            name="Large Sprawl",
+            global_rules=WorldGlobalRules(
+                genre="Cyberpunk",
+                tone="Noir",
+                setting_overview="Multi-district megacity.",
+            ),
+            locations=locs,
+            edges=[],
+            lore_nodes=[],
+        ),
+        owner_id=user.id,
+    )
+    eff = SimpleNamespace(gm_model_role="primary", gm_tools_enabled=True)
+    tool_map, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=AppSettings(),
+        call=LlmToolCall(
+            id="ga_big_map",
+            name="get_asset",
+            arguments={"kind": "world", "id_or_name": world.id, "section": "map"},
+        ),
+    )
+    fenced = tool_map["fenced_asset"]
+    assert len(fenced) > 4200
+    assert "Sector 11" in fenced
+    assert not fenced.rstrip().endswith("...</untrusted_asset_data>")

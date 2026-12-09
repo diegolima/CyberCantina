@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+import httpx
 
 from app.auth import get_current_user
 from app.dependencies import (
@@ -48,6 +49,10 @@ from app.routers.campaign_routes.schemas_and_gate import (
     router,
 )
 from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
+from app.routers.sse_keepalive import (
+    DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
+    stream_with_sse_keepalive,
+)
 from app.schemas.auth import UserProfile
 from app.schemas.gm import (
     GmChatRequest,
@@ -65,6 +70,33 @@ from app.schemas.gm import (
 from app.schemas.party import SECRET_ROUTINE_LOCATION_SENTINEL
 from app.schemas.world import resolve_revealed_edge_pairs
 from app.security.log_sanitize import sanitize_log_value
+
+
+SSE_KEEPALIVE_INTERVAL_SECONDS = DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS
+
+
+async def _stream_gm_plain_tokens(
+    *,
+    active_llm: object,
+    messages: list[dict[str, object]],
+    gm_profile: object,
+    tag_filter: ReasoningTagStreamFilter,
+    chunks: list[str],
+) -> AsyncIterator[str]:
+    """Stream and sanitize plain LLM tokens into SSE packets."""
+    async for raw_delta in active_llm.stream_chat(  # type: ignore[attr-defined]
+        messages,
+        profile=gm_profile,
+        disable_reasoning=True,
+    ):
+        clean_delta = tag_filter.feed(raw_delta)
+        if clean_delta:
+            chunks.append(clean_delta)
+            yield _sse_packet("token", {"text": clean_delta})
+    tail = tag_filter.flush()
+    if tail:
+        chunks.append(tail)
+        yield _sse_packet("token", {"text": tail})
 
 
 def _sse_packet(event: str, data: dict[str, object]) -> str:
@@ -304,19 +336,14 @@ async def stream_campaign_gm_chat(
                         elif ev_kind == "fallback_stream":
                             stream_messages = list(ev_val)
                             # Stream final synthesis without triggering Phase 1 auto-draft twice
-                            async for raw_delta in active_llm.stream_chat(
-                                stream_messages,
-                                profile=gm_profile,
-                                disable_reasoning=True,
+                            async for pkt in _stream_gm_plain_tokens(
+                                active_llm=active_llm,
+                                messages=stream_messages,
+                                gm_profile=gm_profile,
+                                tag_filter=tag_filter,
+                                chunks=chunks,
                             ):
-                                clean_delta = tag_filter.feed(raw_delta)
-                                if clean_delta:
-                                    chunks.append(clean_delta)
-                                    yield _sse_packet("token", {"text": clean_delta})
-                            tail = tag_filter.flush()
-                            if tail:
-                                chunks.append(tail)
-                                yield _sse_packet("token", {"text": tail})
+                                yield pkt
                 except ToolsUnsupportedError:
                     logger.info(
                         "GM tools unsupported for model '%s' in campaign '%s'; falling back to Phase 1.",
@@ -335,7 +362,7 @@ async def stream_campaign_gm_chat(
                     fallback_sources = apply_non_tool_mechanics_fallback(prep, req.message)
                     _append_unique_sources(merged_sources, fallback_sources)
                     run_phase1_flow = True
-                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError):
+                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError):
                     raise
                 except Exception as exc:
                     if is_offline_fallback_enabled() and not chunks:
@@ -361,20 +388,15 @@ async def stream_campaign_gm_chat(
 
             if run_phase1_flow:
                 try:
-                    async for raw_delta in active_llm.stream_chat(
-                        prep.messages,
-                        profile=gm_profile,
-                        disable_reasoning=True,
+                    async for pkt in _stream_gm_plain_tokens(
+                        active_llm=active_llm,
+                        messages=prep.messages,
+                        gm_profile=gm_profile,
+                        tag_filter=tag_filter,
+                        chunks=chunks,
                     ):
-                        clean_delta = tag_filter.feed(raw_delta)
-                        if clean_delta:
-                            chunks.append(clean_delta)
-                            yield _sse_packet("token", {"text": clean_delta})
-                    tail = tag_filter.flush()
-                    if tail:
-                        chunks.append(tail)
-                        yield _sse_packet("token", {"text": tail})
-                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError):
+                        yield pkt
+                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError):
                     raise
                 except Exception as exc:
                     if is_offline_fallback_enabled() and not chunks:
@@ -439,7 +461,7 @@ async def stream_campaign_gm_chat(
                         llm_client_override=active_llm,
                     )
                     proposals.append(proposal)
-                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError):
+                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError):
                     raise
                 except Exception as draft_exc:
                     logger.warning(
@@ -503,6 +525,12 @@ async def stream_campaign_gm_chat(
         except asyncio.CancelledError:
             # Client cancelled/aborted mid-stream: discard incomplete pair cleanly.
             return
+        except (httpx.TimeoutException, TimeoutError):
+            logger.warning("GM Talk stream timed out for campaign '%s'", sanitize_log_value(campaign_id))
+            yield _sse_packet(
+                "error",
+                {"detail": "Neuromancer timed out waiting for the model provider. Try again or increase the model timeout."},
+            )
         except Exception as exc:
             logger.warning(
                 "GM Talk stream setup failed for campaign '%s': %s",
@@ -518,9 +546,11 @@ async def stream_campaign_gm_chat(
             relay_user_context.reset(user_tok)
 
     return StreamingResponse(
-        _sse_generator(),
+        stream_with_sse_keepalive(
+            _sse_generator(), interval_seconds=SSE_KEEPALIVE_INTERVAL_SECONDS
+        ),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
 
 

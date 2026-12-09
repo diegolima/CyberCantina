@@ -10,6 +10,8 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Pencil,
+  RefreshCw,
   Send,
   Square,
   Trash2,
@@ -83,6 +85,9 @@ export interface WorkspaceGmDrawerProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onDismissToolNotice: () => void;
   onDismissError: () => void;
+  canRetryFailedMessage?: boolean;
+  onRetryFailedMessage?: () => void;
+  onEditFailedMessage?: () => void;
   onSendMessage: () => void;
   onStopStreaming: () => void;
   onDraftChange: (nextText: string, cursorPos: number) => void;
@@ -136,6 +141,9 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
   onOpenMechanicsHelp,
   onDismissToolNotice,
   onDismissError,
+  canRetryFailedMessage = false,
+  onRetryFailedMessage,
+  onEditFailedMessage,
   onSendMessage,
   onStopStreaming,
   onDraftChange,
@@ -164,7 +172,7 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [isOpen, messages.length, streamingText, isStreaming]);
+  }, [isOpen, messages.length, streamingText, isStreaming, error]);
 
   if (!isOpen) {
     return null;
@@ -423,19 +431,17 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
                         <span className="gm-message-role-badge">Workspace</span>
                       )}
                     </div>
-                    {!isUser && (
-                      <div className="gm-message-actions">
-                        <button
-                          type="button"
-                          className="gm-copy-btn"
-                          onClick={() => onCopyMessage(msg.id, msg.content)}
-                          title="Copy reply"
-                          aria-label="Copy Neuromancer reply"
-                        >
-                          {copiedId === msg.id ? <Check size={12} /> : <Copy size={12} />}
-                        </button>
-                      </div>
-                    )}
+                    <div className="gm-message-actions">
+                      <button
+                        type="button"
+                        className="gm-copy-btn"
+                        onClick={() => onCopyMessage(msg.id, msg.content)}
+                        title={isUser ? "Copy message" : "Copy reply"}
+                        aria-label={isUser ? "Copy sent message" : "Copy Neuromancer reply"}
+                      >
+                        {copiedId === msg.id ? <Check size={12} /> : <Copy size={12} />}
+                      </button>
+                    </div>
                   </div>
 
                   {isUser && msg.mentions.length > 0 && (
@@ -543,25 +549,57 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
                 )}
               </div>
             )}
+
+            {error && (
+              <div className="gm-inline-error-card" role="alert">
+                <div className="gm-inline-error-header">
+                  <div className="gm-inline-error-title">
+                    <AlertTriangle size={13} />
+                    <strong>Request failed</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="gm-inline-error-dismiss"
+                    onClick={onDismissError}
+                    aria-label="Dismiss error"
+                    title="Dismiss error"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="gm-inline-error-body">{error}</div>
+                {canRetryFailedMessage && (onRetryFailedMessage || onEditFailedMessage) && (
+                  <div className="gm-inline-error-actions">
+                    {onRetryFailedMessage && (
+                      <button
+                        type="button"
+                        className="btn gm-inline-error-retry-btn"
+                        disabled={isStreaming}
+                        onClick={onRetryFailedMessage}
+                      >
+                        <RefreshCw size={12} />
+                        <span>Retry</span>
+                      </button>
+                    )}
+                    {onEditFailedMessage && (
+                      <button
+                        type="button"
+                        className="btn gm-inline-error-edit-btn"
+                        disabled={isStreaming}
+                        onClick={onEditFailedMessage}
+                      >
+                        <Pencil size={12} />
+                        <span>Edit in input</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
         <div ref={messagesEndRef} />
       </div>
-
-      {error && (
-        <div className="gm-error-banner" role="alert">
-          <AlertTriangle size={14} />
-          <span>{error}</span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onDismissError}
-            aria-label="Dismiss error"
-          >
-            <X size={12} />
-          </button>
-        </div>
-      )}
 
       <div className="wgm-composer">
         {mentionPopoverOpen && mentionTrigger && (

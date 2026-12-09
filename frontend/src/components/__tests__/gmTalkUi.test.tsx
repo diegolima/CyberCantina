@@ -731,4 +731,55 @@ describe("GM Talk UI components", () => {
     expect(storyProseHtml).toContain("<em>She nods.</em>");
     expect(storyProseHtml).not.toContain("<strong>");
   });
+
+  it("renders dismissable inline error card inside gm-talk-messages while preserving the sent prompt", () => {
+    const html = renderToStaticMarkup(
+      <GmTalkDrawer
+        campaignTitle="Neon Harbour"
+        worldName="New Meridian"
+        unlockLore={false}
+        isClosing={false}
+        isExpanded={false}
+        isCampaignStreaming={false}
+        messages={[
+          {
+            id: "gm-temp-user-1",
+            campaign_id: "camp_1",
+            anchor_turn_id: "turn_1",
+            role: "user",
+            content: "Update all district descriptions.",
+            mentions: [],
+            sources: [],
+            created_at: "2026-11-26T00:00:00Z",
+          },
+        ]}
+        isLoading={false}
+        isStreaming={false}
+        streamingText=""
+        streamingSources={[]}
+        error="Connection to Neuromancer was interrupted before the response completed."
+        clearConfirm={false}
+        isClearing={false}
+        copiedId={null}
+        expandedSources={{}}
+        modelMeta={null}
+        onInsertAtTrigger={vi.fn()}
+        onClearChat={vi.fn()}
+        onCopyMessage={vi.fn()}
+        onToggleSources={vi.fn()}
+        onDismissError={vi.fn()}
+        onToggleExpanded={vi.fn()}
+        onMinimize={vi.fn()}
+      />
+    );
+    const messagesIdx = html.indexOf("gm-talk-messages");
+    const errorIdx = html.indexOf("gm-inline-error-card");
+    const noticeGuardEnd = html.indexOf("</section>");
+    expect(messagesIdx).toBeGreaterThan(-1);
+    expect(errorIdx).toBeGreaterThan(messagesIdx);
+    expect(errorIdx).toBeLessThan(noticeGuardEnd);
+    expect(html).not.toContain("gm-talk-error");
+    expect(html).toContain("Update all district descriptions.");
+    expect(html).toContain('aria-label="Dismiss error"');
+  });
 });

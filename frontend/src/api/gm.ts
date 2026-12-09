@@ -22,7 +22,7 @@ import {
   buildAuthHeaders,
   fetchJson,
   notifyUnauthorized,
-  parseApiErrorText,
+  parseApiError,
 } from "./client";
 
 export interface GmStreamCallbacks {
@@ -90,9 +90,7 @@ export const gmApi = {
       if (response.status === 401) {
         notifyUnauthorized();
       }
-      throw new Error(
-        `GM stream failed (${response.status}): ${parseApiErrorText(response.status, text)}`
-      );
+      throw parseApiError(response.status, text);
     }
 
     const reader = response.body.getReader();

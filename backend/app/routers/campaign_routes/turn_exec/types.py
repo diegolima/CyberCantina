@@ -81,6 +81,7 @@ RELAY_ERROR_MESSAGES = {
     "cors_or_network_error": "Could not connect to the provider from your browser. Verify network access, HTTPS/Mixed Content, and CORS configuration.",
     "browser_credential_missing": "No credential is saved in this browser for the selected provider. Open Profile > Providers to re-enter your API key or token.",
     "model_not_found": "The selected local model is not installed in Ollama. Pull the model or select an installed one in Profile > Models.",
+    "timeout": "The browser inference provider timed out before completing. Try a smaller request or increase the model timeout.",
     "inference_failed": "Local browser model execution failed. Check browser GPU memory or Ollama logs.",
 }
 

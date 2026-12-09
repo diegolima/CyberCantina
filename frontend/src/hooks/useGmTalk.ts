@@ -13,6 +13,7 @@ import type {
   GmSourceRef,
   WorldLoreNodeDraft,
 } from "../types";
+import { formatGmStreamError } from "../utils/gmErrorHelpers";
 import {
   applyCategoryDrilldown,
   detectGmMentionTrigger,
@@ -484,12 +485,7 @@ export function useGmTalk({
         if (controller.signal.aborted || !isMountedRef.current) {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticUserId));
         } else {
-          setMessages((prev) => prev.filter((m) => m.id !== optimisticUserId));
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to reach Neuromancer."
-          );
+          setError(formatGmStreamError(err, "Neuromancer"));
         }
       } finally {
         if (streamAbortRef.current === controller) {

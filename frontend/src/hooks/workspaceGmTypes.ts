@@ -14,6 +14,7 @@ import type {
   WorkspaceGmSourceRef,
   WorkspaceGmStatusResponse,
 } from "../types";
+import type { GmFailedPrompt } from "../utils/gmErrorHelpers";
 import type { WorkspaceGmMentionTrigger } from "../utils/workspaceGmHelpers";
 
 export interface UseWorkspaceGmOptions {
@@ -38,6 +39,7 @@ export interface UseWorkspaceGmReturn {
   toolStatus: string | null;
   toolNotice: string | null;
   error: string | null;
+  failedPrompt: GmFailedPrompt<WorkspaceGmMentionRef> | null;
   clearConfirm: boolean;
   isClearing: boolean;
   copiedId: string | null;
@@ -81,6 +83,8 @@ export interface UseWorkspaceGmReturn {
   toggleSources: (id: string) => void;
   resetLocalHistory: () => void;
   dismissError: () => void;
+  retryFailedMessage: () => void;
+  restoreFailedMessageToDraft: () => void;
   dismissToolNotice: () => void;
   setMentionSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
   handleDraftChange: (nextText: string, cursorPos: number) => void;

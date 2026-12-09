@@ -39,6 +39,7 @@ from app.schemas.workspace_gm import (
 _MAX_CATALOG_ITEMS_PER_KIND = 20
 _MAX_CATALOG_CHARS = 1800
 _MAX_ASSET_CHARS = 3800
+_MAX_MAP_ASSET_CHARS = 9600
 
 _WORKSPACE_GM_SYSTEM_PROMPT = (
     "You are Neuromancer, CyberCantina's out-of-campaign Workspace Assistant.\n"
@@ -92,11 +93,13 @@ class WorkspaceGmPreparedContext:
     mechanics_needs_fallback: bool = False
 
 
-def fence_untrusted_asset(kind: str, label: str, payload: Any) -> str:
+def fence_untrusted_asset(
+    kind: str, label: str, payload: Any, *, max_chars: int = _MAX_ASSET_CHARS
+) -> str:
     """Fence untrusted asset JSON/text inside explicit XML delimiters."""
     body = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
-    if len(body) > _MAX_ASSET_CHARS:
-        body = body[: _MAX_ASSET_CHARS - 3] + "..."
+    if len(body) > max_chars:
+        body = body[: max_chars - 3] + "..."
     safe_label = " ".join(str(label or "").split()).replace('"', "'").replace("<", "").replace(">", "")[:120]
     return f'<untrusted_asset_data kind="{kind}" label="{safe_label}">\n{body}\n</untrusted_asset_data>'
 

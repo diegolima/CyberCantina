@@ -25,6 +25,8 @@ from app.engine.workspace_gm.config_registry import (
     read_config_section,
 )
 from app.engine.workspace_gm.context_builder import (
+    _MAX_ASSET_CHARS,
+    _MAX_MAP_ASSET_CHARS,
     WorkspaceGmPreparedContext,
     fence_untrusted_asset,
     serialize_character_detail,
@@ -342,8 +344,9 @@ def _exec_get_asset(
             return {"error": "World not found."}, []
         full = repo.get_world(rec.id, owner_id=user.id)
         data = serialize_world_overview(full, section=section)
+        max_chars = _MAX_MAP_ASSET_CHARS if section == "map" else _MAX_ASSET_CHARS
         return (
-            {"fenced_asset": fence_untrusted_asset("world", full.name, data)},
+            {"fenced_asset": fence_untrusted_asset("world", full.name, data, max_chars=max_chars)},
             [WorkspaceGmSourceRef(kind="world", id=full.id, label=full.name)],
         )
     if kind == "character":
@@ -675,7 +678,20 @@ async def run_workspace_gm_tool_loop(
             total_calls += 1
             label = _describe_tool_status(tc.name, tc.arguments)
             yield ("tool_status", {"tool_name": tc.name, "label": label, "phase": "running"})
-            if tc.name in _PROPOSAL_TOOL_NAMES and len(staged_proposals) >= MAX_PROPOSALS_PER_TURN:
+            if (
+                tc.name in _PROPOSAL_TOOL_NAMES
+                and not tc.arguments
+                and (result.done_reason or "").lower() == "length"
+            ):
+                tool_out = {
+                    "error": (
+                        "Tool call arguments were truncated at the output token limit; "
+                        "propose fewer edits per batch or keep descriptions slightly more concise."
+                    )
+                }
+                tool_sources = []
+                staged_prop = None
+            elif tc.name in _PROPOSAL_TOOL_NAMES and len(staged_proposals) >= MAX_PROPOSALS_PER_TURN:
                 tool_out: dict[str, Any] = {
                     "error": f"Proposal limit reached (max {MAX_PROPOSALS_PER_TURN} proposals per turn)."
                 }

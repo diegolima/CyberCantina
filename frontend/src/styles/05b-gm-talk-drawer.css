@@ -626,24 +626,96 @@
   outline-offset: 1px;
 }
 
-.gm-talk-error {
+.gm-inline-error-card {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
   background: var(--rose-bg);
-  border-top: 1px solid var(--rose-border);
+  border: 1px solid var(--rose-border);
   color: var(--rose-fg-soft);
-  font-size: 0.79rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  align-self: stretch;
 }
 
-.gm-error-dismiss {
+.gm-inline-error-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gm-inline-error-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rose-fg);
+  font-size: 0.78rem;
+}
+
+.gm-inline-error-dismiss {
   margin-left: auto;
   background: transparent;
   border: none;
-  color: inherit;
+  color: var(--rose-fg);
   cursor: pointer;
   padding: 2px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.85;
+}
+
+.gm-inline-error-dismiss:hover {
+  opacity: 1;
+  background: var(--rose-bg);
+}
+
+.gm-inline-error-body {
+  color: var(--rose-fg-soft);
+  word-break: break-word;
+}
+
+.gm-inline-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.btn.gm-inline-error-retry-btn,
+.btn.gm-inline-error-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  border-radius: var(--radius-md);
+}
+
+.btn.gm-inline-error-retry-btn {
+  border-color: var(--rose-border);
+  background: var(--surface-dark-soft);
+  color: var(--rose-fg);
+}
+
+.btn.gm-inline-error-retry-btn:hover:not(:disabled) {
+  border-color: var(--accent-rose);
+  color: #ffffff;
+}
+
+.btn.gm-inline-error-edit-btn {
+  border-color: var(--border-subtle);
+  background: var(--surface-dark-soft);
+  color: var(--text-soft);
+}
+
+.btn.gm-inline-error-edit-btn:hover:not(:disabled) {
+  border-color: var(--violet-border);
+  color: var(--text-bright);
 }
 
 .gm-tool-status-pill {

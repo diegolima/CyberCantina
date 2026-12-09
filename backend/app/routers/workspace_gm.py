@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+import httpx
 
 from app.auth import get_current_user
 from app.config import settings
@@ -47,6 +48,10 @@ from app.providers.local_relay import (
     relay_user_context,
 )
 from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
+from app.routers.sse_keepalive import (
+    DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
+    stream_with_sse_keepalive,
+)
 from app.schemas.auth import UserProfile
 from app.schemas.workspace_gm import (
     WorkspaceGmChatRequest,
@@ -64,6 +69,7 @@ from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.routers.workspace_gm")
 router = APIRouter(tags=["workspace-gm"])
+SSE_KEEPALIVE_INTERVAL_SECONDS = DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS
 
 
 def _sse_packet(event: str, data: dict[str, Any]) -> str:
@@ -381,6 +387,20 @@ async def stream_workspace_gm_chat(
             yield _sse_packet("error", {"detail": msg})
         except asyncio.CancelledError:
             return
+        except (httpx.TimeoutException, TimeoutError):
+            logger.warning(
+                "Workspace GM stream timed out for user '%s'",
+                sanitize_log_value(current_user.id),
+            )
+            yield _sse_packet(
+                "error",
+                {
+                    "detail": (
+                        "Neuromancer timed out waiting for the model provider. "
+                        "For large multi-field edits, try requesting fewer changes at once or increasing the model timeout."
+                    )
+                },
+            )
         except Exception as exc:
             logger.warning(
                 "Workspace GM stream failed for user '%s': %s",
@@ -396,9 +416,15 @@ async def stream_workspace_gm_chat(
             relay_user_context.reset(user_tok)
 
     return StreamingResponse(
-        _sse_generator(),
+        stream_with_sse_keepalive(
+            _sse_generator(), interval_seconds=SSE_KEEPALIVE_INTERVAL_SECONDS
+        ),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

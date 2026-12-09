@@ -18,7 +18,7 @@ import {
   buildAuthHeaders,
   fetchJson,
   notifyUnauthorized,
-  parseApiErrorText,
+  parseApiError,
 } from "./client";
 
 export interface WorkspaceGmStreamCallbacks {
@@ -87,7 +87,7 @@ export const workspaceGmApi = {
       if (response.status === 401) {
         notifyUnauthorized();
       }
-      throw new Error(parseApiErrorText(response.status, text));
+      throw parseApiError(response.status, text);
     }
 
     const reader = response.body.getReader();

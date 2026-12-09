@@ -138,6 +138,41 @@ describe("WorkspaceGmDrawer", () => {
     expect(html).toContain("<span class=\"gm-source-chip\">mechanic: GM Talk (Neuromancer)</span>");
     expect(html).not.toContain("gm-source-chip--interactive");
   });
+
+  it("renders dismissable inline error card inside the chat feed alongside preserved user messages and retry/edit actions", () => {
+    const preservedUserMsg: WorkspaceGmMessage = {
+      id: "temp_user_1",
+      user_id: "u1",
+      role: "user",
+      content: "Update all five harbor location descriptions.",
+      mentions: [],
+      sources: [],
+      proposals: [],
+      created_at: "2026-01-01T00:00:05Z",
+    };
+    const html = renderToStaticMarkup(
+      <WorkspaceGmDrawer
+        {...makeDrawerProps({
+          messages: [preservedUserMsg],
+          error: "Connection to Neuromancer was interrupted before the response completed.",
+          canRetryFailedMessage: true,
+          onRetryFailedMessage: vi.fn(),
+          onEditFailedMessage: vi.fn(),
+        })}
+      />
+    );
+    const messagesStart = html.indexOf("wgm-messages");
+    const errorIdx = html.indexOf("gm-inline-error-card");
+    const composerIdx = html.indexOf("wgm-composer");
+    expect(messagesStart).toBeGreaterThan(-1);
+    expect(errorIdx).toBeGreaterThan(messagesStart);
+    expect(errorIdx).toBeLessThan(composerIdx);
+    expect(html).not.toContain("gm-error-banner");
+    expect(html).toContain("Update all five harbor location descriptions.");
+    expect(html).toContain('aria-label="Dismiss error"');
+    expect(html).toContain("Retry");
+    expect(html).toContain("Edit in input");
+  });
 });
 
 describe("WorkspaceGmTriggerButton", () => {

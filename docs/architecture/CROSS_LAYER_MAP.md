@@ -843,6 +843,7 @@ erDiagram
 | `backend/app/routers/prompts.py` | Prompt presets, governance policy, and admin system prompt customization router. |
 | `backend/app/routers/providers.py` | Provider fleet API: tenant-scoped CRUD, probing, and policy enforcement. |
 | `backend/app/routers/settings.py` | Health, Ollama status, runtime settings, and user model overrides router. |
+| `backend/app/routers/sse_keepalive.py` | Non-cancelling SSE keepalive heartbeat wrapper for long-running streaming endpoints. |
 | `backend/app/routers/themes.py` | Router for user UI theme library management, activation, and background media uploads. |
 | `backend/app/routers/workspace_gm.py` | Global Workspace Neuromancer REST & SSE streaming routes. |
 | `backend/app/routers/worlds.py` | Worlds and world creation wizard router. |
@@ -1523,6 +1524,7 @@ erDiagram
 | `frontend/src/utils/choiceCommand.ts` |
 | `frontend/src/utils/drawerSwipe.ts` |
 | `frontend/src/utils/entityImages.ts` |
+| `frontend/src/utils/gmErrorHelpers.ts` |
 | `frontend/src/utils/gmMarkdown.ts` |
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |

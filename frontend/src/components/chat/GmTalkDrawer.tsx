@@ -150,7 +150,7 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [messages.length, streamingText, isStreaming]);
+  }, [messages.length, streamingText, isStreaming, error]);
 
   const panelClasses = [
     "gm-slideout-panel",
@@ -518,12 +518,33 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
               </div>
             )}
 
+            {error && (
+              <div className="gm-inline-error-card" role="alert">
+                <div className="gm-inline-error-header">
+                  <div className="gm-inline-error-title">
+                    <AlertTriangle size={13} />
+                    <strong>Request failed</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="gm-inline-error-dismiss"
+                    onClick={onDismissError}
+                    aria-label="Dismiss error"
+                    title="Dismiss error"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="gm-inline-error-body">{error}</div>
+              </div>
+            )}
+
             <div ref={messagesEndRef} />
           </>
         )}
       </div>
 
-      {/* Inline Notice / Error / Streaming Guard Banners */}
+      {/* Inline Notice / Streaming Guard Banners */}
       {toolNotice && (
         <div className="gm-talk-notice" role="status">
           <Info size={13} />
@@ -538,21 +559,6 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
               <X size={12} />
             </button>
           )}
-        </div>
-      )}
-
-      {error && (
-        <div className="gm-talk-error" role="alert">
-          <AlertTriangle size={13} />
-          <span>{error}</span>
-          <button
-            type="button"
-            className="gm-error-dismiss"
-            onClick={onDismissError}
-            aria-label="Dismiss error"
-          >
-            <X size={12} />
-          </button>
         </div>
       )}
 

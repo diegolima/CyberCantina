@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -21,6 +23,7 @@ from app.engine.workspace_gm import (
     execute_workspace_gm_tool,
 )
 from app.routers import workspace_gm as workspace_gm_router
+from app.routers.sse_keepalive import stream_with_sse_keepalive
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult
 from app.schemas.persona import PersonaCreatePayload
 from app.schemas.provider import ProviderProbeResponse
@@ -431,5 +434,141 @@ def test_workspace_gm_routes_tool_loop_fallback_unavailable_and_no_leak(
         del_resp = client.delete("/api/workspace/gm/messages")
         assert del_resp.status_code == 200
         assert del_resp.json() == {"cleared": True, "deleted": 8}
+    finally:
+        main_module.app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_stream_with_sse_keepalive_emits_heartbeats_and_cleans_up() -> None:
+    closed = False
+
+    async def _slow_source():
+        nonlocal closed
+        try:
+            yield "event: meta\ndata: {}\n\n"
+            await asyncio.sleep(0.055)
+            yield "event: done\ndata: {\"ok\": true}\n\n"
+        finally:
+            closed = True
+
+    packets: list[str] = []
+    async for pkt in stream_with_sse_keepalive(_slow_source(), interval_seconds=0.015):
+        packets.append(pkt)
+
+    assert packets[0] == "event: meta\ndata: {}\n\n"
+    assert ": keepalive\n\n" in packets
+    assert packets[-1] == "event: done\ndata: {\"ok\": true}\n\n"
+    assert closed is True
+
+
+def test_workspace_gm_sse_keepalive_timeout_and_truncated_tool_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    user = seed_user(repo, username="alice", role="user", user_id="u_alice")
+    seed_world(repo, owner_id=user.id, name="New Meridian")
+    prov = repo.providers.create(
+        name="Local Ollama",
+        type="ollama",
+        scope="system",
+        owner_id=None,
+        color="cyan",
+        is_enabled=True,
+        base_url="http://localhost:11434/v1",
+        bearer_token=None,
+        network_restricted=False,
+    )
+    repo.providers.record_probe(prov.id, models=None, error_code=None, probed_at="2026-12-09T10:00:00Z")
+
+    eff = SimpleNamespace(
+        actor=ModelProfile(provider_id=prov.id, model="qwen2.5:14b", max_tokens=1024, context_size=12288),
+        clerk=ModelProfile(provider_id=prov.id, model="qwen2.5:14b", max_tokens=1024, context_size=8192),
+        chapter_actor_profile=None,
+        clerk_mirrors_actor=True,
+        working_memory_turns=12,
+        min_working_memory_turns=4,
+        lod_summary_chunks=6,
+        lod_importance_bonus=2,
+        zone2_budget_share_pct=45,
+        recall_budget_prose_tokens=450,
+        recall_budget_cognition_tokens=450,
+        max_scene_flags=10,
+        chapter_max_tokens=4096,
+        chapter_context_size=None,
+        chapter_temperature=0.7,
+        gm_model_role="primary",
+        gm_temperature=0.5,
+        gm_max_tokens=1024,
+        gm_tools_enabled=True,
+    )
+
+    monkeypatch.setattr(workspace_gm_router, "get_repo", lambda: repo)
+    monkeypatch.setattr(workspace_gm_router, "resolve_effective_models", lambda _uid: eff)
+    monkeypatch.setattr(workspace_gm_router, "get_effective_agent_dispatch_mode", lambda _uid: "sequential")
+    monkeypatch.setattr(workspace_gm_router, "get_effective_persona_disclosure_mode", lambda _uid: "llm_intent")
+    monkeypatch.setattr(workspace_gm_router, "SSE_KEEPALIVE_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(settings, "db_path", repo.db_path)
+
+    async def _mock_probe(*_args: Any, **_kwargs: Any) -> ProviderProbeResponse:
+        return ProviderProbeResponse(
+            reachable=True,
+            protocol="ollama_native",
+            error_code=None,
+            probed_at="2026-12-09T10:00:00Z",
+        )
+
+    monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.probe", _mock_probe)
+    monkeypatch.setattr("app.engine.workspace_gm.availability.probe_service.user_limiter.check", lambda _key: None)
+    main_module.app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(main_module.app)
+
+    try:
+        # 1. Slow tool loop emits : keepalive frames + handles truncated tool-call args gracefully
+        seen_tool_outputs: list[str] = []
+        round_idx = 0
+
+        async def _slow_then_recover(messages: list[dict[str, Any]], *_args: Any, **_kwargs: Any):
+            nonlocal round_idx
+            round_idx += 1
+            if round_idx == 1:
+                await asyncio.sleep(0.06)
+                return LlmToolCompletionResult(
+                    content="",
+                    done_reason="length",
+                    tool_calls=[
+                        LlmToolCall(
+                            id="call_trunc",
+                            name="propose_asset_changes",
+                            arguments={},
+                        )
+                    ],
+                )
+            for msg in messages:
+                if msg.get("role") == "tool":
+                    seen_tool_outputs.append(str(msg.get("content") or ""))
+            return LlmToolCompletionResult(
+                content="Please ask for fewer location edits at once.",
+                tool_calls=[],
+            )
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _slow_then_recover)
+        resp_ka = client.post("/api/workspace/gm/chat", json={"message": "Update all map descriptions"})
+        assert resp_ka.status_code == 200
+        assert ": keepalive\n\n" in resp_ka.text
+        assert any("truncated at the output token limit" in out for out in seen_tool_outputs)
+        events = _parse_sse(resp_ka.text)
+        assert any(k == "done" for k, _ in events)
+
+        # 2. httpx.ReadTimeout emits curated timeout message without leaking internals
+        async def _timeout_tools(*_args: Any, **_kwargs: Any):
+            raise httpx.ReadTimeout("SECRET_INTERNAL_TIMEOUT_HOST_127")
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _timeout_tools)
+        resp_to = client.post("/api/workspace/gm/chat", json={"message": "Timeout check"})
+        assert resp_to.status_code == 200
+        to_events = _parse_sse(resp_to.text)
+        err_detail = next(v["detail"] for k, v in to_events if k == "error")
+        assert "SECRET_INTERNAL_TIMEOUT_HOST_127" not in err_detail
+        assert "timed out waiting for the model provider" in err_detail
     finally:
         main_module.app.dependency_overrides.clear()
