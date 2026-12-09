@@ -55,10 +55,15 @@
 }
 
 .gm-codex-proposal-card--cancelled {
-  border-color: var(--border-glass-subtle);
-  background: var(--surface-glass-1);
-  color: var(--text-muted);
+  border-color: var(--rose-border-subtle);
+  background: var(--rose-bg-faint);
+  color: var(--text-soft);
   padding: 7px 12px;
+}
+
+.gm-codex-proposal-card--expanded {
+  padding: 9px 12px;
+  gap: 8px;
 }
 
 .gm-codex-proposal-status-row {
@@ -73,13 +78,96 @@
   color: var(--text-soft);
 }
 
-.gm-codex-open-btn {
+.gm-proposal-resolved-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-codex-open-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
   font-size: 0.73rem;
+}
+
+.gm-proposal-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-glass-subtle);
+  background: var(--surface-glass-1);
+  color: var(--text-secondary);
+  font-size: 0.71rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.gm-proposal-expand-btn:hover {
+  background: var(--surface-glass-3);
+  border-color: var(--border-glass-strong);
+  color: var(--text-primary);
+}
+
+.gm-proposal-expand-chevron {
+  transition: transform 0.16s ease;
+}
+
+.gm-proposal-expand-chevron--open {
+  transform: rotate(180deg);
+}
+
+.gm-proposal-resolved-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-glass-subtle);
+}
+
+.gm-proposal-resolved-meta,
+.gm-proposal-resolved-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.gm-proposal-resolved-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 0.67rem;
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-glass-subtle);
+  color: var(--text-secondary);
+}
+
+.gm-proposal-resolved-body {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.42;
+  color: var(--text-soft);
+  white-space: pre-wrap;
+}
+
+.gm-proposal-resolved-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.gm-proposal-resolved-item {
+  font-size: 0.74rem;
+  color: var(--text-soft);
+  line-height: 1.35;
 }
 
 .gm-codex-proposal-head {

@@ -343,12 +343,16 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
       ? "Skipped"
       : null;
 
+  const rowStateClass = isPendingCard
+    ? isSelected
+      ? "wgm-prop-row--selected"
+      : "wgm-prop-row--unchecked"
+    : change.item_status === "applied"
+    ? "wgm-prop-row--applied"
+    : "wgm-prop-row--skipped";
+
   return (
-    <div
-      className={`wgm-prop-row ${
-        isPendingCard && !isSelected ? "wgm-prop-row--unchecked" : ""
-      }`}
-    >
+    <div className={`wgm-prop-row ${rowStateClass}`}>
       <div className="wgm-prop-row-head">
         {isPendingCard ? (
           <input
@@ -375,6 +379,12 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
           {OP_LABELS[change.op]}
         </span>
         <strong className="wgm-prop-label">{change.label}</strong>
+
+        {isPendingCard && !isSelected && (
+          <span className="wgm-prop-item-status wgm-prop-item-status--skipping">
+            Skipping
+          </span>
+        )}
 
         {statusTag && (
           <span className={`wgm-prop-item-status wgm-prop-item-status--${change.item_status}`}>

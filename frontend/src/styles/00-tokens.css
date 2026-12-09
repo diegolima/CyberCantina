@@ -79,9 +79,11 @@
   --purple-fg: #d8b4fe;
   --purple-fg-soft: #e9d5ff;
 
+  --rose-bg-faint: rgba(244, 63, 94, 0.06);
   --rose-bg-subtle: rgba(244, 63, 94, 0.1);
   --rose-bg: rgba(244, 63, 94, 0.15);
   --rose-bg-hover: rgba(244, 63, 94, 0.26);
+  --rose-border-subtle: rgba(244, 63, 94, 0.24);
   --rose-border: rgba(244, 63, 94, 0.45);
   --rose-fg: #fda4af;
   --rose-fg-soft: #fecdd3;
@@ -89,6 +91,7 @@
   --emerald-bg-subtle: rgba(16, 185, 129, 0.09);
   --emerald-bg: rgba(16, 185, 129, 0.14);
   --emerald-bg-hover: rgba(16, 185, 129, 0.24);
+  --emerald-border-subtle: rgba(16, 185, 129, 0.28);
   --emerald-border: rgba(16, 185, 129, 0.4);
   --emerald-fg: #6ee7b7;
 

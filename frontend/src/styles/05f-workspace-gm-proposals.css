@@ -17,16 +17,25 @@
   border: 1px solid var(--violet-border);
 }
 
-.wgm-proposal-card--applied,
-.wgm-proposal-card--partially_applied {
+.wgm-proposal-card--applied {
   border-color: var(--emerald-border);
   background: var(--emerald-bg-subtle);
 }
 
+.wgm-proposal-card--partially_applied {
+  border-color: var(--border-glass-strong);
+  background: var(--surface-dark-soft);
+}
+
 .wgm-proposal-card--dismissed {
-  border-color: var(--border-glass-subtle);
-  background: var(--surface-glass-1);
-  opacity: 0.78;
+  border-color: var(--rose-border-subtle);
+  background: var(--rose-bg-faint);
+  opacity: 0.88;
+}
+
+.wgm-proposal-card--collapsed {
+  padding: 7px 10px;
+  gap: 0;
 }
 
 .wgm-proposal-header {
@@ -35,6 +44,54 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.wgm-proposal-header-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wgm-proposal-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wgm-proposal-chevron {
+  color: var(--text-muted);
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+
+.wgm-proposal-chevron--open {
+  transform: rotate(180deg);
+}
+
+.wgm-proposal-header-toggle:hover .wgm-proposal-chevron {
+  color: var(--text-primary);
+}
+
+.wgm-proposal-cow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 0.65rem;
+  font-weight: 600;
+  background: var(--amber-bg-subtle);
+  color: var(--amber-fg);
+  border: 1px solid var(--amber-border-subtle);
 }
 
 .wgm-proposal-title-row {
@@ -79,17 +136,22 @@
   border: 1px solid var(--amber-border-subtle);
 }
 
-.wgm-proposal-status-pill--applied,
-.wgm-proposal-status-pill--partially_applied {
+.wgm-proposal-status-pill--applied {
   background: var(--emerald-bg-subtle);
-  color: var(--accent-emerald);
+  color: var(--emerald-fg);
   border: 1px solid var(--emerald-border);
 }
 
+.wgm-proposal-status-pill--partially_applied {
+  background: var(--surface-glass-2);
+  color: var(--emerald-fg);
+  border: 1px solid var(--emerald-border-subtle);
+}
+
 .wgm-proposal-status-pill--dismissed {
-  background: var(--surface-glass-1);
-  color: var(--text-muted);
-  border: 1px solid var(--border-glass-subtle);
+  background: var(--rose-bg-faint);
+  color: var(--rose-fg);
+  border: 1px solid var(--rose-border-subtle);
 }
 
 .wgm-proposal-summary {
@@ -156,10 +218,37 @@
   border-radius: var(--radius-md);
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.wgm-prop-row--selected {
+  border-color: var(--emerald-border-subtle);
+  border-left: 3px solid var(--emerald-border);
 }
 
 .wgm-prop-row--unchecked {
+  border-style: dashed;
+  border-color: var(--border-subtle);
+  border-left: 3px dashed var(--border-glass-strong);
   opacity: 0.62;
+}
+
+.wgm-prop-row--applied {
+  background: var(--emerald-bg-subtle);
+  border-color: var(--emerald-border-subtle);
+  border-left: 3px solid var(--accent-emerald);
+}
+
+.wgm-prop-row--skipped {
+  background: var(--rose-bg-faint);
+  border-color: var(--rose-border-subtle);
+  border-left: 3px solid var(--rose-border-subtle);
+  opacity: 0.84;
+}
+
+.wgm-prop-row--applied .wgm-prop-diff-col,
+.wgm-prop-row--skipped .wgm-prop-diff-col {
+  background: var(--surface-dark-soft);
 }
 
 .wgm-prop-row-head {
@@ -189,8 +278,8 @@
 }
 
 .wgm-prop-done-mark--skipped {
-  background: var(--surface-glass-1);
-  color: var(--text-muted);
+  background: var(--rose-bg-faint);
+  color: var(--rose-fg);
 }
 
 .wgm-prop-op {
@@ -227,6 +316,19 @@
   font-size: 0.67rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.wgm-prop-item-status--applied {
+  color: var(--emerald-fg);
+}
+
+.wgm-prop-item-status--skipped {
+  color: var(--rose-fg);
+}
+
+.wgm-prop-item-status--skipping {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .wgm-prop-edit-btn {

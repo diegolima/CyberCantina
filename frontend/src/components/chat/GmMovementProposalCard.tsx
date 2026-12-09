@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -8,7 +8,6 @@ import {
   Loader2,
   Plus,
   Route,
-  Users,
   X,
   XCircle,
 } from "lucide-react";
@@ -45,6 +44,7 @@ import {
 } from "../../utils/scheduleHelpers";
 import { AppointmentsSection } from "../party/AppointmentsSection";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
+import { GmMovementResolvedBanner } from "./GmProposalResolvedDetails";
 
 const EMPTY_LOCATIONS: LocationNode[] = [];
 const EMPTY_EDGES: LocationEdge[] = [];
@@ -63,6 +63,7 @@ export interface GmMovementProposalCardProps {
   worldTimestamp?: string | null;
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
+  defaultExpanded?: boolean;
   isBusy?: boolean;
   error?: string | null;
   onConfirm?: (draft: GmMovementPlanProposalDraft) => void;
@@ -81,6 +82,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   worldTimestamp,
   parties = EMPTY_PARTIES,
   characterStates = EMPTY_STATES,
+  defaultExpanded = false,
   isBusy = false,
   error = null,
   onConfirm,
@@ -119,6 +121,11 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   );
   const [pendingWaypointId, setPendingWaypointId] = useState<string>("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [isResolvedExpanded, setIsResolvedExpanded] = useState<boolean>(
+    () => Boolean(defaultExpanded)
+  );
+  const defaultExpandedRef = useRef(defaultExpanded);
+  defaultExpandedRef.current = defaultExpanded;
 
   useEffect(() => {
     setAction(proposal.draft.action);
@@ -132,6 +139,10 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     setSpeedInput(String(proposal.draft.unit_speed_modifier ?? 1.0));
     setLocalError(null);
   }, [proposal.id, proposal.draft]);
+
+  useEffect(() => {
+    setIsResolvedExpanded(Boolean(defaultExpandedRef.current));
+  }, [proposal.id]);
 
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -239,49 +250,18 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     }
   }, [routeDepartureEligible, departNextTurn]);
 
-  if (proposal.status === "confirmed") {
+  if (proposal.status === "confirmed" || proposal.status === "cancelled") {
     return (
-      <div className="gm-codex-proposal-card gm-codex-proposal-card--confirmed gm-movement-proposal-card">
-        <div className="gm-codex-proposal-status-row">
-          <CheckCircle2 size={14} color="var(--accent-emerald)" />
-          <span className="gm-codex-proposal-status-text">
-            {proposal.draft.action === "clear"
-              ? "Cleared movement plan"
-              : proposal.draft.action === "clear_appointments"
-                ? "Cleared appointments"
-                : proposal.draft.mode === "routine"
-                  ? (proposal.draft.appointments?.length ?? 0) > 0 &&
-                    proposal.draft.routine_entries.length === 0
-                    ? "Applied dated appointments"
-                    : "Applied daily schedule"
-                  : "Applied waypoint route"}{" "}
-            · <strong>{proposal.draft.unit_name}</strong>
-          </span>
-          {onOpenPartyModal && (
-            <button
-              type="button"
-              className="btn gm-codex-open-btn"
-              onClick={onOpenPartyModal}
-            >
-              <Users size={12} />
-              <span>Open Party Modal</span>
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  if (proposal.status === "cancelled") {
-    return (
-      <div className="gm-codex-proposal-card gm-codex-proposal-card--cancelled gm-movement-proposal-card">
-        <div className="gm-codex-proposal-status-row">
-          <XCircle size={13} />
-          <span className="gm-codex-proposal-status-text">
-            Movement plan proposal dismissed ({proposal.draft.unit_name})
-          </span>
-        </div>
-      </div>
+      <GmMovementResolvedBanner
+        proposal={proposal}
+        isExpanded={isResolvedExpanded}
+        onToggleExpanded={() => setIsResolvedExpanded((v) => !v)}
+        onOpenPartyModal={onOpenPartyModal}
+        unlockLore={unlockLore}
+        locNameById={locNameById}
+        allowedLocationIds={allowedLocationIds}
+        hasVisibleLocations={visibleLocations.length > 0}
+      />
     );
   }
 

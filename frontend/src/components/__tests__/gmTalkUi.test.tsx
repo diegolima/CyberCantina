@@ -517,6 +517,25 @@ describe("GM Talk UI components", () => {
     );
     expect(confirmedHtml).toContain("Saved to World Codex");
     expect(confirmedHtml).toContain("Open Codex");
+    expect(confirmedHtml).toContain('aria-expanded="false"');
+    expect(confirmedHtml).not.toContain("A wheeled inspection arch deployed in Sector 9; limits unconfirmed.");
+
+    const confirmedExpandedHtml = renderToStaticMarkup(
+      <GmCodexProposalCard
+        proposal={{
+          ...baseProposal,
+          status: "confirmed",
+          saved_lore_id: "lore_saved_1",
+        }}
+        unlockLore={false}
+        defaultExpanded
+        onOpenCodex={vi.fn()}
+      />
+    );
+    expect(confirmedExpandedHtml).toContain('aria-expanded="true"');
+    expect(confirmedExpandedHtml).toContain("A wheeled inspection arch deployed in Sector 9; limits unconfirmed.");
+    expect(confirmedExpandedHtml).toContain("#aegis");
+    expect(confirmedExpandedHtml).toContain("Grounded in Turns 12, 14");
 
     const cancelledHtml = renderToStaticMarkup(
       <GmCodexProposalCard
@@ -528,6 +547,20 @@ describe("GM Talk UI components", () => {
       />
     );
     expect(cancelledHtml).toContain("Codex proposal dismissed");
+    expect(cancelledHtml).toContain('aria-expanded="false"');
+
+    const cancelledExpandedHtml = renderToStaticMarkup(
+      <GmCodexProposalCard
+        proposal={{
+          ...baseProposal,
+          status: "cancelled",
+        }}
+        unlockLore={false}
+        defaultExpanded
+      />
+    );
+    expect(cancelledExpandedHtml).toContain('aria-expanded="true"');
+    expect(cancelledExpandedHtml).toContain("A wheeled inspection arch deployed in Sector 9; limits unconfirmed.");
   });
 
   it("renders GM Agentic Tools behavior toggle and live toolStatus / toolNotice / Tools pill in GmTalkDrawer", () => {

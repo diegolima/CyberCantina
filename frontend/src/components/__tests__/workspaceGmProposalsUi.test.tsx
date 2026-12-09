@@ -69,6 +69,7 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
     expect(html).toContain("Select all");
     expect(html).toContain("Apply Selected (2)");
     expect(html).toContain("Dismiss");
+    expect(html).toContain("wgm-prop-row--selected");
 
     const noteCreateHtml = renderToStaticMarkup(
       <WorkspaceGmProposalCard
@@ -88,7 +89,7 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
     expect(noteCreateHtml).not.toContain("Copy-on-Write copy");
   });
 
-  it("renders dirty-modal conflict alert Banner and hides actions when resolved", () => {
+  it("renders dirty-modal conflict alert, collapsed resolved history default, and expanded resolved item fills", () => {
     const conflictHtml = renderToStaticMarkup(
       <WorkspaceGmProposalCard
         messageId="msg_1"
@@ -99,28 +100,61 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
     expect(conflictHtml).toContain("role=\"alert\"");
     expect(conflictHtml).toContain("Character Inspector");
 
-    const appliedHtml = renderToStaticMarkup(
+    const partialProposal = makeProposal({
+      status: "partially_applied",
+      applied_target_id: "char_cow_2",
+      applied_change_ids: ["chg_01"],
+      changes: [
+        { ...makeProposal().changes[0], item_status: "applied" },
+        { ...makeProposal().changes[1], item_status: "skipped" },
+      ],
+    });
+
+    const collapsedHtml = renderToStaticMarkup(
+      <WorkspaceGmProposalCard messageId="msg_1" proposal={partialProposal} />
+    );
+    expect(collapsedHtml).toContain("wgm-proposal-card--collapsed");
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain("Partially Applied (1/2)");
+    expect(collapsedHtml).toContain("CoW copy");
+    expect(collapsedHtml).not.toContain("Dock runner");
+    expect(collapsedHtml).not.toContain("Apply Selected");
+
+    const expandedHtml = renderToStaticMarkup(
+      <WorkspaceGmProposalCard
+        messageId="msg_1"
+        proposal={partialProposal}
+        defaultExpanded
+      />
+    );
+    expect(expandedHtml).toContain('aria-expanded="true"');
+    expect(expandedHtml).toContain("wgm-proposal-card--partially_applied");
+    expect(expandedHtml).toContain("wgm-prop-row--applied");
+    expect(expandedHtml).toContain("wgm-prop-row--skipped");
+    expect(expandedHtml).toContain("char_cow_2");
+    expect(expandedHtml).toContain("Applied");
+    expect(expandedHtml).toContain("Skipped");
+    expect(expandedHtml).not.toContain("Apply Selected");
+
+    const dismissedHtml = renderToStaticMarkup(
       <WorkspaceGmProposalCard
         messageId="msg_1"
         proposal={makeProposal({
-          status: "partially_applied",
-          applied_target_id: "char_cow_2",
-          applied_change_ids: ["chg_01"],
-          changes: [
-            { ...makeProposal().changes[0], item_status: "applied" },
-            { ...makeProposal().changes[1], item_status: "skipped" },
-          ],
+          status: "dismissed",
+          changes: makeProposal().changes.map((c) => ({
+            ...c,
+            item_status: "skipped",
+          })),
         })}
+        defaultExpanded
       />
     );
-    expect(appliedHtml).toContain("Partially Applied");
-    expect(appliedHtml).toContain("char_cow_2");
-    expect(appliedHtml).toContain("Applied");
-    expect(appliedHtml).toContain("Skipped");
-    expect(appliedHtml).not.toContain("Apply Selected");
+    expect(dismissedHtml).toContain("wgm-proposal-card--dismissed");
+    expect(dismissedHtml).toContain("Dismissed");
+    expect(dismissedHtml).toContain("wgm-prop-row--skipped");
   });
 
-  it("uses TagChipsInput rather than comma-joined <input> for string_list inline editing", () => {
+  it("uses TagChipsInput rather than comma-joined <input> for string_list inline editing and marks unchecked pending rows", () => {
     expect(changeRowRaw).toContain("TagChipsInput");
     expect(changeRowRaw).not.toMatch(/\.join\(["']\s*,\s*["']\)/);
 
@@ -135,8 +169,23 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
         onUpdateEditedValue={() => {}}
       />
     );
+    expect(rowHtml).toContain("wgm-prop-row--selected");
     expect(rowHtml).toContain("harbor");
     expect(rowHtml).toContain("Before");
     expect(rowHtml).toContain("After");
+
+    const uncheckedRowHtml = renderToStaticMarkup(
+      <WorkspaceGmChangeRow
+        change={makeProposal().changes[1]}
+        isPendingCard
+        isSelected={false}
+        isBusy={false}
+        editedMap={{}}
+        onToggleSelected={() => {}}
+        onUpdateEditedValue={() => {}}
+      />
+    );
+    expect(uncheckedRowHtml).toContain("wgm-prop-row--unchecked");
+    expect(uncheckedRowHtml).toContain("Skipping");
   });
 });

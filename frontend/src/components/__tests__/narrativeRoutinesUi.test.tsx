@@ -502,11 +502,44 @@ describe("Feature #4: Narrative Routine Intent & Excused Departures UI", () => {
     );
     expect(confirmedHtml).toContain("Applied waypoint route");
     expect(confirmedHtml).toContain("Open Party Modal");
+    expect(confirmedHtml).toContain('aria-expanded="false"');
+    expect(confirmedHtml).not.toContain("Cycle between Hub and East Alley.");
+
+    const confirmedExpandedHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={propConfirmed}
+        unlockLore={false}
+        visibleLocations={[HUB, ALLEY]}
+        visibleEdges={EDGES.filter((e) => !e.is_secret)}
+        revealedEdgeIds={["e_hub_alley"]}
+        defaultExpanded
+        onOpenPartyModal={() => {}}
+      />
+    );
+    expect(confirmedExpandedHtml).toContain('aria-expanded="true"');
+    expect(confirmedExpandedHtml).toContain("Cycle between Hub and East Alley.");
+    expect(confirmedExpandedHtml).toContain("Station Hub");
+    expect(confirmedExpandedHtml).toContain("East Alley");
+    expect(confirmedExpandedHtml).toContain("Loop patrol");
 
     const cancelledHtml = renderToStaticMarkup(
       <GmMovementProposalCard proposal={propCancelled} unlockLore={false} />
     );
     expect(cancelledHtml).toContain("Movement plan proposal dismissed");
+    expect(cancelledHtml).toContain('aria-expanded="false"');
+
+    const redactedResolvedHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={{ ...propRoutine, status: "cancelled" }}
+        unlockLore={false}
+        visibleLocations={[HUB, ALLEY]}
+        visibleEdges={EDGES.filter((e) => !e.is_secret)}
+        revealedEdgeIds={["e_hub_alley"]}
+        defaultExpanded
+      />
+    );
+    expect(redactedResolvedHtml).toContain("Hidden / Unrevealed Location");
+    expect(redactedResolvedHtml).not.toContain("Moves Solis to East Alley for lunch.");
 
     const msgWithProposal: GmChatMessage = {
       id: "m1",

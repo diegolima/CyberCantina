@@ -1108,6 +1108,7 @@ erDiagram
 | `frontend/src/components/chat/GmMarkdown.tsx` |
 | `frontend/src/components/chat/GmMentionPopover.tsx` |
 | `frontend/src/components/chat/GmMovementProposalCard.tsx` |
+| `frontend/src/components/chat/GmProposalResolvedDetails.tsx` |
 | `frontend/src/components/chat/GmTalkDrawer.tsx` |
 | `frontend/src/components/chat/LiveStreamingTurnCard.tsx` |
 | `frontend/src/components/chat/ProseGuidancePill.tsx` |

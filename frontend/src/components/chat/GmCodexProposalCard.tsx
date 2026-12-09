@@ -1,11 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  BookOpen,
   BookPlus,
   CheckCircle2,
   Loader2,
-  XCircle,
 } from "lucide-react";
 import {
   WORLD_LORE_CATEGORIES,
@@ -15,11 +13,13 @@ import {
 } from "../../types";
 import { normalizeTagList, TagChipsInput } from "../TagChipsInput";
 import { getLoreCategoryLabel } from "../world/codexHelpers";
+import { GmCodexResolvedBanner } from "./GmProposalResolvedDetails";
 
 export interface GmCodexProposalCardProps {
   proposal: GmCodexProposal;
   unlockLore: boolean;
   worldTimestamp?: string | null;
+  defaultExpanded?: boolean;
   isBusy?: boolean;
   error?: string | null;
   onConfirm?: (draft: WorldLoreNodeDraft, replaceLoreId: string | null) => void;
@@ -41,6 +41,7 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
   proposal,
   unlockLore,
   worldTimestamp = null,
+  defaultExpanded = false,
   isBusy = false,
   error = null,
   onConfirm,
@@ -62,6 +63,11 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
     proposal.replace_lore_id ?? ""
   );
   const [localError, setLocalError] = useState<string | null>(null);
+  const [isResolvedExpanded, setIsResolvedExpanded] = useState<boolean>(
+    () => Boolean(defaultExpanded)
+  );
+  const defaultExpandedRef = useRef(defaultExpanded);
+  defaultExpandedRef.current = defaultExpanded;
 
   useEffect(() => {
     setTitle(proposal.draft.title);
@@ -75,42 +81,18 @@ export const GmCodexProposalCard: React.FC<GmCodexProposalCardProps> = ({
     setLocalError(null);
   }, [proposal.id, proposal.draft, proposal.replace_lore_id]);
 
-  if (proposal.status === "confirmed") {
-    return (
-      <div className="gm-codex-proposal-card gm-codex-proposal-card--confirmed">
-        <div className="gm-codex-proposal-status-row">
-          <CheckCircle2 size={14} color="var(--accent-emerald)" />
-          <span className="gm-codex-proposal-status-text">
-            Saved to World Codex · <strong>{proposal.draft.title}</strong>
-          </span>
-          <span className={`lore-cat-badge lore-cat-badge--${proposal.draft.category}`}>
-            {getLoreCategoryLabel(proposal.draft.category)}
-          </span>
-          {onOpenCodex && (
-            <button
-              type="button"
-              className="btn gm-codex-open-btn"
-              onClick={onOpenCodex}
-            >
-              <BookOpen size={12} />
-              <span>Open Codex</span>
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    setIsResolvedExpanded(Boolean(defaultExpandedRef.current));
+  }, [proposal.id]);
 
-  if (proposal.status === "cancelled") {
+  if (proposal.status === "confirmed" || proposal.status === "cancelled") {
     return (
-      <div className="gm-codex-proposal-card gm-codex-proposal-card--cancelled">
-        <div className="gm-codex-proposal-status-row">
-          <XCircle size={13} />
-          <span className="gm-codex-proposal-status-text">
-            Codex proposal dismissed ({proposal.draft.title})
-          </span>
-        </div>
-      </div>
+      <GmCodexResolvedBanner
+        proposal={proposal}
+        isExpanded={isResolvedExpanded}
+        onToggleExpanded={() => setIsResolvedExpanded((v) => !v)}
+        onOpenCodex={onOpenCodex}
+      />
     );
   }
 
