@@ -189,12 +189,13 @@ export function useWorldInspectorState({
   const [exportIncludeChars, setExportIncludeChars] = useState(true);
   const [exportIncludeMedia, setExportIncludeMedia] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const focusNonceRef = useRef(0);
+  const focusNonceRef = useRef(initialCodexFocus?.nonce ?? 0);
   const [codexFocusRequest, setCodexFocusRequest] =
     useState<CodexFocusRequest | null>(() => initialCodexFocus ?? null);
 
   useEffect(() => {
     if (!initialCodexFocus) return;
+    focusNonceRef.current = Math.max(focusNonceRef.current, initialCodexFocus.nonce);
     setCodexFocusRequest(initialCodexFocus);
     setActiveTab("codex");
   }, [initialCodexFocus]);

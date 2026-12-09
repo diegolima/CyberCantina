@@ -345,6 +345,8 @@ describe("WorldInspectorModal campaign sub-editor saves", () => {
     const loreSaveOk = vi.fn().mockImplementation(async () => {
       callOrder.push("lore");
     });
+    const setCampaignWorldLoreDirty = vi.fn();
+    const setPendingWorldLoreTagDrafts = vi.fn();
 
     const succeeded = await saveWorldInspectorChanges(
       makeSaveParams({
@@ -353,11 +355,115 @@ describe("WorldInspectorModal campaign sub-editor saves", () => {
         isDirty: true,
         onSaveCampaignWorldSettings: settingsSaveOk,
         onSaveCampaignWorldLore: loreSaveOk,
+        setCampaignWorldLoreDirty,
+        setPendingWorldLoreTagDrafts,
       })
     );
     expect(succeeded).toBe(true);
     expect(callOrder).toEqual(["schedule", "map", "settings", "lore"]);
     expect(passRegistry.hasAnyDirty()).toBe(false);
+    expect(setCampaignWorldLoreDirty).toHaveBeenCalledWith(false);
+    expect(setPendingWorldLoreTagDrafts).toHaveBeenCalledWith({});
+  });
+
+  it("aborts invalid campaign-world-lore pre-validation and missing map handler pre-flight before running savers", async () => {
+    const loreReg = createWorldSheetDirtyRegistryStore();
+    const schedFn = vi.fn<() => Promise<WorldSheetSaveResult>>().mockResolvedValue({ ok: true });
+    const mapFn = vi.fn<() => Promise<WorldSheetSaveResult>>().mockResolvedValue({ ok: true });
+    loreReg.register("codex-schedule", {
+      tab: "codex",
+      priority: 10,
+      label: "Schedule",
+      missingHandlerError: "missing sched",
+      saveErrorFallback: "sched fail",
+      isDirty: true,
+      getSaveHandler: () => schedFn,
+    });
+    loreReg.register("campaign-map", {
+      tab: "map",
+      priority: 20,
+      label: "Map",
+      missingHandlerError: "missing map",
+      saveErrorFallback: "map fail",
+      isDirty: true,
+      getSaveHandler: () => mapFn,
+    });
+    loreReg.register("campaign-world-lore", {
+      tab: "codex",
+      priority: 30,
+      label: "Lore",
+      missingHandlerError: "missing lore",
+      saveErrorFallback: "lore fail",
+      isDirty: true,
+      getSaveHandler: () => async () => ({ ok: true }),
+    });
+    const setActiveTab = vi.fn();
+    const setError = vi.fn();
+    const badOk = await saveWorldInspectorChanges(
+      makeSaveParams({
+        dirtyRegistry: loreReg,
+        campaignUnlockLore: true,
+        activeTab: "map",
+        loreNodes: [
+          {
+            id: "lore_invalid",
+            world_id: BASE_WORLD.id,
+            title: "",
+            category: "history",
+            content: "Body",
+            entity_tags: [],
+          },
+        ],
+        setActiveTab,
+        setError,
+      })
+    );
+    expect(badOk).toBe(false);
+    expect(setActiveTab).toHaveBeenCalledWith("codex");
+    expect(setError).toHaveBeenCalledWith(expect.stringContaining("requires a title"));
+    expect(schedFn).not.toHaveBeenCalled();
+    expect(mapFn).not.toHaveBeenCalled();
+    expect(loreReg.isDirty("codex-schedule")).toBe(true);
+    expect(loreReg.isDirty("campaign-map")).toBe(true);
+    expect(loreReg.isDirty("campaign-world-lore")).toBe(true);
+
+    // Trap 4 end-to-end: missing map handler aborts pre-flight BEFORE invoking codex-schedule saver.
+    const trap4Reg = createWorldSheetDirtyRegistryStore();
+    trap4Reg.register("codex-schedule", {
+      tab: "codex",
+      priority: 10,
+      label: "Schedule",
+      missingHandlerError: "missing sched",
+      saveErrorFallback: "sched fail",
+      isDirty: true,
+      getSaveHandler: () => schedFn,
+    });
+    trap4Reg.register("campaign-map", {
+      tab: "map",
+      priority: 20,
+      label: "Map",
+      missingHandlerError: "Unable to save map changes right now. Switch to the Map tab and click Save Map.",
+      saveErrorFallback: "map fail",
+      isDirty: true,
+      getSaveHandler: () => null,
+    });
+    const trap4Tab = vi.fn();
+    const trap4Err = vi.fn();
+    const trap4Ok = await saveWorldInspectorChanges(
+      makeSaveParams({
+        dirtyRegistry: trap4Reg,
+        setActiveTab: trap4Tab,
+        setError: trap4Err,
+      })
+    );
+    expect(trap4Ok).toBe(false);
+    expect(trap4Tab).toHaveBeenCalledWith("map");
+    expect(trap4Err).toHaveBeenCalledWith(
+      "Unable to save map changes right now. Switch to the Map tab and click Save Map."
+    );
+    expect(schedFn).not.toHaveBeenCalled();
+    expect(trap4Reg.isDirty("codex-schedule")).toBe(true);
+    expect(trap4Reg.isDirty("campaign-map")).toBe(true);
   });
 
   it("renders Save Changes footer on mobile codex when sub-editor is dirty and hides when clean", () => {
@@ -410,17 +516,22 @@ describe("WorldInspectorModal campaign sub-editor saves", () => {
   it("wires WorldSheetDirtyProvider, context-free save handles, and NavigationGuardModal", () => {
     expect(worldInspectorModalSource).toContain("<WorldSheetDirtyProvider store={s.dirtyRegistry}>");
     expect(worldInspectorModalSource).toContain("hasSubEditorDirty={s.dirtySnapshot.hasAnyDirty}");
-    expect(worldInspectorModalSource).toContain("s.isCampaignMode");
+    expect(worldInspectorModalSource).toMatch(/scheduleContext=\{\s*s\.isCampaignMode\s*\?\s*\{/);
     expect(scheduleTabSource).toContain('id: "codex-schedule"');
     expect(scheduleTabSource).toContain("saveHandleRef={scheduleSaveRef}");
     expect(mapAndBaseTabsSource).toContain('id: "campaign-map"');
     expect(mapAndBaseTabsSource).toContain("saveHandleRef={isCampaignMode ? mapSaveRef : undefined}");
     expect(worldCodexTabSource).toContain("<NavigationGuardModal");
     expect(worldCodexTabSource).toContain('id: "codex-item-leave-guard"');
+    expect(worldCodexTabSource).toContain("priority: 25");
+    expect(worldCodexTabSource).not.toContain("s.setGlobalQuery(");
+    expect(worldCodexTabSource).not.toContain("s.setActiveSection(");
     expect(scheduleEditorSource).toContain("saveHandleRef?: React.MutableRefObject");
     expect(scheduleEditorSource).toContain("if (saveHandleRef.current === runner)");
+    expect(scheduleEditorSource).not.toMatch(/WorldSheetDirtyContext|worldSheetDirtyRegistry/);
     expect(spatialTopologyViewSource).toContain("saveHandleRef?: React.MutableRefObject");
     expect(spatialTopologyViewSource).toContain("if (saveHandleRef.current === runner)");
+    expect(spatialTopologyViewSource).not.toMatch(/WorldSheetDirtyContext|worldSheetDirtyRegistry/);
   });
 
   it("renders WorldCodexTab safely via Node SSR without an enclosing dirty provider", () => {

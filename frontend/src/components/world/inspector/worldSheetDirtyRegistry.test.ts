@@ -179,4 +179,52 @@ describe("createWorldSheetDirtyRegistryStore", () => {
     expect(store.isDirty("campaign-map")).toBe(false);
     expect(store.isDirty("campaign-world-lore")).toBe(true);
   });
+
+  it("tie-breaks same-priority entries by ascending id, honors custom errors, and ignores unregistered or clean calls", async () => {
+    const store = createWorldSheetDirtyRegistryStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    // Unregistered setDirty must be a no-op and clean saveAllDirty must not focus tabs.
+    store.setDirty("campaign-map", true);
+    expect(store.hasAnyDirty()).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+
+    const onFocusTab = vi.fn();
+    expect(await store.saveAllDirty({ onFocusTab })).toEqual({ ok: true });
+    expect(onFocusTab).not.toHaveBeenCalled();
+
+    const order: string[] = [];
+    store.register("z-editor", {
+      tab: "settings",
+      priority: 15,
+      label: "Z",
+      missingHandlerError: "missing z",
+      saveErrorFallback: "z fallback",
+      isDirty: true,
+      getSaveHandler: () => async () => {
+        order.push("z-editor");
+        return { ok: false, error: "Explicit custom error" };
+      },
+    });
+    store.register("a-editor", {
+      tab: "base",
+      priority: 15,
+      label: "A",
+      missingHandlerError: "missing a",
+      saveErrorFallback: "a fallback",
+      isDirty: true,
+      getSaveHandler: () => async () => {
+        order.push("a-editor");
+        return { ok: true };
+      },
+    });
+
+    const res = await store.saveAllDirty({ onFocusTab });
+    expect(order).toEqual(["a-editor", "z-editor"]);
+    expect(onFocusTab).toHaveBeenCalledWith("settings");
+    expect(res).toEqual({ ok: false, error: "Explicit custom error" });
+    expect(store.isDirty("a-editor")).toBe(false);
+    expect(store.isDirty("z-editor")).toBe(true);
+  });
 });

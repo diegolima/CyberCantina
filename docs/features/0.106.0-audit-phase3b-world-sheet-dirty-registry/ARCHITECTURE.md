@@ -1,10 +1,10 @@
 ---
 feature: audit-phase3b-world-sheet-dirty-registry
-target_version: TBD
+target_version: 0.106.0
 epic: engineering-hardening-and-guardrails
 github_issue: 21
 document_type: architecture
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 

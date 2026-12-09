@@ -7,7 +7,7 @@ import type {
   MechanicsTopicId,
   WorldLoreCategory,
 } from "../../../types";
-import type { CodexCharacterSubtab } from "../../../types/appShell";
+import type { CodexCharacterSubtab, CodexFocusRequest } from "../../../types/appShell";
 import { isEditableKeyboardTarget } from "../../map/mapGeometry";
 import {
   flushWorldLoreTags,
@@ -205,12 +205,13 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   const dirtySnapshot = useWorldSheetDirtySnapshot(dirtyRegistry);
   const hasUnsavedCodexEditor = dirtySnapshot.isDirty("codex-schedule");
   const [pendingCodexNav, setPendingCodexNav] = useState<(() => void) | null>(null);
+  const [scheduleDiscardEpoch, setScheduleDiscardEpoch] = useState(0);
 
   const hasUnsavedCodexEditorRef = useRef(hasUnsavedCodexEditor);
   hasUnsavedCodexEditorRef.current = hasUnsavedCodexEditor;
   const selectedEntryKeyRef = useRef(selectedEntryKey);
   selectedEntryKeyRef.current = selectedEntryKey;
-  const lastHandledExternalFocusNonceRef = useRef<number | null>(null);
+  const lastHandledExternalFocusRef = useRef<CodexFocusRequest | null>(null);
 
   const guardCodexNavigation = useCallback(
     (
@@ -238,6 +239,7 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     if (!action) return;
     setPendingCodexNav(null);
     dirtyRegistry?.setDirty("codex-schedule", false);
+    setScheduleDiscardEpoch((n) => n + 1);
     action();
   }, [dirtyRegistry, pendingCodexNav]);
 
@@ -264,7 +266,7 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   // Handle external validation / right-pane focus jumps
   useEffect(() => {
     if (!externalFocusRequest) return;
-    if (lastHandledExternalFocusNonceRef.current === externalFocusRequest.nonce) {
+    if (lastHandledExternalFocusRef.current === externalFocusRequest) {
       return;
     }
 
@@ -274,7 +276,7 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     );
     if (!nextEntryKey) return;
 
-    lastHandledExternalFocusNonceRef.current = externalFocusRequest.nonce;
+    lastHandledExternalFocusRef.current = externalFocusRequest;
 
     const applyExternalFocus = () => {
       if (externalFocusRequest.kind === "character") {
@@ -422,6 +424,9 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   const handleOpenSection = (secId: CodexSectionId) => {
     const meta = getCodexSectionMeta(secId);
     if (meta.campaignOnly && !isCampaignMode) return;
+    if (secId === activeSection && !globalQuery.trim() && !categoryQuery.trim()) {
+      return;
+    }
     const nextEntryKey =
       secId === "mechanics" ? `mechanics:${DEFAULT_MECHANICS_TOPIC_ID}` : null;
     guardCodexNavigation(
@@ -737,6 +742,8 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   return {
     data,
     activeSection,
+    hasUnsavedCodexEditor,
+    scheduleDiscardEpoch,
     pendingCodexNav,
     confirmPendingCodexNav,
     cancelPendingCodexNav,

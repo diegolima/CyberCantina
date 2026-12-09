@@ -296,6 +296,9 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             onOverridePlayerPhysicalState={onOverridePlayerPhysicalState}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
             scheduleContext={scheduleContext}
+            campaignCharacters={props.campaignCharacters ?? []}
+            hasUnsavedCodexEditor={s.hasUnsavedCodexEditor}
+            scheduleDiscardEpoch={s.scheduleDiscardEpoch}
           />
         </div>
       )}
@@ -326,7 +329,11 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
       )}
 
       <NavigationGuardModal
-        prompt={s.pendingCodexNav ? CODEX_SCHEDULE_LEAVE_GUARD_PROMPT : null}
+        prompt={
+          isActive && s.pendingCodexNav
+            ? CODEX_SCHEDULE_LEAVE_GUARD_PROMPT
+            : null
+        }
         onConfirm={s.confirmPendingCodexNav}
         onCancel={s.cancelPendingCodexNav}
       />

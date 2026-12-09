@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { LoreNode } from "../../../types";
+import type { CodexCampaignCharacterEntry } from "../codexHelpers";
 import {
   CODEX_SCHEDULE_LEAVE_GUARD_PROMPT,
   resolveExternalFocusEntryKey,
+  resolveSelectedCodexCharacterFallback,
   shouldGuardCodexNavigation,
 } from "./codexLeaveGuard";
 
@@ -99,9 +101,48 @@ describe("codexLeaveGuard", () => {
     expect(
       resolveExternalFocusEntryKey({ loreId: "missing", nonce: 5 }, loreNodes)
     ).toBeNull();
+    expect(
+      resolveExternalFocusEntryKey(
+        { kind: "mechanics", topicId: "gm-mode", nonce: 6 },
+        loreNodes
+      )
+    ).toBe("mechanics:gm-mode");
+  });
+
+  it("preserves dirty character fallback only when codex-schedule is unsaved and selectedEntryKey is a character", () => {
+    const entries = [
+      {
+        record: { id: "alice", name: "Alice" },
+      } as unknown as CodexCampaignCharacterEntry,
+    ];
+    expect(
+      resolveSelectedCodexCharacterFallback({
+        selectedEntryKey: "character:alice",
+        hasUnsavedCodexEditor: true,
+        campaignCharacters: entries,
+      })?.record.id
+    ).toBe("alice");
+    expect(
+      resolveSelectedCodexCharacterFallback({
+        selectedEntryKey: "character:alice",
+        hasUnsavedCodexEditor: false,
+        campaignCharacters: entries,
+      })
+    ).toBeNull();
+    expect(
+      resolveSelectedCodexCharacterFallback({
+        selectedEntryKey: "lore-1",
+        hasUnsavedCodexEditor: true,
+        campaignCharacters: entries,
+      })
+    ).toBeNull();
   });
 
   it("provides stable NavigationGuardModal prompt copy", () => {
+    expect(CODEX_SCHEDULE_LEAVE_GUARD_PROMPT.title).toBe(
+      "Discard unsaved schedule changes?"
+    );
+    expect(CODEX_SCHEDULE_LEAVE_GUARD_PROMPT.message).toContain("unsaved schedule edits");
     expect(CODEX_SCHEDULE_LEAVE_GUARD_PROMPT.confirmLabel).toBe("Discard & Switch");
     expect(CODEX_SCHEDULE_LEAVE_GUARD_PROMPT.cancelLabel).toBe("Stay");
   });

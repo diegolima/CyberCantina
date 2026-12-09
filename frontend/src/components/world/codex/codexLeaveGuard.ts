@@ -1,5 +1,6 @@
 import type { LoreNode, NavigationGuardPrompt } from "../../../types";
 import type { CodexFocusRequest } from "../../../types/appShell";
+import type { CodexCampaignCharacterEntry } from "../codexHelpers";
 import {
   DEFAULT_MECHANICS_TOPIC_ID,
   getMechanicsArticle,
@@ -59,4 +60,20 @@ export function resolveExternalFocusEntryKey(
   if (req.kind === "location") return `location:${req.locationId}`;
   const target = loreNodes.find((ln) => ln.id === req.loreId);
   return target ? target.id : null;
+}
+
+/** Preserves the active dirty character detail when filtered out of search results. */
+export function resolveSelectedCodexCharacterFallback(params: {
+  selectedEntryKey: string | null;
+  hasUnsavedCodexEditor: boolean;
+  campaignCharacters: readonly CodexCampaignCharacterEntry[];
+}): CodexCampaignCharacterEntry | null {
+  if (!params.hasUnsavedCodexEditor || !params.selectedEntryKey) {
+    return null;
+  }
+  if (!params.selectedEntryKey.startsWith("character:")) {
+    return null;
+  }
+  const charId = params.selectedEntryKey.slice("character:".length);
+  return params.campaignCharacters.find((c) => c.record.id === charId) ?? null;
 }

@@ -31,6 +31,7 @@ import { CodexLoreEditor } from "../CodexLoreEditor";
 import {
   getCodexSectionMeta,
   isEditableCodexSection,
+  type CodexCampaignCharacterEntry,
   type CodexLocationTreeNode,
   type CodexMajorCharacterItem,
   type CodexSearchHit,
@@ -38,6 +39,7 @@ import {
   type CodexSectionMeta,
   type EditableCodexSectionId,
 } from "../codexHelpers";
+import { resolveSelectedCodexCharacterFallback } from "./codexLeaveGuard";
 import { CodexMechanicsDetail } from "../mechanics/CodexMechanicsDetail";
 import type { MechanicsSearchHit } from "../mechanics/mechanicsHelpers";
 import type {
@@ -133,6 +135,9 @@ export interface CodexDetailPaneProps {
   ) => Promise<void> | void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   scheduleContext?: CodexCharacterScheduleContext;
+  campaignCharacters?: readonly CodexCampaignCharacterEntry[];
+  hasUnsavedCodexEditor?: boolean;
+  scheduleDiscardEpoch?: number;
 }
 
 export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
@@ -203,6 +208,9 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onOverridePlayerPhysicalState,
     onRemoveLeafAddedCharacter,
     scheduleContext,
+    campaignCharacters = [],
+    hasUnsavedCodexEditor = false,
+    scheduleDiscardEpoch = 0,
   } = props;
 
   const handleFocusCharacterMap =
@@ -219,7 +227,15 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
       const mechHit = !hit
         ? globalMechanicsHits.find((m) => m.key === selectedEntryKey)
         : undefined;
-      if (!hit && !mechHit) {
+      const fallbackDirtyChar =
+        !hit && !mechHit
+          ? resolveSelectedCodexCharacterFallback({
+              selectedEntryKey,
+              hasUnsavedCodexEditor,
+              campaignCharacters,
+            })
+          : null;
+      if (!hit && !mechHit && !fallbackDirtyChar) {
         const totalHits = globalSearchHits.length + globalMechanicsHits.length;
         return (
           <div className="ui-empty-state ui-empty-state--fill">
@@ -237,8 +253,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           />
         );
       }
-      if (!hit) return null;
-      if (hit.kind === "lore" && hit.lore) {
+      if (hit?.kind === "lore" && hit.lore) {
         const lore = hit.lore;
         return (
           <CodexLoreEditor
@@ -272,7 +287,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           />
         );
       }
-      if (hit.kind === "location" && hit.location) {
+      if (hit?.kind === "location" && hit.location) {
         return (
           <CodexLocationDetail
             kind="location"
@@ -296,7 +311,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           />
         );
       }
-      if (hit.kind === "container" && hit.container) {
+      if (hit?.kind === "container" && hit.container) {
         return (
           <CodexLocationDetail
             kind="container"
@@ -320,7 +335,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           />
         );
       }
-      if (hit.kind === "persona" && hit.persona) {
+      if (hit?.kind === "persona" && hit.persona) {
         return (
           <CodexCharacterDetail
             kind="persona"
@@ -339,12 +354,15 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           />
         );
       }
-      if (hit.kind === "character" && hit.characterEntry) {
+      const globalCharEntry =
+        hit?.kind === "character" ? hit.characterEntry : fallbackDirtyChar;
+      if (globalCharEntry) {
         return (
           <CodexCharacterDetail
+            key={`character:${globalCharEntry.record.id}:${scheduleDiscardEpoch}`}
             kind="character"
             persona={activePersona}
-            characterEntry={hit.characterEntry}
+            characterEntry={globalCharEntry}
             loreNodes={loreNodes}
             onJumpToLore={onJumpToLoreId}
             initialSubtab="bio"
@@ -364,8 +382,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
               onOpenMechanicsTopic(topicId, returnTarget ?? null)
             }
             canUndoRemove={canUndoLeafAddedCharacter(
-              hit.characterEntry.record.id,
-              hit.characterEntry.state,
+              globalCharEntry.record.id,
+              globalCharEntry.state,
               resolvedPrimaryCharId ? { character_id: resolvedPrimaryCharId } : null,
               effectiveLeafTurn
             )}
@@ -490,9 +508,25 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     }
 
     if (activeSection === "major_characters") {
+      const listedChar = majorCharacterItems.find((m) => m.key === selectedEntryKey);
+      const fallbackDirtyChar = !listedChar
+        ? resolveSelectedCodexCharacterFallback({
+            selectedEntryKey,
+            hasUnsavedCodexEditor,
+            campaignCharacters,
+          })
+        : null;
       const selectedChar =
-        majorCharacterItems.find((m) => m.key === selectedEntryKey) ??
-        (selectedEntryKey === null ? majorCharacterItems[0] : undefined);
+        listedChar ??
+        (fallbackDirtyChar
+          ? {
+              key: `character:${fallbackDirtyChar.record.id}`,
+              kind: "character" as const,
+              characterEntry: fallbackDirtyChar,
+            }
+          : selectedEntryKey === null
+          ? majorCharacterItems[0]
+          : undefined);
       if (!selectedChar) {
         return (
           <div className="ui-empty-state ui-empty-state--fill">
@@ -508,6 +542,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
         charFocusTarget?.characterId === selectedChar.characterEntry.record.id;
       return (
         <CodexCharacterDetail
+          key={`${selectedChar.key}:${scheduleDiscardEpoch}`}
           kind={selectedChar.kind}
           persona={selectedChar.kind === "persona" ? selectedChar.persona : activePersona}
           personaTurnState={effectivePersonaTurnState}

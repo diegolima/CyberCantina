@@ -1,17 +1,17 @@
 ---
 feature: audit-phase3b-world-sheet-dirty-registry
-target_version: TBD
+target_version: 0.106.0
 epic: engineering-hardening-and-guardrails
 github_issue: 21
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 3B: World Sheet Dirty-State & Save Registry (`F6`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.106.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#21](https://github.com/diegolima/CyberCantina/issues/21)
 
