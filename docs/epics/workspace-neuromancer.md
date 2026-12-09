@@ -1,6 +1,6 @@
 ---
 epic: workspace-neuromancer
-status: active
+status: completed
 last_updated: 2026-12-09
 github_project: https://github.com/users/diegolima/projects/2
 github_milestone: https://github.com/diegolima/CyberCantina/milestone/5
@@ -106,7 +106,7 @@ Every child feature under this epic must honor these contracts so earlier increm
 |---|---|---|---|---|---|---|
 | 1 | Global Companion Drawer, Health Gating & Role-Scoped Read/Explain | — | `completed` | [#23](https://github.com/diegolima/CyberCantina/issues/23) | [0.108.0-workspace-neuromancer-core](../features/0.108.0-workspace-neuromancer-core/FRD.md) | `AppShell` right-side companion drawer, Home + modal header triggers & shortcut, `workspace_gm_messages` persistence, effective GM model health gating (server + LocalRelay), active-modal context pinning + `@mentions`, compact read tools + `lookup_game_rules`, role-scoped config read allowlist, and Read-Only Advisory fallback |
 | 2 | Asset Authoring Change Proposals (Characters, Worlds, Personas & Notes) | #1 | `completed` | [#24](https://github.com/diegolima/CyberCantina/issues/24) | [0.109.0-workspace-neuromancer-assets](../features/0.109.0-workspace-neuromancer-assets/FRD.md) | Shared Batched Checklist Proposal Card (Before/After diffs, checkboxes, inline text editing, dirty-modal guard & clean-modal auto-sync), `propose_asset_changes` & `propose_note_change` sparse-patch tools with tool-round `max_tokens` floor, atomic CoW fork/media reconciliation, and stale-snapshot guards |
-| 3 | Configuration Change Proposals (User & Admin Settings) | #1, #2 | `planned` | [#25](https://github.com/diegolima/CyberCantina/issues/25) | `TBD` | `propose_config_changes` sparse-patch tool over the shared Checklist Card, role-scoped writable allowlist (User Profile/Models vs. Admin `AppSettings`), coupled-field grouping, `settings_revision` optimistic concurrency, hard security blocklist, and Profile/Admin modal dirty-guard & live refresh |
+| 3 | Configuration Change Proposals (User & Admin Settings) | #1, #2 | `completed` | [#25](https://github.com/diegolima/CyberCantina/issues/25) | [0.110.0-workspace-neuromancer-config](../features/0.110.0-workspace-neuromancer-config/FRD.md) | `propose_config_changes` sparse-patch tool over the shared Checklist Card, role-scoped writable allowlist (User Profile/Models vs. Admin `AppSettings`), coupled-field grouping, `settings_revision` optimistic concurrency, hard security blocklist, and Profile/Admin modal dirty-guard & live refresh |
 
 ---
 
