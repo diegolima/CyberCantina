@@ -778,7 +778,7 @@ async def test_persona_item_crud_secrecy_auto_flip_rename_backfill_and_zcc_round
     )
     assert commit_res.success is True
     imported_camp = next(
-        c for c in empty_repo.list_campaigns(owner_id=user.id) if c.id != camp.id
+        c for c in empty_repo.list_campaigns(owner_id=user.id) if c.id not in {camp.id, sibling_camp.id}
     )
     imported_bundle = empty_repo.get_campaign_state_bundle(imported_camp.id, owner_id=user.id)
     assert imported_bundle.current_persona_turn_state is not None
