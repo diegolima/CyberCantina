@@ -6,6 +6,7 @@ export interface WorkspaceGmTriggerButtonProps {
   variant: "home" | "modal-header";
   availability: WorkspaceGmAvailability;
   isOpen?: boolean;
+  isStreaming?: boolean;
   onClick: () => void;
   onOpenProviders?: () => void;
   onOpenGuidedSetup?: () => void;
@@ -22,6 +23,7 @@ export const WorkspaceGmTriggerButton: React.FC<
   variant,
   availability,
   isOpen = false,
+  isStreaming = false,
   onClick,
   onOpenProviders,
   onOpenGuidedSetup,
@@ -30,6 +32,7 @@ export const WorkspaceGmTriggerButton: React.FC<
   const [showUnavailableCard, setShowUnavailableCard] = useState(false);
   const popoverId = useId();
   const isAvailable = availability.available;
+  const isBackgroundStreaming = isAvailable && isStreaming && !isOpen;
 
   const setupAction =
     availability.actionKind === "guided_setup" && onOpenGuidedSetup
@@ -45,6 +48,7 @@ export const WorkspaceGmTriggerButton: React.FC<
   const buttonClasses = [
     variant === "home" ? "home-nav-btn wgm-home-trigger" : "btn wgm-modal-trigger",
     isOpen && isAvailable ? "wgm-trigger--active" : "",
+    isBackgroundStreaming ? "wgm-trigger--streaming" : "",
     !isAvailable ? "wgm-trigger--disabled" : "",
     className ?? "",
   ]
@@ -61,12 +65,16 @@ export const WorkspaceGmTriggerButton: React.FC<
         aria-describedby={!isAvailable ? popoverId : undefined}
         title={
           isAvailable
-            ? "Ask Neuromancer (Workspace · Alt+Shift+N)"
+            ? isBackgroundStreaming
+              ? "Neuromancer is responding… Click to reopen (Alt+Shift+N)"
+              : "Ask Neuromancer (Workspace · Alt+Shift+N)"
             : disabledHint
         }
         aria-label={
           isAvailable
-            ? "Ask Neuromancer (Workspace)"
+            ? isBackgroundStreaming
+              ? "Neuromancer is responding in background — reopen Workspace"
+              : "Ask Neuromancer (Workspace)"
             : `Neuromancer unavailable: ${availability.reasonDetail}`
         }
         onClick={() => {
@@ -81,6 +89,9 @@ export const WorkspaceGmTriggerButton: React.FC<
         />
         {variant === "home" && (
           <span className="home-nav-btn-label">Neuromancer</span>
+        )}
+        {isBackgroundStreaming && (
+          <span className="wgm-trigger-streaming-dot" aria-hidden="true" />
         )}
       </button>
 

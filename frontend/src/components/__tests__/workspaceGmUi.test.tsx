@@ -66,7 +66,15 @@ function makeDrawerProps(overrides: Record<string, unknown> = {}) {
   ];
   return {
     isOpen: true,
-    isExpanded: false,
+    isClosing: false,
+    isOverlay: false,
+    drawerWidth: 420,
+    minWidth: 340,
+    maxWidth: 760,
+    isResizing: false,
+    onResizePointerDown: noop,
+    onResizeDoubleClick: noop,
+    onResizeKeyDown: noop,
     activeContext: { kind: "world" as const, id: "world_1", label: "New Meridian" },
     messages,
     status: makeStatus(),
@@ -90,7 +98,6 @@ function makeDrawerProps(overrides: Record<string, unknown> = {}) {
     mentionSelectedIndex: 0,
     textareaRef,
     onClose: noop,
-    onToggleExpanded: noop,
     onClearActiveContext: noop,
     onClearChat: noop,
     onCopyMessage: noop,
@@ -173,6 +180,39 @@ describe("WorkspaceGmDrawer", () => {
     expect(html).toContain("Retry");
     expect(html).toContain("Edit in input");
   });
+
+  it("renders left-edge resize separator and retract chevron on desktop, and omits resize handle on mobile overlay", () => {
+    const desktopHtml = renderToStaticMarkup(
+      <WorkspaceGmDrawer
+        {...makeDrawerProps({
+          isOverlay: false,
+          drawerWidth: 512,
+          minWidth: 340,
+          maxWidth: 760,
+          isResizing: true,
+        })}
+      />
+    );
+    expect(desktopHtml).toContain('role="separator"');
+    expect(desktopHtml).toContain('aria-orientation="vertical"');
+    expect(desktopHtml).toContain('aria-valuenow="512"');
+    expect(desktopHtml).toContain("wgm-drawer--resizing");
+    expect(desktopHtml).toContain("wgm-resize-handle--active");
+    expect(desktopHtml).toContain('aria-label="Retract Workspace Neuromancer"');
+    expect(desktopHtml).not.toContain("Expand Workspace Drawer");
+
+    const overlayHtml = renderToStaticMarkup(
+      <WorkspaceGmDrawer
+        {...makeDrawerProps({
+          isOverlay: true,
+          isClosing: true,
+        })}
+      />
+    );
+    expect(overlayHtml).not.toContain('role="separator"');
+    expect(overlayHtml).toContain("wgm-drawer--closing");
+    expect(overlayHtml).toContain('aria-label="Close Workspace Neuromancer"');
+  });
 });
 
 describe("WorkspaceGmTriggerButton", () => {
@@ -232,6 +272,37 @@ describe("WorkspaceGmTriggerButton", () => {
     );
     expect(providersHtml).toContain("Open Providers");
     expect(guidedHtml).toContain("Guided Setup");
+  });
+
+  it("renders background streaming indicator only when available, streaming, and retracted", () => {
+    const readyAvail: WorkspaceGmAvailability = {
+      available: true,
+      reasonCode: "ok",
+      reasonDetail: "Ready",
+      actionKind: null,
+    };
+    const streamingRetractedHtml = renderToStaticMarkup(
+      <WorkspaceGmTriggerButton
+        variant="home"
+        availability={readyAvail}
+        isOpen={false}
+        isStreaming={true}
+        onClick={vi.fn()}
+      />
+    );
+    expect(streamingRetractedHtml).toContain("wgm-trigger-streaming-dot");
+    expect(streamingRetractedHtml).toContain("wgm-trigger--streaming");
+
+    const streamingOpenHtml = renderToStaticMarkup(
+      <WorkspaceGmTriggerButton
+        variant="home"
+        availability={readyAvail}
+        isOpen={true}
+        isStreaming={true}
+        onClick={vi.fn()}
+      />
+    );
+    expect(streamingOpenHtml).not.toContain("wgm-trigger-streaming-dot");
   });
 });
 

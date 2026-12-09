@@ -98,12 +98,18 @@ export function resolvePanelLayoutState({
 export function getShellClassNames(
   state: PanelLayoutState,
   hasCampaign: boolean,
-  workspaceGmOpen = false
+  workspaceGmOpen = false,
+  workspaceGmResizing = false
 ): string {
   if (!hasCampaign) {
-    return workspaceGmOpen
-      ? "studio-shell no-campaign app-shell--workspace-gm-open"
-      : "studio-shell no-campaign";
+    const classes = ["studio-shell", "no-campaign"];
+    if (workspaceGmOpen) {
+      classes.push("app-shell--workspace-gm-open");
+    }
+    if (workspaceGmResizing) {
+      classes.push("app-shell--workspace-gm-resizing");
+    }
+    return classes.join(" ");
   }
   const classes = ["studio-shell"];
   if (state.leftMode === "rail") {
@@ -120,6 +126,9 @@ export function getShellClassNames(
   }
   if (workspaceGmOpen) {
     classes.push("app-shell--workspace-gm-open");
+  }
+  if (workspaceGmResizing) {
+    classes.push("app-shell--workspace-gm-resizing");
   }
   return classes.join(" ");
 }

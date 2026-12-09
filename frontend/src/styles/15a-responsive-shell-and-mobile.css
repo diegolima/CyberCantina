@@ -545,10 +545,13 @@
 }
 
 @media (max-width: 1100px) {
-  .wgm-drawer,
-  .wgm-drawer--expanded {
+  .wgm-drawer {
     width: min(100vw, 440px);
     z-index: 160;
+  }
+
+  .wgm-resize-handle {
+    display: none;
   }
 
   .app-shell--workspace-gm-open .home-screen,

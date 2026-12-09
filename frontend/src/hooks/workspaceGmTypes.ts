@@ -26,7 +26,7 @@ export interface UseWorkspaceGmOptions {
 
 export interface UseWorkspaceGmReturn {
   isOpen: boolean;
-  isExpanded: boolean;
+  isClosing: boolean;
   activeContext: WorkspaceGmActiveContext | null;
   messages: WorkspaceGmMessage[];
   status: WorkspaceGmStatusResponse | null;
@@ -55,7 +55,6 @@ export interface UseWorkspaceGmReturn {
   openDrawer: (context?: WorkspaceGmActiveContext | null) => void;
   closeDrawer: () => void;
   toggleDrawer: (context?: WorkspaceGmActiveContext | null) => void;
-  toggleExpanded: () => void;
   setActiveContext: (context: WorkspaceGmActiveContext | null) => void;
   clearActiveContext: () => void;
   clearActiveContextIfMatch: (

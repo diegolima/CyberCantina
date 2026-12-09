@@ -4,12 +4,11 @@ import {
   AtSign,
   Check,
   ChevronDown,
+  ChevronsRight,
   Compass,
   Copy,
   Info,
   Loader2,
-  Maximize2,
-  Minimize2,
   Pencil,
   RefreshCw,
   Send,
@@ -31,6 +30,9 @@ import type {
 } from "../../types";
 import { GM_NAME } from "../../utils/gmMentions";
 import {
+  WORKSPACE_GM_DEFAULT_WIDTH,
+  WORKSPACE_GM_MAX_WIDTH,
+  WORKSPACE_GM_MIN_WIDTH,
   WORKSPACE_GM_MENTION_CATEGORIES,
   type WorkspaceGmMentionTrigger,
 } from "../../utils/workspaceGmHelpers";
@@ -42,7 +44,15 @@ import { WorkspaceGmProposalCard } from "./WorkspaceGmProposalCard";
 
 export interface WorkspaceGmDrawerProps {
   isOpen: boolean;
-  isExpanded: boolean;
+  isClosing?: boolean;
+  isOverlay?: boolean;
+  drawerWidth?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  isResizing?: boolean;
+  onResizePointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onResizeDoubleClick?: () => void;
+  onResizeKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void;
   activeContext: WorkspaceGmActiveContext | null;
   messages: WorkspaceGmMessage[];
   status: WorkspaceGmStatusResponse | null;
@@ -77,7 +87,6 @@ export interface WorkspaceGmDrawerProps {
   mentionSelectedIndex: number;
   textareaRef: React.RefObject<HTMLTextAreaElement>;
   onClose: () => void;
-  onToggleExpanded: () => void;
   onClearActiveContext: () => void;
   onClearChat: () => void;
   onCopyMessage: (id: string, content: string) => void;
@@ -103,7 +112,15 @@ export interface WorkspaceGmDrawerProps {
 
 export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
   isOpen,
-  isExpanded,
+  isClosing = false,
+  isOverlay = false,
+  drawerWidth = WORKSPACE_GM_DEFAULT_WIDTH,
+  minWidth = WORKSPACE_GM_MIN_WIDTH,
+  maxWidth = WORKSPACE_GM_MAX_WIDTH,
+  isResizing = false,
+  onResizePointerDown,
+  onResizeDoubleClick,
+  onResizeKeyDown,
   activeContext,
   messages,
   status,
@@ -133,7 +150,6 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
   mentionSelectedIndex,
   textareaRef,
   onClose,
-  onToggleExpanded,
   onClearActiveContext,
   onClearChat,
   onCopyMessage,
@@ -160,7 +176,7 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useModalDialog({
-    isOpen,
+    isOpen: isOpen && !isClosing,
     onClose,
     companion: true,
     dialogRef: drawerRef,
@@ -252,15 +268,41 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
     }
   };
 
+  const drawerClasses = [
+    "wgm-drawer",
+    isClosing ? "wgm-drawer--closing" : "",
+    isResizing ? "wgm-drawer--resizing" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <aside
       ref={drawerRef}
       tabIndex={-1}
       data-workspace-gm-drawer="true"
-      className={`wgm-drawer ${isExpanded ? "wgm-drawer--expanded" : ""}`}
+      className={drawerClasses}
       role="complementary"
       aria-label={`${GM_NAME} — Workspace`}
     >
+      {!isOverlay && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Workspace Neuromancer drawer"
+          aria-valuemin={minWidth}
+          aria-valuemax={maxWidth}
+          aria-valuenow={drawerWidth}
+          tabIndex={0}
+          className={`wgm-resize-handle ${isResizing ? "wgm-resize-handle--active" : ""}`}
+          title="Drag to resize · Double-click to reset/snap"
+          onPointerDown={onResizePointerDown}
+          onDoubleClick={onResizeDoubleClick}
+          onKeyDown={onResizeKeyDown}
+        >
+          <span className="wgm-resize-grip" aria-hidden="true" />
+        </div>
+      )}
       <div className="wgm-header">
         <div className="wgm-header-top">
           <div className="gm-talk-header-title">
@@ -310,21 +352,19 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
             <button
               type="button"
               className="btn gm-slideout-icon-btn"
-              onClick={onToggleExpanded}
-              aria-label={isExpanded ? "Collapse Workspace Drawer" : "Expand Workspace Drawer"}
-              title={isExpanded ? "Collapse drawer" : "Expand drawer"}
-            >
-              {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            </button>
-
-            <button
-              type="button"
-              className="btn gm-slideout-icon-btn"
               onClick={onClose}
-              aria-label="Close Workspace Neuromancer"
-              title="Close (Esc)"
+              aria-label={
+                isOverlay
+                  ? "Close Workspace Neuromancer"
+                  : "Retract Workspace Neuromancer"
+              }
+              title={
+                isOverlay
+                  ? "Close (Esc)"
+                  : "Retract drawer (Esc · Alt+Shift+N)"
+              }
             >
-              <X size={14} />
+              {isOverlay ? <X size={14} /> : <ChevronsRight size={15} />}
             </button>
           </div>
         </div>

@@ -265,7 +265,8 @@ export const AppModals: React.FC<AppModalsProps> = ({
       <WorkspaceGmTriggerButton
         variant="modal-header"
         availability={workspaceGm.availability}
-        isOpen={workspaceGm.isOpen}
+        isOpen={workspaceGm.isOpen && !workspaceGm.isClosing}
+        isStreaming={workspaceGm.isStreaming}
         onClick={() => workspaceGm.toggleDrawer(context ?? null)}
         onOpenProviders={onOpenProviders}
         onOpenGuidedSetup={onOpenGuidedSetup}

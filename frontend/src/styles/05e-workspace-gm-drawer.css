@@ -27,6 +27,19 @@
   color: var(--violet-fg-soft);
 }
 
+.wgm-trigger--streaming {
+  border-color: var(--violet-border);
+}
+
+.wgm-trigger-streaming-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-violet);
+  animation: pulseOpacity 1.1s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
 .wgm-trigger--disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -96,6 +109,24 @@
   color: var(--violet-fg);
 }
 
+@keyframes wgmSlideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes wgmSlideOut {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
 .wgm-drawer {
   position: fixed;
   top: 0;
@@ -112,11 +143,68 @@
   border-left: 1px solid var(--violet-border);
   box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
   overflow: hidden;
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: wgmSlideIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.wgm-drawer--expanded {
-  width: min(620px, 92vw);
+.wgm-drawer--closing {
+  pointer-events: none;
+  animation: wgmSlideOut 0.19s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.wgm-drawer--resizing {
+  transition: none;
+}
+
+.wgm-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  outline: none;
+}
+
+.wgm-resize-handle::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.wgm-resize-grip {
+  position: relative;
+  left: 2px;
+  width: 3px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  opacity: 0.45;
+  transition: opacity 0.15s ease, background-color 0.15s ease, height 0.15s ease;
+}
+
+.wgm-resize-handle:hover::before,
+.wgm-resize-handle:focus-visible::before,
+.wgm-resize-handle--active::before {
+  background: var(--accent-violet);
+}
+
+.wgm-resize-handle:hover .wgm-resize-grip,
+.wgm-resize-handle:focus-visible .wgm-resize-grip,
+.wgm-resize-handle--active .wgm-resize-grip {
+  opacity: 1;
+  height: 52px;
+  background: var(--accent-violet);
 }
 
 .wgm-header {
@@ -292,9 +380,21 @@
 @media (min-width: 1101px) {
   .app-shell--workspace-gm-open .home-screen {
     padding-right: var(--workspace-gm-width, 420px);
+    transition: padding-right 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .app-shell--workspace-gm-open .modal-backdrop {
     padding-right: calc(var(--workspace-gm-width, 420px) + 12px);
+    transition: padding-right 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .app-shell--workspace-gm-resizing {
+    user-select: none;
+    cursor: col-resize;
+  }
+
+  .app-shell--workspace-gm-resizing .home-screen,
+  .app-shell--workspace-gm-resizing .modal-backdrop {
+    transition: none;
   }
 }

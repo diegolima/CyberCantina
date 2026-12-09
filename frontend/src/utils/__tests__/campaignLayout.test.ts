@@ -113,5 +113,11 @@ describe("campaignLayout", () => {
       activeOverlayDrawer: "left",
     });
     expect(getShellClassNames(state, false)).toBe("studio-shell no-campaign");
+    expect(getShellClassNames(state, false, true, false)).toBe(
+      "studio-shell no-campaign app-shell--workspace-gm-open"
+    );
+    expect(getShellClassNames(state, false, true, true)).toBe(
+      "studio-shell no-campaign app-shell--workspace-gm-open app-shell--workspace-gm-resizing"
+    );
   });
 });

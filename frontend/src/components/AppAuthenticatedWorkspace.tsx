@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useRef } from "react";
 import { api } from "../api";
 import type { useAppAuthAndBootstrap } from "../hooks/useAppAuthAndBootstrap";
 import type { useCampaignShellModals } from "../hooks/useCampaignShellModals";
@@ -7,6 +7,7 @@ import type { usePwaLifecycle } from "../hooks/usePwaLifecycle";
 import type { useResponsiveCampaignLayout } from "../hooks/useResponsiveCampaignLayout";
 import type { useWorkspaceCatalogAndNotes } from "../hooks/useWorkspaceCatalogAndNotes";
 import { useWorkspaceGm } from "../hooks/useWorkspaceGm";
+import { useWorkspaceGmDrawerResize } from "../hooks/useWorkspaceGmDrawerResize";
 import { useWorkspaceGmProposals } from "../hooks/useWorkspaceGmProposals";
 import { useWorkspaceModalSync } from "../hooks/useWorkspaceModalSync";
 import type { useNavigationHistory } from "../providers/NavigationHistoryContext";
@@ -197,6 +198,13 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
     remapActiveContextId: workspaceGm.remapActiveContextId,
   });
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const workspaceGmResize = useWorkspaceGmDrawerResize({
+    shellRef,
+    isDesktop: layout.tier === "desktop",
+  });
+  const workspaceGmVisible = workspaceGm.isOpen && !workspaceGm.isClosing;
+
   const proposals = useWorkspaceGmProposals({
     openModalState: modalSync.openModalState,
     replaceMessageProposal: workspaceGm.replaceMessageProposal,
@@ -204,7 +212,20 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
   });
 
   return (
-    <div className={getShellClassNames(layout, Boolean(bundle), workspaceGm.isOpen)}>
+    <div
+      ref={shellRef}
+      className={getShellClassNames(
+        layout,
+        Boolean(bundle),
+        workspaceGmVisible,
+        workspaceGmResize.isResizing
+      )}
+      style={
+        {
+          "--workspace-gm-width": `${workspaceGmResize.width}px`,
+        } as React.CSSProperties
+      }
+    >
       {bundle && layout.showBackdrop && (
         <div className="drawer-backdrop" onClick={layout.closeOverlays} aria-hidden="true" />
       )}
@@ -398,7 +419,8 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
             <WorkspaceGmTriggerButton
               variant="home"
               availability={workspaceGm.availability}
-              isOpen={workspaceGm.isOpen}
+              isOpen={workspaceGmVisible}
+              isStreaming={workspaceGm.isStreaming}
               onClick={() => workspaceGm.toggleDrawer()}
               onOpenProviders={handleOpenProviders}
               onOpenGuidedSetup={handleOpenGuidedSetup}
@@ -523,7 +545,15 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
 
       <WorkspaceGmDrawer
         isOpen={workspaceGm.isOpen}
-        isExpanded={workspaceGm.isExpanded}
+        isClosing={workspaceGm.isClosing}
+        isOverlay={layout.tier !== "desktop"}
+        drawerWidth={workspaceGmResize.width}
+        minWidth={workspaceGmResize.minWidth}
+        maxWidth={workspaceGmResize.maxWidth}
+        isResizing={workspaceGmResize.isResizing}
+        onResizePointerDown={workspaceGmResize.handlePointerDown}
+        onResizeDoubleClick={workspaceGmResize.handleDoubleClick}
+        onResizeKeyDown={workspaceGmResize.handleKeyDown}
         activeContext={workspaceGm.activeContext}
         messages={workspaceGm.messages}
         status={workspaceGm.status}
@@ -553,7 +583,6 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
         onDismissProposal={proposals.dismissProposal}
         onClearProposalError={proposals.clearProposalError}
         onClose={workspaceGm.closeDrawer}
-        onToggleExpanded={workspaceGm.toggleExpanded}
         onClearActiveContext={workspaceGm.clearActiveContext}
         onClearChat={() => void workspaceGm.handleClearChat()}
         onCopyMessage={workspaceGm.copyMessage}

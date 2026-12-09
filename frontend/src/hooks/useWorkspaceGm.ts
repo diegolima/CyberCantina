@@ -30,6 +30,8 @@ import type { UseWorkspaceGmOptions, UseWorkspaceGmReturn } from "./workspaceGmT
 
 export type { UseWorkspaceGmOptions, UseWorkspaceGmReturn } from "./workspaceGmTypes";
 
+const WORKSPACE_GM_CLOSE_ANIMATION_MS = 190;
+
 export function useWorkspaceGm({
   currentUser,
   profileModels,
@@ -46,7 +48,7 @@ export function useWorkspaceGm({
   const relayWebgpuError = relay?.webgpuError ?? null;
 
   const [isOpen, setIsOpen] = useState(false);
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
   const [activeContext, setActiveContext] = useState<WorkspaceGmActiveContext | null>(null);
   const [messages, setMessages] = useState<WorkspaceGmMessage[]>([]);
   const [status, setStatus] = useState<WorkspaceGmStatusResponse | null>(null);
@@ -75,6 +77,7 @@ export function useWorkspaceGm({
   const streamAbortRef = useRef<AbortController | null>(null);
   const clearTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const isMountedRef = useRef(true);
   const streamingTextRef = useRef("");
   const hasLoadedHistoryRef = useRef(false);
@@ -86,6 +89,7 @@ export function useWorkspaceGm({
       streamAbortRef.current?.abort();
       if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
     };
   }, []);
 
@@ -180,8 +184,13 @@ export function useWorkspaceGm({
 
   // Reset state on user switch/logout
   useEffect(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     resetLocalHistory();
     setIsOpen(false);
+    setIsClosing(false);
     if (userId) {
       void refreshStatus(false);
     } else {
@@ -197,9 +206,14 @@ export function useWorkspaceGm({
 
   const openDrawer = useCallback(
     (context?: WorkspaceGmActiveContext | null) => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       if (context !== undefined) {
         setActiveContext(context);
       }
+      setIsClosing(false);
       setIsOpen(true);
       if (!hasLoadedHistoryRef.current) {
         void loadMessages();
@@ -211,13 +225,39 @@ export function useWorkspaceGm({
   );
 
   const closeDrawer = useCallback(() => {
-    setIsOpen(false);
+    if (!isOpen || isClosing) return;
     setMentionDismissed(true);
-  }, []);
+    setClearConfirm(false);
+
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsOpen(false);
+      setIsClosing(false);
+      return;
+    }
+
+    setIsClosing(true);
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      setIsOpen(false);
+      setIsClosing(false);
+    }, WORKSPACE_GM_CLOSE_ANIMATION_MS);
+  }, [isClosing, isOpen]);
 
   const toggleDrawer = useCallback(
     (context?: WorkspaceGmActiveContext | null) => {
-      if (!isOpen) {
+      if (!isOpen || isClosing) {
         openDrawer(context);
         return;
       }
@@ -233,12 +273,12 @@ export function useWorkspaceGm({
       }
       closeDrawer();
     },
-    [isOpen, activeContext, closeDrawer, openDrawer]
+    [isOpen, isClosing, activeContext, closeDrawer, openDrawer]
   );
 
   useOverlayBackHandler({
     id: "workspace-gm-drawer",
-    isOpen,
+    isOpen: isOpen && !isClosing,
     onClose: closeDrawer,
     priority: 10,
   });
@@ -255,13 +295,13 @@ export function useWorkspaceGm({
         typeof document !== "undefined" &&
         Boolean(document.querySelector('[data-workspace-gm-shortcut-blocked="true"]'));
       if (!shouldToggleWorkspaceGmShortcut(e, hasBlockingDialog)) return;
-      if (!isOpen && !availabilityRef.current.available) return;
+      if ((!isOpen || isClosing) && !availabilityRef.current.available) return;
       e.preventDefault();
       toggleDrawerRef.current();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [userId, isOpen]);
+  }, [userId, isOpen, isClosing]);
 
   const clearActiveContext = useCallback(() => {
     setActiveContext(null);
@@ -382,6 +422,16 @@ export function useWorkspaceGm({
     setDraftCursorPos(cursorPos);
   }, []);
 
+  const focusDraftCursor = useCallback((cursor: number) => {
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(cursor, cursor);
+      }
+    });
+  }, []);
+
   const handleSelectCategory = useCallback(
     (category: WorkspaceGmMentionCategory) => {
       if (!mentionTrigger) return;
@@ -394,15 +444,9 @@ export function useWorkspaceGm({
       setDraftCursorPos(nextCursor);
       setMentionDismissed(false);
       setMentionSelectedIndex(0);
-      requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(nextCursor, nextCursor);
-        }
-      });
+      focusDraftCursor(nextCursor);
     },
-    [draftText, mentionTrigger]
+    [draftText, focusDraftCursor, mentionTrigger]
   );
 
   const handleSelectCandidate = useCallback(
@@ -420,15 +464,9 @@ export function useWorkspaceGm({
       setPinnedMentions(nextMentions);
       setMentionDismissed(false);
       setMentionSelectedIndex(0);
-      requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(nextCursor, nextCursor);
-        }
-      });
+      focusDraftCursor(nextCursor);
     },
-    [draftText, mentionTrigger, pinnedMentions]
+    [draftText, focusDraftCursor, mentionTrigger, pinnedMentions]
   );
 
   const handlePopCategoryToBrowse = useCallback(() => {
@@ -443,15 +481,9 @@ export function useWorkspaceGm({
     setDraftText(nextText);
     setDraftCursorPos(nextCursor);
     setMentionSelectedIndex(0);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCursor, nextCursor);
-      }
-    });
+    focusDraftCursor(nextCursor);
     return true;
-  }, [draftText, mentionTrigger]);
+  }, [draftText, focusDraftCursor, mentionTrigger]);
 
   const dismissMentionPopover = useCallback(() => {
     setMentionDismissed(true);
@@ -483,13 +515,8 @@ export function useWorkspaceGm({
     setDraftCursorPos(nextCursor);
     setMentionDismissed(false);
     setMentionSelectedIndex(0);
-    requestAnimationFrame(() => {
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextCursor, nextCursor);
-      }
-    });
-  }, [draftText]);
+    focusDraftCursor(nextCursor);
+  }, [draftText, focusDraftCursor]);
 
   const stopStreaming = useCallback(() => {
     streamAbortRef.current?.abort();
@@ -700,23 +727,16 @@ export function useWorkspaceGm({
     setPinnedMentions(failedPrompt.mentions);
     setFailedPrompt(null);
     setError(null);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(failedPrompt.text.length, failedPrompt.text.length);
-      }
-    });
-  }, [failedPrompt]);
+    focusDraftCursor(failedPrompt.text.length);
+  }, [failedPrompt, focusDraftCursor]);
   const dismissToolNotice = useCallback(() => setToolNotice(null), []);
-  const toggleExpanded = useCallback(() => setIsExpanded((v) => !v), []);
 
   // Keep mention category list referenced for bundle sanity
   void WORKSPACE_GM_MENTION_CATEGORIES;
 
   return {
     isOpen,
-    isExpanded,
+    isClosing,
     activeContext,
     messages,
     status,
@@ -745,7 +765,6 @@ export function useWorkspaceGm({
     openDrawer,
     closeDrawer,
     toggleDrawer,
-    toggleExpanded,
     setActiveContext,
     clearActiveContext,
     clearActiveContextIfMatch,

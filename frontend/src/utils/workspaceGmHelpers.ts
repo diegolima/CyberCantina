@@ -10,6 +10,102 @@ import type {
 
 export const MAX_WORKSPACE_GM_PINNED_MENTIONS = 10;
 
+export const WORKSPACE_GM_WIDTH_STORAGE_KEY = "cybercantina.layout.workspaceGmWidth";
+export const WORKSPACE_GM_DEFAULT_WIDTH = 420;
+export const WORKSPACE_GM_WIDE_SNAP_WIDTH = 620;
+export const WORKSPACE_GM_MIN_WIDTH = 340;
+export const WORKSPACE_GM_MAX_WIDTH = 760;
+export const WORKSPACE_GM_MIN_MAIN_WIDTH = 520;
+export const WORKSPACE_GM_RESIZE_STEP = 24;
+const WORKSPACE_GM_DEFAULT_SNAP_TOLERANCE = 4;
+
+/**
+ * Computes the maximum desktop drawer width that leaves at least
+ * `WORKSPACE_GM_MIN_MAIN_WIDTH` for the workspace / open modal.
+ */
+export function computeWorkspaceGmMaxWidth(viewportWidth: number): number {
+  const safeViewport = Number.isFinite(viewportWidth)
+    ? viewportWidth
+    : WORKSPACE_GM_MAX_WIDTH + WORKSPACE_GM_MIN_MAIN_WIDTH;
+  return Math.max(
+    WORKSPACE_GM_MIN_WIDTH,
+    Math.min(
+      WORKSPACE_GM_MAX_WIDTH,
+      Math.floor(safeViewport - WORKSPACE_GM_MIN_MAIN_WIDTH)
+    )
+  );
+}
+
+/**
+ * Clamps a candidate drawer width to safe desktop bounds `[340, maxWidth]`.
+ */
+export function clampWorkspaceGmWidth(
+  width: number,
+  viewportWidth?: number
+): number {
+  const maxWidth = computeWorkspaceGmMaxWidth(
+    viewportWidth ??
+      (typeof window !== "undefined"
+        ? window.innerWidth
+        : WORKSPACE_GM_MAX_WIDTH + WORKSPACE_GM_MIN_MAIN_WIDTH)
+  );
+  const candidate = Number.isFinite(width) ? width : WORKSPACE_GM_DEFAULT_WIDTH;
+  return Math.max(WORKSPACE_GM_MIN_WIDTH, Math.min(maxWidth, Math.round(candidate)));
+}
+
+/**
+ * Computes the next width on double-clicking the resize border:
+ * snaps to 620px (clamped) when already at default (~420px), otherwise resets to default.
+ */
+export function computeNextWorkspaceGmDoubleClickWidth(
+  currentWidth: number,
+  viewportWidth?: number
+): number {
+  const defaultClamped = clampWorkspaceGmWidth(
+    WORKSPACE_GM_DEFAULT_WIDTH,
+    viewportWidth
+  );
+  const currentClamped = clampWorkspaceGmWidth(currentWidth, viewportWidth);
+  if (
+    Math.abs(currentClamped - defaultClamped) <=
+    WORKSPACE_GM_DEFAULT_SNAP_TOLERANCE
+  ) {
+    return clampWorkspaceGmWidth(WORKSPACE_GM_WIDE_SNAP_WIDTH, viewportWidth);
+  }
+  return defaultClamped;
+}
+
+/**
+ * Reads the persisted Workspace Neuromancer width from localStorage, or null if unavailable/invalid.
+ */
+export function readStoredWorkspaceGmWidth(): number | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(WORKSPACE_GM_WIDTH_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists the preferred Workspace Neuromancer drawer width to localStorage.
+ */
+export function writeStoredWorkspaceGmWidth(width: number): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    if (!Number.isFinite(width)) return;
+    window.localStorage.setItem(
+      WORKSPACE_GM_WIDTH_STORAGE_KEY,
+      String(Math.round(width))
+    );
+  } catch {
+    // Storage may be unavailable (private mode / quota).
+  }
+}
+
 export interface WorkspaceMentionCategorySpec {
   id: WorkspaceGmMentionCategory;
   label: string;

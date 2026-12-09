@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { LLMProvider, WorkspaceGmStatusResponse } from "../../types";
 import {
+  clampWorkspaceGmWidth,
+  computeNextWorkspaceGmDoubleClickWidth,
   computeWorkspaceGmAvailability,
+  computeWorkspaceGmMaxWidth,
   detectWorkspaceGmMentionTrigger,
   insertWorkspaceGmMentionToken,
   isTopDialogEntry,
+  readStoredWorkspaceGmWidth,
   shouldAllowCompanionTabPassthrough,
   shouldToggleWorkspaceGmShortcut,
+  WORKSPACE_GM_DEFAULT_WIDTH,
+  WORKSPACE_GM_MAX_WIDTH,
+  WORKSPACE_GM_MIN_WIDTH,
+  WORKSPACE_GM_WIDE_SNAP_WIDTH,
+  WORKSPACE_GM_WIDTH_STORAGE_KEY,
+  writeStoredWorkspaceGmWidth,
   type DialogStackEntry,
 } from "../workspaceGmHelpers";
 
@@ -254,5 +264,84 @@ describe("workspace @mention trigger & insertion", () => {
         label: "Chloromancer Housekeeping Schedule",
       },
     ]);
+  });
+});
+
+describe("workspace drawer width clamping & persistence", () => {
+  it("clamps drawer width to viewport-safe bounds and caps ultrawide monitors", () => {
+    expect(computeWorkspaceGmMaxWidth(1920)).toBe(WORKSPACE_GM_MAX_WIDTH);
+    expect(computeWorkspaceGmMaxWidth(1200)).toBe(680);
+    expect(computeWorkspaceGmMaxWidth(700)).toBe(WORKSPACE_GM_MIN_WIDTH);
+
+    expect(clampWorkspaceGmWidth(200, 1440)).toBe(WORKSPACE_GM_MIN_WIDTH);
+    expect(clampWorkspaceGmWidth(9999, 1920)).toBe(WORKSPACE_GM_MAX_WIDTH);
+    expect(clampWorkspaceGmWidth(Number.NaN, 1440)).toBe(WORKSPACE_GM_DEFAULT_WIDTH);
+    expect(clampWorkspaceGmWidth(534.6, 1440)).toBe(535);
+  });
+
+  it("toggles between default and wide snap width on double-click", () => {
+    expect(computeNextWorkspaceGmDoubleClickWidth(WORKSPACE_GM_DEFAULT_WIDTH, 1440)).toBe(
+      WORKSPACE_GM_WIDE_SNAP_WIDTH
+    );
+    expect(computeNextWorkspaceGmDoubleClickWidth(WORKSPACE_GM_DEFAULT_WIDTH + 3, 1440)).toBe(
+      WORKSPACE_GM_WIDE_SNAP_WIDTH
+    );
+    expect(computeNextWorkspaceGmDoubleClickWidth(580, 1440)).toBe(
+      WORKSPACE_GM_DEFAULT_WIDTH
+    );
+    expect(computeNextWorkspaceGmDoubleClickWidth(WORKSPACE_GM_DEFAULT_WIDTH, 1100)).toBe(580);
+  });
+
+  it("reads and writes persisted width safely including invalid and throwing storage", () => {
+    const g = globalThis as unknown as { window?: { localStorage?: Storage } };
+    const origWindow = g.window;
+    try {
+      const store = new Map<string, string>();
+      g.window = {
+        localStorage: {
+          get length() {
+            return store.size;
+          },
+          clear: () => store.clear(),
+          key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+          removeItem: (k: string) => {
+            store.delete(k);
+          },
+        },
+      };
+
+      expect(readStoredWorkspaceGmWidth()).toBeNull();
+      writeStoredWorkspaceGmWidth(544.4);
+      expect(store.get(WORKSPACE_GM_WIDTH_STORAGE_KEY)).toBe("544");
+      expect(readStoredWorkspaceGmWidth()).toBe(544);
+
+      store.set(WORKSPACE_GM_WIDTH_STORAGE_KEY, "not-a-number");
+      expect(readStoredWorkspaceGmWidth()).toBeNull();
+
+      g.window = {
+        localStorage: {
+          get length() {
+            return 0;
+          },
+          clear: () => {},
+          key: () => null,
+          getItem: () => {
+            throw new Error("storage disabled");
+          },
+          setItem: () => {
+            throw new Error("quota exceeded");
+          },
+          removeItem: () => {},
+        },
+      };
+      expect(readStoredWorkspaceGmWidth()).toBeNull();
+      expect(() => writeStoredWorkspaceGmWidth(500)).not.toThrow();
+    } finally {
+      g.window = origWindow;
+    }
   });
 });
