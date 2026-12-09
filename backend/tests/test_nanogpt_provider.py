@@ -278,7 +278,7 @@ async def test_nanogpt_inference_streaming_context_and_embeddings(monkeypatch: p
     # Unprobed OpenAI-compat endpoint applies 65,536 safety ceiling (ignores profile.context_size=16384)
     assert resolve_actor_context_ceiling(profile) == (65536, 1024)
 
-    # complete_text with disable_reasoning retries reasoning: {"exclude": True}
+    # complete_text with disable_reasoning steps down to {"effort": "minimal", "exclude": True}
     completed = await llm.complete_text(
         [{"role": "user", "content": "hi"}],
         profile=profile,
@@ -287,7 +287,7 @@ async def test_nanogpt_inference_streaming_context_and_embeddings(monkeypatch: p
     assert completed == "Complete OK"
     assert recorded[0]["url"] == "https://nano-gpt.com/api/v1/chat/completions"
     assert recorded[0]["json"]["reasoning"] == {"effort": "none"}
-    assert recorded[1]["json"]["reasoning"] == {"exclude": True}
+    assert recorded[1]["json"]["reasoning"] == {"effort": "minimal", "exclude": True}
 
     # stream_chat yields SSE tokens
     chunks: list[str] = []

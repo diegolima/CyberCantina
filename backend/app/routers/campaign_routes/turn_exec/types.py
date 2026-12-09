@@ -9,9 +9,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import HTTPException
+import httpx
 
 from app.config import AgentDispatchMode, ModelProfile
-from app.engine.llm_client import ContentFilterBlockedError
+from app.engine.llm_client import ContentFilterBlockedError, EmptyTruncatedOutputError
 from app.engine.mentions import DecomposedUserMessage
 from app.engine.model_router import (
     ModelRoutingConfig,
@@ -126,6 +127,23 @@ def format_sse_error_event(campaign_id: str, exc: BaseException) -> str | None:
             sanitize_log_value(exc.reason_code),
         )
         msg = format_strict_routing_user_message(exc.rule_name, exc.reason_code)
+    elif isinstance(exc, EmptyTruncatedOutputError):
+        logger.warning(
+            "Turn stream exhausted max_tokens (%d) with empty output for campaign '%s' model '%s'",
+            exc.max_tokens,
+            sanitize_log_value(campaign_id),
+            sanitize_log_value(exc.model),
+        )
+        msg = exc.user_message
+    elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        logger.warning(
+            "Turn stream timed out for campaign '%s'",
+            sanitize_log_value(campaign_id),
+        )
+        msg = (
+            "The turn timed out waiting for the model provider. "
+            "Try again or increase the model timeout in Settings."
+        )
     elif isinstance(exc, ContentFilterBlockedError):
         logger.warning(
             "Provider content filter blocked turn stream for campaign '%s'",

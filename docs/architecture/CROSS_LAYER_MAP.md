@@ -1462,6 +1462,7 @@ erDiagram
 | :--- |
 | `frontend/src/local/credentialVault.ts` |
 | `frontend/src/local/ollamaDriver.ts` |
+| `frontend/src/local/reasoningFallback.ts` |
 | `frontend/src/local/remoteProviderDriver.ts` |
 | `frontend/src/local/samplerFilter.ts` |
 | `frontend/src/local/types.ts` |

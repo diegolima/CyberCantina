@@ -16,6 +16,7 @@ from app.config import ModelProfile
 from app.engine.llm.discovery_and_target import CallTarget, get_chat_completions_url
 from app.engine.llm.errors_and_tools import (
     ContentFilterBlockedError,
+    EmptyTruncatedOutputError,
     ToolsUnsupportedError,
     _format_messages_for_openai_tools,
     _is_safety_finish_reason,
@@ -78,6 +79,25 @@ def _attach_samplers_kwarg(
         pass
 
 
+def _attach_reasoning_efforts_kwarg(
+    adapter: Any,
+    build_kwargs: dict[str, Any],
+    *,
+    target: CallTarget,
+) -> None:
+    if not target.reasoning_supported_efforts:
+        return
+    try:
+        sig = inspect.signature(adapter.build_chat_payload)
+        has_varkw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+        if has_varkw or "reasoning_supported_efforts" in sig.parameters:
+            build_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
+    except (ValueError, TypeError):
+        pass
+
+
 async def complete_text_openai(
     *,
     client: httpx.AsyncClient,
@@ -111,6 +131,7 @@ async def complete_text_openai(
         target=target,
         apply_samplers=apply_samplers,
     )
+    _attach_reasoning_efforts_kwarg(adapter, build_kwargs, target=target)
     oai_payload = adapter.build_chat_payload(**build_kwargs)
 
     async with adapter.request_semaphore(headers):
@@ -230,16 +251,18 @@ async def complete_with_tools_openai(
     """Execute non-streaming function-tool completion against an OpenAI-compatible endpoint."""
     adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
     oai_msgs = _format_messages_for_openai_tools(messages)
-    oai_payload = adapter.build_chat_payload(
-        model=active_profile.model,
-        messages=oai_msgs,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        stream=False,
-        disable_reasoning=disable_reasoning,
-        tools=tool_dicts,
-        tool_choice="auto",
-    )
+    tool_build_kwargs: dict[str, Any] = {
+        "model": active_profile.model,
+        "messages": oai_msgs,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": False,
+        "disable_reasoning": disable_reasoning,
+        "tools": tool_dicts,
+        "tool_choice": "auto",
+    }
+    _attach_reasoning_efforts_kwarg(adapter, tool_build_kwargs, target=target)
+    oai_payload = adapter.build_chat_payload(**tool_build_kwargs)
 
     async with adapter.request_semaphore(headers):
         active_payload = dict(oai_payload)
@@ -247,7 +270,7 @@ async def complete_with_tools_openai(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
         attempt = 0
-        while resp.status_code == 400 and attempt < 4:
+        while resp.status_code == 400 and attempt < 6:
             err_lower = resp.text.lower()
             if _is_tools_unsupported_error_text(err_lower):
                 raise ToolsUnsupportedError(
@@ -363,6 +386,7 @@ def _build_openai_stream_payload(
         target=target,
         apply_samplers=apply_samplers,
     )
+    _attach_reasoning_efforts_kwarg(adapter, build_kwargs, target=target)
     if cache_breakpoints and target.prompt_cache_ttl in ("5m", "1h"):
         try:
             sig = inspect.signature(adapter.build_chat_payload)
@@ -533,6 +557,12 @@ async def _consume_openai_sse_response(
             provider_type=target.provider_type,
             model=current_model,
         )
+    if str(finish_reason or "").strip().lower() == "length" and not "".join(parts).strip():
+        raise EmptyTruncatedOutputError(
+            provider_type=target.provider_type,
+            model=current_model,
+            max_tokens=active_profile.max_tokens,
+        )
 
 
 async def stream_chat_openai(
@@ -604,7 +634,7 @@ async def stream_chat_openai(
                             yield delta
                 if stream_ok:
                     break
-            except ContentFilterBlockedError:
+            except (ContentFilterBlockedError, EmptyTruncatedOutputError):
                 raise
             except Exception:
                 if attempt == 7 or not is_oai_compat(target.provider_type):

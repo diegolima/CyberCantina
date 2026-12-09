@@ -115,6 +115,11 @@ export function parseOpenRouterModels(
       const paramSize =
         typeof ctx === "number" && ctx > 0 ? `${Math.floor(ctx / 1000)}k ctx` : "";
       const family = modelId.includes("/") ? modelId.split("/")[0] : "";
+      const rawEfforts = Array.isArray(item?.reasoning?.supported_efforts)
+        ? item.reasoning.supported_efforts
+            .filter((e: unknown): e is string => typeof e === "string" && e.trim().length > 0)
+            .map((e: string) => e.trim().toLowerCase())
+        : [];
       return {
         name: modelId,
         size_mb: 0,
@@ -123,6 +128,7 @@ export function parseOpenRouterModels(
         family,
         is_embedding: isEmbed,
         supported_parameters: extractSupportedParameters(item),
+        reasoning_supported_efforts: rawEfforts,
       };
     });
 }

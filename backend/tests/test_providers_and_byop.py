@@ -949,7 +949,7 @@ async def test_openrouter_inference_and_reasoning_controls() -> None:
 
     # Call with disable_reasoning=True:
     # 1st attempt sends reasoning: {"effort": "none"} -> receives 400
-    # 2nd attempt retries with reasoning: {"exclude": True} -> receives 200
+    # 2nd attempt steps down to reasoning: {"effort": "minimal", "exclude": True} -> receives 200
     res = await client.complete_text(
         [{"role": "user", "content": "hi"}],
         profile=profile,
@@ -962,4 +962,4 @@ async def test_openrouter_inference_and_reasoning_controls() -> None:
     assert recorded_requests[0]["headers"]["authorization"] == "Bearer sk-or-key"
     assert recorded_requests[0]["headers"]["x-title"] == "Cybercantina"
     assert recorded_requests[0]["json"]["reasoning"] == {"effort": "none"}
-    assert recorded_requests[1]["json"]["reasoning"] == {"exclude": True}
+    assert recorded_requests[1]["json"]["reasoning"] == {"effort": "minimal", "exclude": True}

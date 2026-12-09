@@ -55,6 +55,10 @@ from app.routers.campaign_routes.schemas_and_gate import (
     router,
 )
 from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
+from app.routers.sse_keepalive import (
+    DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
+    stream_with_sse_keepalive,
+)
 from app.schemas.auth import UserProfile
 from app.schemas.chapter import (
     CampaignChapterRecord,
@@ -83,6 +87,7 @@ _CHAPTER_SSE_HEADERS = {
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
 }
+SSE_KEEPALIVE_INTERVAL_SECONDS = DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS
 
 
 def _sse_packet(event: str, data: dict[str, object]) -> str:
@@ -587,7 +592,7 @@ async def stream_campaign_chapter_generation(
             relay_tab_context.reset(tab_tok)
             relay_user_context.reset(user_tok)
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_CHAPTER_SSE_HEADERS)
+    return StreamingResponse(stream_with_sse_keepalive(event_stream(), interval_seconds=SSE_KEEPALIVE_INTERVAL_SECONDS), media_type="text/event-stream", headers=_CHAPTER_SSE_HEADERS)
 
 
 @router.patch("/api/campaigns/{campaign_id}/chapters/{chapter_id}", response_model=CampaignStateBundle)

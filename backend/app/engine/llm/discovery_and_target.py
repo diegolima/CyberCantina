@@ -136,6 +136,7 @@ class CallTarget:
     provider_name: str | None = None
     provider_color: str | None = None
     supported_parameters: tuple[str, ...] | None = None
+    reasoning_supported_efforts: tuple[str, ...] | None = None
 
 
 def _public_referer_url() -> str:
@@ -181,6 +182,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
                 provider_name=endpoint.provider_name,
                 provider_color=endpoint.provider_color,
                 supported_parameters=endpoint.supported_parameters,
+                reasoning_supported_efforts=endpoint.reasoning_supported_efforts,
             )
         if endpoint.network_restricted:
             try:
@@ -206,6 +208,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
                 provider_name=endpoint.provider_name,
                 provider_color=endpoint.provider_color,
                 supported_parameters=endpoint.supported_parameters,
+                reasoning_supported_efforts=endpoint.reasoning_supported_efforts,
             )
 
         native = bearer_headers(endpoint.bearer_token)
@@ -222,6 +225,7 @@ async def build_call_target(profile: ModelProfile, role: str = "model") -> CallT
             provider_name=endpoint.provider_name,
             provider_color=endpoint.provider_color,
             supported_parameters=endpoint.supported_parameters,
+            reasoning_supported_efforts=endpoint.reasoning_supported_efforts,
         )
     legacy_token = profile.api_key if profile.api_key not in ("", "ollama") else None
     return CallTarget(

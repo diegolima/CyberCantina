@@ -12,6 +12,7 @@ export interface RelayLlmOptions {
   prompt_cache_ttl?: PromptCacheTtl;
   cache_breakpoints?: number[];
   samplers?: Record<string, number>;
+  reasoning_supported_efforts?: string[];
 }
 
 export interface RelayLlmMessage {

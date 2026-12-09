@@ -76,6 +76,7 @@ class ProviderModelInfo(BaseModel):
     queued: float = 0.0
     context_length: int | None = None
     supported_parameters: list[str] = Field(default_factory=list)
+    reasoning_supported_efforts: list[str] = Field(default_factory=list)
 
 
 class OllamaProviderSettings(BaseModel):

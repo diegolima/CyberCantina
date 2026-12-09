@@ -175,4 +175,44 @@ describe("Batch 4 turnDelta & streamCampaignTurn", () => {
     expect(onPhase4Start).not.toHaveBeenCalled();
     expect(onPhase4Complete).not.toHaveBeenCalled();
   });
+
+  it("ignores SSE : keepalive comments interleaved before prose_delta and turn_saved", async () => {
+    const encoder = new TextEncoder();
+    const t1 = makeTurn("t1", 1, "t0", "Day 1, 10:05");
+    const chunks = [
+      ": keepalive\n\n",
+      'event: prose_delta\ndata: {"delta":"Neon rain."}\n\n',
+      ": keepalive\n\n",
+      `event: turn_saved\ndata: ${JSON.stringify(t1)}\n\n`,
+    ];
+    let idx = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (idx < chunks.length) {
+          controller.enqueue(encoder.encode(chunks[idx++]));
+        } else {
+          controller.close();
+        }
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+
+    const deltas: string[] = [];
+    let savedId: string | null = null;
+    await streamCampaignTurn(
+      "camp_1",
+      { user_message: "look around" } as any,
+      {
+        onProseDelta: (d) => deltas.push(d),
+        onTurnSaved: (t) => {
+          savedId = t.id;
+        },
+      },
+    );
+
+    expect(deltas.join("")).toBe("Neon rain.");
+    expect(savedId).toBe("t1");
+  });
 });

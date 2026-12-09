@@ -61,6 +61,13 @@ def parse_openrouter_models_payload(payload: dict[str, Any]) -> list[ProviderMod
             if isinstance(raw_params, list)
             else []
         )
+        raw_reasoning = item.get("reasoning")
+        raw_efforts = raw_reasoning.get("supported_efforts") if isinstance(raw_reasoning, dict) else None
+        reasoning_efforts = (
+            [str(e).strip().lower() for e in raw_efforts if isinstance(e, str) and e.strip()]
+            if isinstance(raw_efforts, list)
+            else []
+        )
 
         models.append(
             ProviderModelInfo(
@@ -72,6 +79,7 @@ def parse_openrouter_models_payload(payload: dict[str, Any]) -> list[ProviderMod
                 is_embedding=is_embed,
                 context_length=ctx if isinstance(ctx, int) and ctx > 0 else None,
                 supported_parameters=supported_params,
+                reasoning_supported_efforts=reasoning_efforts,
             )
         )
     return models

@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamCampaignTurn } from "../api";
-import {
-  extractClientNarratorGuidance,
-  PROSE_GUIDANCE_MAX_CHARS,
-} from "../utils/mentions";
+import { extractClientNarratorGuidance, PROSE_GUIDANCE_MAX_CHARS } from "../utils/mentions";
+import { formatTurnStreamError } from "../utils/gmErrorHelpers";
 import { applyPhase5TurnDelta } from "../utils/turnDelta";
 import type {
   CampaignMajorEventUpdatePayload,
@@ -550,7 +548,7 @@ export function useCampaignTurnActions({
       const savedId = savedTurnIdRef.current;
       setStreamError({
         kind: postSave ? "turn_post_save" : "turn_pre_save",
-        message: err instanceof Error ? err.message : String(err),
+        message: formatTurnStreamError(err),
         retryable: postSave ? Boolean(savedId) : true,
         failedTurnOpts: postSave ? null : opts,
         failedTurnId: postSave ? savedId : null,

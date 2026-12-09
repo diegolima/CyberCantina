@@ -20,7 +20,7 @@ from app.dependencies import (
     resolve_effective_models,
 )
 
-from app.engine.llm_client import ContentFilterBlockedError
+from app.engine.llm_client import ContentFilterBlockedError, EmptyTruncatedOutputError
 from app.engine.model_router import (
     StrictRoutingUnavailableError,
     format_strict_routing_user_message,
@@ -37,6 +37,10 @@ from app.engine.phase5_clerk import run_phase5_post_turn_clerk
 from app.engine.telemetry import TurnTelemetryCollector, active_turn_telemetry
 from app.engine.world_clock import WaitValidationError
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger, router
+from app.routers.sse_keepalive import (
+    DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
+    stream_with_sse_keepalive,
+)
 from app.routers.campaign_routes.turn_exec.context_setup import prepare_turn_context
 from app.routers.campaign_routes.turn_exec.phase1_to_3 import (
     run_phase1_and_discovery,
@@ -69,6 +73,7 @@ from app.security.log_sanitize import sanitize_log_value
 
 _DEFAULT_GET_REPO = get_repo
 _DEFAULT_CAMPAIGN_TURN_GATE = campaign_turn_gate
+SSE_KEEPALIVE_INTERVAL_SECONDS = DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS
 
 __all__ = [
     "_Phase4QueueItem",
@@ -199,7 +204,10 @@ async def stream_campaign_turn(
                 yield err_frame
 
     return StreamingResponse(
-        _sse_generator(),
+        stream_with_sse_keepalive(
+            _sse_generator(),
+            interval_seconds=SSE_KEEPALIVE_INTERVAL_SECONDS,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -248,6 +256,11 @@ async def submit_campaign_turn_sync(
         raise HTTPException(
             status_code=422,
             detail="The selected model's safety filter blocked this turn.",
+        ) from exc
+    except EmptyTruncatedOutputError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.user_message,
         ) from exc
     except WaitValidationError as exc:
         raise HTTPException(

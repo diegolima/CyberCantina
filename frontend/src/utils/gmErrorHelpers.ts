@@ -71,3 +71,32 @@ export function formatGmStreamError(
   const trimmed = rawMessage.trim();
   return trimmed || `${assistantName} request failed.`;
 }
+
+/** Format campaign turn SSE / fetch failures into clear, actionable user-facing text. */
+export function formatTurnStreamError(err: unknown): string {
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : typeof err === "object" &&
+            err !== null &&
+            typeof (err as { message?: unknown }).message === "string"
+          ? String((err as { message: string }).message)
+          : "";
+
+  const lower = rawMessage.toLowerCase();
+  if (
+    err instanceof TypeError ||
+    INTERRUPTED_PATTERNS.some((pattern) => lower.includes(pattern))
+  ) {
+    return "Connection was interrupted before the turn finished streaming. The model may have taken too long to respond — please try again.";
+  }
+
+  if (looksLikeHtmlError(rawMessage)) {
+    return "The server or proxy returned an unexpected error while streaming the turn. Please try again.";
+  }
+
+  const trimmed = rawMessage.trim();
+  return trimmed || "Turn streaming failed.";
+}

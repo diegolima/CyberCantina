@@ -29,7 +29,7 @@ from app.engine.gm_talk import (
     search_gm_mentions,
 )
 from app.engine.gm_tools import mask_gm_movement_proposals_for_player, run_gm_tool_loop
-from app.engine.llm_client import ToolsUnsupportedError, llm_client
+from app.engine.llm_client import EmptyTruncatedOutputError, ToolsUnsupportedError, llm_client
 from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.errors import DomainBadRequestError
 from app.providers.local_relay import (
@@ -101,6 +101,29 @@ async def _stream_gm_plain_tokens(
 
 def _sse_packet(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _format_gm_stream_error_packet(campaign_id: str, exc: Exception) -> str:
+    cid = sanitize_log_value(campaign_id)
+    if isinstance(exc, RelayUnavailableError):
+        logger.warning("GM Talk relay offline for campaign '%s'", cid)
+        detail = (
+            "Browser inference relay is not connected. Keep this browser tab open "
+            "and check your Local Ollama or WebGPU provider in Profile."
+        )
+    elif isinstance(exc, RelayRemoteError):
+        logger.warning("GM Talk browser driver error (%s) for campaign '%s'", sanitize_log_value(exc.code), cid)
+        detail = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
+    elif isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        logger.warning("GM Talk stream timed out for campaign '%s'", cid)
+        detail = "Neuromancer timed out waiting for the model provider. Try again or increase the model timeout."
+    elif isinstance(exc, EmptyTruncatedOutputError):
+        logger.warning("GM Talk stream exhausted max_tokens (%d) for campaign '%s' model '%s'", exc.max_tokens, cid, sanitize_log_value(exc.model))
+        detail = exc.user_message
+    else:
+        logger.warning("GM Talk stream setup failed for campaign '%s': %s", cid, sanitize_log_value(type(exc).__name__))
+        detail = "GM response failed. Check your campaign state and model settings."
+    return _sse_packet("error", {"detail": detail})
 
 
 def _append_unique_sources(target: list[GmSourceRef], incoming: list[GmSourceRef]) -> None:
@@ -362,7 +385,7 @@ async def stream_campaign_gm_chat(
                     fallback_sources = apply_non_tool_mechanics_fallback(prep, req.message)
                     _append_unique_sources(merged_sources, fallback_sources)
                     run_phase1_flow = True
-                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError):
+                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError, EmptyTruncatedOutputError):
                     raise
                 except Exception as exc:
                     if is_offline_fallback_enabled() and not chunks:
@@ -396,7 +419,7 @@ async def stream_campaign_gm_chat(
                         chunks=chunks,
                     ):
                         yield pkt
-                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError):
+                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError, EmptyTruncatedOutputError):
                     raise
                 except Exception as exc:
                     if is_offline_fallback_enabled() and not chunks:
@@ -461,7 +484,7 @@ async def stream_campaign_gm_chat(
                         llm_client_override=active_llm,
                     )
                     proposals.append(proposal)
-                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError):
+                except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError, EmptyTruncatedOutputError):
                     raise
                 except Exception as draft_exc:
                     logger.warning(
@@ -503,44 +526,11 @@ async def stream_campaign_gm_chat(
                     "assistant_message": asst_msg.model_dump(),
                 },
             )
-        except RelayUnavailableError:
-            logger.warning("GM Talk relay offline for campaign '%s'", sanitize_log_value(campaign_id))
-            yield _sse_packet(
-                "error",
-                {
-                    "detail": (
-                        "Browser inference relay is not connected. Keep this browser tab open "
-                        "and check your Local Ollama or WebGPU provider in Profile."
-                    )
-                },
-            )
-        except RelayRemoteError as exc:
-            logger.warning(
-                "GM Talk browser driver error (%s) for campaign '%s'",
-                sanitize_log_value(exc.code),
-                sanitize_log_value(campaign_id),
-            )
-            msg = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
-            yield _sse_packet("error", {"detail": msg})
         except asyncio.CancelledError:
             # Client cancelled/aborted mid-stream: discard incomplete pair cleanly.
             return
-        except (httpx.TimeoutException, TimeoutError):
-            logger.warning("GM Talk stream timed out for campaign '%s'", sanitize_log_value(campaign_id))
-            yield _sse_packet(
-                "error",
-                {"detail": "Neuromancer timed out waiting for the model provider. Try again or increase the model timeout."},
-            )
         except Exception as exc:
-            logger.warning(
-                "GM Talk stream setup failed for campaign '%s': %s",
-                sanitize_log_value(campaign_id),
-                sanitize_log_value(type(exc).__name__),
-            )
-            yield _sse_packet(
-                "error",
-                {"detail": "GM response failed. Check your campaign state and model settings."},
-            )
+            yield _format_gm_stream_error_packet(campaign_id, exc)
         finally:
             relay_tab_context.reset(tab_tok)
             relay_user_context.reset(user_tok)

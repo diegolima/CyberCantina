@@ -24,7 +24,7 @@ from app.dependencies import (
     resolve_gm_profile,
 )
 from app.engine.gm_talk import ReasoningTagStreamFilter
-from app.engine.llm_client import ToolsUnsupportedError, llm_client
+from app.engine.llm_client import EmptyTruncatedOutputError, ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm.proposals_common import merge_inline_edited_value
 from app.engine.workspace_gm import (
     ProposalConflictError,
@@ -94,15 +94,21 @@ async def _stream_plain_chat(
     gm_profile: Any,
     tag_filter: ReasoningTagStreamFilter,
     chunks: list[str],
+    truncation_state: dict[str, bool] | None = None,
 ) -> AsyncIterator[str]:
-    async with contextlib.aclosing(
-        active_llm.stream_chat(messages, profile=gm_profile, disable_reasoning=True)
-    ) as stream_it:
-        async for raw_delta in stream_it:
-            clean_delta = tag_filter.feed(raw_delta)
-            if clean_delta:
-                chunks.append(clean_delta)
-                yield _sse_packet("token", {"text": clean_delta})
+    try:
+        async with contextlib.aclosing(
+            active_llm.stream_chat(messages, profile=gm_profile, disable_reasoning=True)
+        ) as stream_it:
+            async for raw_delta in stream_it:
+                clean_delta = tag_filter.feed(raw_delta)
+                if clean_delta:
+                    chunks.append(clean_delta)
+                    yield _sse_packet("token", {"text": clean_delta})
+    except EmptyTruncatedOutputError:
+        if truncation_state is not None:
+            truncation_state["truncated_empty"] = True
+        return
     tail = tag_filter.flush()
     if tail:
         chunks.append(tail)
@@ -167,6 +173,7 @@ async def _run_tool_or_fallback(
                                 gm_profile=gm_profile,
                                 tag_filter=tag_filter,
                                 chunks=chunks,
+                                truncation_state=truncation_state,
                             )
                         ) as plain_it:
                             async for pkt in plain_it:
@@ -207,6 +214,7 @@ async def _run_tool_or_fallback(
                 gm_profile=gm_profile,
                 tag_filter=tag_filter,
                 chunks=chunks,
+                truncation_state=truncation_state,
             )
         ) as plain_it:
             async for pkt in plain_it:

@@ -189,6 +189,92 @@ describe("remoteProviderDriver", () => {
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer sk-or-live");
   });
 
+  it("selects low+exclude upfront from reasoning_supported_efforts and steps down 400 reasoning retries", async () => {
+    const encoder = new TextEncoder();
+    const okStream = () =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Neon OK"}}]}\n\n'));
+          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          controller.close();
+        },
+      });
+
+    // 1. Known Gemini 4 Neon efforts -> sends { effort: "low", exclude: true } on first attempt
+    const fetchCatalogMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(okStream(), { status: 200 }));
+    vi.stubGlobal("fetch", fetchCatalogMock);
+
+    const resCatalog = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-or-neon",
+        driver: "openrouter",
+        provider_id: "prov_or",
+        mode: "stream",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "google/gemini-4-neon",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.7,
+          max_tokens: 1024,
+          disable_reasoning: true,
+          reasoning_supported_efforts: ["xhigh", "high", "medium", "low"],
+        },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(resCatalog.content).toBe("Neon OK");
+    expect(fetchCatalogMock).toHaveBeenCalledTimes(1);
+    const firstBody = JSON.parse(fetchCatalogMock.mock.calls[0][1].body as string);
+    expect(firstBody.reasoning).toEqual({ effort: "low", exclude: true });
+
+    // 2. Unknown model steps down none -> minimal+exclude -> low+exclude -> exclude -> omitted
+    const fetchStepMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "reasoning effort none unsupported" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "reasoning effort minimal unsupported" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "reasoning effort low unsupported" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "reasoning object unsupported" }), { status: 400 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ message: { content: "Recovered" } }] }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", fetchStepMock);
+
+    const resStep = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-or-step",
+        driver: "openrouter",
+        provider_id: "prov_or",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "custom/reasoning-model",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.7,
+          max_tokens: 512,
+          disable_reasoning: true,
+        },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(resStep.content).toBe("Recovered");
+    expect(fetchStepMock).toHaveBeenCalledTimes(5);
+    const payloads = fetchStepMock.mock.calls.map((c) => JSON.parse(c[1].body as string));
+    expect(payloads[0].reasoning).toEqual({ effort: "none" });
+    expect(payloads[1].reasoning).toEqual({ effort: "minimal", exclude: true });
+    expect(payloads[2].reasoning).toEqual({ effort: "low", exclude: true });
+    expect(payloads[3].reasoning).toEqual({ exclude: true });
+    expect("reasoning" in payloads[4]).toBe(false);
+  });
+
   it("throws RemoteDriverError on OpenRouter 401", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unauthorized", { status: 401 })));
     await expect(

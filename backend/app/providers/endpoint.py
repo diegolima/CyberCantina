@@ -27,3 +27,4 @@ class ResolvedEndpoint:
     provider_name: str | None = None
     provider_color: str = "neutral"
     supported_parameters: tuple[str, ...] | None = None
+    reasoning_supported_efforts: tuple[str, ...] | None = None

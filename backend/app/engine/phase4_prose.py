@@ -13,6 +13,7 @@ from typing import Any
 from app.config import settings
 from app.engine.llm_client import (
     ContentFilterBlockedError,
+    EmptyTruncatedOutputError,
     compute_four_zone_cache_breakpoints,
     llm_client,
 )
@@ -434,7 +435,7 @@ async def stream_phase4_prose(
             with telemetry_phase_scope("phase4_prose", prose_label):
                 async for delta in effective_client.stream_chat(messages, **stream_kwargs):
                     yield delta
-        except ContentFilterBlockedError:
+        except (ContentFilterBlockedError, EmptyTruncatedOutputError):
             raise
         except Exception as exc:
             if not settings.allow_offline_fallback:

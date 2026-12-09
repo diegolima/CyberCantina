@@ -103,6 +103,7 @@ def resolve_endpoint(
         except SecretDecryptionError as exc:
             raise ProviderUnavailableError("no_token", role=role, provider_id=profile.provider_id) from exc
     supported_params: tuple[str, ...] | None = None
+    reasoning_efforts: tuple[str, ...] | None = None
     target_model = (profile.model or "").strip()
     if target_model:
         candidate_models = record.cached_models or (
@@ -111,8 +112,11 @@ def resolve_endpoint(
             else []
         )
         for info in candidate_models:
-            if info.name == target_model and info.supported_parameters:
-                supported_params = tuple(info.supported_parameters)
+            if info.name == target_model:
+                if info.supported_parameters:
+                    supported_params = tuple(info.supported_parameters)
+                if info.reasoning_supported_efforts:
+                    reasoning_efforts = tuple(info.reasoning_supported_efforts)
                 break
     return ResolvedEndpoint(
         provider_id=record.id,
@@ -127,6 +131,7 @@ def resolve_endpoint(
         provider_name=record.name,
         provider_color=record.color,
         supported_parameters=supported_params,
+        reasoning_supported_efforts=reasoning_efforts,
     )
 
 

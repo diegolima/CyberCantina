@@ -508,8 +508,8 @@ async def test_openai_stream_combined_retries_ollama_and_relay_gates(monkeypatch
         )
     ]
     assert "".join(chunks) == "Streamed ok"
-    # stream_options (1) + reasoning ({effort:none}->{exclude:true}->pop = 2) + Tier 2 (1) + Tier 3 (1) = 5 stripped steps (6 requests inside range(8))
-    assert len(stream_payloads) == 6
+    # stream_options (1) + reasoning ({effort:none}->{minimal,exclude}->{low,exclude}->{exclude}->pop = 4) + Tier 2 (1) + Tier 3 (1) = 7 stripped steps (8 requests inside range(8))
+    assert len(stream_payloads) == 8
     assert "temperature" in stream_payloads[-1]
     assert "max_tokens" in stream_payloads[-1]
     assert not any(k in stream_payloads[-1] for k in ("min_p", "repetition_penalty", "frequency_penalty", "top_p"))

@@ -19,6 +19,10 @@ import {
   parseOpenRouterModels,
   stripNextSamplerTier,
 } from "./samplerFilter";
+import {
+  nextReasoningFallbackPayload,
+  selectInitialDisableReasoning,
+} from "./reasoningFallback";
 
 const MAX_CACHE_BREAKPOINTS = 4;
 const RESPONSE_FORMAT_ERR_MARKERS = [
@@ -482,12 +486,12 @@ class OpenAiCompatAdapter {
       payload.response_format = { type: "json_object" };
     }
     if (req.options.disable_reasoning) {
-      this.applyDisableReasoning(payload);
+      this.applyDisableReasoning(payload, req.options.reasoning_supported_efforts);
     }
     return payload;
   }
 
-  applyDisableReasoning(_payload: Record<string, unknown>): void {
+  applyDisableReasoning(_payload: Record<string, unknown>, _supportedEfforts?: string[]): void {
     // Generic OpenAI-compatible APIs do not accept non-standard reasoning params.
   }
 
@@ -537,8 +541,8 @@ class ReasoningObjectOpenAiAdapter extends OpenAiCompatAdapter {
     return path || "/api/v1";
   }
 
-  override applyDisableReasoning(payload: Record<string, unknown>): void {
-    payload.reasoning = { effort: "none" };
+  override applyDisableReasoning(payload: Record<string, unknown>, supportedEfforts?: string[]): void {
+    payload.reasoning = selectInitialDisableReasoning(supportedEfforts);
   }
 
   override nextBadRequestPayload(
@@ -546,16 +550,10 @@ class ReasoningObjectOpenAiAdapter extends OpenAiCompatAdapter {
     errTextLower: string,
     attempt: number
   ): Record<string, unknown> | null {
-    if ("reasoning" in activePayload && errTextLower.includes("reasoning")) {
-      const reasoning = activePayload.reasoning as Record<string, unknown> | undefined;
-      if (reasoning && reasoning.effort === "none") {
-        return { ...activePayload, reasoning: { exclude: true } };
-      }
-      const retry = { ...activePayload };
-      delete retry.reasoning;
-      return retry;
-    }
-    return super.nextBadRequestPayload(activePayload, errTextLower, attempt);
+    return (
+      nextReasoningFallbackPayload(activePayload, errTextLower) ??
+      super.nextBadRequestPayload(activePayload, errTextLower, attempt)
+    );
   }
 }
 

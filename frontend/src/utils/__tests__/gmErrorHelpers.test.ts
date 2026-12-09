@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { workspaceGmApi } from "../../api/workspaceGm";
-import { formatGmStreamError } from "../gmErrorHelpers";
+import { formatGmStreamError, formatTurnStreamError } from "../gmErrorHelpers";
 
 describe("formatGmStreamError", () => {
   it("formats browser interrupted stream errors cleanly instead of raw Network Error", () => {
@@ -41,6 +41,30 @@ describe("formatGmStreamError", () => {
     expect(
       formatGmStreamError(new Error("No model is configured for Neuromancer."))
     ).toBe("No model is configured for Neuromancer.");
+  });
+});
+
+describe("formatTurnStreamError", () => {
+  it("formats browser interrupted stream errors cleanly instead of raw network error", () => {
+    for (const err of [
+      new TypeError("network error"),
+      new TypeError("Failed to fetch"),
+      new Error("net::ERR_INCOMPLETE_CHUNKED_ENCODING"),
+    ]) {
+      const msg = formatTurnStreamError(err);
+      expect(msg).toContain("Connection was interrupted before the turn finished streaming");
+    }
+  });
+
+  it("formats HTML proxy errors and preserves regular messages", () => {
+    expect(formatTurnStreamError(new Error("<html>504 Gateway Time-out</html>"))).toContain(
+      "server or proxy returned an unexpected error"
+    );
+    expect(
+      formatTurnStreamError(
+        new Error("The model reached its max_tokens limit before producing any visible text.")
+      )
+    ).toBe("The model reached its max_tokens limit before producing any visible text.");
   });
 });
 

@@ -20,7 +20,7 @@ from app.engine.llm.discovery_and_target import (  # noqa: F401
     query_ollama_status,
 )
 from app.engine.llm.errors_and_tools import (  # noqa: F401
-    ContentFilterBlockedError, ToolsUnsupportedError, _coerce_tool_arguments,
+    ContentFilterBlockedError, EmptyTruncatedOutputError, ToolsUnsupportedError, _coerce_tool_arguments,
     _estimate_messages_tokens_local, _estimate_text_tokens_local,
     _format_messages_for_ollama_tools, _format_messages_for_openai_tools,
     _inline_json_schema_defs, _is_safety_finish_reason, _is_safety_http_error,

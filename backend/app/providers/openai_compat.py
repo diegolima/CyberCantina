@@ -300,6 +300,7 @@ class OpenAICompatProvider:
         prompt_cache_ttl: str = "off",
         cache_breakpoints: Sequence[int] | None = None,
         samplers: dict[str, int | float] | None = None,
+        reasoning_supported_efforts: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         eff_max_tokens = max(max_tokens, self.min_max_tokens) if self.min_max_tokens else max_tokens
         wire_messages = (
@@ -325,7 +326,12 @@ class OpenAICompatProvider:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice or "auto"
         if disable_reasoning:
-            self.apply_disable_reasoning(payload)
+            if reasoning_supported_efforts is not None:
+                self.apply_disable_reasoning(
+                    payload, supported_efforts=reasoning_supported_efforts
+                )
+            else:
+                self.apply_disable_reasoning(payload)
         if samplers:
             claude_model = is_claude_model_id(model)
             for key, val in samplers.items():
@@ -336,7 +342,12 @@ class OpenAICompatProvider:
                 payload[key] = val
         return payload
 
-    def apply_disable_reasoning(self, payload: dict[str, Any]) -> None:
+    def apply_disable_reasoning(
+        self,
+        payload: dict[str, Any],
+        *,
+        supported_efforts: Sequence[str] | None = None,
+    ) -> None:
         """Hook for providers with reasoning-suppression fields (no-op on generic OpenAI APIs)."""
         return None
 
@@ -387,14 +398,35 @@ class OpenAICompatProvider:
         return None, None
 
 
+def select_initial_disable_reasoning_payload(
+    supported_efforts: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Choose the least-thinking reasoning config supported by the target model."""
+    efforts = {str(e).strip().lower() for e in (supported_efforts or ()) if str(e).strip()}
+    if efforts:
+        if "none" in efforts:
+            return {"effort": "none"}
+        if "minimal" in efforts:
+            return {"effort": "minimal", "exclude": True}
+        if "low" in efforts:
+            return {"effort": "low", "exclude": True}
+        return {"exclude": True}
+    return {"effort": "none"}
+
+
 class _ReasoningObjectOpenAICompatProvider(OpenAICompatProvider):
     """Shared reasoning-object suppression behavior for OpenRouter and NanoGPT."""
 
     include_referer_headers: bool = True
     requires_server_api_key: bool = True
 
-    def apply_disable_reasoning(self, payload: dict[str, Any]) -> None:
-        payload["reasoning"] = {"effort": "none"}
+    def apply_disable_reasoning(
+        self,
+        payload: dict[str, Any],
+        *,
+        supported_efforts: Sequence[str] | None = None,
+    ) -> None:
+        payload["reasoning"] = select_initial_disable_reasoning_payload(supported_efforts)
 
     def next_bad_request_payload(
         self,
@@ -402,9 +434,21 @@ class _ReasoningObjectOpenAICompatProvider(OpenAICompatProvider):
         error_text_lower: str,
         attempt: int,
     ) -> dict[str, Any] | None:
-        if "reasoning" in payload and "reasoning" in error_text_lower:
+        if "reasoning" in payload and ("reasoning" in error_text_lower or "effort" in error_text_lower):
             retry = dict(payload)
-            if payload["reasoning"] == {"effort": "none"}:
+            reasoning_cfg = payload.get("reasoning")
+            effort = (
+                str(reasoning_cfg.get("effort") or "").strip().lower()
+                if isinstance(reasoning_cfg, dict)
+                else ""
+            )
+            if effort == "none":
+                retry["reasoning"] = {"effort": "minimal", "exclude": True}
+                return retry
+            if effort == "minimal":
+                retry["reasoning"] = {"effort": "low", "exclude": True}
+                return retry
+            if effort == "low":
                 retry["reasoning"] = {"exclude": True}
                 return retry
             retry.pop("reasoning", None)
@@ -515,7 +559,12 @@ class AIHordeProvider(OpenAICompatProvider):
     def parse_models(self, payload: dict[str, Any]) -> list[ProviderModelInfo]:
         return parse_aihorde_models(payload)
 
-    def apply_disable_reasoning(self, payload: dict[str, Any]) -> None:
+    def apply_disable_reasoning(
+        self,
+        payload: dict[str, Any],
+        *,
+        supported_efforts: Sequence[str] | None = None,
+    ) -> None:
         payload["reasoning_effort"] = "none"
 
     def next_bad_request_payload(

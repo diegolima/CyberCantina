@@ -139,6 +139,7 @@ export interface ProviderModelInfo {
   workers?: number;
   queued?: number;
   supported_parameters?: string[];
+  reasoning_supported_efforts?: string[];
 }
 
 export interface LLMProvider {

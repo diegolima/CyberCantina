@@ -11,6 +11,7 @@ from app.config import ModelProfile
 from app.engine.llm.discovery_and_target import CallTarget, format_ollama_keep_alive
 from app.engine.llm.errors_and_tools import (
     ContentFilterBlockedError,
+    EmptyTruncatedOutputError,
     ToolsUnsupportedError,
     _format_messages_for_ollama_tools,
     _format_messages_for_openai_tools,
@@ -87,6 +88,8 @@ async def complete_text_relay(
     }
     if canonical_samplers:
         complete_kwargs["samplers"] = canonical_samplers
+    if target.reasoning_supported_efforts:
+        complete_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
     try:
         res = await relay_hub.complete(**complete_kwargs)
     except RelayRemoteError as exc:
@@ -146,24 +149,27 @@ async def complete_with_tools_relay(
         if is_ollama_wire
         else _format_messages_for_openai_tools(messages)
     )
+    tool_kwargs: dict[str, Any] = {
+        "user_id": target.owner_id or target.caller_user_id or relay_user_context.get(),
+        "driver": target.provider_type,
+        "base_url": target.root_url,
+        "model": active_profile.model,
+        "messages": wire_msgs,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "context_size": int(ctx) if ctx is not None else None,
+        "keep_alive": format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
+        "json_mode": False,
+        "json_schema": None,
+        "disable_reasoning": disable_reasoning,
+        "timeout": active_profile.timeout_seconds,
+        "provider_id": target.provider_id,
+        "tools": tool_dicts,
+    }
+    if target.reasoning_supported_efforts:
+        tool_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
     try:
-        res = await relay_hub.complete(
-            user_id=target.owner_id or target.caller_user_id or relay_user_context.get(),
-            driver=target.provider_type,  # type: ignore[arg-type]
-            base_url=target.root_url,
-            model=active_profile.model,
-            messages=wire_msgs,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            context_size=int(ctx) if ctx is not None else None,
-            keep_alive=format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
-            json_mode=False,
-            json_schema=None,
-            disable_reasoning=disable_reasoning,
-            timeout=active_profile.timeout_seconds,
-            provider_id=target.provider_id,
-            tools=tool_dicts,
-        )
+        res = await relay_hub.complete(**tool_kwargs)
     except RelayRemoteError as exc:
         if exc.code == "tools_unsupported" or _is_tools_unsupported_error_text(str(exc).lower()):
             raise ToolsUnsupportedError(
@@ -246,6 +252,8 @@ async def stream_chat_relay(
     }
     if canonical_samplers:
         stream_kwargs["samplers"] = canonical_samplers
+    if target.reasoning_supported_efforts:
+        stream_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
     try:
         async for delta in relay_hub.stream(**stream_kwargs):
             if delta and first_token_at is None:
@@ -294,4 +302,14 @@ async def stream_chat_relay(
             str(u_final.done_reason or "content_filter"),
             provider_type=target.provider_type,
             model=active_profile.model,
+        )
+    if (
+        u_final is not None
+        and str(u_final.done_reason or "").strip().lower() == "length"
+        and not "".join(output_parts).strip()
+    ):
+        raise EmptyTruncatedOutputError(
+            provider_type=target.provider_type,
+            model=active_profile.model,
+            max_tokens=active_profile.max_tokens,
         )

@@ -346,7 +346,7 @@ def test_response_format_omitted_on_claude_and_multi_factor_400_retries() -> Non
     )
     assert stripped_rf is not None and "response_format" not in stripped_rf
 
-    # Compound 400 sequence on OpenRouter: reasoning -> exclude -> drop -> unwrap cache_control
+    # Compound 400 sequence on OpenRouter: none -> minimal+exclude -> low+exclude -> exclude -> drop -> unwrap cache_control
     p0 = or_adapter.build_chat_payload(
         model="anthropic/claude-sonnet-4",
         messages=msgs,
@@ -361,16 +361,20 @@ def test_response_format_omitted_on_claude_and_multi_factor_400_retries() -> Non
     assert has_prompt_cache_control(p0["messages"])
 
     p1 = or_adapter.next_bad_request_payload(p0, "unsupported reasoning.effort", 0)
-    assert p1 is not None and p1["reasoning"] == {"exclude": True}
-    p2 = or_adapter.next_bad_request_payload(p1, "invalid reasoning parameter", 1)
+    assert p1 is not None and p1["reasoning"] == {"effort": "minimal", "exclude": True}
+    p1b = or_adapter.next_bad_request_payload(p1, "unsupported reasoning.effort", 1)
+    assert p1b is not None and p1b["reasoning"] == {"effort": "low", "exclude": True}
+    p1c = or_adapter.next_bad_request_payload(p1b, "unsupported reasoning.effort", 2)
+    assert p1c is not None and p1c["reasoning"] == {"exclude": True}
+    p2 = or_adapter.next_bad_request_payload(p1c, "invalid reasoning parameter", 3)
     assert p2 is not None and "reasoning" not in p2
     assert has_prompt_cache_control(p2["messages"])
 
-    p3 = or_adapter.next_bad_request_payload(p2, "unknown field cache_control ttl", 2)
+    p3 = or_adapter.next_bad_request_payload(p2, "unknown field cache_control ttl", 4)
     assert p3 is not None
     assert not has_prompt_cache_control(p3["messages"])
     assert p3["messages"][0]["content"] == "Static"
-    assert or_adapter.next_bad_request_payload(p3, "some other error", 3) is None
+    assert or_adapter.next_bad_request_payload(p3, "some other error", 5) is None
 
     # Helper roundtrip check
     wrapped = apply_prompt_cache_control(msgs, (0,), "5m")

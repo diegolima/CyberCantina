@@ -49,6 +49,32 @@ class ContentFilterBlockedError(RuntimeError):
         )
 
 
+class EmptyTruncatedOutputError(RuntimeError):
+    """Raised when a streaming call hits finish_reason='length' with zero visible output."""
+
+    def __init__(
+        self,
+        *,
+        provider_type: str = "",
+        model: str = "",
+        max_tokens: int = 0,
+    ) -> None:
+        self.provider_type = provider_type
+        self.model = model
+        self.max_tokens = max_tokens
+        super().__init__(
+            f"Model '{model}' exhausted max_tokens ({max_tokens}) with no visible output."
+        )
+
+    @property
+    def user_message(self) -> str:
+        return (
+            "The model reached its max_tokens limit before producing any visible text "
+            "(likely consumed by internal reasoning). Increase Max Tokens in Settings "
+            "or switch to a model that allows lower/disabled reasoning."
+        )
+
+
 _SAFETY_FINISH_REASONS: frozenset[str] = frozenset(
     {
         "content_filter",
