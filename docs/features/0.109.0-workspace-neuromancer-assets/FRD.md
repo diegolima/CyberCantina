@@ -1,10 +1,10 @@
 ---
 feature: workspace-neuromancer-assets
-target_version: TBD
+target_version: 0.109.0
 epic: workspace-neuromancer
 github_issue: 24
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 
