@@ -50,6 +50,7 @@ interface PersonaEditorModalProps {
   onDeleted?: (personaId: string) => Promise<void> | void;
   onSetDefault?: (persona: PersonaRecord) => void;
   workspaceGmTrigger?: React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
@@ -62,6 +63,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   onDeleted,
   onSetDefault,
   workspaceGmTrigger,
+  onDirtyChange,
 }) => {
   const isDefaultPersonaRecord = Boolean(
     persona?.id?.startsWith("persona_default_") || persona?.id === "persona_default_user"
@@ -169,6 +171,15 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   const isDirty =
     !isReadOnly &&
     (clonedMode || currentSnapshot !== baselineSnapshotRef.current);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+  useEffect(() => () => {
+    onDirtyChangeRef.current?.(false);
+  }, []);
 
   const { requestClose } = useOverlayBackHandler({
     id: "persona-editor",

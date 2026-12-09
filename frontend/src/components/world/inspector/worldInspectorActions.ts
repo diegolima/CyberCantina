@@ -154,6 +154,7 @@ export interface WorldInspectorModalProps {
   onSaveWorldToLibrary?: () => void;
   onReturnToStoryMajorEvents?: () => void;
   workspaceGmTrigger?: React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function createInitialWorldGlobalRules(

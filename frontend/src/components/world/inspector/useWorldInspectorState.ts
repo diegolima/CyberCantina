@@ -62,6 +62,7 @@ export function useWorldInspectorState({
   onCommitDraft,
   campaignCharacters = [],
   initialCodexFocus = null,
+  onDirtyChange,
 }: WorldInspectorModalProps) {
   const isCampaignMode = mode === "campaign";
   const [activeTab, setActiveTab] = useState<WorldTab>(() =>
@@ -409,6 +410,15 @@ export function useWorldInspectorState({
       setJustSaved(false);
     }
   }, [effectiveIsDirty, justSaved]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(effectiveIsDirty);
+  }, [effectiveIsDirty]);
+  useEffect(() => () => {
+    onDirtyChangeRef.current?.(false);
+  }, []);
 
   const hasMapReturn = activeTab === "map" && Boolean(mapReturnContext);
   useOverlayBackHandler({

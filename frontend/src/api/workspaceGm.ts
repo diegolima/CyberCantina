@@ -4,6 +4,10 @@ import type {
   WorkspaceGmMentionRef,
   WorkspaceGmMentionsResponse,
   WorkspaceGmMessagesResponse,
+  WorkspaceGmProposal,
+  WorkspaceGmProposalActionResponse,
+  WorkspaceGmProposalApplyRequest,
+  WorkspaceGmProposalApplyResponse,
   WorkspaceGmStatusResponse,
   WorkspaceGmStreamDoneEvent,
   WorkspaceGmStreamMetaEvent,
@@ -21,6 +25,7 @@ export interface WorkspaceGmStreamCallbacks {
   onMeta?: (meta: WorkspaceGmStreamMetaEvent) => void;
   onToolStatus?: (status: WorkspaceGmStreamToolStatusEvent) => void;
   onNotice?: (detail: string) => void;
+  onProposal?: (proposal: WorkspaceGmProposal) => void;
   onToken?: (delta: string) => void;
   onDone?: (data: WorkspaceGmStreamDoneEvent) => void;
   onError?: (detail: string) => void;
@@ -125,6 +130,9 @@ export const workspaceGmApi = {
               callbacks.onNotice?.(parsed.detail);
             }
             break;
+          case "proposal":
+            callbacks.onProposal?.(parsed as unknown as WorkspaceGmProposal);
+            break;
           case "token":
             if (typeof parsed.text === "string") {
               callbacks.onToken?.(parsed.text);
@@ -146,4 +154,23 @@ export const workspaceGmApi = {
       }
     }
   },
+
+  applyWorkspaceGmProposal: (
+    messageId: string,
+    proposalId: string,
+    payload: WorkspaceGmProposalApplyRequest
+  ) =>
+    fetchJson<WorkspaceGmProposalApplyResponse>(
+      `${API_BASE}/workspace/gm/proposals/${encodeURIComponent(messageId)}/${encodeURIComponent(proposalId)}/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  dismissWorkspaceGmProposal: (messageId: string, proposalId: string) =>
+    fetchJson<WorkspaceGmProposalActionResponse>(
+      `${API_BASE}/workspace/gm/proposals/${encodeURIComponent(messageId)}/${encodeURIComponent(proposalId)}/dismiss`,
+      { method: "POST" }
+    ),
 };

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import UTC, datetime
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -24,7 +25,12 @@ from app.dependencies import (
 from app.engine.gm_talk import ReasoningTagStreamFilter
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm import (
+    ProposalConflictError,
+    ProposalNotFoundError,
+    ProposalValidationError,
     WorkspaceGmPreparedContext,
+    apply_asset_proposal,
+    apply_note_proposal,
     apply_workspace_non_tool_fallback,
     build_workspace_gm_context,
     evaluate_workspace_gm_availability,
@@ -44,6 +50,10 @@ from app.schemas.workspace_gm import (
     WorkspaceGmMentionCategory,
     WorkspaceGmMentionsResponse,
     WorkspaceGmMessagesResponse,
+    WorkspaceGmProposal,
+    WorkspaceGmProposalActionResponse,
+    WorkspaceGmProposalApplyRequest,
+    WorkspaceGmProposalApplyResponse,
     WorkspaceGmSourceRef,
     WorkspaceGmStatusResponse,
 )
@@ -105,6 +115,7 @@ async def _run_tool_or_fallback(
     tag_filter: ReasoningTagStreamFilter,
     chunks: list[str],
     merged_sources: list[WorkspaceGmSourceRef],
+    staged_proposals: list[WorkspaceGmProposal],
 ) -> AsyncIterator[str]:
     run_plain = not gm_tools_enabled
     if gm_tools_enabled:
@@ -127,6 +138,10 @@ async def _run_tool_or_fallback(
                         yield _sse_packet("tool_status", ev_val)
                     elif ev_kind == "extra_sources":
                         _append_unique_sources(merged_sources, list(ev_val))
+                    elif ev_kind == "proposal":
+                        prop_obj = WorkspaceGmProposal.model_validate(ev_val)
+                        staged_proposals.append(prop_obj)
+                        yield _sse_packet("proposal", prop_obj.model_dump())
                     elif ev_kind == "final_text" and ev_val:
                         chunks.append(ev_val)
                         yield _sse_packet("token", {"text": ev_val})
@@ -304,6 +319,7 @@ async def stream_workspace_gm_chat(
             tag_filter = ReasoningTagStreamFilter()
             chunks: list[str] = []
             merged_sources = list(prep.all_sources)
+            staged_proposals: list[WorkspaceGmProposal] = []
             async for pkt in _run_tool_or_fallback(
                 repo=repo,
                 user=current_user,
@@ -318,10 +334,16 @@ async def stream_workspace_gm_chat(
                 tag_filter=tag_filter,
                 chunks=chunks,
                 merged_sources=merged_sources,
+                staged_proposals=staged_proposals,
             ):
                 yield pkt
 
             assistant_text = "".join(chunks).strip()
+            if not assistant_text and staged_proposals:
+                assistant_text = (
+                    f"Staged {len(staged_proposals)} change proposal(s) for review below."
+                )
+                yield _sse_packet("token", {"text": assistant_text})
             if not assistant_text:
                 yield _sse_packet(
                     "error",
@@ -338,6 +360,7 @@ async def stream_workspace_gm_chat(
                 user_mentions=req.mentions,
                 assistant_content=assistant_text,
                 sources=merged_sources,
+                assistant_proposals=staged_proposals,
             )
             yield _sse_packet(
                 "done",
@@ -386,3 +409,188 @@ async def stream_workspace_gm_chat(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _find_message_proposal_idx(
+    repo: Any, *, user_id: str, message_id: str, proposal_id: str
+) -> tuple[Any, int, WorkspaceGmProposal]:
+    msg = repo.get_workspace_gm_message(user_id=user_id, message_id=message_id)
+    if msg is None:
+        raise HTTPException(status_code=404, detail="Proposal message was not found.")
+    for idx, prop in enumerate(msg.proposals):
+        if prop.proposal_id == proposal_id:
+            return msg, idx, prop
+    raise HTTPException(status_code=404, detail="Proposal was not found on this message.")
+
+
+@router.post(
+    "/api/workspace/gm/proposals/{message_id}/{proposal_id}/apply",
+    response_model=WorkspaceGmProposalApplyResponse,
+)
+async def apply_workspace_gm_proposal(
+    message_id: str,
+    proposal_id: str,
+    req: WorkspaceGmProposalApplyRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> WorkspaceGmProposalApplyResponse:
+    """Validate selection + optimistic concurrency and atomically commit approved proposal edits."""
+    repo = get_repo()
+    msg, prop_idx, proposal = _find_message_proposal_idx(
+        repo,
+        user_id=current_user.id,
+        message_id=message_id,
+        proposal_id=proposal_id,
+    )
+    if proposal.status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="This proposal has already been resolved and cannot be applied again.",
+        )
+
+    valid_ids = {chg.change_id for chg in proposal.changes}
+    selected_ids: list[str] = []
+    seen_ids: set[str] = set()
+    for cid in req.selected_change_ids:
+        if cid not in valid_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="One or more selected change IDs are invalid for this proposal.",
+            )
+        if cid not in seen_ids:
+            seen_ids.add(cid)
+            selected_ids.append(cid)
+    if not selected_ids:
+        raise HTTPException(status_code=400, detail="Select at least one proposed change to apply.")
+
+    selected_items = [chg for chg in proposal.changes if chg.change_id in seen_ids]
+    try:
+        if proposal.domain == "asset":
+            forked, applied_target_id, updated_asset = await apply_asset_proposal(
+                repo,
+                current_user,
+                proposal,
+                selected_items=selected_items,
+                edited_values=req.edited_values,
+            )
+        elif proposal.domain == "note":
+            forked, applied_target_id, updated_asset = apply_note_proposal(
+                repo,
+                current_user,
+                proposal,
+                selected_items=selected_items,
+                edited_values=req.edited_values,
+            )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="This proposal domain is not supported by asset apply.",
+            )
+    except HTTPException:
+        raise
+    except ProposalValidationError as exc:
+        raise HTTPException(status_code=400, detail=exc.user_message) from exc
+    except ProposalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.user_message) from exc
+    except ProposalConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.user_message) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Target asset was not found.") from exc
+    except Exception as exc:
+        logger.warning(
+            "Workspace GM proposal apply failed for user '%s' proposal '%s': %s",
+            sanitize_log_value(current_user.id),
+            sanitize_log_value(proposal_id),
+            sanitize_log_value(type(exc).__name__),
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to apply selected changes. Please review and try again.",
+        ) from exc
+
+    resolved_at = datetime.now(UTC).isoformat()
+    updated_changes = [
+        chg.model_copy(
+            update={"item_status": "applied" if chg.change_id in seen_ids else "skipped"}
+        )
+        for chg in proposal.changes
+    ]
+    new_status = "applied" if len(selected_ids) == len(proposal.changes) else "partially_applied"
+    updated_prop = proposal.model_copy(
+        update={
+            "status": new_status,
+            "changes": updated_changes,
+            "applied_at": resolved_at,
+            "applied_target_id": applied_target_id,
+            "applied_change_ids": selected_ids,
+        }
+    )
+    new_proposals = list(msg.proposals)
+    new_proposals[prop_idx] = updated_prop
+    repo.update_workspace_gm_message_proposals(
+        message_id=msg.id,
+        user_id=current_user.id,
+        proposals=new_proposals,
+    )
+    logger.info(
+        "Workspace GM proposal '%s' (%s) %s by user '%s' (target=%s, forked=%s)",
+        sanitize_log_value(proposal_id),
+        sanitize_log_value(proposal.target_kind),
+        new_status,
+        sanitize_log_value(current_user.id),
+        sanitize_log_value(applied_target_id),
+        forked,
+    )
+    return WorkspaceGmProposalApplyResponse(
+        message_id=msg.id,
+        proposal=updated_prop,
+        forked=forked,
+        target_kind=proposal.target_kind,
+        target_id=applied_target_id,
+        updated_asset=updated_asset,
+    )
+
+
+@router.post(
+    "/api/workspace/gm/proposals/{message_id}/{proposal_id}/dismiss",
+    response_model=WorkspaceGmProposalActionResponse,
+)
+async def dismiss_workspace_gm_proposal(
+    message_id: str,
+    proposal_id: str,
+    current_user: UserProfile = Depends(get_current_user),
+) -> WorkspaceGmProposalActionResponse:
+    """Mark one pending Workspace Neuromancer proposal card as dismissed."""
+    repo = get_repo()
+    msg, prop_idx, proposal = _find_message_proposal_idx(
+        repo,
+        user_id=current_user.id,
+        message_id=message_id,
+        proposal_id=proposal_id,
+    )
+    if proposal.status != "pending":
+        raise HTTPException(
+            status_code=409,
+            detail="This proposal has already been resolved and cannot be dismissed.",
+        )
+
+    resolved_at = datetime.now(UTC).isoformat()
+    updated_prop = proposal.model_copy(
+        update={
+            "status": "dismissed",
+            "applied_at": resolved_at,
+            "changes": [chg.model_copy(update={"item_status": "skipped"}) for chg in proposal.changes],
+        }
+    )
+    new_proposals = list(msg.proposals)
+    new_proposals[prop_idx] = updated_prop
+    repo.update_workspace_gm_message_proposals(
+        message_id=msg.id,
+        user_id=current_user.id,
+        proposals=new_proposals,
+    )
+    logger.info(
+        "Workspace GM proposal '%s' dismissed by user '%s'",
+        sanitize_log_value(proposal_id),
+        sanitize_log_value(current_user.id),
+    )
+    return WorkspaceGmProposalActionResponse(message_id=msg.id, proposal=updated_prop)

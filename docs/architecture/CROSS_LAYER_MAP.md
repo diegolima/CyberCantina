@@ -209,6 +209,8 @@
 | `GET` | `/api/workspace/gm/mentions` | `app.routers.workspace_gm.search_workspace_gm_mention_candidates` | `WorkspaceGmMentionsResponse` | *(backend-only / test / SSE)* |
 | `DELETE` | `/api/workspace/gm/messages` | `app.routers.workspace_gm.clear_workspace_gm_messages` | `dict` | `frontend/src/api/workspaceGm.ts` |
 | `GET` | `/api/workspace/gm/messages` | `app.routers.workspace_gm.get_workspace_gm_messages` | `WorkspaceGmMessagesResponse` | `frontend/src/api/workspaceGm.ts` |
+| `POST` | `/api/workspace/gm/proposals/{message_id}/{proposal_id}/apply` | `app.routers.workspace_gm.apply_workspace_gm_proposal` | `WorkspaceGmProposalApplyResponse` | `frontend/src/api/workspaceGm.ts` |
+| `POST` | `/api/workspace/gm/proposals/{message_id}/{proposal_id}/dismiss` | `app.routers.workspace_gm.dismiss_workspace_gm_proposal` | `WorkspaceGmProposalActionResponse` | `frontend/src/api/workspaceGm.ts` |
 | `GET` | `/api/workspace/gm/status` | `app.routers.workspace_gm.get_workspace_gm_status` | `WorkspaceGmStatusResponse` | *(backend-only / test / SSE)* |
 | `GET` | `/api/worlds` | `app.routers.worlds.list_worlds` | `list` | `frontend/src/api/worlds.ts` |
 | `DELETE` | `/api/worlds/{world_id}` | `app.routers.worlds.delete_world` | `dict` | `frontend/src/api/worlds.ts` |
@@ -746,11 +748,18 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/workspace_gm/__init__.py` | Out-of-campaign Global Workspace Neuromancer engine package. |
+| `backend/app/engine/workspace_gm/asset_proposals.py` | Facade dispatching World, Character, and Persona proposals and atomic applies. |
 | `backend/app/engine/workspace_gm/availability.py` | Effective GM model availability evaluator for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/character_proposal_collections.py` | Collection build/apply helpers for Character sparse-patch proposals (items, voice_anchors, memory_shards). |
+| `backend/app/engine/workspace_gm/character_proposals.py` | Character sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/config_registry.py` | Role-scoped configuration allowlist and secret/path/admin redaction for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/context_builder.py` | Bounded context assembly, untrusted-asset fencing, and non-tool fallback for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/mentions.py` | Role-scoped `@` mention search across saved library assets, config sections, and mechanics. |
+| `backend/app/engine/workspace_gm/note_proposals.py` | User Note sparse-patch proposal builder and atomic applier for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/persona_proposals.py` | Persona sparse-patch proposal builder and atomic applier for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/proposals_common.py` | Shared snapshot hashing, CoW counters, inline-edit merging, and curated proposal errors. |
 | `backend/app/engine/workspace_gm/tools.py` | Compact read-only tool definitions, RBAC-enforced executors, and bounded tool loop for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/world_proposals.py` | World sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
 
 #### `app.engine.world_clock`
 
@@ -1001,6 +1010,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/AppAuthenticatedWorkspace.tsx` |
 | `frontend/src/components/AppModals.tsx` |
 | `frontend/src/components/AppSidebar.tsx` |
 | `frontend/src/components/AuthModals.tsx` |
@@ -1363,8 +1373,10 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/workspaceGm/WorkspaceGmChangeRow.tsx` |
 | `frontend/src/components/workspaceGm/WorkspaceGmDrawer.tsx` |
 | `frontend/src/components/workspaceGm/WorkspaceGmMentionPopover.tsx` |
+| `frontend/src/components/workspaceGm/WorkspaceGmProposalCard.tsx` |
 | `frontend/src/components/workspaceGm/WorkspaceGmTriggerButton.tsx` |
 | `frontend/src/components/workspaceGm/index.ts` |
 
@@ -1430,6 +1442,8 @@ erDiagram
 | `frontend/src/hooks/useVisualViewport.ts` |
 | `frontend/src/hooks/useWorkspaceCatalogAndNotes.ts` |
 | `frontend/src/hooks/useWorkspaceGm.ts` |
+| `frontend/src/hooks/useWorkspaceGmProposals.ts` |
+| `frontend/src/hooks/useWorkspaceModalSync.ts` |
 
 #### `local`
 
@@ -1532,6 +1546,7 @@ erDiagram
 | `frontend/src/utils/visualViewport.ts` |
 | `frontend/src/utils/webgpuProfileSwitch.ts` |
 | `frontend/src/utils/workspaceGmHelpers.ts` |
+| `frontend/src/utils/workspaceGmProposalHelpers.ts` |
 
 #### `vite-env.d`
 

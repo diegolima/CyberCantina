@@ -38,7 +38,6 @@ flowchart TD
     b_22["types"]
     b_23["utils"]
     b_24["vite-env.d"]
-    b_0 --> b_1
     b_0 --> b_2
     b_0 --> b_13
     b_0 --> b_14
@@ -154,6 +153,7 @@ flowchart TD
     b_15 --> b_2
     b_15 --> b_18
     b_15 --> b_22
+    b_16 --> b_2
     b_16 --> b_5
     b_16 --> b_13
     b_16 --> b_17
@@ -189,9 +189,9 @@ flowchart TD
 
 | Bucket | Files | Outgoing Dependencies |
 | :--- | ---: | :--- |
-| `App` | 1 | `api`, `components (root)`, `components/shared`, `components/story`, `hooks`, `providers`, `types`, `utils` |
+| `App` | 1 | `components (root)`, `components/shared`, `components/story`, `hooks`, `providers`, `types`, `utils` |
 | `api` | 18 | `types` |
-| `components (root)` | 29 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/newCampaign`, `components/party`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
+| `components (root)` | 30 | `api`, `components/auth`, `components/character`, `components/chat`, `components/inspector`, `components/map`, `components/newCampaign`, `components/party`, `components/prompts`, `components/shared`, `components/story`, `components/wizard`, `components/world`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/auth` | 20 | `api`, `components (root)`, `components/chat`, `components/models`, `components/prompts`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 12 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/chat` | 51 | `api`, `components (root)`, `components/inspector`, `components/party`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
@@ -205,12 +205,12 @@ flowchart TD
 | `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 23 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
-| `components/workspaceGm` | 4 | `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/workspaceGm` | 6 | `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/world` | 40 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
-| `hooks` | 13 | `api`, `local`, `providers`, `types`, `utils` |
+| `hooks` | 15 | `api`, `local`, `providers`, `types`, `utils` |
 | `local` | 9 | `types` |
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 27 | *(leaf)* |
-| `utils` | 37 | `local`, `types` |
+| `utils` | 38 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

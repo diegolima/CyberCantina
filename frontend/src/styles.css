@@ -17,6 +17,7 @@
 @import "./styles/05b-gm-talk-drawer.css" layer(features);
 @import "./styles/05c-gm-proposals-and-routing.css" layer(features);
 @import "./styles/05e-workspace-gm-drawer.css" layer(features);
+@import "./styles/05f-workspace-gm-proposals.css" layer(features);
 @import "./styles/06a-inspector-panel-and-lore.css" layer(features);
 @import "./styles/06b-map-links-stance-and-schedule.css" layer(features);
 @import "./styles/07a-modals-forms-and-auth.css" layer(features);

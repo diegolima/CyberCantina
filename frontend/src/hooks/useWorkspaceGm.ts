@@ -13,6 +13,7 @@ import type {
   WorkspaceGmMentionCategory,
   WorkspaceGmMentionRef,
   WorkspaceGmMessage,
+  WorkspaceGmProposal,
   WorkspaceGmSourceRef,
   WorkspaceGmStatusResponse,
 } from "../types";
@@ -48,6 +49,7 @@ export interface UseWorkspaceGmReturn {
   isStreaming: boolean;
   streamingText: string;
   streamingSources: WorkspaceGmSourceRef[];
+  streamingProposals: WorkspaceGmProposal[];
   toolStatus: string | null;
   toolNotice: string | null;
   error: string | null;
@@ -72,6 +74,16 @@ export interface UseWorkspaceGmReturn {
   clearActiveContextIfMatch: (
     kind: WorkspaceGmActiveContextKind,
     id?: string
+  ) => void;
+  remapActiveContextId: (
+    kind: WorkspaceGmActiveContextKind,
+    oldId: string,
+    newId: string,
+    newLabel?: string
+  ) => void;
+  replaceMessageProposal: (
+    messageId: string,
+    updatedProposal: WorkspaceGmProposal
   ) => void;
   refreshStatus: (probe?: boolean) => Promise<void>;
   sendMessage: (
@@ -112,35 +124,26 @@ export function useWorkspaceGm({
 
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [activeContext, setActiveContext] =
-    useState<WorkspaceGmActiveContext | null>(null);
+  const [activeContext, setActiveContext] = useState<WorkspaceGmActiveContext | null>(null);
   const [messages, setMessages] = useState<WorkspaceGmMessage[]>([]);
   const [status, setStatus] = useState<WorkspaceGmStatusResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState("");
-  const [streamingSources, setStreamingSources] = useState<
-    WorkspaceGmSourceRef[]
-  >([]);
+  const [streamingSources, setStreamingSources] = useState<WorkspaceGmSourceRef[]>([]);
+  const [streamingProposals, setStreamingProposals] = useState<WorkspaceGmProposal[]>([]);
   const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [toolNotice, setToolNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clearConfirm, setClearConfirm] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [expandedSources, setExpandedSources] = useState<
-    Record<string, boolean>
-  >({});
-
+  const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
   const [draftText, setDraftText] = useState("");
   const [draftCursorPos, setDraftCursorPos] = useState(0);
-  const [pinnedMentions, setPinnedMentions] = useState<WorkspaceGmMentionRef[]>(
-    []
-  );
+  const [pinnedMentions, setPinnedMentions] = useState<WorkspaceGmMentionRef[]>([]);
   const [mentionDismissed, setMentionDismissed] = useState(false);
-  const [mentionItems, setMentionItems] = useState<
-    WorkspaceGmMentionCandidate[]
-  >([]);
+  const [mentionItems, setMentionItems] = useState<WorkspaceGmMentionCandidate[]>([]);
   const [mentionLoading, setMentionLoading] = useState(false);
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0);
 
@@ -333,6 +336,35 @@ export function useWorkspaceGm({
         if (id !== undefined && prev.id !== id) return prev;
         return null;
       });
+    },
+    []
+  );
+
+  const remapActiveContextId = useCallback(
+    (kind: WorkspaceGmActiveContextKind, oldId: string, newId: string, newLabel?: string) => {
+      setActiveContext((prev) =>
+        prev && prev.kind === kind && prev.id === oldId
+          ? { ...prev, id: newId, label: newLabel || prev.label }
+          : prev
+      );
+    },
+    []
+  );
+
+  const replaceMessageProposal = useCallback(
+    (messageId: string, updatedProposal: WorkspaceGmProposal) => {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id !== messageId
+            ? msg
+            : {
+                ...msg,
+                proposals: (msg.proposals ?? []).map((prop) =>
+                  prop.proposal_id === updatedProposal.proposal_id ? updatedProposal : prop
+                ),
+              }
+        )
+      );
     },
     []
   );
@@ -545,6 +577,7 @@ export function useWorkspaceGm({
       setStreamingText("");
       streamingTextRef.current = "";
       setStreamingSources([]);
+      setStreamingProposals([]);
       setIsStreaming(true);
 
       if (overrideText === undefined) {
@@ -590,6 +623,10 @@ export function useWorkspaceGm({
               if (!isMountedRef.current) return;
               setToolNotice(detail);
             },
+            onProposal: (proposal) => {
+              if (!isMountedRef.current) return;
+              setStreamingProposals((prev) => [...prev, proposal]);
+            },
             onToken: (delta) => {
               if (!isMountedRef.current) return;
               streamingTextRef.current += delta;
@@ -605,6 +642,7 @@ export function useWorkspaceGm({
               setStreamingText("");
               streamingTextRef.current = "";
               setStreamingSources([]);
+              setStreamingProposals([]);
               setToolStatus(null);
               setIsStreaming(false);
             },
@@ -616,6 +654,7 @@ export function useWorkspaceGm({
               setError(detail);
               setStreamingText("");
               streamingTextRef.current = "";
+              setStreamingProposals([]);
               setToolStatus(null);
               setIsStreaming(false);
             },
@@ -634,6 +673,7 @@ export function useWorkspaceGm({
         }
         setStreamingText("");
         streamingTextRef.current = "";
+        setStreamingProposals([]);
         setToolStatus(null);
         setIsStreaming(false);
       } finally {
@@ -703,6 +743,7 @@ export function useWorkspaceGm({
     isStreaming,
     streamingText,
     streamingSources,
+    streamingProposals,
     toolStatus,
     toolNotice,
     error,
@@ -725,6 +766,8 @@ export function useWorkspaceGm({
     setActiveContext,
     clearActiveContext,
     clearActiveContextIfMatch,
+    remapActiveContextId,
+    replaceMessageProposal,
     refreshStatus,
     sendMessage,
     stopStreaming,

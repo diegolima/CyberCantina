@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { api } from "../api";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
+import type { WorkspaceModalSyncBindings } from "../hooks/useWorkspaceModalSync";
 import { useTheme } from "../providers/ThemeContext";
 import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { buildSettingsSectionActiveContext } from "../utils/workspaceGmHelpers";
@@ -153,6 +154,7 @@ export interface AppModalsProps {
   onConfirmSeedUpdate: (mode: SeedUpdateMode, copyName?: string) => Promise<void>;
   onDismissSeedUpdate: () => Promise<void>;
   workspaceGm?: UseWorkspaceGmReturn;
+  modalSync?: WorkspaceModalSyncBindings;
   onOpenProviders?: () => void;
   onOpenGuidedSetup?: () => void;
 }
@@ -248,6 +250,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
   onConfirmSeedUpdate,
   onDismissSeedUpdate,
   workspaceGm,
+  modalSync,
   onOpenProviders,
   onOpenGuidedSetup,
 }) => {
@@ -404,11 +407,12 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
       {inspectingCharacter && (
         <CharacterInspectorModal
-          key={`${inspectingCharacter.id}:${seedUpdateRevision}`}
+          key={`${inspectingCharacter.id}:${seedUpdateRevision}:${modalSync?.syncRevisions.character ?? 0}`}
           character={inspectingCharacter}
           worlds={worlds}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
+          onDirtyChange={modalSync?.onCharacterDirtyChange}
           workspaceGmTrigger={renderModalWorkspaceGmTrigger({
             kind: "character",
             id: inspectingCharacter.id,
@@ -439,10 +443,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
       {inspectingWorld && (
         <WorldInspectorModal
-          key={`${inspectingWorld.id}:${seedUpdateRevision}`}
+          key={`${inspectingWorld.id}:${seedUpdateRevision}:${modalSync?.syncRevisions.world ?? 0}`}
           world={inspectingWorld}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
+          onDirtyChange={modalSync?.onWorldDirtyChange}
           workspaceGmTrigger={renderModalWorkspaceGmTrigger({
             kind: "world",
             id: inspectingWorld.id,
@@ -599,6 +604,7 @@ export const AppModals: React.FC<AppModalsProps> = ({
           activeCampaignName={bundle?.campaign?.name}
           activeWorldName={(campaignWorld || activeWorld)?.name}
           activeCharacterName={(campaignCharacter || activeCharacter)?.name}
+          onDirtyChange={modalSync?.onNotesDirtyChange}
           renderWorkspaceGmTrigger={(selectedNote) =>
             renderModalWorkspaceGmTrigger(
               selectedNote
@@ -623,10 +629,12 @@ export const AppModals: React.FC<AppModalsProps> = ({
 
       {showPersonaModal && (
         <PersonaEditorModal
+          key={`${editingPersona?.id ?? "new"}:${modalSync?.syncRevisions.persona ?? 0}`}
           persona={editingPersona}
           isDefault={Boolean(editingPersona && activePersona?.id === editingPersona.id)}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
+          onDirtyChange={modalSync?.onPersonaDirtyChange}
           workspaceGmTrigger={renderModalWorkspaceGmTrigger(
             editingPersona
               ? {

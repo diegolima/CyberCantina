@@ -708,3 +708,15 @@ class WorldsReadMixin:
             unsupported_fields=unsupported_fields,
             seed_update=seed_update,
         )
+
+    def count_campaigns_using_world(self, world_id: str) -> int:
+        """Return the number of active campaigns referencing this world ID."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM campaigns WHERE world_id = ?",
+                (world_id,),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+        finally:
+            conn.close()

@@ -1,0 +1,300 @@
+import React, { useState } from "react";
+import { Check, Pencil, X } from "lucide-react";
+import type { WorkspaceGmChangeItem } from "../../types";
+import {
+  ALLOWLISTED_OBJECT_INLINE_SUBFIELDS,
+  formatProposalValueSummary,
+  getEffectiveChangeValue,
+  mergeObjectSubfieldEdit,
+} from "../../utils/workspaceGmProposalHelpers";
+import { TagChipsInput } from "../TagChipsInput";
+
+export interface WorkspaceGmChangeRowProps {
+  change: WorkspaceGmChangeItem;
+  isPendingCard: boolean;
+  isSelected: boolean;
+  isBusy: boolean;
+  editedMap: Record<string, unknown>;
+  onToggleSelected: (changeId: string) => void;
+  onUpdateEditedValue: (changeId: string, nextValue: unknown) => void;
+}
+
+const OP_LABELS: Record<WorkspaceGmChangeItem["op"], string> = {
+  set: "Set",
+  add_item: "Add",
+  update_item: "Update",
+  remove_item: "Remove",
+};
+
+function renderDiffValue(val: unknown): React.ReactNode {
+  if (Array.isArray(val)) {
+    if (val.length === 0) {
+      return <span className="wgm-prop-empty">[] (none)</span>;
+    }
+    return (
+      <span className="wgm-prop-chip-list">
+        {val.map((item, idx) => (
+          <span key={`${idx}-${String(item)}`} className="wgm-prop-chip">
+            {String(item)}
+          </span>
+        ))}
+      </span>
+    );
+  }
+  const text = formatProposalValueSummary(val);
+  if (text === "— (empty)") {
+    return <span className="wgm-prop-empty">{text}</span>;
+  }
+  return <span className="wgm-prop-text">{text}</span>;
+}
+
+export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
+  change,
+  isPendingCard,
+  isSelected,
+  isBusy,
+  editedMap,
+  onToggleSelected,
+  onUpdateEditedValue,
+}) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const canEdit =
+    isPendingCard &&
+    change.editable_inline &&
+    change.op !== "remove_item" &&
+    !isBusy;
+  const effAfter = getEffectiveChangeValue(change, editedMap);
+
+  const renderObjectSubfieldEditor = (obj: Record<string, unknown>) => {
+    const editableEntries = Object.entries(obj).filter(([key]) =>
+      ALLOWLISTED_OBJECT_INLINE_SUBFIELDS.has(key)
+    );
+    if (editableEntries.length === 0) {
+      return (
+        <span className="wgm-prop-empty">
+          No inline-editable subfields for this structured item.
+        </span>
+      );
+    }
+
+    const updateSub = (key: string, nextSub: unknown) => {
+      const merged = mergeObjectSubfieldEdit(
+        change.after,
+        editedMap,
+        change.change_id,
+        key,
+        nextSub
+      );
+      onUpdateEditedValue(change.change_id, merged);
+    };
+
+    return (
+      <div className="wgm-prop-obj-editor">
+        {editableEntries.map(([subKey, subVal]) => {
+          if (Array.isArray(subVal)) {
+            return (
+              <div key={subKey} className="wgm-prop-sub-field">
+                <span className="wgm-prop-sub-label">{subKey}</span>
+                <TagChipsInput
+                  value={subVal.map((v) => String(v))}
+                  onChange={(nextTags) => updateSub(subKey, nextTags)}
+                  accentVariant="violet"
+                  placeholder={`Add ${subKey} & press Enter…`}
+                />
+              </div>
+            );
+          }
+          if (typeof subVal === "boolean") {
+            return (
+              <label key={subKey} className="wgm-prop-sub-check">
+                <input
+                  type="checkbox"
+                  checked={subVal}
+                  onChange={(e) => updateSub(subKey, e.target.checked)}
+                />
+                <span>{subKey}</span>
+              </label>
+            );
+          }
+          if (typeof subVal === "number") {
+            return (
+              <label key={subKey} className="wgm-prop-sub-field">
+                <span className="wgm-prop-sub-label">{subKey}</span>
+                <input
+                  type="number"
+                  step="0.05"
+                  className="wgm-prop-input"
+                  value={Number.isFinite(subVal) ? subVal : 0}
+                  onChange={(e) => updateSub(subKey, Number(e.target.value))}
+                />
+              </label>
+            );
+          }
+          const strVal = subVal === null || subVal === undefined ? "" : String(subVal);
+          const isLong =
+            subKey === "content" ||
+            subKey === "snippet" ||
+            subKey === "summary" ||
+            strVal.length > 90;
+          return (
+            <label key={subKey} className="wgm-prop-sub-field">
+              <span className="wgm-prop-sub-label">{subKey}</span>
+              {isLong ? (
+                <textarea
+                  className="wgm-prop-textarea"
+                  rows={3}
+                  value={strVal}
+                  onChange={(e) => updateSub(subKey, e.target.value)}
+                />
+              ) : (
+                <input
+                  type="text"
+                  className="wgm-prop-input"
+                  value={strVal}
+                  onChange={(e) => updateSub(subKey, e.target.value)}
+                />
+              )}
+            </label>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderInlineEditor = () => {
+    if (change.value_kind === "string_list") {
+      const listVal = Array.isArray(effAfter)
+        ? effAfter.map((v) => String(v))
+        : [];
+      return (
+        <div className="wgm-prop-editor-box">
+          <TagChipsInput
+            value={listVal}
+            onChange={(nextTags) => onUpdateEditedValue(change.change_id, nextTags)}
+            accentVariant="violet"
+            placeholder="Add entry & press Enter…"
+          />
+        </div>
+      );
+    }
+
+    if (change.value_kind === "multiline") {
+      return (
+        <div className="wgm-prop-editor-box">
+          <textarea
+            className="wgm-prop-textarea"
+            rows={4}
+            value={typeof effAfter === "string" ? effAfter : String(effAfter ?? "")}
+            onChange={(e) => onUpdateEditedValue(change.change_id, e.target.value)}
+          />
+        </div>
+      );
+    }
+
+    if (
+      change.value_kind === "object" &&
+      effAfter &&
+      typeof effAfter === "object" &&
+      !Array.isArray(effAfter)
+    ) {
+      return (
+        <div className="wgm-prop-editor-box">
+          {renderObjectSubfieldEditor(effAfter as Record<string, unknown>)}
+        </div>
+      );
+    }
+
+    return (
+      <div className="wgm-prop-editor-box">
+        <input
+          type="text"
+          className="wgm-prop-input"
+          value={typeof effAfter === "string" ? effAfter : String(effAfter ?? "")}
+          onChange={(e) => onUpdateEditedValue(change.change_id, e.target.value)}
+        />
+      </div>
+    );
+  };
+
+  const statusTag =
+    !isPendingCard && change.item_status === "applied"
+      ? "Applied"
+      : !isPendingCard && change.item_status === "skipped"
+      ? "Skipped"
+      : null;
+
+  return (
+    <div
+      className={`wgm-prop-row ${
+        isPendingCard && !isSelected ? "wgm-prop-row--unchecked" : ""
+      }`}
+    >
+      <div className="wgm-prop-row-head">
+        {isPendingCard ? (
+          <input
+            type="checkbox"
+            className="wgm-prop-checkbox"
+            checked={isSelected}
+            disabled={isBusy}
+            aria-label={`Select ${change.label}`}
+            onChange={() => onToggleSelected(change.change_id)}
+          />
+        ) : (
+          <span
+            className={`wgm-prop-done-mark ${
+              change.item_status === "applied"
+                ? "wgm-prop-done-mark--applied"
+                : "wgm-prop-done-mark--skipped"
+            }`}
+          >
+            {change.item_status === "applied" ? <Check size={11} /> : <X size={11} />}
+          </span>
+        )}
+
+        <span className={`wgm-prop-op wgm-prop-op--${change.op}`}>
+          {OP_LABELS[change.op]}
+        </span>
+        <strong className="wgm-prop-label">{change.label}</strong>
+
+        {statusTag && (
+          <span className={`wgm-prop-item-status wgm-prop-item-status--${change.item_status}`}>
+            {statusTag}
+          </span>
+        )}
+
+        {canEdit && (
+          <button
+            type="button"
+            className="wgm-prop-edit-btn"
+            onClick={() => setIsEditing((prev) => !prev)}
+            aria-label={isEditing ? `Finish editing ${change.label}` : `Edit ${change.label}`}
+          >
+            <Pencil size={11} />
+            <span>{isEditing ? "Done" : "Edit"}</span>
+          </button>
+        )}
+      </div>
+
+      {change.rationale && (
+        <p className="wgm-prop-rationale">{change.rationale}</p>
+      )}
+
+      <div className="wgm-prop-diff">
+        {change.op !== "add_item" && (
+          <div className="wgm-prop-diff-col wgm-prop-diff-col--before">
+            <span className="wgm-prop-diff-caption">Before</span>
+            <div className="wgm-prop-diff-val">{renderDiffValue(change.before)}</div>
+          </div>
+        )}
+        {change.op !== "remove_item" && (
+          <div className="wgm-prop-diff-col wgm-prop-diff-col--after">
+            <span className="wgm-prop-diff-caption">After</span>
+            <div className="wgm-prop-diff-val">{renderDiffValue(effAfter)}</div>
+          </div>
+        )}
+      </div>
+
+      {canEdit && isEditing && renderInlineEditor()}
+    </div>
+  );
+};

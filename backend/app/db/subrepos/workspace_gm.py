@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from typing import Any
 
 from app.db.connection import ConnectionManager
 from app.db.repos.base import utc_now_iso
@@ -13,6 +12,7 @@ from app.schemas.workspace_gm import (
     WorkspaceGmActiveContext,
     WorkspaceGmMentionRef,
     WorkspaceGmMessage,
+    WorkspaceGmProposal,
     WorkspaceGmSourceRef,
 )
 
@@ -49,13 +49,16 @@ def _row_to_workspace_gm_message(row: sqlite3.Row) -> WorkspaceGmMessage:
         except Exception:
             continue
 
-    proposals: list[dict[str, Any]] = []
+    proposals: list[WorkspaceGmProposal] = []
     try:
         proposals_raw = json.loads(row["proposals_json"] or "[]")
     except Exception:
         proposals_raw = []
-    if isinstance(proposals_raw, list):
-        proposals = [p for p in proposals_raw if isinstance(p, dict)]
+    for item in proposals_raw if isinstance(proposals_raw, list) else []:
+        try:
+            proposals.append(WorkspaceGmProposal.model_validate(item))
+        except Exception:
+            continue
 
     return WorkspaceGmMessage(
         id=str(row["id"]),
@@ -103,6 +106,24 @@ class WorkspaceGmRepo:
             ).fetchall()
             return [_row_to_workspace_gm_message(r) for r in rows]
 
+    def get_workspace_gm_message(
+        self,
+        user_id: str,
+        message_id: str,
+    ) -> WorkspaceGmMessage | None:
+        """Fetch a single persisted Workspace Neuromancer message owned by `user_id`."""
+        with self.db.connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id, user_id, role, content, active_context_json,
+                       mentions_json, sources_json, proposals_json, created_at
+                FROM workspace_gm_messages
+                WHERE user_id = ? AND id = ?
+                """,
+                (user_id, message_id),
+            ).fetchone()
+            return _row_to_workspace_gm_message(row) if row else None
+
     def append_workspace_gm_message_pair(
         self,
         user_id: str,
@@ -111,6 +132,7 @@ class WorkspaceGmRepo:
         user_mentions: list[WorkspaceGmMentionRef],
         assistant_content: str,
         sources: list[WorkspaceGmSourceRef],
+        assistant_proposals: list[WorkspaceGmProposal] | None = None,
     ) -> tuple[WorkspaceGmMessage, WorkspaceGmMessage]:
         """Persist a completed user + Workspace Neuromancer pair atomically."""
         user_msg_id = f"wgm_{uuid.uuid4().hex[:12]}"
@@ -123,6 +145,8 @@ class WorkspaceGmRepo:
         ctx_json = json.dumps(active_context.model_dump()) if active_context is not None else None
         mentions_json = json.dumps([m.model_dump() for m in user_mentions])
         sources_json = json.dumps([s.model_dump() for s in sources])
+        proposals_list = list(assistant_proposals or [])
+        proposals_json = json.dumps([p.model_dump() for p in proposals_list])
 
         with self.db.transaction() as conn:
             conn.execute(
@@ -139,9 +163,9 @@ class WorkspaceGmRepo:
                 INSERT INTO workspace_gm_messages (
                     id, user_id, role, content, active_context_json,
                     mentions_json, sources_json, proposals_json, created_at
-                ) VALUES (?, ?, 'assistant', ?, ?, '[]', ?, '[]', ?)
+                ) VALUES (?, ?, 'assistant', ?, ?, '[]', ?, ?, ?)
                 """,
-                (asst_msg_id, user_id, assistant_content, ctx_json, sources_json, asst_ts),
+                (asst_msg_id, user_id, assistant_content, ctx_json, sources_json, proposals_json, asst_ts),
             )
 
         return (
@@ -164,10 +188,40 @@ class WorkspaceGmRepo:
                 active_context=active_context,
                 mentions=[],
                 sources=list(sources),
-                proposals=[],
+                proposals=proposals_list,
                 created_at=asst_ts,
             ),
         )
+
+    def update_workspace_gm_message_proposals(
+        self,
+        user_id: str,
+        message_id: str,
+        proposals: list[WorkspaceGmProposal],
+    ) -> WorkspaceGmMessage | None:
+        """Persist updated proposal statuses/selections for one user-owned assistant message."""
+        proposals_json = json.dumps([p.model_dump() for p in proposals])
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                """
+                UPDATE workspace_gm_messages
+                SET proposals_json = ?
+                WHERE user_id = ? AND id = ? AND role = 'assistant'
+                """,
+                (proposals_json, user_id, message_id),
+            )
+            if int(cur.rowcount or 0) == 0:
+                return None
+            row = conn.execute(
+                """
+                SELECT id, user_id, role, content, active_context_json,
+                       mentions_json, sources_json, proposals_json, created_at
+                FROM workspace_gm_messages
+                WHERE user_id = ? AND id = ?
+                """,
+                (user_id, message_id),
+            ).fetchone()
+            return _row_to_workspace_gm_message(row) if row else None
 
     def clear_workspace_gm_messages(self, user_id: str) -> int:
         """Delete all persisted Workspace Neuromancer messages for one user."""

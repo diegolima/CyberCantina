@@ -8,6 +8,9 @@ from pydantic import BaseModel, Field
 
 MAX_WORKSPACE_GM_PINNED_MENTIONS = 10
 MAX_WORKSPACE_HISTORY_MESSAGES = 12
+MAX_PROPOSALS_PER_TURN = 3
+MAX_CHANGES_PER_PROPOSAL = 15
+MAX_INLINE_EDIT_CHARS = 8000
 
 WorkspaceGmActiveContextKind = Literal[
     "world",
@@ -49,6 +52,37 @@ WorkspaceGmReasonCode = Literal[
 
 WorkspaceGmProviderTransport = Literal["server", "browser_relay", "legacy"]
 
+WorkspaceGmProposalDomain = Literal["asset", "note", "config"]
+
+WorkspaceGmProposalTargetKind = Literal[
+    "world",
+    "character",
+    "persona",
+    "note",
+    "settings_section",
+]
+
+WorkspaceGmProposalOperation = Literal["update", "create"]
+
+WorkspaceGmProposalStatus = Literal[
+    "pending",
+    "applied",
+    "partially_applied",
+    "dismissed",
+]
+
+WorkspaceGmChangeOp = Literal["set", "add_item", "update_item", "remove_item"]
+
+WorkspaceGmChangeValueKind = Literal[
+    "string",
+    "multiline",
+    "boolean",
+    "string_list",
+    "object",
+]
+
+WorkspaceGmChangeItemStatus = Literal["pending", "applied", "skipped"]
+
 
 class WorkspaceGmActiveContext(BaseModel):
     """Pinned subject representing an open modal or selected entity/settings section."""
@@ -89,6 +123,70 @@ class WorkspaceGmSourceRef(BaseModel):
     label: str
 
 
+class WorkspaceGmChangeItem(BaseModel):
+    """One atomic selectable field or structured entry diff inside a proposal card."""
+
+    change_id: str = Field(..., min_length=1, max_length=64)
+    field_path: str = Field(..., min_length=1, max_length=120)
+    op: WorkspaceGmChangeOp
+    label: str = Field(..., min_length=1, max_length=160)
+    target_id: str | None = None
+    parent_id: str | None = None
+    value_kind: WorkspaceGmChangeValueKind
+    before: Any = None
+    after: Any = None
+    editable_inline: bool = True
+    rationale: str = ""
+    item_status: WorkspaceGmChangeItemStatus = "pending"
+
+
+class WorkspaceGmProposal(BaseModel):
+    """Batched change proposal card scoped to one target asset, note, or settings section."""
+
+    proposal_id: str = Field(..., min_length=1, max_length=64)
+    domain: WorkspaceGmProposalDomain
+    target_kind: WorkspaceGmProposalTargetKind
+    operation: WorkspaceGmProposalOperation = "update"
+    target_id: str | None = None
+    target_label: str = Field(..., min_length=1, max_length=200)
+    summary: str = Field(..., min_length=1, max_length=500)
+    will_fork_cow: bool = False
+    campaigns_using: int = 0
+    base_snapshot_hash: str = ""
+    base_version: int | None = None
+    base_updated_at: str | None = None
+    status: WorkspaceGmProposalStatus = "pending"
+    changes: list[WorkspaceGmChangeItem] = Field(default_factory=list)
+    applied_at: str | None = None
+    applied_target_id: str | None = None
+    applied_change_ids: list[str] = Field(default_factory=list)
+
+
+class WorkspaceGmProposalApplyRequest(BaseModel):
+    """User selection and optional inline overrides submitted when clicking Apply Selected."""
+
+    selected_change_ids: list[str] = Field(..., min_length=1, max_length=MAX_CHANGES_PER_PROPOSAL)
+    edited_values: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkspaceGmProposalApplyResponse(BaseModel):
+    """Result returned after atomically committing selected proposal changes."""
+
+    message_id: str
+    proposal: WorkspaceGmProposal
+    forked: bool = False
+    target_kind: WorkspaceGmProposalTargetKind
+    target_id: str
+    updated_asset: dict[str, Any] = Field(default_factory=dict)
+
+
+class WorkspaceGmProposalActionResponse(BaseModel):
+    """Result returned after dismissing a proposal card."""
+
+    message_id: str
+    proposal: WorkspaceGmProposal
+
+
 class WorkspaceGmMessage(BaseModel):
     """Persisted Workspace Neuromancer chat turn message."""
 
@@ -99,7 +197,7 @@ class WorkspaceGmMessage(BaseModel):
     active_context: WorkspaceGmActiveContext | None = None
     mentions: list[WorkspaceGmMentionRef] = Field(default_factory=list)
     sources: list[WorkspaceGmSourceRef] = Field(default_factory=list)
-    proposals: list[dict[str, Any]] = Field(default_factory=list)
+    proposals: list[WorkspaceGmProposal] = Field(default_factory=list)
     created_at: str
 
 

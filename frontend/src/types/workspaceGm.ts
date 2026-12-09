@@ -34,6 +34,92 @@ export type WorkspaceGmReasonCode =
 
 export type WorkspaceGmProviderTransport = "server" | "browser_relay" | "legacy";
 
+export type WorkspaceGmProposalDomain = "asset" | "note" | "config";
+
+export type WorkspaceGmProposalTargetKind =
+  | "world"
+  | "character"
+  | "persona"
+  | "note"
+  | "settings_section";
+
+export type WorkspaceGmProposalOperation = "update" | "create";
+
+export type WorkspaceGmProposalStatus =
+  | "pending"
+  | "applied"
+  | "partially_applied"
+  | "dismissed";
+
+export type WorkspaceGmChangeOp =
+  | "set"
+  | "add_item"
+  | "update_item"
+  | "remove_item";
+
+export type WorkspaceGmChangeValueKind =
+  | "string"
+  | "multiline"
+  | "boolean"
+  | "string_list"
+  | "object";
+
+export type WorkspaceGmChangeItemStatus = "pending" | "applied" | "skipped";
+
+export interface WorkspaceGmChangeItem {
+  change_id: string;
+  field_path: string;
+  op: WorkspaceGmChangeOp;
+  label: string;
+  target_id?: string | null;
+  parent_id?: string | null;
+  value_kind: WorkspaceGmChangeValueKind;
+  before: unknown;
+  after: unknown;
+  editable_inline: boolean;
+  rationale: string;
+  item_status: WorkspaceGmChangeItemStatus;
+}
+
+export interface WorkspaceGmProposal {
+  proposal_id: string;
+  domain: WorkspaceGmProposalDomain;
+  target_kind: WorkspaceGmProposalTargetKind;
+  operation: WorkspaceGmProposalOperation;
+  target_id?: string | null;
+  target_label: string;
+  summary: string;
+  will_fork_cow: boolean;
+  campaigns_using: number;
+  base_snapshot_hash: string;
+  base_version?: number | null;
+  base_updated_at?: string | null;
+  status: WorkspaceGmProposalStatus;
+  changes: WorkspaceGmChangeItem[];
+  applied_at?: string | null;
+  applied_target_id?: string | null;
+  applied_change_ids: string[];
+}
+
+export interface WorkspaceGmProposalApplyRequest {
+  selected_change_ids: string[];
+  edited_values: Record<string, unknown>;
+}
+
+export interface WorkspaceGmProposalApplyResponse {
+  message_id: string;
+  proposal: WorkspaceGmProposal;
+  forked: boolean;
+  target_kind: WorkspaceGmProposalTargetKind;
+  target_id: string;
+  updated_asset: Record<string, unknown>;
+}
+
+export interface WorkspaceGmProposalActionResponse {
+  message_id: string;
+  proposal: WorkspaceGmProposal;
+}
+
 export interface WorkspaceGmActiveContext {
   kind: WorkspaceGmActiveContextKind;
   id: string;
@@ -71,7 +157,7 @@ export interface WorkspaceGmMessage {
   active_context?: WorkspaceGmActiveContext | null;
   mentions: WorkspaceGmMentionRef[];
   sources: WorkspaceGmSourceRef[];
-  proposals: Record<string, unknown>[];
+  proposals: WorkspaceGmProposal[];
   created_at: string;
 }
 

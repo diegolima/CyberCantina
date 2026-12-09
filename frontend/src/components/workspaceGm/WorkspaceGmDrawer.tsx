@@ -23,6 +23,7 @@ import type {
   WorkspaceGmMentionCategory,
   WorkspaceGmMentionRef,
   WorkspaceGmMessage,
+  WorkspaceGmProposal,
   WorkspaceGmSourceRef,
   WorkspaceGmStatusResponse,
 } from "../../types";
@@ -35,6 +36,7 @@ import { GmMarkdown } from "../chat/GmMarkdown";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { getMechanicsArticle } from "../world/mechanics/mechanicsHelpers";
 import { WorkspaceGmMentionPopover } from "./WorkspaceGmMentionPopover";
+import { WorkspaceGmProposalCard } from "./WorkspaceGmProposalCard";
 
 export interface WorkspaceGmDrawerProps {
   isOpen: boolean;
@@ -46,7 +48,18 @@ export interface WorkspaceGmDrawerProps {
   isStreaming: boolean;
   streamingText: string;
   streamingSources: WorkspaceGmSourceRef[];
+  streamingProposals?: WorkspaceGmProposal[];
   toolStatus: string | null;
+  busyProposalIds?: Record<string, "apply" | "dismiss">;
+  proposalErrors?: Record<string, string>;
+  onApplyProposal?: (
+    messageId: string,
+    proposal: WorkspaceGmProposal,
+    selectedChangeIds: string[],
+    editedValuesMap: Record<string, unknown>
+  ) => void;
+  onDismissProposal?: (messageId: string, proposalId: string) => void;
+  onClearProposalError?: (proposalId: string) => void;
   toolNotice: string | null;
   error: string | null;
   clearConfirm: boolean;
@@ -93,7 +106,13 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
   isStreaming,
   streamingText,
   streamingSources,
+  streamingProposals = [],
   toolStatus,
+  busyProposalIds = {},
+  proposalErrors = {},
+  onApplyProposal,
+  onDismissProposal,
+  onClearProposalError,
   toolNotice,
   error,
   clearConfirm,
@@ -440,6 +459,23 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
                     </div>
                   )}
 
+                  {!isUser && (msg.proposals?.length ?? 0) > 0 && (
+                    <div className="wgm-proposal-stack">
+                      {msg.proposals.map((prop) => (
+                        <WorkspaceGmProposalCard
+                          key={prop.proposal_id}
+                          messageId={msg.id}
+                          proposal={prop}
+                          busyAction={busyProposalIds[prop.proposal_id]}
+                          errorMessage={proposalErrors[prop.proposal_id]}
+                          onApply={onApplyProposal}
+                          onDismiss={onDismissProposal}
+                          onClearError={onClearProposalError}
+                        />
+                      ))}
+                    </div>
+                  )}
+
                   {!isUser && msg.sources.length > 0 && (
                     <div className="gm-sources-wrap">
                       <button
@@ -488,6 +524,18 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
                     Consulting workspace context…
                   </div>
                 ) : null}
+                {streamingProposals.length > 0 && (
+                  <div className="wgm-proposal-stack">
+                    {streamingProposals.map((prop) => (
+                      <WorkspaceGmProposalCard
+                        key={prop.proposal_id}
+                        messageId="streaming"
+                        proposal={prop}
+                        isStreamingPreview
+                      />
+                    ))}
+                  </div>
+                )}
                 {streamingSources.length > 0 && (
                   <div className="gm-sources-list gm-sources-list--streaming">
                     {streamingSources.map(renderSourceChip)}

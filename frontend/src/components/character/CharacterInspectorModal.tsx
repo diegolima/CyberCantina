@@ -1,20 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  ArrowUpCircle,
-  Brain,
-  Check,
-  Database,
-  Eye,
-  History,
-  Image as ImageIcon,
-  Loader2,
-  MessageSquare,
-  Package,
-  Upload,
-  User,
-  Users,
-  X,
+  AlertTriangle, ArrowUpCircle, Brain, Check, Database, Eye, History,
+  Image as ImageIcon, Loader2, MessageSquare, Package, Upload, User, Users, X,
 } from "lucide-react";
 import { api } from "../../api";
 import { useModalDialog } from "../../hooks/useModalDialog";
@@ -48,6 +35,7 @@ interface CharacterInspectorModalProps {
   onSaved: (updated: CharacterRecord, closeModal?: boolean) => void;
   onRequestSeedUpdate?: (character: CharacterRecord) => void;
   workspaceGmTrigger?: React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type CharacterTab =
@@ -71,6 +59,7 @@ export const CharacterInspectorModal: React.FC<
   onSaved,
   onRequestSeedUpdate,
   workspaceGmTrigger,
+  onDirtyChange,
 }) => {
   const [activeTab, setActiveTab] = useState<CharacterTab>("base");
   const [name, setName] = useState(character.name);
@@ -157,6 +146,12 @@ export const CharacterInspectorModal: React.FC<
   const [saving, setSaving] = useState(false);
   const [exportingChar, setExportingChar] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const effectiveDirty = isDirty || viewingHistory;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => { onDirtyChangeRef.current?.(effectiveDirty); }, [effectiveDirty]);
+  useEffect(() => () => { onDirtyChangeRef.current?.(false); }, []);
 
   const { requestClose } = useOverlayBackHandler({
     id: "character-inspector",

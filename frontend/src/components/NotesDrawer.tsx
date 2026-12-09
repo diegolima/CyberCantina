@@ -1,20 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  Check,
-  Clock,
-  Copy,
-  ExternalLink,
-  Lock,
-  Maximize2,
-  Plus,
-  Search,
-  Sparkles,
-  Star,
-  StickyNote,
-  Tag,
-  Trash2,
-  User,
-  X,
+  Check, Clock, Copy, ExternalLink, Lock, Maximize2, Plus,
+  Search, Sparkles, Star, StickyNote, Tag, Trash2, User, X,
 } from "lucide-react";
 import { UserNote } from "../types";
 import { useModalDialog } from "../hooks/useModalDialog";
@@ -403,21 +390,14 @@ interface NotesModalProps {
   onDeleteNote: (noteId: string) => Promise<void>;
   onToggleStar: (note: UserNote) => Promise<void>;
   renderWorkspaceGmTrigger?: (selectedNote: UserNote | null) => React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const NotesModal: React.FC<NotesModalProps> = ({
-  isOpen,
-  notes,
-  initialSelectedId,
-  contextTags,
-  activeCampaignName,
-  activeWorldName,
-  activeCharacterName,
-  onClose,
-  onSaveNote,
-  onDeleteNote,
-  onToggleStar,
-  renderWorkspaceGmTrigger,
+  isOpen, notes, initialSelectedId, contextTags,
+  activeCampaignName, activeWorldName, activeCharacterName,
+  onClose, onSaveNote, onDeleteNote, onToggleStar,
+  renderWorkspaceGmTrigger, onDirtyChange,
 }) => {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(initialSelectedId || null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -445,16 +425,14 @@ export const NotesModal: React.FC<NotesModalProps> = ({
       formStarred !== current.is_starred ||
       JSON.stringify(formTags) !== JSON.stringify(current.tags)
     );
-  }, [
-    isOpen,
-    isCreatingNew,
-    formTitle,
-    formContent,
-    formStarred,
-    formTags,
-    notes,
-    selectedNoteId,
-  ]);
+  }, [isOpen, isCreatingNew, formTitle, formContent, formStarred, formTags, notes, selectedNoteId]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
+  useEffect(() => () => { onDirtyChangeRef.current?.(false); }, []);
 
   const { requestClose } = useOverlayBackHandler({
     id: "notes-modal",

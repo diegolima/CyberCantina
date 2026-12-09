@@ -41,6 +41,7 @@ from app.schemas.workspace_gm import (
     WorkspaceGmActiveContext,
     WorkspaceGmMentionRef,
     WorkspaceGmMessage,
+    WorkspaceGmProposal,
     WorkspaceGmSourceRef,
 )
 
@@ -341,6 +342,11 @@ class ComposedRepoFacade:
     ) -> list[WorkspaceGmMessage]:
         return self.workspace_gm.list_workspace_gm_messages(user_id, limit=limit)
 
+    def get_workspace_gm_message(
+        self, user_id: str, message_id: str
+    ) -> WorkspaceGmMessage | None:
+        return self.workspace_gm.get_workspace_gm_message(user_id, message_id)
+
     def append_workspace_gm_message_pair(
         self,
         user_id: str,
@@ -349,6 +355,7 @@ class ComposedRepoFacade:
         user_mentions: list[WorkspaceGmMentionRef],
         assistant_content: str,
         sources: list[WorkspaceGmSourceRef],
+        assistant_proposals: list[WorkspaceGmProposal] | None = None,
     ) -> tuple[WorkspaceGmMessage, WorkspaceGmMessage]:
         return self.workspace_gm.append_workspace_gm_message_pair(
             user_id,
@@ -357,6 +364,17 @@ class ComposedRepoFacade:
             user_mentions,
             assistant_content,
             sources,
+            assistant_proposals=assistant_proposals,
+        )
+
+    def update_workspace_gm_message_proposals(
+        self,
+        user_id: str,
+        message_id: str,
+        proposals: list[WorkspaceGmProposal],
+    ) -> WorkspaceGmMessage | None:
+        return self.workspace_gm.update_workspace_gm_message_proposals(
+            user_id, message_id, proposals
         )
 
     def clear_workspace_gm_messages(self, user_id: str) -> int:

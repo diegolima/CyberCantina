@@ -710,3 +710,22 @@ class CharactersMixin(CharacterVersionsMixin):
             return {str(r["character_id"]) for r in rows}
         finally:
             conn.close()
+
+    def count_campaigns_using_character(self, character_id: str) -> int:
+        """Return the distinct count of campaigns referencing this character as focus or participant."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT campaign_id) AS cnt
+                FROM (
+                    SELECT campaign_id FROM campaign_characters WHERE character_id = ?
+                    UNION
+                    SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
+                )
+                """,
+                (character_id, character_id),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+        finally:
+            conn.close()

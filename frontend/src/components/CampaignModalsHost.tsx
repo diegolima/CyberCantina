@@ -6,6 +6,7 @@ import type { useCampaignTurnActions } from "../hooks/useCampaignTurnActions";
 import type { usePwaLifecycle } from "../hooks/usePwaLifecycle";
 import type { useWorkspaceCatalogAndNotes } from "../hooks/useWorkspaceCatalogAndNotes";
 import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
+import type { WorkspaceModalSyncBindings } from "../hooks/useWorkspaceModalSync";
 import type { useNavigationHistory } from "../providers/NavigationHistoryContext";
 import type {
   CampaignStateBundle,
@@ -53,6 +54,7 @@ export interface CampaignModalsHostProps {
   nav: ReturnType<typeof useNavigationHistory>;
   pwa: ReturnType<typeof usePwaLifecycle>;
   workspaceGm?: UseWorkspaceGmReturn;
+  modalSync?: WorkspaceModalSyncBindings;
   onOpenProviders?: () => void;
   onOpenGuidedSetup?: () => void;
 }
@@ -74,6 +76,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
   nav,
   pwa,
   workspaceGm,
+  modalSync,
   onOpenProviders,
   onOpenGuidedSetup,
 }) => {
@@ -545,6 +548,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         onConfirmSeedUpdate={catalog.handleConfirmSeedUpdate}
         onDismissSeedUpdate={catalog.handleDismissSeedUpdate}
         workspaceGm={workspaceGm}
+        modalSync={modalSync}
         onOpenProviders={onOpenProviders}
         onOpenGuidedSetup={onOpenGuidedSetup}
       />
