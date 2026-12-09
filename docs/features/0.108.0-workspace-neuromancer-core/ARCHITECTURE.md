@@ -1,10 +1,10 @@
 ---
 feature: workspace-neuromancer-core
-target_version: TBD
+target_version: 0.108.0
 epic: workspace-neuromancer
 github_issue: 23
 document_type: architecture
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 
