@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import { ArrowLeft, Plus, Sparkles } from "lucide-react";
 import type {
   CharacterRecord,
@@ -20,6 +20,7 @@ import type { MapExternalFocusRequest, WorldTab } from "../../../types/appShell"
 import { SpatialTopologyView } from "../../SpatialTopologyView";
 import { ClickToEditField } from "../../shared/ClickToEditField";
 import type { CodexCampaignCharacterEntry } from "../codexHelpers";
+import { useWorldSheetSubEditor } from "./WorldSheetDirtyContext";
 
 export interface WorldInspectorBaseTabProps {
   activeTab: WorldTab;
@@ -161,8 +162,6 @@ export interface WorldInspectorMapTabProps {
   externalMapFocus: MapExternalFocusRequest | null;
   mapReturnLabel?: string | null;
   onReturnToCodex?: () => void;
-  onCampaignMapDirtyChange?: (dirty: boolean) => void;
-  campaignMapSaveRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   isDirty: boolean;
   saving: boolean;
   onCreateStarterLocation: (loc: LocationNode) => void;
@@ -240,8 +239,6 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   externalMapFocus,
   mapReturnLabel,
   onReturnToCodex,
-  onCampaignMapDirtyChange,
-  campaignMapSaveRef,
   isDirty,
   saving,
   onCreateStarterLocation,
@@ -259,8 +256,29 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   onTransferCampaignProp,
   onOpenInternalMechanicsHelp,
   onSaveWorldToLibrary,
-}) => (
-  <div
+}) => {
+  const [mapDirty, setMapDirty] = useState(false);
+  const mapSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  useWorldSheetSubEditor({
+    id: "campaign-map",
+    tab: "map",
+    priority: 20,
+    label: "Map",
+    missingHandlerError:
+      "Unable to save map changes right now. Switch to the Map tab and click Save Map.",
+    saveErrorFallback:
+      "Unable to save map changes. Review the error banner on the Map tab.",
+    isDirty: isCampaignMode && mapDirty,
+    getSaveHandler: () => {
+      const fn = mapSaveRef.current;
+      return fn ? async () => ({ ok: await fn() }) : null;
+    },
+    enabled: isCampaignMode,
+  });
+
+  return (
+    <div
     style={{
       display: activeTab === "map" ? "flex" : "none",
       flexDirection: "column",
@@ -374,8 +392,8 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
             settingOverview: globalRules.setting_overview,
           }}
           hasUnsavedChanges={isDirty}
-          onDirtyChange={isCampaignMode ? onCampaignMapDirtyChange : undefined}
-          saveHandleRef={isCampaignMode ? campaignMapSaveRef : undefined}
+          onDirtyChange={isCampaignMode ? setMapDirty : undefined}
+          saveHandleRef={isCampaignMode ? mapSaveRef : undefined}
           isSavingMap={saving}
           onSaveMap={
             isCampaignMode
@@ -404,5 +422,6 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
         />
       </>
     )}
-  </div>
-);
+    </div>
+  );
+};

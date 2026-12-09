@@ -111,7 +111,6 @@ export interface WorldCodexTabProps {
   onOpenAddCharacterModal?: () => void;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   scheduleContext?: CodexCharacterScheduleContext;
-  onScheduleDirtyChange?: (dirty: boolean) => void;
 }
 
 export interface UseWorldCodexDataInput {

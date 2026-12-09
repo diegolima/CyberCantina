@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CodexReturnTarget,
   LoreNode,
@@ -24,6 +24,14 @@ import {
   extractMechanicsTopicIdFromKey,
   getMechanicsArticle,
 } from "../mechanics/mechanicsHelpers";
+import {
+  useOptionalWorldSheetDirtyRegistry,
+  useWorldSheetDirtySnapshot,
+} from "../inspector/WorldSheetDirtyContext";
+import {
+  resolveExternalFocusEntryKey,
+  shouldGuardCodexNavigation,
+} from "./codexLeaveGuard";
 import { useWorldCodexData, type WorldCodexTabProps } from "./useWorldCodexData";
 
 export interface CodexLightboxImageState {
@@ -193,91 +201,152 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   const collectAncestorsRef = useRef(collectAncestorContainerIds);
   collectAncestorsRef.current = collectAncestorContainerIds;
 
-  // Handle external validation / right-pane focus jumps
-  useEffect(() => {
-    if (!externalFocusRequest) return;
-    setMobileTopicsSheetOpen(false);
-    if (externalFocusRequest.kind === "character") {
-      setGlobalQuery("");
-      setCategoryQuery("");
-      setFrozenOrderIds(null);
-      setReclassifiedNotice(null);
-      setArtifactUnlinkNotice(null);
-      setCodexReturnTarget(null);
-      setHighlightedLoreId(null);
-      setActiveSection("major_characters");
-      setSelectedEntryKey(`character:${externalFocusRequest.characterId}`);
-      setMobilePane("detail");
-      setCharFocusTarget({
-        characterId: externalFocusRequest.characterId,
-        subtab: externalFocusRequest.initialSubtab ?? "bio",
-        nonce: externalFocusRequest.nonce,
-      });
-      return;
-    }
-    if (externalFocusRequest.kind === "persona") {
-      setGlobalQuery("");
-      setCategoryQuery("");
-      setFrozenOrderIds(null);
-      setReclassifiedNotice(null);
-      setArtifactUnlinkNotice(null);
-      setCharFocusTarget(null);
-      setCodexReturnTarget(null);
-      setHighlightedLoreId(null);
-      setActiveSection("major_characters");
-      setSelectedEntryKey(`persona:${externalFocusRequest.personaId}`);
-      setMobilePane("detail");
-      return;
-    }
-    if (externalFocusRequest.kind === "mechanics") {
-      const targetArticle = getMechanicsArticle(externalFocusRequest.topicId);
-      const targetSubcat =
-        targetArticle?.subcategoryId ?? DEFAULT_MECHANICS_SUBCATEGORY_ID;
-      setGlobalQuery("");
-      setCategoryQuery("");
-      setFrozenOrderIds(null);
-      setReclassifiedNotice(null);
-      setArtifactUnlinkNotice(null);
-      setCharFocusTarget(null);
-      setHighlightedLoreId(null);
-      setActiveSection("mechanics");
-      setExpandedMechanicsSubcats((prev) => new Set([...prev, targetSubcat]));
-      setSelectedEntryKey(`mechanics:${targetArticle?.id ?? DEFAULT_MECHANICS_TOPIC_ID}`);
-      setMobilePane("detail");
-      setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
-      return;
-    }
-    if (externalFocusRequest.kind === "location") {
-      setGlobalQuery("");
-      setCategoryQuery("");
-      setFrozenOrderIds(null);
-      setReclassifiedNotice(null);
-      setArtifactUnlinkNotice(null);
-      setCharFocusTarget(null);
-      setActiveSection("locations");
-      const ancestors = collectAncestorsRef.current(externalFocusRequest.locationId);
-      if (ancestors.length > 0) {
-        setExpandedContainerIds((prev) => new Set([...prev, ...ancestors]));
+  const dirtyRegistry = useOptionalWorldSheetDirtyRegistry();
+  const dirtySnapshot = useWorldSheetDirtySnapshot(dirtyRegistry);
+  const hasUnsavedCodexEditor = dirtySnapshot.isDirty("codex-schedule");
+  const [pendingCodexNav, setPendingCodexNav] = useState<(() => void) | null>(null);
+
+  const hasUnsavedCodexEditorRef = useRef(hasUnsavedCodexEditor);
+  hasUnsavedCodexEditorRef.current = hasUnsavedCodexEditor;
+  const selectedEntryKeyRef = useRef(selectedEntryKey);
+  selectedEntryKeyRef.current = selectedEntryKey;
+  const lastHandledExternalFocusNonceRef = useRef<number | null>(null);
+
+  const guardCodexNavigation = useCallback(
+    (
+      options: { nextEntryKey: string | null; leavingTwoPane?: boolean },
+      apply: () => void
+    ) => {
+      if (
+        shouldGuardCodexNavigation({
+          hasUnsavedCodexEditor,
+          currentEntryKey: selectedEntryKey,
+          nextEntryKey: options.nextEntryKey,
+          leavingTwoPane: options.leavingTwoPane,
+        })
+      ) {
+        setPendingCodexNav(() => apply);
+        return;
       }
-      setSelectedEntryKey(`location:${externalFocusRequest.locationId}`);
-      setHighlightedLoreId(externalFocusRequest.loreId ?? null);
-      setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
-      setMobilePane("detail");
-      return;
-    }
-    const target = loreNodes.find((ln) => ln.id === externalFocusRequest.loreId);
-    if (!target) return;
-    const secId = getCodexSectionForCategory(target.category);
+      apply();
+    },
+    [hasUnsavedCodexEditor, selectedEntryKey]
+  );
+
+  const confirmPendingCodexNav = useCallback(() => {
+    const action = pendingCodexNav;
+    if (!action) return;
+    setPendingCodexNav(null);
+    dirtyRegistry?.setDirty("codex-schedule", false);
+    action();
+  }, [dirtyRegistry, pendingCodexNav]);
+
+  const cancelPendingCodexNav = useCallback(() => {
+    setPendingCodexNav(null);
+  }, []);
+
+  const resetTransientNoticesAndQueries = (options?: {
+    preserveReturnTarget?: boolean;
+    preserveHighlightedLore?: boolean;
+    preserveCharFocus?: boolean;
+  }) => {
     setGlobalQuery("");
     setCategoryQuery("");
     setFrozenOrderIds(null);
-    setCharFocusTarget(null);
-    setHighlightedLoreId(null);
-    setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
-    setActiveSection(secId);
-    setSelectedEntryKey(target.id);
-    setMobilePane("detail");
-    setTimeout(() => titleInputRef.current?.focus(), 40);
+    setReclassifiedNotice(null);
+    setArtifactUnlinkNotice(null);
+    setMobileTopicsSheetOpen(false);
+    if (!options?.preserveCharFocus) setCharFocusTarget(null);
+    if (!options?.preserveReturnTarget) setCodexReturnTarget(null);
+    if (!options?.preserveHighlightedLore) setHighlightedLoreId(null);
+  };
+
+  // Handle external validation / right-pane focus jumps
+  useEffect(() => {
+    if (!externalFocusRequest) return;
+    if (lastHandledExternalFocusNonceRef.current === externalFocusRequest.nonce) {
+      return;
+    }
+
+    const nextEntryKey = resolveExternalFocusEntryKey(
+      externalFocusRequest,
+      loreNodes
+    );
+    if (!nextEntryKey) return;
+
+    lastHandledExternalFocusNonceRef.current = externalFocusRequest.nonce;
+
+    const applyExternalFocus = () => {
+      if (externalFocusRequest.kind === "character") {
+        resetTransientNoticesAndQueries({ preserveCharFocus: true });
+        setActiveSection("major_characters");
+        setSelectedEntryKey(nextEntryKey);
+        setMobilePane("detail");
+        setCharFocusTarget({
+          characterId: externalFocusRequest.characterId,
+          subtab: externalFocusRequest.initialSubtab ?? "bio",
+          nonce: externalFocusRequest.nonce,
+        });
+        return;
+      }
+      if (externalFocusRequest.kind === "persona") {
+        resetTransientNoticesAndQueries();
+        setActiveSection("major_characters");
+        setSelectedEntryKey(nextEntryKey);
+        setMobilePane("detail");
+        return;
+      }
+      if (externalFocusRequest.kind === "mechanics") {
+        const targetArticle = getMechanicsArticle(externalFocusRequest.topicId);
+        const targetSubcat =
+          targetArticle?.subcategoryId ?? DEFAULT_MECHANICS_SUBCATEGORY_ID;
+        resetTransientNoticesAndQueries({ preserveReturnTarget: true });
+        setActiveSection("mechanics");
+        setExpandedMechanicsSubcats((prev) => new Set([...prev, targetSubcat]));
+        setSelectedEntryKey(nextEntryKey);
+        setMobilePane("detail");
+        setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
+        return;
+      }
+      if (externalFocusRequest.kind === "location") {
+        resetTransientNoticesAndQueries({
+          preserveReturnTarget: true,
+          preserveHighlightedLore: true,
+        });
+        setActiveSection("locations");
+        const ancestors = collectAncestorsRef.current(externalFocusRequest.locationId);
+        if (ancestors.length > 0) {
+          setExpandedContainerIds((prev) => new Set([...prev, ...ancestors]));
+        }
+        setSelectedEntryKey(nextEntryKey);
+        setHighlightedLoreId(externalFocusRequest.loreId ?? null);
+        setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
+        setMobilePane("detail");
+        return;
+      }
+      const target = loreNodes.find((ln) => ln.id === nextEntryKey);
+      if (!target) return;
+      const secId = getCodexSectionForCategory(target.category);
+      resetTransientNoticesAndQueries({ preserveReturnTarget: true });
+      setReclassifiedNotice(null);
+      setCodexReturnTarget(externalFocusRequest.returnTarget ?? null);
+      setActiveSection(secId);
+      setSelectedEntryKey(nextEntryKey);
+      setMobilePane("detail");
+      setTimeout(() => titleInputRef.current?.focus(), 40);
+    };
+
+    if (
+      shouldGuardCodexNavigation({
+        hasUnsavedCodexEditor: hasUnsavedCodexEditorRef.current,
+        currentEntryKey: selectedEntryKeyRef.current,
+        nextEntryKey,
+      })
+    ) {
+      setPendingCodexNav(() => applyExternalFocus);
+      return;
+    }
+    applyExternalFocus();
   }, [externalFocusRequest, loreNodes]);
 
   useEffect(() => {
@@ -312,7 +381,7 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   }, [selectedEntryKey, activeSection]);
 
   useEffect(() => {
-    if (!data.isTwoPaneMode) return;
+    if (!data.isTwoPaneMode || hasUnsavedCodexEditor) return;
     if (activeSection === "mechanics") {
       if (categoryQuery.trim()) {
         if (data.visibleRowKeys.length === 0) {
@@ -332,37 +401,48 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     if (!selectedEntryKey || !data.visibleRowKeys.includes(selectedEntryKey)) {
       setSelectedEntryKey(data.visibleRowKeys[0]);
     }
-  }, [data.isTwoPaneMode, activeSection, categoryQuery, data.visibleRowKeys, selectedEntryKey]);
+  }, [
+    data.isTwoPaneMode,
+    hasUnsavedCodexEditor,
+    activeSection,
+    categoryQuery,
+    data.visibleRowKeys,
+    selectedEntryKey,
+  ]);
 
   const selectEntryForDetail = (key: string, beforeSelect?: () => void) => {
-    beforeSelect?.();
-    setSelectedEntryKey(key);
-    setMobilePane("detail");
-    setMobileTopicsSheetOpen(false);
+    guardCodexNavigation({ nextEntryKey: key }, () => {
+      beforeSelect?.();
+      setSelectedEntryKey(key);
+      setMobilePane("detail");
+      setMobileTopicsSheetOpen(false);
+    });
   };
 
   const handleOpenSection = (secId: CodexSectionId) => {
     const meta = getCodexSectionMeta(secId);
     if (meta.campaignOnly && !isCampaignMode) return;
-    setGlobalQuery("");
-    setCategoryQuery("");
-    setFrozenOrderIds(null);
-    setReclassifiedNotice(null);
-    setArtifactUnlinkNotice(null);
-    setCharFocusTarget(null);
-    setCodexReturnTarget(null);
-    setHighlightedLoreId(null);
-    setMobileTopicsSheetOpen(false);
-    setMobilePane("list");
-    setActiveSection(secId);
-    if (secId === "mechanics") {
-      setExpandedMechanicsSubcats((prev) =>
-        prev.size > 0 ? prev : new Set([DEFAULT_MECHANICS_SUBCATEGORY_ID])
-      );
-      setSelectedEntryKey(`mechanics:${DEFAULT_MECHANICS_TOPIC_ID}`);
-    } else {
-      setSelectedEntryKey(null);
-    }
+    const nextEntryKey =
+      secId === "mechanics" ? `mechanics:${DEFAULT_MECHANICS_TOPIC_ID}` : null;
+    guardCodexNavigation(
+      {
+        nextEntryKey,
+        leavingTwoPane: activeSection !== null && secId !== activeSection,
+      },
+      () => {
+        resetTransientNoticesAndQueries();
+        setMobilePane("list");
+        setActiveSection(secId);
+        if (secId === "mechanics") {
+          setExpandedMechanicsSubcats((prev) =>
+            prev.size > 0 ? prev : new Set([DEFAULT_MECHANICS_SUBCATEGORY_ID])
+          );
+          setSelectedEntryKey(`mechanics:${DEFAULT_MECHANICS_TOPIC_ID}`);
+        } else {
+          setSelectedEntryKey(null);
+        }
+      }
+    );
   };
 
   const handleOpenMechanicsTopic = (
@@ -371,20 +451,20 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   ) => {
     const article = getMechanicsArticle(topicId);
     const subcatId = article?.subcategoryId ?? DEFAULT_MECHANICS_SUBCATEGORY_ID;
-    setGlobalQuery("");
-    setCategoryQuery("");
-    setFrozenOrderIds(null);
-    setReclassifiedNotice(null);
-    setArtifactUnlinkNotice(null);
-    setCharFocusTarget(null);
-    setMobileTopicsSheetOpen(false);
-    setMobilePane("detail");
-    setActiveSection("mechanics");
-    setExpandedMechanicsSubcats((prev) => new Set([...prev, subcatId]));
-    setSelectedEntryKey(`mechanics:${article?.id ?? DEFAULT_MECHANICS_TOPIC_ID}`);
-    if (returnTarget !== undefined) {
-      setCodexReturnTarget(returnTarget);
-    }
+    const nextEntryKey = `mechanics:${article?.id ?? DEFAULT_MECHANICS_TOPIC_ID}`;
+    guardCodexNavigation({ nextEntryKey }, () => {
+      resetTransientNoticesAndQueries({
+        preserveReturnTarget: returnTarget === undefined,
+        preserveHighlightedLore: true,
+      });
+      setMobilePane("detail");
+      setActiveSection("mechanics");
+      setExpandedMechanicsSubcats((prev) => new Set([...prev, subcatId]));
+      setSelectedEntryKey(nextEntryKey);
+      if (returnTarget !== undefined) {
+        setCodexReturnTarget(returnTarget);
+      }
+    });
   };
 
   const handleReturnFromMechanics = () => {
@@ -422,18 +502,52 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   };
 
   const handleBackToHub = () => {
-    setActiveSection(null);
-    setGlobalQuery("");
-    setCategoryQuery("");
-    setFrozenOrderIds(null);
-    setReclassifiedNotice(null);
-    setArtifactUnlinkNotice(null);
-    setCharFocusTarget(null);
-    setCodexReturnTarget(null);
-    setHighlightedLoreId(null);
-    setMobileTopicsSheetOpen(false);
-    setMobilePane("list");
-    setSelectedEntryKey(null);
+    guardCodexNavigation({ nextEntryKey: null, leavingTwoPane: true }, () => {
+      setActiveSection(null);
+      resetTransientNoticesAndQueries();
+      setMobilePane("list");
+      setSelectedEntryKey(null);
+    });
+  };
+
+  const handleGlobalQueryChange = (nextQuery: string) => {
+    const leavingCharacterView =
+      globalQuery.trim().length > 0 &&
+      nextQuery.trim().length === 0 &&
+      activeSection !== "major_characters";
+    guardCodexNavigation(
+      {
+        nextEntryKey: leavingCharacterView ? null : selectedEntryKey,
+        leavingTwoPane: leavingCharacterView,
+      },
+      () => {
+        setFrozenOrderIds(null);
+        setGlobalQuery(nextQuery);
+      }
+    );
+  };
+
+  const handleClearGlobalSearch = () => {
+    handleGlobalQueryChange("");
+  };
+
+  const handleSearchAllFromCategory = (transfer: string) => {
+    guardCodexNavigation(
+      {
+        nextEntryKey: transfer.trim() ? selectedEntryKey : null,
+        leavingTwoPane: true,
+      },
+      () => {
+        setActiveSection(null);
+        setCategoryQuery("");
+        setFrozenOrderIds(null);
+        setCodexReturnTarget(null);
+        setGlobalQuery(transfer);
+        if (!transfer) {
+          shouldFocusGlobalSearchRef.current = true;
+        }
+      }
+    );
   };
 
   const handleAddLoreEntry = (forcedSection?: EditableCodexSectionId) => {
@@ -448,27 +562,29 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
     duplicateSeqRef.current += 1;
     const newId = `new_lore_${Date.now()}_${duplicateSeqRef.current}`;
 
-    const newEntry: LoreNode = {
-      id: newId,
-      world_id: worldId,
-      title: "",
-      category: defaultCat,
-      content: "",
-      entity_tags: [],
-    };
+    guardCodexNavigation({ nextEntryKey: newId }, () => {
+      const newEntry: LoreNode = {
+        id: newId,
+        world_id: worldId,
+        title: "",
+        category: defaultCat,
+        content: "",
+        entity_tags: [],
+      };
 
-    onUpdateLoreNodes((prev) => [...prev, newEntry]);
-    onMarkDirty();
-    setGlobalQuery("");
-    setCategoryQuery("");
-    setFrozenOrderIds(null);
-    setReclassifiedNotice(null);
-    setArtifactUnlinkNotice(null);
-    setMobileTopicsSheetOpen(false);
-    setActiveSection(targetSection);
-    setSelectedEntryKey(newId);
-    setMobilePane("detail");
-    shouldFocusTitleRef.current = true;
+      onUpdateLoreNodes((prev) => [...prev, newEntry]);
+      onMarkDirty();
+      setGlobalQuery("");
+      setCategoryQuery("");
+      setFrozenOrderIds(null);
+      setReclassifiedNotice(null);
+      setArtifactUnlinkNotice(null);
+      setMobileTopicsSheetOpen(false);
+      setActiveSection(targetSection);
+      setSelectedEntryKey(newId);
+      setMobilePane("detail");
+      shouldFocusTitleRef.current = true;
+    });
   };
 
   const handleUpdateLore = (loreId: string, patch: Partial<LoreNode>) => {
@@ -574,12 +690,14 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
   const handleJumpToLoreId = (loreId: string) => {
     const target = loreNodes.find((ln) => ln.id === loreId);
     if (!target) return;
-    setGlobalQuery("");
-    setCategoryQuery("");
-    setFrozenOrderIds(null);
-    setCharFocusTarget(null);
-    setActiveSection(getCodexSectionForCategory(target.category));
-    setSelectedEntryKey(target.id);
+    guardCodexNavigation({ nextEntryKey: target.id }, () => {
+      setGlobalQuery("");
+      setCategoryQuery("");
+      setFrozenOrderIds(null);
+      setCharFocusTarget(null);
+      setActiveSection(getCodexSectionForCategory(target.category));
+      setSelectedEntryKey(target.id);
+    });
   };
 
   const handleSearchInputKeyDown = (
@@ -609,16 +727,23 @@ export function useWorldCodexState(props: WorldCodexTabProps) {
         : currIdx > 0
           ? currIdx - 1
           : data.visibleRowKeys.length - 1;
-    setFrozenOrderIds(null);
-    setSelectedEntryKey(data.visibleRowKeys[nextIdx]);
+    const nextKey = data.visibleRowKeys[nextIdx];
+    guardCodexNavigation({ nextEntryKey: nextKey }, () => {
+      setFrozenOrderIds(null);
+      setSelectedEntryKey(nextKey);
+    });
   };
 
   return {
     data,
     activeSection,
-    setActiveSection,
+    pendingCodexNav,
+    confirmPendingCodexNav,
+    cancelPendingCodexNav,
     globalQuery,
-    setGlobalQuery,
+    handleGlobalQueryChange,
+    handleClearGlobalSearch,
+    handleSearchAllFromCategory,
     categoryQuery,
     setCategoryQuery,
     selectedEntryKey,

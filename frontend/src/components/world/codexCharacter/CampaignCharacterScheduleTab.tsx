@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Users } from "lucide-react";
 import {
   USER_PARTY_MEMBER_ID,
@@ -14,6 +14,7 @@ import {
 } from "../../../types";
 import { findCharacterParty } from "../../../utils/scheduleHelpers";
 import { ScheduleEditor, type ScheduleSaveResult } from "../../party/ScheduleEditor";
+import { useWorldSheetSubEditor } from "../inspector/WorldSheetDirtyContext";
 
 export interface CodexCharacterScheduleContext {
   containers: LocationContainer[];
@@ -23,7 +24,6 @@ export interface CodexCharacterScheduleContext {
   parties: PartyRecord[];
   worldTimestamp: string | null;
   activeLocationId?: string;
-  scheduleSaveRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onPatchCharacterMovementPlan?: (
     characterId: string,
     payload: MovementPlanUpdatePayload
@@ -43,7 +43,6 @@ export interface CampaignCharacterScheduleTabProps {
   isActive: boolean;
   scheduleContext?: CodexCharacterScheduleContext;
   onClickCurrentLocation?: () => void;
-  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTabProps> = ({
@@ -55,28 +54,27 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
   isActive,
   scheduleContext,
   onClickCurrentLocation,
-  onDirtyChange,
 }) => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [confirmLeaveForParty, setConfirmLeaveForParty] = useState(false);
+  const scheduleSaveRef = useRef<(() => Promise<ScheduleSaveResult>) | null>(null);
 
   useEffect(() => {
     setConfirmLeaveForParty(false);
   }, [character.id]);
 
-  useEffect(() => {
-    return () => {
-      onDirtyChange?.(false);
-    };
-  }, [onDirtyChange]);
-
-  const handleDirtyChange = useCallback(
-    (dirty: boolean) => {
-      setHasUnsavedChanges(dirty);
-      onDirtyChange?.(dirty);
-    },
-    [onDirtyChange]
-  );
+  useWorldSheetSubEditor({
+    id: "codex-schedule",
+    tab: "codex",
+    priority: 10,
+    label: "Character Schedule",
+    missingHandlerError:
+      "Unable to save character schedule right now. Return to the character's Schedule tab and click Save Schedule.",
+    saveErrorFallback: "Fix the highlighted character schedule issue before saving.",
+    isDirty: Boolean(scheduleContext) && hasUnsavedChanges,
+    getSaveHandler: () => scheduleSaveRef.current,
+    enabled: Boolean(scheduleContext),
+  });
 
   const parties = scheduleContext?.parties ?? [];
   const party = findCharacterParty(character.id, parties);
@@ -170,9 +168,9 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         isLocked={isMutatingLocked}
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}
         warningBanner={warningBanner}
-        saveHandleRef={scheduleContext?.scheduleSaveRef}
+        saveHandleRef={scheduleSaveRef}
         onClickCurrentLocation={onClickCurrentLocation}
-        onDirtyChange={handleDirtyChange}
+        onDirtyChange={setHasUnsavedChanges}
         onSave={
           scheduleContext?.onPatchCharacterMovementPlan
             ? (payload) =>

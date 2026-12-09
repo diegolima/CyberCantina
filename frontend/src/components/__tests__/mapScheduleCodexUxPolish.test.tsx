@@ -414,9 +414,7 @@ describe("Map, Schedule & Codex UX Polish Regressions", () => {
 
     const scheduleCtxPasses =
       codexDetailPaneSource.match(/scheduleContext=\{scheduleContext\}/g)?.length ?? 0;
-    const scheduleDirtyPasses =
-      codexDetailPaneSource.match(/onScheduleDirtyChange=\{onScheduleDirtyChange\}/g)?.length ?? 0;
     expect(scheduleCtxPasses).toBeGreaterThanOrEqual(2);
-    expect(scheduleDirtyPasses).toBeGreaterThanOrEqual(2);
+    expect(codexDetailPaneSource).not.toContain("onScheduleDirtyChange");
   });
 });

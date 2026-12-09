@@ -1,12 +1,15 @@
 import React from "react";
 import { ArrowLeft, BookOpen, Plus, Search, UserPlus, X } from "lucide-react";
+import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import type { MechanicsSubcategoryId } from "../../types";
 import type { CodexFocusRequest } from "../../types/appShell";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
+import { NavigationGuardModal } from "../shared/NavigationGuardModal";
 import { CodexDetailPane } from "./codex/CodexDetailPane";
 import { CodexHubView } from "./codex/CodexHubView";
 import { CodexMasterPane } from "./codex/CodexMasterPane";
 import { CodexMobileTopicsSheet } from "./codex/CodexMobileTopicsSheet";
+import { CODEX_SCHEDULE_LEAVE_GUARD_PROMPT } from "./codex/codexLeaveGuard";
 import { useWorldCodexState } from "./codex/useWorldCodexState";
 import type { WorldCodexTabProps } from "./codex/useWorldCodexData";
 import { isEditableCodexSection } from "./codexHelpers";
@@ -47,11 +50,17 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
     onOpenAddCharacterModal,
     onRemoveLeafAddedCharacter,
     scheduleContext,
-    onScheduleDirtyChange,
   } = props;
 
   const s = useWorldCodexState(props);
   const { data } = s;
+
+  useOverlayBackHandler({
+    id: "codex-item-leave-guard",
+    isOpen: isActive && Boolean(s.pendingCodexNav),
+    priority: 25,
+    onClose: s.cancelPendingCodexNav,
+  });
 
   const toggleMechanicsSubcat = (subcatId: MechanicsSubcategoryId) => {
     s.setExpandedMechanicsSubcats((prev) => {
@@ -112,12 +121,9 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
                 placeholder="Search Codex titles, keywords, or content..."
                 aria-label="Search Codex titles, keywords, or content"
                 value={s.globalQuery}
-                onChange={(e) => {
-                  s.setFrozenOrderIds(null);
-                  s.setGlobalQuery(e.target.value);
-                }}
+                onChange={(e) => s.handleGlobalQueryChange(e.target.value)}
                 onKeyDown={(e) =>
-                  s.handleSearchInputKeyDown(e, s.globalQuery, () => s.setGlobalQuery(""))
+                  s.handleSearchInputKeyDown(e, s.globalQuery, s.handleClearGlobalSearch)
                 }
               />
               {s.globalQuery.length > 0 && (
@@ -125,10 +131,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
                   type="button"
                   className="ui-search-clear"
                   aria-label="Clear search"
-                  onClick={() => {
-                    s.setFrozenOrderIds(null);
-                    s.setGlobalQuery("");
-                  }}
+                  onClick={s.handleClearGlobalSearch}
                 >
                   <X size={12} />
                 </button>
@@ -207,17 +210,8 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
               s.setFrozenOrderIds(null);
               s.setCategoryQuery(q);
             }}
-            onClearGlobalSearch={() => s.setGlobalQuery("")}
-            onSearchAllFromCategory={(transfer) => {
-              s.setActiveSection(null);
-              s.setCategoryQuery("");
-              s.setFrozenOrderIds(null);
-              s.setCodexReturnTarget(null);
-              s.setGlobalQuery(transfer);
-              if (!transfer) {
-                s.shouldFocusGlobalSearchRef.current = true;
-              }
-            }}
+            onClearGlobalSearch={s.handleClearGlobalSearch}
+            onSearchAllFromCategory={s.handleSearchAllFromCategory}
             onSetExpandedContainerIds={s.setExpandedContainerIds}
             onSetExpandedMechanicsSubcats={s.setExpandedMechanicsSubcats}
             onSelectEntry={(key, opts) =>
@@ -302,7 +296,6 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             onOverridePlayerPhysicalState={onOverridePlayerPhysicalState}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
             scheduleContext={scheduleContext}
-            onScheduleDirtyChange={onScheduleDirtyChange}
           />
         </div>
       )}
@@ -331,6 +324,12 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
           onClose={() => s.setLightboxImage(null)}
         />
       )}
+
+      <NavigationGuardModal
+        prompt={s.pendingCodexNav ? CODEX_SCHEDULE_LEAVE_GUARD_PROMPT : null}
+        onConfirm={s.confirmPendingCodexNav}
+        onCancel={s.cancelPendingCodexNav}
+      />
     </div>
   );
 };

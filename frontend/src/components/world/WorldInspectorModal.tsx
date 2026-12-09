@@ -15,6 +15,7 @@ import {
   WorldInspectorHeaderAndTabs,
 } from "./inspector/WorldInspectorChrome";
 import { WorldInspectorSettingsTab } from "./inspector/WorldInspectorSettingsTab";
+import { WorldSheetDirtyProvider } from "./inspector/WorldSheetDirtyContext";
 import {
   WorldInspectorSubModals,
   renderWorldUnsupportedActions,
@@ -77,10 +78,11 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
   const s = useWorldInspectorState(props);
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={mode === "wizard" ? undefined : s.requestClose}
-    >
+    <WorldSheetDirtyProvider store={s.dirtyRegistry}>
+      <div
+        className="modal-backdrop"
+        onClick={mode === "wizard" ? undefined : s.requestClose}
+      >
       <div
         ref={s.dialogRef}
         role="dialog"
@@ -163,8 +165,6 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             externalMapFocus={s.externalMapFocus}
             mapReturnLabel={s.mapReturnContext?.label ?? null}
             onReturnToCodex={s.handleReturnToCodex}
-            onCampaignMapDirtyChange={s.setCampaignMapDirty}
-            campaignMapSaveRef={s.campaignMapSaveRef}
             isDirty={s.isDirty}
             saving={s.saving}
             onCreateStarterLocation={(loc) => {
@@ -222,7 +222,6 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             externalFocusRequest={s.codexFocusRequest}
             onReturnToWorldTab={(tab) => s.handleSelectTab(tab)}
             onReturnToStoryMajorEvents={onReturnToStoryMajorEvents}
-            onScheduleDirtyChange={s.setCodexScheduleDirty}
             onItemAction={onToggleItemEquip}
             onPersonaItemAction={onMutatePersonaItem}
             onSaveMemories={onUpdateCampaignMemories}
@@ -234,19 +233,22 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             leafTurn={leafTurn}
             onOpenAddCharacterModal={onOpenAddCharacterModal}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
-            scheduleContext={{
-              containers: s.effectiveContainers,
-              edges: s.effectiveEdges,
-              revealedEdgeIds: [...revealedEdgeIds],
-              visitedLocationIds: [...visitedLocationIds],
-              parties,
-              worldTimestamp,
-              activeLocationId,
-              scheduleSaveRef: s.codexScheduleSaveRef,
-              onPatchCharacterMovementPlan,
-              onSuggestMovementPlan,
-              onOpenPartyModal,
-            }}
+            scheduleContext={
+              s.isCampaignMode
+                ? {
+                    containers: s.effectiveContainers,
+                    edges: s.effectiveEdges,
+                    revealedEdgeIds: [...revealedEdgeIds],
+                    visitedLocationIds: [...visitedLocationIds],
+                    parties,
+                    worldTimestamp,
+                    activeLocationId,
+                    onPatchCharacterMovementPlan,
+                    onSuggestMovementPlan,
+                    onOpenPartyModal,
+                  }
+                : undefined
+            }
             onUpdateLoreNodes={(updater) => {
               s.setLoreNodes(updater);
               if (s.isCampaignMode) s.setCampaignWorldLoreDirty(true);
@@ -333,9 +335,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
           isCampaignMode={s.isCampaignMode}
           isDirty={s.isDirty}
           effectiveIsDirty={s.effectiveIsDirty}
-          hasSubEditorDirty={
-            s.campaignWorldLoreDirty || s.campaignMapDirty || s.codexScheduleDirty
-          }
+          hasSubEditorDirty={s.dirtySnapshot.hasAnyDirty}
           justSaved={s.justSaved}
           saving={s.saving}
           exportingWorld={s.exportingWorld}
@@ -372,6 +372,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
         onChangeReimagineCount={s.setReimagineCount}
         onExecuteReimagine={() => void s.handleExecuteReimagine()}
       />
-    </div>
+      </div>
+    </WorldSheetDirtyProvider>
   );
 };

@@ -22,8 +22,12 @@ import {
   appendLegacyText,
   buildWorldUnsupportedFieldsState,
 } from "../../../utils/unsupportedFields";
-import type { ScheduleSaveResult } from "../../party/ScheduleEditor";
 import { mapDraftToNodesAndEdges } from "../worldDraftMappers";
+import {
+  useWorldSheetDirtySnapshot,
+  useWorldSheetSubEditor,
+} from "./WorldSheetDirtyContext";
+import { createWorldSheetDirtyRegistryStore } from "./worldSheetDirtyRegistry";
 import {
   cloneWorldContainers,
   cloneWorldEdges,
@@ -95,10 +99,22 @@ export function useWorldInspectorState({
   );
   const [savingGmToggle, setSavingGmToggle] = useState(false);
   const [campaignWorldLoreDirty, setCampaignWorldLoreDirty] = useState(false);
-  const [campaignMapDirty, setCampaignMapDirty] = useState(false);
-  const [codexScheduleDirty, setCodexScheduleDirty] = useState(false);
-  const codexScheduleSaveRef = useRef<(() => Promise<ScheduleSaveResult>) | null>(null);
-  const campaignMapSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const dirtyRegistry = useMemo(() => createWorldSheetDirtyRegistryStore(), []);
+  const dirtySnapshot = useWorldSheetDirtySnapshot(dirtyRegistry);
+
+  useWorldSheetSubEditor({
+    id: "campaign-world-lore",
+    tab: "codex",
+    priority: 30,
+    label: "World Codex Lore",
+    missingHandlerError: "Unable to save world codex lore right now.",
+    saveErrorFallback: "Unable to save world codex lore.",
+    isDirty: isCampaignMode && campaignWorldLoreDirty,
+    getSaveHandler: () =>
+      onSaveCampaignWorldLore ? async () => ({ ok: true }) : null,
+    enabled: isCampaignMode,
+    store: dirtyRegistry,
+  });
   const [mapReturnContext, setMapReturnContext] = useState<{
     fromTab: "codex";
     label: string;
@@ -384,7 +400,7 @@ export function useWorldInspectorState({
     mode === "wizard"
       ? true
       : isCampaignMode
-      ? isDirty || campaignWorldLoreDirty || campaignMapDirty || codexScheduleDirty
+      ? isDirty || dirtySnapshot.hasAnyDirty
       : isDirty;
 
   useEffect(() => {
@@ -526,12 +542,8 @@ export function useWorldInspectorState({
       unsupportedFields,
       stagedUnsupportedDeletes,
       campaignUnlockLore,
-      campaignWorldLoreDirty,
-      campaignMapDirty,
-      codexScheduleDirty,
+      dirtyRegistry,
       isDirty,
-      codexScheduleSaveRef,
-      campaignMapSaveRef,
       campaignDescribeFirstVisit,
       campaignAutoSpawnOnSearchCrit,
       campaignAutoExtractPartyRoutines,
@@ -546,8 +558,6 @@ export function useWorldInspectorState({
       setError,
       setSaving,
       setCampaignWorldLoreDirty,
-      setCampaignMapDirty,
-      setCodexScheduleDirty,
       setPendingWorldLoreTagDrafts,
       setIsDirty,
       setJustSaved,
@@ -562,6 +572,7 @@ export function useWorldInspectorState({
     if (!isCampaignMode) return;
     setCampaignUnlockLore(nextVal);
     if (!nextVal) {
+      dirtyRegistry.setDirty("campaign-world-lore", false);
       setCampaignWorldLoreDirty(false);
       setLoreNodes(cloneWorldLoreNodes(world.lore_nodes));
     }
@@ -607,14 +618,9 @@ export function useWorldInspectorState({
     setCampaignAutoExtractAppointments,
     campaignUnlockLore,
     savingGmToggle,
-    campaignWorldLoreDirty,
-    campaignMapDirty,
-    codexScheduleDirty,
-    codexScheduleSaveRef,
-    campaignMapSaveRef,
+    dirtyRegistry,
+    dirtySnapshot,
     setCampaignWorldLoreDirty,
-    setCampaignMapDirty,
-    setCodexScheduleDirty,
     mapReturnContext,
     handleSelectTab,
     handleReturnToCodex,

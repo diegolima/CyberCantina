@@ -1350,6 +1350,7 @@ erDiagram
 | `frontend/src/components/world/codex/CodexHubView.tsx` |
 | `frontend/src/components/world/codex/CodexMasterPane.tsx` |
 | `frontend/src/components/world/codex/CodexMobileTopicsSheet.tsx` |
+| `frontend/src/components/world/codex/codexLeaveGuard.ts` |
 | `frontend/src/components/world/codex/useWorldCodexData.ts` |
 | `frontend/src/components/world/codex/useWorldCodexState.ts` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
@@ -1370,8 +1371,10 @@ erDiagram
 | `frontend/src/components/world/inspector/WorldInspectorChrome.tsx` |
 | `frontend/src/components/world/inspector/WorldInspectorSettingsTab.tsx` |
 | `frontend/src/components/world/inspector/WorldInspectorSubModals.tsx` |
+| `frontend/src/components/world/inspector/WorldSheetDirtyContext.tsx` |
 | `frontend/src/components/world/inspector/useWorldInspectorState.ts` |
 | `frontend/src/components/world/inspector/worldInspectorActions.ts` |
+| `frontend/src/components/world/inspector/worldSheetDirtyRegistry.ts` |
 | `frontend/src/components/world/mechanics/CodexMechanicsDetail.tsx` |
 | `frontend/src/components/world/mechanics/mechanicsCatalog.ts` |
 | `frontend/src/components/world/mechanics/mechanicsHelpers.ts` |

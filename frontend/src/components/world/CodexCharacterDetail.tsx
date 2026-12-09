@@ -115,7 +115,6 @@ interface CodexCharacterDetailProps {
   isCampaignMode?: boolean;
   onOpenOnMap?: (req: MapExternalFocusIntent) => void;
   scheduleContext?: CodexCharacterScheduleContext;
-  onScheduleDirtyChange?: (dirty: boolean) => void;
 }
 
 function resolveCharacterInitialTab(
@@ -135,7 +134,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
   onOverridePlayerPhysicalState, onOpenMechanicsHelp,
   canUndoRemove = false, onRemoveLeafAddedCharacter,
-  isCampaignMode = true, onOpenOnMap, scheduleContext, onScheduleDirtyChange,
+  isCampaignMode = true, onOpenOnMap, scheduleContext,
 }) => {
   const hasState = Boolean(characterEntry?.state);
   const [activeCharTab, setActiveCharTab] = useState<CodexCharacterSubtab>(() =>
@@ -1043,7 +1042,6 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               isMutatingLocked={isMutatingLocked}
               isActive={activeCharTab === "schedule"}
               scheduleContext={scheduleContext}
-              onDirtyChange={onScheduleDirtyChange}
               onClickCurrentLocation={
                 mapFocusTarget && onOpenOnMap
                   ? () =>
