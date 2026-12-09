@@ -1,17 +1,17 @@
 ---
 feature: audit-phase3c-css-layers-and-splits
-target_version: TBD
+target_version: 0.107.0
 epic: engineering-hardening-and-guardrails
 github_issue: 22
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 3C: CSS Cascade Layers & Oversized Partial Splits (`F7`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.107.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#22](https://github.com/diegolima/CyberCantina/issues/22)
 

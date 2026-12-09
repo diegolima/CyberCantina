@@ -1,10 +1,10 @@
 ---
 feature: audit-phase3c-css-layers-and-splits
-target_version: TBD
+target_version: 0.107.0
 epic: engineering-hardening-and-guardrails
 github_issue: 22
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 

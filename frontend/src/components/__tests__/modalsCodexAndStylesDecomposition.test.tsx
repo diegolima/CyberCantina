@@ -540,6 +540,10 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       expect(loc).toBeLessThanOrEqual(900);
     }
 
+    const css05b = fs.readFileSync(new URL("../../styles/05b-gm-talk-drawer.css", import.meta.url), "utf-8");
+    expect(css05b).toContain(".btn.gm-clear-btn--confirm:hover:not(:disabled)");
+    expect(css05b).toContain(".btn.gm-try-at-btn:hover:not(:disabled)");
+
     const auditScriptSpecifier = "../../../scripts/audit-css.mjs";
     const { validateStylesheetManifest } = (await import(
       /* @vite-ignore */ auditScriptSpecifier
@@ -555,32 +559,80 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       validateStylesheetManifest(
         `@import "./styles/00-tokens.css" layer(tokens);\n@import "./styles/15a.css" layer(responsive);`,
         ["00-tokens.css", "15a.css"]
-      ).errors.length
-    ).toBeGreaterThan(0);
+      ).errors.join("\n")
+    ).toMatch(/appears before initial/);
+    expect(
+      validateStylesheetManifest(
+        `@layer base, tokens, primitives, features, responsive;\n@import "./styles/15a.css" layer(responsive);`,
+        ["15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/must match exact order/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@layer tokens, base, primitives, features, responsive;\n@import "./styles/15a.css" layer(responsive);`,
+        ["15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/Duplicate @layer/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive {}\n@import "./styles/15a.css" layer(responsive);`,
+        ["15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/@layer block/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive, ;\n@import "./styles/15a.css" layer(responsive);`,
+        ["15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/must match exact order/);
     expect(
       validateStylesheetManifest(
         `@layer tokens, base, primitives, features, responsive;\n@import "./styles/00-tokens.css";`,
         ["00-tokens.css"]
-      ).errors.length
-    ).toBeGreaterThan(0);
+      ).errors.join("\n")
+    ).toMatch(/Unlayered @import/);
     expect(
       validateStylesheetManifest(
-        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/15a.css" layer(responsive);\n@import "./styles/01.css" layer(base);`,
-        ["15a.css", "01.css"]
-      ).errors.length
-    ).toBeGreaterThan(0);
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/03-sidebar.css" layer(features);\n@import "./styles/01.css" layer(base);\n@import "./styles/15a.css" layer(responsive);`,
+        ["03-sidebar.css", "01.css", "15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/Out-of-order layer\(base\)/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/03-sidebar.css" layer(features);`,
+        ["03-sidebar.css"]
+      ).errors.join("\n")
+    ).toMatch(/Final @import .* layer\(responsive\)/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/03-sidebar.css" layer(unknown);\n@import "./styles/15a.css" layer(responsive);`,
+        ["03-sidebar.css", "15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/Unknown layer "unknown"/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import url("./styles/15a.css" layer(responsive);`,
+        ["15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/Malformed @import/);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/15a.css") layer(responsive);`,
+        ["15a.css"]
+      ).errors.join("\n")
+    ).toMatch(/Malformed @import|Unlayered @import/);
     expect(
       validateStylesheetManifest(
         `@layer tokens, base, primitives, features, responsive;\nbody { color: red; }\n@import "./styles/15a.css" layer(responsive);`,
         ["15a.css"]
-      ).errors.length
-    ).toBeGreaterThan(0);
+      ).errors.join("\n")
+    ).toMatch(/Unlayered top-level rule/);
     expect(
       validateStylesheetManifest(
         `@layer tokens, base, primitives, features, responsive;\n@import "./styles/15a.css" layer(responsive);`,
         ["15a.css", "orphan.css"]
-      ).errors.length
-    ).toBeGreaterThan(0);
+      ).errors.join("\n")
+    ).toMatch(/Orphan CSS partial/);
   });
 
   it("extractErrorMessage safely handles Error instances, plain message objects, and non-error values", () => {

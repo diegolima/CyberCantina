@@ -86,9 +86,11 @@ function loadCssGraph(entryPath, visited = new Set(), out = []) {
 
   // Follow @import statements first (preserving CSS cascade order)
   root.walkAtRules("import", (atRule) => {
-    const match = atRule.params.match(/^(?:url\(\s*)?["']([^"']+)["'](?:\s*\))?/);
+    const match = atRule.params.match(
+      /^(?:url\(\s*["']([^"']+)["']\s*\)|["']([^"']+)["'])/,
+    );
     if (!match) return;
-    const spec = match[1];
+    const spec = match[1] ?? match[2];
     if (spec.startsWith("http://") || spec.startsWith("https://") || spec.startsWith("//")) return;
     const nextPath = path.resolve(path.dirname(resolved), spec);
     if (!fs.existsSync(nextPath)) {
@@ -143,7 +145,7 @@ export function validateStylesheetManifest(manifestCss, styleFilesOnDisk = []) {
         errors.push(`@layer statement at styles.css:${node.source?.start?.line ?? 1} must precede all @import statements.`);
         continue;
       }
-      if (node.nodes && node.nodes.length > 0) {
+      if (Array.isArray(node.nodes)) {
         errors.push(`@layer block at styles.css:${node.source?.start?.line ?? 1} is disallowed in styles.css; use statement form before @import.`);
         continue;
       }
@@ -151,7 +153,7 @@ export function validateStylesheetManifest(manifestCss, styleFilesOnDisk = []) {
         errors.push(`Duplicate @layer order statement at styles.css:${node.source?.start?.line ?? 1}.`);
         continue;
       }
-      const parsed = node.params.split(",").map((s) => s.trim()).filter(Boolean);
+      const parsed = node.params.split(",").map((s) => s.trim());
       const exactMatch =
         parsed.length === REQUIRED_CSS_LAYERS.length &&
         parsed.every((name, idx) => name === REQUIRED_CSS_LAYERS[idx]);
@@ -174,14 +176,14 @@ export function validateStylesheetManifest(manifestCss, styleFilesOnDisk = []) {
       sawImport = true;
       const line = node.source?.start?.line ?? 1;
       const match = node.params.match(
-        /^(?:url\(\s*)?["']([^"']+)["'](?:\s*\))?(.*)$/,
+        /^(?:url\(\s*["']([^"']+)["']\s*\)|["']([^"']+)["'])(.*)$/,
       );
       if (!match) {
         errors.push(`Malformed @import at styles.css:${line}: ${node.params}`);
         continue;
       }
-      const spec = match[1];
-      const trailing = match[2].trim();
+      const spec = match[1] ?? match[2];
+      const trailing = match[3].trim();
       const partialMatch = spec.match(/^\.\/styles\/([^/]+\.css)$/);
       if (!partialMatch) {
         errors.push(`@import "${spec}" at styles.css:${line} must reference "./styles/<partial>.css".`);
@@ -492,6 +494,10 @@ function main() {
   console.log("[css:audit] OK — 0 manifest errors, 0 undefined @keyframes, 0 unguarded undefined vars, 0 orphan classes.");
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename)) {
+if (
+  process.argv[1] &&
+  fs.existsSync(process.argv[1]) &&
+  fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename)
+) {
   main();
 }
