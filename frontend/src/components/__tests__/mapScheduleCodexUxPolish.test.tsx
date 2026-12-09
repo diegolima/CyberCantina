@@ -225,7 +225,7 @@ describe("Map, Schedule & Codex UX Polish Regressions", () => {
     expect(pillRuleMatch?.[0]).toContain("font-family: inherit");
     expect(pillRuleMatch?.[0]).not.toMatch(/\bfont:\s*inherit/);
 
-    const routineCss = await readStyleFile("13b-spatial-consistency-and-routines.css");
+    const routineCss = await readStyleFile("13f-clock-routines.css");
     expect(routineCss).toContain(".routine-days-select");
     expect(routineCss).toContain("height: 30px");
 

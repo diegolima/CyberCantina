@@ -954,11 +954,11 @@ describe("v0.43.0 Mobile Campaign UX & Responsive Controls", () => {
     const indexHtml = await readFrontendTextFile("../../../index.html");
     expect(indexHtml).toContain("interactive-widget=resizes-content");
 
-    const composerCss = await readFrontendTextFile("../../styles/05a-composer-mentions-and-slash.css");
+    const composerCss = await readFrontendTextFile("../../styles/05a-composer-and-wand.css");
     expect(composerCss).toContain("flex: 0 0 auto");
     expect(composerCss).toContain("var(--app-viewport-height, 100dvh)");
 
-    const responsiveCss = await readFrontendTextFile("../../styles/15-responsive.css");
+    const responsiveCss = await readFrontendTextFile("../../styles/15b-responsive-phone-and-a11y.css");
     expect(responsiveCss).toContain('html[data-keyboard-open="true"] .studio-shell');
     expect(responsiveCss).toContain("var(--app-viewport-offset-top, 0px)");
     expect(responsiveCss).toContain("var(--app-viewport-height, 100dvh)");

@@ -1,0 +1,582 @@
+/* Narrow Phone Polish (<= 620px) */
+@media (max-width: 620px) {
+  .home-navbar {
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px
+      max(12px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+
+  .home-nav-brand-text,
+  .home-nav-btn-label,
+  .home-nav-profile-role {
+    display: none;
+  }
+
+  .home-nav-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    padding-right: 4px;
+  }
+
+  .home-nav-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .home-nav-btn {
+    min-height: 32px;
+    padding: 5px 8px;
+  }
+
+  .home-nav-profile-chip {
+    min-height: 32px;
+    padding: 4px 8px;
+    gap: 6px;
+  }
+
+  .home-nav-profile-name {
+    max-width: 84px;
+  }
+
+  .codex-hub-shelf {
+    padding: 10px 11px;
+  }
+
+  .codex-pill-divider {
+    display: none;
+  }
+
+  .codex-char-tabs {
+    padding: 4px 5px;
+  }
+
+  .codex-char-tab-row-label {
+    display: none;
+  }
+
+  .codex-char-tab {
+    padding: 4px 7px;
+    font-size: 0.7rem;
+  }
+
+  .codex-chart-toolbar {
+    gap: 5px;
+  }
+
+  .codex-chart-pill {
+    padding: 2px 6px;
+    font-size: 0.64rem;
+  }
+
+  .map-toolbar-btn-label {
+    display: none;
+  }
+
+  .map-create-kind-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stage-header {
+    padding: 9px 10px;
+    gap: 8px;
+  }
+
+  .stage-turn-word,
+  .stage-clock-date {
+    display: none;
+  }
+
+  .stage-clock-time {
+    padding: 3px 6px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+
+  .stage-turn-btn {
+    padding: 3px 6px;
+    font-size: 0.68rem;
+  }
+
+  .turn-feed {
+    padding: 12px 10px;
+    gap: 12px;
+  }
+
+  .turn-feed-jump-btn {
+    right: 12px;
+    bottom: 10px;
+  }
+
+  .turn-card {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .user-bubble {
+    max-width: 92%;
+  }
+
+  .user-prompt-row,
+  .user-message-container,
+  .prose-guidance-pill-wrap {
+    max-width: 96%;
+  }
+
+  .user-prompt-avatar {
+    width: 28px;
+    height: 28px;
+  }
+
+  .user-prompt-row > .user-bubble,
+  .user-prompt-row > .user-message-container {
+    max-width: calc(100% - 36px);
+  }
+
+  .cognition-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .cognition-header-detail {
+    display: none;
+  }
+
+  .turn-action-btn {
+    min-height: 32px;
+    padding: 4px 8px;
+  }
+
+  .turn-delete-btn {
+    min-width: 32px;
+    padding: 4px 8px;
+  }
+
+  .turn-delete-label {
+    display: none;
+  }
+
+  .turn-swipe-step-btn,
+  .turn-swipe-trigger-btn {
+    min-height: 32px;
+  }
+
+  .turn-swipe-anchor {
+    position: static;
+  }
+
+  .turn-swipe-popover {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+  }
+
+  .composer-bar {
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  }
+
+  .composer-input-wrapper {
+    min-height: 48px;
+  }
+
+  .composer-textarea {
+    padding: 8px 10px 24px 10px;
+    min-height: 48px;
+    max-height: clamp(56px, calc(var(--app-viewport-height, 100dvh) * 0.28), 132px);
+  }
+
+  .composer-textarea--with-pill {
+    min-height: 34px;
+    padding: 3px 2px 4px 2px;
+  }
+
+  .composer-footer {
+    position: relative;
+    flex-wrap: nowrap;
+    padding: 5px 6px;
+    gap: 6px;
+  }
+
+  .composer-footer-left,
+  .composer-footer-right {
+    gap: 4px;
+  }
+
+  .composer-footer-left {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .composer-action-btn {
+    min-width: 34px;
+    min-height: 32px;
+    padding: 4px 7px;
+    gap: 4px;
+  }
+
+  .composer-action-label,
+  .composer-action-caret {
+    display: none;
+  }
+
+  .composer-cancel-btn {
+    min-width: 34px;
+    min-height: 32px;
+    padding: 4px 8px;
+  }
+
+  .btn-dice-toggle {
+    min-height: 32px;
+    padding: 4px 7px;
+  }
+
+  .field-input.composer-dice-override-input {
+    height: 32px;
+    padding: 2px 6px;
+  }
+
+  .composer-send-btn,
+  .btn.composer-stop-btn,
+  .btn.gm-send-btn,
+  .btn.gm-stop-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+
+  .composer-exits-count,
+  .composer-footer .ui-mechanics-help-btn {
+    display: none;
+  }
+
+  .choices-option-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .choices-option-meta {
+    justify-content: space-between;
+  }
+
+  .choices-gate-select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .composer-popover-anchor {
+    position: static;
+  }
+
+  .composer-flyout-menu {
+    bottom: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-width: none;
+    width: auto;
+  }
+
+  .gm-slideout-panel {
+    height: 72%;
+    min-height: 220px;
+  }
+
+  .gm-slideout-header {
+    padding: 9px 12px;
+  }
+
+  .gm-md-table th,
+  .gm-md-table td {
+    padding: 4px 6px;
+    font-size: 0.74rem;
+  }
+
+  .gm-markdown pre {
+    padding: 7px 8px;
+  }
+
+  .chapter-card-header,
+  .chapter-create-range-banner,
+  .story-chapter-reader-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .chapter-create-options-grid,
+  .story-chapter-boundary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .story-chapter-unsaved-banner,
+  .story-chapter-edit-footer {
+    flex-wrap: wrap;
+  }
+
+  .chapter-card-summary {
+    white-space: normal;
+  }
+
+  .gm-model-pill,
+  .gm-spoiler-pill-detail,
+  .gm-clear-btn-label,
+  .gm-talk-header-meta span {
+    display: none;
+  }
+
+  .modal-header {
+    padding: 12px 14px;
+  }
+
+  .modal-tabs {
+    padding: 6px 10px;
+  }
+
+  .modal-body {
+    padding: 12px;
+  }
+
+  .codex-right-pane {
+    padding: 10px;
+  }
+
+  .codex-mobile-detail-bar {
+    top: -10px;
+    margin: -2px 0 6px;
+  }
+
+  .codex-section-card {
+    padding: 9px 10px;
+  }
+
+  .codex-mechanics-pager {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .codex-mechanics-pager-btn {
+    width: 100%;
+  }
+
+  .branch-graph-toolbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .branch-graph-detail-bar {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .gm-mention-row-body {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .gm-codex-proposal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .physical-state-editor-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .physical-state-select,
+  .physical-state-editor--compact .physical-state-select {
+    max-width: none;
+    width: 100%;
+  }
+
+  .turn-model-pill-label {
+    display: none;
+  }
+
+  .turn-model-pill {
+    padding: 4px 8px;
+    min-height: 24px;
+  }
+
+  .turn-model-pill-anchor {
+    position: static;
+  }
+
+  .turn-model-popover {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+  }
+
+  .pwa-update-banner {
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+  .routing-global-controls,
+  .routing-two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .routing-panel-header,
+  .routing-rule-top-row,
+  .composer-sticky-route-bar,
+  .chapter-routing-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .chapter-routing-select {
+    width: 100%;
+  }
+
+  .appearance-colors-grid,
+  .appearance-backgrounds-grid,
+  .appearance-atmosphere-grid,
+  .theme-schematic-campaign-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .theme-schematic-cards-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gm-movement-add-row,
+  .gm-movement-route-options {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .character-filter-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .character-filter-row .ui-search-wrap,
+  .world-filter-select,
+  .world-filter-select--compact {
+    width: 100%;
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .character-world-badge-label {
+    max-width: 140px;
+  }
+
+  .schedule-status-strip,
+  .schedule-save-bar,
+  .schedule-party-warning,
+  .map-picker-single-summary,
+  .map-picker-multi-summary {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .map-picker-modal {
+    width: 100vw;
+    height: var(--app-viewport-height, 100dvh);
+    max-height: var(--app-viewport-height, 100dvh);
+    border-radius: 0;
+  }
+
+  .routine-stop-row,
+  .routine-add-stop-row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .routine-label-input {
+    grid-column: 1 / -1;
+  }
+
+  .routine-add-stop-btn {
+    width: 100%;
+  }
+
+  .route-stops-table th:nth-child(3),
+  .route-stops-table td:nth-child(3) {
+    min-width: 90px;
+  }
+
+  .appointment-date-input,
+  .appointment-time-input {
+    width: auto;
+    flex: 1 1 110px;
+    font-size: 16px;
+  }
+
+  .appointment-time-range {
+    width: 100%;
+  }
+
+  .appointment-location-btn,
+  .appointment-location-select {
+    flex: 1 1 140px;
+    font-size: 16px;
+  }
+
+  .appointment-label-input {
+    width: 100%;
+    font-size: 16px;
+  }
+}
+
+/* Pin shell and overlays to the active visual viewport when a mobile virtual keyboard overlays the layout viewport (e.g. iOS Safari/PWA). */
+html[data-keyboard-open="true"] .studio-shell {
+  position: fixed;
+  top: var(--app-viewport-offset-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--app-viewport-height, 100dvh);
+}
+
+html[data-keyboard-open="true"] .modal-backdrop,
+html[data-keyboard-open="true"] .sidebar--overlay,
+html[data-keyboard-open="true"] .inspector--overlay {
+  top: var(--app-viewport-offset-top, 0px);
+  bottom: auto;
+  height: var(--app-viewport-height, 100dvh);
+}
+
+html[data-keyboard-open="true"] .composer-bar {
+  padding-bottom: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar--overlay,
+  .inspector--overlay,
+  .drawer-backdrop,
+  .notes-flyout-backdrop,
+  .notes-flyout-popover,
+  .turn-editing-banner-pill,
+  .turn-model-popover,
+  .turn-swipe-popover,
+  .turn-feed-jump-btn,
+  .codex-mobile-topics-backdrop,
+  .narrator-duration-picker,
+  .choices-drawer-box,
+  .composer-editing-banner,
+  .magic-wand-active-bar,
+  .magic-wand-revert-bar,
+  .composer-flyout-menu,
+  .slash-help-tray,
+  .gm-slideout-panel,
+  .gm-slideout-panel--closing,
+  .gm-talk-streaming-dot,
+  .ui-pill--fade,
+  .pwa-update-banner,
+  .change-dot,
+  .stage-clock-colon--blinking,
+  .stage-clock-cluster--flash,
+  .provider-dot--probing,
+  .spin,
+  .spin-slow {
+    animation: none;
+    transition: none;
+  }
+}

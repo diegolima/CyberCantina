@@ -22,7 +22,16 @@ const __dirname = path.dirname(__filename);
 const FRONTEND_DIR = path.resolve(__dirname, "..");
 const SRC_DIR = path.join(FRONTEND_DIR, "src");
 const ENTRY_CSS = path.join(SRC_DIR, "styles.css");
+const STYLES_DIR = path.join(SRC_DIR, "styles");
 const INDEX_HTML = path.join(FRONTEND_DIR, "index.html");
+
+export const REQUIRED_CSS_LAYERS = [
+  "tokens",
+  "base",
+  "primitives",
+  "features",
+  "responsive",
+];
 
 const require = createRequire(import.meta.url);
 const postcss = require("postcss");
@@ -95,6 +104,144 @@ function loadCssGraph(entryPath, visited = new Set(), out = []) {
     root,
   });
   return out;
+}
+
+/**
+ * Validate atomic @layer declaration, layered @import monotonicity, zero
+ * unlayered rules in styles.css, and zero orphan partials on disk.
+ */
+export function validateStylesheetManifest(manifestCss, styleFilesOnDisk = []) {
+  const errors = [];
+  const imports = [];
+  const layers = [];
+  let root;
+
+  try {
+    root = postcss.parse(manifestCss, { from: "src/styles.css" });
+  } catch (err) {
+    errors.push(`Failed to parse styles.css: ${err instanceof Error ? err.message : String(err)}`);
+    return { errors, imports, layers };
+  }
+
+  let declaredLayerOrder = null;
+  let sawImport = false;
+  let maxLayerIdx = -1;
+  const seenImports = new Set();
+
+  for (const node of root.nodes || []) {
+    if (node.type === "comment") continue;
+
+    if (node.type === "rule") {
+      errors.push(
+        `Unlayered top-level rule "${node.selector}" in styles.css:${node.source?.start?.line ?? 1}; move rules into a layered partial under src/styles/.`,
+      );
+      continue;
+    }
+
+    if (node.type === "atrule" && node.name === "layer") {
+      if (sawImport) {
+        errors.push(`@layer statement at styles.css:${node.source?.start?.line ?? 1} must precede all @import statements.`);
+        continue;
+      }
+      if (node.nodes && node.nodes.length > 0) {
+        errors.push(`@layer block at styles.css:${node.source?.start?.line ?? 1} is disallowed in styles.css; use statement form before @import.`);
+        continue;
+      }
+      if (declaredLayerOrder !== null) {
+        errors.push(`Duplicate @layer order statement at styles.css:${node.source?.start?.line ?? 1}.`);
+        continue;
+      }
+      const parsed = node.params.split(",").map((s) => s.trim()).filter(Boolean);
+      const exactMatch =
+        parsed.length === REQUIRED_CSS_LAYERS.length &&
+        parsed.every((name, idx) => name === REQUIRED_CSS_LAYERS[idx]);
+      if (!exactMatch) {
+        errors.push(
+          `styles.css @layer declaration "${node.params}" must match exact order: ${REQUIRED_CSS_LAYERS.join(", ")}.`,
+        );
+      }
+      declaredLayerOrder = parsed;
+      continue;
+    }
+
+    if (node.type === "atrule" && node.name === "import") {
+      if (declaredLayerOrder === null) {
+        errors.push(
+          `@import at styles.css:${node.source?.start?.line ?? 1} appears before initial "@layer ${REQUIRED_CSS_LAYERS.join(", ")};" declaration.`,
+        );
+        declaredLayerOrder = [];
+      }
+      sawImport = true;
+      const line = node.source?.start?.line ?? 1;
+      const match = node.params.match(
+        /^(?:url\(\s*)?["']([^"']+)["'](?:\s*\))?(.*)$/,
+      );
+      if (!match) {
+        errors.push(`Malformed @import at styles.css:${line}: ${node.params}`);
+        continue;
+      }
+      const spec = match[1];
+      const trailing = match[2].trim();
+      const partialMatch = spec.match(/^\.\/styles\/([^/]+\.css)$/);
+      if (!partialMatch) {
+        errors.push(`@import "${spec}" at styles.css:${line} must reference "./styles/<partial>.css".`);
+        continue;
+      }
+      const partialName = partialMatch[1];
+      if (seenImports.has(partialName)) {
+        errors.push(`Duplicate @import "./styles/${partialName}" at styles.css:${line}.`);
+      }
+      seenImports.add(partialName);
+
+      const layerMatch = trailing.match(/^layer\(\s*([a-zA-Z0-9_-]+)\s*\)$/);
+      if (!layerMatch) {
+        errors.push(`Unlayered @import "${spec}" at styles.css:${line}; add explicit layer(<name>).`);
+        continue;
+      }
+      const layerName = layerMatch[1];
+      const layerIdx = REQUIRED_CSS_LAYERS.indexOf(layerName);
+      if (layerIdx === -1) {
+        errors.push(`Unknown layer "${layerName}" on @import "${spec}" at styles.css:${line}.`);
+        continue;
+      }
+      if (layerIdx < maxLayerIdx) {
+        errors.push(
+          `Out-of-order layer(${layerName}) on "${spec}" at styles.css:${line}; expected layer rank >= ${REQUIRED_CSS_LAYERS[maxLayerIdx]}.`,
+        );
+      } else {
+        maxLayerIdx = layerIdx;
+      }
+      imports.push(partialName);
+      layers.push(layerName);
+      continue;
+    }
+
+    errors.push(`Unexpected top-level statement "@${node.name || node.type}" in styles.css:${node.source?.start?.line ?? 1}.`);
+  }
+
+  if (declaredLayerOrder === null) {
+    errors.push(`styles.css must declare "@layer ${REQUIRED_CSS_LAYERS.join(", ")};" before @import statements.`);
+  }
+  if (layers.length > 0 && layers[layers.length - 1] !== "responsive") {
+    errors.push(`Final @import in styles.css must belong to layer(responsive).`);
+  }
+
+  const normalizedDisk = styleFilesOnDisk.filter((f) => f.endsWith(".css"));
+  for (const file of normalizedDisk) {
+    if (!seenImports.has(file)) {
+      errors.push(`Orphan CSS partial "src/styles/${file}" is not imported in styles.css.`);
+    }
+  }
+  if (normalizedDisk.length > 0) {
+    const diskSet = new Set(normalizedDisk);
+    for (const file of imports) {
+      if (!diskSet.has(file)) {
+        errors.push(`styles.css imports missing partial "src/styles/${file}".`);
+      }
+    }
+  }
+
+  return { errors, imports, layers };
 }
 
 function addTokensFromText(text, targetSet) {
@@ -190,6 +337,12 @@ function parseVarUsages(value) {
 }
 
 function main() {
+  const manifestText = fs.readFileSync(ENTRY_CSS, "utf8");
+  const styleDiskFiles = fs.existsSync(STYLES_DIR)
+    ? fs.readdirSync(STYLES_DIR).filter((f) => f.endsWith(".css"))
+    : [];
+  const manifestCheck = validateStylesheetManifest(manifestText, styleDiskFiles);
+
   const cssFiles = loadCssGraph(ENTRY_CSS);
   const { allStringTokens, dynamicPrefixes, dynamicSuffixes, inlineDefinedVars } = collectProdTokens();
 
@@ -299,6 +452,14 @@ function main() {
 
   let failed = false;
 
+  if (manifestCheck.errors.length > 0) {
+    failed = true;
+    console.error(`\n[css:audit] ERROR: ${manifestCheck.errors.length} manifest/@layer violation(s):`);
+    for (const msg of manifestCheck.errors) {
+      console.error(`  - ${msg}`);
+    }
+  }
+
   if (undefinedKeyframes.length > 0) {
     failed = true;
     console.error(`\n[css:audit] ERROR: ${undefinedKeyframes.length} undefined @keyframes reference(s):`);
@@ -328,7 +489,9 @@ function main() {
     process.exit(1);
   }
 
-  console.log("[css:audit] OK — 0 undefined @keyframes, 0 unguarded undefined vars, 0 orphan classes.");
+  console.log("[css:audit] OK — 0 manifest errors, 0 undefined @keyframes, 0 unguarded undefined vars, 0 orphan classes.");
 }
 
-main();
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename)) {
+  main();
+}

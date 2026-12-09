@@ -20,7 +20,7 @@ import sys
 DEFAULT_CAPS: dict[str, int] = {
     "file_loc": 800,
     "python_function_loc": 150,
-    "css_file_loc": 1200,
+    "css_file_loc": 900,
 }
 
 DEFAULT_EXEMPT_FILES: dict[str, str] = {

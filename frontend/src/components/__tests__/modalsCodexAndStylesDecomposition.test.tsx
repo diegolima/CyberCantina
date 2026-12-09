@@ -432,63 +432,98 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
     expect(newCampHtml).toContain("Launch Campaign");
   });
 
-  it("verifies styles.css imports all 21 split partials in order, removes legacy monoliths, keeps every partial <= 1200 LOC, and keeps 15-responsive.css last", async () => {
+  it("verifies styles.css declares @layer ordering, imports all 45 split partials in order, removes legacy files, and keeps every partial <= 900 LOC", async () => {
     const nodeFsSpecifier = "node:fs";
     const fs = (await import(/* @vite-ignore */ nodeFsSpecifier)) as {
       readFileSync: (fileUrl: URL, encoding: "utf-8") => string;
       readdirSync: (dirUrl: URL) => string[];
     };
     const manifest = fs.readFileSync(new URL("../../styles.css", import.meta.url), "utf-8");
-    const imports = Array.from(manifest.matchAll(/@import\s+"\.\/styles\/([^"]+)";/g)).map(
-      (m) => m[1]
+    const layerDeclMatch = manifest.match(/^@layer\s+([^;]+);/m);
+    expect(layerDeclMatch?.[1].split(",").map((s) => s.trim())).toEqual([
+      "tokens",
+      "base",
+      "primitives",
+      "features",
+      "responsive",
+    ]);
+
+    const importMatches = Array.from(
+      manifest.matchAll(/@import\s+"\.\/styles\/([^"]+)"\s+layer\(([^)]+)\);/g)
     );
-    const expectedOrder = [
-      "00-tokens.css",
-      "01-base-and-shell.css",
-      "02-primitives.css",
-      "03-sidebar.css",
-      "04a-chat-stage-and-arrival.css",
-      "04b-choices-cognition-and-dice.css",
-      "04c-whispers-telemetry-and-routing.css",
-      "04d-prose-diagnostics.css",
-      "05a-composer-mentions-and-slash.css",
-      "05b-gm-talk-drawer.css",
-      "05c-gm-proposals-and-routing.css",
-      "06a-inspector-panel-and-lore.css",
-      "06b-map-links-stance-and-schedule.css",
-      "07a-modals-forms-and-auth.css",
-      "07b-guards-seed-and-add-character.css",
-      "08-notes.css",
-      "09a-providers-and-model-deck.css",
-      "09b-situational-routing.css",
-      "09c-model-config-wizard.css",
-      "09d-prose-samplers.css",
-      "10-home.css",
-      "11a-prompt-presets.css",
-      "11b-admin-messages.css",
-      "12a-world-codex-browser.css",
-      "12b-codex-character-and-mechanics.css",
-      "13a-parties-and-map-controls.css",
-      "13b-spatial-consistency-and-routines.css",
-      "13c-map-location-picker.css",
-      "13d-appointments.css",
-      "14a-branch-graph-and-bookmarks.css",
-      "14b-campaign-chapters.css",
-      "15-responsive.css",
+    const imports = importMatches.map((m) => m[1]);
+    const layers = importMatches.map((m) => m[2].trim());
+
+    const expectedEntries: Array<[string, string]> = [
+      ["00-tokens.css", "tokens"],
+      ["01-base-and-shell.css", "base"],
+      ["02-primitives.css", "primitives"],
+      ["03-sidebar.css", "features"],
+      ["04a-chat-stage-and-turns.css", "features"],
+      ["04e-arrival-and-pass-time.css", "features"],
+      ["04b-choices-cognition-and-dice.css", "features"],
+      ["04f-agent-pills-and-telemetry.css", "features"],
+      ["04c-whispers-and-context-health.css", "features"],
+      ["04g-turn-routing-popover.css", "features"],
+      ["04d-prose-diagnostics.css", "features"],
+      ["05a-composer-and-wand.css", "features"],
+      ["05d-mentions-and-slash.css", "features"],
+      ["05b-gm-talk-drawer.css", "features"],
+      ["05c-gm-proposals-and-routing.css", "features"],
+      ["06a-inspector-panel-and-lore.css", "features"],
+      ["06b-map-links-stance-and-schedule.css", "features"],
+      ["07a-modals-forms-and-auth.css", "features"],
+      ["07b-guards-seed-and-add-character.css", "features"],
+      ["07c-save-world-from-campaign.css", "features"],
+      ["08-notes.css", "features"],
+      ["09a-providers-deck.css", "features"],
+      ["09e-model-deck-and-pickers.css", "features"],
+      ["09b-situational-routing.css", "features"],
+      ["09c-model-config-wizard.css", "features"],
+      ["09f-model-wizard-reuse-and-pull.css", "features"],
+      ["09d-prose-samplers.css", "features"],
+      ["10-home.css", "features"],
+      ["11a-prompt-presets.css", "features"],
+      ["11c-admin-comms-banner.css", "features"],
+      ["11b-admin-messages.css", "features"],
+      ["12a-world-codex-browser.css", "features"],
+      ["12b-codex-character-and-mechanics.css", "features"],
+      ["13a-parties-and-map-search.css", "features"],
+      ["13e-map-canvas-controls.css", "features"],
+      ["13b-spatial-consistency.css", "features"],
+      ["13f-clock-routines.css", "features"],
+      ["13c-map-location-picker.css", "features"],
+      ["13d-appointments.css", "features"],
+      ["14a-story-and-branch-graph.css", "features"],
+      ["14c-bookmarks-and-major-events.css", "features"],
+      ["14b-campaign-chapters.css", "features"],
+      ["14d-chapter-markdown-and-editor.css", "features"],
+      ["15a-responsive-shell-and-mobile.css", "responsive"],
+      ["15b-responsive-phone-and-a11y.css", "responsive"],
     ];
-    expect(imports).toEqual(expectedOrder);
-    expect(imports[imports.length - 1]).toBe("15-responsive.css");
+
+    expect(imports).toEqual(expectedEntries.map(([name]) => name));
+    expect(layers).toEqual(expectedEntries.map(([, layer]) => layer));
+    expect(layers.slice(-2)).toEqual(["responsive", "responsive"]);
 
     const removedLegacy = [
       "04-chat-and-turns.css",
+      "04a-chat-stage-and-arrival.css",
+      "04c-whispers-telemetry-and-routing.css",
       "05-composer-and-slash.css",
+      "05a-composer-mentions-and-slash.css",
       "06-inspector-and-lore.css",
       "07-modals-and-forms.css",
       "09-providers-and-models.css",
+      "09a-providers-and-model-deck.css",
       "11-prompts-and-admin.css",
       "12-world-codex.css",
       "13-parties-and-map-search.css",
+      "13a-parties-and-map-controls.css",
+      "13b-spatial-consistency-and-routines.css",
       "14-story-and-bookmarks.css",
+      "14a-branch-graph-and-bookmarks.css",
+      "15-responsive.css",
     ];
     const filesOnDisk = fs
       .readdirSync(new URL("../../styles/", import.meta.url))
@@ -496,13 +531,56 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
     for (const legacy of removedLegacy) {
       expect(filesOnDisk).not.toContain(legacy);
     }
-    for (const partial of expectedOrder) {
+    for (const [partial] of expectedEntries) {
       expect(filesOnDisk).toContain(partial);
       const loc = fs
         .readFileSync(new URL(`../../styles/${partial}`, import.meta.url), "utf-8")
-        .split("\n").length;
-      expect(loc).toBeLessThanOrEqual(1200);
+        .replace(/\r?\n$/, "")
+        .split(/\r?\n/).length;
+      expect(loc).toBeLessThanOrEqual(900);
     }
+
+    const auditScriptSpecifier = "../../../scripts/audit-css.mjs";
+    const { validateStylesheetManifest } = (await import(
+      /* @vite-ignore */ auditScriptSpecifier
+    )) as {
+      validateStylesheetManifest: (
+        manifestCss: string,
+        styleFilesOnDisk?: string[]
+      ) => { errors: string[]; imports: string[]; layers: string[] };
+    };
+
+    expect(validateStylesheetManifest(manifest, filesOnDisk).errors).toEqual([]);
+    expect(
+      validateStylesheetManifest(
+        `@import "./styles/00-tokens.css" layer(tokens);\n@import "./styles/15a.css" layer(responsive);`,
+        ["00-tokens.css", "15a.css"]
+      ).errors.length
+    ).toBeGreaterThan(0);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/00-tokens.css";`,
+        ["00-tokens.css"]
+      ).errors.length
+    ).toBeGreaterThan(0);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/15a.css" layer(responsive);\n@import "./styles/01.css" layer(base);`,
+        ["15a.css", "01.css"]
+      ).errors.length
+    ).toBeGreaterThan(0);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\nbody { color: red; }\n@import "./styles/15a.css" layer(responsive);`,
+        ["15a.css"]
+      ).errors.length
+    ).toBeGreaterThan(0);
+    expect(
+      validateStylesheetManifest(
+        `@layer tokens, base, primitives, features, responsive;\n@import "./styles/15a.css" layer(responsive);`,
+        ["15a.css", "orphan.css"]
+      ).errors.length
+    ).toBeGreaterThan(0);
   });
 
   it("extractErrorMessage safely handles Error instances, plain message objects, and non-error values", () => {

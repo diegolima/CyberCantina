@@ -1,0 +1,251 @@
+/* ------------------------------------------------------------------ */
+/* Situational Routing Pill, Popover, Context Health & Retry Menu     */
+/* ------------------------------------------------------------------ */
+
+.turn-model-pill--routed {
+  border-color: var(--violet-border);
+}
+
+.turn-model-pill-route-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding-left: 5px;
+  border-left: 1px solid var(--border-glass-strong);
+  color: var(--violet-fg);
+  font-size: 0.67rem;
+  font-weight: 600;
+}
+
+.turn-model-popover-routing {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.turn-model-popover-routing-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--violet-fg);
+  margin-bottom: 2px;
+}
+
+.turn-model-popover-routing-note {
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.turn-model-popover-routing-note--warn {
+  color: var(--amber-fg);
+}
+
+.turn-retry-route-anchor {
+  position: relative;
+}
+
+.turn-retry-route-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  min-width: 220px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-glass-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  padding: 5px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.turn-retry-route-item {
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.turn-retry-route-item:hover {
+  background: var(--violet-bg-subtle);
+  border-color: var(--violet-border-subtle);
+}
+
+.turn-retry-route-item strong {
+  font-size: 0.77rem;
+}
+
+.turn-retry-route-item span {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.routing-live-badge {
+  background: var(--violet-bg-subtle);
+  border-color: var(--violet-border-subtle);
+  color: var(--violet-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.routing-live-badge--warn {
+  background: var(--amber-bg-subtle);
+  border-color: var(--amber-border-subtle);
+  color: var(--amber-fg);
+}
+
+.context-health-routing-card {
+  border: 1px solid var(--violet-border-subtle);
+  background: var(--violet-bg-subtle);
+  border-radius: 10px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.context-health-routing-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+.context-health-routing-chip {
+  font-size: 0.7rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-dark-med);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-soft);
+}
+
+.context-health-routing-sub {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.context-health-routing-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--amber-fg);
+}
+
+.context-health-routing-card--compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.context-health-routing-link-btn {
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  color: var(--violet-fg);
+  border-color: var(--violet-border-subtle);
+}
+
+.context-health-routing-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--text-soft);
+}
+
+.context-health-routing-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-dark-soft);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.context-health-routing-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.context-health-routing-scores-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.context-health-routing-score-row {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-dark-soft);
+}
+
+.context-health-routing-score-row.is-winner {
+  border-color: var(--violet-border);
+  background: var(--violet-bg-subtle);
+}
+
+.context-health-routing-score-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.context-health-routing-winner-badge {
+  background: var(--violet-bg);
+  border-color: var(--violet-border);
+  color: var(--violet-fg);
+}
+
+.context-health-routing-bar-track {
+  position: relative;
+  overflow: visible;
+}
+
+.context-health-routing-threshold-marker {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--text-muted);
+  border-radius: 1px;
+  transform: translateX(-1px);
+}
+
+.turn-model-popover-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.turn-model-popover-routing-btn {
+  color: var(--violet-fg);
+  border-color: var(--violet-border-subtle);
+}

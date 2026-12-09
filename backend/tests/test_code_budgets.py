@@ -44,7 +44,7 @@ def _write_baseline(
 ) -> Path:
     baseline_path = root / "scripts" / "code_budget_baseline.json"
     payload = {
-        "caps": {"file_loc": 800, "python_function_loc": 150, "css_file_loc": 1200},
+        "caps": {"file_loc": 800, "python_function_loc": 150, "css_file_loc": 900},
         "exempt_files": exempt or {},
         "files": files or {},
         "python_functions": py_fns or {},
@@ -78,11 +78,11 @@ def test_file_function_and_css_caps_and_exclusions(tmp_path: Path) -> None:
     _write_lines(root / "frontend" / "src" / "comp.test.ts", ["export const c = 1;"] * 950)
     # 300-LOC TSX component is valid (no strict function-LOC cap on .tsx)
     _write_lines(root / "frontend" / "src" / "App.tsx", ["export function App() { return null; }"] + ["// pad"] * 299)
-    _write_lines(root / "frontend" / "src" / "styles.css", ["body {}"] * 1200)
+    _write_lines(root / "frontend" / "src" / "styles.css", ["body {}"] * 900)
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check"]) == 0
 
-    # Root styles.css > 1200 triggers failure
-    _write_lines(root / "frontend" / "src" / "styles.css", ["body {}"] * 1201)
+    # Root styles.css > 900 triggers failure
+    _write_lines(root / "frontend" / "src" / "styles.css", ["body {}"] * 901)
     assert mod.main(["--repo-root", str(root), "--baseline", str(baseline), "--check"]) == 1
     _write_lines(root / "frontend" / "src" / "styles.css", ["body {}"] * 100)
 
@@ -188,7 +188,7 @@ def test_missing_malformed_tampered_caps_and_path_traversal_fail(tmp_path: Path)
     tampered.write_text(
         json.dumps(
             {
-                "caps": {"file_loc": 5000, "python_function_loc": 150, "css_file_loc": 1200},
+                "caps": {"file_loc": 5000, "python_function_loc": 150, "css_file_loc": 900},
                 "exempt_files": {},
                 "files": {},
                 "python_functions": {},
