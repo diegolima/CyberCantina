@@ -273,6 +273,89 @@ describe("remoteProviderDriver", () => {
     expect(payloads[2].reasoning).toEqual({ effort: "low", exclude: true });
     expect(payloads[3].reasoning).toEqual({ exclude: true });
     expect("reasoning" in payloads[4]).toBe(false);
+
+    // 3. Unrelated 400 does NOT strip reasoning; "thinking" phrasing triggers step-down;
+    //    compound 400 (stream_options + 4 reasoning steps + cache_control + 3 sampler tiers) fits in retryAttempt < 9
+    const fetchUnrelated = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "invalid model id" }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchUnrelated);
+    await expect(
+      runRemoteProviderChat(
+        {
+          type: "llm.request",
+          request_id: "r-or-unrelated",
+          driver: "openrouter",
+          provider_id: "prov_or",
+          mode: "complete",
+          base_url: "https://openrouter.ai/api/v1",
+          model: "custom/bad-model",
+          messages: [{ role: "user", content: "hi" }],
+          options: { temperature: 0.7, max_tokens: 512, disable_reasoning: true },
+        },
+        "sk-or-live",
+        () => {}
+      )
+    ).rejects.toBeInstanceOf(RemoteDriverError);
+    expect(fetchUnrelated).toHaveBeenCalledTimes(1);
+
+    const fetchCompound = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if ("stream_options" in body) {
+        return new Response(JSON.stringify({ error: "Unsupported parameter: stream_options" }), { status: 400 });
+      }
+      if ("reasoning" in body) {
+        return new Response(JSON.stringify({ error: "Thinking budget cannot be 0" }), { status: 400 });
+      }
+      if (Array.isArray(body?.messages?.[0]?.content)) {
+        return new Response(JSON.stringify({ error: "cache_control must be a string" }), { status: 400 });
+      }
+      if ("dry_multiplier" in body) {
+        return new Response(JSON.stringify({ error: "dry_multiplier unsupported" }), { status: 422 });
+      }
+      if ("min_p" in body || "repetition_penalty" in body) {
+        return new Response(JSON.stringify({ error: "min_p unsupported" }), { status: 400 });
+      }
+      if ("frequency_penalty" in body) {
+        return new Response(JSON.stringify({ error: "frequency_penalty unsupported" }), { status: 422 });
+      }
+      return new Response(okStream(), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchCompound);
+    const resCompound = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-or-compound",
+        driver: "openrouter",
+        provider_id: "prov_or",
+        mode: "stream",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "anthropic/claude-sonnet-4",
+        messages: [
+          { role: "system", content: "Static" },
+          { role: "user", content: "hi" },
+        ],
+        options: {
+          temperature: 0.7,
+          max_tokens: 512,
+          disable_reasoning: true,
+          prompt_cache_ttl: "1h",
+          cache_breakpoints: [0],
+          samplers: {
+            dry_multiplier: 0.5,
+            dry_base: 1.75,
+            dry_allowed_length: 2,
+            min_p: 0.05,
+            repeat_penalty: 1.05,
+            frequency_penalty: 0.1,
+          },
+        },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(resCompound.content).toBe("Neon OK");
+    expect(fetchCompound).toHaveBeenCalledTimes(9);
   });
 
   it("throws RemoteDriverError on OpenRouter 401", async () => {

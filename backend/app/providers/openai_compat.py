@@ -434,7 +434,9 @@ class _ReasoningObjectOpenAICompatProvider(OpenAICompatProvider):
         error_text_lower: str,
         attempt: int,
     ) -> dict[str, Any] | None:
-        if "reasoning" in payload and ("reasoning" in error_text_lower or "effort" in error_text_lower):
+        if "reasoning" in payload and any(
+            marker in error_text_lower for marker in ("reasoning", "effort", "thinking")
+        ):
             retry = dict(payload)
             reasoning_cfg = payload.get("reasoning")
             effort = (

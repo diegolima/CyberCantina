@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 
 from fastapi import Depends, HTTPException
 from fastapi.responses import StreamingResponse
+import httpx
 from pydantic import BaseModel
 
 from app.auth import get_current_user
@@ -23,7 +25,7 @@ from app.engine.chapter_novelizer import (
     stream_chapter_novelization,
 )
 from app.engine.chapter_routing import build_chapter_default_execution
-from app.engine.llm_client import ContentFilterBlockedError, llm_client
+from app.engine.llm_client import ContentFilterBlockedError, EmptyTruncatedOutputError, llm_client
 from app.engine.model_router import (
     ResolvedRouteExecution,
     StrictRoutingUnavailableError,
@@ -92,6 +94,26 @@ SSE_KEEPALIVE_INTERVAL_SECONDS = DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS
 
 def _sse_packet(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _persist_chapter_error(
+    repo: object,
+    campaign_id: str,
+    chapter_id: str,
+    msg: str,
+    *,
+    novel_prose: str | None = None,
+) -> None:
+    kwargs: dict[str, object] = {"status": "error", "error_message": msg}
+    if novel_prose is not None:
+        kwargs["novel_prose"] = novel_prose
+    async with campaign_turn_lock(campaign_id):
+        await asyncio.to_thread(
+            repo.update_campaign_chapter_generation,  # type: ignore[attr-defined]
+            campaign_id,
+            chapter_id,
+            **kwargs,
+        )
 
 
 def _resolve_chapter_profile_with_ceiling(eff: object, route_exec: ResolvedRouteExecution, repo: object):
@@ -368,64 +390,67 @@ async def stream_campaign_chapter_generation(
 
             for ch_attempt in range(2):
                 try:
-                    async for evt in stream_chapter_novelization(
-                        turn_slice,
-                        bundle,
-                        world_name=world.name,
-                        chapter_number=chapter.chapter_number,
-                        chapter_profile=chapter_profile,
-                        clerk_profile=route_exec.clerk_profile,
-                        chapter_max_tokens=eff.chapter_max_tokens,
-                        resolved_prompts=resolved_prompts,
-                        pov_mode=req.pov_mode,
-                        length_preset=req.length_preset,
-                        steering_note=req.steering_note,
-                        routing_prompt_addendum=route_exec.prompt_addendum,
-                        existing_title=chapter.title,
-                        keep_existing_title=keep_title,
-                        llm=active_llm,
-                    ):
-                        ev_type = evt.get("event")
-                        if ev_type == "phase":
-                            yield _sse_packet("phase", dict(evt))
-                        elif ev_type == "delta":
-                            delta_text = str(evt.get("text") or "")
-                            if delta_text:
-                                streamed_parts.append(delta_text)
-                                yield _sse_packet("token", {"text": delta_text})
-                        elif ev_type == "metadata":
-                            if not keep_title:
-                                final_title = str(evt.get("title") or final_title)
-                            final_summary = str(evt.get("summary") or final_summary)
-                            yield _sse_packet("metadata", {"title": final_title, "summary": final_summary})
-                        elif ev_type == "complete":
-                            final_prose = str(evt.get("novel_prose") or "".join(streamed_parts)).strip()
-                            async with campaign_turn_lock(campaign_id):
-                                await asyncio.to_thread(
-                                    repo.update_campaign_chapter_generation,
-                                    campaign_id,
-                                    chapter_id,
-                                    status="ready",
-                                    title=final_title,
-                                    summary=final_summary,
-                                    novel_prose=final_prose,
-                                    clear_error=True,
-                                    user_edited=False,
-                                    prose_model_name=chapter_profile.model,
+                    async with contextlib.aclosing(
+                        stream_chapter_novelization(
+                            turn_slice,
+                            bundle,
+                            world_name=world.name,
+                            chapter_number=chapter.chapter_number,
+                            chapter_profile=chapter_profile,
+                            clerk_profile=route_exec.clerk_profile,
+                            chapter_max_tokens=eff.chapter_max_tokens,
+                            resolved_prompts=resolved_prompts,
+                            pov_mode=req.pov_mode,
+                            length_preset=req.length_preset,
+                            steering_note=req.steering_note,
+                            routing_prompt_addendum=route_exec.prompt_addendum,
+                            existing_title=chapter.title,
+                            keep_existing_title=keep_title,
+                            llm=active_llm,
+                        )
+                    ) as ch_stream:
+                        async for evt in ch_stream:
+                            ev_type = evt.get("event")
+                            if ev_type == "phase":
+                                yield _sse_packet("phase", dict(evt))
+                            elif ev_type == "delta":
+                                delta_text = str(evt.get("text") or "")
+                                if delta_text:
+                                    streamed_parts.append(delta_text)
+                                    yield _sse_packet("token", {"text": delta_text})
+                            elif ev_type == "metadata":
+                                if not keep_title:
+                                    final_title = str(evt.get("title") or final_title)
+                                final_summary = str(evt.get("summary") or final_summary)
+                                yield _sse_packet("metadata", {"title": final_title, "summary": final_summary})
+                            elif ev_type == "complete":
+                                final_prose = str(evt.get("novel_prose") or "".join(streamed_parts)).strip()
+                                async with campaign_turn_lock(campaign_id):
+                                    await asyncio.to_thread(
+                                        repo.update_campaign_chapter_generation,
+                                        campaign_id,
+                                        chapter_id,
+                                        status="ready",
+                                        title=final_title,
+                                        summary=final_summary,
+                                        novel_prose=final_prose,
+                                        clear_error=True,
+                                        user_edited=False,
+                                        prose_model_name=chapter_profile.model,
+                                    )
+                                    updated_bundle = await asyncio.to_thread(
+                                        repo.get_campaign_state_bundle,
+                                        campaign_id,
+                                        owner_id=current_user.id,
+                                    )
+                                completed = True
+                                yield _sse_packet(
+                                    "done",
+                                    {
+                                        "chapter_id": chapter_id,
+                                        "bundle": updated_bundle.model_dump(),
+                                    },
                                 )
-                                updated_bundle = await asyncio.to_thread(
-                                    repo.get_campaign_state_bundle,
-                                    campaign_id,
-                                    owner_id=current_user.id,
-                                )
-                            completed = True
-                            yield _sse_packet(
-                                "done",
-                                {
-                                    "chapter_id": chapter_id,
-                                    "bundle": updated_bundle.model_dump(),
-                                },
-                            )
                     break
                 except ContentFilterBlockedError:
                     if (
@@ -458,14 +483,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(exc.reason_code),
             )
             msg = format_strict_routing_user_message(exc.rule_name, exc.reason_code)
-            async with campaign_turn_lock(campaign_id):
-                await asyncio.to_thread(
-                    repo.update_campaign_chapter_generation,
-                    campaign_id,
-                    chapter_id,
-                    status="error",
-                    error_message=msg,
-                )
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
             yield _sse_packet("error", {"detail": msg})
         except ContentFilterBlockedError:
             logger.warning(
@@ -474,14 +492,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(chapter_id),
             )
             msg = "The selected model's safety filter blocked this chapter. Choose another routing rule or configure a safety fallback rule."
-            async with campaign_turn_lock(campaign_id):
-                await asyncio.to_thread(
-                    repo.update_campaign_chapter_generation,
-                    campaign_id,
-                    chapter_id,
-                    status="error",
-                    error_message=msg,
-                )
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
             yield _sse_packet("error", {"detail": msg})
         except asyncio.CancelledError:
             partial = "".join(streamed_parts).strip()
@@ -502,14 +513,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(campaign_id),
             )
             msg = "Browser inference relay is not connected. Keep this browser tab open and check your provider in Profile."
-            async with campaign_turn_lock(campaign_id):
-                await asyncio.to_thread(
-                    repo.update_campaign_chapter_generation,
-                    campaign_id,
-                    chapter_id,
-                    status="error",
-                    error_message=msg,
-                )
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
             yield _sse_packet("error", {"detail": msg})
         except RelayRemoteError as exc:
             logger.warning(
@@ -518,14 +522,7 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(campaign_id),
             )
             msg = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
-            async with campaign_turn_lock(campaign_id):
-                await asyncio.to_thread(
-                    repo.update_campaign_chapter_generation,
-                    campaign_id,
-                    chapter_id,
-                    status="error",
-                    error_message=msg,
-                )
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
             yield _sse_packet("error", {"detail": msg})
         except ProviderUnavailableError as exc:
             logger.warning(
@@ -534,14 +531,26 @@ async def stream_campaign_chapter_generation(
                 sanitize_log_value(campaign_id),
             )
             msg = "The configured Prose LLM provider is unavailable. Check your provider settings."
-            async with campaign_turn_lock(campaign_id):
-                await asyncio.to_thread(
-                    repo.update_campaign_chapter_generation,
-                    campaign_id,
-                    chapter_id,
-                    status="error",
-                    error_message=msg,
-                )
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
+            yield _sse_packet("error", {"detail": msg})
+        except EmptyTruncatedOutputError as exc:
+            logger.warning(
+                "Chapter generation exhausted max_tokens (%d) for campaign '%s' model '%s'",
+                exc.max_tokens,
+                sanitize_log_value(campaign_id),
+                sanitize_log_value(exc.model),
+            )
+            msg = exc.user_message
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
+            yield _sse_packet("error", {"detail": msg})
+        except (httpx.TimeoutException, TimeoutError):
+            logger.warning(
+                "Chapter generation timed out for campaign '%s' chapter '%s'",
+                sanitize_log_value(campaign_id),
+                sanitize_log_value(chapter_id),
+            )
+            msg = "Chapter generation timed out waiting for the model provider. Try again or increase the model timeout."
+            await _persist_chapter_error(repo, campaign_id, chapter_id, msg)
             yield _sse_packet("error", {"detail": msg})
         except Exception as exc:
             if settings.allow_offline_fallback and not streamed_parts and not completed:
@@ -578,15 +587,13 @@ async def stream_campaign_chapter_generation(
             )
             msg = "Chapter generation failed. Check your model provider or edit the chapter manually."
             partial = "".join(streamed_parts).strip()
-            async with campaign_turn_lock(campaign_id):
-                await asyncio.to_thread(
-                    repo.update_campaign_chapter_generation,
-                    campaign_id,
-                    chapter_id,
-                    status="error",
-                    novel_prose=partial if len(partial) >= 80 else chapter.novel_prose,
-                    error_message=msg,
-                )
+            await _persist_chapter_error(
+                repo,
+                campaign_id,
+                chapter_id,
+                msg,
+                novel_prose=partial if len(partial) >= 80 else chapter.novel_prose,
+            )
             yield _sse_packet("error", {"detail": msg})
         finally:
             relay_tab_context.reset(tab_tok)

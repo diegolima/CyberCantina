@@ -1404,7 +1404,7 @@ export async function runRemoteProviderChat(
           `Provider model '${req.model}' does not support native tools.`
         );
       }
-      for (let retryAttempt = 0; retryAttempt < 7 && (resp.status === 400 || resp.status === 422); retryAttempt += 1) {
+      for (let retryAttempt = 0; retryAttempt < 9 && (resp.status === 400 || resp.status === 422); retryAttempt += 1) {
         let nextPayload: Record<string, unknown> | null = null;
         if ("stream_options" in activePayload && errLower.includes("stream_options")) {
           const stripped = { ...activePayload };

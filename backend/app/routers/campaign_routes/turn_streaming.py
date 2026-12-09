@@ -190,12 +190,13 @@ async def stream_campaign_turn(
 
     async def _sse_generator() -> AsyncIterator[str]:
         try:
-            async for packet in exec_stream_fn(
-                campaign_id, req, owner_id=current_user.id
-            ):
-                ev_name = packet["event"]
-                payload = json.dumps(packet["data"])
-                yield f"event: {ev_name}\ndata: {payload}\n\n"
+            async with contextlib.aclosing(
+                exec_stream_fn(campaign_id, req, owner_id=current_user.id)
+            ) as stream:
+                async for packet in stream:
+                    ev_name = packet["event"]
+                    payload = json.dumps(packet["data"])
+                    yield f"event: {ev_name}\ndata: {payload}\n\n"
         except asyncio.CancelledError:
             return
         except Exception as exc:

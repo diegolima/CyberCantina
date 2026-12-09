@@ -25,7 +25,9 @@ export function nextReasoningFallbackPayload(
 ): Record<string, unknown> | null {
   if (
     !("reasoning" in activePayload) ||
-    (!errTextLower.includes("reasoning") && !errTextLower.includes("effort"))
+    (!errTextLower.includes("reasoning") &&
+      !errTextLower.includes("effort") &&
+      !errTextLower.includes("thinking"))
   ) {
     return null;
   }

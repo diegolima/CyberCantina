@@ -140,7 +140,7 @@ async def complete_text_openai(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
         attempt = 0
-        while resp.status_code in (400, 422) and attempt < 7:
+        while resp.status_code in (400, 422) and attempt < 9:
             if _is_safety_http_error(resp.status_code, resp.text):
                 raise ContentFilterBlockedError(
                     f"http_{resp.status_code}",
@@ -270,7 +270,7 @@ async def complete_with_tools_openai(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
         attempt = 0
-        while resp.status_code == 400 and attempt < 6:
+        while resp.status_code in (400, 422) and attempt < 6:
             err_lower = resp.text.lower()
             if _is_tools_unsupported_error_text(err_lower):
                 raise ToolsUnsupportedError(
@@ -594,7 +594,7 @@ async def stream_chat_openai(
     bad_request_attempt = 0
 
     async with adapter.request_semaphore(headers):
-        for attempt in range(8):
+        for attempt in range(10):
             try:
                 stream_ok = False
                 async with client.stream(
@@ -637,5 +637,5 @@ async def stream_chat_openai(
             except (ContentFilterBlockedError, EmptyTruncatedOutputError):
                 raise
             except Exception:
-                if attempt == 7 or not is_oai_compat(target.provider_type):
+                if attempt == 9 or not is_oai_compat(target.provider_type):
                     raise
