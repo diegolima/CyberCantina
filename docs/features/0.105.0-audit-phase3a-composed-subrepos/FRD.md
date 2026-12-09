@@ -1,17 +1,17 @@
 ---
 feature: audit-phase3a-composed-subrepos
-target_version: TBD
+target_version: 0.105.0
 epic: engineering-hardening-and-guardrails
 github_issue: 20
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-09
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 3A: `CantinaRepository` Composed Domain Sub-Repositories (`F5`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.105.0`)  
 **Epic:** [engineering-hardening-and-guardrails](../../epics/engineering-hardening-and-guardrails.md)  
 **GitHub Issue:** [#20](https://github.com/diegolima/CyberCantina/issues/20)
 

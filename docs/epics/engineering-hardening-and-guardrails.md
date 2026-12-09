@@ -1,7 +1,7 @@
 ---
 epic: engineering-hardening-and-guardrails
 status: active
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 github_project: https://github.com/users/diegolima/projects/2
 github_milestone: https://github.com/diegolima/CyberCantina/milestone/4
 ---
@@ -74,7 +74,7 @@ Every child feature under this epic must preserve these contracts:
 | 3 | Phase 2B: Campaign Route Guardrails & `AppDomainError` (`F3` Part 1) | #1 | `completed` | [#17](https://github.com/diegolima/CyberCantina/issues/17) | [0.102.0-audit-phase2b-campaign-route-guardrails](../features/0.102.0-audit-phase2b-campaign-route-guardrails/) | Typed `AppDomainError` + global FastAPI handler + facade-safe `require_owned_campaign` / `owned_campaign_turn_lock` helpers across campaign routers. |
 | 4 | Phase 2C: Backend Static Typing (`pyright`) & Expanded `ruff` (`F1`) | #1 | `completed` | [#18](https://github.com/diegolima/CyberCantina/issues/18) | [0.103.0-audit-phase2c-backend-typing-and-ruff](../features/0.103.0-audit-phase2c-backend-typing-and-ruff/) | Staged `pyright` on leaf/non-mixin packages (`app/schemas`, `app/providers`, `app/engine/movement`, `app/security`) and incremental `ruff` (`B`, `UP`, `SIM`, `ASYNC`, `RUF`, selective `S`). |
 | 5 | Phase 2D: Non-Campaign Router Error Hygiene Sweep (`F3` Part 2) | #3 | `completed` | [#19](https://github.com/diegolima/CyberCantina/issues/19) | [0.104.0-audit-phase2d-non-campaign-router-errors](../features/0.104.0-audit-phase2d-non-campaign-router-errors/) | Burn down remaining `detail=str(exc)` across `worlds.py`, `characters.py`, `auth.py`, `prompts.py`, `providers.py`, `themes.py`, `media.py`, `personas.py`, `admin_housekeeping.py`, `admin_messages.py`, `settings.py`, and `dependencies.py` to `0`. |
-| 6 | Phase 3A: `CantinaRepository` Composed Domain Sub-Repositories (`F5`) | #4 | `planned` | [#20](https://github.com/diegolima/CyberCantina/issues/20) | `TBD` | Incremental composition of domain sub-repositories sharing a `ConnectionManager` / `*_conn` transaction helper behind `CantinaRepository` forwarding facades. |
+| 6 | Phase 3A: `CantinaRepository` Composed Domain Sub-Repositories (`F5`) | #4 | `completed` | [#20](https://github.com/diegolima/CyberCantina/issues/20) | [0.105.0-audit-phase3a-composed-subrepos](../features/0.105.0-audit-phase3a-composed-subrepos/) | Incremental composition of domain sub-repositories sharing a `ConnectionManager` / `*_conn` transaction helper behind `CantinaRepository` forwarding facades. |
 | 7 | Phase 3B: World Sheet Dirty-State & Save Registry (`F6`) | #2 | `planned` | [#21](https://github.com/diegolima/CyberCantina/issues/21) | `TBD` | Replace scattered `saveHandleRef` chains in `WorldInspectorModal` with a modal-scoped dirty/save registry + Codex item-switch leave guard. |
 | 8 | Phase 3C: CSS Cascade Layers & Oversized Partial Splits (`F7`) | #1 | `planned` | [#22](https://github.com/diegolima/CyberCantina/issues/22) | `TBD` | Split remaining `>900` LOC CSS partials (`15-responsive.css`, etc.) and adopt atomic `@layer` ordering across `styles.css`. |
 

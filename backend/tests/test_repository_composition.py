@@ -12,9 +12,11 @@ from types import SimpleNamespace
 import pytest
 
 from app.db.connection import ConnectionManager
+from app.db.provider_store import ProviderStore
 from app.db.repository import CantinaRepository
 from app.db.subrepos import (
     AdminMessagesRepo,
+    ChapterBoundaryConflictError,
     ChaptersRepo,
     ChloromancerRepo,
     ComposedRepoFacade,
@@ -28,8 +30,8 @@ from app.db.subrepos import (
 from app.prompts import PRESET_FACTORY_DEFAULT_PROMPTS, PRESET_PROMPT_KEYS, SYSTEM_PROMPT_KEYS
 from app.schemas.auth import UserModelSettingsPayload
 from app.schemas.theme import THEME_BACKGROUND_SLOTS, ThemeConfig
-from app.schemas.turn import CampaignRecord, CampaignStateBundle, TurnNodeRecord
-from app.schemas.world import WorldGlobalRules
+from app.schemas.world import LocationNodeDraft, WorldGlobalRules, WorldWizardDraft
+from tests.factories import seed_character
 
 BACKEND_APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
@@ -62,8 +64,14 @@ def test_connection_manager_pragmas_close_and_atomic_rollback(tmp_path: Path) ->
     with pytest.raises(sqlite3.ProgrammingError):
         conn.execute("SELECT 1")
 
+    with ProviderStore(db_path=str(db_file))._connect() as pconn:
+        assert str(pconn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+        assert pconn.execute("PRAGMA synchronous").fetchone()[0] == 1
+
     for immediate in (False, True):
         with mgr.transaction(immediate=immediate) as tx:
+            # Verify BEGIN IMMEDIATE eagerly acquires transaction state before any DML.
+            assert tx.in_transaction is immediate
             tx.execute("INSERT INTO t_parent (id) VALUES (?)", (10 if immediate else 1,))
         with pytest.raises(RuntimeError, match="boom"), mgr.transaction(immediate=immediate) as tx_fail:
             tx_fail.execute("INSERT INTO t_parent (id) VALUES (?)", (20 if immediate else 2,))
@@ -74,8 +82,60 @@ def test_connection_manager_pragmas_close_and_atomic_rollback(tmp_path: Path) ->
         expected = [1] if not immediate else [1, 10]
         assert ids == expected
 
+    class _AbortBase(BaseException):
+        pass
+
+    with pytest.raises(_AbortBase), mgr.transaction(immediate=True) as tx_base:
+        tx_base.execute("INSERT INTO t_parent (id) VALUES (?)", (30,))
+        raise _AbortBase("base_abort")
+
+    with pytest.raises(RuntimeError, match="before_dml"), mgr.transaction(immediate=False) as tx_clean:
+        assert tx_clean.in_transaction is False
+        raise RuntimeError("before_dml")
+
+    with mgr.connection() as check:
+        assert [r["id"] for r in check.execute("SELECT id FROM t_parent ORDER BY id").fetchall()] == [1, 10]
+
     before, after = mgr.vacuum_and_checkpoint_wal()
     assert before >= 0 and after >= 0
+
+
+def _seed_campaign_with_turn1(repo: CantinaRepository, owner_id: str) -> tuple[str, str, str]:
+    world = repo.create_world_from_draft(
+        WorldWizardDraft(
+            name="Composition World",
+            global_rules=WorldGlobalRules(genre="Noir", tone="Taut", setting_overview="Harbor."),
+            locations=[
+                LocationNodeDraft(
+                    key="dock", name="Dock", summary="Dock.", description="Dock.", is_starting_location=True
+                )
+            ],
+            edges=[],
+            lore_nodes=[],
+        ),
+        owner_id=owner_id,
+    )
+    char = seed_character(repo, owner_id=owner_id, world_id=world.id)
+    camp = repo.create_campaign(name="Test Camp", world_id=world.id, character_id=char.id, owner_id=owner_id)
+    root_id = camp.active_leaf_turn_id
+    assert root_id is not None
+    root = repo.get_turn_node(root_id)
+    t1 = repo.save_turn_node(
+        turn_id=f"t1_{camp.id}",
+        campaign_id=camp.id,
+        parent_turn_id=root_id,
+        depth_index=1,
+        user_message="Advance turn.",
+        actor_id=root.actor_id,
+        raw_prose="Rain falls over the dock.",
+        cognition=root.cognition,
+        pre_turn=root.pre_turn,
+        world_snapshot=root.world_snapshot,
+        character_state=root.character_state,
+        recalled_items=[],
+    )
+    repo.checkout_turn_branch(camp.id, t1.id)
+    return camp.id, root_id, t1.id
 
 
 def test_standalone_subrepos_without_cantina_repository(
@@ -136,8 +196,41 @@ def test_standalone_subrepos_without_cantina_repository(
     effective = presets.resolve_effective_prompts(user_id=user.id, is_admin=True)
     assert effective[sys_key] == "Custom override text"
 
+    camp_id, root_turn_id, t1_id = _seed_campaign_with_turn1(empty_repo, user.id)
     gm_chat = GmChatRepo(db)
-    assert gm_chat.list_all_gm_messages("camp_none") == []
+    user_msg, asst_msg = gm_chat.append_gm_message_pair(
+        campaign_id=camp_id,
+        anchor_turn_id=t1_id,
+        user_content="Check pacing",
+        user_mentions=[],
+        assistant_content="Steady tension.",
+        sources=[],
+    )
+    all_gm = gm_chat.list_all_gm_messages(camp_id)
+    branch_gm = gm_chat.list_gm_messages_for_branch(camp_id, {t1_id})
+    assert [m["id"] for m in all_gm] == [user_msg.id, asst_msg.id]
+    assert [m.id for m in branch_gm] == [user_msg.id, asst_msg.id]
+
+    bundle_checks: list[bool] = []
+
+    def _bundle_after_commit(cid: str, owner_id: str | None = None):
+        with db.connection() as probe:
+            bundle_checks.append(probe.in_transaction)
+        return empty_repo.get_campaign_state_bundle(cid, owner_id=owner_id)
+
+    chapters = ChaptersRepo(
+        db,
+        get_campaign=lambda cid, owner_id=None: empty_repo.get_campaign(cid, owner_id=owner_id),
+        get_branch_turn_chain=lambda lid, campaign_id=None: empty_repo.get_branch_turn_chain(
+            lid, campaign_id=campaign_id
+        ),
+        get_campaign_state_bundle=_bundle_after_commit,
+    )
+    created_chap, _bundle = chapters.create_campaign_chapter(
+        camp_id, t1_id, owner_id=user.id, title="Opening", summary="Dock arrival", generate=False
+    )
+    assert created_chap.start_turn_id == root_turn_id
+    assert bundle_checks == [False]
 
 
 def test_themes_post_commit_unlink_and_shared_conn_atomicity(
@@ -146,19 +239,38 @@ def test_themes_post_commit_unlink_and_shared_conn_atomicity(
     """Shared *_conn helpers borrow caller conn without closing, and unlink runs strictly post-commit."""
     user = empty_repo.create_user(username="conn_user")
     db = ConnectionManager(db_path=empty_repo.db_path, media_dir=empty_repo.media_dir)
-    unlinked: list[str] = []
-    themes = ThemesRepo(db, unlink_asset_file=lambda row: unlinked.append(str(row["id"])))
+    unlinked: list[tuple[str, int, int]] = []
 
-    theme = themes.create_user_theme(user.id, name="Asset Theme", config=ThemeConfig())
+    theme: ThemeConfig | None = None
+
+    def _verify_committed_then_unlink(row: sqlite3.Row) -> None:
+        with db.connection() as post_conn:
+            theme_left = post_conn.execute(
+                "SELECT COUNT(*) FROM user_themes WHERE id = ?", (deleted_theme_id,)
+            ).fetchone()[0]
+            asset_left = post_conn.execute(
+                "SELECT COUNT(*) FROM media_assets WHERE id = ?", (str(row["id"]),)
+            ).fetchone()[0]
+        unlinked.append((str(row["id"]), int(theme_left), int(asset_left)))
+
+    themes = ThemesRepo(db, unlink_asset_file=_verify_committed_then_unlink)
+
+    theme_rec = themes.create_user_theme(user.id, name="Asset Theme", config=ThemeConfig())
+    deleted_theme_id = theme_rec.id
+    _ = theme
     themes.set_theme_background_asset(
         user.id,
-        theme.id,
+        theme_rec.id,
         THEME_BACKGROUND_SLOTS[0],
         asset_id="asset_thm_1",
         filename="bg.webp",
         mime_type="image/webp",
         byte_size=128,
     )
+
+    camp_id, _root_id, t1_id = _seed_campaign_with_turn1(empty_repo, user.id)
+    branch_turns = empty_repo.get_branch_turn_chain(t1_id, campaign_id=camp_id)
+    assert len(branch_turns) >= 2
 
     chapters = ChaptersRepo(
         db,
@@ -173,20 +285,36 @@ def test_themes_post_commit_unlink_and_shared_conn_atomicity(
 
     with pytest.raises(RuntimeError, match="abort_shared_txn"), db.transaction(immediate=True) as shared_conn:
         assert themes.count_theme_asset_references(user.id, "asset_thm_1", conn=shared_conn) == 1
-        chapters.list_campaign_chapters_for_branch_conn(shared_conn, "nonexistent", [])
-        # Caller connection remains open across *_conn calls
+        assert chapters.list_campaign_chapters_for_branch_conn(shared_conn, camp_id, branch_turns) == []
+        # Caller connection stays open inside the same active transaction after non-empty *_conn query.
+        assert shared_conn.in_transaction is True
         assert shared_conn.execute("SELECT 1").fetchone()[0] == 1
         shared_conn.execute(
-            "DELETE FROM user_themes WHERE id = ? AND owner_id = ?", (theme.id, user.id)
+            "DELETE FROM user_themes WHERE id = ? AND owner_id = ?", (theme_rec.id, user.id)
         )
         raise RuntimeError("abort_shared_txn")
 
-    # Rollback preserved theme & avoided disk unlink
-    assert themes.get_user_theme(user.id, theme.id).name == "Asset Theme"
+    # Failed delete_user_theme DB trigger rolls back deletes and skips post-commit disk unlink.
+    with db.transaction() as trig_conn:
+        trig_conn.execute(
+            """
+            CREATE TRIGGER abort_media_asset_delete BEFORE DELETE ON media_assets
+            BEGIN
+                SELECT RAISE(ABORT, 'disk_unlink_must_not_run');
+            END;
+            """
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="disk_unlink_must_not_run"):
+        themes.delete_user_theme(user.id, theme_rec.id)
+    assert themes.get_user_theme(user.id, theme_rec.id).name == "Asset Theme"
     assert unlinked == []
-    # Successful delete commits DB removal and then triggers post-commit disk unlink
-    assert themes.delete_user_theme(user.id, theme.id) is True
-    assert unlinked == ["asset_thm_1"]
+
+    with db.transaction() as trig_conn:
+        trig_conn.execute("DROP TRIGGER abort_media_asset_delete")
+
+    # Successful delete commits DB removal before triggering post-commit disk unlink.
+    assert themes.delete_user_theme(user.id, theme_rec.id) is True
+    assert unlinked == [("asset_thm_1", 0, 0)]
 
 
 def test_cantina_repository_mro_parity_and_no_method_collisions() -> None:
@@ -232,8 +360,16 @@ def test_cantina_repository_mro_parity_and_no_method_collisions() -> None:
                 continue
             facade_fn = getattr(CantinaRepository, name, None)
             assert callable(facade_fn), f"CantinaRepository missing forwarder for {repo_cls.__name__}.{name}"
-            src_params = [p for p in inspect.signature(member).parameters if p != "self"]
-            dst_params = [p for p in inspect.signature(facade_fn).parameters if p != "self"]
+            src_params = [
+                (k, p.kind, p.default)
+                for k, p in inspect.signature(member).parameters.items()
+                if k != "self"
+            ]
+            dst_params = [
+                (k, p.kind, p.default)
+                for k, p in inspect.signature(facade_fn).parameters.items()
+                if k != "self"
+            ]
             assert dst_params == src_params, (
                 f"Signature mismatch on {name}: facade={dst_params} vs {repo_cls.__name__}={src_params}"
             )
@@ -266,8 +402,6 @@ def test_monkeypatch_seams_across_composed_facade_and_collaborators(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Instance and class monkeypatches on _connect, forwarded methods, and collaborators propagate cleanly."""
-    from app.schemas.world import LocationNodeDraft, WorldWizardDraft
-
     user = empty_repo.create_user(username="seam_tester")
 
     # 1. Instance-level _connect monkeypatch reaches composed sub-repos AND repo.providers
@@ -330,6 +464,11 @@ def test_monkeypatch_seams_across_composed_facade_and_collaborators(
         name="Override Preset",
         prompts={**PRESET_FACTORY_DEFAULT_PROMPTS, preset_key: "Patched Campaign Prompt"},
     )
+    user_preset = empty_repo.create_prompt_preset(
+        owner_id=user.id,
+        name="User Settings Preset",
+        prompts={**PRESET_FACTORY_DEFAULT_PROMPTS, preset_key: "Patched User Settings Prompt"},
+    )
     monkeypatch.setattr(
         empty_repo,
         "get_campaign",
@@ -344,22 +483,29 @@ def test_monkeypatch_seams_across_composed_facade_and_collaborators(
     )
     assert resolved[preset_key] == "Patched Campaign Prompt"
 
-    world = empty_repo.create_world_from_draft(
-        WorldWizardDraft(
-            name="Chap World",
-            global_rules=WorldGlobalRules(genre="Noir", tone="Dark", setting_overview="Rain."),
-            locations=[
-                LocationNodeDraft(
-                    key="hub", name="Hub", summary="Hub.", description="Hub.", is_starting_location=True
-                )
-            ],
-            edges=[],
-            lore_nodes=[],
+    # Public ChaptersRepo call observes patched repo.get_campaign (active_leaf_turn_id=None -> boundary error).
+    with pytest.raises(ChapterBoundaryConflictError, match="Turn #0"):
+        empty_repo.validate_next_chapter_span("camp_fake", "turn_1")
+
+    # Class-level CantinaRepository.get_campaign monkeypatch also reaches ChaptersRepo.
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        CantinaRepository,
+        "get_campaign",
+        lambda self, cid, owner_id=None: SimpleNamespace(
+            id=cid,
+            prompt_preset_id=custom_preset.id,
+            active_leaf_turn_id=None,
         ),
-        owner_id=user.id,
     )
-    assert empty_repo.chapters._get_campaign("camp_fake").id == "camp_fake"
-    assert isinstance(CampaignRecord, type)
-    assert isinstance(CampaignStateBundle, type)
-    assert isinstance(TurnNodeRecord, type)
-    assert world.name == "Chap World"
+    with pytest.raises(ChapterBoundaryConflictError, match="Turn #0"):
+        empty_repo.validate_next_chapter_span("camp_cls_fake", "turn_1")
+
+    # Dynamic repo.get_user_model_settings monkeypatch reaches PromptPresetsRepo.resolve_effective_prompts.
+    monkeypatch.setattr(
+        empty_repo,
+        "get_user_model_settings",
+        lambda uid: UserModelSettingsPayload(active_prompt_preset_id=user_preset.id),
+    )
+    resolved_user = empty_repo.resolve_effective_prompts(user_id=user.id, is_admin=True)
+    assert resolved_user[preset_key] == "Patched User Settings Prompt"
