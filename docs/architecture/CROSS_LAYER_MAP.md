@@ -759,10 +759,12 @@ erDiagram
 | `backend/app/engine/workspace_gm/config_proposals.py` | Unified facade dispatching user and admin configuration proposals and atomic applies. |
 | `backend/app/engine/workspace_gm/config_registry.py` | Role-scoped configuration allowlist and secret/path/admin redaction for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/context_builder.py` | Bounded context assembly, untrusted-asset fencing, and non-tool fallback for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/map_view.py` | Bounded, hierarchy-aware World map serializer with container filtering and pagination. |
 | `backend/app/engine/workspace_gm/mentions.py` | Role-scoped `@` mention search across saved library assets, config sections, and mechanics. |
 | `backend/app/engine/workspace_gm/note_proposals.py` | User Note sparse-patch proposal builder and atomic applier for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/persona_proposals.py` | Persona sparse-patch proposal builder and atomic applier for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/proposals_common.py` | Shared snapshot hashing, CoW counters, inline-edit merging, and curated proposal errors. |
+| `backend/app/engine/workspace_gm/tool_schemas.py` | Role-scoped LLM function-tool definitions for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/tools.py` | Compact read-only tool definitions, RBAC-enforced executors, and bounded tool loop for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/world_proposals.py` | World sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
 

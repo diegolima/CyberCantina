@@ -64,13 +64,16 @@ def _parse_sse(raw_text: str) -> list[tuple[str, dict[str, Any]]]:
 
 def test_tool_round_max_tokens_floor_and_tight_context_clamping() -> None:
     low_prof = ModelProfile(model="qwen2.5:14b", max_tokens=256, context_size=12288)
-    assert compute_tool_round_max_tokens(low_prof, 1000) == 2048
+    assert compute_tool_round_max_tokens(low_prof, 1000) == 4096
 
     high_prof = ModelProfile(model="qwen2.5:14b", max_tokens=6000, context_size=16384)
-    assert compute_tool_round_max_tokens(high_prof, 1000) == 4096
+    assert compute_tool_round_max_tokens(high_prof, 1000) == 6000
+
+    above_cap_prof = ModelProfile(model="qwen2.5:14b", max_tokens=8192, context_size=32768)
+    assert compute_tool_round_max_tokens(above_cap_prof, 1000) == 8192
 
     tight_webgpu = ModelProfile(model="Llama-3.2-3B", max_tokens=1024, context_size=4096)
-    # 4096 - 3000 - 128 = 968 headroom -> clamped cleanly below 2048
+    # 4096 - 3000 - 128 = 968 headroom -> clamped cleanly below 4096
     assert compute_tool_round_max_tokens(tight_webgpu, 3000) == 968
 
 
@@ -304,7 +307,7 @@ def test_workspace_gm_routes_tool_loop_fallback_unavailable_and_no_leak(
         resp = client.post("/api/workspace/gm/chat", json={"message": "Explain Neuromancer"})
         assert resp.status_code == 200
         events = _parse_sse(resp.text)
-        assert seen_max_tokens == [2048, 2048]
+        assert seen_max_tokens == [4096, 4096]
         assert any(k == "tool_status" for k, _ in events)
         done_payload = next(v for k, v in events if k == "done")
         assert done_payload["assistant_message"]["content"] == "Neuromancer helps across your workspace."
@@ -570,5 +573,64 @@ def test_workspace_gm_sse_keepalive_timeout_and_truncated_tool_call(
         err_detail = next(v["detail"] for k, v in to_events if k == "error")
         assert "SECRET_INTERNAL_TIMEOUT_HOST_127" not in err_detail
         assert "timed out waiting for the model provider" in err_detail
+
+        # 3. Partial tool-call args missing 'patches' with done_reason='length' is flagged as truncated
+        partial_round = 0
+
+        async def _partial_tool_then_done(messages: list[dict[str, Any]], *_args: Any, **_kwargs: Any):
+            nonlocal partial_round
+            partial_round += 1
+            if partial_round == 1:
+                return LlmToolCompletionResult(
+                    content="",
+                    done_reason="length",
+                    tool_calls=[
+                        LlmToolCall(
+                            id="call_partial",
+                            name="propose_asset_changes",
+                            arguments={"field": "location.description"},
+                        )
+                    ],
+                )
+            last_tool = [m for m in messages if m.get("role") == "tool"][-1]
+            assert "truncated at the output token limit" in str(last_tool["content"])
+            return LlmToolCompletionResult(content="Staged fewer edits.", tool_calls=[])
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _partial_tool_then_done)
+        resp_partial = client.post("/api/workspace/gm/chat", json={"message": "Partial tool clip"})
+        assert resp_partial.status_code == 200
+        assert any(k == "done" for k, _ in _parse_sse(resp_partial.text))
+
+        # 4. Empty content + done_reason='length' nudges next round and recovers, or emits token-limit error if all rounds clip
+        len_round = 0
+
+        async def _empty_length_then_recover(messages: list[dict[str, Any]], *_args: Any, **_kwargs: Any):
+            nonlocal len_round
+            len_round += 1
+            if len_round == 1:
+                return LlmToolCompletionResult(content="", done_reason="length", tool_calls=[])
+            assert any(
+                m.get("role") == "system" and "output token limit" in str(m.get("content"))
+                for m in messages
+            )
+            return LlmToolCompletionResult(content="Recovered in smaller batch.", tool_calls=[])
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _empty_length_then_recover)
+        resp_len_ok = client.post("/api/workspace/gm/chat", json={"message": "Recover from length"})
+        assert resp_len_ok.status_code == 200
+        len_ok_events = _parse_sse(resp_len_ok.text)
+        assert any(
+            k == "done" and v["assistant_message"]["content"] == "Recovered in smaller batch."
+            for k, v in len_ok_events
+        )
+
+        async def _always_empty_length(*_args: Any, **_kwargs: Any):
+            return LlmToolCompletionResult(content="", done_reason="length", tool_calls=[])
+
+        monkeypatch.setattr(workspace_gm_router.llm_client, "complete_with_tools", _always_empty_length)
+        resp_len_fail = client.post("/api/workspace/gm/chat", json={"message": "All rounds clip"})
+        assert resp_len_fail.status_code == 200
+        len_fail_err = next(v["detail"] for k, v in _parse_sse(resp_len_fail.text) if k == "error")
+        assert "hit the output token limit" in len_fail_err
     finally:
         main_module.app.dependency_overrides.clear()

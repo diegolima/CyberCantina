@@ -19,11 +19,8 @@ from app.engine.gm_talk import _estimate_tokens, strip_reasoning_blocks
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm.asset_proposals import build_asset_proposal
 from app.engine.workspace_gm.config_proposals import build_config_proposal
-from app.engine.workspace_gm.config_registry import (
-    list_visible_config_sections,
-    list_writable_config_sections,
-    read_config_section,
-)
+from app.engine.workspace_gm.config_registry import read_config_section
+from app.engine.workspace_gm.tool_schemas import build_workspace_gm_tool_definitions
 from app.engine.workspace_gm.context_builder import (
     _MAX_ASSET_CHARS,
     _MAX_MAP_ASSET_CHARS,
@@ -43,7 +40,7 @@ from app.engine.workspace_gm.proposals_common import (
 )
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.schemas.auth import UserProfile
-from app.schemas.llm_tools import LlmToolCall, LlmToolDefinition
+from app.schemas.llm_tools import LlmToolCall
 from app.schemas.workspace_gm import (
     MAX_PROPOSALS_PER_TURN,
     WorkspaceGmProposal,
@@ -53,10 +50,15 @@ from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.engine.workspace_gm")
 
-MAX_WORKSPACE_GM_TOOL_ROUNDS = 4
-MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN = 6
+MAX_WORKSPACE_GM_TOOL_ROUNDS = 5
+MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN = 8
 _PROPOSAL_TOOL_NAMES: frozenset[str] = frozenset(
     {"propose_asset_changes", "propose_note_change", "propose_config_changes"}
+)
+_TRUNCATED_EMPTY_NUDGE = (
+    "Your previous response hit the output token limit before finishing. "
+    "Stage a smaller batch (for example one container or 5-8 concise edits at a time) "
+    "or reply briefly explaining how to split the edits across batches."
 )
 
 WORKSPACE_GM_TOOLS_ADDENDUM = (
@@ -67,8 +69,10 @@ WORKSPACE_GM_TOOLS_ADDENDUM = (
     "- Inspect `get_config_section` before calling `propose_config_changes` so you propose accurate current values, "
     "`available_providers` (`{provider_id, model}`), and valid bounds. Standard users can only edit `profile_preferences` and `user_model_settings`.\n"
     "- Never propose edits to blocklisted fields (`base_url`, `api_key`, `provider_credential_store`, `embedding_profile`, `db_path`, `media_dir`, user accounts/roles, `active_theme_id`, or `active_prompt_preset_id`).\n"
-    "- Group related edits for one target into ONE proposal call (max 3 proposals per turn; 1 proposal per target). "
-    "Never claim changes are saved until the user applies them."
+    "- `propose_asset_changes` supports at most 15 patches per proposal (max 3 proposals per turn; 1 proposal per target). "
+    "For large World maps (> 12 locations), inspect `get_asset(kind='world', section='map')` first to see the full container/location hierarchy, "
+    "then filter with `container_id` (or `offset`/`limit`) to read full descriptions and stage edits one container or ~6-12 locations per turn, offering to continue with the remaining areas next.\n"
+    "- Never claim changes are saved until the user applies them."
 )
 
 
@@ -76,174 +80,13 @@ def compute_tool_round_max_tokens(
     gm_profile: ModelProfile,
     estimated_prompt_tokens: int,
 ) -> int:
-    """Apply bounded tool-round output floor min(max(gm_max_tokens, 2048), 4096) clamped to context_size."""
-    target = min(max(int(gm_profile.max_tokens), 2048), 4096)
+    """Apply bounded tool-round output floor min(max(gm_max_tokens, 4096), 8192) clamped to context_size."""
+    target = min(max(int(gm_profile.max_tokens), 4096), 8192)
     ctx_size = gm_profile.context_size
     if ctx_size is not None and ctx_size > 0:
         headroom = max(256, int(ctx_size) - max(0, int(estimated_prompt_tokens)) - 128)
         return min(target, headroom)
     return target
-
-
-def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinition]:
-    writable_sections = [s.id for s in list_writable_config_sections(is_admin=is_admin)]
-    return [
-        LlmToolDefinition(
-            name="propose_asset_changes",
-            description=(
-                "Stage a batched sparse-patch checklist proposal to edit a saved World, Character, or Persona. "
-                "Does NOT save automatically—the user reviews checkboxes and may edit values before applying."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string", "enum": ["world", "character", "persona"]},
-                    "id_or_name": {"type": "string", "description": "Exact ID or name of the owned asset."},
-                    "summary": {"type": "string", "description": "Brief 1-sentence summary of the proposed edits."},
-                    "patches": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "field": {"type": "string", "description": "Allowed field path (e.g. 'global_rules.tone', 'location.description', 'lore_nodes', 'core_persona', 'equipped')."},
-                                "op": {"type": "string", "enum": ["set", "add_item", "update_item", "remove_item"]},
-                                "value": {"description": "Replacement value or item/lore object (omit for remove_item)."},
-                                "target_id": {"type": "string", "description": "Item, shard, voice anchor ('va_0'), location, container (depth=1), or lore ID."},
-                                "parent_id": {"type": "string", "description": "Parent location or depth=1 container ID for scoped lore_nodes."},
-                                "rationale": {"type": "string", "description": "Short reason why this edit helps."},
-                            },
-                            "required": ["field", "op", "rationale"],
-                        },
-                    },
-                },
-                "required": ["kind", "id_or_name", "summary", "patches"],
-            },
-        ),
-        LlmToolDefinition(
-            name="propose_note_change",
-            description=(
-                "Stage a proposal to create or update a personal scratchpad note (`user_notes`). "
-                "Rejected for read-only character notes (`char_note_*`). Requires explicit user approval."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "mode": {"type": "string", "enum": ["create", "update"]},
-                    "note_id_or_title": {"type": "string", "description": "Existing note ID or exact title (required for mode='update')."},
-                    "summary": {"type": "string", "description": "Brief 1-sentence summary of the note change."},
-                    "title": {"type": "string"},
-                    "content": {"type": "string"},
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                    "is_starred": {"type": "boolean"},
-                },
-                "required": ["mode", "summary"],
-            },
-        ),
-        LlmToolDefinition(
-            name="propose_config_changes",
-            description=(
-                "Stage a batched configuration change checklist for a role-permitted Profile or Server settings section. "
-                "Does NOT save automatically. Inspect get_config_section first for current values and available_providers. "
-                "Model selection uses field='<role>.provider_model' with value={'provider_id': ..., 'model': ...}."
-            ),
-            parameters={
-                "type": "object",
-                "properties": {
-                    "section": {
-                        "type": "string",
-                        "enum": writable_sections,
-                        "description": "Target writable configuration section ID.",
-                    },
-                    "summary": {"type": "string", "description": "Brief 1-sentence summary of the proposed configuration updates."},
-                    "patches": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "field": {"type": "string", "description": "Writable field path inside the section (e.g. 'gm_tools_enabled', 'actor_profile.provider_model', 'actor_profile.temperature', 'model_routing.rules')."},
-                                "op": {"type": "string", "enum": ["set", "add_item", "update_item", "remove_item"]},
-                                "value": {"description": "Replacement scalar, null (for nullable fields), {'provider_id', 'model'}, or routing rule object."},
-                                "target_id": {"type": "string", "description": "Existing routing rule ID for model_routing.rules update_item/remove_item."},
-                                "rationale": {"type": "string", "description": "Short explanation of why this setting change helps."},
-                            },
-                            "required": ["field", "op", "rationale"],
-                        },
-                    },
-                },
-                "required": ["section", "summary", "patches"],
-            },
-        ),
-    ]
-
-
-def build_workspace_gm_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinition]:
-    """Build the 7-tool Workspace Neuromancer catalog scoped to the caller's role."""
-    visible_sections = [s.id for s in list_visible_config_sections(is_admin=is_admin)]
-    return [
-        LlmToolDefinition(
-            name="list_workspace_assets",
-            description="List saved Worlds, Characters, Personas, or Notes owned by the current user.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "kind": {
-                        "type": "string",
-                        "enum": ["world", "character", "persona", "note"],
-                        "description": "Optional asset category filter.",
-                    },
-                    "query": {"type": "string", "description": "Optional substring search filter."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 12},
-                },
-                "required": [],
-            },
-        ),
-        LlmToolDefinition(
-            name="get_asset",
-            description="Inspect a saved World, Character, Persona, or Note owned by the current user.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string", "enum": ["world", "character", "persona", "note"]},
-                    "id_or_name": {"type": "string", "description": "Exact ID or name/title."},
-                    "section": {
-                        "type": "string",
-                        "enum": ["overview", "rules", "lore", "map"],
-                        "default": "overview",
-                        "description": "For worlds, choose 'overview', 'rules', 'lore', or 'map'.",
-                    },
-                },
-                "required": ["kind", "id_or_name"],
-            },
-        ),
-        LlmToolDefinition(
-            name="get_config_section",
-            description="Read one permitted CyberCantina configuration section for the current user's role.",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "section": {
-                        "type": "string",
-                        "enum": visible_sections,
-                        "description": "Configuration section ID to inspect.",
-                    }
-                },
-                "required": ["section"],
-            },
-        ),
-        LlmToolDefinition(
-            name="lookup_game_rules",
-            description="Look up CyberCantina game/engine mechanics (CARE, d20, /choice, parties, memory, Neuromancer).",
-            parameters={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "Mechanics topic or keyword."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
-                },
-                "required": ["query"],
-            },
-        ),
-        *_build_proposal_tool_definitions(is_admin=is_admin),
-    ]
 
 
 def _describe_tool_status(name: str, args: dict[str, Any] | None) -> str:
@@ -343,7 +186,19 @@ def _exec_get_asset(
         if rec is None:
             return {"error": "World not found."}, []
         full = repo.get_world(rec.id, owner_id=user.id)
-        data = serialize_world_overview(full, section=section)
+        container_id = str(args.get("container_id") or "").strip() or None
+        location_id = str(args.get("location_id") or "").strip() or None
+        offset = _coerce_int_limit(args.get("offset"), 0, 0, 500)
+        raw_limit = args.get("limit")
+        limit = _coerce_int_limit(raw_limit, 10, 1, 20) if raw_limit is not None else None
+        data = serialize_world_overview(
+            full,
+            section=section,
+            container_id=container_id,
+            location_id=location_id,
+            offset=offset,
+            limit=limit,
+        )
         max_chars = _MAX_MAP_ASSET_CHARS if section == "map" else _MAX_ASSET_CHARS
         return (
             {"fenced_asset": fence_untrusted_asset("world", full.name, data, max_chars=max_chars)},
@@ -595,6 +450,90 @@ def _build_synthesis_messages(
     return plain
 
 
+def _is_truncated_proposal_call(tc: LlmToolCall, done_reason: str | None) -> bool:
+    """Return True when a proposal tool call was clipped at the output token ceiling."""
+    if (done_reason or "").lower() != "length" or tc.name not in _PROPOSAL_TOOL_NAMES:
+        return False
+    if not tc.arguments:
+        return True
+    if tc.name in ("propose_asset_changes", "propose_config_changes"):
+        return not isinstance(tc.arguments.get("patches"), list)
+    return False
+
+
+def _build_assistant_tool_calls_msg(result: Any) -> dict[str, Any]:
+    return {
+        "role": "assistant",
+        "content": result.content or "",
+        "tool_calls": [
+            {
+                "id": tc.id,
+                "type": "function",
+                "function": {"name": tc.name, "arguments": tc.arguments},
+            }
+            for tc in result.tool_calls
+        ],
+    }
+
+
+def _run_one_loop_tool_call(
+    repo: CantinaRepository,
+    *,
+    user: UserProfile,
+    eff: Any,
+    app_settings: AppSettings,
+    tc: LlmToolCall,
+    done_reason: str | None,
+    staged_proposals: list[WorkspaceGmProposal],
+    seen_proposal_targets: set[tuple[str, str]],
+    effective_dispatch_mode: str,
+    effective_disclosure_mode: str,
+) -> tuple[dict[str, Any], list[WorkspaceGmSourceRef], WorkspaceGmProposal | None]:
+    if _is_truncated_proposal_call(tc, done_reason):
+        return (
+            {
+                "error": (
+                    "Tool call arguments were truncated at the output token limit; "
+                    "propose fewer edits per batch or keep descriptions slightly more concise."
+                )
+            },
+            [],
+            None,
+        )
+    if tc.name in _PROPOSAL_TOOL_NAMES and len(staged_proposals) >= MAX_PROPOSALS_PER_TURN:
+        return (
+            {"error": f"Proposal limit reached (max {MAX_PROPOSALS_PER_TURN} proposals per turn)."},
+            [],
+            None,
+        )
+    tool_out, tool_sources, staged_prop = execute_workspace_gm_tool_with_proposal(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=app_settings,
+        call=tc,
+        effective_dispatch_mode=effective_dispatch_mode,
+        effective_disclosure_mode=effective_disclosure_mode,
+    )
+    if staged_prop is not None:
+        dedup_id = staged_prop.target_id or f"__create_{staged_prop.target_label.casefold()}"
+        target_key = (staged_prop.target_kind, dedup_id)
+        if target_key in seen_proposal_targets:
+            return (
+                {
+                    "error": (
+                        f"A proposal for {staged_prop.target_kind} '{staged_prop.target_label}' "
+                        "was already staged in this turn."
+                    )
+                },
+                [],
+                None,
+            )
+        seen_proposal_targets.add(target_key)
+        staged_proposals.append(staged_prop)
+    return tool_out, tool_sources, staged_prop
+
+
 async def run_workspace_gm_tool_loop(
     repo: CantinaRepository,
     *,
@@ -645,24 +584,25 @@ async def run_workspace_gm_tool_loop(
             raise
 
         if not result.tool_calls:
+            clean_text = strip_reasoning_blocks(result.content or "").strip()
+            is_len_clip = (result.done_reason or "").lower() == "length"
+            if not clean_text and is_len_clip:
+                if round_idx + 1 < MAX_WORKSPACE_GM_TOOL_ROUNDS:
+                    convo.append({"role": "system", "content": _TRUNCATED_EMPTY_NUDGE})
+                    continue
+                yield ("extra_sources", _dedupe_sources(extra_sources))
+                yield ("truncated_empty", tool_max_tokens)
+                return
+            if clean_text and is_len_clip:
+                yield (
+                    "notice",
+                    "Neuromancer's reply reached the output token limit and may be incomplete. Ask to continue or split large edits into smaller batches.",
+                )
             yield ("extra_sources", _dedupe_sources(extra_sources))
-            yield ("final_text", strip_reasoning_blocks(result.content or ""))
+            yield ("final_text", clean_text)
             return
 
-        convo.append(
-            {
-                "role": "assistant",
-                "content": result.content or "",
-                "tool_calls": [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {"name": tc.name, "arguments": tc.arguments},
-                    }
-                    for tc in result.tool_calls
-                ],
-            }
-        )
+        convo.append(_build_assistant_tool_calls_msg(result))
 
         for tc in result.tool_calls:
             if total_calls >= MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN:
@@ -678,50 +618,20 @@ async def run_workspace_gm_tool_loop(
             total_calls += 1
             label = _describe_tool_status(tc.name, tc.arguments)
             yield ("tool_status", {"tool_name": tc.name, "label": label, "phase": "running"})
-            if (
-                tc.name in _PROPOSAL_TOOL_NAMES
-                and not tc.arguments
-                and (result.done_reason or "").lower() == "length"
-            ):
-                tool_out = {
-                    "error": (
-                        "Tool call arguments were truncated at the output token limit; "
-                        "propose fewer edits per batch or keep descriptions slightly more concise."
-                    )
-                }
-                tool_sources = []
-                staged_prop = None
-            elif tc.name in _PROPOSAL_TOOL_NAMES and len(staged_proposals) >= MAX_PROPOSALS_PER_TURN:
-                tool_out: dict[str, Any] = {
-                    "error": f"Proposal limit reached (max {MAX_PROPOSALS_PER_TURN} proposals per turn)."
-                }
-                tool_sources: list[WorkspaceGmSourceRef] = []
-                staged_prop = None
-            else:
-                tool_out, tool_sources, staged_prop = execute_workspace_gm_tool_with_proposal(
-                    repo,
-                    user=user,
-                    eff=eff,
-                    app_settings=app_settings,
-                    call=tc,
-                    effective_dispatch_mode=effective_dispatch_mode,
-                    effective_disclosure_mode=effective_disclosure_mode,
-                )
+            tool_out, tool_sources, staged_prop = _run_one_loop_tool_call(
+                repo,
+                user=user,
+                eff=eff,
+                app_settings=app_settings,
+                tc=tc,
+                done_reason=result.done_reason,
+                staged_proposals=staged_proposals,
+                seen_proposal_targets=seen_proposal_targets,
+                effective_dispatch_mode=effective_dispatch_mode,
+                effective_disclosure_mode=effective_disclosure_mode,
+            )
             if staged_prop is not None:
-                dedup_id = staged_prop.target_id or f"__create_{staged_prop.target_label.casefold()}"
-                target_key = (staged_prop.target_kind, dedup_id)
-                if target_key in seen_proposal_targets:
-                    tool_out = {
-                        "error": (
-                            f"A proposal for {staged_prop.target_kind} '{staged_prop.target_label}' "
-                            "was already staged in this turn."
-                        )
-                    }
-                    tool_sources = []
-                else:
-                    seen_proposal_targets.add(target_key)
-                    staged_proposals.append(staged_prop)
-                    yield ("proposal", staged_prop.model_dump())
+                yield ("proposal", staged_prop.model_dump())
 
             extra_sources.extend(tool_sources)
             tool_trace.append((tc.name, dict(tc.arguments or {}), tool_out))

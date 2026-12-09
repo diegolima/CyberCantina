@@ -23,6 +23,10 @@ from app.engine.workspace_gm.config_registry import (
     list_visible_config_sections,
     read_config_section,
 )
+from app.engine.workspace_gm.map_view import (
+    MAX_MAP_ASSET_CHARS,
+    serialize_world_map,
+)
 from app.schemas.auth import UserProfile
 from app.schemas.character import CharacterRecord
 from app.schemas.note import UserNoteRecord
@@ -39,7 +43,7 @@ from app.schemas.workspace_gm import (
 _MAX_CATALOG_ITEMS_PER_KIND = 20
 _MAX_CATALOG_CHARS = 1800
 _MAX_ASSET_CHARS = 3800
-_MAX_MAP_ASSET_CHARS = 9600
+_MAX_MAP_ASSET_CHARS = MAX_MAP_ASSET_CHARS
 
 _WORKSPACE_GM_SYSTEM_PROMPT = (
     "You are Neuromancer, CyberCantina's out-of-campaign Workspace Assistant.\n"
@@ -104,7 +108,15 @@ def fence_untrusted_asset(
     return f'<untrusted_asset_data kind="{kind}" label="{safe_label}">\n{body}\n</untrusted_asset_data>'
 
 
-def serialize_world_overview(world: WorldRecord, section: str = "overview") -> dict[str, Any]:
+def serialize_world_overview(
+    world: WorldRecord,
+    section: str = "overview",
+    *,
+    container_id: str | None = None,
+    location_id: str | None = None,
+    offset: int = 0,
+    limit: int | None = None,
+) -> dict[str, Any]:
     """Build a bounded, read-only dictionary summarizing a saved WorldRecord."""
     if section == "rules":
         return {
@@ -130,55 +142,13 @@ def serialize_world_overview(world: WorldRecord, section: str = "overview") -> d
             "total_lore_nodes": len(world.lore_nodes),
         }
     if section == "map":
-        return {
-            "id": world.id,
-            "name": world.name,
-            "containers": [
-                {
-                    "id": c.id,
-                    "name": c.name,
-                    "depth": c.depth,
-                    "description": c.description[:250],
-                    "environmental_tags": list(c.environmental_tags),
-                    "lore_nodes": (
-                        [
-                            {
-                                "id": ln.id,
-                                "title": ln.title,
-                                "category": ln.category,
-                                "entity_tags": list(ln.entity_tags),
-                            }
-                            for ln in c.lore_nodes[:10]
-                        ]
-                        if int(c.depth) == 1
-                        else []
-                    ),
-                }
-                for c in world.containers[:20]
-            ],
-            "locations": [
-                {
-                    "id": loc.id,
-                    "name": loc.name,
-                    "summary": loc.summary[:200],
-                    "is_starting_location": loc.is_starting_location,
-                    "description": loc.description[:250],
-                    "environmental_tags": list(loc.environmental_tags),
-                    "starting_message": loc.starting_message[:250],
-                    "lore_nodes": [
-                        {
-                            "id": ln.id,
-                            "title": ln.title,
-                            "category": ln.category,
-                            "entity_tags": list(ln.entity_tags),
-                        }
-                        for ln in loc.lore_nodes[:10]
-                    ],
-                }
-                for loc in world.locations[:25]
-            ],
-            "edge_count": len(world.edges),
-        }
+        return serialize_world_map(
+            world,
+            container_id=container_id,
+            location_id=location_id,
+            offset=offset,
+            limit=limit,
+        )
     return {
         "id": world.id,
         "name": world.name,
@@ -187,9 +157,18 @@ def serialize_world_overview(world: WorldRecord, section: str = "overview") -> d
         "container_count": len(world.containers),
         "edge_count": len(world.edges),
         "lore_count": len(world.lore_nodes),
-        "sample_locations": [{"id": loc.id, "name": loc.name} for loc in world.locations[:10]],
+        "sample_locations": [
+            {"id": loc.id, "name": loc.name, "container_id": loc.container_id}
+            for loc in world.locations[:15]
+        ],
         "sample_containers": [
-            {"id": c.id, "name": c.name, "depth": c.depth} for c in world.containers[:10]
+            {
+                "id": c.id,
+                "name": c.name,
+                "depth": c.depth,
+                "parent_container_id": c.parent_container_id,
+            }
+            for c in world.containers[:15]
         ],
         "sample_lore": [
             {"id": ln.id, "title": ln.title, "category": ln.category}

@@ -125,6 +125,7 @@ async def _run_tool_or_fallback(
     chunks: list[str],
     merged_sources: list[WorkspaceGmSourceRef],
     staged_proposals: list[WorkspaceGmProposal],
+    truncation_state: dict[str, bool],
 ) -> AsyncIterator[str]:
     run_plain = not gm_tools_enabled
     if gm_tools_enabled:
@@ -145,6 +146,10 @@ async def _run_tool_or_fallback(
                 async for ev_kind, ev_val in loop_it:
                     if ev_kind == "tool_status":
                         yield _sse_packet("tool_status", ev_val)
+                    elif ev_kind == "notice":
+                        yield _sse_packet("notice", {"detail": str(ev_val)})
+                    elif ev_kind == "truncated_empty":
+                        truncation_state["truncated_empty"] = True
                     elif ev_kind == "extra_sources":
                         _append_unique_sources(merged_sources, list(ev_val))
                     elif ev_kind == "proposal":
@@ -276,6 +281,141 @@ def search_workspace_gm_mention_candidates(
     return WorkspaceGmMentionsResponse(items=items)
 
 
+async def _stream_workspace_gm_sse(
+    *,
+    repo: Any,
+    current_user: UserProfile,
+    eff: Any,
+    gm_profile: Any,
+    gm_role: str,
+    gm_tools_enabled: bool,
+    dispatch_mode: str,
+    disclosure_mode: str,
+    origin_tab_id: str | None,
+    req: WorkspaceGmChatRequest,
+) -> AsyncIterator[str]:
+    user_tok = relay_user_context.set(current_user.id)
+    tab_tok = relay_tab_context.set(origin_tab_id)
+    try:
+        prep = build_workspace_gm_context(
+            repo,
+            user=current_user,
+            eff=eff,
+            app_settings=settings,
+            user_message=req.message,
+            active_context=req.active_context,
+            mentions=req.mentions,
+            context_size=int(gm_profile.context_size or 8192),
+            gm_max_tokens=gm_profile.max_tokens,
+            gm_tools_enabled=gm_tools_enabled,
+            effective_dispatch_mode=dispatch_mode,
+            effective_disclosure_mode=disclosure_mode,
+        )
+        yield _sse_packet(
+            "meta",
+            {
+                "model_role": gm_role,
+                "model": gm_profile.model,
+                "temperature": gm_profile.temperature,
+                "max_tokens": gm_profile.max_tokens,
+                "tools_enabled": gm_tools_enabled,
+                "pinned_mentions": [s.model_dump() for s in prep.pinned_sources],
+                "sources": [s.model_dump() for s in prep.all_sources],
+            },
+        )
+        tag_filter = ReasoningTagStreamFilter()
+        chunks: list[str] = []
+        merged_sources = list(prep.all_sources)
+        staged_proposals: list[WorkspaceGmProposal] = []
+        truncation_state = {"truncated_empty": False}
+        async with contextlib.aclosing(
+            _run_tool_or_fallback(
+                repo=repo,
+                user=current_user,
+                eff=eff,
+                prep=prep,
+                gm_profile=gm_profile,
+                gm_tools_enabled=gm_tools_enabled,
+                req=req,
+                dispatch_mode=dispatch_mode,
+                disclosure_mode=disclosure_mode,
+                active_llm=llm_client,
+                tag_filter=tag_filter,
+                chunks=chunks,
+                merged_sources=merged_sources,
+                staged_proposals=staged_proposals,
+                truncation_state=truncation_state,
+            )
+        ) as stream_it:
+            async for pkt in stream_it:
+                yield pkt
+
+        assistant_text = "".join(chunks).strip()
+        if not assistant_text and staged_proposals:
+            assistant_text = f"Staged {len(staged_proposals)} change proposal(s) for review below."
+            yield _sse_packet("token", {"text": assistant_text})
+        if not assistant_text:
+            err_msg = (
+                "Neuromancer hit the output token limit before finishing this response. "
+                "Try scoping edits to one container or fewer locations at a time, or increase GM max tokens."
+                if truncation_state["truncated_empty"]
+                else "Neuromancer returned an empty response. Try rephrasing, scoping large edits to a smaller batch, or adjusting max tokens."
+            )
+            yield _sse_packet("error", {"detail": err_msg})
+            return
+
+        user_msg, asst_msg = repo.append_workspace_gm_message_pair(
+            user_id=current_user.id,
+            user_content=req.message,
+            active_context=req.active_context,
+            user_mentions=req.mentions,
+            assistant_content=assistant_text,
+            sources=merged_sources,
+            assistant_proposals=staged_proposals,
+        )
+        yield _sse_packet("done", {"user_message": user_msg.model_dump(), "assistant_message": asst_msg.model_dump()})
+    except RelayUnavailableError:
+        logger.warning("Workspace GM relay offline for user '%s'", sanitize_log_value(current_user.id))
+        yield _sse_packet("error", {"detail": "Browser inference relay is not connected. Keep this browser tab open and check your Local Ollama or WebGPU provider."})
+    except RelayRemoteError as exc:
+        logger.warning(
+            "Workspace GM browser driver error (%s) for user '%s'",
+            sanitize_log_value(exc.code),
+            sanitize_log_value(current_user.id),
+        )
+        msg = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
+        yield _sse_packet("error", {"detail": msg})
+    except asyncio.CancelledError:
+        return
+    except (httpx.TimeoutException, TimeoutError):
+        logger.warning(
+            "Workspace GM stream timed out for user '%s'",
+            sanitize_log_value(current_user.id),
+        )
+        yield _sse_packet(
+            "error",
+            {
+                "detail": (
+                    "Neuromancer timed out waiting for the model provider. "
+                    "For large multi-field edits, try requesting fewer changes at once or increasing the model timeout."
+                )
+            },
+        )
+    except Exception as exc:
+        logger.warning(
+            "Workspace GM stream failed for user '%s': %s",
+            sanitize_log_value(current_user.id),
+            sanitize_log_value(type(exc).__name__),
+        )
+        yield _sse_packet(
+            "error",
+            {"detail": "Neuromancer could not generate a response. Check your model provider and try again."},
+        )
+    finally:
+        relay_tab_context.reset(tab_tok)
+        relay_user_context.reset(user_tok)
+
+
 @router.post("/api/workspace/gm/chat")
 async def stream_workspace_gm_chat(
     req: WorkspaceGmChatRequest,
@@ -296,128 +436,21 @@ async def stream_workspace_gm_chat(
     if not status.available:
         raise HTTPException(status_code=409, detail=status.detail)
 
-    gm_tools_enabled = bool(getattr(eff, "gm_tools_enabled", False))
-    dispatch_mode = get_effective_agent_dispatch_mode(current_user.id)
-    disclosure_mode = get_effective_persona_disclosure_mode(current_user.id)
-    origin_tab_id = relay_tab_context.get()
-
-    async def _sse_generator() -> AsyncIterator[str]:
-        user_tok = relay_user_context.set(current_user.id)
-        tab_tok = relay_tab_context.set(origin_tab_id)
-        try:
-            prep = build_workspace_gm_context(
-                repo,
-                user=current_user,
-                eff=eff,
-                app_settings=settings,
-                user_message=req.message,
-                active_context=req.active_context,
-                mentions=req.mentions,
-                context_size=int(gm_profile.context_size or 8192),
-                gm_max_tokens=gm_profile.max_tokens,
-                gm_tools_enabled=gm_tools_enabled,
-                effective_dispatch_mode=dispatch_mode,
-                effective_disclosure_mode=disclosure_mode,
-            )
-            yield _sse_packet(
-                "meta",
-                {
-                    "model_role": gm_role,
-                    "model": gm_profile.model,
-                    "temperature": gm_profile.temperature,
-                    "max_tokens": gm_profile.max_tokens,
-                    "tools_enabled": gm_tools_enabled,
-                    "pinned_mentions": [s.model_dump() for s in prep.pinned_sources],
-                    "sources": [s.model_dump() for s in prep.all_sources],
-                },
-            )
-            tag_filter = ReasoningTagStreamFilter()
-            chunks: list[str] = []
-            merged_sources = list(prep.all_sources)
-            staged_proposals: list[WorkspaceGmProposal] = []
-            async with contextlib.aclosing(
-                _run_tool_or_fallback(
-                    repo=repo,
-                    user=current_user,
-                    eff=eff,
-                    prep=prep,
-                    gm_profile=gm_profile,
-                    gm_tools_enabled=gm_tools_enabled,
-                    req=req,
-                    dispatch_mode=dispatch_mode,
-                    disclosure_mode=disclosure_mode,
-                    active_llm=llm_client,
-                    tag_filter=tag_filter,
-                    chunks=chunks,
-                    merged_sources=merged_sources,
-                    staged_proposals=staged_proposals,
-                )
-            ) as stream_it:
-                async for pkt in stream_it:
-                    yield pkt
-
-            assistant_text = "".join(chunks).strip()
-            if not assistant_text and staged_proposals:
-                assistant_text = f"Staged {len(staged_proposals)} change proposal(s) for review below."
-                yield _sse_packet("token", {"text": assistant_text})
-            if not assistant_text:
-                yield _sse_packet("error", {"detail": "Neuromancer returned an empty response. Try rephrasing or adjusting max tokens."})
-                return
-
-            user_msg, asst_msg = repo.append_workspace_gm_message_pair(
-                user_id=current_user.id,
-                user_content=req.message,
-                active_context=req.active_context,
-                user_mentions=req.mentions,
-                assistant_content=assistant_text,
-                sources=merged_sources,
-                assistant_proposals=staged_proposals,
-            )
-            yield _sse_packet("done", {"user_message": user_msg.model_dump(), "assistant_message": asst_msg.model_dump()})
-        except RelayUnavailableError:
-            logger.warning("Workspace GM relay offline for user '%s'", sanitize_log_value(current_user.id))
-            yield _sse_packet("error", {"detail": "Browser inference relay is not connected. Keep this browser tab open and check your Local Ollama or WebGPU provider."})
-        except RelayRemoteError as exc:
-            logger.warning(
-                "Workspace GM browser driver error (%s) for user '%s'",
-                sanitize_log_value(exc.code),
-                sanitize_log_value(current_user.id),
-            )
-            msg = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
-            yield _sse_packet("error", {"detail": msg})
-        except asyncio.CancelledError:
-            return
-        except (httpx.TimeoutException, TimeoutError):
-            logger.warning(
-                "Workspace GM stream timed out for user '%s'",
-                sanitize_log_value(current_user.id),
-            )
-            yield _sse_packet(
-                "error",
-                {
-                    "detail": (
-                        "Neuromancer timed out waiting for the model provider. "
-                        "For large multi-field edits, try requesting fewer changes at once or increasing the model timeout."
-                    )
-                },
-            )
-        except Exception as exc:
-            logger.warning(
-                "Workspace GM stream failed for user '%s': %s",
-                sanitize_log_value(current_user.id),
-                sanitize_log_value(type(exc).__name__),
-            )
-            yield _sse_packet(
-                "error",
-                {"detail": "Neuromancer could not generate a response. Check your model provider and try again."},
-            )
-        finally:
-            relay_tab_context.reset(tab_tok)
-            relay_user_context.reset(user_tok)
-
+    stream_src = _stream_workspace_gm_sse(
+        repo=repo,
+        current_user=current_user,
+        eff=eff,
+        gm_profile=gm_profile,
+        gm_role=gm_role,
+        gm_tools_enabled=bool(getattr(eff, "gm_tools_enabled", False)),
+        dispatch_mode=get_effective_agent_dispatch_mode(current_user.id),
+        disclosure_mode=get_effective_persona_disclosure_mode(current_user.id),
+        origin_tab_id=relay_tab_context.get(),
+        req=req,
+    )
     return StreamingResponse(
         stream_with_sse_keepalive(
-            _sse_generator(), interval_seconds=SSE_KEEPALIVE_INTERVAL_SECONDS
+            stream_src, interval_seconds=SSE_KEEPALIVE_INTERVAL_SECONDS
         ),
         media_type="text/event-stream",
         headers={

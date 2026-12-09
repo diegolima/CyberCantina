@@ -292,7 +292,7 @@ def test_sse_proposal_staging_dedupe_apply_cow_dismiss_and_negative_leak(
 
         res_chat = client.post("/api/workspace/gm/chat", json={"message": "Stage proposals for my assets."})
         assert res_chat.status_code == 200
-        assert calls_seen_max[0] == 2048
+        assert calls_seen_max[0] == 4096
         events = _parse_sse(res_chat.text)
         prop_events = [v for k, v in events if k == "proposal"]
         assert len(prop_events) == 3  # 1 char + 1 note1 + 1 persona (dup + 4th dropped)

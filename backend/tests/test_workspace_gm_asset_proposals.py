@@ -6,6 +6,7 @@ import asyncio
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from fastapi.testclient import TestClient
 from PIL import Image
 import pytest
@@ -717,3 +718,201 @@ def test_get_asset_world_map_allows_larger_payload_without_truncating_at_3800(tm
     assert len(fenced) > 4200
     assert "Sector 11" in fenced
     assert not fenced.rstrip().endswith("...</untrusted_asset_data>")
+
+
+def _extract_fenced_json(fenced: str) -> dict[str, Any]:
+    import json
+
+    start = fenced.index("\n") + 1
+    end = fenced.rindex("\n</untrusted_asset_data>")
+    raw = fenced[start:end].replace("\\u003c", "<").replace("\\u003e", ">")
+    return json.loads(raw)
+
+
+def test_get_asset_world_map_directory_container_filter_and_pagination_for_large_world(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+    user = seed_user(repo, username="vn_author", role="user", user_id="u_vn")
+    containers = [
+        LocationContainerDraft(
+            id="cont_campus",
+            parent_container_id=None,
+            depth=2,
+            name="Academy Campus",
+            description="Sunlit campus grounds.",
+        ),
+        LocationContainerDraft(
+            id="cont_east",
+            parent_container_id="cont_campus",
+            depth=1,
+            name="East Wing Dormitories",
+            description="East wing student dorms.",
+        ),
+        LocationContainerDraft(
+            id="cont_west",
+            parent_container_id="cont_campus",
+            depth=1,
+            name="Western Wing Staff Dormitories",
+            description="Cold clinical stone threshold.",
+        ),
+    ]
+    locs: list[LocationNodeCommitDraft] = []
+    # 15 locations in East Wing, 15 in Western Wing, 3 unassigned root locations = 33 total
+    for idx in range(15):
+        locs.append(
+            LocationNodeCommitDraft(
+                key=f"east_{idx}",
+                container_id="cont_east",
+                name=f"Dorm E-{idx + 1}",
+                summary=f"East room {idx + 1}.",
+                description=("Drafty hallway with tall lancet windows. " * 4).strip(),
+                is_starting_location=(idx == 0),
+            )
+        )
+    for idx in range(15):
+        locs.append(
+            LocationNodeCommitDraft(
+                key=f"west_{idx}",
+                container_id="cont_west",
+                name=f"Staff Room W-{idx + 1}",
+                summary=f"West staff room {idx + 1}.",
+                description=("Clinical fluorescent glare along sterile stone walls. " * 4).strip(),
+            )
+        )
+    for idx in range(3):
+        locs.append(
+            LocationNodeCommitDraft(
+                key=f"root_{idx}",
+                container_id=None,
+                name=f"Courtyard {idx + 1}",
+                summary=f"Open grounds {idx + 1}.",
+                description="Gravel paths and rose bushes.",
+            )
+        )
+
+    world = repo.create_world_from_draft(
+        WorldWizardCommitPayload(
+            name="VN",
+            global_rules=WorldGlobalRules(
+                genre="Slice of Life",
+                tone="Warm",
+                setting_overview="Cozy coastal academy.",
+            ),
+            containers=containers,
+            locations=locs,
+            edges=[],
+            lore_nodes=[],
+        ),
+        owner_id=user.id,
+    )
+    eff = SimpleNamespace(gm_model_role="primary", gm_tools_enabled=True)
+
+    # 1. Unfiltered directory returns ALL 33 locations + all 3 containers with hierarchy IDs, un-truncated
+    dir_out, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=AppSettings(),
+        call=LlmToolCall(
+            id="ga_vn_dir",
+            name="get_asset",
+            arguments={"kind": "world", "id_or_name": world.id, "section": "map"},
+        ),
+    )
+    assert not dir_out["fenced_asset"].rstrip().endswith("...</untrusted_asset_data>")
+    dir_data = _extract_fenced_json(dir_out["fenced_asset"])
+    assert dir_data["view"] == "directory"
+    assert dir_data["total_locations"] == 33
+    assert len(dir_data["locations"]) == 33
+    assert len(dir_data["containers"]) == 3
+    campus_cont = next(c for c in dir_data["containers"] if c["name"] == "Academy Campus")
+    west_cont = next(c for c in dir_data["containers"] if c["name"] == "Western Wing Staff Dormitories")
+    assert west_cont["parent_container_id"] == campus_cont["id"]
+    assert west_cont["location_count"] == 15
+    assert any(
+        loc["name"] == "Staff Room W-15" and loc["container_id"] == west_cont["id"]
+        for loc in dir_data["locations"]
+    )
+
+    # 2. Container filter by name or ID returns ONLY Western Wing locations with full descriptions
+    west_out, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=AppSettings(),
+        call=LlmToolCall(
+            id="ga_vn_west",
+            name="get_asset",
+            arguments={
+                "kind": "world",
+                "id_or_name": world.id,
+                "section": "map",
+                "container_id": "Western Wing Staff Dormitories",
+            },
+        ),
+    )
+    west_data = _extract_fenced_json(west_out["fenced_asset"])
+    assert west_data["view"] == "container_detail"
+    assert west_data["matched_locations"] == 15
+    assert len(west_data["locations"]) == 15
+    assert all(loc["container_id"] == west_cont["id"] for loc in west_data["locations"])
+    assert "Clinical fluorescent glare" in west_data["locations"][14]["description"]
+
+    # 3. Parent depth=2 container filter includes all nested child locations (East + West = 30)
+    campus_out, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=AppSettings(),
+        call=LlmToolCall(
+            id="ga_vn_campus",
+            name="get_asset",
+            arguments={
+                "kind": "world",
+                "id_or_name": world.id,
+                "section": "map",
+                "container_id": campus_cont["id"],
+                "offset": 15,
+                "limit": 15,
+            },
+        ),
+    )
+    campus_data = _extract_fenced_json(campus_out["fenced_asset"])
+    assert campus_data["matched_locations"] == 30
+    assert campus_data["returned_locations"] == 15
+    assert campus_data["offset"] == 15
+
+    # 4. Paginated unfiltered slice returns requested range cleanly
+    page_out, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=AppSettings(),
+        call=LlmToolCall(
+            id="ga_vn_page",
+            name="get_asset",
+            arguments={"kind": "world", "id_or_name": world.id, "section": "map", "offset": 20, "limit": 10},
+        ),
+    )
+    page_data = _extract_fenced_json(page_out["fenced_asset"])
+    assert page_data["view"] == "locations_page"
+    assert page_data["returned_locations"] == 10
+    assert page_data["has_more"] is True
+    assert page_data["next_offset"] == 30
+
+    # 5. Unknown container returns filter_error + container directory
+    bad_out, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=eff,
+        app_settings=AppSettings(),
+        call=LlmToolCall(
+            id="ga_vn_bad",
+            name="get_asset",
+            arguments={"kind": "world", "id_or_name": world.id, "section": "map", "container_id": "Missing Wing"},
+        ),
+    )
+    bad_data = _extract_fenced_json(bad_out["fenced_asset"])
+    assert "filter_error" in bad_data
+    assert len(bad_data["containers"]) == 3
