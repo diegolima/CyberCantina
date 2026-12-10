@@ -815,6 +815,7 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/providers/__init__.py` | Provider fleet: persistence-independent building blocks (endpoint, resolver, probe, seeder). |
+| `backend/app/providers/capability_cache.py` | Process-local TTL/LRU capability cache and non-sampler HTTP 400/422 classification. |
 | `backend/app/providers/effective_routing.py` | Resolution helpers for situational routing profiles and optional chapter model overrides. |
 | `backend/app/providers/endpoint.py` | Leaf module (no app imports) holding the resolved-endpoint value object. |
 | `backend/app/providers/local_relay.py` | In-memory WebSocket relay hub bridging backend LLM calls to browser-local drivers. |
@@ -1486,7 +1487,9 @@ erDiagram
 | :--- |
 | `frontend/src/local/credentialVault.ts` |
 | `frontend/src/local/ollamaDriver.ts` |
+| `frontend/src/local/promptCacheControl.ts` |
 | `frontend/src/local/reasoningFallback.ts` |
+| `frontend/src/local/remoteCapabilityCache.ts` |
 | `frontend/src/local/remoteProviderDriver.ts` |
 | `frontend/src/local/samplerFilter.ts` |
 | `frontend/src/local/types.ts` |

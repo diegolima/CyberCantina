@@ -18,6 +18,7 @@ from app.engine.llm.discovery_and_target import (
 )
 from app.engine.llm.errors_and_tools import (
     ContentFilterBlockedError,
+    EmptyTruncatedOutputError,
     ToolsUnsupportedError,
     _format_messages_for_ollama_tools,
     _is_safety_finish_reason,
@@ -409,6 +410,12 @@ async def _consume_ollama_ndjson_stream(
             str(done_reason or "content_filter"),
             provider_type=target.provider_type,
             model=active_profile.model,
+        )
+    if str(done_reason or "").strip().lower() == "length" and not "".join(parts).strip():
+        raise EmptyTruncatedOutputError(
+            provider_type=target.provider_type,
+            model=active_profile.model,
+            max_tokens=active_profile.max_tokens,
         )
 
 

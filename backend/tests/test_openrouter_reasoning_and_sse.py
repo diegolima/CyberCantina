@@ -771,3 +771,93 @@ def test_gm_routes_and_workspace_gm_handle_empty_truncation_without_offline_fall
         assert "hit the output token limit" in wgm_err
     finally:
         main_module.app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_openrouter_reasoning_cache_hits_and_never_regresses_behind_catalog() -> None:
+    payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        payloads.append(body)
+        if isinstance(body.get("reasoning"), dict) and body["reasoning"].get("effort") == "none":
+            return httpx.Response(400, json={"error": "effort=none rejected"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Reasoned ok"}, "finish_reason": "stop"}]})
+
+    client = LLMClient()
+    client._client = _mock_client(handler)
+
+    ep_uncataloged = ResolvedEndpoint(
+        provider_id="p-or-mono",
+        type="openrouter",
+        root_url="https://openrouter.ai/api/v1",
+        bearer_token="sk-or-test",
+    )
+    prof1 = ModelProfile(provider_id="p-or-mono", model="google/gemini-4-neon", resolved=ep_uncataloged)
+
+    # Turn 1: steps down effort="none" -> minimal and caches "minimal".
+    assert await client.complete_text([{"role": "user", "content": "t1"}], profile=prof1, disable_reasoning=True) == "Reasoned ok"
+    assert len(payloads) == 2
+
+    # Turn 2: cached minimal starts at effort="minimal" in 1 request.
+    payloads.clear()
+    assert await client.complete_text([{"role": "user", "content": "t2"}], profile=prof1, disable_reasoning=True) == "Reasoned ok"
+    assert len(payloads) == 1
+    assert payloads[0]["reasoning"] == {"effort": "minimal", "exclude": True}
+
+    # Turn 3: catalog updates supported_efforts=["high", "medium", "low"] -> must use deeper "low" (never step back to "minimal").
+    ep_catalog = ResolvedEndpoint(
+        provider_id="p-or-mono",
+        type="openrouter",
+        root_url="https://openrouter.ai/api/v1",
+        bearer_token="sk-or-test",
+        reasoning_supported_efforts=("high", "medium", "low"),
+    )
+    prof2 = ModelProfile(provider_id="p-or-mono", model="google/gemini-4-neon", resolved=ep_catalog)
+    payloads.clear()
+    assert await client.complete_text([{"role": "user", "content": "t3"}], profile=prof2, disable_reasoning=True) == "Reasoned ok"
+    assert len(payloads) == 1
+    assert payloads[0]["reasoning"] == {"effort": "low", "exclude": True}
+
+
+@pytest.mark.asyncio
+async def test_native_ollama_streaming_empty_length_truncation_raises_without_v1_fallback() -> None:
+    called_paths: list[str] = []
+    mode = "empty_length"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called_paths.append(request.url.path)
+        if request.url.path.endswith("/api/chat"):
+            if mode == "empty_length":
+                ndjson = (
+                    b'{"message":{"role":"assistant","content":""},"done":false}\n'
+                    b'{"message":{"role":"assistant","content":"   "},"done":true,"done_reason":"length","eval_count":512}\n'
+                )
+                return httpx.Response(200, content=ndjson)
+            ndjson = (
+                b'{"message":{"role":"assistant","content":"Partial "},"done":false}\n'
+                b'{"message":{"role":"assistant","content":"native prose."},"done":true,"done_reason":"length","eval_count":512}\n'
+            )
+            return httpx.Response(200, content=ndjson)
+        raise AssertionError(f"Unexpected fallback request to {request.url.path}")
+
+    client = LLMClient()
+    client._client = _mock_client(handler)
+    ep = ResolvedEndpoint(
+        provider_id="p-ollama",
+        type="ollama",
+        root_url="http://127.0.0.1:11434",
+        bearer_token=None,
+    )
+    prof = ModelProfile(provider_id="p-ollama", model="qwen3:8b", max_tokens=512, resolved=ep)
+
+    with pytest.raises(EmptyTruncatedOutputError):
+        async for _chunk in client.stream_chat([{"role": "user", "content": "hi"}], profile=prof):
+            pass
+    assert called_paths == ["/api/chat"]
+
+    called_paths.clear()
+    mode = "non_empty_length"
+    out = [chunk async for chunk in client.stream_chat([{"role": "user", "content": "hi"}], profile=prof)]
+    assert "".join(out) == "Partial native prose."
+    assert called_paths == ["/api/chat"]

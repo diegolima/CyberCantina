@@ -30,6 +30,7 @@ from app.engine.llm.telemetry_and_cache import (
     _record_llm_telemetry,
     extract_cache_token_usage,
 )
+from app.providers.capability_cache import transport_capability_cache
 from app.providers.openai_compat import (
     DEFAULT_OPENAI_COMPAT_PROVIDER,
     get_openai_compat_provider,
@@ -47,6 +48,47 @@ def _resolve_adapter_and_endpoint(target: CallTarget) -> tuple[Any, str, dict[st
     get_url = resolve_llm_facade_attr("get_chat_completions_url", get_chat_completions_url)
     adapter = get_adapter(target.provider_type) or DEFAULT_OPENAI_COMPAT_PROVIDER
     return adapter, get_url(target), target.openai_headers
+
+
+def _apply_capability_cache(
+    payload: dict[str, Any],
+    *,
+    target: CallTarget,
+    model: str,
+    disable_reasoning: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return ``(active_payload, pre_retry_snapshot)`` after applying cached downgrades."""
+    active_payload = transport_capability_cache.apply_to_payload(
+        payload,
+        provider_scope=target.provider_id or target.provider_type,
+        root_url=target.root_url,
+        model=model,
+        disable_reasoning=disable_reasoning,
+    )
+    return active_payload, dict(active_payload)
+
+
+def _record_capability_downgrade(
+    *,
+    target: CallTarget,
+    model: str,
+    initial_payload: dict[str, Any],
+    final_payload: dict[str, Any],
+    disable_reasoning: bool,
+    retries: int,
+    used_fallback: bool,
+) -> None:
+    """Persist successful HTTP 200 sampler/reasoning downgrades when no fallback substituted the model."""
+    if retries <= 0 or used_fallback:
+        return
+    transport_capability_cache.record_downgrade(
+        provider_scope=target.provider_id or target.provider_type,
+        root_url=target.root_url,
+        model=model,
+        initial_payload=initial_payload,
+        final_payload=final_payload,
+        disable_reasoning=disable_reasoning,
+    )
 
 
 def _attach_samplers_kwarg(
@@ -98,9 +140,9 @@ def _attach_reasoning_efforts_kwarg(
         pass
 
 
-async def complete_text_openai(
+def _build_openai_text_payload(
+    adapter: Any,
     *,
-    client: httpx.AsyncClient,
     messages: list[dict[str, str]],
     active_profile: ModelProfile,
     target: CallTarget,
@@ -109,11 +151,8 @@ async def complete_text_openai(
     json_mode: bool,
     json_schema: dict[str, Any] | None,
     disable_reasoning: bool,
-    started_at: float,
-    apply_samplers: bool = False,
-) -> str:
-    """Execute non-streaming text completion against an OpenAI-compatible ``/chat/completions`` endpoint."""
-    adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
+    apply_samplers: bool,
+) -> dict[str, Any]:
     build_kwargs: dict[str, Any] = {
         "model": active_profile.model,
         "messages": messages,
@@ -132,10 +171,46 @@ async def complete_text_openai(
         apply_samplers=apply_samplers,
     )
     _attach_reasoning_efforts_kwarg(adapter, build_kwargs, target=target)
-    oai_payload = adapter.build_chat_payload(**build_kwargs)
+    return adapter.build_chat_payload(**build_kwargs)
+
+
+async def complete_text_openai(
+    *,
+    client: httpx.AsyncClient,
+    messages: list[dict[str, str]],
+    active_profile: ModelProfile,
+    target: CallTarget,
+    temperature: float,
+    max_tokens: int,
+    json_mode: bool,
+    json_schema: dict[str, Any] | None,
+    disable_reasoning: bool,
+    started_at: float,
+    apply_samplers: bool = False,
+) -> str:
+    """Execute non-streaming text completion against an OpenAI-compatible ``/chat/completions`` endpoint."""
+    adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
+    oai_payload = _build_openai_text_payload(
+        adapter,
+        messages=messages,
+        active_profile=active_profile,
+        target=target,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        json_mode=json_mode,
+        json_schema=json_schema,
+        disable_reasoning=disable_reasoning,
+        apply_samplers=apply_samplers,
+    )
 
     async with adapter.request_semaphore(headers):
-        active_payload = dict(oai_payload)
+        active_payload, pre_retry_payload = _apply_capability_cache(
+            oai_payload,
+            target=target,
+            model=active_profile.model,
+            disable_reasoning=disable_reasoning,
+        )
+        used_model_fallback = False
         resp = await client.post(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
@@ -181,6 +256,7 @@ async def complete_text_openai(
                 v1_url, headers=headers, json=fallback_payload, timeout=active_profile.timeout_seconds
             )
             if fallback_resp.status_code == 200:
+                used_model_fallback = True
                 active_payload = fallback_payload
                 resp = fallback_resp
             else:
@@ -197,6 +273,15 @@ async def complete_text_openai(
                 f"Model '{active_profile.model}' not found at {v1_url}: {resp.text}"
             )
         resp.raise_for_status()
+        _record_capability_downgrade(
+            target=target,
+            model=active_profile.model,
+            initial_payload=pre_retry_payload,
+            final_payload=active_payload,
+            disable_reasoning=disable_reasoning,
+            retries=attempt,
+            used_fallback=used_model_fallback,
+        )
 
     data = resp.json()
     choice0 = data["choices"][0]
@@ -265,7 +350,13 @@ async def complete_with_tools_openai(
     oai_payload = adapter.build_chat_payload(**tool_build_kwargs)
 
     async with adapter.request_semaphore(headers):
-        active_payload = dict(oai_payload)
+        active_payload, pre_retry_payload = _apply_capability_cache(
+            oai_payload,
+            target=target,
+            model=active_profile.model,
+            disable_reasoning=disable_reasoning,
+        )
+        used_model_fallback = False
         resp = await client.post(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
@@ -300,6 +391,7 @@ async def complete_with_tools_openai(
                 v1_url, headers=headers, json=fallback_payload, timeout=active_profile.timeout_seconds
             )
             if fallback_resp.status_code == 200:
+                used_model_fallback = True
                 active_payload = fallback_payload
                 resp = fallback_resp
             elif fallback_resp.status_code in (400, 422) and _is_tools_unsupported_error_text(
@@ -321,6 +413,15 @@ async def complete_with_tools_openai(
                 f"Model '{active_profile.model}' not found at {v1_url}: {resp.text}"
             )
         resp.raise_for_status()
+        _record_capability_downgrade(
+            target=target,
+            model=active_profile.model,
+            initial_payload=pre_retry_payload,
+            final_payload=active_payload,
+            disable_reasoning=disable_reasoning,
+            retries=attempt,
+            used_fallback=used_model_fallback,
+        )
 
     data = resp.json()
     choice0 = data["choices"][0]
@@ -581,7 +682,7 @@ async def stream_chat_openai(
     is_oai_compat = resolve_llm_facade_attr(
         "is_openai_compat_provider", is_openai_compat_provider
     )
-    active_payload = _build_openai_stream_payload(
+    base_payload = _build_openai_stream_payload(
         adapter=adapter,
         active_profile=active_profile,
         target=target,
@@ -589,6 +690,12 @@ async def stream_chat_openai(
         disable_reasoning=disable_reasoning,
         cache_breakpoints=cache_breakpoints,
         apply_samplers=apply_samplers,
+    )
+    active_payload, pre_retry_payload = _apply_capability_cache(
+        base_payload,
+        target=target,
+        model=active_profile.model,
+        disable_reasoning=disable_reasoning,
     )
     current_model = str(active_profile.model)
     bad_request_attempt = 0
@@ -619,6 +726,15 @@ async def stream_chat_openai(
                     if should_retry:
                         continue
                     stream_ok = True
+                    _record_capability_downgrade(
+                        target=target,
+                        model=active_profile.model,
+                        initial_payload=pre_retry_payload,
+                        final_payload=active_payload,
+                        disable_reasoning=disable_reasoning,
+                        retries=bad_request_attempt,
+                        used_fallback=(current_model != active_profile.model),
+                    )
                     async with aclosing(
                         _consume_openai_sse_response(
                             resp=resp,
@@ -636,6 +752,13 @@ async def stream_chat_openai(
                     break
             except (ContentFilterBlockedError, EmptyTruncatedOutputError):
                 raise
+            except httpx.HTTPStatusError as exc:
+                if (
+                    (400 <= exc.response.status_code < 500 and exc.response.status_code != 429)
+                    or attempt == 9
+                    or not is_oai_compat(target.provider_type)
+                ):
+                    raise
             except Exception:
                 if attempt == 9 or not is_oai_compat(target.provider_type):
                     raise

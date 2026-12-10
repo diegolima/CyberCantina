@@ -15,6 +15,7 @@ from app.db.provider_store import (
     ProviderVersionConflictError,
 )
 from app.dependencies import get_repo
+from app.providers.capability_cache import transport_capability_cache
 from app.providers.local_relay import local_relay_hub
 from app.providers.openai_compat import OPENAI_COMPAT_PROVIDERS
 from app.providers.openrouter_catalog import openrouter_catalog_service
@@ -423,6 +424,7 @@ async def probe_provider(
                 probed_at="",
             )
     if _is_browser_provider(record.type) or record.credential_storage == "browser":
+        transport_capability_cache.invalidate_provider(record.id)
         probed_at = datetime.now(UTC).isoformat()
         resp = await local_relay_hub.probe(
             user_id=user.id,
@@ -467,6 +469,7 @@ def report_client_probe(
                 status_code=403,
                 detail="Browser-stored provider credentials are disabled by the administrator.",
             )
+    transport_capability_cache.invalidate_provider(record.id)
     probed_at = datetime.now(UTC).isoformat()
     models = get_webgpu_model_infos() if (record.type == "webgpu" and report.reachable and not report.models) else report.models
     if report.reachable:

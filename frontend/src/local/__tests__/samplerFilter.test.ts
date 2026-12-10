@@ -1,4 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  clearRemoteCapabilityCache,
+  createRemoteCapabilityCache,
+  isNonSamplerBadRequestError,
+} from "../remoteCapabilityCache";
 import { runBrowserOllamaChat } from "../ollamaDriver";
 import { runRemoteProviderChat } from "../remoteProviderDriver";
 import { WebGpuDriver } from "../webgpuDriver";
@@ -144,6 +149,10 @@ describe("samplerFilter", () => {
 });
 
 describe("browser drivers sampler integration", () => {
+  beforeEach(() => {
+    clearRemoteCapabilityCache();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -440,5 +449,157 @@ describe("browser drivers sampler integration", () => {
     });
     expect(seenWebGpuCalls[0]).not.toHaveProperty("min_p");
     expect(seenWebGpuCalls[0]).not.toHaveProperty("dry_multiplier");
+  });
+
+  it("caches stripped sampler tiers across turns, supports sparse Tier-1 presets, and enforces fail-fast markers safely", async () => {
+    // 1. Sparse Tier-1-only preset (`min_p` only, no Tier 0 keys) caches across Turn 1 -> Turn 2.
+    let callCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        callCount += 1;
+        const body = JSON.parse(String(init.body));
+        if ("min_p" in body) {
+          return new Response(JSON.stringify({ error: "min_p unsupported" }), { status: 400 });
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }),
+          { status: 200 }
+        );
+      })
+    );
+    const reqSparse = {
+      type: "llm.request" as const,
+      request_id: "r-sparse-1",
+      driver: "openai_compat" as const,
+      provider_id: "prov_sparse",
+      mode: "complete" as const,
+      base_url: "https://api.example.com/v1",
+      model: "sparse-model",
+      messages: [{ role: "user", content: "hi" }],
+      options: {
+        temperature: 0.75,
+        max_tokens: 256,
+        samplers: { min_p: 0.05, top_p: 0.9 },
+      },
+    };
+    await runRemoteProviderChat(reqSparse, "sk-test", () => {});
+    expect(callCount).toBe(2);
+
+    callCount = 0;
+    await runRemoteProviderChat({ ...reqSparse, request_id: "r-sparse-2" }, "sk-test", () => {});
+    expect(callCount).toBe(1);
+
+    // 2. Fatal non-sampler 400 markers terminate in 1 request; "Parameter 'dry_multiplier' does not exist" still retries!
+    for (const markerMsg of [
+      "context_length_exceeded",
+      "context length exceeded",
+      "insufficient_quota",
+      "invalid_api_key",
+      "model_not_found",
+      "The model foo does not exist",
+    ]) {
+      expect(isNonSamplerBadRequestError(markerMsg.toLowerCase())).toBe(true);
+      const failFastFetch = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: markerMsg }), { status: 400 })
+      );
+      vi.stubGlobal("fetch", failFastFetch);
+      await expect(
+        runRemoteProviderChat(
+          {
+            ...reqSparse,
+            request_id: "r-ff",
+            model: "fresh-ff-model",
+            options: {
+              temperature: 0.75,
+              max_tokens: 256,
+              samplers: { dry_multiplier: 0.8, min_p: 0.05, top_p: 0.9 },
+            },
+          },
+          "sk-test",
+          () => {}
+        )
+      ).rejects.toMatchObject({ code: "inference_failed" });
+      expect(failFastFetch).toHaveBeenCalledTimes(1);
+    }
+
+    expect(isNonSamplerBadRequestError("parameter 'dry_multiplier' does not exist")).toBe(false);
+    const proxyFetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if ("dry_multiplier" in body) {
+        return new Response(
+          JSON.stringify({ error: "Parameter 'dry_multiplier' does not exist" }),
+          { status: 400 }
+        );
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "proxy ok" }, finish_reason: "stop" }] }),
+        { status: 200 }
+      );
+    });
+    vi.stubGlobal("fetch", proxyFetch);
+    const proxyRes = await runRemoteProviderChat(
+      {
+        ...reqSparse,
+        request_id: "r-proxy",
+        model: "proxy-model",
+        options: {
+          temperature: 0.75,
+          max_tokens: 256,
+          samplers: { dry_multiplier: 0.8, top_p: 0.9 },
+        },
+      },
+      "sk-test",
+      () => {}
+    );
+    expect(proxyRes.content).toBe("proxy ok");
+    expect(proxyFetch).toHaveBeenCalledTimes(2);
+
+    // 3. Unit tests for LRU eviction, 30-min TTL expiry, and cross-call monotonic merge.
+    let nowMs = 1_000;
+    const localCache = createRemoteCapabilityCache({
+      maxEntries: 2,
+      ttlMs: 1_800_000,
+      now: () => nowMs,
+    });
+    localCache.recordDowngrade({
+      providerScope: "p1",
+      rootUrl: "https://api.example.com/v1/",
+      model: "m1",
+      initialPayload: { min_p: 0.05 },
+      finalPayload: {},
+      disableReasoning: false,
+    });
+    localCache.recordDowngrade({
+      providerScope: "p1",
+      rootUrl: "https://api.example.com/v1",
+      model: "m2",
+      initialPayload: { min_p: 0.05 },
+      finalPayload: {},
+      disableReasoning: false,
+    });
+    localCache.recordDowngrade({
+      providerScope: "p1",
+      rootUrl: "https://api.example.com/v1",
+      model: "m3",
+      initialPayload: { min_p: 0.05 },
+      finalPayload: {},
+      disableReasoning: false,
+    });
+    expect(localCache.get({ providerScope: "p1", rootUrl: "https://api.example.com/v1", model: "m1" })).toBeNull();
+    // Cross-call monotonic merge preserves both reasoning and samplers on m2.
+    localCache.recordDowngrade({
+      providerScope: "p1",
+      rootUrl: "https://api.example.com/v1",
+      model: "m2",
+      initialPayload: { reasoning: { effort: "none" } },
+      finalPayload: { reasoning: { effort: "low", exclude: true } },
+      disableReasoning: true,
+    });
+    const merged = localCache.get({ providerScope: "p1", rootUrl: "https://api.example.com/v1", model: "m2" });
+    expect(merged?.strippedSamplerTiers).toBe(2);
+    expect(merged?.reasoningMode).toBe("low");
+    nowMs += 1_800_000;
+    expect(localCache.get({ providerScope: "p1", rootUrl: "https://api.example.com/v1", model: "m2" })).toBeNull();
   });
 });

@@ -16,8 +16,14 @@ from app.engine.chapter_novelizer import stream_chapter_novelization
 from app.engine.llm_client import LLMClient
 from app.engine.model_router import _derive_clerk_from_actor
 from app.engine.phase4_prose import stream_phase4_prose
+from app.providers.capability_cache import (
+    TransportCapabilityCache,
+    is_non_sampler_bad_request_error,
+    transport_capability_cache,
+)
 from app.providers.endpoint import ResolvedEndpoint
 from app.providers.openrouter_catalog import parse_openrouter_models_payload
+from app.providers.probe import ProbeService
 from app.providers.resolver import resolve_endpoint
 from app.providers.samplers import (
     SAMPLER_PRESETS,
@@ -764,3 +770,477 @@ async def test_phase4_prose_and_chapter_novelizer_pass_apply_samplers(monkeypatc
         )
     ]
     assert any(e.get("event") == "delta" for e in min_chap)
+
+
+@pytest.mark.asyncio
+async def test_capability_cache_skips_repeat_400_retries_across_sync_tools_and_streaming() -> None:
+    sync_payloads: list[dict] = []
+
+    def sync_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        sync_payloads.append(body)
+        if "dry_multiplier" in body or "min_p" in body:
+            return httpx.Response(422, json={"detail": "Unsupported sampler params"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Sync ok"}, "finish_reason": "stop"}]})
+
+    endpoint = ResolvedEndpoint(
+        provider_id="p-oai",
+        type="openai_compat",
+        root_url="https://api.example.com/v1",
+        bearer_token="sk-test",
+    )
+    prof = ModelProfile(
+        provider_id="p-oai",
+        model="custom-model",
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=endpoint,
+    )
+    client = LLMClient()
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(sync_handler))
+
+    # Turn 1 learns Tier 0+1 stripping after 2 HTTP 422s.
+    res1 = await client.complete_text([{"role": "user", "content": "hi"}], profile=prof, apply_samplers=True)
+    assert res1 == "Sync ok"
+    assert len(sync_payloads) == 3
+
+    # Turn 2 sends pre-stripped payload on attempt 1 with zero HTTP 422 retries.
+    sync_payloads.clear()
+    res2 = await client.complete_text([{"role": "user", "content": "again"}], profile=prof, apply_samplers=True)
+    assert res2 == "Sync ok"
+    assert len(sync_payloads) == 1
+    assert "dry_multiplier" not in sync_payloads[0]
+    assert "min_p" not in sync_payloads[0]
+    assert "frequency_penalty" in sync_payloads[0]
+
+    # Tool calling caches OpenRouter reasoning step-down across turns.
+    tool_payloads: list[dict] = []
+
+    def tool_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        tool_payloads.append(body)
+        if isinstance(body.get("reasoning"), dict) and body["reasoning"].get("effort") == "none":
+            return httpx.Response(400, json={"error": "reasoning effort none unsupported"})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Tools ok", "tool_calls": []}, "finish_reason": "stop"}]},
+        )
+
+    or_endpoint = ResolvedEndpoint(
+        provider_id="p-or-tools",
+        type="openrouter",
+        root_url="https://openrouter.ai/api/v1",
+        bearer_token="sk-or",
+    )
+    or_prof = ModelProfile(provider_id="p-or-tools", model="qwen/qwen3-32b", resolved=or_endpoint)
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(tool_handler))
+    tools = [LlmToolDefinition(name="ping", description="Ping", parameters={"type": "object", "properties": {}})]
+
+    tool_res1 = await client.complete_with_tools([{"role": "user", "content": "go"}], tools, profile=or_prof)
+    assert tool_res1.content == "Tools ok"
+    assert len(tool_payloads) == 2
+
+    tool_payloads.clear()
+    tool_res2 = await client.complete_with_tools([{"role": "user", "content": "go2"}], tools, profile=or_prof)
+    assert tool_res2.content == "Tools ok"
+    assert len(tool_payloads) == 1
+    assert tool_payloads[0]["reasoning"] == {"effort": "minimal", "exclude": True}
+
+    # SSE streaming caches Tier 0 sampler stripping after Turn 1 and skips 400 on Turn 2.
+    stream_payloads: list[dict] = []
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        stream_payloads.append(body)
+        if "dry_multiplier" in body:
+            return httpx.Response(400, json={"error": "Unsupported dry_multiplier"})
+        sse = (
+            b'data: {"choices":[{"delta":{"content":"Stream ok"}}]}\n\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            b"data: [DONE]\n\n"
+        )
+        return httpx.Response(200, content=sse)
+
+    stream_endpoint = ResolvedEndpoint(
+        provider_id="p-stream",
+        type="openai_compat",
+        root_url="https://stream.example.com/v1",
+        bearer_token="sk-test",
+    )
+    stream_prof = ModelProfile(
+        provider_id="p-stream",
+        model="stream-model",
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=stream_endpoint,
+    )
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(stream_handler))
+
+    out1 = [c async for c in client.stream_chat([{"role": "user", "content": "s1"}], profile=stream_prof, apply_samplers=True)]
+    assert "".join(out1) == "Stream ok"
+    assert len(stream_payloads) == 2
+
+    stream_payloads.clear()
+    out2 = [c async for c in client.stream_chat([{"role": "user", "content": "s2"}], profile=stream_prof, apply_samplers=True)]
+    assert "".join(out2) == "Stream ok"
+    assert len(stream_payloads) == 1
+    assert "dry_multiplier" not in stream_payloads[0]
+
+
+@pytest.mark.asyncio
+async def test_capability_cache_sparse_custom_tiers_and_cross_call_monotonic_merge() -> None:
+    payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        payloads.append(body)
+        if isinstance(body.get("reasoning"), dict) and body["reasoning"].get("effort") in ("none", "minimal"):
+            return httpx.Response(400, json={"error": "reasoning effort too low"})
+        if "min_p" in body:
+            return httpx.Response(400, json={"error": "min_p rejected"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Merged ok"}, "finish_reason": "stop"}]})
+
+    endpoint = ResolvedEndpoint(
+        provider_id="p-merge",
+        type="openrouter",
+        root_url="https://openrouter.ai/api/v1",
+        bearer_token="sk-or",
+    )
+    # Sparse custom config with ONLY Tier 1 (`min_p`) and Tier 2 (`top_p`), skipping Tier 0 completely.
+    sparse_prof = ModelProfile(
+        provider_id="p-merge",
+        model="shared/model",
+        samplers=ProseSamplerConfig(preset="custom", min_p=0.05, top_p=0.9),
+        resolved=endpoint,
+    )
+    client = LLMClient()
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    # 1. Clerk call (apply_samplers=False, disable_reasoning=True) learns reasoning_mode="low".
+    await client.complete_text(
+        [{"role": "user", "content": "clerk"}], profile=sparse_prof, disable_reasoning=True, apply_samplers=False
+    )
+    hint = transport_capability_cache.get("p-merge", endpoint.root_url, "shared/model")
+    assert hint is not None and hint.reasoning_mode == "low"
+
+    # 2. Actor call (apply_samplers=True, disable_reasoning=False) strips sparse Tier 1 (`min_p`),
+    #    setting stripped_sampler_tiers=2 while preserving reasoning_mode="low".
+    await client.complete_text(
+        [{"role": "user", "content": "actor"}], profile=sparse_prof, disable_reasoning=False, apply_samplers=True
+    )
+    hint2 = transport_capability_cache.get("p-merge", endpoint.root_url, "shared/model")
+    assert hint2 is not None
+    assert hint2.stripped_sampler_tiers == 2
+    assert hint2.reasoning_mode == "low"
+
+    # 3. Subsequent Clerk & Actor calls both benefit in 1 attempt without clobbering each other.
+    payloads.clear()
+    await client.complete_text(
+        [{"role": "user", "content": "clerk2"}], profile=sparse_prof, disable_reasoning=True, apply_samplers=False
+    )
+    await client.complete_text(
+        [{"role": "user", "content": "actor2"}], profile=sparse_prof, disable_reasoning=False, apply_samplers=True
+    )
+    assert len(payloads) == 2
+    assert payloads[0]["reasoning"] == {"effort": "low", "exclude": True}
+    assert "min_p" not in payloads[1]
+    assert payloads[1]["top_p"] == 0.9
+
+
+@pytest.mark.asyncio
+async def test_capability_cache_non_poisoning_ttl_lru_and_probe_invalidation(
+    empty_repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. LRU eviction & TTL expiry unit check.
+    fake_now = [100.0]
+    cache = TransportCapabilityCache(max_entries=2, ttl_seconds=1800.0, clock=lambda: fake_now[0])
+    for name in ("m1", "m2", "m3"):
+        cache.record_downgrade(
+            provider_scope="p1",
+            root_url="https://api.example.com/v1/",
+            model=name,
+            initial_payload={"min_p": 0.05},
+            final_payload={},
+            disable_reasoning=False,
+        )
+    assert cache.get("p1", "https://api.example.com/v1", "m1") is None
+    assert cache.get("p1", "https://api.example.com/v1", "m2") is not None
+    assert cache.get("p1", "https://api.example.com/v1", "m3") is not None
+    fake_now[0] += 1800.0
+    assert cache.get("p1", "https://api.example.com/v1", "m2") is None
+
+    # 2. All-failed 400s, stream_options-only retries, and AI Horde model fallbacks never poison cache.
+    client = LLMClient()
+    endpoint = ResolvedEndpoint(
+        provider_id="p-safe",
+        type="openai_compat",
+        root_url="https://safe.example.com/v1",
+        bearer_token="sk-test",
+    )
+    prof = ModelProfile(
+        provider_id="p-safe",
+        model="m-safe",
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=endpoint,
+    )
+
+    def always_fail(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "still bad"})
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(always_fail))
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.complete_text([{"role": "user", "content": "fail"}], profile=prof, apply_samplers=True)
+    assert transport_capability_cache.get("p-safe", endpoint.root_url, "m-safe") is None
+
+    def stream_opts_only(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        if "stream_options" in body:
+            return httpx.Response(400, json={"error": "Unsupported parameter: stream_options"})
+        return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(stream_opts_only))
+    out = [c async for c in client.stream_chat([{"role": "user", "content": "s"}], profile=prof, apply_samplers=True)]
+    assert "".join(out) == "ok"
+    assert transport_capability_cache.get("p-safe", endpoint.root_url, "m-safe") is None
+
+    # AI Horde resolve_model_fallback after prior 400 retry must not poison fallback or original cache key.
+    horde_ep = ResolvedEndpoint(
+        provider_id="p-horde",
+        type="aihorde",
+        root_url="https://oai.stablehorde.net/v1",
+        bearer_token="0000000000",
+    )
+    horde_prof = ModelProfile(
+        provider_id="p-horde",
+        model="model-a",
+        samplers=ProseSamplerConfig(preset="custom", min_p=0.05),
+        resolved=horde_ep,
+    )
+
+    def horde_fallback_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "model-b"}]})
+        body = json.loads(request.read())
+        if body["model"] == "model-a" and "min_p" in body:
+            return httpx.Response(400, json={"error": "bad min_p"})
+        if body["model"] == "model-a":
+            return httpx.Response(404, json={"error": "model not available"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "fallback ok"}, "finish_reason": "stop"}]})
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(horde_fallback_handler))
+    res_fb = await client.complete_text([{"role": "user", "content": "hi"}], profile=horde_prof, apply_samplers=True)
+    assert res_fb == "fallback ok"
+    assert transport_capability_cache.get("p-horde", horde_ep.root_url, "model-a") is None
+    assert transport_capability_cache.get("p-horde", horde_ep.root_url, "model-b") is None
+
+    # 3. Cached ProbeService.probe(force=False) does NOT clear cache; _run & invalidate & router probes DO.
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+    from app.auth import get_current_user
+    from app.db.provider_store import ProviderStore
+    from app.providers.local_relay import local_relay_hub
+    from app.routers import providers as providers_router
+    from app.schemas.provider import ProviderProbeResponse
+    from tests.factories import seed_user
+
+    monkeypatch.setattr(settings, "allow_user_providers", True)
+    monkeypatch.setattr(settings, "provider_credential_store", "prefer_server")
+    store = ProviderStore(empty_repo.db_path)
+    user = seed_user(empty_repo)
+    rec = store.create(
+        name="Server OAI",
+        type="openai_compat",
+        scope="user",
+        owner_id=user.id,
+        color="#64748b",
+        is_enabled=True,
+        base_url="https://probe.example.com/v1",
+        bearer_token="sk-probe",
+        network_restricted=False,
+    )
+    ps = ProbeService()
+    monkeypatch.setattr(
+        "app.providers.probe._probe_once",
+        AsyncMock(return_value=SimpleNamespace(reachable=True, protocol="openai_compat", models=[], error_code=None, error=None)),
+    )
+    # Seed cached probe entry, then learn a runtime hint.
+    await ps.probe(rec, store, force=True)
+    transport_capability_cache.record_downgrade(
+        provider_scope=rec.id,
+        root_url="https://probe.example.com/v1",
+        model="m1",
+        initial_payload={"min_p": 0.05},
+        final_payload={},
+        disable_reasoning=False,
+    )
+    # Cached hit must preserve hint.
+    cached_probe = await ps.probe(rec, store, force=False)
+    assert cached_probe.from_cache is True
+    assert transport_capability_cache.get(rec.id, "https://probe.example.com/v1", "m1") is not None
+
+    # Forced live probe (_run) must clear hint.
+    live_probe = await ps.probe(rec, store, force=True)
+    assert live_probe.from_cache is False
+    assert transport_capability_cache.get(rec.id, "https://probe.example.com/v1", "m1") is None
+
+    # ProbeService.invalidate must also clear hint.
+    transport_capability_cache.record_downgrade(
+        provider_scope=rec.id,
+        root_url="https://probe.example.com/v1",
+        model="m1",
+        initial_payload={"min_p": 0.05},
+        final_payload={},
+        disable_reasoning=False,
+    )
+    ps.invalidate(rec.id)
+    assert transport_capability_cache.get(rec.id, "https://probe.example.com/v1", "m1") is None
+
+    # Browser-relayed probe and report_client_probe must both clear hint.
+    browser_rec = store.create(
+        name="Browser OR",
+        type="openrouter",
+        scope="user",
+        owner_id=user.id,
+        color="#64748b",
+        is_enabled=True,
+        base_url="https://openrouter.ai/api/v1",
+        bearer_token=None,
+        network_restricted=False,
+        credential_storage="browser",
+    )
+    monkeypatch.setattr(providers_router, "_store", lambda: store)
+    monkeypatch.setattr(
+        local_relay_hub,
+        "probe",
+        AsyncMock(
+            return_value=ProviderProbeResponse(
+                provider_id=browser_rec.id,
+                reachable=True,
+                protocol="openai_compat",
+                models=[],
+                config_version=browser_rec.version,
+                probed_at="2026-12-10T00:00:00Z",
+            )
+        ),
+    )
+    main_module.app.dependency_overrides[get_current_user] = lambda: user
+    api_client = TestClient(main_module.app)
+    try:
+        transport_capability_cache.record_downgrade(
+            provider_scope=browser_rec.id,
+            root_url="https://openrouter.ai/api/v1",
+            model="m-br",
+            initial_payload={"min_p": 0.05},
+            final_payload={},
+            disable_reasoning=False,
+        )
+        resp_relay = api_client.post(f"/api/providers/{browser_rec.id}/probe?force=true")
+        assert resp_relay.status_code == 200
+        assert transport_capability_cache.get(browser_rec.id, "https://openrouter.ai/api/v1", "m-br") is None
+
+        transport_capability_cache.record_downgrade(
+            provider_scope=browser_rec.id,
+            root_url="https://openrouter.ai/api/v1",
+            model="m-br",
+            initial_payload={"min_p": 0.05},
+            final_payload={},
+            disable_reasoning=False,
+        )
+        resp_report = api_client.post(
+            f"/api/providers/{browser_rec.id}/client-probe",
+            json={"reachable": True, "protocol": "openai_compat", "models": [], "config_version": browser_rec.version},
+        )
+        assert resp_report.status_code == 200
+        assert transport_capability_cache.get(browser_rec.id, "https://openrouter.ai/api/v1", "m-br") is None
+    finally:
+        main_module.app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_non_sampler_400_fail_fast_and_negative_sampler_retry_cases() -> None:
+    endpoint = ResolvedEndpoint(
+        provider_id="p-ff",
+        type="openai_compat",
+        root_url="https://ff.example.com/v1",
+        bearer_token="sk-ff",
+    )
+    prof = ModelProfile(
+        provider_id="p-ff",
+        model="gpt-ff",
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=endpoint,
+    )
+    client = LLMClient()
+
+    fatal_messages = (
+        "context_length_exceeded: too long",
+        "maximum context length is 8192 tokens",
+        "context length exceeded",
+        "insufficient_quota",
+        "invalid_api_key provided",
+        "model_not_found",
+        "The model gpt-99 does not exist",
+    )
+    for err_msg in fatal_messages:
+        assert is_non_sampler_bad_request_error(err_msg.lower()) is True
+        # 1. Sync completion aborts after 1 HTTP attempt.
+        sync_calls = 0
+
+        def fatal_sync(_req: httpx.Request, msg: str = err_msg) -> httpx.Response:
+            nonlocal sync_calls
+            sync_calls += 1
+            return httpx.Response(400, json={"error": {"message": msg}})
+
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(fatal_sync))
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.complete_text([{"role": "user", "content": "hi"}], profile=prof, apply_samplers=True)
+        assert sync_calls == 1
+
+        # 2. SSE streaming (`stream_chat_openai`) also aborts after 1 HTTP attempt (no 10x outer loop retry).
+        stream_calls = 0
+
+        def fatal_stream(_req: httpx.Request, msg: str = err_msg) -> httpx.Response:
+            nonlocal stream_calls
+            stream_calls += 1
+            return httpx.Response(400, json={"error": {"message": msg}})
+
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(fatal_stream))
+        with pytest.raises(httpx.HTTPStatusError):
+            async for _chunk in client.stream_chat([{"role": "user", "content": "hi"}], profile=prof, apply_samplers=True):
+                pass
+        assert stream_calls == 1
+
+    # Negative check: "Parameter 'dry_multiplier' does not exist" must NOT short-circuit sampler retry!
+    assert is_non_sampler_bad_request_error("parameter 'dry_multiplier' does not exist") is False
+    proxy_payloads: list[dict] = []
+
+    def proxy_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        proxy_payloads.append(body)
+        if "dry_multiplier" in body:
+            return httpx.Response(400, json={"error": "Parameter 'dry_multiplier' does not exist"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Recovered proxy"}, "finish_reason": "stop"}]})
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(proxy_handler))
+    res_proxy = await client.complete_text([{"role": "user", "content": "hi"}], profile=prof, apply_samplers=True)
+    assert res_proxy == "Recovered proxy"
+    assert len(proxy_payloads) == 2
+
+    # Negative check: explicit response_format error still strips response_format first.
+    rf_payloads: list[dict] = []
+
+    def rf_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        rf_payloads.append(body)
+        if "response_format" in body:
+            return httpx.Response(400, json={"error": "response_format unsupported for this model"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok":true}'}, "finish_reason": "stop"}]})
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(rf_handler))
+    res_rf = await client.complete_text(
+        [{"role": "user", "content": "json"}],
+        profile=prof,
+        json_mode=True,
+        apply_samplers=True,
+    )
+    assert res_rf == '{"ok":true}'
+    assert len(rf_payloads) == 2
+    assert "response_format" not in rf_payloads[1]

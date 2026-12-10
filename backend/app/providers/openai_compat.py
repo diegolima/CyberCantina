@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from app.providers.capability_cache import is_non_sampler_bad_request_error
 from app.providers.models import (
     parse_aihorde_models,
     parse_nanogpt_models,
@@ -371,6 +372,8 @@ class OpenAICompatProvider:
             retry = dict(payload)
             retry["messages"] = strip_prompt_cache_control(payload.get("messages"))
             return retry
+        if is_non_sampler_bad_request_error(error_text_lower):
+            return None
         for tier_keys in SAMPLER_FALLBACK_TIERS:
             if any(key in payload for key in tier_keys):
                 retry = dict(payload)

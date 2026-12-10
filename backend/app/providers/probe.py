@@ -9,6 +9,7 @@ from datetime import datetime, UTC
 import httpx
 
 from app.db.provider_store import ProviderStore
+from app.providers.capability_cache import transport_capability_cache
 from app.providers.models import (
     parse_ollama_tags,
     parse_openai_models,
@@ -158,6 +159,7 @@ class ProbeService:
     def invalidate(self, provider_id: str) -> None:
         for key in [k for k in self._cache if k[0] == provider_id]:
             self._cache.pop(key, None)
+        transport_capability_cache.invalidate_provider(provider_id)
 
     def get_cached_protocol(self, provider_id: str) -> str | None:
         """Return the last probed protocol ('ollama_native' | 'openai_compat') for a provider, if cached."""
@@ -201,6 +203,7 @@ class ProbeService:
         return await asyncio.shield(task)
 
     async def _run(self, record: ProviderRecord, store: ProviderStore) -> ProviderProbeResponse:
+        transport_capability_cache.invalidate_provider(record.id)
         try:
             token = store.bearer_token(record)
         except SecretDecryptionError as exc:

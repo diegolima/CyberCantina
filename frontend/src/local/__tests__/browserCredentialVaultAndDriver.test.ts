@@ -7,6 +7,10 @@ import {
   setProviderCredential,
 } from "../credentialVault";
 import {
+  clearRemoteCapabilityCache,
+  getCachedRemoteCapabilities,
+} from "../remoteCapabilityCache";
+import {
   extractCacheUsage,
   normalizeRemoteBaseUrl,
   probeRemoteProvider,
@@ -76,6 +80,10 @@ describe("credentialVault", () => {
 });
 
 describe("remoteProviderDriver", () => {
+  beforeEach(() => {
+    clearRemoteCapabilityCache();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -899,5 +907,291 @@ describe("remoteProviderDriver", () => {
     expect(
       extractCacheUsage({ prompt_tokens_details: { cached_tokens: 0 } })
     ).toEqual({ cache_read_tokens: 0, cache_creation_tokens: null });
+  });
+
+  it("caches reasoning step-downs monotonically, prevents fallback/transient poisoning, and invalidates on valid probes", async () => {
+    // 1. Reasoning step-down caches minimal and skips repeat 400s; deeper catalog effort never regresses.
+    const stepFetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (body?.reasoning?.effort === "none") {
+        return new Response(JSON.stringify({ error: "reasoning effort none unsupported" }), { status: 400 });
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }),
+        { status: 200 }
+      );
+    });
+    vi.stubGlobal("fetch", stepFetch);
+
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-mono-1",
+        driver: "openrouter",
+        provider_id: "prov_mono",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-next",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 128, disable_reasoning: true },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(stepFetch).toHaveBeenCalledTimes(2);
+
+    stepFetch.mockClear();
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-mono-2",
+        driver: "openrouter",
+        provider_id: "prov_mono",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-next",
+        messages: [{ role: "user", content: "hi2" }],
+        options: { temperature: 0.7, max_tokens: 128, disable_reasoning: true },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(stepFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(stepFetch.mock.calls[0][1].body)).reasoning).toEqual({
+      effort: "minimal",
+      exclude: true,
+    });
+
+    // Deeper catalog effort ("low") must NOT step backwards to cached "minimal".
+    stepFetch.mockClear();
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-mono-3",
+        driver: "openrouter",
+        provider_id: "prov_mono",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-next",
+        messages: [{ role: "user", content: "hi3" }],
+        options: {
+          temperature: 0.7,
+          max_tokens: 128,
+          disable_reasoning: true,
+          reasoning_supported_efforts: ["high", "medium", "low"],
+        },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(stepFetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(stepFetch.mock.calls[0][1].body)).reasoning).toEqual({
+      effort: "low",
+      exclude: true,
+    });
+
+    // 2. All-failed 400s, stream_options-only retries, and AI Horde model fallbacks do NOT cache entries.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "always bad" }), { status: 400 }))
+    );
+    await expect(
+      runRemoteProviderChat(
+        {
+          type: "llm.request",
+          request_id: "r-fail",
+          driver: "openai_compat",
+          provider_id: "prov_fail",
+          mode: "complete",
+          base_url: "https://fail.example.com/v1",
+          model: "fail-m",
+          messages: [{ role: "user", content: "hi" }],
+          options: { temperature: 0.7, max_tokens: 64, samplers: { min_p: 0.05 } },
+        },
+        "sk-x",
+        () => {}
+      )
+    ).rejects.toMatchObject({ code: "inference_failed" });
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_fail",
+        rootUrl: "https://fail.example.com/v1",
+        model: "fail-m",
+      })
+    ).toBeNull();
+
+    // response_format-only retry must NOT create a capability cache entry.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        if ("response_format" in body) {
+          return new Response(JSON.stringify({ error: "response_format not supported" }), { status: 400 });
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "rf ok" }, finish_reason: "stop" }] }),
+          { status: 200 }
+        );
+      })
+    );
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-rf-only",
+        driver: "openai_compat",
+        provider_id: "prov_rf",
+        mode: "complete",
+        base_url: "https://rf.example.com/v1",
+        model: "rf-m",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 64, json_mode: true },
+      },
+      "sk-x",
+      () => {}
+    );
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_rf",
+        rootUrl: "https://rf.example.com/v1",
+        model: "rf-m",
+      })
+    ).toBeNull();
+
+    // AI Horde resolveModelFallback after prior 400 retry must NOT poison Model A or Model B cache entries.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/models")) {
+          return new Response(JSON.stringify({ data: [{ id: "horde-fallback" }] }), { status: 200 });
+        }
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (body.model === "horde-primary" && "min_p" in body) {
+          return new Response(JSON.stringify({ error: "min_p rejected" }), { status: 400 });
+        }
+        if (body.model === "horde-primary") {
+          return new Response(JSON.stringify({ error: "model unavailable" }), { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "horde fallback ok" }, finish_reason: "stop" }] }),
+          { status: 200 }
+        );
+      })
+    );
+    const fbRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-horde-fb",
+        driver: "aihorde",
+        provider_id: "prov_horde_fb",
+        mode: "complete",
+        base_url: "https://oai.stablehorde.net/v1",
+        model: "horde-primary",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 64, samplers: { min_p: 0.05 } },
+      },
+      "0000000000",
+      () => {}
+    );
+    expect(fbRes.content).toBe("horde fallback ok");
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_horde_fb",
+        rootUrl: "https://oai.stablehorde.net/v1",
+        model: "horde-primary",
+      })
+    ).toBeNull();
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_horde_fb",
+        rootUrl: "https://oai.stablehorde.net/v1",
+        model: "horde-fallback",
+      })
+    ).toBeNull();
+
+    // probeRemoteProvider invalidates saved providerId & draft rootUrl (only after URL normalization succeeds).
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_mono",
+        rootUrl: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-next",
+      })
+    ).not.toBeNull();
+
+    await probeRemoteProvider({
+      type: "openrouter",
+      providerId: "prov_mono",
+      baseUrl: "not a valid url",
+      token: "sk-or-live",
+    });
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_mono",
+        rootUrl: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-next",
+      })
+    ).not.toBeNull();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ data: {} }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ data: [] }), { status: 200 }))
+    );
+    await probeRemoteProvider({
+      type: "openrouter",
+      providerId: "prov_mono",
+      baseUrl: "https://openrouter.ai/api/v1",
+      token: "sk-or-live",
+    });
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_mono",
+        rootUrl: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-next",
+      })
+    ).toBeNull();
+
+    // Draft probe (no providerId) invalidates matching rootUrl entry.
+    vi.stubGlobal("fetch", stepFetch);
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-draft",
+        driver: "openrouter",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-draft",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 64, disable_reasoning: true },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "openrouter",
+        rootUrl: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-draft",
+      })
+    ).not.toBeNull();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ data: {} }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ data: [] }), { status: 200 }))
+    );
+    await probeRemoteProvider({
+      type: "openrouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      token: "sk-or-live",
+    });
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "openrouter",
+        rootUrl: "https://openrouter.ai/api/v1",
+        model: "qwen/qwen3-draft",
+      })
+    ).toBeNull();
   });
 });

@@ -51,7 +51,7 @@ const OPENAI_COMPAT_ALL_KEYS = new Set([
   "xtc_threshold",
 ]);
 
-const SAMPLER_FALLBACK_TIERS: readonly (readonly string[])[] = [
+export const SAMPLER_FALLBACK_TIERS: readonly (readonly string[])[] = [
   [
     "dry_multiplier",
     "dry_base",

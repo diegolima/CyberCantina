@@ -33,6 +33,7 @@ def isolate_provider_state(
     from app.config import AppSettings
     from app.db.vector_math import reset_fastembed_model_cache
     from app.engine.llm_client import llm_client
+    from app.providers.capability_cache import transport_capability_cache
     from app.providers.probe import probe_service
     from app.security.rate_limit import reset_rate_limiters
     from app.services.import_export_service import clear_staged_imports
@@ -72,10 +73,12 @@ def isolate_provider_state(
     probe_service._semaphore = None
     reset_rate_limiters()
     clear_staged_imports()
+    transport_capability_cache.clear()
 
     try:
         yield
     finally:
+        transport_capability_cache.clear()
         reset_rate_limiters()
         clear_staged_imports()
         main_mod = sys.modules.get("app.main")
