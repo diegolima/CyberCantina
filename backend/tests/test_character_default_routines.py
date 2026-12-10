@@ -208,7 +208,27 @@ def test_character_default_routine_crud_fields_set_and_cow_media_fork(
             owner_id=user.id,
         )
 
-    # 2. Standalone character ignores/rejects default_routine
+    # 1b. Cross-world known_secret_links endpoint raises ValueError
+    with pytest.raises(ValueError, match="outside world"):
+        empty_repo.create_character_from_draft(
+            _make_draft(
+                "BadOverride",
+                default_routine=CharacterDefaultRoutineSpec(
+                    routine_entries=[RoutineEntry(target_time="08:00", location_id=hub.id)],
+                    known_secret_links=[
+                        MovementLinkOverride(
+                            from_location_id=office.id,
+                            to_location_id=_loc(w2, "Secret Vault").id,
+                            bidirectional=True,
+                        )
+                    ],
+                ),
+            ),
+            world_id=w1.id,
+            owner_id=user.id,
+        )
+
+    # 2. Standalone character rejects default_routine
     with pytest.raises(ValueError, match="without an assigned world"):
         empty_repo.create_character_from_draft(
             _make_draft("Standalone", default_routine=routine),
@@ -413,6 +433,31 @@ async def test_world_edit_cow_remapping_version_restore_and_workspace_gm(
     restored = empty_repo.restore_character_version(char.id, v2_char.version, owner_id=user.id)
     assert restored.default_routine is None
 
+    # Deleting ALL remaining routine stops during in-place update prunes default_routine to None
+    p_char = empty_repo.create_character_from_draft(
+        _make_draft(
+            "AllPruned",
+            default_routine=CharacterDefaultRoutineSpec(
+                routine_entries=[RoutineEntry(target_time="10:00", location_id=only_cafe.id)]
+            ),
+        ),
+        world_id=trimmed_world.id,
+        owner_id=user.id,
+    )
+    empty_repo.update_world(
+        trimmed_world.id,
+        WorldUpdatePayload(
+            name=trimmed_world.name,
+            global_rules=trimmed_world.global_rules,
+            containers=trimmed_world.containers,
+            locations=[only_hub],
+            edges=[],
+            lore_nodes=trimmed_world.lore_nodes,
+        ),
+        owner_id=user.id,
+    )
+    assert empty_repo.get_character(p_char.id, owner_id=user.id).default_routine is None
+
 
 @pytest.mark.asyncio
 async def test_zcc_export_import_and_seed_name_remapping(empty_repo: CantinaRepository) -> None:
@@ -491,6 +536,37 @@ async def test_zcc_export_import_and_seed_name_remapping(empty_repo: CantinaRepo
     assert remapped_char.world_id == w_target.id
     assert remapped_char.default_routine is not None
     assert remapped_char.default_routine.routine_entries[1].location_id == _loc(w_target, "Secret Vault").id
+
+    # ID-based loc_id_remap also remaps default_routine stop & edge override cleanly
+    w_id_target = _seed_clocked_world(empty_repo, user.id, "ID Remapped Sector")
+    conn2 = empty_repo._connect()
+    try:
+        id_map = {
+            _loc(w_target, "Station Hub").id: _loc(w_id_target, "Station Hub").id,
+            _loc(w_target, "Corner Cafe").id: _loc(w_id_target, "Corner Cafe").id,
+            _loc(w_target, "Ops Office").id: _loc(w_id_target, "Ops Office").id,
+            _loc(w_target, "Secret Vault").id: _loc(w_id_target, "Secret Vault").id,
+        }
+        c_rows = conn2.execute(
+            "SELECT id, default_starting_location_id, default_routine_json, equipped_json, inventory_json FROM characters WHERE id = ?",
+            (char.id,),
+        ).fetchall()
+        _remap_characters_for_updated_world(
+            conn2,
+            c_rows,
+            w_id_target.id,
+            {},
+            {},
+            loc_id_remap=id_map,
+        )
+        conn2.commit()
+    finally:
+        conn2.close()
+    id_remapped = empty_repo.get_character(char.id, owner_id=user.id)
+    assert id_remapped.world_id == w_id_target.id
+    assert id_remapped.default_routine is not None
+    assert id_remapped.default_routine.routine_entries[1].location_id == _loc(w_id_target, "Secret Vault").id
+    assert id_remapped.default_routine.known_secret_links[0].to_location_id == _loc(w_id_target, "Secret Vault").id
 
 
 def test_step3_campaign_creation_secret_mask_overrides_and_mid_campaign_add(
@@ -588,7 +664,7 @@ def test_step3_campaign_creation_secret_mask_overrides_and_mid_campaign_add(
     assert mira_player_plan["routine_entries"][1]["location_id"] == "__secret__"
     assert mira_player_plan["known_secret_links"] == []
 
-    # 3. Replacing Mira's routine without secret stops drops known_secret_links even if inherit_default_link_overrides=True
+    # 3. Replacing Mira's routine without secret stops drops known_secret_links (on unmasked GM node) while retaining bypass_blocked_links
     r_no_secret = client.post(
         "/api/campaigns",
         headers=headers,
@@ -609,10 +685,79 @@ def test_step3_campaign_creation_secret_mask_overrides_and_mid_campaign_add(
         },
     )
     assert r_no_secret.status_code == 200
-    ns_camp_id = r_no_secret.json()["campaign"]["id"]
-    ns_plan = repo.get_campaign_state_bundle(ns_camp_id, owner_id=user_id).active_branch_turns[-1].character_states[mira.id].movement_plan
+    ns_leaf_id = r_no_secret.json()["active_branch_turns"][-1]["id"]
+    ns_plan = repo.get_turn_node(ns_leaf_id).character_states[mira.id].movement_plan
     assert ns_plan is not None
     assert ns_plan.known_secret_links == []
+    assert len(ns_plan.bypass_blocked_links) == 1
+
+    # 3b. When inherit_default_link_overrides=False on a visible routine, BOTH secret & blocked overrides are omitted
+    r_no_inherit = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "No Inherit Overrides",
+            "world_id": w1.id,
+            "character_id": mira.id,
+            "character_ids": [mira.id],
+            "persona_id": persona.id,
+            "character_locations": {mira.id: cafe.id},
+            "character_routines": {
+                mira.id: {
+                    "routine_entries": [{"target_time": "08:00", "location_id": cafe.id}],
+                    "inherit_default_link_overrides": False,
+                }
+            },
+            "start_focus": "world",
+        },
+    )
+    assert r_no_inherit.status_code == 200
+    ni_leaf_id = r_no_inherit.json()["active_branch_turns"][-1]["id"]
+    ni_plan = repo.get_turn_node(ni_leaf_id).character_states[mira.id].movement_plan
+    assert ni_plan is not None
+    assert ni_plan.known_secret_links == []
+    assert ni_plan.bypass_blocked_links == []
+
+    # 3c. NPC party starting routine cannot hijack a member's secret stop (403); party member solo routine is rejected (422)
+    r_npc_secret = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "NPC Secret Rejected",
+            "world_id": w1.id,
+            "character_id": mira.id,
+            "character_ids": [mira.id, vex.id],
+            "persona_id": persona.id,
+            "starting_npc_parties": [
+                {
+                    "leader_id": mira.id,
+                    "member_ids": [mira.id, vex.id],
+                    "location_id": cafe.id,
+                    "routine": {"routine_entries": [{"target_time": "23:00", "location_id": vault.id}]},
+                }
+            ],
+            "start_focus": "world",
+        },
+    )
+    assert r_npc_secret.status_code == 403
+
+    r_party_solo_rejected = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "Party Solo Rejected",
+            "world_id": w1.id,
+            "character_id": mira.id,
+            "character_ids": [mira.id],
+            "persona_id": persona.id,
+            "start_in_party_character_ids": [mira.id],
+            "character_routines": {
+                mira.id: {"routine_entries": [{"target_time": "08:00", "location_id": cafe.id}]}
+            },
+            "start_focus": "world",
+        },
+    )
+    assert r_party_solo_rejected.status_code == 422
 
     # 4. Cross-world probe rejects w1's location IDs when launching in w2
     r_cross = client.post(
@@ -691,6 +836,28 @@ def test_step3_campaign_creation_secret_mask_overrides_and_mid_campaign_add(
     assert off_plan.status != "paused_on_scene"
     assert len(off_plan.known_secret_links) == 1
 
+    # Cross-world mid-campaign join with apply_default_routine=True succeeds without leaking w1 routine into w2
+    w2_hub = _loc(w2, "Station Hub")
+    camp_w2 = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "W2 Join",
+            "world_id": w2.id,
+            "character_id": vex.id,
+            "character_ids": [vex.id],
+            "persona_id": persona.id,
+            "start_focus": "world",
+        },
+    ).json()
+    r_join_w2 = client.post(
+        f"/api/campaigns/{camp_w2['campaign']['id']}/characters",
+        headers=headers,
+        json={"character_id": mira.id, "location_id": w2_hub.id, "apply_default_routine": True},
+    )
+    assert r_join_w2.status_code == 200
+    assert r_join_w2.json()["active_branch_turns"][-1]["character_states"][mira.id]["movement_plan"] is None
+
 
 @pytest.mark.asyncio
 async def test_world_suggest_supports_unsaved_drafts_and_secret_overrides(
@@ -711,6 +878,8 @@ async def test_world_suggest_supports_unsaved_drafts_and_secret_overrides(
 
         captured["allowed_ids"] = {l.id for l in kwargs["allowed_locations"]}
         captured["summaries"] = list(kwargs["character_summaries"])
+        captured["known_secret_links"] = list(kwargs.get("known_secret_links") or [])
+        captured["bypass_blocked_links"] = list(kwargs.get("bypass_blocked_links") or [])
         return ExtractedRoutineResult(
             has_routine=True,
             mode="routine",
@@ -723,9 +892,11 @@ async def test_world_suggest_supports_unsaved_drafts_and_secret_overrides(
         )
 
     import app.routers.worlds as worlds_router
+    from app.engine import routine_extractor
 
     monkeypatch.setattr(worlds_router, "suggest_unit_movement_plan", _fake_suggest)
 
+    cafe = _loc(w1, "Corner Cafe")
     # 1. Without overrides: non_secret_reachable_location_ids excludes Secret Vault
     r1 = client.post(
         f"/api/worlds/{w1.id}/movement-plan/suggest",
@@ -740,9 +911,10 @@ async def test_world_suggest_supports_unsaved_drafts_and_secret_overrides(
     assert r1.status_code == 200
     assert vault.id not in captured["allowed_ids"]
     assert office.id in captured["allowed_ids"]
+    assert captured["known_secret_links"] == []
     assert any("Runs midnight parcels." in s for s in captured["summaries"])
 
-    # 2. With known_secret_links override: Secret Vault becomes eligible
+    # 2. With known_secret_links & bypass_blocked_links overrides: forwarded + unlocks Secret Vault
     r2 = client.post(
         f"/api/worlds/{w1.id}/movement-plan/suggest",
         headers=headers,
@@ -754,7 +926,25 @@ async def test_world_suggest_supports_unsaved_drafts_and_secret_overrides(
             "known_secret_links": [
                 {"from_location_id": office.id, "to_location_id": vault.id, "bidirectional": True}
             ],
+            "bypass_blocked_links": [
+                {"from_location_id": cafe.id, "to_location_id": office.id, "bidirectional": True}
+            ],
         },
     )
     assert r2.status_code == 200
     assert vault.id in captured["allowed_ids"]
+    assert len(captured["known_secret_links"]) == 1
+    assert len(captured["bypass_blocked_links"]) == 1
+
+    # 3. Direct prompt-formatting verification (Trap 6A): overrides expose secret/blocked edges to LLM context
+    plain_ctx = routine_extractor._format_locations_and_edges_context(w1.locations, w1.edges)
+    assert f"{office.id} <-> {vault.id}" not in plain_ctx
+    assert f"{cafe.id} <-> {office.id}" not in plain_ctx
+    override_ctx = routine_extractor._format_locations_and_edges_context(
+        w1.locations,
+        w1.edges,
+        known_secret_links=[MovementLinkOverride(from_location_id=office.id, to_location_id=vault.id, bidirectional=True)],
+        bypass_blocked_links=[MovementLinkOverride(from_location_id=cafe.id, to_location_id=office.id, bidirectional=True)],
+    )
+    assert f"{office.id} <-> {vault.id}" in override_ctx
+    assert f"{cafe.id} <-> {office.id}" in override_ctx

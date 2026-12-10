@@ -10,6 +10,7 @@ import {
   type WorldRecord,
 } from "../../types";
 import { CharacterBaseTab } from "../character/CharacterBaseTab";
+import { sanitizeDefaultRoutineForSave } from "../character/characterInspectorHelpers";
 import { AddCampaignCharacterModal } from "../inspector/AddCampaignCharacterModal";
 import { NewCampaignSoloRow } from "../newCampaign/NewCampaignSoloRow";
 import { buildCreateCampaignPayload } from "../newCampaign/newCampaignInitializers";
@@ -331,6 +332,32 @@ describe("Pre-populated Character Default Routines UI & Step 3", () => {
         },
       })
     ).toBe(false);
+    expect(
+      hasAnyInvalidStep3DraftRoutine({
+        canConfigureStartingRoutines: true,
+        showNpcBuilder: false,
+        npcBuilderRoutine: null,
+        draftNpcParties: [],
+        effectiveSoloRoutines: {
+          [char.id]: {
+            routine_entries: [
+              { target_time: "09:00", location_id: CAFE.id, days_of_week: [0, 1, 2] },
+              { target_time: "09:00", location_id: HUB.id, days_of_week: [2, 3, 4] },
+            ],
+            unit_speed_modifier: 1.0,
+          },
+        },
+      })
+    ).toBe(true);
+
+    // sanitizeDefaultRoutineForSave prunes removed locations AND removed edge overrides
+    const worldWithMissingEdge = {
+      ...w1,
+      edges: EDGES.filter((e) => e.id !== "e_office_vault"),
+    };
+    const prunedSave = sanitizeDefaultRoutineForSave(char.default_routine, worldWithMissingEdge);
+    expect(prunedSave?.routine_entries).toHaveLength(3);
+    expect(prunedSave?.known_secret_links).toEqual([]);
 
     // parseSuggestedStep3Routine keeps non-spawn visible OFFICE & days_of_week
     const suggested = parseSuggestedStep3Routine(
@@ -402,10 +429,48 @@ describe("Pre-populated Character Default Routines UI & Step 3", () => {
       />
     );
     expect(soloRowHtml).toContain(">Default<");
+    expect(soloRowHtml).toContain(`aria-label="Clear routine for ${char.name}"`);
+    expect(soloRowHtml).not.toContain(`aria-label="Restore default routine for ${char.name}"`);
     expect(soloRowHtml).toContain(">????<");
     expect(soloRowHtml).not.toContain("Secret Vault");
     expect(soloRowHtml).not.toContain("Secret Ledger");
     expect(soloRowHtml).not.toContain("Sanctum Meet");
+
+    // When explicitly cleared (routineOverride=null), soloRow shows Restore and hides Default & Clear
+    const clearedRowHtml = renderToStaticMarkup(
+      <NewCampaignSoloRow
+        character={char}
+        selectedWorld={w1}
+        edges={EDGES}
+        charLocationMap={{}}
+        soloRoutine={undefined}
+        routineOverride={null}
+        isRoutineOpen={false}
+        isImportActive={false}
+        suggestingKey={null}
+        startLocId={HUB.id}
+        startingLoc={HUB}
+        charStartingLocs={[CAFE]}
+        availableSpawnLocations={[HUB, CAFE]}
+        nonSecretReachableLocations={[HUB, CAFE, OFFICE]}
+        nonSecretReachableIds={nonSecretIds}
+        canConfigureStartingRoutines={true}
+        isSubmitting={false}
+        step3CopySources={[]}
+        onSetCharLocationMap={() => {}}
+        onSetCharRoutines={() => {}}
+        onSetRoutineSpeedDrafts={() => {}}
+        onSetOpenRoutineKey={() => {}}
+        onSetActiveImportKey={() => {}}
+        onClearSuggestUiKey={() => {}}
+        onRunRoutineSuggest={() => {}}
+      />
+    );
+    expect(clearedRowHtml).not.toContain(
+      'title="Character&#x27;s pre-populated default daily routine">Default<'
+    );
+    expect(clearedRowHtml).not.toContain(`aria-label="Clear routine for ${char.name}"`);
+    expect(clearedRowHtml).toContain(`aria-label="Restore default routine for ${char.name}"`);
 
     // Step 3 copy/import strips secret stops
     const eligibleCopy = getEligibleRoutineSources({

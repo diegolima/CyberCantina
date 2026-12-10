@@ -1,5 +1,5 @@
 import React from "react";
-import { Clock, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { Clock, Loader2, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import type {
   CharacterRecord,
   LocationEdge,
@@ -221,6 +221,12 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
                       delete copy[ch.id];
                       return copy;
                     });
+                    onSetRoutineSpeedDrafts((prev) => {
+                      if (!(sKey in prev)) return prev;
+                      const copy = { ...prev };
+                      delete copy[sKey];
+                      return copy;
+                    });
                     onClearSuggestUiKey(sKey);
                   }}
                   aria-label={`Restore default routine for ${ch.name}`}
@@ -228,6 +234,31 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
                 >
                   <RotateCcw size={11} />
                   <span>Restore</span>
+                </button>
+              )}
+              {stopCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm step3-routine-clear-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    onSetCharRoutines((prev) => ({
+                      ...prev,
+                      [ch.id]: null,
+                    }));
+                    onSetRoutineSpeedDrafts((prev) => {
+                      if (!(sKey in prev)) return prev;
+                      const copy = { ...prev };
+                      delete copy[sKey];
+                      return copy;
+                    });
+                    onClearSuggestUiKey(sKey);
+                  }}
+                  aria-label={`Clear routine for ${ch.name}`}
+                  title="Clear starting daily routine for this campaign"
+                >
+                  <Trash2 size={11} />
+                  <span>Clear</span>
                 </button>
               )}
               {stopCount === 0 && soloImportSources.length > 0 && (
@@ -329,7 +360,15 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
               nextDisplay,
               routineLocationIds
             );
-            if (merged.length === 0) onClearSuggestUiKey(sKey);
+            if (merged.length === 0) {
+              onSetRoutineSpeedDrafts((prev) => {
+                if (!(sKey in prev)) return prev;
+                const copy = { ...prev };
+                delete copy[sKey];
+                return copy;
+              });
+              onClearSuggestUiKey(sKey);
+            }
             onSetCharRoutines((prev) => ({
               ...prev,
               [ch.id]:

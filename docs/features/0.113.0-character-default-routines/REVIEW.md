@@ -1,8 +1,8 @@
 ---
 feature: character-default-routines
-target_version: TBD
+target_version: 0.113.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 

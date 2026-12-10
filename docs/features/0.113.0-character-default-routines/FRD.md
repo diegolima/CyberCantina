@@ -1,15 +1,15 @@
 ---
 feature: character-default-routines
-target_version: TBD
+target_version: 0.113.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Feature Requirements Document (FRD)
 ## Pre-Populated Character Default Daily Routines
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`v0.113.0`)
 
 ---
 

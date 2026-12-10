@@ -88,13 +88,26 @@ export function sanitizeDefaultRoutineForSave(
     (e) => Boolean(e.location_id) && validLocIds.has(e.location_id)
   );
   if (keptEntries.length === 0) return null;
+  const checkEdges = (world.edges?.length ?? 0) > 0;
+  const validEdgePairs = checkEdges
+    ? new Set(world.edges.map((e) => `${e.from_location_id}=>${e.to_location_id}`))
+    : null;
   const filterOverrides = (ovs: readonly MovementLinkOverride[]) =>
-    ovs.filter(
-      (ov) =>
-        ov.from_location_id !== ov.to_location_id &&
-        validLocIds.has(ov.from_location_id) &&
-        validLocIds.has(ov.to_location_id)
-    );
+    ovs.filter((ov) => {
+      if (
+        ov.from_location_id === ov.to_location_id ||
+        !validLocIds.has(ov.from_location_id) ||
+        !validLocIds.has(ov.to_location_id)
+      ) {
+        return false;
+      }
+      if (!validEdgePairs) return true;
+      return (
+        validEdgePairs.has(`${ov.from_location_id}=>${ov.to_location_id}`) ||
+        (Boolean(ov.bidirectional) &&
+          validEdgePairs.has(`${ov.to_location_id}=>${ov.from_location_id}`))
+      );
+    });
   const rawSpeed = Number(routine.unit_speed_modifier);
   const speed = Number.isFinite(rawSpeed) ? Math.max(0.25, Math.min(10, rawSpeed)) : 1.0;
   return {

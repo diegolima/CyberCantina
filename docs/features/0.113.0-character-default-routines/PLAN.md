@@ -1,8 +1,8 @@
 ---
 feature: character-default-routines
-target_version: TBD
+target_version: 0.113.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
@@ -142,6 +142,7 @@ last_updated: 2026-12-10
 
 ## Planned `../cybercantina-wiki` Updates (Apply at Merge Time)
 - **`Authoring-Worlds-Characters-and-Personas.md`:** Document configuring *Default Daily Routine* & *Travel Settings* on world-linked characters (including AI `Suggest`, link overrides, and Home World change confirmation).
-- **`First-Campaign-and-Interface-Tour.md`:** Document Step 3 pre-populated routines (`Default` pill, editing/clearing/restoring, cross-world clearing, expanded non-secret-reachable Step 3 pool, and `"????"` secret-stop masking).
+- **`First-Campaign-and-Interface-Tour.md`:** Document Step 3 pre-populated routines (`Default` pill, `Clear` / `Restore`, editing/clearing/restoring, cross-world clearing, expanded non-secret-reachable Step 3 pool, and `"????"` secret-stop masking).
+- **`Live-Inspector-Map-and-Timeline.md`:** Document the pre-checked default-routine toggle on mid-campaign **Add Character** joins (same-room paused vs. off-screen active, spoiler-safe masking, and mutual exclusivity with custom off-screen plans).
 - **`Playing-Directing-and-Mechanics.md`:** Document mid-campaign `Add Character to Campaign` default-routine toggle and interaction with Clock Routines & Travel Settings.
 - **`Importing-and-Exporting.md`:** Document `.zcc` preservation/remapping of character default routines when bundled with their linked world, and automatic stripping when exported standalone.

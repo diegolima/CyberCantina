@@ -55,9 +55,13 @@ export const CharacterDefaultRoutineSection: React.FC<
   onSuggestRoutine,
 }) => {
   const [expanded, setExpanded] = useState(() => Boolean(defaultRoutine?.routine_entries?.length));
-  const [speedDraft, setSpeedDraft] = useState<string>(() =>
-    String(defaultRoutine?.unit_speed_modifier ?? 1.0)
-  );
+  const propSpeed = defaultRoutine?.unit_speed_modifier ?? 1.0;
+  const [prevPropSpeed, setPrevPropSpeed] = useState<number>(propSpeed);
+  const [speedDraft, setSpeedDraft] = useState<string>(() => String(propSpeed));
+  if (propSpeed !== prevPropSpeed) {
+    setPrevPropSpeed(propSpeed);
+    setSpeedDraft(String(propSpeed));
+  }
   const [suggesting, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [suggestRationale, setSuggestRationale] = useState<string | null>(null);
@@ -212,10 +216,7 @@ export const CharacterDefaultRoutineSection: React.FC<
         ? "At least 2 locations are required in the linked world to configure a daily routine."
         : null;
 
-  const activeSpeedDisplay =
-    defaultRoutine && Number(speedDraft) !== defaultRoutine.unit_speed_modifier && !suggesting
-      ? speedDraft
-      : String(defaultRoutine?.unit_speed_modifier ?? 1.0);
+  const activeSpeedDisplay = speedDraft;
 
   return (
     <div className="field-group char-default-routine-section">

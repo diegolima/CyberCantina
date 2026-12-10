@@ -684,7 +684,7 @@ async def suggest_world_movement_plan(
     except ContentFilterBlockedError:
         raise HTTPException(status_code=422, detail="Route suggestion was blocked by content safety filters.") from None
     except ValueError:
-        raise HTTPException(status_code=422, detail="Unable to build route suggestion from spawn locations.") from None
+        raise HTTPException(status_code=422, detail="Unable to build route suggestion from reachable locations.") from None
     except Exception:
         raise HTTPException(
             status_code=502,
