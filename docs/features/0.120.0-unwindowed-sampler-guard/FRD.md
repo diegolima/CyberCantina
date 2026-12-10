@@ -1,15 +1,15 @@
 ---
 feature: unwindowed-sampler-guard
-target_version: TBD
+target_version: 0.120.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Feature Requirements Document (FRD)
 ## Unwindowed Sampler Guard for Cloud Gateways & Long-Form Chapter Generation
 
-**Status:** In Progress (`TBD`)  
+**Status:** Completed (`0.120.0`)  
 **Scope:**
 - **Backend:**
   - `backend/app/providers/samplers.py` *(shared constants + window-aware `resolve_wire_samplers` & post-fallback guard helper)*

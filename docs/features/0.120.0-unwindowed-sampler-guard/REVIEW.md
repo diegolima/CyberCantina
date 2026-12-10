@@ -1,13 +1,13 @@
 ---
 feature: unwindowed-sampler-guard
-target_version: TBD
+target_version: 0.120.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Architectural & Engineering Review
-## Unwindowed Sampler Guard (`TBD`)
+## Unwindowed Sampler Guard (`0.120.0`)
 
 This review documents the structural traps, capability-cache interactions, relay parity seams, existing test expectations, and code-size budget limits identified prior to implementation.
 

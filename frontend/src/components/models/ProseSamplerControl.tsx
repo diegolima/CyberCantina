@@ -25,10 +25,14 @@ import { NullableSamplerSlider } from "./NullableSamplerSlider";
 
 function formatBypassSliderReason(
   reason: "unwindowed_preset" | "unwindowed_long_form" | null,
-  providerLabel: string
+  providerLabel: string,
+  isChapterUnderThreshold: boolean
 ): string | null {
   if (!reason) return null;
   if (reason === "unwindowed_long_form") {
+    if (isChapterUnderThreshold) {
+      return "Auto-bypassed for Chapter Novelization when no sliding repeat_last_n window is present.";
+    }
     return `Auto-bypassed for long-form output (> ${UNWINDOWED_LONG_FORM_MAX_TOKENS.toLocaleString("en-US")} tokens) when no sliding repeat_last_n window is present.`;
   }
   return `Auto-bypassed on ${providerLabel} because the preset omits unwindowed cumulative penalties without repeat_last_n.`;
@@ -173,7 +177,9 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
     }
     const bypassedReason = formatBypassSliderReason(
       bypassedKeys.has(spec.key) ? bypassedInfo.reason : null,
-      bypassedInfo.providerLabel
+      bypassedInfo.providerLabel,
+      roleHint === "chapter" &&
+        (maxTokens == null || maxTokens <= UNWINDOWED_LONG_FORM_MAX_TOKENS)
     );
     const displayVal =
       activePreset === "custom"
@@ -199,11 +205,13 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
     const names = unsupportedActive.map((s) => s.shortLabel).join(", ");
     const suffix =
       bypassedInfo.specs.length > 0 ? "" : " (supported penalties still apply)";
+    const claudeSuffix =
+      bypassedInfo.specs.length > 0 ? "" : "; supported penalties still apply";
     if (
       capabilities.claudeTopPBlocked &&
       unsupportedActive.some((s) => s.key === "top_p")
     ) {
-      return `Claude omits Top-P when Temperature is set (${names} skipped${suffix}).`;
+      return `Claude omits Top-P when Temperature is set (${names} skipped${claudeSuffix}).`;
     }
     return `Skipped on ${capabilities.providerLabel}: ${names}${suffix}.`;
   }, [unsupportedActive, capabilities, bypassedInfo.specs.length]);
@@ -212,10 +220,16 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
     if (bypassedInfo.specs.length === 0 || !bypassedInfo.reason) return null;
     const names = bypassedInfo.specs.map((s) => s.shortLabel).join(", ");
     if (bypassedInfo.reason === "unwindowed_long_form") {
+      if (
+        roleHint === "chapter" &&
+        (maxTokens == null || maxTokens <= UNWINDOWED_LONG_FORM_MAX_TOKENS)
+      ) {
+        return `Auto-bypassed for Chapter Novelization (no sliding window): ${names} (Min-P, Top-P, and Presence Pen still apply).`;
+      }
       return `Auto-bypassed for long-form output (> ${UNWINDOWED_LONG_FORM_MAX_TOKENS.toLocaleString("en-US")} tokens, no sliding window): ${names} (Min-P, Top-P, and Presence Pen still apply).`;
     }
     return `Auto-bypassed on ${bypassedInfo.providerLabel} (no sliding window): ${names} (Min-P, Top-P, and Presence Pen still apply).`;
-  }, [bypassedInfo]);
+  }, [bypassedInfo, roleHint, maxTokens]);
 
   return (
     <div className="prose-sampler-control">

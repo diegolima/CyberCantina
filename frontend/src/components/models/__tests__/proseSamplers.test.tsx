@@ -370,5 +370,49 @@ describe("ProseSamplerControl SSR", () => {
     // Custom sliders remain editable and clearable when bypassed (no disabled attribute on Freq Pen input).
     expect(orCustomChapterHtml).toContain('aria-label="Reset Frequency Penalty to Auto"');
     expect(orCustomChapterHtml).not.toMatch(/aria-label="Frequency Penalty"[^>]*disabled/);
+
+    // Claude short-turn Custom keeps supported penalties without nested parentheses in the notice.
+    const claudeShortHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ProseSamplerControl
+          value={{ preset: "custom", top_p: 0.9, frequency_penalty: 0.15 }}
+          onChange={vi.fn()}
+          providerType="openrouter"
+          model="anthropic/claude-3.7-sonnet"
+          maxTokens={1024}
+          roleHint="actor"
+        />
+      </ProvidersProvider>
+    );
+    expect(claudeShortHtml).toContain("Claude omits Top-P when Temperature is set (Top-P skipped; supported penalties still apply).");
+    expect(claudeShortHtml).not.toContain("Bypassed");
+
+    // Actor maxTokens boundary: 1024 keeps Custom unwindowed penalties, 1025 bypasses them.
+    const actorAtLimit = getUnwindowedBypassedSamplers(
+      { preset: "custom", frequency_penalty: 0.15, repeat_penalty: 1.05 },
+      { providerType: "openrouter", model: "moonshotai/kimi-k3", maxTokens: 1024, roleHint: "actor" }
+    );
+    expect(actorAtLimit.specs).toEqual([]);
+    const actorOverLimit = getUnwindowedBypassedSamplers(
+      { preset: "custom", frequency_penalty: 0.15, repeat_penalty: 1.05 },
+      { providerType: "openrouter", model: "moonshotai/kimi-k3", maxTokens: 1025, roleHint: "actor" }
+    );
+    expect(actorOverLimit.specs.map((s) => s.key)).toEqual(["frequency_penalty", "repeat_penalty"]);
+
+    // Chapter role at maxTokens=512 uses Chapter Novelization phrasing rather than > 1,024 tokens.
+    const orCustomChapterShortHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ProseSamplerControl
+          value={{ preset: "custom", frequency_penalty: 0.15, repeat_penalty: 1.05 }}
+          onChange={vi.fn()}
+          providerType="openrouter"
+          model="moonshotai/kimi-k3"
+          maxTokens={512}
+          roleHint="chapter"
+        />
+      </ProvidersProvider>
+    );
+    expect(orCustomChapterShortHtml).toContain("Auto-bypassed for Chapter Novelization (no sliding window): Freq, Rep");
+    expect(orCustomChapterShortHtml).not.toContain("&gt; 1,024 tokens");
   });
 });

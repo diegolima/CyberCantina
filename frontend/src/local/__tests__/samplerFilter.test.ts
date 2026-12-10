@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearRemoteCapabilityCache,
   createRemoteCapabilityCache,
+  getCachedRemoteCapabilities,
   isNonSamplerBadRequestError,
 } from "../remoteCapabilityCache";
 import { runBrowserOllamaChat } from "../ollamaDriver";
@@ -647,7 +648,7 @@ describe("browser drivers sampler integration", () => {
     expect(localCache.get({ providerScope: "p1", rootUrl: "https://api.example.com/v1", model: "m2" })).toBeNull();
   });
 
-  it("enforces unwindowed sampler guard across presets, long-form custom, supportedParameters, and Tier-1 cascade", () => {
+  it("enforces unwindowed sampler guard across presets, long-form custom, supportedParameters, and Tier-1 cascade", async () => {
     // 1. Named preset on OpenRouter strips frequency_penalty & repetition_penalty even on short turns.
     expect(
       filterOpenAiSamplers(
@@ -777,5 +778,200 @@ describe("browser drivers sampler integration", () => {
       min_p: 0.05,
       presence_penalty: 0.1,
     });
+
+    // 6. runRemoteProviderChat driver integration: Tier-1 long-form HTTP 400 cascades without inflating cache tier + OpenRouter named preset + WebGPU long-form/preset guard.
+    clearRemoteCapabilityCache();
+    const compatPayloads: Record<string, any>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        compatPayloads.push(body);
+        if ("dry_multiplier" in body) {
+          return new Response(JSON.stringify({ error: "Unsupported: dry_multiplier" }), { status: 400 });
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "compat ok" }, finish_reason: "stop" }] }),
+          { status: 200 }
+        );
+      })
+    );
+    const compatReq = {
+      type: "llm.request" as const,
+      request_id: "r-compat-tier1",
+      driver: "openai_compat" as const,
+      provider_id: "p-compat-strict",
+      mode: "complete" as const,
+      base_url: "https://api.example.com/v1",
+      model: "strict-oai-driver",
+      messages: [{ role: "user", content: "chapter" }],
+      options: {
+        temperature: 0.75,
+        max_tokens: 512,
+        long_form: true,
+        samplers: {
+          dry_multiplier: 0.5,
+          repeat_last_n: 128,
+          min_p: 0.05,
+          repetition_penalty: 1.03,
+          frequency_penalty: 0.1,
+          presence_penalty: 0.1,
+        },
+      },
+    };
+    const compatRes1 = await runRemoteProviderChat(compatReq, "sk-test", () => {});
+    expect(compatRes1.content).toBe("compat ok");
+    expect(compatPayloads).toHaveLength(2);
+    expect(compatPayloads[1]).not.toHaveProperty("dry_multiplier");
+    expect(compatPayloads[1]).not.toHaveProperty("repeat_last_n");
+    expect(compatPayloads[1]).not.toHaveProperty("frequency_penalty");
+    expect(compatPayloads[1]).not.toHaveProperty("repetition_penalty");
+    expect(compatPayloads[1]).toMatchObject({ min_p: 0.05, presence_penalty: 0.1 });
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "p-compat-strict",
+        rootUrl: "https://api.example.com/v1",
+        model: "strict-oai-driver",
+      })?.strippedSamplerTiers
+    ).toBe(1);
+
+    const compatRes2 = await runRemoteProviderChat(
+      { ...compatReq, request_id: "r-compat-tier1-turn2" },
+      "sk-test",
+      () => {}
+    );
+    expect(compatRes2.content).toBe("compat ok");
+    expect(compatPayloads).toHaveLength(3);
+    expect(compatPayloads[2]).not.toHaveProperty("frequency_penalty");
+    expect(compatPayloads[2]).not.toHaveProperty("repetition_penalty");
+    expect(compatPayloads[2]).toMatchObject({ min_p: 0.05, presence_penalty: 0.1 });
+
+    // OpenRouter named preset omits unwindowed penalties even on short turns.
+    const orPayloads: Record<string, any>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        orPayloads.push(body);
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "or preset ok" }, finish_reason: "stop" }] }),
+          { status: 200 }
+        );
+      })
+    );
+    const orPresetRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-or-preset",
+        driver: "openrouter",
+        provider_id: "p-or-preset",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "moonshotai/kimi-k3",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 256,
+          sampler_preset: "balanced",
+          samplers: {
+            top_p: 0.94,
+            min_p: 0.05,
+            frequency_penalty: 0.1,
+            presence_penalty: 0.1,
+            repeat_penalty: 1.03,
+            repeat_last_n: 128,
+          },
+        },
+      },
+      "sk-or",
+      () => {}
+    );
+    expect(orPresetRes.content).toBe("or preset ok");
+    expect(orPayloads).toHaveLength(1);
+    expect(orPayloads[0]).not.toHaveProperty("frequency_penalty");
+    expect(orPayloads[0]).not.toHaveProperty("repetition_penalty");
+    expect(orPayloads[0]).not.toHaveProperty("repeat_last_n");
+    expect(orPayloads[0]).toMatchObject({ top_p: 0.94, min_p: 0.05, presence_penalty: 0.1 });
+
+    // WebGpuDriver guards balanced named preset (short turn) and long_form Custom, while preserving short Custom.
+    const webGpuCalls: Record<string, any>[] = [];
+    const fakeWebGpuEngine = {
+      setInitProgressCallback: () => {},
+      reload: async () => {},
+      unload: async () => {},
+      interruptGenerate: () => {},
+      chat: {
+        completions: {
+          create: async (opts: Record<string, any>) => {
+            webGpuCalls.push(opts);
+            return {
+              choices: [{ message: { content: "wg guarded ok" }, finish_reason: "stop" }],
+              usage: { prompt_tokens: 4, completion_tokens: 2 },
+            };
+          },
+        },
+      },
+    };
+    const wgGuardDriver = new WebGpuDriver({
+      checkAdapter: async () => ({ supported: true, adapterInfo: "fake" } as any),
+      createWorker: () => ({ terminate: () => {} }) as unknown as Worker,
+      createEngine: async () => fakeWebGpuEngine as any,
+      now: () => 200,
+    });
+
+    await wgGuardDriver.run(
+      {
+        type: "llm.request",
+        request_id: "r-wg-balanced",
+        driver: "webgpu",
+        mode: "complete",
+        base_url: "",
+        model: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 128,
+          sampler_preset: "balanced",
+          samplers: {
+            top_p: 0.94,
+            frequency_penalty: 0.1,
+            presence_penalty: 0.1,
+            repeat_penalty: 1.03,
+          },
+        },
+      },
+      () => {}
+    );
+    expect(webGpuCalls[0]).toMatchObject({ top_p: 0.94, presence_penalty: 0.1 });
+    expect(webGpuCalls[0]).not.toHaveProperty("frequency_penalty");
+    expect(webGpuCalls[0]).not.toHaveProperty("repetition_penalty");
+
+    await wgGuardDriver.run(
+      {
+        type: "llm.request",
+        request_id: "r-wg-custom-long",
+        driver: "webgpu",
+        mode: "complete",
+        base_url: "",
+        model: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+        messages: [{ role: "user", content: "chapter" }],
+        options: {
+          temperature: 0.75,
+          max_tokens: 512,
+          long_form: true,
+          sampler_preset: "custom",
+          samplers: {
+            top_p: 0.9,
+            frequency_penalty: 0.15,
+            presence_penalty: 0.1,
+            repeat_penalty: 1.05,
+          },
+        },
+      },
+      () => {}
+    );
+    expect(webGpuCalls[1]).toMatchObject({ top_p: 0.9, presence_penalty: 0.1 });
+    expect(webGpuCalls[1]).not.toHaveProperty("frequency_penalty");
+    expect(webGpuCalls[1]).not.toHaveProperty("repetition_penalty");
   });
 });

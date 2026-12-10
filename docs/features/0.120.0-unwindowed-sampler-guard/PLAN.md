@@ -1,13 +1,13 @@
 ---
 feature: unwindowed-sampler-guard
-target_version: TBD
+target_version: 0.120.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Implementation Plan
-## Unwindowed Sampler Guard (`TBD`)
+## Unwindowed Sampler Guard (`0.120.0`)
 
 ---
 
@@ -95,6 +95,6 @@ last_updated: 2026-12-10
 - [x] Budgets & architecture docs (inside `.worktrees/unwindowed-sampler-guard`):
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check`
   - `backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned `../cybercantina-wiki` updates (defer edits until merge step):**
+- [x] **Planned `../cybercantina-wiki` updates (defer edits until merge step):**
   - `../cybercantina-wiki/Providers-Models-and-Embeddings.md`: document window-aware Anti-Repetition Preset behavior on OpenRouter / NanoGPT / WebGPU / unwindowed OpenAI-compat gateways (`Min-P` + `Presence Penalty` active; unwindowed `Frequency Penalty` & `Repeat Penalty` bypassed on named presets and on `> 1024`-token / Chapter outputs) vs. full windowed presets on local Ollama / `repeat_last_n`-capable backends.
   - `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: update the Prose Samplers / Chapter Novelization guidance to explain the unwindowed long-form penalty guard and `Custom` short-turn vs. long-form behavior.

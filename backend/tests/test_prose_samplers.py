@@ -1633,3 +1633,294 @@ async def test_chapter_novelizer_forwards_long_form_and_guards_openrouter(monkey
     assert "repetition_penalty" not in sent_payloads[0]
     assert sent_payloads[0]["min_p"] == 0.05
     assert sent_payloads[0]["presence_penalty"] == 0.1
+
+
+@pytest.mark.asyncio
+async def test_chapter_novelizer_preserves_windowed_ollama_samplers_and_forwards_long_form(
+    monkeypatch,
+) -> None:
+    from app.engine.chapter_novelizer import stream_chapter_novelization
+
+    ol_ep = ResolvedEndpoint(
+        provider_id="p-ol-chap",
+        type="ollama",
+        root_url="http://localhost:11434",
+    )
+    chap_prof = ModelProfile(
+        provider_id="p-ol-chap",
+        model="qwen2.5:14b",
+        max_tokens=4096,
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=ol_ep,
+    )
+    clerk_prof = ModelProfile(model="qwen2.5:14b", resolved=ol_ep)
+    sent_payloads: list[dict] = []
+
+    def ol_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        sent_payloads.append(body)
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {"message": {"content": "Clean ollama chapter."}, "done": True}
+            ).encode("utf-8")
+            + b"\n",
+            headers={"content-type": "application/x-ndjson"},
+        )
+
+    monkeypatch.setattr("app.engine.llm.discovery_and_target.resolve_system_profile", lambda _p, _r: ol_ep)
+    real_llm = LLMClient()
+    real_llm._client = httpx.AsyncClient(transport=httpx.MockTransport(ol_handler))
+    monkeypatch.setattr(real_llm, "complete_structured", AsyncMock(side_effect=RuntimeError("skip meta")))
+
+    loc = LocationNode(
+        id="loc1",
+        world_id="w1",
+        name="Great Hall",
+        summary="Marble hall.",
+        description="Sunlit hall.",
+    )
+    wsnap = WorldStateSnapshot(
+        turn_id="t1",
+        world_timestamp="2026-12-10 08:15",
+        active_location_id="loc1",
+    )
+    state = CharacterStateSnapshot(
+        turn_id="t1",
+        character_id="c1",
+        current_location_id="loc1",
+        mood_label="Calm",
+        active_want="Orient",
+        active_plan="Observe",
+    )
+    pre = PreTurnAnalysis(
+        user_sentiment="neutral",
+        subtext_interpretation="calm",
+        spatial_intent="stay",
+    )
+    turn = TurnNodeRecord(
+        id="t1",
+        campaign_id="camp1",
+        parent_turn_id=None,
+        depth_index=0,
+        user_message="Begin",
+        actor_id="__narrator__",
+        raw_prose="The heavy oak doors swung shut.",
+        cognition=CognitionBlock(),
+        pre_turn=pre,
+        world_snapshot=wsnap,
+        character_state=state,
+        character_states={"c1": state},
+        created_at="2026-12-10T00:00:00Z",
+    )
+    bundle = CampaignStateBundle(
+        campaign=CampaignRecord(
+            id="camp1",
+            name="St. Jude",
+            world_id="w1",
+            character_id="c1",
+            active_leaf_turn_id="t1",
+            created_at="2026-12-10T00:00:00Z",
+        ),
+        active_branch_turns=[turn],
+        all_turn_nodes=[turn],
+        current_world_snapshot=wsnap,
+        current_character_state=state,
+        character_states={"c1": state},
+        active_location=loc,
+        neighbor_locations=[],
+        visible_locations=[loc],
+        character_records={},
+        episodic_chunks=[],
+    )
+
+    events = [
+        evt
+        async for evt in stream_chapter_novelization(
+            [turn],
+            bundle,
+            world_name="St. Jude's Academy",
+            chapter_number=1,
+            chapter_profile=chap_prof,
+            clerk_profile=clerk_prof,
+            chapter_max_tokens=4096,
+            resolved_prompts={},
+            llm=real_llm,
+        )
+    ]
+    assert any(e.get("event") == "complete" for e in events)
+    assert len(sent_payloads) == 1
+    opts = sent_payloads[0]["options"]
+    assert opts["repeat_last_n"] == 128
+    assert opts["frequency_penalty"] == 0.1
+    assert opts["repeat_penalty"] == 1.03
+    assert opts["min_p"] == 0.05
+
+    # Also verify a stream_chat spy receives long_form=True from chapter_novelizer.
+    spy_calls: list[dict] = []
+
+    class _SpyLlm:
+        async def complete_structured(self, *_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("skip meta")
+
+        async def stream_chat(
+            self,
+            _messages: list[dict[str, str]],
+            *,
+            temperature: float = 0.7,
+            max_tokens: int = 1024,
+            disable_reasoning: bool = False,
+            profile: ModelProfile | None = None,
+            apply_samplers: bool = False,
+            long_form: bool = False,
+        ):
+            spy_calls.append(
+                {
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "disable_reasoning": disable_reasoning,
+                    "profile": profile,
+                    "apply_samplers": apply_samplers,
+                    "long_form": long_form,
+                }
+            )
+            yield "Spied chapter prose."
+
+    spy_events = [
+        evt
+        async for evt in stream_chapter_novelization(
+            [turn],
+            bundle,
+            world_name="St. Jude's Academy",
+            chapter_number=1,
+            chapter_profile=chap_prof,
+            clerk_profile=clerk_prof,
+            chapter_max_tokens=2048,
+            resolved_prompts={},
+            llm=_SpyLlm(),  # type: ignore[arg-type]
+        )
+    ]
+    assert any(e.get("event") == "complete" for e in spy_events)
+    assert len(spy_calls) == 1
+    assert spy_calls[0]["long_form"] is True
+    assert spy_calls[0]["apply_samplers"] is True
+
+
+@pytest.mark.asyncio
+async def test_relay_transport_and_hub_forward_long_form_preset_and_guarded_samplers() -> None:
+    import asyncio
+    import time
+
+    from app.engine import llm_client as llm_facade_mod
+    from app.engine.llm import transport_relay
+    from app.engine.llm.discovery_and_target import CallTarget
+    from app.engine.llm.transport_relay import complete_text_relay, stream_chat_relay
+    from app.providers.local_relay import LocalRelayHub, _RelaySession
+
+    sent_payloads: list[dict] = []
+
+    class _DummyWs:
+        async def send_json(self, payload: dict) -> None:
+            sent_payloads.append(payload)
+
+    hub = LocalRelayHub()
+    session = _RelaySession(user_id="u1", tab_id="t1", websocket=_DummyWs())  # type: ignore[arg-type]
+    hub._sessions["u1"] = {"t1": session}
+
+    orig_transport_hub = transport_relay.local_relay_hub
+    orig_facade_hub = llm_facade_mod.local_relay_hub
+    transport_relay.local_relay_hub = hub
+    llm_facade_mod.local_relay_hub = hub
+    try:
+        target = CallTarget(
+            provider_id="p-or-relay",
+            provider_type="openrouter",
+            provider_name="OpenRouter",
+            provider_color="purple",
+            root_url="https://openrouter.ai/api/v1",
+            native_headers={},
+            openai_headers={},
+            owner_id="u1",
+            caller_user_id="u1",
+            credential_storage="browser",
+        )
+        profile = ModelProfile(
+            provider_id="p-or-relay",
+            model="moonshotai/kimi-k3",
+            samplers=ProseSamplerConfig(
+                preset="custom",
+                frequency_penalty=0.12,
+                repeat_penalty=1.04,
+                min_p=0.05,
+            ),
+        )
+
+        # 1) Short-turn complete_text_relay preserves Custom frequency/repeat penalties + forwards sampler_preset.
+        complete_task = asyncio.create_task(
+            complete_text_relay(
+                messages=[{"role": "user", "content": "hi"}],
+                active_profile=profile,
+                target=target,
+                temperature=0.75,
+                max_tokens=256,
+                json_mode=False,
+                json_schema=None,
+                disable_reasoning=False,
+                started_at=time.monotonic(),
+                apply_samplers=True,
+                long_form=False,
+            )
+        )
+        await asyncio.sleep(0)
+        assert len(sent_payloads) == 1
+        complete_req = sent_payloads[0]
+        assert complete_req["options"]["sampler_preset"] == "custom"
+        assert "long_form" not in complete_req["options"]
+        assert complete_req["options"]["samplers"] == {
+            "frequency_penalty": 0.12,
+            "repeat_penalty": 1.04,
+            "min_p": 0.05,
+        }
+        await hub.handle_message(
+            session,
+            {"type": "llm.done", "request_id": complete_req["request_id"], "content": "Relay complete"},
+        )
+        assert await complete_task == "Relay complete"
+
+        # 2) Long-form stream_chat_relay strips unwindowed penalties while forwarding sampler_preset & long_form=True.
+        sent_payloads.clear()
+
+        async def _collect_stream() -> str:
+            chunks: list[str] = []
+            async for chunk in stream_chat_relay(
+                messages=[{"role": "user", "content": "chapter"}],
+                active_profile=profile,
+                target=target,
+                disable_reasoning=False,
+                cache_breakpoints=None,
+                started_at=time.monotonic(),
+                apply_samplers=True,
+                long_form=True,
+            ):
+                chunks.append(chunk)
+            return "".join(chunks)
+
+        stream_task = asyncio.create_task(_collect_stream())
+        await asyncio.sleep(0)
+        assert len(sent_payloads) == 1
+        stream_req = sent_payloads[0]
+        assert stream_req["options"]["sampler_preset"] == "custom"
+        assert stream_req["options"]["long_form"] is True
+        assert stream_req["options"]["samplers"] == {"min_p": 0.05}
+        await hub.handle_message(
+            session,
+            {"type": "llm.chunk", "request_id": stream_req["request_id"], "delta": "Relay stream"},
+        )
+        await hub.handle_message(
+            session,
+            {"type": "llm.done", "request_id": stream_req["request_id"], "content": "Relay stream"},
+        )
+        assert await stream_task == "Relay stream"
+    finally:
+        transport_relay.local_relay_hub = orig_transport_hub
+        llm_facade_mod.local_relay_hub = orig_facade_hub
