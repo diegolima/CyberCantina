@@ -206,17 +206,10 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               canConfigureStartingRoutines={s.canConfigureStartingRoutines}
               isSubmitting={s.isSubmitting}
               onTogglePlayerPartyMember={s.handleTogglePlayerPartyMember}
-              onOpenNpcBuilder={() => {
-                s.setShowNpcBuilder(true);
-                s.setNpcBuilderMemberIds([]);
-                s.setNpcBuilderLocationId(s.startLocId);
-                s.setNpcBuilderLeaderId("");
-                s.setNpcBuilderName("");
-                s.setNpcBuilderGoal("");
-              }}
+              onOpenNpcBuilder={s.openNpcBuilder}
               onCancelNpcBuilder={() => s.resetNpcBuilder(s.startLocId)}
               onToggleBuilderMember={s.toggleBuilderMember}
-              onChangeBuilderLocationId={s.setNpcBuilderLocationId}
+              onChangeBuilderLocationId={s.handleChangeBuilderLocationId}
               onChangeBuilderLeaderId={s.setNpcBuilderLeaderId}
               onChangeBuilderName={s.setNpcBuilderName}
               onChangeBuilderGoal={s.setNpcBuilderGoal}

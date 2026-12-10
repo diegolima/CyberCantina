@@ -155,6 +155,7 @@ export interface WorldInspectorModalProps {
   onReturnToStoryMajorEvents?: () => void;
   workspaceGmTrigger?: React.ReactNode;
   onDirtyChange?: (dirty: boolean) => void;
+  defaultStartingCharsByLocationId?: Record<string, string[]>;
 }
 
 export function createInitialWorldGlobalRules(

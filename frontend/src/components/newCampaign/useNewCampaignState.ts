@@ -36,6 +36,7 @@ import {
   reconcileStateOnCharDeselect,
   reconcileStateOnWorldChange,
   resolveCharacterEffectiveLocations,
+  resolveSharedDefaultLocationId,
   type DraftStartingNpcParty,
   type DraftStartingRoutine,
 } from "../newCampaignHelpers";
@@ -172,6 +173,7 @@ export function useNewCampaignState({
   const [showNpcBuilder, setShowNpcBuilder] = useState(false);
   const [npcBuilderMemberIds, setNpcBuilderMemberIds] = useState<string[]>([]);
   const [npcBuilderLocationId, setNpcBuilderLocationId] = useState<string>("");
+  const [hasManualNpcBuilderLocation, setHasManualNpcBuilderLocation] = useState(false);
   const [npcBuilderLeaderId, setNpcBuilderLeaderId] = useState<string>("");
   const [npcBuilderName, setNpcBuilderName] = useState<string>("");
   const [npcBuilderGoal, setNpcBuilderGoal] = useState<string>("");
@@ -270,8 +272,18 @@ export function useNewCampaignState({
         startInPartyIds,
         draftNpcParties,
         charLocationMap,
+        selectedCharacters,
+        selectedWorld,
       }),
-    [selectedCharIds, startLocId, startInPartyIds, draftNpcParties, charLocationMap]
+    [
+      selectedCharIds,
+      startLocId,
+      startInPartyIds,
+      draftNpcParties,
+      charLocationMap,
+      selectedCharacters,
+      selectedWorld,
+    ]
   );
   const coLocatedCharacters = useMemo(
     () => getCoLocatedCharacters(selectedCharacters, effectiveLocations, startLocId),
@@ -312,6 +324,7 @@ export function useNewCampaignState({
     setShowNpcBuilder(false);
     setNpcBuilderMemberIds([]);
     setNpcBuilderLocationId(defaultLocId);
+    setHasManualNpcBuilderLocation(false);
     setNpcBuilderLeaderId("");
     setNpcBuilderName("");
     setNpcBuilderGoal("");
@@ -321,6 +334,21 @@ export function useNewCampaignState({
       setSuggestingKey(null);
     }
     clearRoutineSuggestUiKey("builder");
+  };
+
+  const openNpcBuilder = () => {
+    setShowNpcBuilder(true);
+    setNpcBuilderMemberIds([]);
+    setNpcBuilderLocationId(startLocId);
+    setHasManualNpcBuilderLocation(false);
+    setNpcBuilderLeaderId("");
+    setNpcBuilderName("");
+    setNpcBuilderGoal("");
+  };
+
+  const handleChangeBuilderLocationId = (id: string) => {
+    setHasManualNpcBuilderLocation(true);
+    setNpcBuilderLocationId(id);
   };
 
   const handleWorldChange = (worldId: string) => {
@@ -345,6 +373,7 @@ export function useNewCampaignState({
         charLocationMap,
         draftNpcParties,
         charRoutines,
+        characters: selectableCharacters,
       });
       setCharLocationMap(reconciled.charLocationMap);
       setDraftNpcParties(reconciled.draftNpcParties);
@@ -438,6 +467,19 @@ export function useNewCampaignState({
     }
   };
 
+  const syncAutoNpcBuilderLocation = (nextMembers: readonly string[]) => {
+    if (!showNpcBuilder || hasManualNpcBuilderLocation) return;
+    const memberChars = nextMembers
+      .map((id) => charById.get(id))
+      .filter((c): c is CharacterRecord => Boolean(c));
+    const sharedDefault = resolveSharedDefaultLocationId(
+      memberChars,
+      selectedWorld,
+      charStartingLocs
+    );
+    setNpcBuilderLocationId(sharedDefault || startLocId);
+  };
+
   const handleToggleChar = (charId: string) => {
     const exists = selectedCharIds.includes(charId);
     const nextSelected = exists
@@ -458,13 +500,12 @@ export function useNewCampaignState({
       setCharRoutines(reconciled.charRoutines);
       if (openRoutineKey === `solo:${charId}`) setOpenRoutineKey(null);
       clearRoutineSuggestUiKey(`solo:${charId}`);
-      setNpcBuilderMemberIds((prev) => {
-        const nextBuilder = prev.filter((id) => id !== charId);
-        if (npcBuilderLeaderId === charId) {
-          setNpcBuilderLeaderId(nextBuilder[0] ?? "");
-        }
-        return nextBuilder;
-      });
+      const nextBuilder = npcBuilderMemberIds.filter((id) => id !== charId);
+      setNpcBuilderMemberIds(nextBuilder);
+      if (npcBuilderLeaderId === charId) {
+        setNpcBuilderLeaderId(nextBuilder[0] ?? "");
+      }
+      syncAutoNpcBuilderLocation(nextBuilder);
     }
   };
 
@@ -487,15 +528,14 @@ export function useNewCampaignState({
     null;
 
   const toggleBuilderMember = (cid: string) => {
-    setNpcBuilderMemberIds((prev) => {
-      const next = prev.includes(cid)
-        ? prev.filter((id) => id !== cid)
-        : [...prev, cid];
-      if (!next.includes(npcBuilderLeaderId)) {
-        setNpcBuilderLeaderId(next[0] ?? "");
-      }
-      return next;
-    });
+    const nextMembers = npcBuilderMemberIds.includes(cid)
+      ? npcBuilderMemberIds.filter((id) => id !== cid)
+      : [...npcBuilderMemberIds, cid];
+    setNpcBuilderMemberIds(nextMembers);
+    if (!nextMembers.includes(npcBuilderLeaderId)) {
+      setNpcBuilderLeaderId(nextMembers[0] ?? "");
+    }
+    syncAutoNpcBuilderLocation(nextMembers);
   };
 
   const handleTogglePlayerPartyMember = (charId: string, checked: boolean) => {
@@ -535,6 +575,7 @@ export function useNewCampaignState({
         });
         setNpcBuilderMemberIds(reconciledBuilder.npcBuilderMemberIds);
         setNpcBuilderLeaderId(reconciledBuilder.npcBuilderLeaderId);
+        syncAutoNpcBuilderLocation(reconciledBuilder.npcBuilderMemberIds);
       }
     }
   };
@@ -595,6 +636,7 @@ export function useNewCampaignState({
     const result = buildCreateCampaignPayload({
       worldId: selectedWorld?.id || "",
       worldName: selectedWorld?.name ?? "World",
+      selectedWorld,
       activePrefix,
       campaignName,
       selectableCharacters,
@@ -724,6 +766,8 @@ export function useNewCampaignState({
     coLocatedParties,
     offScreenCharacters,
     resetNpcBuilder,
+    openNpcBuilder,
+    handleChangeBuilderLocationId,
     handleWorldChange,
     runRoutineSuggest,
     handleToggleChar,

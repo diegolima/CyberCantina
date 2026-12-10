@@ -257,6 +257,7 @@ erDiagram
     location_nodes ||--o{ character_states : references
     turn_nodes ||--o{ character_states : references
     characters ||--o{ character_versions : references
+    location_nodes ||--o{ characters : references
     users ||--o{ characters : references
     worlds ||--o{ characters : references
     campaigns ||--o{ episodic_chunks : references
@@ -319,7 +320,7 @@ erDiagram
 | `location_nodes` | `location_containers`, `media_assets`, `worlds` |
 | `location_props` | `campaigns`, `location_nodes`, `worlds` |
 | `location_edges` | `location_nodes`, `worlds` |
-| `characters` | `users`, `worlds` |
+| `characters` | `location_nodes`, `users`, `worlds` |
 | `character_versions` | `characters` |
 | `personas` | `users` |
 | `campaigns` | `characters`, `personas`, `prompt_presets`, `users`, `worlds` |
@@ -415,6 +416,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0002_chapter_actor_profile.py` | Add optional chapter_actor_profile_json column to user_model_settings. |
 | `backend/app/db/migrations/versions/m0003_lore_event_timestamp.py` | Add event_timestamp to lore_nodes and backfill legacy Major Event titles/records. |
 | `backend/app/db/migrations/versions/m0004_workspace_gm_messages.py` | Create workspace_gm_messages table for out-of-campaign Workspace Neuromancer. |
+| `backend/app/db/migrations/versions/m0005_character_default_starting_location.py` | Add default_starting_location_id column to characters. |
 
 #### `app.db.repos`
 
@@ -1262,6 +1264,7 @@ erDiagram
 | `frontend/src/components/newCampaign/NewCampaignPartiesStep.tsx` |
 | `frontend/src/components/newCampaign/NewCampaignReviewStep.tsx` |
 | `frontend/src/components/newCampaign/NewCampaignSetupSteps.tsx` |
+| `frontend/src/components/newCampaign/NewCampaignSoloRow.tsx` |
 | `frontend/src/components/newCampaign/newCampaignInitializers.ts` |
 | `frontend/src/components/newCampaign/useNewCampaignState.ts` |
 

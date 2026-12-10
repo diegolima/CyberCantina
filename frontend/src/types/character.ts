@@ -218,6 +218,7 @@ export const BASELINE_MOOD_PRESETS: MoodPreset[] = [
 
 export interface CharacterWizardDraft {
   name: string;
+  default_starting_location_id?: string | null;
   tagline: string;
   character_bio?: string;
   physical_appearance?: string;

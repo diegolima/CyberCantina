@@ -159,6 +159,7 @@ export interface SpatialTopologyViewProps {
   initialContainerFocus?: "active" | "root";
   externalFocusRequest?: MapExternalFocusRequest | null;
   worldMedia?: WorldMediaItem[];
+  defaultStartingCharsByLocationId?: Record<string, string[]>;
   visitedContainerIds?: string[];
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
@@ -736,6 +737,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
           worldArtifactLore={props.worldArtifactLore ?? EMPTY_LORE}
           propTransferTargets={props.propTransferTargets} usedMapIconKeys={usedMapIconKeys}
           worldMedia={props.worldMedia ?? EMPTY_MEDIA}
+          defaultStartingCharsByLocationId={props.defaultStartingCharsByLocationId}
           visitedContainerIds={props.visitedContainerIds ?? (EMPTY_STRINGS as string[])}
           parties={props.parties ?? EMPTY_PARTIES}
           characterStates={props.characterStates ?? EMPTY_CHAR_STATES}

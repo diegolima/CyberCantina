@@ -65,6 +65,9 @@ export const CharacterInspectorModal: React.FC<
   const [name, setName] = useState(character.name);
   const [tagline, setTagline] = useState(character.tagline);
   const [worldId, setWorldId] = useState<string>(character.world_id ?? "");
+  const [defaultStartingLocationId, setDefaultStartingLocationId] = useState<string>(
+    character.default_starting_location_id ?? ""
+  );
   const [characterBio, setCharacterBio] = useState(character.character_bio ?? "");
   const [species, setSpecies] = useState(character.species ?? "Human");
   const [sex, setSex] = useState(character.sex ?? "");
@@ -216,6 +219,7 @@ export const CharacterInspectorModal: React.FC<
       setName(latestCharacter.name);
       setTagline(latestCharacter.tagline);
       setWorldId(latestCharacter.world_id ?? "");
+      setDefaultStartingLocationId(latestCharacter.default_starting_location_id ?? "");
       setCharacterBio(latestCharacter.character_bio ?? "");
       setSpecies(latestCharacter.species ?? "Human");
       setSex(latestCharacter.sex ?? "");
@@ -262,6 +266,7 @@ export const CharacterInspectorModal: React.FC<
       setName(snap.name);
       setTagline(snap.tagline);
       setWorldId(snap.world_id ?? "");
+      setDefaultStartingLocationId(snap.default_starting_location_id ?? "");
       setCharacterBio(snap.character_bio ?? "");
       setSpecies(snap.species ?? "Human");
       setSex(snap.sex ?? "");
@@ -323,6 +328,7 @@ export const CharacterInspectorModal: React.FC<
       setName(updated.name);
       setTagline(updated.tagline);
       setWorldId(updated.world_id ?? "");
+      setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
       setCharacterBio(updated.character_bio ?? "");
       setSpecies(updated.species ?? "Human");
       setSex(updated.sex ?? "");
@@ -443,10 +449,12 @@ export const CharacterInspectorModal: React.FC<
         portraits: portraits,
         gallery: gallery,
         world_id: worldId || null,
+        default_starting_location_id: defaultStartingLocationId || null,
         unsupported_fields: remainingUnsupported,
       });
       setLatestCharacter(updated);
       setCharacterId(updated.id);
+      setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
       setPortraits(updated.portraits ?? {});
       setGallery(updated.gallery ?? []);
       setEquipped(normalizeItemList(updated.equipped));
@@ -483,8 +491,9 @@ export const CharacterInspectorModal: React.FC<
     if (updated.initial_message !== undefined) setInitialMessage(updated.initial_message);
     if (updated.creator !== undefined) setCreator(updated.creator);
     if (updated.creator_notes !== undefined) setCreatorNotes(updated.creator_notes);
-    if (updated.tags !== undefined) {
-      setTags(updated.tags);
+    if (updated.tags !== undefined) setTags(updated.tags);
+    if (updated.default_starting_location_id !== undefined) {
+      setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
     }
     if (updated.world_id !== undefined) {
       const nextWorldId = updated.world_id;
@@ -504,6 +513,9 @@ export const CharacterInspectorModal: React.FC<
           };
         });
       setWorldId(nextWorldId ?? "");
+      if ((nextWorldId ?? "") !== worldId || updated.default_starting_location_id === null) {
+        setDefaultStartingLocationId("");
+      }
       setEquipped((prev) => unlinkForeignArtifacts(prev));
       setInventory((prev) => unlinkForeignArtifacts(prev));
     }
@@ -857,6 +869,7 @@ export const CharacterInspectorModal: React.FC<
                 name,
                 tagline,
                 world_id: worldId,
+                default_starting_location_id: defaultStartingLocationId || null,
                 character_bio: characterBio,
                 species,
                 sex,

@@ -205,3 +205,29 @@ export function prioritizeCharactersByWorld(
   }
   return [...preferred, ...others];
 }
+
+/**
+ * Group active characters linked to `worldId` by their `default_starting_location_id`.
+ */
+export function buildDefaultStartingCharsByLocationId(
+  characters: readonly CharacterRecord[],
+  worldId?: string | null
+): Record<string, string[]> {
+  if (!worldId) return {};
+  const grouped: Record<string, string[]> = {};
+  for (const char of characters) {
+    if (
+      char.pending_deletion ||
+      char.world_id !== worldId ||
+      !char.default_starting_location_id
+    ) {
+      continue;
+    }
+    const locId = char.default_starting_location_id;
+    (grouped[locId] ??= []).push(char.name);
+  }
+  for (const names of Object.values(grouped)) {
+    names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  }
+  return grouped;
+}

@@ -482,12 +482,19 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                   disabled={disabledAll || selectableLocations.length === 0}
                   onChange={(e) => handleLocationChange(e.target.value)}
                 >
-                  {selectableLocations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.name}
-                      {loc.id === activeLocationId ? " (Current location)" : ""}
-                    </option>
-                  ))}
+                  {selectableLocations.map((loc) => {
+                    const isCharDefault =
+                      Boolean(selectedCharacter?.default_starting_location_id) &&
+                      selectedCharacter?.world_id === bundle.campaign.world_id &&
+                      loc.id === selectedCharacter.default_starting_location_id;
+                    return (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                        {loc.id === activeLocationId ? " (Current location)" : ""}
+                        {isCharDefault ? " (Character Default)" : ""}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 

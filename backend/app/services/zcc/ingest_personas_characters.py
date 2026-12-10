@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.db.repos.base import _sanitize_world_character_starting_location_id
 from app.db.repos.media_assets import build_asset_url
 from app.db.repository import CantinaRepository, utc_now_iso
 from app.dependencies import (
@@ -331,6 +332,27 @@ def ingest_personas(
             errors.append(f"Persona '{p_name}': failed to import.")
 
 
+def _resolve_imported_default_starting_location_id(
+    repo: CantinaRepository,
+    new_world_id: str | None,
+    raw_default_loc_id: Any,
+    id_remap: dict[str, str],
+) -> str | None:
+    """Remap and validate an imported character's default_starting_location_id."""
+    if not new_world_id or not raw_default_loc_id:
+        return None
+    mapped_default_loc_id = id_remap.get(str(raw_default_loc_id))
+    if not mapped_default_loc_id:
+        return None
+    conn = repo._connect()
+    try:
+        return _sanitize_world_character_starting_location_id(
+            conn, new_world_id, mapped_default_loc_id
+        )
+    finally:
+        conn.close()
+
+
 def _ingest_single_character(
     repo: CantinaRepository,
     zf: zipfile.ZipFile,
@@ -364,6 +386,9 @@ def _ingest_single_character(
 
     raw_world_id = c.get("world_id")
     new_world_id = id_remap.get(raw_world_id) if raw_world_id else None
+    clean_default_loc_id = _resolve_imported_default_starting_location_id(
+        repo, new_world_id, c.get("default_starting_location_id"), id_remap
+    )
 
     new_portraits: dict[str, str] = {}
     new_gallery: list[GalleryImage] = []
@@ -441,6 +466,7 @@ def _ingest_single_character(
     raw_char_age = c.get("age")
     draft = CharacterWizardDraft(
         name=final_name,
+        default_starting_location_id=clean_default_loc_id,
         tagline=c.get("tagline") or "",
         character_bio=c.get("character_bio") or "",
         physical_appearance="",

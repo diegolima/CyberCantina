@@ -255,8 +255,59 @@ def _build_psyche_change(
     raise ProposalValidationError(f"Unsupported baseline_psyche field '{field}'.")
 
 
+def _resolve_character_default_starting_location(
+    repo: CantinaRepository,
+    char: CharacterRecord,
+    raw_value: Any,
+    *,
+    owner_id: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve and validate a character's default_starting_location_id against its linked world."""
+    if raw_value is None:
+        return None, None
+    if isinstance(raw_value, dict):
+        raw_value = raw_value.get("id") or raw_value.get("name")
+        if raw_value is None:
+            return None, None
+    if not isinstance(raw_value, str):
+        raise ProposalValidationError("Default starting location must be a location ID, name, or null.")
+    query = raw_value.strip()
+    if not query:
+        return None, None
+    if not char.world_id:
+        raise ProposalValidationError(
+            "Character must be linked to a Home World before setting a default starting location."
+        )
+    try:
+        world = repo.get_world(char.world_id, base_only=True, owner_id=owner_id)
+    except KeyError as exc:
+        raise ProposalValidationError("Linked world could not be loaded.") from exc
+
+    q_cf = query.casefold()
+    matched = next(
+        (loc for loc in world.locations if loc.id == query),
+        None,
+    ) or next(
+        (loc for loc in world.locations if loc.name.strip().casefold() == q_cf),
+        None,
+    )
+    if matched is None:
+        raise ProposalValidationError(
+            f"Location '{query}' was not found in world '{world.name}'."
+        )
+    if matched.is_starting_location:
+        raise ProposalValidationError(
+            "Use null to follow the Player Starting Location, or choose a flagged Character Starting Location."
+        )
+    if not matched.is_character_starting_location:
+        raise ProposalValidationError(
+            f"Location '{matched.name}' is not flagged as a Character Starting Location in '{world.name}'."
+        )
+    return matched.id, matched.name
+
+
 def _build_character_single_change(
-    repo: CantinaRepository, char: CharacterRecord, patch: dict[str, Any], idx: int
+    repo: CantinaRepository, char: CharacterRecord, patch: dict[str, Any], idx: int, *, owner_id: str | None = None
 ) -> WorkspaceGmChangeItem | None:
     field = str(patch.get("field") or "").strip()
     op = str(patch.get("op") or "set").strip()
@@ -282,6 +333,36 @@ def _build_character_single_change(
         )
     if op != "set":
         raise ProposalValidationError(f"Field '{field}' only supports 'set' operation.")
+
+    if field == "default_starting_location_id":
+        after_id, after_name = _resolve_character_default_starting_location(
+            repo, char, value, owner_id=owner_id
+        )
+        before_id = char.default_starting_location_id
+        if after_id == before_id:
+            return None
+        before_obj: dict[str, str] | None = None
+        if before_id:
+            try:
+                _, before_name = _resolve_character_default_starting_location(
+                    repo, char, before_id, owner_id=owner_id
+                )
+                before_obj = {"id": before_id, "name": before_name or before_id}
+            except ProposalValidationError:
+                before_obj = {"id": before_id, "name": before_id}
+        after_obj = {"id": after_id, "name": after_name or after_id} if after_id else None
+        return WorkspaceGmChangeItem(
+            change_id=change_id,
+            field_path="default_starting_location_id",
+            op="set",
+            label="Default Starting Location",
+            value_kind="object",
+            before=before_obj,
+            after=after_obj,
+            editable_inline=False,
+            nullable=True,
+            rationale=rationale,
+        )
 
     if field in _SCALAR_FIELDS:
         label, vk, non_empty = _SCALAR_FIELDS[field]
@@ -355,7 +436,7 @@ def build_character_proposal(
     for idx, patch in enumerate(patches):
         if not isinstance(patch, dict):
             raise ProposalValidationError("Each patch entry must be an object.")
-        item = _build_character_single_change(repo, char, patch, idx)
+        item = _build_character_single_change(repo, char, patch, idx, owner_id=user.id)
         if item is not None:
             changes.append(item)
 
@@ -411,6 +492,7 @@ async def apply_character_proposal(
 
     data: dict[str, Any] = {
         "world_id": orig.world_id,
+        "default_starting_location_id": orig.default_starting_location_id,
         "name": orig.name,
         "tagline": orig.tagline,
         "character_bio": orig.character_bio,
@@ -449,7 +531,12 @@ async def apply_character_proposal(
     for chg in selected_items:
         eff_val = merge_inline_edited_value(chg, edited_values)
         fp = chg.field_path
-        if fp in _SCALAR_FIELDS:
+        if fp == "default_starting_location_id":
+            resolved_id, _ = _resolve_character_default_starting_location(
+                repo, orig, eff_val, owner_id=user.id
+            )
+            data["default_starting_location_id"] = resolved_id
+        elif fp in _SCALAR_FIELDS:
             clean = sanitize_character_markup(
                 str(eff_val or ""),
                 single_line=(_SCALAR_FIELDS[fp][1] == "string"),

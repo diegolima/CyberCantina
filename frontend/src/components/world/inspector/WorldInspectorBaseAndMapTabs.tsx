@@ -159,6 +159,7 @@ export interface WorldInspectorMapTabProps {
   campaignCharacters: CodexCampaignCharacterEntry[];
   visitedContainerIds: string[];
   media: WorldMediaItem[];
+  defaultStartingCharsByLocationId?: Record<string, string[]>;
   externalMapFocus: MapExternalFocusRequest | null;
   mapReturnLabel?: string | null;
   onReturnToCodex?: () => void;
@@ -236,6 +237,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   campaignCharacters,
   visitedContainerIds,
   media,
+  defaultStartingCharsByLocationId,
   externalMapFocus,
   mapReturnLabel,
   onReturnToCodex,
@@ -383,6 +385,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
           onTransferProp={onTransferCampaignProp}
           externalFocusRequest={externalMapFocus}
           worldMedia={media}
+          defaultStartingCharsByLocationId={defaultStartingCharsByLocationId}
           visitedContainerIds={visitedContainerIds}
           worldContext={{
             worldId: activeWorldId,

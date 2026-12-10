@@ -4,6 +4,7 @@ import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
 import type { WorkspaceModalSyncBindings } from "../hooks/useWorkspaceModalSync";
 import { useTheme } from "../providers/ThemeContext";
+import { buildDefaultStartingCharsByLocationId } from "../utils/characterWorldFilter";
 import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { buildSettingsSectionActiveContext } from "../utils/workspaceGmHelpers";
 import { WorkspaceGmTriggerButton } from "./workspaceGm";
@@ -446,6 +447,10 @@ export const AppModals: React.FC<AppModalsProps> = ({
         <WorldInspectorModal
           key={`${inspectingWorld.id}:${seedUpdateRevision}:${modalSync?.syncRevisions.world ?? 0}`}
           world={inspectingWorld}
+          defaultStartingCharsByLocationId={buildDefaultStartingCharsByLocationId(
+            characters,
+            inspectingWorld.id
+          )}
           appSettings={appSettings}
           isAdmin={currentUser.role === "admin"}
           onDirtyChange={modalSync?.onWorldDirtyChange}

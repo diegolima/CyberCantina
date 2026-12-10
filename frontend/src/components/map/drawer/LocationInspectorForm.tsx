@@ -51,6 +51,7 @@ export interface LocationInspectorFormProps {
   isSecretOnlyCharStart: boolean;
   usedIconKeys: string[];
   worldMedia: WorldMediaItem[];
+  defaultStartingChars?: readonly string[];
   isOverriding: boolean;
   summaryWand: UseMagicWandReturn;
   descriptionWand: UseMagicWandReturn;
@@ -100,6 +101,7 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
   isSecretOnlyCharStart,
   usedIconKeys,
   worldMedia,
+  defaultStartingChars = [],
   isOverriding,
   summaryWand,
   descriptionWand,
@@ -586,6 +588,27 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
           </label>
         )}
       </div>
+
+      {mode === "editor" && defaultStartingChars.length > 0 && (
+        <div
+          role="note"
+          style={{
+            padding: "6px 9px",
+            borderRadius: 6,
+            fontSize: "0.71rem",
+            lineHeight: 1.4,
+            background: "rgba(16, 185, 129, 0.08)",
+            border: "1px solid rgba(16, 185, 129, 0.28)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          Default starting location for:{" "}
+          <strong style={{ color: "#34d399" }}>
+            {defaultStartingChars.join(", ")}
+          </strong>
+          . Unchecking or deleting this room clears their default on save.
+        </div>
+      )}
 
       {isSecretOnlyCharStart && (
           <div

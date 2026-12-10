@@ -192,6 +192,145 @@ def _validate_world_artifact_lore_id(
             f"Lore entry '{lore_id}' is not a valid world-level 'artifact' lore entry for world '{world_id}'."
         )
 
+
+def _normalize_optional_location_id(location_id: str | None) -> str | None:
+    """Normalize a nullable location ID by stripping whitespace and converting blanks to None."""
+    if location_id is None:
+        return None
+    trimmed = str(location_id).strip()
+    return trimmed or None
+
+
+def _validate_world_character_starting_location_id(
+    conn: sqlite3.Connection,
+    world_id: str | None,
+    location_id: str | None,
+) -> str | None:
+    """Ensure location_id is a base Character Starting Location belonging to world_id."""
+    clean_id = _normalize_optional_location_id(location_id)
+    if clean_id is None:
+        return None
+    if not world_id:
+        raise ValueError(
+            "Cannot set a default starting location on a character without an assigned world."
+        )
+    row = conn.execute(
+        """
+        SELECT world_id, created_at_turn_id, superseded_at_turn_id,
+               is_starting_location, is_character_starting_location
+        FROM location_nodes
+        WHERE id = ?
+        """,
+        (clean_id,),
+    ).fetchone()
+    if (
+        not row
+        or row["world_id"] != world_id
+        or row["created_at_turn_id"] is not None
+        or row["superseded_at_turn_id"] is not None
+        or bool(row["is_starting_location"])
+        or not bool(row["is_character_starting_location"])
+    ):
+        raise ValueError(
+            f"Location '{clean_id}' is not a valid character starting location for world '{world_id}'."
+        )
+    return clean_id
+
+
+def _sanitize_world_character_starting_location_id(
+    conn: sqlite3.Connection,
+    world_id: str | None,
+    location_id: str | None,
+) -> str | None:
+    """Return location_id if valid as a character starting location in world_id, else None."""
+    try:
+        return _validate_world_character_starting_location_id(conn, world_id, location_id)
+    except ValueError:
+        return None
+
+
+def _resolve_character_update_world_and_default_loc(
+    conn: sqlite3.Connection,
+    orig: Any,
+    payload: Any,
+) -> tuple[str | None, str | None]:
+    """Resolve and validate (target_world_id, target_default_starting_location_id) for update_character."""
+    fields_set = getattr(payload, "model_fields_set", set())
+    if "world_id" in fields_set:
+        raw_world = getattr(payload, "world_id", None)
+        target_world_id = str(raw_world).strip() or None if isinstance(raw_world, str) else raw_world
+    else:
+        target_world_id = orig.world_id
+
+    if "default_starting_location_id" in fields_set:
+        raw_loc = getattr(payload, "default_starting_location_id", None)
+    elif target_world_id != orig.world_id:
+        raw_loc = None
+    else:
+        raw_loc = getattr(orig, "default_starting_location_id", None)
+
+    validated_loc = _validate_world_character_starting_location_id(
+        conn, target_world_id, raw_loc
+    )
+    return target_world_id, validated_loc
+
+
+def _build_character_version_snapshot(
+    *,
+    character_id: str,
+    world_id: str | None,
+    default_starting_location_id: str | None,
+    source: Any,
+    physical_appearance: str,
+    modifications: list[str],
+    equipped: list[Any],
+    inventory: list[Any],
+    tags: list[str],
+    creator: str,
+    creator_notes: str,
+    unsupported_fields: dict[str, Any],
+    version: int,
+    created_at: str,
+) -> dict[str, Any]:
+    """Build a serializable CharacterRecord-compatible version snapshot dictionary."""
+    return {
+        "id": character_id,
+        "world_id": world_id,
+        "default_starting_location_id": default_starting_location_id,
+        "name": source.name,
+        "tagline": source.tagline,
+        "species": source.species,
+        "sex": source.sex,
+        "pronouns": source.pronouns,
+        "age": source.age,
+        "character_bio": source.character_bio,
+        "physical_appearance": physical_appearance,
+        "build_and_height": source.build_and_height,
+        "distinctive_features": list(source.distinctive_features),
+        "posture": source.posture,
+        "mannerisms": list(source.mannerisms),
+        "modifications": list(modifications),
+        "visual_aesthetic": source.visual_aesthetic,
+        "personality_traits": list(source.personality_traits),
+        "core_persona": source.core_persona,
+        "moral_code": list(source.moral_code),
+        "quirks_flaws": list(source.quirks_flaws),
+        "communication_style": list(source.communication_style),
+        "initial_message": source.initial_message,
+        "equipped": [it.model_dump() for it in equipped],
+        "inventory": [it.model_dump() for it in inventory],
+        "voice_anchors": [v.model_dump() for v in source.voice_anchors],
+        "baseline_psyche": json.loads(source.baseline_psyche.model_dump_json()),
+        "memory_shards": [m.model_dump() for m in source.memory_shards],
+        "tags": list(tags),
+        "creator": creator,
+        "creator_notes": creator_notes,
+        "unsupported_fields": dict(unsupported_fields),
+        "version": version,
+        "pending_deletion": False,
+        "created_at": created_at,
+    }
+
 def _remap_character_items_for_world_update(
     raw_json: str,
     artifact_id_map: dict[str, str],

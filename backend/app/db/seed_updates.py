@@ -136,20 +136,62 @@ def _remap_items_json_by_title(
     return dump_items_json(items), True
 
 
+def _load_char_start_location_ids_by_name(conn: Any, world_id: str) -> dict[str, str]:
+    """Build normalized-name -> location_id map for base character starting locations in world_id."""
+    rows = conn.execute(
+        """
+        SELECT id, name
+        FROM location_nodes
+        WHERE world_id = ?
+          AND created_at_turn_id IS NULL
+          AND superseded_at_turn_id IS NULL
+          AND is_starting_location = 0
+          AND is_character_starting_location = 1
+        """,
+        (world_id,),
+    ).fetchall()
+    return {str(r["name"]).strip().casefold(): str(r["id"]) for r in rows if r["name"]}
+
+
 def _remap_characters_for_updated_world(
     conn: Any,
     char_rows: list[Any],
     target_world_id: str,
     old_artifact_title_by_id: dict[str, str],
     new_artifact_id_by_title: dict[str, str],
+    *,
+    old_loc_name_by_id: dict[str, str] | None = None,
+    new_char_start_by_name: dict[str, str] | None = None,
+    loc_id_remap: dict[str, str] | None = None,
+    valid_char_start_ids: set[str] | None = None,
 ) -> None:
-    """Re-link characters to target_world_id and remap artifact lore_ids by title."""
+    """Re-link characters to target_world_id and remap artifact lore_ids and default starting locations."""
     for cr in char_rows:
         cid = str(cr["id"])
-        conn.execute(
-            "UPDATE characters SET world_id = ? WHERE id = ?",
-            (target_world_id, cid),
-        )
+        cr_keys = cr.keys()
+        old_default_loc = cr["default_starting_location_id"] if "default_starting_location_id" in cr_keys else None
+        if old_default_loc:
+            if loc_id_remap is not None:
+                mapped_loc = loc_id_remap.get(str(old_default_loc))
+                next_default_loc = (
+                    mapped_loc
+                    if mapped_loc and (valid_char_start_ids is None or mapped_loc in valid_char_start_ids)
+                    else None
+                )
+            elif old_loc_name_by_id is not None and new_char_start_by_name is not None:
+                old_loc_name = old_loc_name_by_id.get(str(old_default_loc), "").strip().casefold()
+                next_default_loc = new_char_start_by_name.get(old_loc_name) if old_loc_name else None
+            else:
+                next_default_loc = None
+            conn.execute(
+                "UPDATE characters SET world_id = ?, default_starting_location_id = ? WHERE id = ?",
+                (target_world_id, next_default_loc, cid),
+            )
+        else:
+            conn.execute(
+                "UPDATE characters SET world_id = ? WHERE id = ?",
+                (target_world_id, cid),
+            )
         conn.execute(
             "UPDATE vector_entries SET world_id = ? WHERE character_id = ? AND source_type = 'character_shard'",
             (target_world_id, cid),
@@ -569,9 +611,16 @@ def update_seeded_world_for_user(
         active_campaigns = int(usage_row["cnt"]) if usage_row else 0
 
         old_artifact_by_id, _ = _load_artifact_lore_maps(conn, world_id)
+        old_loc_name_by_id = {
+            str(r["id"]): str(r["name"])
+            for r in conn.execute(
+                "SELECT id, name FROM location_nodes WHERE world_id = ? AND created_at_turn_id IS NULL",
+                (world_id,),
+            ).fetchall()
+        }
         linked_chars = conn.execute(
             """
-            SELECT id, seed_key, seed_modified, equipped_json, inventory_json
+            SELECT id, seed_key, seed_modified, default_starting_location_id, equipped_json, inventory_json
             FROM characters
             WHERE world_id = ? AND pending_deletion = 0
             """,
@@ -659,12 +708,15 @@ def update_seeded_world_for_user(
                 conn, repo, target_world_id, media_id_map, w_data, now
             )
             _, new_artifact_by_title = _load_artifact_lore_maps(conn, target_world_id)
+            new_char_start_by_name = _load_char_start_location_ids_by_name(conn, target_world_id)
             _remap_characters_for_updated_world(
                 conn,
                 linked_chars,
                 target_world_id,
                 old_artifact_by_id,
                 new_artifact_by_title,
+                old_loc_name_by_id=old_loc_name_by_id,
+                new_char_start_by_name=new_char_start_by_name,
             )
         else:
             # mode == "copy_and_update"
@@ -696,7 +748,7 @@ def update_seeded_world_for_user(
             else:
                 orig_world = repo.get_world(world_id, base_only=True, owner_id=user_id)
                 preserved_copy_id = f"world_{uuid.uuid4().hex[:10]}"
-                _clone_world_snapshot_for_copy(
+                copy_id_remap = _clone_world_snapshot_for_copy(
                     conn, repo, orig_world, preserved_copy_id, final_copy_name, user_id, now
                 )
                 conn.execute(
@@ -704,12 +756,15 @@ def update_seeded_world_for_user(
                     (world_id,),
                 )
                 _, copy_artifact_by_title = _load_artifact_lore_maps(conn, preserved_copy_id)
+                copy_valid_char_starts = set(_load_char_start_location_ids_by_name(conn, preserved_copy_id).values())
                 _remap_characters_for_updated_world(
                     conn,
                     custom_or_edited_chars,
                     preserved_copy_id,
                     old_artifact_by_id,
                     copy_artifact_by_title,
+                    loc_id_remap=copy_id_remap,
+                    valid_char_start_ids=copy_valid_char_starts,
                 )
 
             target_world_id = f"world_{uuid.uuid4().hex[:10]}"
@@ -736,12 +791,15 @@ def update_seeded_world_for_user(
                 conn, repo, target_world_id, media_id_map, w_data, now
             )
             _, new_artifact_by_title = _load_artifact_lore_maps(conn, target_world_id)
+            new_char_start_by_name = _load_char_start_location_ids_by_name(conn, target_world_id)
             _remap_characters_for_updated_world(
                 conn,
                 unmodified_seeded_chars,
                 target_world_id,
                 old_artifact_by_id,
                 new_artifact_by_title,
+                old_loc_name_by_id=old_loc_name_by_id,
+                new_char_start_by_name=new_char_start_by_name,
             )
 
         conn.commit()

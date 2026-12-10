@@ -128,6 +128,7 @@ export interface MapDetailsDrawerProps {
   ) => Promise<void> | void;
   usedIconKeys?: string[];
   worldMedia?: WorldMediaItem[];
+  defaultStartingCharsByLocationId?: Record<string, string[]>;
   visitedContainerIds?: string[];
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;

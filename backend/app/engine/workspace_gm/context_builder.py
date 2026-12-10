@@ -187,8 +187,32 @@ def _serialize_item(item: Any) -> dict[str, Any]:
     }
 
 
-def serialize_character_detail(char: CharacterRecord) -> dict[str, Any]:
+def _load_linked_world_for_character(
+    repo: CantinaRepository, char: CharacterRecord, user_id: str
+) -> WorldRecord | None:
+    if not char.world_id:
+        return None
+    try:
+        return repo.get_world(char.world_id, base_only=True, owner_id=user_id)
+    except KeyError:
+        return None
+
+
+def serialize_character_detail(
+    char: CharacterRecord,
+    *,
+    world: WorldRecord | None = None,
+) -> dict[str, Any]:
     """Serialize a saved CharacterRecord cleanly without raw media URLs."""
+    char_starts = [
+        {"id": loc.id, "name": loc.name}
+        for loc in (world.locations if world else [])
+        if loc.is_character_starting_location and not loc.is_starting_location
+    ]
+    default_loc_name = next(
+        (entry["name"] for entry in char_starts if entry["id"] == char.default_starting_location_id),
+        None,
+    )
     return {
         "id": char.id,
         "name": char.name,
@@ -199,6 +223,9 @@ def serialize_character_detail(char: CharacterRecord) -> dict[str, Any]:
         "sex": char.sex,
         "pronouns": char.pronouns,
         "world_id": char.world_id,
+        "default_starting_location_id": char.default_starting_location_id,
+        "default_starting_location_name": default_loc_name,
+        "available_character_starting_locations": char_starts,
         "build_and_height": char.build_and_height,
         "distinctive_features": list(char.distinctive_features),
         "posture": char.posture,
@@ -319,7 +346,12 @@ def _resolve_reference_block(
             return block, WorkspaceGmSourceRef(kind="world", id=world.id, label=world.name)
         if kind == "character":
             char = repo.get_character(ref_id, owner_id=user.id)
-            block = fence_untrusted_asset("character", char.name, serialize_character_detail(char))
+            linked_world = _load_linked_world_for_character(repo, char, user.id)
+            block = fence_untrusted_asset(
+                "character",
+                char.name,
+                serialize_character_detail(char, world=linked_world),
+            )
             return block, WorkspaceGmSourceRef(kind="character", id=char.id, label=char.name)
         if kind == "persona":
             persona = repo.get_persona(ref_id, owner_id=user.id)

@@ -95,6 +95,7 @@ export function omitRecordKey<T>(
 export function buildCreateCampaignPayload(params: {
   worldId: string;
   worldName: string;
+  selectedWorld?: WorldRecord | null;
   activePrefix: string;
   campaignName: string;
   selectableCharacters: readonly CharacterRecord[];
@@ -114,6 +115,7 @@ export function buildCreateCampaignPayload(params: {
   const {
     worldId,
     worldName,
+    selectedWorld,
     activePrefix,
     campaignName,
     selectableCharacters,
@@ -156,6 +158,8 @@ export function buildCreateCampaignPayload(params: {
     startInPartyIds: effectiveStartInPartyIds,
     draftNpcParties: sanitizedNpcParties,
     charLocationMap,
+    selectedCharacters: selectableCharacters,
+    selectedWorld,
   });
   const coLocatedIds = new Set(
     effectiveCharIds.filter(

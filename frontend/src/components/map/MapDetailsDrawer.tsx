@@ -79,6 +79,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   onTransferProp,
   usedIconKeys = [],
   worldMedia = [],
+  defaultStartingCharsByLocationId,
   visitedContainerIds = [],
   parties = [],
   characterStates = {},
@@ -330,6 +331,9 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         isSecretOnlyCharStart={isSecretOnlyCharStart}
         usedIconKeys={usedIconKeys}
         worldMedia={worldMedia}
+        defaultStartingChars={
+          defaultStartingCharsByLocationId?.[selectedLocation.id]
+        }
         isOverriding={isOverriding}
         summaryWand={summaryWand}
         descriptionWand={descriptionWand}

@@ -25,6 +25,7 @@ from app.engine.workspace_gm.context_builder import (
     _MAX_ASSET_CHARS,
     _MAX_MAP_ASSET_CHARS,
     WorkspaceGmPreparedContext,
+    _load_linked_world_for_character,
     fence_untrusted_asset,
     serialize_character_detail,
     serialize_note_detail,
@@ -209,8 +210,15 @@ def _exec_get_asset(
         if rec is None:
             return {"error": "Character not found."}, []
         full = repo.get_character(rec.id, owner_id=user.id)
+        linked_world = _load_linked_world_for_character(repo, full, user.id)
         return (
-            {"fenced_asset": fence_untrusted_asset("character", full.name, serialize_character_detail(full))},
+            {
+                "fenced_asset": fence_untrusted_asset(
+                    "character",
+                    full.name,
+                    serialize_character_detail(full, world=linked_world),
+                )
+            },
             [WorkspaceGmSourceRef(kind="character", id=full.id, label=full.name)],
         )
     if kind == "persona":

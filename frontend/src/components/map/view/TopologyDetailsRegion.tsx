@@ -69,6 +69,7 @@ export interface TopologyDetailsRegionProps {
   propTransferTargets?: PropTransferTarget[];
   usedMapIconKeys: string[];
   worldMedia: WorldMediaItem[];
+  defaultStartingCharsByLocationId?: Record<string, string[]>;
   visitedContainerIds: string[];
   parties: PartyRecord[];
   characterStates: Record<string, CharacterStateSnapshot>;
@@ -161,6 +162,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
   propTransferTargets,
   usedMapIconKeys,
   worldMedia,
+  defaultStartingCharsByLocationId,
   visitedContainerIds,
   parties,
   characterStates,
@@ -361,6 +363,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
                 if (!effectiveMutatingLocked) setIconBrowserTarget(target);
               }}
               worldMedia={worldMedia}
+              defaultStartingCharsByLocationId={defaultStartingCharsByLocationId}
               visitedContainerIds={visitedContainerIds}
               parties={parties}
               characterStates={characterStates}

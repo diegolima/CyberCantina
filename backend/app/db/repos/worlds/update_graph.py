@@ -293,8 +293,9 @@ class WorldsUpdateGraphMixin:
         base_edges: list[LocationEdge],
         loc_id_map: dict[str, str],
         reuse_ids: bool,
+        char_default_locs: list[sqlite3.Row] = (),  # type: ignore[assignment]
     ) -> None:
-        """Insert remapped location edges and repoint active template characters on CoW fork."""
+        """Insert remapped location edges and repoint active template characters & default spawns."""
         existing_taken_edge_ids = {r["id"] for r in conn.execute("SELECT id FROM location_edges").fetchall()}
         occupied_from: dict[str, set[str]] = {}
         for edge in base_edges:
@@ -346,6 +347,26 @@ class WorldsUpdateGraphMixin:
                 "UPDATE vector_entries SET world_id = ? WHERE world_id = ? AND source_type = 'character_shard'",
                 (target_world_id, source_world_id),
             )
+
+        if char_default_locs:
+            valid_char_start_ids = {
+                str(r["id"])
+                for r in conn.execute(
+                    """
+                    SELECT id FROM location_nodes
+                    WHERE world_id = ? AND created_at_turn_id IS NULL AND superseded_at_turn_id IS NULL
+                      AND is_starting_location = 0 AND is_character_starting_location = 1
+                    """,
+                    (target_world_id,),
+                ).fetchall()
+            }
+            for cr in char_default_locs:
+                mapped_loc_id = loc_id_map.get(str(cr["default_starting_location_id"]))
+                next_default_loc = mapped_loc_id if mapped_loc_id in valid_char_start_ids else None
+                conn.execute(
+                    "UPDATE characters SET default_starting_location_id = ? WHERE id = ?",
+                    (next_default_loc, str(cr["id"])),
+                )
 
     def _replace_world_level_lore_and_remap_items_conn(
         self,

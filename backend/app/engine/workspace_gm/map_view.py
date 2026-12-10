@@ -130,6 +130,7 @@ def _serialize_full_location(
         "container_id": loc.container_id,
         "summary": loc.summary[:summary_limit],
         "is_starting_location": loc.is_starting_location,
+        "is_character_starting_location": bool(loc.is_character_starting_location),
         "description": loc.description[:desc_limit],
         "environmental_tags": list(loc.environmental_tags),
         "starting_message": loc.starting_message[:start_limit],
@@ -143,6 +144,7 @@ def _serialize_directory_location(loc: LocationNode) -> dict[str, Any]:
         "name": loc.name,
         "container_id": loc.container_id,
         "is_starting_location": loc.is_starting_location,
+        "is_character_starting_location": bool(loc.is_character_starting_location),
         "summary": loc.summary[:90],
         "description_preview": loc.description[:90],
     }

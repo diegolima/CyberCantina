@@ -257,6 +257,7 @@ CANONICAL_CHARACTER_RECORD_KEYS: frozenset[str] = frozenset(
     {
         "id",
         "world_id",
+        "default_starting_location_id",
         "pending_deletion",
         "version",
         "created_at",
@@ -333,6 +334,10 @@ class _CharacterFieldsBase(BaseModel):
     """Shared persisted & draft character attributes with pure markup sanitization (no cross-field mutation)."""
 
     name: str
+    default_starting_location_id: str | None = Field(
+        default=None,
+        description="Optional base Character Starting Location ID within the character's linked world.",
+    )
     tagline: str = Field(description="One-line evocative summary of the character.")
     character_bio: str = Field(
         default="",
@@ -425,6 +430,16 @@ class _CharacterFieldsBase(BaseModel):
         default_factory=dict,
         description="Read-only deprecated or unrecognized future .zcc attributes excluded from LLM prompts.",
     )
+
+    @field_validator("default_starting_location_id", mode="before")
+    @classmethod
+    def _normalize_default_starting_location_id(cls, val: Any) -> str | None:
+        if val is None:
+            return None
+        if isinstance(val, str):
+            trimmed = val.strip()
+            return trimmed or None
+        return str(val).strip() or None
 
     @field_validator("equipped", "inventory", mode="before")
     @classmethod
@@ -579,6 +594,16 @@ class CharacterUpdatePayload(CharacterWizardDraft):
     """Payload for updating a character (in-place if unused, or silently forked if used by a campaign)."""
 
     world_id: str | None = None
+
+    @field_validator("default_starting_location_id", mode="before")
+    @classmethod
+    def _normalize_default_starting_location_id(cls, val: Any) -> str | None:
+        if val is None:
+            return None
+        if isinstance(val, str):
+            trimmed = val.strip()
+            return trimmed or None
+        return str(val).strip() or None
 
     @field_validator("equipped", "inventory", mode="before")
     @classmethod

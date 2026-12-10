@@ -198,7 +198,7 @@ flowchart TD
 | `components/inspector` | 14 | `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 63 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/models` | 14 | `components/providers`, `components/shared`, `local`, `providers`, `types`, `utils` |
-| `components/newCampaign` | 6 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/newCampaign` | 7 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/party` | 16 | `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |

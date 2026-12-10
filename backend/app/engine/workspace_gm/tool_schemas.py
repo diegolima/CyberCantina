@@ -30,7 +30,7 @@ def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinitio
                         "items": {
                             "type": "object",
                             "properties": {
-                                "field": {"type": "string", "description": "Allowed field path (e.g. 'global_rules.tone', 'location.description', 'lore_nodes', 'core_persona', 'equipped')."},
+                                "field": {"type": "string", "description": "Allowed field path (e.g. 'global_rules.tone', 'location.description', 'lore_nodes', 'core_persona', 'default_starting_location_id', 'equipped')."},
                                 "op": {"type": "string", "enum": ["set", "add_item", "update_item", "remove_item"]},
                                 "value": {"description": "Replacement value or item/lore object (omit for remove_item)."},
                                 "target_id": {"type": "string", "description": "Item, shard, voice anchor ('va_0'), location, container (depth=1), or lore ID."},

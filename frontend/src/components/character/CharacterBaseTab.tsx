@@ -6,6 +6,7 @@ import { TagChipsInput } from "../TagChipsInput";
 export interface CharacterBaseData {
   name: string;
   world_id?: string | null;
+  default_starting_location_id?: string | null;
   tagline: string;
   character_bio?: string;
   physical_appearance?: string;
@@ -51,6 +52,14 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
   const pronounShortcuts = ["he/him", "she/her", "they/them", "it/its"];
   const ageShortcuts = ["Unknown", "Ageless", "Early 20s", "Mid 30s"];
   const speciesShortcuts = ["Human", "Cyborg", "Android", "Replicant", "Elf", "Synth"];
+  const linkedWorld = data.world_id ? worlds.find((w) => w.id === data.world_id) ?? null : null;
+  const charStartLocations = (linkedWorld?.locations ?? []).filter(
+    (loc) => Boolean(loc.is_character_starting_location) && !loc.is_starting_location
+  );
+  const rawDefaultLocId = data.default_starting_location_id ?? "";
+  const matchedDefaultLoc = rawDefaultLocId
+    ? charStartLocations.find((loc) => loc.id === rawDefaultLocId) ?? null
+    : null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -74,7 +83,13 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
               className="field-select"
               value={data.world_id ?? ""}
               disabled={readOnly}
-              onChange={(e) => handleFieldChange("world_id", e.target.value || null)}
+              onChange={(e) => {
+                if (readOnly || !onChange) return;
+                onChange({
+                  world_id: e.target.value || null,
+                  default_starting_location_id: null,
+                });
+              }}
             >
               <option value="">Standalone (No specific world)</option>
               {worlds.map((w) => (
@@ -85,6 +100,52 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
             </select>
           )}
         </div>
+      </div>
+
+      {/* Default Starting Location */}
+      <div className="field-group">
+        <label>Default Starting Location (New Campaign Step 3)</label>
+        {readOnly ? (
+          <div className="editable-field-box read-only" style={{ cursor: "default" }}>
+            {matchedDefaultLoc
+              ? matchedDefaultLoc.name
+              : rawDefaultLocId
+                ? "Previous / removed location"
+                : "Player Starting Location (Default)"}
+          </div>
+        ) : (
+          <>
+            <select
+              aria-label="Default Starting Location"
+              className="field-select"
+              value={matchedDefaultLoc ? matchedDefaultLoc.id : ""}
+              disabled={!linkedWorld || charStartLocations.length === 0}
+              onChange={(e) =>
+                handleFieldChange("default_starting_location_id", e.target.value || null)
+              }
+            >
+              <option value="">Player Starting Location (Default)</option>
+              {charStartLocations.map((loc) => (
+                <option key={loc.id} value={loc.id}>
+                  {loc.name}
+                </option>
+              ))}
+            </select>
+            {!linkedWorld ? (
+              <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                Link a Home World above to assign a default starting location.
+              </span>
+            ) : charStartLocations.length === 0 ? (
+              <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                No Character Starting Locations flagged on this world yet — mark rooms in the World Map Editor.
+              </span>
+            ) : rawDefaultLocId && !matchedDefaultLoc ? (
+              <span style={{ fontSize: "0.72rem", color: "var(--accent-amber)" }}>
+                Previously assigned starting location is no longer available; saving resets to Player Starting Location.
+              </span>
+            ) : null}
+          </>
+        )}
       </div>
 
       {/* Evocative Tagline */}

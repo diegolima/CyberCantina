@@ -247,25 +247,11 @@ export const CharacterWizardModal: React.FC<CharacterWizardModalProps> = ({
     try {
       if (importedWorldDraft) {
         const createdWorld = await api.commitWorld(importedWorldDraft);
-        const created = await api.commitCharacter(
-          draft,
-          createdWorld.id,
-          preassignedCharId
-        );
-        onCreated(
-          created,
-          launchCampaignImmediately ? createdWorld.id : null
-        );
+        const created = await api.commitCharacter({ ...draft, default_starting_location_id: null }, createdWorld.id, preassignedCharId);
+        onCreated(created, launchCampaignImmediately ? createdWorld.id : null);
       } else {
-        const created = await api.commitCharacter(
-          draft,
-          worldId,
-          preassignedCharId
-        );
-        onCreated(
-          created,
-          launchCampaignImmediately ? worldId : null
-        );
+        const created = await api.commitCharacter(draft, worldId, preassignedCharId);
+        onCreated(created, launchCampaignImmediately ? worldId : null);
       }
     } catch (err) {
       setError(String(err));
@@ -539,8 +525,11 @@ export const CharacterWizardModal: React.FC<CharacterWizardModalProps> = ({
               {/* Tab Content */}
               {draftTab === "base" && (
                 <CharacterBaseTab
-                  data={draft}
-                  onChange={(upd) => setDraft({ ...draft, ...upd })}
+                  data={{ ...draft, world_id: worldId || null }}
+                  onChange={(upd) => {
+                    if (upd.world_id !== undefined) setWorldId(upd.world_id ?? "");
+                    setDraft({ ...draft, ...upd, ...(upd.world_id !== undefined ? { default_starting_location_id: null } : {}) });
+                  }}
                   readOnly={false}
                   worlds={worlds}
                 />

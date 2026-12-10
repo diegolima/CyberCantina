@@ -21,6 +21,7 @@ import type {
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { ScheduleImportPopover } from "../party/ScheduleImportPopover";
 import { NewCampaignNpcPartyBuilder } from "./NewCampaignNpcPartyBuilder";
+import { NewCampaignSoloRow } from "./NewCampaignSoloRow";
 import { clampRoutineSpeed } from "./newCampaignInitializers";
 
 export interface NewCampaignPartiesStepProps {
@@ -555,233 +556,37 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
           ) : (
             <div className="party-member-list">
               {soloCharacters.map((ch) => {
-                const assignedLocId = charLocationMap[ch.id] || startLocId;
                 const sKey = `solo:${ch.id}`;
-                const soloRoutine = charRoutines[ch.id];
-                const isRoutineOpen = openRoutineKey === sKey;
-                const stopCount = soloRoutine?.routine_entries.length ?? 0;
-                const soloImportSources =
-                  canConfigureStartingRoutines && stopCount === 0
-                    ? getEligibleRoutineSources({
-                        sources: step3CopySources,
-                        excludeUnitKind: "solo",
-                        excludeUnitId: ch.id,
-                        allowedLocationIds: spawnLocationIds,
-                      })
-                    : [];
                 return (
-                  <div
+                  <NewCampaignSoloRow
                     key={ch.id}
-                    className={activeImportKey === sKey ? "has-active-popover" : undefined}
-                    style={{ display: "flex", flexDirection: "column", gap: 6 }}
-                  >
-                    <div className="party-member-row">
-                      <span className="party-member-name">{ch.name}</span>
-                      <div className="party-member-actions">
-                        {charStartingLocs.length > 0 ? (
-                          <select
-                            aria-label={`Starting location for ${ch.name}`}
-                            className="field-select party-relocate-select"
-                            value={assignedLocId}
-                            onChange={(e) => {
-                              const nextLid = e.target.value;
-                              onSetCharLocationMap((prev) => {
-                                const copy = { ...prev };
-                                if (!nextLid || nextLid === startLocId) {
-                                  delete copy[ch.id];
-                                } else {
-                                  copy[ch.id] = nextLid;
-                                }
-                                return copy;
-                              });
-                            }}
-                          >
-                            {availableSpawnLocations.map((loc) => (
-                              <option key={loc.id} value={loc.id}>
-                                {loc.name}
-                                {loc.id === startLocId ? " (Player Start)" : ""}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="party-pill party-pill--subtle">
-                            {startingLoc?.name ?? "Starting Location"}
-                          </span>
-                        )}
-                        {canConfigureStartingRoutines && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                onSetOpenRoutineKey(isRoutineOpen ? null : sKey)
-                              }
-                              aria-label={`Daily routine for ${ch.name}`}
-                            >
-                              <Clock size={11} />
-                              <span>
-                                {stopCount > 0 ? `Routine (${stopCount})` : "Routine"}
-                              </span>
-                            </button>
-                            {stopCount === 0 && soloImportSources.length > 0 && (
-                              <ScheduleImportPopover
-                                category="routine"
-                                disabled={isSubmitting}
-                                routineSources={soloImportSources}
-                                onOpenChange={(open) =>
-                                  setActiveImportKey((curr) =>
-                                    open ? sKey : curr === sKey ? null : curr
-                                  )
-                                }
-                                onSelectRoutine={(src) => {
-                                  const res = copyRoutineFromSource(src);
-                                  if (res.entries.length === 0) return;
-                                  const speedNum = clampRoutineSpeed(
-                                    routineSpeedDrafts[sKey] ??
-                                      String(soloRoutine?.unit_speed_modifier ?? 1.0)
-                                  );
-                                  onSetCharRoutines((prev) => ({
-                                    ...prev,
-                                    [ch.id]: {
-                                      routine_entries: res.entries,
-                                      unit_speed_modifier: speedNum,
-                                    },
-                                  }));
-                                  onClearSuggestUiKey(sKey);
-                                  onSetOpenRoutineKey(sKey);
-                                }}
-                              />
-                            )}
-                            <button
-                              type="button"
-                              className="btn btn-sm movement-suggest-wand-btn"
-                              disabled={isSubmitting || Boolean(suggestingKey)}
-                              onClick={() =>
-                                void onRunRoutineSuggest(
-                                  sKey,
-                                  {
-                                    unit_kind: "character",
-                                    unit_id: ch.id,
-                                    unit_name: ch.name,
-                                    member_ids: [ch.id],
-                                    start_location_id: assignedLocId,
-                                    preferred_mode: "routine",
-                                  },
-                                  (routine, speedStr) => {
-                                    onSetCharRoutines((prev) => ({
-                                      ...prev,
-                                      [ch.id]: routine,
-                                    }));
-                                    onSetRoutineSpeedDrafts((prev) => ({
-                                      ...prev,
-                                      [sKey]: speedStr,
-                                    }));
-                                    onSetOpenRoutineKey(sKey);
-                                  }
-                                )
-                              }
-                              aria-label={`Suggest routine for ${ch.name}`}
-                              title={`Suggest daily routine for ${ch.name}`}
-                            >
-                              {suggestingKey === sKey ? (
-                                <Loader2 size={11} className="spinning" />
-                              ) : (
-                                <Sparkles size={11} />
-                              )}
-                              <span>
-                                {suggestingKey === sKey ? "Suggesting…" : "Suggest"}
-                              </span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    {canConfigureStartingRoutines && suggestErrors[sKey] && (
-                      <div
-                        role="alert"
-                        style={{ color: "var(--accent-rose)", fontSize: "0.72rem" }}
-                      >
-                        {suggestErrors[sKey]}
-                      </div>
-                    )}
-                    {canConfigureStartingRoutines && suggestRationales[sKey] && (
-                      <div className="movement-suggest-rationale">
-                        {suggestRationales[sKey]}
-                      </div>
-                    )}
-                    {canConfigureStartingRoutines && isRoutineOpen && (
-                      <RoutineStopsEditor
-                        unitLabel={ch.name}
-                        entries={soloRoutine?.routine_entries ?? []}
-                        speedInput={
-                          routineSpeedDrafts[sKey] ??
-                          String(soloRoutine?.unit_speed_modifier ?? 1.0)
-                        }
-                        onChangeEntries={(next: RoutineEntry[]) => {
-                          if (next.length === 0) onClearSuggestUiKey(sKey);
-                          onSetCharRoutines((prev) => {
-                            const copy = { ...prev };
-                            if (next.length === 0) {
-                              delete copy[ch.id];
-                            } else {
-                              copy[ch.id] = {
-                                routine_entries: next,
-                                unit_speed_modifier: clampRoutineSpeed(
-                                  routineSpeedDrafts[sKey] ??
-                                    String(prev[ch.id]?.unit_speed_modifier ?? 1.0)
-                                ),
-                              };
-                            }
-                            return copy;
-                          });
-                        }}
-                        onChangeSpeed={(raw) => {
-                          onSetRoutineSpeedDrafts((prev) => ({
-                            ...prev,
-                            [sKey]: raw,
-                          }));
-                          const parsed = Number(raw);
-                          if (Number.isFinite(parsed) && parsed > 0) {
-                            const eff = Math.max(0.25, Math.min(10, parsed));
-                            onSetCharRoutines((prev) => {
-                              if (!prev[ch.id]) return prev;
-                              return {
-                                ...prev,
-                                [ch.id]: {
-                                  ...prev[ch.id],
-                                  unit_speed_modifier: eff,
-                                },
-                              };
-                            });
-                          }
-                        }}
-                        onBlurSpeed={() => {
-                          const eff = clampRoutineSpeed(
-                            routineSpeedDrafts[sKey] ??
-                              String(soloRoutine?.unit_speed_modifier ?? 1.0)
-                          );
-                          onSetRoutineSpeedDrafts((prev) => ({
-                            ...prev,
-                            [sKey]: String(eff),
-                          }));
-                          onSetCharRoutines((prev) => {
-                            if (!prev[ch.id]) return prev;
-                            return {
-                              ...prev,
-                              [ch.id]: {
-                                ...prev[ch.id],
-                                unit_speed_modifier: eff,
-                              },
-                            };
-                          });
-                        }}
-                        locations={availableSpawnLocations}
-                        edges={edges}
-                        startLocationId={assignedLocId}
-                        allowEmpty={true}
-                      />
-                    )}
-                  </div>
+                    character={ch}
+                    selectedWorld={selectedWorld}
+                    edges={edges}
+                    charLocationMap={charLocationMap}
+                    soloRoutine={charRoutines[ch.id]}
+                    speedDraft={routineSpeedDrafts[sKey]}
+                    isRoutineOpen={openRoutineKey === sKey}
+                    isImportActive={activeImportKey === sKey}
+                    suggestingKey={suggestingKey}
+                    suggestError={suggestErrors[sKey]}
+                    suggestRationale={suggestRationales[sKey]}
+                    startLocId={startLocId}
+                    startingLoc={startingLoc}
+                    charStartingLocs={charStartingLocs}
+                    availableSpawnLocations={availableSpawnLocations}
+                    spawnLocationIds={spawnLocationIds}
+                    canConfigureStartingRoutines={canConfigureStartingRoutines}
+                    isSubmitting={isSubmitting}
+                    step3CopySources={step3CopySources}
+                    onSetCharLocationMap={onSetCharLocationMap}
+                    onSetCharRoutines={onSetCharRoutines}
+                    onSetRoutineSpeedDrafts={onSetRoutineSpeedDrafts}
+                    onSetOpenRoutineKey={onSetOpenRoutineKey}
+                    onSetActiveImportKey={setActiveImportKey}
+                    onClearSuggestUiKey={onClearSuggestUiKey}
+                    onRunRoutineSuggest={onRunRoutineSuggest}
+                  />
                 );
               })}
             </div>

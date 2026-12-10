@@ -177,6 +177,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             campaignCharacters={campaignCharacters}
             visitedContainerIds={visitedContainerIds}
             media={s.media}
+            defaultStartingCharsByLocationId={props.defaultStartingCharsByLocationId}
             externalMapFocus={s.externalMapFocus}
             mapReturnLabel={s.mapReturnContext?.label ?? null}
             onReturnToCodex={s.handleReturnToCodex}

@@ -22,7 +22,9 @@ from app.schemas.character import (
 )
 from app.security.media_path import validate_safe_character_id
 from app.db.repos.base import (
+    _build_character_version_snapshot,
     _validate_world_artifact_lore_id,
+    _validate_world_character_starting_location_id,
     _sanitize_character_media,
     slugify_tag,
     utc_now_iso,
@@ -79,6 +81,9 @@ class CharactersMixin(CharacterVersionsMixin):
             for it in [*draft.equipped, *draft.inventory]:
                 if it.lore_id:
                     _validate_world_artifact_lore_id(conn, world_id, it.lore_id)
+            default_loc_id = _validate_world_character_starting_location_id(
+                conn, world_id, draft.default_starting_location_id
+            )
             equipped_json = dump_items_json(draft.equipped)
             inventory_json = dump_items_json(draft.inventory)
             distinctive_features_json = json.dumps(draft.distinctive_features)
@@ -92,7 +97,7 @@ class CharactersMixin(CharacterVersionsMixin):
             conn.execute(
                 """
                 INSERT INTO characters (
-                    id, owner_id, world_id, name, tagline, species, sex, pronouns, age,
+                    id, owner_id, world_id, default_starting_location_id, name, tagline, species, sex, pronouns, age,
                     character_bio, physical_appearance, build_and_height, distinctive_features_json,
                     posture, mannerisms_json, modifications_json, visual_aesthetic,
                     personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -102,7 +107,7 @@ class CharactersMixin(CharacterVersionsMixin):
                     version, created_at
                 )
                 VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -116,6 +121,7 @@ class CharactersMixin(CharacterVersionsMixin):
                     c_id,
                     owner_id,
                     world_id,
+                    default_loc_id,
                     draft.name,
                     draft.tagline,
                     draft.species,
@@ -151,42 +157,22 @@ class CharactersMixin(CharacterVersionsMixin):
                 ),
             )
 
-            version_snapshot = {
-                "id": c_id,
-                "world_id": world_id,
-                "name": draft.name,
-                "tagline": draft.tagline,
-                "species": draft.species,
-                "sex": draft.sex,
-                "pronouns": draft.pronouns,
-                "age": draft.age,
-                "character_bio": draft.character_bio,
-                "physical_appearance": draft.physical_appearance,
-                "build_and_height": draft.build_and_height,
-                "distinctive_features": list(draft.distinctive_features),
-                "posture": draft.posture,
-                "mannerisms": list(draft.mannerisms),
-                "modifications": list(draft.modifications),
-                "visual_aesthetic": draft.visual_aesthetic,
-                "personality_traits": list(draft.personality_traits),
-                "core_persona": draft.core_persona,
-                "moral_code": list(draft.moral_code),
-                "quirks_flaws": list(draft.quirks_flaws),
-                "communication_style": list(draft.communication_style),
-                "initial_message": draft.initial_message,
-                "equipped": [it.model_dump() for it in draft.equipped],
-                "inventory": [it.model_dump() for it in draft.inventory],
-                "voice_anchors": [v.model_dump() for v in draft.voice_anchors],
-                "baseline_psyche": json.loads(draft.baseline_psyche.model_dump_json()),
-                "memory_shards": [m.model_dump() for m in draft.memory_shards],
-                "tags": clean_tags,
-                "creator": creator_str,
-                "creator_notes": creator_notes_str,
-                "unsupported_fields": dict(draft.unsupported_fields or {}),
-                "version": 1,
-                "pending_deletion": False,
-                "created_at": now,
-            }
+            version_snapshot = _build_character_version_snapshot(
+                character_id=c_id,
+                world_id=world_id,
+                default_starting_location_id=default_loc_id,
+                source=draft,
+                physical_appearance=draft.physical_appearance,
+                modifications=list(draft.modifications),
+                equipped=draft.equipped,
+                inventory=draft.inventory,
+                tags=clean_tags,
+                creator=creator_str,
+                creator_notes=creator_notes_str,
+                unsupported_fields=draft.unsupported_fields or {},
+                version=1,
+                created_at=now,
+            )
             conn.execute(
                 """
                 INSERT INTO character_versions (id, character_id, version, data_json, created_at)
@@ -411,6 +397,7 @@ class CharactersMixin(CharacterVersionsMixin):
             rec = CharacterRecord(
                 id=row["id"],
                 world_id=row["world_id"],
+                default_starting_location_id=row["default_starting_location_id"] if "default_starting_location_id" in row_keys else None,
                 name=row["name"],
                 tagline=row["tagline"],
                 species=row["species"] if "species" in row_keys and row["species"] else "Human",
@@ -519,6 +506,7 @@ class CharactersMixin(CharacterVersionsMixin):
             character_id,
             CharacterUpdatePayload(
                 world_id=orig.world_id,
+                default_starting_location_id=orig.default_starting_location_id,
                 name=orig.name,
                 tagline=orig.tagline,
                 species=orig.species,

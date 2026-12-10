@@ -84,30 +84,71 @@ export function getCharacterStartingLocations(
   );
 }
 
+export function resolveCharacterDefaultLocationId(
+  char: CharacterRecord | undefined,
+  world?: WorldRecord | null,
+  charStartingLocs?: readonly LocationNode[]
+): string {
+  if (!char || !world || !char.default_starting_location_id) return "";
+  if (char.world_id !== world.id) return "";
+  const validStarts = charStartingLocs ?? getCharacterStartingLocations(world);
+  return validStarts.some((l) => l.id === char.default_starting_location_id)
+    ? char.default_starting_location_id
+    : "";
+}
+
+export function resolveSharedDefaultLocationId(
+  memberChars: readonly CharacterRecord[],
+  world?: WorldRecord | null,
+  charStartingLocs?: readonly LocationNode[]
+): string {
+  if (memberChars.length < 2 || !world) return "";
+  const validStarts = charStartingLocs ?? getCharacterStartingLocations(world);
+  const firstDefault = resolveCharacterDefaultLocationId(
+    memberChars[0],
+    world,
+    validStarts
+  );
+  if (!firstDefault) return "";
+  return memberChars.every(
+    (c) =>
+      resolveCharacterDefaultLocationId(c, world, validStarts) === firstDefault
+  )
+    ? firstDefault
+    : "";
+}
+
 export function reconcileStateOnWorldChange(params: {
   world?: WorldRecord | null;
   charLocationMap: Record<string, string>;
   draftNpcParties: readonly DraftStartingNpcParty[];
   charRoutines?: Record<string, DraftStartingRoutine>;
+  characters?: readonly CharacterRecord[];
 }): {
   charLocationMap: Record<string, string>;
   draftNpcParties: DraftStartingNpcParty[];
   charRoutines: Record<string, DraftStartingRoutine>;
 } {
   const startLocId = getPlayerStartingLocation(params.world)?.id ?? "";
+  const charStartLocs = getCharacterStartingLocations(params.world);
   const allowedIds = new Set<string>(
-    [
-      startLocId,
-      ...getCharacterStartingLocations(params.world).map((l) => l.id),
-    ].filter(Boolean)
+    [startLocId, ...charStartLocs.map((l) => l.id)].filter(Boolean)
   );
+  const charById = new Map<string, CharacterRecord>();
+  for (const c of params.characters ?? []) charById.set(c.id, c);
   const routinesSupported =
     isWorldClockParseable(params.world?.global_rules?.starting_timestamp) &&
     allowedIds.size >= 2;
 
   const nextLocMap: Record<string, string> = {};
   for (const [cid, lid] of Object.entries(params.charLocationMap)) {
-    if (lid && allowedIds.has(lid) && lid !== startLocId) {
+    const defaultTarget =
+      resolveCharacterDefaultLocationId(
+        charById.get(cid),
+        params.world,
+        charStartLocs
+      ) || startLocId;
+    if (lid && allowedIds.has(lid) && lid !== defaultTarget) {
       nextLocMap[cid] = lid;
     }
   }
@@ -254,6 +295,8 @@ export function resolveCharacterEffectiveLocations(params: {
   startInPartyIds: readonly string[];
   draftNpcParties: readonly DraftStartingNpcParty[];
   charLocationMap: Record<string, string>;
+  selectedCharacters?: readonly CharacterRecord[];
+  selectedWorld?: WorldRecord | null;
 }): Record<string, string> {
   const playerPartySet = new Set(params.startInPartyIds);
   const npcPartyLocByMember = new Map<string, string>();
@@ -263,6 +306,9 @@ export function resolveCharacterEffectiveLocations(params: {
       npcPartyLocByMember.set(mid, loc);
     }
   }
+  const charById = new Map<string, CharacterRecord>();
+  for (const c of params.selectedCharacters ?? []) charById.set(c.id, c);
+  const charStartLocs = getCharacterStartingLocations(params.selectedWorld);
 
   const resolved: Record<string, string> = {};
   for (const cid of params.selectedCharIds) {
@@ -270,8 +316,15 @@ export function resolveCharacterEffectiveLocations(params: {
       resolved[cid] = params.startLocId;
     } else if (npcPartyLocByMember.has(cid)) {
       resolved[cid] = npcPartyLocByMember.get(cid)!;
-    } else {
+    } else if (Object.prototype.hasOwnProperty.call(params.charLocationMap, cid)) {
       resolved[cid] = params.charLocationMap[cid] || params.startLocId;
+    } else {
+      const charDefault = resolveCharacterDefaultLocationId(
+        charById.get(cid),
+        params.selectedWorld,
+        charStartLocs
+      );
+      resolved[cid] = charDefault || params.startLocId;
     }
   }
   return resolved;

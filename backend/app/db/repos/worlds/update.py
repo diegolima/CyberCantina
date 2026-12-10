@@ -61,6 +61,15 @@ class WorldsUpdateMixin:
             base_edges = [edge for edge in payload.edges if not edge.created_at_turn_id]
             sorted_containers = sorted(payload.containers, key=lambda c: c.depth, reverse=True)
 
+            char_default_locs = conn.execute(
+                """
+                SELECT id, default_starting_location_id
+                FROM characters
+                WHERE world_id = ? AND pending_deletion = 0 AND default_starting_location_id IS NOT NULL
+                """,
+                (world_id,),
+            ).fetchall()
+
             target_world_id, reuse_ids, campaigns_using, valid_image_media_ids = (
                 self._prepare_world_update_target_conn(
                     conn,
@@ -89,6 +98,7 @@ class WorldsUpdateMixin:
                 base_edges=base_edges,
                 loc_id_map=loc_id_map,
                 reuse_ids=reuse_ids,
+                char_default_locs=char_default_locs,
             )
 
             existing_taken_lore_ids = {r["id"] for r in conn.execute("SELECT id FROM lore_nodes").fetchall()}
