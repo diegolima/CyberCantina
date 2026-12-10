@@ -12,7 +12,7 @@ from app.db.migrations.registry import MigrationContext
 from app.db.migrations.versions.m0007_remove_location_is_hub import MIGRATION as M0007_MIGRATION
 from app.db.repository import CantinaRepository
 from app.schemas.import_export import ImportCommitRequest
-from app.schemas.turn import ImprovisedLinkSpec
+from app.schemas.turn import ImprovisedLinkSpec, ImprovisedLocationSpec
 from app.schemas.world import (
     CampaignSaveWorldRequest,
     LocationEdgeDraft,
@@ -24,6 +24,7 @@ from app.schemas.world import (
     find_nested_world_unsupported_keys,
 )
 from app.services.import_export_service import commit_staged_import, inspect_uploaded_file
+from app.wizards.world_wizard import _normalize_topology
 from tests.factories import seed_campaign, seed_character, seed_user
 
 
@@ -355,3 +356,66 @@ async def test_multi_edge_shared_compass_direction_preserved_across_create_updat
     ]
     assert len(saved_admin_to_stairs) == 1
     assert saved_admin_to_stairs[0].compass_direction == "NE"
+
+    # 5. add_improvised_location preserves explicit already-occupied compass_direction without spilling
+    imp_loc = empty_repo.add_improvised_location(
+        world_id=world.id,
+        from_location_id=hall.id,
+        created_at_turn_id=root_turn_id,
+        spec=ImprovisedLocationSpec(
+            name="South-West Conservatory",
+            summary="Glass alcove off the hall.",
+            description="A sunlit glass conservatory sharing the SW exit.",
+            compass_direction="SW",
+            entry_direction_label="Through the glass doors to Conservatory",
+            return_direction_label="Back into Great Hall",
+            distance_meters=22,
+        ),
+        valid_turn_ids={root_turn_id},
+    )
+    bundle_after_loc = empty_repo.get_campaign_state_bundle(camp.id)
+    hall_after_loc = next(
+        l for l in bundle_after_loc.visible_locations if l.id == hall.id
+    )
+    conservatory_edges = [
+        e
+        for e in bundle_after_loc.visible_edges
+        if e.from_location_id == hall_after_loc.id and e.to_location_id == imp_loc.id
+    ]
+    assert len(conservatory_edges) == 1
+    assert conservatory_edges[0].compass_direction == "SW"
+
+    # 6. world_wizard._normalize_topology preserves explicit shared compass_direction and only spills omitted directions
+    wizard_draft = WorldWizardDraft(
+        name="Wizard Multi-Edge",
+        global_rules=draft.global_rules,
+        locations=draft.locations,
+        edges=[
+            LocationEdgeDraft(
+                from_key="hall",
+                to_key="admin",
+                direction_label="SW to Admin",
+                compass_direction="SW",
+                distance_meters=15,
+            ),
+            LocationEdgeDraft(
+                from_key="hall",
+                to_key="stairs",
+                direction_label="SW to Stairs",
+                compass_direction="SW",
+                distance_meters=10,
+            ),
+            LocationEdgeDraft(
+                from_key="hall",
+                to_key="chapel",
+                direction_label="South-West omitted toward Chapel",
+                compass_direction=None,
+                distance_meters=30,
+            ),
+        ],
+        lore_nodes=[],
+    )
+    normalized_wizard = _normalize_topology(wizard_draft)
+    assert normalized_wizard.edges[0].compass_direction == "SW"
+    assert normalized_wizard.edges[1].compass_direction == "SW"
+    assert normalized_wizard.edges[2].compass_direction != "SW"

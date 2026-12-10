@@ -455,23 +455,31 @@ describe("Scoped Map Auto-Layout engine & UI controls", () => {
     expect(idleHtml).not.toContain('data-testid="map-auto-layout-preview-bar"');
   });
 
-  it("fans out siblings sharing a compass sector with >= 9 deg separation and zero AABB overlap across equal, mixed, and N/S cardinal rays", () => {
-    const minSepRad = (8.9 * Math.PI) / 180;
+  it("fans out siblings sharing a compass sector within ±22.5 deg with zero AABB overlap across equal, mixed, k=6, N/S cardinal rays, and both ID orderings", () => {
+    const unwrapDiff = (a: number, b: number) => {
+      let d = Math.abs(a - b) % (2 * Math.PI);
+      if (d > Math.PI) d = 2 * Math.PI - d;
+      return d;
+    };
     const assertNonOverlappingFan = (
       childIds: string[],
       coords: Record<string, { x: number; y: number }>,
       footprints: Record<string, NodeFootprint>,
-      rootId: string
+      rootId: string,
+      expectedSectorAngle?: number,
+      minDegSep = 8.9
     ) => {
       const origin = coords[rootId];
       const angles = childIds.map((id) =>
         Math.atan2(coords[id].y - origin.y, coords[id].x - origin.x)
       );
-      const unwrapDiff = (a: number, b: number) => {
-        let d = Math.abs(a - b) % (2 * Math.PI);
-        if (d > Math.PI) d = 2 * Math.PI - d;
-        return d;
-      };
+      if (expectedSectorAngle !== undefined) {
+        const maxSectorDelta = (22.5 * Math.PI) / 180;
+        for (const ang of angles) {
+          expect(unwrapDiff(ang, expectedSectorAngle)).toBeLessThanOrEqual(maxSectorDelta);
+        }
+      }
+      const minSepRad = (minDegSep * Math.PI) / 180;
       for (let i = 0; i < childIds.length; i += 1) {
         for (let j = i + 1; j < childIds.length; j += 1) {
           expect(unwrapDiff(angles[i], angles[j])).toBeGreaterThanOrEqual(minSepRad);
@@ -488,22 +496,36 @@ describe("Scoped Map Auto-Layout engine & UI controls", () => {
       }
     };
 
-    // 1. k=2 equal distances on SW
+    // 1. k=2 equal distances on SW (testing BOTH ID orientations: parent < child AND parent > child)
     const locsK2 = [
-      makeLoc("root", "Root", { is_starting_location: true }),
-      makeLoc("c1", "South-West A"),
-      makeLoc("c2", "South-West B"),
+      makeLoc("a_root", "Root", { is_starting_location: true }),
+      makeLoc("z1", "South-West A"),
+      makeLoc("z2", "South-West B"),
     ];
     const edgesK2 = [
-      makeEdge("e1", "root", "c1", { compass_direction: "SW", distance_meters: 100 }),
-      makeEdge("e2", "root", "c2", { compass_direction: "SW", distance_meters: 100 }),
+      makeEdge("e1", "a_root", "z1", { compass_direction: "SW", distance_meters: 100 }),
+      makeEdge("e2", "a_root", "z2", { compass_direction: "SW", distance_meters: 100 }),
     ];
-    const projK2 = projectTopologyForDepth(null, [], locsK2, edgesK2, "root");
+    const projK2 = projectTopologyForDepth(null, [], locsK2, edgesK2, "a_root");
     const fpK2 = buildFootprints(projK2);
     const resK2 = computeScopedAutoLayout({ projectedTopology: projK2, footprints: fpK2 });
-    assertNonOverlappingFan(["c1", "c2"], resK2.coords, fpK2, "root");
+    assertNonOverlappingFan(["z1", "z2"], resK2.coords, fpK2, "a_root", (3 * Math.PI) / 4);
 
-    // 2. k=3 mixed distances (10m vs 400m vs 120m) on E stay angularly separated >= 9 deg
+    const locsK2Rev = [
+      makeLoc("z_root", "Root", { is_starting_location: true }),
+      makeLoc("a1", "South-West A"),
+      makeLoc("a2", "South-West B"),
+    ];
+    const edgesK2Rev = [
+      makeEdge("e1", "z_root", "a1", { compass_direction: "SW", distance_meters: 100 }),
+      makeEdge("e2", "z_root", "a2", { compass_direction: "SW", distance_meters: 100 }),
+    ];
+    const projK2Rev = projectTopologyForDepth(null, [], locsK2Rev, edgesK2Rev, "z_root");
+    const fpK2Rev = buildFootprints(projK2Rev);
+    const resK2Rev = computeScopedAutoLayout({ projectedTopology: projK2Rev, footprints: fpK2Rev });
+    assertNonOverlappingFan(["a1", "a2"], resK2Rev.coords, fpK2Rev, "z_root", (3 * Math.PI) / 4);
+
+    // 2. k=3 mixed distances (10m vs 400m vs 120m) on E stay inside ±22.5 deg & >= 9 deg separated
     const locsK3Mixed = [
       makeLoc("root", "Root", { is_starting_location: true }),
       makeLoc("c1", "Near Closet"),
@@ -518,14 +540,14 @@ describe("Scoped Map Auto-Layout engine & UI controls", () => {
     const projK3 = projectTopologyForDepth(null, [], locsK3Mixed, edgesK3Mixed, "root");
     const fpK3 = buildFootprints(projK3);
     const resK3 = computeScopedAutoLayout({ projectedTopology: projK3, footprints: fpK3 });
-    assertNonOverlappingFan(["c1", "c2", "c3"], resK3.coords, fpK3, "root");
+    assertNonOverlappingFan(["c1", "c2", "c3"], resK3.coords, fpK3, "root", 0);
     expect(
       Math.hypot(resK3.coords.c3.x - resK3.coords.root.x, resK3.coords.c3.y - resK3.coords.root.y)
     ).toBeGreaterThan(
       Math.hypot(resK3.coords.c1.x - resK3.coords.root.x, resK3.coords.c1.y - resK3.coords.root.y) + 40
     );
 
-    // 3. k=5 siblings sharing cardinal N ray + S ray with zero AABB overlap
+    // 3. k=5 siblings sharing cardinal N ray + k=2 S ray stay strictly inside compass sector with zero AABB overlap
     const locsK5 = [
       makeLoc("root", "Root", { is_starting_location: true }),
       ...["n1", "n2", "n3", "n4", "n5"].map((id) => makeLoc(id, id.toUpperCase())),
@@ -542,7 +564,20 @@ describe("Scoped Map Auto-Layout engine & UI controls", () => {
     const projK5 = projectTopologyForDepth(null, [], locsK5, edgesK5, "root");
     const fpK5 = buildFootprints(projK5);
     const resK5 = computeScopedAutoLayout({ projectedTopology: projK5, footprints: fpK5 });
-    assertNonOverlappingFan(["n1", "n2", "n3", "n4", "n5"], resK5.coords, fpK5, "root");
-    assertNonOverlappingFan(["s1", "s2"], resK5.coords, fpK5, "root");
+    assertNonOverlappingFan(["n1", "n2", "n3", "n4", "n5"], resK5.coords, fpK5, "root", -Math.PI / 2, 7.0);
+    assertNonOverlappingFan(["s1", "s2"], resK5.coords, fpK5, "root", Math.PI / 2);
+
+    // 4. k=6 high-degree shared E ray achieves zero AABB overlap inside sector
+    const locsK6 = [
+      makeLoc("root", "Root", { is_starting_location: true }),
+      ...["e1", "e2", "e3", "e4", "e5", "e6"].map((id) => makeLoc(id, id.toUpperCase())),
+    ];
+    const edgesK6 = ["e1", "e2", "e3", "e4", "e5", "e6"].map((id, i) =>
+      makeEdge(`ee_${i}`, "root", id, { compass_direction: "E", distance_meters: 100 })
+    );
+    const projK6 = projectTopologyForDepth(null, [], locsK6, edgesK6, "root");
+    const fpK6 = buildFootprints(projK6);
+    const resK6 = computeScopedAutoLayout({ projectedTopology: projK6, footprints: fpK6 });
+    assertNonOverlappingFan(["e1", "e2", "e3", "e4", "e5", "e6"], resK6.coords, fpK6, "root", undefined, 5.0);
   });
 });

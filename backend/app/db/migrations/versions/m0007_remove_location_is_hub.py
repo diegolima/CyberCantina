@@ -13,6 +13,12 @@ def _up(ctx: MigrationContext) -> None:
     if "is_hub" in cols:
         conn.execute("ALTER TABLE location_nodes DROP COLUMN is_hub")
 
+    has_overrides = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_spatial_overrides'"
+    ).fetchone()
+    if not has_overrides:
+        return
+
     ov_rows = conn.execute(
         """
         SELECT turn_id, campaign_id, entity_type, entity_id, metadata_override_json

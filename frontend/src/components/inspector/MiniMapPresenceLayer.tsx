@@ -267,16 +267,19 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
           dataAttr: string,
           pt: { x: number; y: number },
           occupants: ReturnType<typeof collectSlotStationaryOccupants>,
-          onClickBadge?: () => void
+          onClickBadge?: () => void,
+          tooltipOverride?: string
         ) => {
           if (occupants.length === 0) return null;
           const isGroup = occupants.length >= 2;
           const IconComp = isGroup ? Users : User;
           const bx = pt.x - 11;
           const by = pt.y - 10;
-          const tooltip = `${
-            isGroup ? `Occupants (${occupants.length})` : "Present"
-          }: ${formatOccupantsSummaryText(occupants)}`;
+          const tooltip =
+            tooltipOverride ??
+            `${
+              isGroup ? `Occupants (${occupants.length})` : "Present"
+            }: ${formatOccupantsSummaryText(occupants)}`;
           return (
             <g
               key={key}
@@ -333,7 +336,35 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
                   : onSelectLoc && group.neighbors[0]
                   ? () => onSelectLoc(group.neighbors[0].destination.id)
                   : undefined;
-              return renderBadge(`occ-${attr}`, attr, pt, occupants, handler);
+              const perRoomTooltip =
+                group.kind === "cluster" && occupants.length > 0
+                  ? (() => {
+                      const roomById = new Map(
+                        group.neighbors.map((n) => [
+                          n.destination.id,
+                          n.destination.name,
+                        ])
+                      );
+                      const labeled = occupants.map((o) =>
+                        roomById.has(o.locationId)
+                          ? `${o.name} (${roomById.get(o.locationId)})`
+                          : o.name
+                      );
+                      return `${
+                        occupants.length >= 2
+                          ? `Occupants (${occupants.length})`
+                          : "Present"
+                      }: ${labeled.join("; ")}`;
+                    })()
+                  : undefined;
+              return renderBadge(
+                `occ-${attr}`,
+                attr,
+                pt,
+                occupants,
+                handler,
+                perRoomTooltip
+              );
             })}
           </>
         );

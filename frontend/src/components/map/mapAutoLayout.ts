@@ -366,7 +366,7 @@ export function computeScopedAutoLayout({
           count: items.length,
           baseAngle,
           baseLengths: items.map((it) => it.edge.targetLength),
-          minChordPx: Math.max(96, perpChord),
+          minChordPx: Math.max(maxW + AUTO_LAYOUT_BOX_PAD + 16, perpChord),
         });
         items.forEach((it, idx) => {
           const next = offsets[idx];

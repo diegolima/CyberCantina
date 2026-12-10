@@ -203,8 +203,8 @@ export function collectSlotTransitBucket(
   return {
     units,
     occupantCount,
-    isGroup: occupantCount >= 2,
-    tooltip: `In transit (${occupantCount}): ${units.map((u) => u.unitLabel).join(", ")}`,
+    isGroup: occupantCount >= 2 || units.some((u) => u.unitKind === "party"),
+    tooltip: `In transit (${occupantCount}): ${units.map((u) => u.summaryLabel).join("; ")}`,
   };
 }
 

@@ -20,6 +20,7 @@ import {
 import {
   COMPASS_ANGLES,
   canonicalEdgePairKey,
+  computeGhostNodeCoords,
   getLocationOccupiedPorts,
   isEdgeRevealed,
   projectTopologyForDepth,
@@ -28,6 +29,11 @@ import {
   resolvePortConnectionPreview,
   resolveRevealedEdgePairs,
 } from "../map/topologyProjection";
+import {
+  advanceCycleSlotEdge,
+  getSortedOutgoingEdgesOnSlot,
+} from "../map/multiEdgeSlots";
+import { CanvasHtmlOverlays } from "../map/canvas/CanvasHtmlOverlays";
 import { LOCATION_PORT_RADIUS } from "../map/mapGeometry";
 import { reassignEdgeCompassSlot } from "../map/useTopologyMutations";
 import { hitTestSameLocationPortAt } from "../map/useTopologyPointerDrag";
@@ -731,5 +737,214 @@ describe("v0.37.0 First-Class Map Links", () => {
     expect(html).toContain('title="N — also links to Hidden Archive (click to share port)"');
     expect(html).toContain('title="S — also links to Mag-Lev Platform (click to share port)"');
     expect(html).toContain('title="NE — move port here"');
+  });
+
+  it("supports multi-edge slot cycling helpers, CanvasHtmlOverlays touch + Link bar, count badges, and fanned fallback/ghost placement", () => {
+    const { containers, locations, edges } = makeLinksFixture();
+    const locMap = new Map(locations.map((l) => [l.id, l]));
+    // Move e_rail_fwd onto E alongside e_bog_fwd so Atrium has 2 outgoing exits on E and still has N (e_sec_fwd)
+    const sharedEdges = reassignEdgeCompassSlot(edges, "e_rail_fwd", "E").edges;
+    const sortedE = getSortedOutgoingEdgesOnSlot("loc_atrium", "E", sharedEdges, locMap);
+    expect(sortedE).toHaveLength(2);
+    // Alphabetical destination order: "Mag-Lev Platform" (e_rail_fwd) before "Mire Boardwalk" (e_bog_fwd)
+    expect(sortedE.map((e) => e.id)).toEqual(["e_rail_fwd", "e_bog_fwd"]);
+
+    const cycle1 = advanceCycleSlotEdge(sortedE, undefined, locMap);
+    expect(cycle1?.edge.id).toBe("e_rail_fwd");
+    const cycle2 = advanceCycleSlotEdge(sortedE, cycle1?.edge.id, locMap);
+    expect(cycle2?.edge.id).toBe("e_bog_fwd");
+    const cycleWrap = advanceCycleSlotEdge(sortedE, cycle2?.edge.id, locMap);
+    expect(cycleWrap?.edge.id).toBe("e_rail_fwd");
+    expect(cycleWrap?.index).toBe(0);
+
+    // CanvasLocationNodes renders count badge ("2") on shared port E when loc_atrium is selected
+    const rootProj = projectTopologyForDepth(
+      null,
+      containers,
+      locations,
+      sharedEdges,
+      "loc_atrium",
+      undefined,
+      { mode: "editor" }
+    );
+    const coords = computeFullMapCoords(locations, sharedEdges, "loc_atrium");
+    const occupiedMap = new Map<string, Set<CompassDirection>>([
+      ["loc_atrium", new Set(["E", "N"])],
+    ]);
+    const canvasHtml = renderToStaticMarkup(
+      <SpatialTopologyCanvas
+        svgRef={{ current: null }}
+        canvasWrapRef={{ current: null }}
+        viewportGroupRef={{ current: null }}
+        panDragRef={{
+          current: {
+            active: false,
+            moved: false,
+            button: 0,
+            startClientX: 0,
+            startClientY: 0,
+            origPanX: 0,
+            origPanY: 0,
+          },
+        }}
+        mode="editor"
+        zoom={1}
+        setZoom={() => {}}
+        pan={{ x: 0, y: 0 }}
+        setPan={() => {}}
+        nodeDrag={null}
+        setNodeDrag={() => {}}
+        linkDrag={null}
+        setLinkDrag={() => {}}
+        hoveredNodeKey={null}
+        setHoveredNodeKey={() => {}}
+        projectedTopology={rootProj}
+        workingEdges={sharedEdges}
+        locationMap={locMap}
+        fullMapCoords={coords}
+        selectedContainer={null}
+        selectedLocation={locations[0]}
+        activeLoc={locations[0]}
+        activeNeighborIds={new Set(["loc_bog", "loc_vault"])}
+        unreachableSet={new Set()}
+        occupiedSlotsByLocId={occupiedMap}
+        isMutatingLocked={false}
+        inlineEdgeEdit={null}
+        setInlineEdgeEdit={() => {}}
+        statusNotice={null}
+        setStatusNotice={() => {}}
+        setSelectedLocId={() => {}}
+        setSelectedContainerId={() => {}}
+        setContextMenu={() => {}}
+        openContextMenuAt={() => {}}
+        handleUpdateEdgeDistance={() => {}}
+        handleDeleteEdge={() => {}}
+        handleDeleteEdgeGroup={() => {}}
+        drillIntoContainer={() => {}}
+      />
+    );
+    expect(canvasHtml).toContain('data-link-port="loc_atrium:E"');
+    expect(canvasHtml).toContain(">2</text>");
+
+    // CanvasHtmlOverlays touch bar renders "+ Link" and distinguishes count=1 vs count>=2 copy
+    const singlePreview = resolvePortConnectionPreview({
+      locationId: "loc_atrium",
+      slot: "N",
+      edges: sharedEdges,
+      projectedTopology: rootProj,
+      locationMap: locMap,
+    })!;
+    const sharedPreview = resolvePortConnectionPreview({
+      locationId: "loc_atrium",
+      slot: "E",
+      edges: sharedEdges,
+      projectedTopology: rootProj,
+      locationMap: locMap,
+    })!;
+    const commonOverlays = {
+      activeInlineEdge: null,
+      clampedOverlayPos: null,
+      inlineInputRef: { current: null },
+      setInlineEdgeEdit: () => {},
+      commitInlineEdgeEdit: () => {},
+      stepInlineEdgeEdit: () => {},
+      inlineDecStep: 5,
+      inlineIncStep: 5,
+      activeInlinePreviewMeters: 0,
+      setArmedTouchPort: () => {},
+      onStartTouchPortLink: () => {},
+      isMutatingLocked: false,
+      nodeDrag: null,
+      statusNotice: null,
+      setStatusNotice: () => {},
+      isAutoLayoutPreviewing: false,
+      reconcilePreview: null,
+      undoCount: 0,
+      validationMessage: null,
+      unreachableCount: 0,
+      mode: "editor" as const,
+      showMobileLegend: false,
+      setShowMobileLegend: () => {},
+      showMobileAddMenu: false,
+      setShowMobileAddMenu: () => {},
+      canAddContainerHere: true,
+      zoom: 1,
+      setZoom: () => {},
+    };
+    const touchSingleHtml = renderToStaticMarkup(
+      <CanvasHtmlOverlays
+        {...commonOverlays}
+        activePortPreview={singlePreview}
+        armedTouchPort={{
+          locationId: "loc_atrium",
+          edgeId: "e_sec_fwd",
+          slot: "N",
+          edgeCount: 1,
+        }}
+      />
+    );
+    expect(touchSingleHtml).toContain("Tap another port to move");
+    expect(touchSingleHtml).toContain("+ Link");
+
+    const touchMultiHtml = renderToStaticMarkup(
+      <CanvasHtmlOverlays
+        {...commonOverlays}
+        activePortPreview={sharedPreview}
+        armedTouchPort={{
+          locationId: "loc_atrium",
+          edgeId: "e_rail_fwd",
+          slot: "E",
+          edgeCount: 2,
+        }}
+      />
+    );
+    expect(touchMultiHtml).toContain("Tap E again to cycle links");
+    expect(touchMultiHtml).toContain("+ Link");
+
+    // computeFullMapCoords + computeGhostNodeCoords fan shared-direction siblings/ghosts instead of overwriting slots
+    const unpositionedLocs: LocationNode[] = [
+      { ...locations[0], container_id: null, ui_x: undefined, ui_y: undefined },
+      { ...locations[1], container_id: null, ui_x: undefined, ui_y: undefined },
+      { ...locations[2], container_id: null, ui_x: undefined, ui_y: undefined },
+    ];
+    const unpositionedEdges: LocationEdge[] = [
+      { ...edges[0], id: "u1", from_location_id: "loc_atrium", to_location_id: "loc_bog", compass_direction: "E" },
+      { ...edges[0], id: "u2", from_location_id: "loc_atrium", to_location_id: "loc_vault", compass_direction: "E" },
+    ];
+    const fannedCoords = computeFullMapCoords(unpositionedLocs, unpositionedEdges, "loc_atrium");
+    expect(fannedCoords.loc_bog.x).toBeGreaterThan(fannedCoords.loc_atrium.x);
+    expect(fannedCoords.loc_vault.x).toBeGreaterThan(fannedCoords.loc_atrium.x);
+    expect(
+      Math.hypot(
+        fannedCoords.loc_bog.x - fannedCoords.loc_vault.x,
+        fannedCoords.loc_bog.y - fannedCoords.loc_vault.y
+      )
+    ).toBeGreaterThan(60);
+
+    const interiorSharedEdges = [
+      { ...edges[0], id: "g1", from_location_id: "loc_platform", to_location_id: "loc_atrium", compass_direction: "N" as const },
+      { ...edges[0], id: "g2", from_location_id: "loc_platform", to_location_id: "loc_bog", compass_direction: "N" as const },
+    ];
+    const ghostProj = projectTopologyForDepth(
+      "cont_station",
+      containers,
+      locations,
+      interiorSharedEdges,
+      "loc_platform",
+      undefined,
+      { mode: "editor" }
+    );
+    const ghostCoords = computeGhostNodeCoords(
+      ghostProj.ghostExternalNodes,
+      ghostProj.ghostEdges,
+      { loc_platform: { x: 0, y: 0 } }
+    );
+    expect(ghostCoords.loc_atrium).toBeDefined();
+    expect(ghostCoords.loc_bog).toBeDefined();
+    expect(ghostCoords.loc_atrium.y).toBeLessThan(0);
+    expect(ghostCoords.loc_bog.y).toBeLessThan(0);
+    expect(
+      Math.abs(ghostCoords.loc_atrium.x - ghostCoords.loc_bog.x)
+    ).toBeGreaterThan(80);
   });
 });

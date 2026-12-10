@@ -71,7 +71,7 @@ export function computeFannedRayOffsets(params: {
     baseAngle,
     baseLengths,
     halfSpreadRad = DEFAULT_FAN_HALF_SPREAD_RAD,
-    minStepRad = DEFAULT_FAN_MIN_STEP_RAD,
+    minStepRad: _minStepRad = DEFAULT_FAN_MIN_STEP_RAD,
     minChordPx = 96,
   } = params;
   if (count <= 0) return [];
@@ -79,26 +79,54 @@ export function computeFannedRayOffsets(params: {
     return [{ angle: baseAngle, targetLength: baseLengths[0] ?? 180 }];
   }
 
-  // Spread across <= ±halfSpreadRad (18°) for small sibling counts (k=2..4),
-  // widening gently only if k > 4 would violate the 9° minimum step floor.
-  const naturalStep = (2 * halfSpreadRad) / Math.max(count - 1, 1);
-  const step = Math.max(minStepRad, naturalStep);
+  // Keep all siblings strictly inside ±halfSpreadRad (±18°) of their compass sector.
+  const step = (2 * halfSpreadRad) / Math.max(count - 1, 1);
   const totalArc = step * (count - 1);
 
   const offsets: FannedRayOffset[] = [];
   for (let idx = 0; idx < count; idx += 1) {
     const rawOffset = -totalArc / 2 + idx * step;
     const clampedLen = Math.max(1, baseLengths[idx] ?? 180);
-    // Ensure adjacent rays have enough chord clearance without pushing
-    // short distances wildly far; short-vs-long siblings stay cleanly angularly separated.
+    // Only extend siblings whose adjacent neighbor shares a close distance tier (< 40px delta);
+    // mixed-distance rays (e.g., 10m vs 400m) keep their distinct metric depth.
+    const prevSameTier =
+      idx > 0 && Math.abs((baseLengths[idx - 1] ?? clampedLen) - clampedLen) < 40;
+    const nextSameTier =
+      idx + 1 < count &&
+      Math.abs((baseLengths[idx + 1] ?? clampedLen) - clampedLen) < 40;
+    const sharesDistanceTier = prevSameTier || nextSameTier;
     const chordNeededLen =
       step > 1e-4 ? minChordPx / (2 * Math.sin(step / 2)) : clampedLen;
-    const minSameTierExt =
-      count >= 3 ? Math.min(chordNeededLen * 0.48, clampedLen + 72) : clampedLen;
+    const minSameTierExt = sharesDistanceTier ? Math.min(chordNeededLen, 620) : clampedLen;
     offsets.push({
       angle: baseAngle + rawOffset,
       targetLength: Math.max(clampedLen, minSameTierExt),
     });
+  }
+
+  // Ensure mixed-distance pairs (sorted shorter -> longer) clear `minChordPx` radially
+  // without bloating the shortest node or pushing siblings outside the ±18° compass wedge.
+  const orderByLen = offsets
+    .map((_, idx) => idx)
+    .sort((a, b) => offsets[a].targetLength - offsets[b].targetLength || a - b);
+  for (let p = 0; p < orderByLen.length; p += 1) {
+    const i = orderByLen[p];
+    const xi = Math.cos(offsets[i].angle) * offsets[i].targetLength;
+    const yi = Math.sin(offsets[i].angle) * offsets[i].targetLength;
+    for (let q = p + 1; q < orderByLen.length; q += 1) {
+      const j = orderByLen[q];
+      const uxj = Math.cos(offsets[j].angle);
+      const uyj = Math.sin(offsets[j].angle);
+      const xj = uxj * offsets[j].targetLength;
+      const yj = uyj * offsets[j].targetLength;
+      if (Math.hypot(xj - xi, yj - yi) >= minChordPx) continue;
+      const proj = xi * uxj + yi * uyj;
+      const perpSq = Math.max(0, xi * xi + yi * yi - proj * proj);
+      if (perpSq < minChordPx * minChordPx) {
+        const needed = proj + Math.sqrt(minChordPx * minChordPx - perpSq);
+        offsets[j].targetLength = Math.max(offsets[j].targetLength, needed);
+      }
+    }
   }
   return offsets;
 }

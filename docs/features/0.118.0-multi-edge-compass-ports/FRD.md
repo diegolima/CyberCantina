@@ -1,15 +1,15 @@
 ---
 feature: multi-edge-compass-ports
-target_version: TBD
+target_version: 0.118.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Feature Requirements Document (FRD)
 ## Multi-Edge Compass Ports, Passage Hub Removal, Minimap Cluster Nodes & Fan-Out Auto-Layout
 
-**Status:** Draft (`TBD`)  
+**Status:** Shipped (`0.118.0`)  
 **Worktree / Branch:** `.worktrees/multi-edge-compass-ports` (`feat/multi-edge-compass-ports`)  
 **Scope:**
 - **Backend:** `backend/app/db/schema.sql`, `backend/app/db/migrations/{legacy_columns,legacy_media}.py`, `backend/app/db/migrations/versions/m0007_remove_location_is_hub.py`, `backend/app/db/{seed,seed_updates}.py`, `backend/app/db/showcase_data/the_green_lie/world.json`, `backend/app/db/repos/world_locations.py`, `backend/app/db/repos/worlds/{create,read,update_graph,save_from_campaign}.py`, `backend/app/db/repos/campaign_map_update.py`, `backend/app/db/repos/campaign_spatial/{edges,hydration}.py`, `backend/app/schemas/world/{entities,drafts,edges_and_directions,validation_and_unsupported,__init__}.py`, `backend/app/services/zcc/{ingest_worlds,campaign_ingest_structure}.py`, `backend/app/wizards/world_wizard.py`, `backend/tests/`

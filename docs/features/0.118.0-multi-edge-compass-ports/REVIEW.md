@@ -1,15 +1,15 @@
 ---
 feature: multi-edge-compass-ports
-target_version: TBD
+target_version: 0.118.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Pre-Implementation Architectural Review
 ## Multi-Edge Compass Ports, Passage Hub Removal, Minimap Cluster Nodes & Fan-Out Auto-Layout
 
-**Status:** Draft (`TBD`)  
+**Status:** Shipped (`0.118.0`)  
 **Worktree / Branch:** `.worktrees/multi-edge-compass-ports` (`feat/multi-edge-compass-ports`)
 
 ---

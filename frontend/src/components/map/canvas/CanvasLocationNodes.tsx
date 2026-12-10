@@ -164,7 +164,8 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                 const isReassignSourceHere =
                   (portReassignDrag?.locationId === loc.id &&
                     portReassignDrag.hasMoved) ||
-                  armedTouchPort?.locationId === loc.id;
+                  (armedTouchPort?.locationId === loc.id &&
+                    (armedTouchPort.edgeCount ?? 1) === 1);
                 const showPorts =
                   hoveredNodeKey === `loc:${loc.id}` ||
                   isSelected ||
@@ -634,19 +635,24 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
 
                               // Mobile two-tap: tap another port to move single link, or same port to cycle/inspect
                               if (armedTouchPort && armedTouchPort.locationId === loc.id) {
+                                const armedCount = armedTouchPort.edgeCount ?? 1;
                                 if (armedTouchPort.slot !== slot) {
-                                  onReassignEdgeSlot?.(armedTouchPort.edgeId, slot);
+                                  if (armedCount === 1) {
+                                    onReassignEdgeSlot?.(armedTouchPort.edgeId, slot);
+                                    setArmedTouchPort(null);
+                                    return;
+                                  }
                                   setArmedTouchPort(null);
+                                } else {
+                                  if (edgeCount >= 2) {
+                                    cycleTouchSlot(selectedEdgeId ?? armedTouchPort.edgeId);
+                                    return;
+                                  }
+                                  const edgeIdToInspect = armedTouchPort.edgeId;
+                                  setArmedTouchPort(null);
+                                  onSelectEdgePair?.(edgeIdToInspect);
                                   return;
                                 }
-                                if (edgeCount >= 2) {
-                                  cycleTouchSlot(selectedEdgeId ?? armedTouchPort.edgeId);
-                                  return;
-                                }
-                                const edgeIdToInspect = armedTouchPort.edgeId;
-                                setArmedTouchPort(null);
-                                onSelectEdgePair?.(edgeIdToInspect);
-                                return;
                               }
 
                               if (isOccupied && outgoingEdge) {

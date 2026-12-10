@@ -234,4 +234,168 @@ describe("Inspector Minimap Cluster Nodes", () => {
     expect(html).toContain("Service Pantry");
     expect(html).toContain("Lyra");
   });
+
+  it("merges multi-room cluster stationary/transit badges, resolves route-to 9th+ exits, and distinguishes all-same-container & blocked states", () => {
+    const mergedPresence: VisibleMapPresenceModel = {
+      playerReachableIds: null,
+      visibleEdges: [],
+      hiddenCharacterIds: new Set(),
+      visibleStationaryLocationByCharId: {
+        npc_1: "sw3",
+        npc_2: "sw1",
+        npc_far: "remote_room",
+      },
+      stationaryByLocationId: {
+        sw3: [{ id: "npc_1", name: "Lyra", locationId: "sw3", inTransit: false }],
+        sw1: [{ id: "npc_2", name: "Marcus", locationId: "sw1", inTransit: false }],
+      },
+      visibleTransitUnits: [],
+      visibleTransitByCharId: {},
+      transitBucketsByPairKey: {
+        "hub|sw1": {
+          pairKey: "hub|sw1",
+          nodeAId: "hub",
+          nodeBId: "sw1",
+          units: [
+            {
+              unitKind: "solo",
+              unitId: "npc_t1",
+              unitLabel: "Garrick",
+              memberIds: ["npc_t1"],
+              memberNames: ["Garrick"],
+              fromId: "hub",
+              toId: "sw1",
+              pairKey: "hub|sw1",
+              summaryLabel: "Garrick",
+            },
+          ],
+          occupantCount: 1,
+          isGroup: false,
+          tooltip: "In transit: Garrick",
+        },
+        "hub|sw2": {
+          pairKey: "hub|sw2",
+          nodeAId: "hub",
+          nodeBId: "sw2",
+          units: [
+            {
+              unitKind: "solo",
+              unitId: "npc_t2",
+              unitLabel: "Sera",
+              memberIds: ["npc_t2"],
+              memberNames: ["Sera"],
+              fromId: "hub",
+              toId: "sw2",
+              pairKey: "hub|sw2",
+              summaryLabel: "Sera",
+            },
+          ],
+          occupantCount: 1,
+          isGroup: false,
+          tooltip: "In transit: Sera",
+        },
+      },
+    };
+
+    const swRouteHtml = renderToStaticMarkup(
+      <InspectorLocationCard
+        bundle={makeBundle(active, rawNeighbors)}
+        activeLoc={active}
+        selectedLocId=""
+        setSelectedLocId={() => {}}
+        selectedLocation={active}
+        selectedNeighbor={undefined}
+        immediateNeighbors={immediate}
+        miniMapSlots={slotGroups}
+        miniMapCenter={MINI_MAP_CENTER}
+        miniMapCoords={miniMapCoords}
+        miniDynamicPortalIds={new Set()}
+        containerMap={contMap}
+        activeBreadcrumbChain={[contInside]}
+        showExits={false}
+        setShowExits={() => {}}
+        isOverriding={false}
+        handleOverrideClick={async () => {}}
+        handleOpenFullMap={() => {}}
+        mapPresence={mergedPresence}
+        hoverHighlight={{ kind: "route-to", firstHopNeighborId: "sw3", hopCount: 2 }}
+      />
+    );
+    expect(swRouteHtml).toContain('data-minimap-occupants="cluster:SW"');
+    expect(swRouteHtml).toContain('data-occupant-kind="group"');
+    expect(swRouteHtml).toContain("Occupants (2): Marcus (Hedge Alley); Lyra (Service Pantry)");
+    expect(swRouteHtml).toContain('data-minimap-transit="cluster:SW"');
+    expect(swRouteHtml).toContain("In transit (2): Garrick; Sera");
+    expect(swRouteHtml).toContain('data-minimap-route-to="sw3"');
+
+    // All-same-container + all-blocked vs partially-blocked cluster rays
+    const interiorCluster = [
+      makeNeighbor("i1", makeLoc("a1", "Room A", "cont_hall"), "SW", 10, { is_blocked: true }),
+      makeNeighbor("i2", makeLoc("a2", "Room B", "cont_hall"), "SW", 20, { is_blocked: false }),
+    ];
+    const partialGroups = buildMiniMapSlotGroups({
+      activeLoc: active,
+      neighbors: buildAllImmediateNeighbors(interiorCluster, active.id),
+      containerMap: contMap,
+    });
+    expect(partialGroups[0].allSameContainer).toBe(true);
+    expect(partialGroups[0].allBlocked).toBe(false);
+    expect(partialGroups[0].someBlocked).toBe(true);
+
+    const partialHtml = renderToStaticMarkup(
+      <InspectorLocationCard
+        bundle={makeBundle(active, interiorCluster)}
+        activeLoc={active}
+        selectedLocId={active.id}
+        setSelectedLocId={() => {}}
+        selectedLocation={active}
+        selectedNeighbor={undefined}
+        immediateNeighbors={buildAllImmediateNeighbors(interiorCluster, active.id)}
+        miniMapSlots={partialGroups}
+        miniMapCenter={MINI_MAP_CENTER}
+        miniMapCoords={{ hub: MINI_MAP_CENTER, a1: { x: 80, y: 180 }, a2: { x: 80, y: 180 } }}
+        miniDynamicPortalIds={new Set()}
+        containerMap={contMap}
+        activeBreadcrumbChain={[contInside]}
+        showExits={false}
+        setShowExits={() => {}}
+        isOverriding={false}
+        handleOverrideClick={async () => {}}
+        handleOpenFullMap={() => {}}
+      />
+    );
+    expect(partialHtml).toContain('stroke-dasharray="4 2"');
+    expect(partialHtml).toContain('stroke="#06b6d4"');
+
+    const allBlocked = interiorCluster.map((n) => ({ ...n, is_blocked: true }));
+    const blockedGroups = buildMiniMapSlotGroups({
+      activeLoc: active,
+      neighbors: buildAllImmediateNeighbors(allBlocked, active.id),
+      containerMap: contMap,
+    });
+    const blockedHtml = renderToStaticMarkup(
+      <InspectorLocationCard
+        bundle={makeBundle(active, allBlocked)}
+        activeLoc={active}
+        selectedLocId={active.id}
+        setSelectedLocId={() => {}}
+        selectedLocation={active}
+        selectedNeighbor={undefined}
+        immediateNeighbors={buildAllImmediateNeighbors(allBlocked, active.id)}
+        miniMapSlots={blockedGroups}
+        miniMapCenter={MINI_MAP_CENTER}
+        miniMapCoords={{ hub: MINI_MAP_CENTER, a1: { x: 80, y: 180 }, a2: { x: 80, y: 180 } }}
+        miniDynamicPortalIds={new Set()}
+        containerMap={contMap}
+        activeBreadcrumbChain={[contInside]}
+        showExits={false}
+        setShowExits={() => {}}
+        isOverriding={false}
+        handleOverrideClick={async () => {}}
+        handleOpenFullMap={() => {}}
+      />
+    );
+    expect(blockedHtml).toContain('stroke="#fb7185"');
+    expect(blockedHtml).toContain('stroke-dasharray="4 3"');
+  });
 });

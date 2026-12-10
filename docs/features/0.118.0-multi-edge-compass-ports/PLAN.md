@@ -1,8 +1,8 @@
 ---
 feature: multi-edge-compass-ports
-target_version: TBD
+target_version: 0.118.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
@@ -134,7 +134,7 @@ last_updated: 2026-12-10
 
 ## Stage 6: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/multi-edge-compass-ports` to `main`.)*
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Update the Minimap & Full Map Editor sections to document multi-edge compass slots (sharing any `N..NW` direction directly, with Passage Hubs retired), `"N locations"` minimap cluster nodes with inline cluster preview & merged presence, and fan-out auto-layout.
-- [ ] `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md`: Update world map authoring guidance regarding shared compass exits and the removal of Passage Hubs.
-- [ ] `../cybercantina-wiki/Importing-and-Exporting.md`: Document that legacy `.zcc` archives carrying `is_hub` locations automatically convert them into standard locations on import without warnings.
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Update the Minimap & Full Map Editor sections to document multi-edge compass slots (sharing any `N..NW` direction directly, with Passage Hubs retired), `"N locations"` minimap cluster nodes with inline cluster preview & merged presence, and fan-out auto-layout.
+- [x] `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md`: Update world map authoring guidance regarding shared compass exits and the removal of Passage Hubs.
+- [x] `../cybercantina-wiki/Importing-and-Exporting.md`: Document that legacy `.zcc` archives carrying `is_hub` locations automatically convert them into standard locations on import without warnings.
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
