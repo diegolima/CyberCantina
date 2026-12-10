@@ -5,9 +5,13 @@ import type {
   CharacterChoiceSet,
   ComposerTrayId,
   DiceMode,
+  ProseGuidanceEntry,
   TurnNodeRecord,
 } from "../../../types";
-import { formatNarratorGuidanceLines } from "../../../utils/mentions";
+import {
+  cloneProseGuidanceEntries,
+  pruneEmptyProseGuidanceEntries,
+} from "../../../utils/proseGuidance";
 import {
   inferNarratorTurnOptions,
   resolveReplayWaitDurationMinutes,
@@ -44,6 +48,10 @@ export interface UseTurnEditAndActionsParams {
   onSendTurn: (opts: CampaignTurnSendOptions) => Promise<unknown> | void;
   onCheckoutTurn: (turnId: string) => Promise<void> | void;
   onDeleteLastTurn?: () => Promise<void> | void;
+  stagedProseGuidanceRef: React.MutableRefObject<ProseGuidanceEntry[]>;
+  hydrateProseGuidance: (guidance: string | null | undefined) => void;
+  restoreProseGuidance: (entries: readonly ProseGuidanceEntry[]) => void;
+  clearProseGuidance: () => void;
 }
 
 export function useTurnEditAndActions({
@@ -74,6 +82,10 @@ export function useTurnEditAndActions({
   onSendTurn,
   onCheckoutTurn,
   onDeleteLastTurn,
+  stagedProseGuidanceRef,
+  hydrateProseGuidance,
+  restoreProseGuidance,
+  clearProseGuidance,
 }: UseTurnEditAndActionsParams) {
   const [isDeletingTurn, setIsDeletingTurn] = useState(false);
 
@@ -81,11 +93,15 @@ export function useTurnEditAndActions({
     setOpenTurnPopover(null);
     if (isBusy || isDeletingTurn || !turn.parent_turn_id) return;
 
+    const hasStagedGuidance =
+      pruneEmptyProseGuidanceEntries(stagedProseGuidanceRef.current).length > 0;
+
     if (
       !editingTurn &&
       (inputText.trim() !== "" ||
         activeSlash !== null ||
-        Object.keys(stagedChoices).length > 0)
+        Object.keys(stagedChoices).length > 0 ||
+        hasStagedGuidance)
     ) {
       stashedDraftRef.current = {
         inputText,
@@ -93,23 +109,19 @@ export function useTurnEditAndActions({
         diceMode,
         diceOverride,
         stagedChoices: JSON.parse(JSON.stringify(stagedChoices)),
+        stagedProseGuidance: cloneProseGuidanceEntries(
+          stagedProseGuidanceRef.current
+        ),
       };
     }
 
-    const savedGuidance = turn.pre_turn?.prose_guidance?.trim();
-    const formattedGuidance = savedGuidance
-      ? formatNarratorGuidanceLines(savedGuidance)
-      : "";
-    const hydratedInput = formattedGuidance
-      ? turn.user_message
-        ? `${turn.user_message}\n${formattedGuidance}`
-        : formattedGuidance
-      : turn.user_message;
+    const savedGuidance = turn.pre_turn?.prose_guidance?.trim() || null;
+    hydrateProseGuidance(savedGuidance);
 
     setEditingTurn(turn);
     setActiveSlash(null);
-    setInputText(hydratedInput);
-    setSlashCursorPos(hydratedInput.length);
+    setInputText(turn.user_message);
+    setSlashCursorPos(turn.user_message.length);
     setSubmitSlashError(null);
     setSlashPickerDismissed(false);
 
@@ -164,6 +176,7 @@ export function useTurnEditAndActions({
       setDiceMode(stashedDraftRef.current.diceMode);
       setDiceOverride(stashedDraftRef.current.diceOverride);
       setStagedChoices(stashedDraftRef.current.stagedChoices);
+      restoreProseGuidance(stashedDraftRef.current.stagedProseGuidance);
       stashedDraftRef.current = null;
     } else {
       setActiveSlash(null);
@@ -172,6 +185,7 @@ export function useTurnEditAndActions({
       setDiceMode("auto");
       setDiceOverride("");
       setStagedChoices({});
+      clearProseGuidance();
       setActiveTray("none");
     }
   };

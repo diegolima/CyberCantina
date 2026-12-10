@@ -35,9 +35,10 @@ import { ComposerInputArea } from "./composer/ComposerInputArea";
 import {
   getEnabledRoutingRules,
   type ChatComposerGmProps,
+  type ChatComposerProseGuidanceProps,
 } from "./composer/composerHelpers";
 
-export type { ChatComposerGmProps };
+export type { ChatComposerGmProps, ChatComposerProseGuidanceProps };
 
 export interface ChatComposerProps {
   composerBarRef: React.RefObject<HTMLFormElement>;
@@ -79,7 +80,7 @@ export interface ChatComposerProps {
   filteredMentionCharacters: CharacterRecord[];
   mentionPickerItems?: MentionPickerItem[];
   onSelectNarrator?: () => void;
-  onRemoveNarratorGuidance?: () => void;
+  proseGuidance?: ChatComposerProseGuidanceProps;
   activeSlash?: ActiveSlashCommand | null;
   slashPickerOpen?: boolean;
   slashPickerStage?: "command" | "subcommand";
@@ -187,7 +188,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   filteredMentionCharacters,
   mentionPickerItems,
   onSelectNarrator,
-  onRemoveNarratorGuidance,
+  proseGuidance,
   activeSlash = null,
   slashPickerOpen = false,
   slashPickerStage = "command",
@@ -258,14 +259,15 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const effectiveMentionItems =
     mentionPickerItems ??
     buildMentionPickerItems(filteredMentionCharacters, mentionQuery, mentionMode);
-  const hasNarratorGuidance = Boolean(
-    decomposedInput.prose_guidance ||
-      (decomposedInput.narrator_lines && decomposedInput.narrator_lines.length > 0)
-  );
   const hasWhispers = decomposedInput.whispers.length > 0;
   const handleSelectNarratorFallback = () => {
     if (onSelectNarrator) {
       onSelectNarrator();
+      return;
+    }
+    if (proseGuidance) {
+      setMentionPickerOpen(false);
+      proseGuidance.onOpenForNewEntry();
       return;
     }
     const trimmed = inputText.trimEnd();
@@ -328,6 +330,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         releaseStickyPending={releaseStickyPending}
         onReleaseStickyRoute={onReleaseStickyRoute}
         onUndoReleaseStickyRoute={onUndoReleaseStickyRoute}
+        proseGuidance={proseGuidance}
       />
 
       {/* Unified Modern Composer Card */}
@@ -337,9 +340,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           isGmActive={isGmActive}
           gmMode={gmMode}
           hasWhispers={hasWhispers}
-          hasNarratorGuidance={hasNarratorGuidance}
           decomposedInput={decomposedInput}
-          onRemoveNarratorGuidance={onRemoveNarratorGuidance}
+          proseGuidance={proseGuidance}
           handleRemoveMentionChip={handleRemoveMentionChip}
           mentionPickerOpen={mentionPickerOpen}
           setMentionPickerOpen={setMentionPickerOpen}
@@ -429,6 +431,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           partySlashWarning={partySlashWarning}
           inputText={inputText}
           activeSlash={activeSlash}
+          onOpenProseGuidance={proseGuidance?.onOpenForNewEntry}
         />
       </div>
     </form>

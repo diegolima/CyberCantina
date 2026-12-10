@@ -12,9 +12,9 @@ import {
   decomposeClientUserMessage,
   extractClientNarratorGuidance,
   normalizeQuotes,
-  stripNarratorGuidanceLines,
   type MentionPickerMode,
 } from "../../../utils/mentions";
+import { stripMentionTriggerLine } from "../../../utils/proseGuidance";
 import {
   applyPartyMentionSelection,
   detectPartyMentionContext,
@@ -61,6 +61,7 @@ export interface UseComposerSlashAndMentionsParams {
   setActiveTray: React.Dispatch<React.SetStateAction<ComposerTrayId>>;
   setActivePopover: React.Dispatch<React.SetStateAction<ComposerPopoverId>>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  onOpenProseGuidance?: () => void;
 }
 
 const EMPTY_SLASH_PICKER_ITEMS: SlashPickerItem[] = [];
@@ -86,6 +87,7 @@ export function useComposerSlashAndMentions({
   setActiveTray,
   setActivePopover,
   textareaRef,
+  onOpenProseGuidance,
 }: UseComposerSlashAndMentionsParams) {
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
@@ -524,7 +526,22 @@ export function useComposerSlashAndMentions({
   };
 
   const handleSelectNarratorMention = () => {
-    insertMentionPrefixAtCursor("narrator");
+    if (!onOpenProseGuidance) {
+      insertMentionPrefixAtCursor("narrator");
+      return;
+    }
+    const textarea = textareaRef.current;
+    const cursorPos = textarea?.selectionStart ?? inputText.length;
+    const { nextText, nextCursorPos } = stripMentionTriggerLine(
+      inputText,
+      cursorPos
+    );
+    setInputText(nextText);
+    setSlashCursorPos(nextCursorPos);
+    setMentionPickerOpen(false);
+    setMentionQuery("");
+    setSubmitSlashError(null);
+    onOpenProseGuidance();
   };
 
   const handleSelectMention = (char: CharacterRecord) => {
@@ -568,13 +585,6 @@ export function useComposerSlashAndMentions({
     setSubmitSlashError(null);
   };
 
-  const handleRemoveNarratorGuidance = () => {
-    setInputText(stripNarratorGuidanceLines(inputText));
-    setMentionPickerOpen(false);
-    setMentionQuery("");
-    setSubmitSlashError(null);
-  };
-
   return {
     unlockLore,
     searchCooldownRemaining,
@@ -610,6 +620,5 @@ export function useComposerSlashAndMentions({
     handleSelectNarratorMention,
     handleSelectMention,
     handleRemoveMentionChip,
-    handleRemoveNarratorGuidance,
   };
 }

@@ -9,11 +9,10 @@ import {
 import { useGmTalk } from "../hooks/useGmTalk";
 import { useMagicWand } from "../hooks/useMagicWand";
 import {
-  appendNarratorGuidanceHint,
   extractClientNarratorGuidance,
+  formatNarratorGuidanceLines,
   stripNarratorGuidanceLines,
 } from "../utils/mentions";
-import { applyTopNarratorHints } from "./chat/proseDiagnosticsHelpers";
 import { getLatestBranchTurnId } from "./chat/arrivalHelpers";
 import { type ChatStageProps } from "./chat/chatHelpers";
 import { ChatComposer } from "./chat/ChatComposer";
@@ -25,6 +24,7 @@ import { getActiveTurnForTelemetry } from "./chat/contextHealthHelpers";
 import { useChatStageEffects } from "./chat/hooks/useChatStageEffects";
 import { useComposerSlashAndMentions } from "./chat/hooks/useComposerSlashAndMentions";
 import { useDirectorChoicesState } from "./chat/hooks/useDirectorChoicesState";
+import { useProseGuidanceState } from "./chat/hooks/useProseGuidanceState";
 import { useTurnEditAndActions } from "./chat/hooks/useTurnEditAndActions";
 import { useTurnSubmission } from "./chat/hooks/useTurnSubmission";
 import { isNonPrimaryRoutingDecision } from "./chat/routingHelpers";
@@ -234,6 +234,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     diceOverride,
   });
 
+  const proseGuidanceState = useProseGuidanceState({
+    activeTray,
+    setActiveTray,
+    inputTextRef,
+    textareaRef,
+  });
+
   const slashMentions = useComposerSlashAndMentions({
     bundle,
     pendingLocationOverrideId,
@@ -255,6 +262,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setActiveTray,
     setActivePopover,
     textareaRef,
+    onOpenProseGuidance: proseGuidanceState.openPanelForNewEntry,
   });
 
   const stageEffects = useChatStageEffects({
@@ -293,6 +301,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setStagedChoices: choicesState.setStagedChoices,
     setOpenTurnPopover,
     resetMagicWand: magicWand.reset,
+    clearProseGuidance: proseGuidanceState.clearAll,
   });
 
   // Global escape & outside click listener for popovers/drawers
@@ -328,7 +337,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             exitsBtnRef.current.focus();
           }
         } else if (activeTray !== "none") {
+          const prev = activeTray;
           setActiveTray("none");
+          if (prev === "prose_guidance") {
+            window.requestAnimationFrame(() => textareaRef.current?.focus());
+          }
         } else if (editingTurn) {
           handleCancelEditRef.current();
         }
@@ -377,6 +390,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     onSendTurn,
     onCheckoutTurn,
     onDeleteLastTurn,
+    stagedProseGuidanceRef: proseGuidanceState.stagedEntriesRef,
+    hydrateProseGuidance: proseGuidanceState.hydrateFromGuidance,
+    restoreProseGuidance: proseGuidanceState.restoreEntries,
+    clearProseGuidance: proseGuidanceState.clearAll,
   });
 
   const turnSubmission = useTurnSubmission({
@@ -425,6 +442,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     worldTimestamp: bundle.current_world_snapshot.world_timestamp,
     resetMagicWand: magicWand.reset,
     openGmTalk: gmTalk.open,
+    stagedProseGuidanceRef: proseGuidanceState.stagedEntriesRef,
+    stageInlineProseGuidance: proseGuidanceState.stageInlineLines,
+    clearStagedProseGuidance: proseGuidanceState.clearAll,
+    restoreStagedProseGuidance: proseGuidanceState.restoreEntries,
+    getMergedProseGuidanceForSend: proseGuidanceState.getMergedForSend,
   });
 
   const {
@@ -573,7 +595,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         filteredMentionCharacters={slashMentions.filteredMentionCharacters}
         mentionPickerItems={slashMentions.mentionPickerItems}
         onSelectNarrator={slashMentions.handleSelectNarratorMention}
-        onRemoveNarratorGuidance={slashMentions.handleRemoveNarratorGuidance}
+        proseGuidance={proseGuidanceState.composerProseGuidanceProps}
         activeSlash={activeSlash}
         slashPickerOpen={slashMentions.slashPickerOpen}
         slashPickerStage={slashMentions.slashPickerStage}
@@ -687,27 +709,15 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         initialTab={contextHealthInitialTab}
         onOpenSettings={onOpenSettings}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
-        composerInputText={inputText}
-        onInsertNarratorHint={(hintText) => {
-          const res = appendNarratorGuidanceHint(inputTextRef.current, hintText);
-          if (res.status === "added") {
-            inputTextRef.current = res.nextText;
-            setInputText(res.nextText);
-          }
-          return res.status;
-        }}
-        onApplyTopNarratorHints={(hints) => {
-          const res = applyTopNarratorHints(inputTextRef.current, hints);
-          if (res.addedCount > 0) {
-            inputTextRef.current = res.nextText;
-            setInputText(res.nextText);
-          }
-          return {
-            addedCount: res.addedCount,
-            duplicateCount: res.duplicateCount,
-            limitReached: res.limitReached,
-          };
-        }}
+        composerInputText={
+          proseGuidanceState.joinedGuidance
+            ? inputText
+              ? `${inputText}\n${formatNarratorGuidanceLines(proseGuidanceState.joinedGuidance)}`
+              : formatNarratorGuidanceLines(proseGuidanceState.joinedGuidance)
+            : inputText
+        }
+        onInsertNarratorHint={proseGuidanceState.insertDiagnosticHint}
+        onApplyTopNarratorHints={proseGuidanceState.applyTopDiagnosticHints}
         onFocusComposer={() => {
           setIsContextHealthOpen(false);
           requestAnimationFrame(() => textareaRef.current?.focus());

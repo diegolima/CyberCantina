@@ -962,14 +962,15 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      "Type @ in the composer to open the mention picker with @narrator pinned at the top alongside present NPCs and off-site contacts.",
+      "Type @ and pick @narrator, open Narrator → Prose Guidance (Next Turn)…, or type @narrator: <note> and press Shift+Enter to stage entries into the collapsed Prose Guidance bar above the composer.",
+      "Click the collapsed Prose Guidance bar to expand the slide-up drawer, edit or delete individual entries, add rows, or watch your shared 1,000-character budget.",
       "Characters only retain Zone 3 verbatim turns from scenes where they were physically present (or remote comms directed specifically to them).",
-      "Combine @narrator: lines with dialogue, @whispers, or slash commands (/search, /party); standalone @narrator: requires an action (use /narrate for Narrator-only turns).",
+      "Staged Prose Guidance applies and clears on your next turn across actions, /commands, Narrator actions, Search, and Quick Exits; standalone guidance requires an action or choice (use /narrate for Narrator-only turns).",
     ],
     effectOnPlay: [
       "Co-present characters never see private whispers or unquoted cues directed at someone else—preventing accidental omniscient AI leaks.",
       "When Phase 5 seals an episodic summary chunk, private whisper lines are scrubbed first so secrets aren't leaked through shared Zone 2 summaries.",
-      "Committed turns remember @narrator guidance in a collapsible pill for Edit and Swipe without injecting it back into future LLM prompts.",
+      "Committed turns remember @narrator guidance in a collapsible pill for Edit and Swipe without injecting it back into future LLM prompts, and Edit Last Turn restores it into the collapsed bar.",
     ],
     relatedTopicIds: [
       "directing-narrator-clock",
@@ -1190,7 +1191,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     howItChanges: [
       `Open Context Health → Prose Variety and switch lookback windows (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}) to inspect generated turns (excluding Turn #0 author seed text).`,
-      `Click + @narrator: on any finding—or Add Top Hints—to stage concise positive variation cues directly into your composer (up to ${PROSE_GUIDANCE_MAX_CHARS} characters of @narrator guidance) without mutating Zone 1 prompts.`,
+      `Click + @narrator: on any finding—or Add Top Hints—to stage concise positive variation cues straight into the collapsed Prose Guidance bar above your composer (up to ${PROSE_GUIDANCE_MAX_CHARS} characters) without cluttering your action prompt or mutating Zone 1.`,
     ],
     effectOnPlay: [
       "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers.",

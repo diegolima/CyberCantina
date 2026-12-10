@@ -6,10 +6,31 @@ import type {
   GmMentionCategory,
   GmMentionRef,
   ModelRoutingConfig,
+  ProseGuidanceEntry,
   TurnNodeRecord,
 } from "../../../types";
 import { GM_NAME, type GmMentionTrigger } from "../../../utils/gmMentions";
+import type { AppendNarratorHintStatus } from "../../../utils/mentions";
 import type { ActiveSlashHint } from "../../../utils/slashCommands";
+
+export interface ChatComposerProseGuidanceProps {
+  entries: ProseGuidanceEntry[];
+  nonEmptyCount: number;
+  firstEntryPreview: string | null;
+  totalChars: number;
+  isPulsing: boolean;
+  notice: string | null;
+  onExpand: () => void;
+  onOpenForNewEntry: () => void;
+  onCollapse: () => void;
+  onAddEntry: () => void;
+  onUpdateEntry: (id: string, text: string) => void;
+  onRemoveEntry: (id: string) => void;
+  onClearAll: () => void;
+  onStageInlineLine: (lineText: string) => AppendNarratorHintStatus;
+  onDismissNotice: () => void;
+  registerRowInputRef?: (id: string, el: HTMLInputElement | null) => void;
+}
 
 export interface ChatComposerGmProps {
   isActive: boolean;

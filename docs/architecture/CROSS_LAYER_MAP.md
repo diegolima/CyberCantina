@@ -1118,6 +1118,7 @@ erDiagram
 | `frontend/src/components/chat/GmProposalResolvedDetails.tsx` |
 | `frontend/src/components/chat/GmTalkDrawer.tsx` |
 | `frontend/src/components/chat/LiveStreamingTurnCard.tsx` |
+| `frontend/src/components/chat/ProseGuidanceDrawer.tsx` |
 | `frontend/src/components/chat/ProseGuidancePill.tsx` |
 | `frontend/src/components/chat/SlashCommandPicker.tsx` |
 | `frontend/src/components/chat/SlashHelpTray.tsx` |
@@ -1140,6 +1141,7 @@ erDiagram
 | `frontend/src/components/chat/hooks/useChatStageEffects.ts` |
 | `frontend/src/components/chat/hooks/useComposerSlashAndMentions.ts` |
 | `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
+| `frontend/src/components/chat/hooks/useProseGuidanceState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
 | `frontend/src/components/chat/hooks/useTurnSubmission.ts` |
 | `frontend/src/components/chat/proseDiagnosticsHelpers.ts` |
@@ -1558,6 +1560,7 @@ erDiagram
 | `frontend/src/utils/partyHelpers.ts` |
 | `frontend/src/utils/profilePreferences.ts` |
 | `frontend/src/utils/promptGovernance.ts` |
+| `frontend/src/utils/proseGuidance.ts` |
 | `frontend/src/utils/pwa.ts` |
 | `frontend/src/utils/samplerPresets.ts` |
 | `frontend/src/utils/scheduleHelpers.ts` |

@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, Eye, MessageSquare, Radio, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Eye, MessageSquare, Radio, X } from "lucide-react";
 import {
   ActiveSlashCommand,
   CharacterRecord,
@@ -9,6 +9,7 @@ import {
 } from "../../../types";
 import { GM_MENTION_CATEGORIES } from "../../../utils/gmMentions";
 import type { MentionPickerItem, MentionPickerMode } from "../../../utils/mentions";
+import { extractInlineNarratorLineAtCursor } from "../../../utils/proseGuidance";
 import {
   findNextEnabledIndex,
   isExactZeroArgCommandText,
@@ -23,7 +24,10 @@ import { MagicWandButton } from "../../MagicWandButton";
 import { shouldEnterSubmitComposer } from "../chatHelpers";
 import { GmMentionPopover } from "../GmMentionPopover";
 import { SlashCommandIcon, SlashCommandPicker } from "../SlashCommandPicker";
-import type { ChatComposerGmProps } from "./composerHelpers";
+import type {
+  ChatComposerGmProps,
+  ChatComposerProseGuidanceProps,
+} from "./composerHelpers";
 import {
   computeComposerTextareaHeight,
   formatGmComposerPlaceholder,
@@ -43,10 +47,9 @@ export interface ComposerInputAreaProps {
   isGmActive: boolean;
   gmMode?: ChatComposerGmProps;
   hasWhispers: boolean;
-  hasNarratorGuidance: boolean;
   decomposedInput: DecomposedUserMessage;
-  onRemoveNarratorGuidance?: () => void;
   handleRemoveMentionChip: (charName: string) => void;
+  proseGuidance?: ChatComposerProseGuidanceProps;
   mentionPickerOpen: boolean;
   setMentionPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   mentionQuery: string;
@@ -97,10 +100,9 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
   isGmActive,
   gmMode,
   hasWhispers,
-  hasNarratorGuidance,
   decomposedInput,
-  onRemoveNarratorGuidance,
   handleRemoveMentionChip,
+  proseGuidance,
   mentionPickerOpen,
   setMentionPickerOpen,
   mentionQuery,
@@ -267,6 +269,31 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
       return;
     }
 
+    if (
+      e.key === "Enter" &&
+      (e.shiftKey || isCoarsePointerDevice()) &&
+      proseGuidance
+    ) {
+      const cursorPos = e.currentTarget.selectionStart ?? inputText.length;
+      const extracted = extractInlineNarratorLineAtCursor(inputText, cursorPos);
+      if (extracted.extracted) {
+        e.preventDefault();
+        const status = proseGuidance.onStageInlineLine(extracted.extracted);
+        if (status !== "limit_reached") {
+          setInputText(extracted.nextText);
+          onComposerCursorChange?.(extracted.nextCursorPos);
+          if (typeof window !== "undefined") {
+            window.requestAnimationFrame(() => {
+              textareaRef.current?.setSelectionRange(
+                extracted.nextCursorPos,
+                extracted.nextCursorPos
+              );
+            });
+          }
+        }
+        return;
+      }
+    }
     if (shouldEnterSubmitComposer(e, isCoarsePointerDevice())) {
       e.preventDefault();
       gmMode.onSend();
@@ -403,6 +430,31 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
       }
       return;
     }
+    if (
+      e.key === "Enter" &&
+      (e.shiftKey || isCoarsePointerDevice()) &&
+      proseGuidance
+    ) {
+      const cursorPos = e.currentTarget.selectionStart ?? inputText.length;
+      const extracted = extractInlineNarratorLineAtCursor(inputText, cursorPos);
+      if (extracted.extracted) {
+        e.preventDefault();
+        const status = proseGuidance.onStageInlineLine(extracted.extracted);
+        if (status !== "limit_reached") {
+          setInputText(extracted.nextText);
+          onComposerCursorChange?.(extracted.nextCursorPos);
+          if (typeof window !== "undefined") {
+            window.requestAnimationFrame(() => {
+              textareaRef.current?.setSelectionRange(
+                extracted.nextCursorPos,
+                extracted.nextCursorPos
+              );
+            });
+          }
+        }
+        return;
+      }
+    }
     if (shouldEnterSubmitComposer(e, isCoarsePointerDevice())) {
       e.preventDefault();
       handleSend(e);
@@ -430,37 +482,11 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
         </div>
       )}
 
-      {!isGmActive && (hasWhispers || hasNarratorGuidance) && (
+      {!isGmActive && hasWhispers && (
         <div className="composer-mention-chips-strip">
           <span className="composer-mention-chips-label">
-            {hasWhispers && hasNarratorGuidance
-              ? "Active Cues:"
-              : hasNarratorGuidance
-              ? "Prose Guidance:"
-              : "Targeted Whispers:"}
+            Targeted Whispers:
           </span>
-          {hasNarratorGuidance && (
-            <div className="composer-mention-chip composer-mention-chip--narrator">
-              <Sparkles size={11} />
-              <span className="mention-chip-name">@narrator</span>
-              <span className="mention-badge-ephemeral">
-                Prose Guidance (this turn)
-              </span>
-              <button
-                type="button"
-                className="mention-chip-remove"
-                onClick={() =>
-                  onRemoveNarratorGuidance
-                    ? onRemoveNarratorGuidance()
-                    : handleRemoveMentionChip("narrator")
-                }
-                aria-label="Remove @narrator guidance"
-                title="Remove @narrator guidance"
-              >
-                <X size={11} />
-              </button>
-            </div>
-          )}
           {decomposedInput.whispers.map((w) => (
             <div key={w.character_id} className="composer-mention-chip">
               <span className="mention-chip-name">@{w.character_name}</span>
@@ -693,6 +719,19 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
           >
             <AlertTriangle size={12} />
             <span>{choiceSlashWarning}</span>
+          </div>
+        ) : proseGuidance?.notice && activeTray !== "prose_guidance" ? (
+          <div className="prose-guidance-notice" role="status">
+            <span>{proseGuidance.notice}</span>
+            <button
+              type="button"
+              className="btn"
+              style={{ marginLeft: 8, padding: "0 4px", border: "none" }}
+              aria-label="Dismiss prose guidance notice"
+              onClick={proseGuidance.onDismissNotice}
+            >
+              <X size={11} />
+            </button>
           </div>
         ) : slashSyntaxHint?.showStrip ? (
           <div className="composer-slash-hint">

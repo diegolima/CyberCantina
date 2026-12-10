@@ -87,6 +87,7 @@ export interface ComposerFooterControlsProps {
   partySlashWarning: string | null;
   inputText: string;
   activeSlash: ActiveSlashCommand | null;
+  onOpenProseGuidance?: () => void;
 }
 
 export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
@@ -132,6 +133,7 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
   partySlashWarning,
   inputText,
   activeSlash,
+  onOpenProseGuidance,
 }) => {
   if (isGmActive && gmMode) {
     return (
@@ -320,6 +322,22 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                 <div className="composer-flyout-item-text">
                   <strong>Custom Directive...</strong>
                   <span>Direct narrator with custom guidance [/narrate]</span>
+                </div>
+              </button>
+              <div className="composer-flyout-divider" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="composer-flyout-item"
+                onClick={() => {
+                  setActivePopover("none");
+                  onOpenProseGuidance?.();
+                }}
+              >
+                <Sparkles size={13} color="var(--amber-fg)" />
+                <div className="composer-flyout-item-text">
+                  <strong>Prose Guidance (Next Turn)…</strong>
+                  <span>Steer prose style or variety [@narrator]</span>
                 </div>
               </button>
             </div>

@@ -70,6 +70,7 @@ export interface UseChatStageEffectsParams {
     React.SetStateAction<{ turnId: string; kind: "model" | "swipe" } | null>
   >;
   resetMagicWand: () => void;
+  clearProseGuidance: () => void;
 }
 
 export function useChatStageEffects({
@@ -108,6 +109,7 @@ export function useChatStageEffects({
   setStagedChoices,
   setOpenTurnPopover,
   resetMagicWand,
+  clearProseGuidance,
 }: UseChatStageEffectsParams) {
   const [openCognitionIds, setOpenCognitionIds] = useState<
     Record<string, boolean>
@@ -366,11 +368,13 @@ export function useChatStageEffects({
     setActivePopover("none");
     setActiveTray("none");
     setStagedChoices({});
+    clearProseGuidance();
     setOpenTurnPopover(null);
     resetMagicWandRef.current();
   }, [
     bundle.campaign.id,
     branchTurnIdKey,
+    clearProseGuidance,
     setActivePopover,
     setActiveSlash,
     setActiveTray,

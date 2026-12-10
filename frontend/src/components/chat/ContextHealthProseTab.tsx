@@ -128,7 +128,7 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
     const status = onInsertNarratorHint(hintText);
     if (status === "limit_reached") {
       setLimitNotice(
-        `Composer @narrator guidance is capped at ${PROSE_GUIDANCE_MAX_CHARS} characters. Remove an older @narrator line before adding another.`
+        `Staged Prose Guidance is capped at ${PROSE_GUIDANCE_MAX_CHARS} characters. Remove or shorten an entry before adding another.`
       );
       return;
     }
@@ -148,8 +148,8 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
     if (res.limitReached) {
       setLimitNotice(
         res.addedCount > 0
-          ? `Added ${res.addedCount} hint(s); remaining hints would exceed the ${PROSE_GUIDANCE_MAX_CHARS}-character @narrator cap.`
-          : `Composer @narrator guidance is capped at ${PROSE_GUIDANCE_MAX_CHARS} characters.`
+          ? `Added ${res.addedCount} hint(s); remaining hints would exceed the ${PROSE_GUIDANCE_MAX_CHARS}-character Prose Guidance cap.`
+          : `Staged Prose Guidance is capped at ${PROSE_GUIDANCE_MAX_CHARS} characters.`
       );
     } else {
       setLimitNotice(null);

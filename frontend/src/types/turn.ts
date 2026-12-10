@@ -418,7 +418,13 @@ export type ComposerTrayId =
   | "pass_time"
   | "custom_directive"
   | "choices"
+  | "prose_guidance"
   | "slash_help";
+
+export interface ProseGuidanceEntry {
+  id: string;
+  text: string;
+}
 
 export type SlashCommandId =
   | "choice"

@@ -216,9 +216,9 @@ describe("@narrator prose guidance UI SSR", () => {
     expect(partyHtml).toContain("@Yulia Halim");
   });
 
-  it("renders amber @narrator chip in ChatComposer and documents @narrator in SlashHelpTray", () => {
+  it("renders whisper-only mention strip plus collapsed Prose Guidance bar in ChatComposer and documents @narrator in SlashHelpTray", () => {
     const decomposed = decomposeClientUserMessage(
-      "I check the terminal.\n@narrator: Keep dialogue crisp.",
+      "@Yulia Halim: \"Watch the hatch.\"\nI check the terminal.",
       [CHAR_YULIA],
       [CHAR_YULIA.id]
     );
@@ -259,7 +259,24 @@ describe("@narrator prose guidance UI SSR", () => {
         mentionSelectedIndex={0}
         setMentionSelectedIndex={vi.fn()}
         filteredMentionCharacters={[CHAR_YULIA]}
-        inputText={"I check the terminal.\n@narrator: Keep dialogue crisp."}
+        proseGuidance={{
+          entries: [{ id: "pg_1", text: "Keep dialogue crisp." }],
+          nonEmptyCount: 1,
+          firstEntryPreview: "Keep dialogue crisp.",
+          totalChars: 20,
+          isPulsing: false,
+          notice: null,
+          onExpand: vi.fn(),
+          onOpenForNewEntry: vi.fn(),
+          onCollapse: vi.fn(),
+          onAddEntry: vi.fn(),
+          onUpdateEntry: vi.fn(),
+          onRemoveEntry: vi.fn(),
+          onClearAll: vi.fn(),
+          onStageInlineLine: vi.fn(() => "added" as const),
+          onDismissNotice: vi.fn(),
+        }}
+        inputText={'@Yulia Halim: "Watch the hatch."\nI check the terminal.'}
         setInputText={vi.fn()}
         isBusy={false}
         magicWand={{
@@ -292,9 +309,11 @@ describe("@narrator prose guidance UI SSR", () => {
         handleSend={vi.fn()}
       />
     );
-    expect(composerHtml).toContain("Prose Guidance:");
-    expect(composerHtml).toContain("composer-mention-chip--narrator");
-    expect(composerHtml).toContain("@narrator");
+    expect(composerHtml).toContain("Targeted Whispers:");
+    expect(composerHtml).not.toContain("composer-mention-chip--narrator");
+    expect(composerHtml).toContain("prose-guidance-collapsed-bar");
+    expect(composerHtml).toContain("Prose Guidance");
+    expect(composerHtml).toContain("Keep dialogue crisp.");
 
     const helpHtml = renderToStaticMarkup(
       <SlashHelpTray

@@ -1,0 +1,302 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { CharacterRecord } from "../../../types";
+import { PROSE_GUIDANCE_MAX_CHARS } from "../../../utils/mentions";
+import { createProseGuidanceEntry } from "../../../utils/proseGuidance";
+import {
+  ProseGuidanceCollapsedBar,
+  ProseGuidanceDrawer,
+} from "../ProseGuidanceDrawer";
+import { ComposerDrawers } from "../composer/ComposerDrawers";
+import { ComposerFooterControls } from "../composer/ComposerFooterControls";
+import { ComposerInputArea } from "../composer/ComposerInputArea";
+
+const CHAR_MIRA: CharacterRecord = {
+  id: "char_mira",
+  version: 1,
+  world_id: "w_1",
+  name: "Mira Chen",
+  tagline: "Dock mechanic",
+  physical_appearance: "Grease-stained coveralls",
+  core_persona: "Practical",
+  communication_style: ["Direct"],
+  quirks_flaws: ["Impatient"],
+  moral_code: ["Keep promises"],
+  baseline_psyche: {
+    mood_label: "Focused",
+    valence: 0,
+    arousal: 0.4,
+    core_drive: "Fix the rig",
+    core_fear: "System failure",
+    default_want: "Test the valve",
+    default_plan: "Inspect seals",
+  },
+  voice_anchors: [],
+  equipped: [],
+  inventory: [],
+  memory_shards: [],
+  initial_message: "Hand me the wrench.",
+  tags: [],
+  creator: "test",
+  creator_notes: "",
+  portraits: {},
+  gallery: [],
+  created_at: "2026-01-01T00:00:00Z",
+};
+
+describe("ProseGuidanceCollapsedBar & ProseGuidanceDrawer SSR", () => {
+  it("hides collapsed bar when count is 0 and renders count, 1-entry preview, budget, and pulse when staged", () => {
+    const emptyHtml = renderToStaticMarkup(
+      <ProseGuidanceCollapsedBar
+        nonEmptyCount={0}
+        firstEntryPreview={null}
+        totalChars={0}
+        onExpand={vi.fn()}
+        onClearAll={vi.fn()}
+      />
+    );
+    expect(emptyHtml).toBe("");
+
+    const singleHtml = renderToStaticMarkup(
+      <ProseGuidanceCollapsedBar
+        nonEmptyCount={1}
+        firstEntryPreview="Avoid repeating breath cues."
+        totalChars={28}
+        isPulsing
+        onExpand={vi.fn()}
+        onClearAll={vi.fn()}
+      />
+    );
+    expect(singleHtml).toContain("prose-guidance-collapsed-bar--pulse");
+    expect(singleHtml).toContain("Prose Guidance");
+    expect(singleHtml).toContain(">1<");
+    expect(singleHtml).toContain("Avoid repeating breath cues.");
+    expect(singleHtml).toContain(`28/${PROSE_GUIDANCE_MAX_CHARS}`);
+    // Non-nested sibling buttons: trigger button closes before clear button opens
+    const triggerCloseIdx = singleHtml.indexOf("</button>");
+    const clearBtnIdx = singleHtml.indexOf("prose-guidance-collapsed-clear");
+    expect(triggerCloseIdx).toBeGreaterThan(-1);
+    expect(clearBtnIdx).toBeGreaterThan(triggerCloseIdx);
+
+    const multiHtml = renderToStaticMarkup(
+      <ProseGuidanceCollapsedBar
+        nonEmptyCount={3}
+        firstEntryPreview={null}
+        totalChars={120}
+        onExpand={vi.fn()}
+        onClearAll={vi.fn()}
+      />
+    );
+    expect(multiHtml).toContain(">3<");
+    expect(multiHtml).not.toContain("prose-guidance-collapsed-preview");
+  });
+
+  it("renders ProseGuidanceDrawer editable rows, budget, cap state, and ephemerality note", () => {
+    const entries = [
+      createProseGuidanceEntry("Keep imagery concrete."),
+      createProseGuidanceEntry("Vary sentence openers."),
+    ];
+    const html = renderToStaticMarkup(
+      <ProseGuidanceDrawer
+        entries={entries}
+        totalChars={45}
+        notice="Prose guidance is capped at 1000 characters."
+        onAddEntry={vi.fn()}
+        onUpdateEntry={vi.fn()}
+        onRemoveEntry={vi.fn()}
+        onClearAll={vi.fn()}
+        onCollapse={vi.fn()}
+        onOpenMechanicsHelp={vi.fn()}
+      />
+    );
+    expect(html).toContain("Prose Guidance (Next Turn Only)");
+    expect(html).toContain(`45 / ${PROSE_GUIDANCE_MAX_CHARS}`);
+    expect(html).toContain("Keep imagery concrete.");
+    expect(html).toContain("Vary sentence openers.");
+    expect(html).toContain("Clear All");
+    expect(html).toContain("Add guidance");
+    expect(html).toContain("Applies to next turn only");
+    expect(html).toContain("Prose guidance is capped at 1000 characters.");
+  });
+
+  it("wires collapsed bar vs expanded drawer in ComposerDrawers and hides both in GM mode", () => {
+    const proseGuidance = {
+      entries: [createProseGuidanceEntry("Keep pacing brisk.")],
+      nonEmptyCount: 1,
+      firstEntryPreview: "Keep pacing brisk.",
+      totalChars: 18,
+      isPulsing: false,
+      notice: null,
+      onExpand: vi.fn(),
+      onOpenForNewEntry: vi.fn(),
+      onCollapse: vi.fn(),
+      onAddEntry: vi.fn(),
+      onUpdateEntry: vi.fn(),
+      onRemoveEntry: vi.fn(),
+      onClearAll: vi.fn(),
+      onStageInlineLine: vi.fn(() => "added" as const),
+      onDismissNotice: vi.fn(),
+    };
+
+    const baseProps = {
+      isGmActive: false,
+      editingTurn: null,
+      setActiveTray: vi.fn(),
+      customDirectiveText: "",
+      setCustomDirectiveText: vi.fn(),
+      isBusy: false,
+      handleInvokeNarrator: vi.fn(),
+      handleSendCustomDirective: vi.fn(),
+      presentCharacters: [CHAR_MIRA],
+      stagedChoices: {},
+      activeChoiceCharId: CHAR_MIRA.id,
+      setActiveChoiceCharId: vi.fn(),
+      activeCharRecord: CHAR_MIRA,
+      totalStagedOptionsCount: 0,
+      diceMode: "auto" as const,
+      choicePreview: null,
+      handleClearAllChoices: vi.fn(),
+      handleClearCharChoices: vi.fn(),
+      handleSetDC: vi.fn(),
+      handleAddOption: vi.fn(),
+      handleUpdateOption: vi.fn(),
+      handleRemoveOption: vi.fn(),
+      effectiveSlashAvailability: {
+        presentCharacterCount: 1,
+        eligiblePartyInviteCount: 1,
+        inPlayerParty: false,
+        isEditingTurn: false,
+      },
+      proseGuidance,
+    };
+
+    const collapsedDrawerHtml = renderToStaticMarkup(
+      <ComposerDrawers {...baseProps} activeTray="none" />
+    );
+    expect(collapsedDrawerHtml).toContain("prose-guidance-collapsed-bar");
+    expect(collapsedDrawerHtml).not.toContain("prose-guidance-drawer-box");
+
+    const expandedDrawerHtml = renderToStaticMarkup(
+      <ComposerDrawers {...baseProps} activeTray="prose_guidance" />
+    );
+    expect(expandedDrawerHtml).toContain("prose-guidance-drawer-box");
+    expect(expandedDrawerHtml).not.toContain("prose-guidance-collapsed-bar");
+
+    const gmHiddenHtml = renderToStaticMarkup(
+      <ComposerDrawers {...baseProps} isGmActive activeTray="none" />
+    );
+    expect(gmHiddenHtml).toBe("");
+  });
+
+  it("renders Prose Guidance (Next Turn)… item in Narrator popover and keeps whisper-only strip in ComposerInputArea", () => {
+    const footerHtml = renderToStaticMarkup(
+      <ComposerFooterControls
+        isGmActive={false}
+        narratorBtnRef={{ current: null }}
+        exitsBtnRef={{ current: null }}
+        activePopover="narrator"
+        setActivePopover={vi.fn()}
+        activeTray="none"
+        setActiveTray={vi.fn()}
+        handleInvokeNarrator={vi.fn()}
+        searchCooldownRemaining={0}
+        isGmMode={false}
+        isBusy={false}
+        editingTurn={null}
+        neighborLocations={[]}
+        handleQuickExit={vi.fn()}
+        presentCharacters={[CHAR_MIRA]}
+        totalStagedOptionsCount={0}
+        showRouteControls={false}
+        routeMenuOpen={false}
+        setRouteMenuOpen={vi.fn()}
+        campaignRoutingMode="auto"
+        enabledRoutingRules={[]}
+        diceMode="auto"
+        setDiceMode={vi.fn()}
+        diceOverride=""
+        setDiceOverride={vi.fn()}
+        hasActiveGates={false}
+        handleCancelEdit={vi.fn()}
+        isStreaming={false}
+        isPhase4Running={false}
+        slashHardError={null}
+        partySlashWarning={null}
+        inputText=""
+        activeSlash={null}
+        onOpenProseGuidance={vi.fn()}
+      />
+    );
+    expect(footerHtml).toContain("composer-flyout-divider");
+    expect(footerHtml).toContain("Prose Guidance (Next Turn)…");
+
+    const inputHtml = renderToStaticMarkup(
+      <ComposerInputArea
+        textareaRef={{ current: null }}
+        isGmActive={false}
+        hasWhispers={false}
+        decomposedInput={{
+          raw_message: "",
+          public_text: "",
+          whispers: [],
+          whispers_by_character_id: {},
+          remote_whispers: [],
+          prose_guidance: null,
+          narrator_lines: [],
+        }}
+        handleRemoveMentionChip={vi.fn()}
+        mentionPickerOpen={false}
+        setMentionPickerOpen={vi.fn()}
+        mentionQuery=""
+        mentionMode="whisper"
+        allCampaignCharacters={[CHAR_MIRA]}
+        presentCharacterIds={[CHAR_MIRA.id]}
+        mentionSelectedIndex={0}
+        setMentionSelectedIndex={vi.fn()}
+        effectiveMentionItems={[]}
+        handleSelectMention={vi.fn()}
+        handleSelectNarratorFallback={vi.fn()}
+        slashPickerOpen={false}
+        slashPickerStage="command"
+        slashPickerItems={[]}
+        slashSelectedIndex={0}
+        activeSlashSpec={null}
+        activeSlash={null}
+        slashSyntaxHint={null}
+        effectiveSlashAvailability={{
+          presentCharacterCount: 1,
+          eligiblePartyInviteCount: 1,
+          inPlayerParty: false,
+          isEditingTurn: false,
+        }}
+        editingTurn={null}
+        totalStagedOptionsCount={0}
+        presentCharactersCount={1}
+        characterName={CHAR_MIRA.name}
+        inputText=""
+        setInputText={vi.fn()}
+        checkAndTriggerMention={vi.fn()}
+        activeTray="none"
+        setActiveTray={vi.fn()}
+        handleCancelEdit={vi.fn()}
+        handleSend={vi.fn()}
+        magicWand={{
+          status: "idle",
+          error: null,
+          canEnrich: false,
+          canRevert: false,
+          isDirtyAfterApply: false,
+          triggerEnrich: vi.fn(),
+          cancelEnrich: vi.fn(),
+          revert: vi.fn(),
+          dismissUndo: vi.fn(),
+          reset: vi.fn(),
+        }}
+        slashHardError={null}
+        partySlashWarning={null}
+        choiceSlashWarning={null}
+      />
+    );
+    expect(inputHtml).not.toContain("composer-mention-chips-strip");
+  });
+});

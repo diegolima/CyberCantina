@@ -15,8 +15,13 @@ import {
 } from "../../../types";
 import type { SlashCommandAvailabilityContext } from "../../../utils/slashCommands";
 import { DirectorChoicesDrawer } from "../DirectorChoicesDrawer";
+import {
+  ProseGuidanceCollapsedBar,
+  ProseGuidanceDrawer,
+} from "../ProseGuidanceDrawer";
 import { SlashHelpTray } from "../SlashHelpTray";
 import { formatStickyRouteStatusText } from "../routingHelpers";
+import type { ChatComposerProseGuidanceProps } from "./composerHelpers";
 import { PassTimeDrawer } from "./PassTimeDrawer";
 
 export interface ComposerDrawersProps {
@@ -61,6 +66,7 @@ export interface ComposerDrawersProps {
   releaseStickyPending?: boolean;
   onReleaseStickyRoute?: () => void;
   onUndoReleaseStickyRoute?: () => void;
+  proseGuidance?: ChatComposerProseGuidanceProps;
 }
 
 export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
@@ -95,6 +101,7 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
   releaseStickyPending = false,
   onReleaseStickyRoute,
   onUndoReleaseStickyRoute,
+  proseGuidance,
 }) => {
   if (isGmActive) {
     return null;
@@ -199,6 +206,22 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
         />
       )}
 
+      {/* Ephemeral Prose Guidance Slide-Up Drawer */}
+      {activeTray === "prose_guidance" && proseGuidance && (
+        <ProseGuidanceDrawer
+          entries={proseGuidance.entries}
+          totalChars={proseGuidance.totalChars}
+          notice={proseGuidance.notice}
+          onAddEntry={proseGuidance.onAddEntry}
+          onUpdateEntry={proseGuidance.onUpdateEntry}
+          onRemoveEntry={proseGuidance.onRemoveEntry}
+          onClearAll={proseGuidance.onClearAll}
+          onCollapse={proseGuidance.onCollapse}
+          onOpenMechanicsHelp={onOpenMechanicsHelp}
+          registerRowInputRef={proseGuidance.registerRowInputRef}
+        />
+      )}
+
       {/* Slash Commands /help Reference Tray */}
       {activeTray === "slash_help" && (
         <SlashHelpTray
@@ -207,6 +230,20 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
           onClose={() => setActiveTray("none")}
         />
       )}
+
+      {/* Conditional Collapsed Prose Guidance Bar (directly above .composer-card) */}
+      {activeTray !== "prose_guidance" &&
+        proseGuidance &&
+        proseGuidance.nonEmptyCount > 0 && (
+          <ProseGuidanceCollapsedBar
+            nonEmptyCount={proseGuidance.nonEmptyCount}
+            firstEntryPreview={proseGuidance.firstEntryPreview}
+            totalChars={proseGuidance.totalChars}
+            isPulsing={proseGuidance.isPulsing}
+            onExpand={proseGuidance.onExpand}
+            onClearAll={proseGuidance.onClearAll}
+          />
+        )}
 
       {/* Active Sticky Route Banner */}
       {!editingTurn && (activeStickyRouting || releaseStickyPending) && (

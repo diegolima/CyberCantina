@@ -10,10 +10,12 @@ import type {
   DiceMode,
   NarrativeMode,
   NeighborLocationView,
+  ProseGuidanceEntry,
   TurnNodeRecord,
 } from "../../../types";
 import { parseChoiceSlashCommand } from "../../../utils/choiceCommand";
 import { extractClientNarratorGuidance } from "../../../utils/mentions";
+import { cloneProseGuidanceEntries } from "../../../utils/proseGuidance";
 import { isPartySlashCommand } from "../../../utils/partyCommand";
 import { formatQuickExitMessage } from "../../../utils/partyHelpers";
 import {
@@ -74,6 +76,17 @@ export interface UseTurnSubmissionParams {
   worldTimestamp?: string | null;
   resetMagicWand: () => void;
   openGmTalk: (initialPrompt?: string | null) => void;
+  stagedProseGuidanceRef: React.MutableRefObject<ProseGuidanceEntry[]>;
+  stageInlineProseGuidance: (lines: readonly string[]) => {
+    addedCount: number;
+    duplicateCount: number;
+    limitReached: boolean;
+  };
+  clearStagedProseGuidance: () => void;
+  restoreStagedProseGuidance: (entries: readonly ProseGuidanceEntry[]) => void;
+  getMergedProseGuidanceForSend: (
+    inlineGuidance: string | null | undefined
+  ) => string | null;
 }
 
 export function useTurnSubmission({
@@ -122,6 +135,11 @@ export function useTurnSubmission({
   worldTimestamp = null,
   resetMagicWand,
   openGmTalk,
+  stagedProseGuidanceRef,
+  stageInlineProseGuidance,
+  clearStagedProseGuidance,
+  restoreStagedProseGuidance,
+  getMergedProseGuidanceForSend,
 }: UseTurnSubmissionParams) {
   const sendTurnWithRouting = (opts: CampaignTurnSendOptions) => {
     const routeOverrideRuleId =
@@ -165,13 +183,16 @@ export function useTurnSubmission({
       return;
     }
 
+    const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+    clearStagedProseGuidance();
+
     if (mode === "describe") {
       resetMagicWand();
       sendTurnWithRouting({
         userMessage: "[Describe the current scene]",
         diceMode: "disabled",
         narrativeMode: "describe",
-        ...(proseGuidance ? { proseGuidance } : {}),
+        ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
       });
     } else if (mode === "advance") {
       resetMagicWand();
@@ -190,7 +211,7 @@ export function useTurnSubmission({
           : directive || undefined,
         durationMinutes: targetWorldTimestamp ? null : (durationMinutes ?? null),
         targetWorldTimestamp: targetWorldTimestamp ?? null,
-        ...(proseGuidance ? { proseGuidance } : {}),
+        ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
       });
     } else if (mode === "complication") {
       resetMagicWand();
@@ -201,7 +222,7 @@ export function useTurnSubmission({
         diceMode: "disabled",
         narrativeMode: "complication",
         narratorDirective: directive || "An unexpected complication occurs",
-        ...(proseGuidance ? { proseGuidance } : {}),
+        ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
       });
     }
   };
@@ -217,6 +238,8 @@ export function useTurnSubmission({
       parsedDice = val;
     }
     const cleanFocus = focus?.trim() || "";
+    const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+    clearStagedProseGuidance();
     setActivePopover("none");
     setActiveTray("none");
     setMentionPickerOpen(false);
@@ -229,12 +252,17 @@ export function useTurnSubmission({
       manualDiceOverride: diceMode === "forced" ? parsedDice : null,
       searchAction: true,
       searchFocus: cleanFocus || null,
-      ...(proseGuidance ? { proseGuidance } : {}),
+      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
     });
   };
 
   const handleQuickExit = (nb: NeighborLocationView) => {
     if (isBusy) return;
+    const inlineGuidance = extractClientNarratorGuidance(
+      inputTextRef.current
+    ).proseGuidance;
+    const effectiveGuidance = getMergedProseGuidanceForSend(inlineGuidance);
+    clearStagedProseGuidance();
     setActivePopover("none");
     setActiveTray("none");
     setStagedChoices({});
@@ -257,18 +285,22 @@ export function useTurnSubmission({
         diceMode === "forced" && forcedVal && !isNaN(forcedVal)
           ? forcedVal
           : null,
+      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
     });
   };
 
   const handleSendCustomDirective = () => {
     const trimmed = customDirectiveText.trim();
     if (!trimmed || isBusy) return;
+    const effectiveGuidance = getMergedProseGuidanceForSend(null);
+    clearStagedProseGuidance();
     resetMagicWand();
     sendTurnWithRouting({
       userMessage: trimmed,
       diceMode: "disabled",
       narrativeMode: "custom",
       narratorDirective: trimmed,
+      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
     });
     setCustomDirectiveText("");
     setActiveTray("none");
@@ -290,6 +322,15 @@ export function useTurnSubmission({
       totalStagedOptionsCount === 0 &&
       activeSlash === null
     ) {
+      if (proseGuidance) {
+        const stageRes = stageInlineProseGuidance(proseGuidance.split("\n"));
+        if (!stageRes.limitReached) {
+          setMentionQuery("");
+          setMentionSelectedIndex(0);
+          resetSlashUiFields(true);
+        }
+        return;
+      }
       setSubmitSlashError(
         "Add an action or dialogue alongside @narrator:, or use /narrate for a Narrator-only turn."
       );
@@ -387,17 +428,22 @@ export function useTurnSubmission({
           const targetParentId = editingTurn
             ? editingTurn.parent_turn_id
             : undefined;
+          const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+          clearStagedProseGuidance();
           sendTurnWithRouting({
             userMessage: arg,
             parentTurnId: targetParentId,
             diceMode: "disabled",
             narrativeMode: "custom",
             narratorDirective: arg,
-            ...(proseGuidance ? { proseGuidance } : {}),
+            ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
           });
           stashedDraftRef.current = null;
           setEditingTurn(null);
         } else {
+          if (proseGuidance) {
+            stageInlineProseGuidance(proseGuidance.split("\n"));
+          }
           setActiveTray("custom_directive");
         }
         return;
@@ -432,13 +478,17 @@ export function useTurnSubmission({
       diceMode,
       diceOverride,
       stagedChoices,
+      stagedProseGuidance: cloneProseGuidanceEntries(
+        stagedProseGuidanceRef.current
+      ),
     };
 
     const restoreDraftIfEmpty = () => {
       if (
         !inputTextRef.current.trim() &&
         activeSlashRef.current === null &&
-        Object.keys(stagedChoicesRef.current).length === 0
+        Object.keys(stagedChoicesRef.current).length === 0 &&
+        stagedProseGuidanceRef.current.length === 0
       ) {
         setActiveSlash(draftSnapshot.activeSlash);
         setInputText(draftSnapshot.inputText);
@@ -446,8 +496,11 @@ export function useTurnSubmission({
         setDiceMode(draftSnapshot.diceMode);
         setDiceOverride(draftSnapshot.diceOverride);
         setStagedChoices(draftSnapshot.stagedChoices);
+        restoreStagedProseGuidance(draftSnapshot.stagedProseGuidance);
       }
     };
+
+    const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
 
     const sendPromise = narratorOpts.isNarrator
       ? sendTurnWithRouting({
@@ -457,7 +510,7 @@ export function useTurnSubmission({
           narrativeMode: narratorOpts.narrativeMode,
           narratorDirective: narratorOpts.narratorDirective || cleanRaw,
           durationMinutes: narratorOpts.durationMinutes,
-          ...(proseGuidance ? { proseGuidance } : {}),
+          ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
         })
       : sendTurnWithRouting({
           userMessage: cleanRaw,
@@ -468,7 +521,7 @@ export function useTurnSubmission({
           partyAction:
             partyCommandState.action ??
             (isEditMode ? editingTurn?.pre_turn?.party_action ?? null : null),
-          ...(proseGuidance ? { proseGuidance } : {}),
+          ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
         });
 
     void Promise.resolve(sendPromise).then((outcome) => {
@@ -482,6 +535,7 @@ export function useTurnSubmission({
     setDiceMode("auto");
     setDiceOverride("");
     setStagedChoices({});
+    clearStagedProseGuidance();
     setActiveTray("none");
     setMentionQuery("");
     setMentionSelectedIndex(0);

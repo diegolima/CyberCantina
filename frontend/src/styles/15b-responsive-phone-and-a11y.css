@@ -266,6 +266,14 @@
     min-width: 0;
   }
 
+  .prose-guidance-collapsed-preview {
+    display: none;
+  }
+
+  .prose-guidance-drawer-box {
+    padding: 8px 10px;
+  }
+
   .composer-popover-anchor {
     position: static;
   }
@@ -560,6 +568,9 @@ html[data-keyboard-open="true"] .composer-bar {
   .codex-mobile-topics-backdrop,
   .narrator-duration-picker,
   .choices-drawer-box,
+  .prose-guidance-drawer-box,
+  .prose-guidance-collapsed-bar,
+  .prose-guidance-collapsed-bar--pulse,
   .composer-editing-banner,
   .magic-wand-active-bar,
   .magic-wand-revert-bar,

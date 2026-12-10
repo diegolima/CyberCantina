@@ -5,6 +5,7 @@ import type {
   CharacterRecord,
   DiceMode,
   NarrativeMode,
+  ProseGuidanceEntry,
   TurnNodeRecord,
 } from "../../../types";
 import { MAX_CHOICE_LABEL_LENGTH, MAX_CHOICE_OPTIONS } from "../../../types";
@@ -16,6 +17,7 @@ export interface StashedComposerDraft {
   diceMode: DiceMode;
   diceOverride: string;
   stagedChoices: Record<string, CharacterChoiceSet>;
+  stagedProseGuidance: ProseGuidanceEntry[];
 }
 
 export function buildPresentCharacters(
