@@ -16,6 +16,7 @@ import {
   hasStagedProseGuidanceHint,
   joinProseGuidanceEntries,
   mergeProseGuidanceForSend,
+  proseGuidanceEntriesFromSavedTurn,
   proseGuidanceEntriesFromText,
   pruneEmptyProseGuidanceEntries,
   stripAutoGuidanceLinesForEdit,
@@ -308,5 +309,55 @@ describe("proseGuidance pure helpers", () => {
       null
     );
     expect(emptyGuidancePayload.applied_prose_hints).toBeUndefined();
+
+    // proseGuidanceEntriesFromSavedTurn restores manual diagnostic attribution (including >200-char truncated lines)
+    // while consuming each matched record at most once for duplicate lines
+    const longEditedHint =
+      "Vary physical beats instead of repeating breath cues; keep dialogue crisp, concrete, and reactive to room lighting and nearby sounds across every exchange without stalling the scene momentum at all " +
+      "plus extra trailing specificity beyond two hundred chars.";
+    expect(longEditedHint.length).toBeGreaterThan(200);
+    const hydratedEdit = proseGuidanceEntriesFromSavedTurn(
+      `Vary imagery instead of reusing 'static hummed'.\nVary imagery instead of reusing 'static hummed'.\n${longEditedHint}\nFreeform line.`,
+      [
+        {
+          hint_id: "phrase:static_hummed",
+          category: "phrase",
+          target_term: "static hummed",
+          label: "'static hummed' (4x)",
+          hint_text: "Vary imagery instead of reusing 'static hummed'.",
+          source: "manual",
+          avoided_on_turn: true,
+        },
+        {
+          hint_id: "mannerism:breath_exhale",
+          category: "mannerism",
+          target_term: "Breath & Sigh Tics",
+          label: "Breath & Sigh Tics",
+          hint_text: longEditedHint.slice(0, 200),
+          source: "manual",
+          avoided_on_turn: false,
+        },
+        {
+          hint_id: "opener:she_felt",
+          category: "opener",
+          target_term: "she felt",
+          label: "Opener 'she felt'",
+          hint_text: "Auto hint that should be ignored",
+          source: "auto",
+          avoided_on_turn: true,
+        },
+      ]
+    );
+    expect(hydratedEdit).toHaveLength(4);
+    expect(hydratedEdit[0].diagnosticHintId).toBe("phrase:static_hummed");
+    expect(hydratedEdit[0].category).toBe("phrase");
+    expect(hydratedEdit[0].targetTerm).toBe("static hummed");
+    expect(hydratedEdit[0].label).toBe("'static hummed' (4x)");
+    // Duplicate line must not consume the same record twice
+    expect(hydratedEdit[1].diagnosticHintId).toBeUndefined();
+    // >200-char manual line matches truncated 200-char hint_text
+    expect(hydratedEdit[2].diagnosticHintId).toBe("mannerism:breath_exhale");
+    expect(hydratedEdit[2].category).toBe("mannerism");
+    expect(hydratedEdit[3].diagnosticHintId).toBeUndefined();
   });
 });

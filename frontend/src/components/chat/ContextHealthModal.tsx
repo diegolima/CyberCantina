@@ -933,6 +933,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
               leafTurnId={
                 inspectedTurn?.id ?? bundle?.campaign.active_leaf_turn_id ?? null
               }
+              telemetry={telemetry}
               composerInputText={composerInputText}
               onInsertNarratorHint={onInsertNarratorHint}
               onApplyTopNarratorHints={onApplyTopNarratorHints}

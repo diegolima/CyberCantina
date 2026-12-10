@@ -21,6 +21,7 @@ export interface ProseAutoModeBarProps {
   activeAutoCount: number;
   snoozedHints: readonly ProseAutoSnoozeRecord[];
   activeDepth: number;
+  selectedWindow?: number;
   isUpdating?: boolean;
   onToggleAutoMode?: (enabled: boolean) => void;
   onChangeSensitivity?: (sensitivity: ProseAutoSensitivity) => void;
@@ -33,6 +34,7 @@ export const ProseAutoModeBar: React.FC<ProseAutoModeBarProps> = ({
   activeAutoCount,
   snoozedHints,
   activeDepth,
+  selectedWindow,
   isUpdating = false,
   onToggleAutoMode,
   onChangeSensitivity,
@@ -82,6 +84,13 @@ export const ProseAutoModeBar: React.FC<ProseAutoModeBarProps> = ({
         </div>
 
         <div className="prose-auto-bar-right">
+          {autoModeEnabled &&
+            selectedWindow !== undefined &&
+            selectedWindow !== 20 && (
+              <span className="prose-auto-window-note">
+                Auto Mode stages hints from the trailing 20 turns
+              </span>
+            )}
           {autoModeEnabled && (
             <span className="prose-auto-active-count">
               {activeAutoCount}/3 active

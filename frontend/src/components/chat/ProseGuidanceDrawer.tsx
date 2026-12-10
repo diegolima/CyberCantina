@@ -102,6 +102,7 @@ export interface ProseGuidanceDrawerProps {
   totalChars: number;
   notice?: string | null;
   autoModeEnabled?: boolean;
+  autoModePausedForEdit?: boolean;
   onAddEntry: () => void;
   onUpdateEntry: (id: string, text: string) => void;
   onRemoveEntry: (id: string) => void;
@@ -118,6 +119,7 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
   totalChars,
   notice = null,
   autoModeEnabled = false,
+  autoModePausedForEdit = false,
   onAddEntry,
   onUpdateEntry,
   onRemoveEntry,
@@ -158,6 +160,11 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
         </div>
 
         <div className="prose-guidance-drawer-actions">
+          {autoModePausedForEdit && (
+            <span className="prose-guidance-paused-note">
+              Auto paused while editing
+            </span>
+          )}
           {onToggleAutoMode && (
             <button
               type="button"

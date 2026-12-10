@@ -12,6 +12,7 @@ import type {
   CharacterWhisper,
   LiveStreamState,
   MechanicsTopicId,
+  ModelProfile,
   ModelRoutingConfig,
   Phase3TurnProgress,
   Phase4TurnProgress,
@@ -88,6 +89,7 @@ export interface ChatStageProps {
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
   contextHealthRequest?: { tab: ContextHealthTab; nonce: number } | null;
   memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };
+  actorProfile?: ModelProfile | null;
   routingConfig?: ModelRoutingConfig | null;
   onUpdateCampaignRoutingMode?: (
     mode: CampaignRoutingMode,

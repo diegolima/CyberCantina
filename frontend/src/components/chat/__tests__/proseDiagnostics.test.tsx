@@ -13,9 +13,12 @@ import { ContextHealthProseTab } from "../ContextHealthProseTab";
 import { LiveStreamingTurnCard } from "../LiveStreamingTurnCard";
 import { ProseGuidancePill } from "../ProseGuidancePill";
 import { ProseVarietyPill } from "../ProseVarietyPill";
+import { ProseAutoModeBar } from "../proseDiagnostics/ProseAutoModeBar";
+import { ProseGuidanceImpactPanel } from "../proseDiagnostics/ProseGuidanceImpactPanel";
 import {
   applyTopNarratorHints,
   formatTurnDepthSummary,
+  resolveActorSamplerCta,
 } from "../proseDiagnosticsHelpers";
 import { PROSE_GUIDANCE_MAX_CHARS } from "../../../utils/mentions";
 
@@ -412,6 +415,10 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
           autoModeEnabled: true,
           autoSensitivity: "balanced",
           activeAutoHintIds: new Set(["mannerism:breath_exhale"]),
+          actorSamplerContext: {
+            providerType: "openai_compat",
+            model: "llama-3.3-70b",
+          },
           onToggleAutoMode: vi.fn(),
           onChangeSensitivity: vi.fn(),
           onUnmuteSnooze: vi.fn(),
@@ -651,5 +658,157 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
       />
     );
     expect(liveHtml).toContain("Auto prose guidance");
+  });
+
+  it("renders capability-aware Impact Panel CTAs, elevated Auto opt-in, and 20-turn Auto window note", () => {
+    const lowEffectImpact = [
+      {
+        hint_id: "phrase:static_hummed",
+        category: "phrase" as const,
+        label: "'static hummed'",
+        target_term: "static hummed",
+        source: "manual" as const,
+        status: "cooldown" as const,
+        verdict: "low_effect" as const,
+        before_hits: 2,
+        before_turns: 3,
+        after_hits: 3,
+        after_turns: 3,
+        guided_turn_depths: [2, 3, 4],
+        hit_while_guided_depths: [2, 3, 4],
+        cooldown_remaining_turns: 4,
+      },
+    ];
+
+    // 1. Unknown context -> neutral "Actor Samplers" fallback (no false DRY/XTC claim)
+    const unknownHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidanceImpactPanel impacts={lowEffectImpact} onOpenSettings={vi.fn()} />
+    );
+    expect(unknownHtml).toContain("Actor Samplers");
+    expect(unknownHtml).not.toContain("DRY/XTC");
+
+    // 2. Ollama native -> "Tune Actor Samplers"
+    const ollamaHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidanceImpactPanel
+        impacts={lowEffectImpact}
+        onOpenSettings={vi.fn()}
+        actorSamplerContext={{ providerType: "ollama", model: "qwen2.5:14b" }}
+      />
+    );
+    expect(ollamaHtml).toContain("Tune Actor Samplers");
+
+    // 3. Probed Claude on OpenRouter (0 repetition parameters) -> Enable Auto Mode / Try Strict / muted note
+    const claudeAutoOffHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidanceImpactPanel
+        impacts={lowEffectImpact}
+        onOpenSettings={vi.fn()}
+        onEnableAutoMode={vi.fn()}
+        actorSamplerContext={{
+          providerType: "openrouter",
+          model: "anthropic/claude-3.7-sonnet",
+          supportedParameters: ["temperature", "max_tokens"],
+        }}
+        autoModeEnabled={false}
+      />
+    );
+    expect(claudeAutoOffHtml).toContain("Enable Auto Mode");
+    expect(claudeAutoOffHtml).not.toContain("Try Actor Samplers (DRY/XTC)");
+    expect(claudeAutoOffHtml).not.toContain("Tune Actor Samplers");
+
+    const claudeBalancedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidanceImpactPanel
+        impacts={lowEffectImpact}
+        onOpenSettings={vi.fn()}
+        onUpgradeAutoSensitivity={vi.fn()}
+        actorSamplerContext={{
+          providerType: "openrouter",
+          model: "anthropic/claude-3.7-sonnet",
+          supportedParameters: ["temperature", "max_tokens"],
+        }}
+        autoModeEnabled={true}
+        autoSensitivity="balanced"
+      />
+    );
+    expect(claudeBalancedHtml).toContain("Try Strict Auto Mode");
+
+    const claudeStrictHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidanceImpactPanel
+        impacts={lowEffectImpact}
+        onOpenSettings={vi.fn()}
+        actorSamplerContext={{
+          providerType: "openrouter",
+          model: "anthropic/claude-3.7-sonnet",
+          supportedParameters: ["temperature", "max_tokens"],
+        }}
+        autoModeEnabled={true}
+        autoSensitivity="strict"
+      />
+    );
+    expect(claudeStrictHtml).toContain(
+      "Active model ignores repetition samplers — adjust temperature or prompt"
+    );
+    expect(claudeStrictHtml).toContain("Model Settings");
+
+    // 4. Unprobed Claude (supportedParameters: null) -> falls through cleanly without Tune/DRY/XTC
+    const unprobedClaudeAction = resolveActorSamplerCta({
+      actorContext: {
+        providerType: "openrouter",
+        model: "anthropic/claude-3.7-sonnet",
+        supportedParameters: null,
+      },
+      autoModeEnabled: false,
+      autoSensitivity: "balanced",
+      hasOnOpenSettings: true,
+      hasOnEnableAutoMode: true,
+      hasOnUpgradeSensitivity: true,
+    });
+    expect(unprobedClaudeAction).toEqual({
+      kind: "enable_auto",
+      label: "Enable Auto Mode",
+    });
+
+    // 5. Elevated status + Auto Off in ContextHealthProseTab renders 1-click Enable Auto Mode callout
+    const elevatedCalloutHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        proseVarietyAuto={{
+          autoModeEnabled: false,
+          autoSensitivity: "balanced",
+          onToggleAutoMode: vi.fn(),
+        }}
+        initialDiagnostics={SAMPLE_ELEVATED_REPORT}
+      />
+    );
+    expect(elevatedCalloutHtml).toContain("prose-auto-elevated-callout");
+    expect(elevatedCalloutHtml).toContain("Enable Auto Mode");
+
+    // 6. ProseAutoModeBar displays trailing 20-turn note only when selectedWindow !== 20
+    const window10Html = ReactDOMServer.renderToStaticMarkup(
+      <ProseAutoModeBar
+        autoModeEnabled={true}
+        autoSensitivity="balanced"
+        activeAutoCount={1}
+        snoozedHints={[]}
+        activeDepth={10}
+        selectedWindow={10}
+      />
+    );
+    expect(window10Html).toContain(
+      "Auto Mode stages hints from the trailing 20 turns"
+    );
+
+    const window20Html = ReactDOMServer.renderToStaticMarkup(
+      <ProseAutoModeBar
+        autoModeEnabled={true}
+        autoSensitivity="balanced"
+        activeAutoCount={1}
+        snoozedHints={[]}
+        activeDepth={20}
+        selectedWindow={20}
+      />
+    );
+    expect(window20Html).not.toContain(
+      "Auto Mode stages hints from the trailing 20 turns"
+    );
   });
 });

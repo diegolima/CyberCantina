@@ -213,6 +213,7 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
           totalChars={proseGuidance.totalChars}
           notice={proseGuidance.notice}
           autoModeEnabled={proseGuidance.autoModeEnabled}
+          autoModePausedForEdit={proseGuidance.autoModePausedForEdit}
           onAddEntry={proseGuidance.onAddEntry}
           onUpdateEntry={proseGuidance.onUpdateEntry}
           onRemoveEntry={proseGuidance.onRemoveEntry}

@@ -677,3 +677,46 @@ def test_gentle_recency_gate_breaker_recovery_impacts_and_validation(
         },
     )
     assert too_many.status_code == 422
+
+
+def test_turn_trend_retains_resolved_tracked_patterns_and_ignores_diversity() -> None:
+    """Verify W9: resolved applied_prose_hints keep pre-resolution hit bars in turn_trend."""
+    t0 = _turn("t0", 0, "Seed.")
+    resolved_hint = AppliedProseHintRecord(
+        hint_id="mannerism:jaw_tension",
+        category="mannerism",
+        target_term="Jaw & Knuckle Tension",
+        label="Jaw & Knuckle Tension",
+        hint_text="Use varied body-language reactions.",
+        source="manual",
+        avoided_on_turn=True,
+    )
+    diversity_hint = AppliedProseHintRecord(
+        hint_id="diversity:low_mattr",
+        category="diversity",
+        target_term="vocabulary",
+        label="Low lexical variety",
+        hint_text="Use crisper verbs.",
+        source="manual",
+        avoided_on_turn=None,
+    )
+    turns = [
+        t0,
+        _turn("t1", 1, "Her jaw tightened as she waited."),
+        _turn("t2", 2, "She stepped into the hallway quietly.", applied_hints=[resolved_hint, diversity_hint]),
+        _turn("t3", 3, "Rain tapped steadily against the windowpane."),
+        _turn("t4", 4, "A kettle hissed softly near the hearth."),
+        _turn("t5", 5, "Footsteps echoed along the stone corridor."),
+    ]
+    # Window=5 covers t1..t5: only 1 hit in t1 (<2 turns), so jaw_tension is NOT an active finding anymore,
+    # yet its tracked hint in t2 must keep t1's pre-resolution hit bar visible while status stays "resolved".
+    report = analyze_campaign_prose(_bundle(turns, auto_enabled=False), window=5)
+    assert report.mannerism_hits == []
+    impact_map = {item.hint_id: item for item in report.guidance_impacts}
+    assert "mannerism:jaw_tension" in impact_map
+    assert impact_map["mannerism:jaw_tension"].status == "resolved"
+    trend_by_depth = {pt.depth_index: pt for pt in report.turn_trend}
+    assert trend_by_depth[1].hit_count >= 1
+    assert trend_by_depth[2].hit_count == 0
+    assert trend_by_depth[3].hit_count == 0
+

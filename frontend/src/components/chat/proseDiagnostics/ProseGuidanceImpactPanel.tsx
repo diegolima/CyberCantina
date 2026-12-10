@@ -1,21 +1,50 @@
 import React from "react";
-import { Settings } from "lucide-react";
-import type { ProseFindingImpactItem } from "../../../types";
+import { Settings, Sparkles } from "lucide-react";
+import type {
+  ProseAutoSensitivity,
+  ProseFindingImpactItem,
+} from "../../../types";
 import {
+  type ActorSamplerContext,
   formatBeforeAfterRate,
   getImpactStatusLabel,
   getImpactVerdictMeta,
+  resolveActorSamplerCta,
 } from "../proseDiagnosticsHelpers";
 
 export interface ProseGuidanceImpactPanelProps {
   impacts: readonly ProseFindingImpactItem[];
   onOpenSettings?: () => void;
+  actorSamplerContext?: ActorSamplerContext | null;
+  autoModeEnabled?: boolean;
+  autoSensitivity?: ProseAutoSensitivity;
+  isUpdatingAutoSettings?: boolean;
+  onEnableAutoMode?: () => void;
+  onUpgradeAutoSensitivity?: () => void;
 }
 
 export const ProseGuidanceImpactPanel: React.FC<
   ProseGuidanceImpactPanelProps
-> = ({ impacts, onOpenSettings }) => {
+> = ({
+  impacts,
+  onOpenSettings,
+  actorSamplerContext = null,
+  autoModeEnabled = false,
+  autoSensitivity = "balanced",
+  isUpdatingAutoSettings = false,
+  onEnableAutoMode,
+  onUpgradeAutoSensitivity,
+}) => {
   if (!impacts || impacts.length === 0) return null;
+
+  const lowEffectCta = resolveActorSamplerCta({
+    actorContext: actorSamplerContext,
+    autoModeEnabled,
+    autoSensitivity,
+    hasOnOpenSettings: Boolean(onOpenSettings),
+    hasOnEnableAutoMode: Boolean(onEnableAutoMode),
+    hasOnUpgradeSensitivity: Boolean(onUpgradeAutoSensitivity),
+  });
 
   return (
     <div className="prose-impact-section">
@@ -62,15 +91,56 @@ export const ProseGuidanceImpactPanel: React.FC<
                     {item.guided_turn_depths.length === 1 ? "" : "s"}
                   </span>
                 )}
-                {item.verdict === "low_effect" && onOpenSettings && (
-                  <button
-                    type="button"
-                    className="prose-impact-samplers-btn"
-                    onClick={onOpenSettings}
-                  >
-                    <Settings size={11} aria-hidden="true" />
-                    <span>Try Actor Samplers (DRY/XTC)</span>
-                  </button>
+                {item.verdict === "low_effect" && lowEffectCta && (
+                  <>
+                    {lowEffectCta.kind === "open_settings" && onOpenSettings && (
+                      <button
+                        type="button"
+                        className="prose-impact-samplers-btn"
+                        onClick={onOpenSettings}
+                      >
+                        <Settings size={11} aria-hidden="true" />
+                        <span>{lowEffectCta.label}</span>
+                      </button>
+                    )}
+                    {lowEffectCta.kind === "enable_auto" && onEnableAutoMode && (
+                      <button
+                        type="button"
+                        className="prose-impact-samplers-btn"
+                        disabled={isUpdatingAutoSettings}
+                        onClick={onEnableAutoMode}
+                      >
+                        <Sparkles size={11} aria-hidden="true" />
+                        <span>{lowEffectCta.label}</span>
+                      </button>
+                    )}
+                    {lowEffectCta.kind === "upgrade_sensitivity" &&
+                      onUpgradeAutoSensitivity && (
+                        <button
+                          type="button"
+                          className="prose-impact-samplers-btn"
+                          disabled={isUpdatingAutoSettings}
+                          onClick={onUpgradeAutoSensitivity}
+                        >
+                          <Sparkles size={11} aria-hidden="true" />
+                          <span>{lowEffectCta.label}</span>
+                        </button>
+                      )}
+                    {lowEffectCta.kind === "unsupported_note" && (
+                      <span className="prose-impact-unsupported-note">
+                        <span>{lowEffectCta.label}</span>
+                        {lowEffectCta.settingsActionLabel && onOpenSettings && (
+                          <button
+                            type="button"
+                            className="prose-impact-settings-link"
+                            onClick={onOpenSettings}
+                          >
+                            {lowEffectCta.settingsActionLabel}
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>

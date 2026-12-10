@@ -256,8 +256,23 @@ def build_turn_trend_and_impacts(
     )
 
     window_turn_depths = [t.depth_index for t in turns]
+    finding_ids = {hid for _, hid, _ in patterns}
+    trend_patterns = list(patterns)
+    trend_ids = set(finding_ids)
+    for turn in turns:
+        for h in turn.pre_turn.applied_prose_hints or []:
+            if h.category not in ("mannerism", "phrase", "opener"):
+                continue
+            if h.hint_id in trend_ids:
+                continue
+            term = h.target_term.strip()
+            if not term:
+                _, term = _infer_category_and_term(h.hint_id, {})
+            trend_patterns.append((h.category, h.hint_id, term))
+            trend_ids.add(h.hint_id)
+
     trend, rolling_mattrs = _build_turn_trend(
-        turns=turns, sent_map=sent_map, token_map=token_map, patterns=patterns
+        turns=turns, sent_map=sent_map, token_map=token_map, patterns=trend_patterns
     )
     meta = _collect_impact_metadata(
         turns=turns,
@@ -269,7 +284,6 @@ def build_turn_trend_and_impacts(
 
     active_auto_ids = {h.hint_id for h in active_auto_hints}
     snoozed_ids = {s.hint_id for s in snoozed_hints}
-    finding_ids = {hid for _, hid, _ in patterns}
 
     def _turn_has_hit(idx: int, cat: DiagnosticCategory, hid: str, term: str) -> bool:
         if cat == "diversity":

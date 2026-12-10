@@ -20,7 +20,7 @@ import {
   getMaxLengthForProseGuidanceRow,
   joinProseGuidanceEntries,
   mergeProseGuidanceForSend,
-  proseGuidanceEntriesFromText,
+  proseGuidanceEntriesFromSavedTurn,
   pruneEmptyProseGuidanceEntries,
 } from "../../../utils/proseGuidance";
 import type { ChatComposerProseGuidanceProps } from "../composer/composerHelpers";
@@ -32,6 +32,7 @@ export interface UseProseGuidanceStateParams {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   autoEntries?: ProseGuidanceEntry[];
   autoModeEnabled?: boolean;
+  autoModePausedForEdit?: boolean;
   onToggleAutoMode?: (enabled: boolean) => void;
   onOpenProseVariety?: () => void;
   onSnoozeAutoHint?: (hintId: string, label?: string) => void;
@@ -49,6 +50,7 @@ export function useProseGuidanceState({
   textareaRef,
   autoEntries = [],
   autoModeEnabled = false,
+  autoModePausedForEdit = false,
   onToggleAutoMode,
   onOpenProseVariety,
   onSnoozeAutoHint,
@@ -295,13 +297,13 @@ export function useProseGuidanceState({
   }, [commitManualEntries, commitPromotedAutoIds, onSnoozeAutoHints, setActiveTray]);
 
   const hydrateFromGuidance = useCallback(
-    (guidance: string | null | undefined) => {
+    (
+      guidance: string | null | undefined,
+      appliedHints?: readonly AppliedProseHintRecord[] | null
+    ) => {
       commitPromotedAutoIds([]);
       commitManualEntries(
-        proseGuidanceEntriesFromText(guidance).map((entry) => ({
-          ...entry,
-          source: "manual",
-        }))
+        proseGuidanceEntriesFromSavedTurn(guidance, appliedHints)
       );
       setNotice(null);
     },
@@ -457,6 +459,7 @@ export function useProseGuidanceState({
       nonEmptyCount,
       autoCount,
       autoModeEnabled,
+      autoModePausedForEdit,
       firstEntryPreview,
       totalChars,
       isPulsing,
@@ -479,6 +482,7 @@ export function useProseGuidanceState({
       nonEmptyCount,
       autoCount,
       autoModeEnabled,
+      autoModePausedForEdit,
       firstEntryPreview,
       totalChars,
       isPulsing,

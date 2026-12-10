@@ -63,6 +63,68 @@ export function proseGuidanceEntriesFromText(
     .map((line) => createProseGuidanceEntry(line));
 }
 
+/**
+ * Hydrate saved manual ProseGuidanceEntry rows for Edit Last Turn while restoring
+ * structured diagnostic attribution from `appliedHints` (including lines >200 chars).
+ */
+export function proseGuidanceEntriesFromSavedTurn(
+  guidance: string | null | undefined,
+  appliedHints?: readonly AppliedProseHintRecord[] | null
+): ProseGuidanceEntry[] {
+  const entries = proseGuidanceEntriesFromText(guidance).map((entry) => ({
+    ...entry,
+    source: "manual" as const,
+  }));
+  if (entries.length === 0 || !appliedHints || appliedHints.length === 0) {
+    return entries;
+  }
+
+  const manualHints = appliedHints.filter(
+    (h) => h.source !== "auto" && h.hint_text.trim().length > 0
+  );
+  if (manualHints.length === 0) return entries;
+
+  const queueByText = new Map<string, AppliedProseHintRecord[]>();
+  for (const rec of manualHints) {
+    const key = normalizeNarratorHintText(rec.hint_text).toLowerCase();
+    if (!key) continue;
+    const bucket = queueByText.get(key);
+    if (bucket) {
+      bucket.push(rec);
+    } else {
+      queueByText.set(key, [rec]);
+    }
+  }
+
+  const takeMatch = (line: string): AppliedProseHintRecord | undefined => {
+    const exactKey = normalizeNarratorHintText(line).toLowerCase();
+    const exactBucket = exactKey ? queueByText.get(exactKey) : undefined;
+    if (exactBucket && exactBucket.length > 0) {
+      return exactBucket.shift();
+    }
+    if (line.length > 200) {
+      const truncKey = normalizeNarratorHintText(line.slice(0, 200)).toLowerCase();
+      const truncBucket = truncKey ? queueByText.get(truncKey) : undefined;
+      if (truncBucket && truncBucket.length > 0) {
+        return truncBucket.shift();
+      }
+    }
+    return undefined;
+  };
+
+  return entries.map((entry) => {
+    const matched = takeMatch(entry.text);
+    if (!matched) return entry;
+    return {
+      ...entry,
+      diagnosticHintId: matched.hint_id,
+      category: matched.category,
+      targetTerm: matched.target_term,
+      label: matched.label,
+    };
+  });
+}
+
 /** Join non-empty entries with newlines and enforce PROSE_GUIDANCE_MAX_CHARS. */
 export function joinProseGuidanceEntries(
   entries: readonly ProseGuidanceEntry[]

@@ -567,3 +567,56 @@ def test_prose_diagnostics_rootless_campaign_runtime_error_handling(
         params={"leaf_turn_id": "t_missing"},
     )
     assert res_with_leaf.status_code == 404
+
+
+def test_affective_lexical_emitters_never_collide_with_slop_lexicon() -> None:
+    """Verify W1: PAD disposition, outward demeanor, and composure directives avoid mannerism clichés."""
+    from app.engine.affective.lexical import (
+        _describe_composure_directive,
+        describe_outward_demeanor,
+        describe_pad_disposition,
+    )
+    from app.services.prose_diagnostics_core import extract_turn_sentences_and_tokens
+    from app.services.prose_diagnostics_lexicon import VARIANT_INDEX, VARIANT_LENGTHS
+
+    forbidden_substrings = (
+        "jaw clenched",
+        "steady gaze",
+        "eyes darting",
+        "shoulders tense",
+        "measured",
+        "deliberate",
+        "unreadable",
+    )
+    vals = (-0.8, -0.35, 0.0, 0.35, 0.8)
+    arousals = (0.1, 0.4, 0.6, 0.85)
+    doms = (-0.6, 0.0, 0.3, 0.7)
+    composures = (0.1, 0.25, 0.5, 0.85)
+
+    for v in vals:
+        for a in arousals:
+            for d in doms:
+                short_label, full_disp = describe_pad_disposition(v, a, d)
+                for c in composures:
+                    demeanor = describe_outward_demeanor(
+                        valence=v,
+                        arousal=a,
+                        dominance=d,
+                        composure=c,
+                        short_mood_label=short_label,
+                    )
+                    comp_line = _describe_composure_directive(c, a)
+                    for text in (short_label, full_disp, demeanor, comp_line):
+                        lowered = text.lower()
+                        for bad in forbidden_substrings:
+                            assert bad not in lowered, f"Forbidden '{bad}' in {text!r}"
+                        sent_entries, _ = extract_turn_sentences_and_tokens(text)
+                        for _, tokens in sent_entries:
+                            for idx in range(len(tokens)):
+                                for v_len in VARIANT_LENGTHS:
+                                    if idx + v_len <= len(tokens):
+                                        window = tuple(tokens[idx : idx + v_len])
+                                        assert window not in VARIANT_INDEX, (
+                                            f"Lexicon collision {window} in {text!r}"
+                                        )
+

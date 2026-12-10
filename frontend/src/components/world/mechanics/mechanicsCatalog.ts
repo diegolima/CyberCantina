@@ -1193,13 +1193,13 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      `When Mild or Elevated repetition is detected (or Auto Mode is active), a compact Prose Variety pill appears beside Context Health in the header—click it to jump straight to Context Health → Prose Variety (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}).`,
-      `Toggle Auto Mode (Gentle / Balanced / Strict) in Prose Variety or the Prose Guidance drawer to automatically stage up to 3 top offenders (≤ 400 chars out of ${PROSE_GUIDANCE_MAX_CHARS}) and release them once clean; click × to snooze a pattern for 10 turns or edit an Auto row to customize it.`,
-      `Inspect the Branch Trend chart, per-finding Turn Presence dots, Guidance Impact Ledger (Effective / Improving / Low Effect / Evaluating), and TurnCard pill outcomes (✓ avoided / ↻ still appeared) to see whether hints worked.`,
+      `When Mild or Elevated repetition is detected (or Auto Mode is active), a compact Prose Variety pill appears beside Context Health in the header—click it to jump straight to Context Health → Prose Variety (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}), including a 1-click Enable Auto Mode callout whenever repetition reaches Elevated.`,
+      `Toggle Auto Mode (Gentle / Balanced / Strict) in Prose Variety or the Prose Guidance drawer to automatically stage up to 3 top offenders from the trailing 20 turns (≤ 400 chars out of ${PROSE_GUIDANCE_MAX_CHARS}) and release them once clean; click × to snooze a pattern for 10 turns or edit an Auto row to customize it.`,
+      `Inspect the Branch Trend chart (which retains historical hit bars for resolved tracked patterns), per-finding Turn Presence dots, capability-aware Guidance Impact Ledger (Effective / Improving / Low Effect / Evaluating), and TurnCard pill outcomes (✓ avoided / ↻ still appeared) to see whether hints worked.`,
     ],
     effectOnPlay: [
       "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers—and keeps Zone 1–3 KV-cache prefixes untouched.",
-      "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically; a 4-turn circuit breaker cools down stubborn patterns for 5 turns and nudges you toward Actor Samplers.",
+      "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically; a 4-turn circuit breaker cools down stubborn patterns for 5 turns and offers provider-aware next steps (DRY/XTC samplers where supported, or Auto Mode / prompt adjustments on closed cloud models).",
     ],
     underTheHood: {
       summary:

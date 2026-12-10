@@ -360,6 +360,11 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           }}
           contextHealthRequest={shellModals.contextHealthRequest}
           memoryConfig={auth.appSettings?.memory_config}
+          actorProfile={
+            auth.profileModels?.effective_actor_profile ??
+            auth.appSettings?.actor_profile ??
+            null
+          }
           routingConfig={auth.profileModels?.effective_model_routing ?? null}
           onUpdateCampaignRoutingMode={turnActions.handleUpdateCampaignRoutingMode}
           onPatchCampaignWorldSettings={turnActions.handleUpdateCampaignWorldSettings}

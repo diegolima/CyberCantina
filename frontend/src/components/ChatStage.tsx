@@ -82,6 +82,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onRequestCloseChapter,
   contextHealthRequest = null,
   memoryConfig,
+  actorProfile = null,
   routingConfig = null,
   onUpdateCampaignRoutingMode,
   onPatchCampaignWorldSettings,
@@ -252,8 +253,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setActiveTray,
     inputTextRef,
     textareaRef,
-    autoEntries: proseVarietyAuto.autoEntries,
+    autoEntries: editingTurn ? [] : proseVarietyAuto.autoEntries,
     autoModeEnabled: proseVarietyAuto.autoModeEnabled,
+    autoModePausedForEdit: Boolean(editingTurn && proseVarietyAuto.autoModeEnabled),
     onToggleAutoMode: (enabled) => {
       void proseVarietyAuto.toggleAutoMode(enabled);
     },
@@ -752,6 +754,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           activeAutoHintIds: proseVarietyAuto.activeAutoHintIds,
           isUpdatingSettings: proseVarietyAuto.isUpdatingSettings,
           diagnosticsRefreshNonce: proseVarietyAuto.diagnosticsRefreshNonce,
+          actorProfile,
           onToggleAutoMode: (enabled) => {
             void proseVarietyAuto.toggleAutoMode(enabled);
           },

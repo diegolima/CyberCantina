@@ -1,12 +1,15 @@
 import type {
+  ProseAutoSensitivity,
   ProseDiagnosticSeverity,
   ProseDiagnosticsStatus,
   ProseFindingImpactItem,
   ProseImpactStatus,
   ProseImpactVerdict,
   ProseTurnTrendPoint,
+  ProviderType,
 } from "../../types";
 import { appendNarratorGuidanceHint } from "../../utils/mentions";
+import { getSamplerCapabilities } from "../../utils/samplerPresets";
 
 export const PROSE_DIAGNOSTICS_WINDOWS = [10, 20, 35] as const;
 
@@ -174,4 +177,95 @@ export function applyTopNarratorHints(
   }
 
   return { nextText: cursorText, addedCount, duplicateCount, limitReached };
+}
+
+export interface ActorSamplerContext {
+  providerType?: ProviderType | null;
+  model?: string;
+  protocol?: "ollama_native" | "openai_compat" | null;
+  supportedParameters?: readonly string[] | null;
+}
+
+export type ActorSamplerCtaAction =
+  | { kind: "open_settings"; label: string }
+  | { kind: "enable_auto"; label: string }
+  | { kind: "upgrade_sensitivity"; label: string }
+  | { kind: "unsupported_note"; label: string; settingsActionLabel?: string };
+
+/** Resolve capability-aware Impact Panel action for low-effect guidance rows. */
+export function resolveActorSamplerCta(opts: {
+  actorContext?: ActorSamplerContext | null;
+  autoModeEnabled: boolean;
+  autoSensitivity: ProseAutoSensitivity;
+  hasOnOpenSettings: boolean;
+  hasOnEnableAutoMode: boolean;
+  hasOnUpgradeSensitivity: boolean;
+}): ActorSamplerCtaAction | null {
+  const {
+    actorContext,
+    autoModeEnabled,
+    autoSensitivity,
+    hasOnOpenSettings,
+    hasOnEnableAutoMode,
+    hasOnUpgradeSensitivity,
+  } = opts;
+  if (
+    !actorContext ||
+    (!actorContext.providerType && !actorContext.model?.trim())
+  ) {
+    return hasOnOpenSettings
+      ? { kind: "open_settings", label: "Actor Samplers" }
+      : null;
+  }
+
+  const caps = getSamplerCapabilities({
+    providerType: actorContext.providerType ?? null,
+    model: actorContext.model ?? "",
+    protocol: actorContext.protocol ?? null,
+    supportedParameters: actorContext.supportedParameters ?? null,
+  });
+
+  const hasAdvertisedParams = Boolean(
+    actorContext.supportedParameters &&
+      actorContext.supportedParameters.length > 0
+  );
+  const isUnprobedClaude = caps.claudeTopPBlocked && !hasAdvertisedParams;
+
+  const hasDryXtc =
+    !isUnprobedClaude &&
+    (caps.supported.has("dry_multiplier") ||
+      caps.supported.has("xtc_probability"));
+  if (hasDryXtc) {
+    return hasOnOpenSettings
+      ? { kind: "open_settings", label: "Try Actor Samplers (DRY/XTC)" }
+      : null;
+  }
+
+  const hasPenalties =
+    !isUnprobedClaude &&
+    (caps.supported.has("frequency_penalty") ||
+      caps.supported.has("presence_penalty") ||
+      caps.supported.has("repeat_penalty"));
+  if (hasPenalties) {
+    return hasOnOpenSettings
+      ? { kind: "open_settings", label: "Tune Actor Samplers" }
+      : null;
+  }
+
+  if (!autoModeEnabled && hasOnEnableAutoMode) {
+    return { kind: "enable_auto", label: "Enable Auto Mode" };
+  }
+  if (
+    autoModeEnabled &&
+    autoSensitivity !== "strict" &&
+    hasOnUpgradeSensitivity
+  ) {
+    return { kind: "upgrade_sensitivity", label: "Try Strict Auto Mode" };
+  }
+  return {
+    kind: "unsupported_note",
+    label:
+      "Active model ignores repetition samplers — adjust temperature or prompt",
+    settingsActionLabel: hasOnOpenSettings ? "Model Settings" : undefined,
+  };
 }

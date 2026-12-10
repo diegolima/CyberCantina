@@ -8,9 +8,13 @@ import {
   Sparkles,
 } from "lucide-react";
 import { campaignsApi } from "../../api/campaigns";
+import { providersApi } from "../../api/providers";
 import type {
+  LLMProvider,
   MechanicsTopicId,
   ProseDiagnosticsResponse,
+  ProviderType,
+  TurnTelemetry,
 } from "../../types";
 import {
   PROSE_GUIDANCE_MAX_CHARS,
@@ -18,6 +22,7 @@ import {
   hasNarratorGuidanceHint,
 } from "../../utils/mentions";
 import type { DiagnosticHintMeta } from "../../utils/proseGuidance";
+import { resolveModelSupportedParameters } from "../models/modelPickerLogic";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import type { ProseVarietyAutoModalConfig } from "./ContextHealthZoneBar";
 import { ProseAutoModeBar } from "./proseDiagnostics/ProseAutoModeBar";
@@ -25,6 +30,7 @@ import { ProseGuidanceImpactPanel } from "./proseDiagnostics/ProseGuidanceImpact
 import { ProseTrendSparkline } from "./proseDiagnostics/ProseTrendSparkline";
 import { ProseTurnPresenceStrip } from "./proseDiagnostics/ProseTurnPresenceStrip";
 import {
+  type ActorSamplerContext,
   PROSE_DIAGNOSTICS_WINDOWS,
   formatTurnDepthSummary,
   getProseStatusMeta,
@@ -35,6 +41,7 @@ import {
 export interface ContextHealthProseTabProps {
   campaignId: string | null;
   leafTurnId?: string | null;
+  telemetry?: TurnTelemetry | null;
   composerInputText?: string;
   onInsertNarratorHint?: (
     hintText: string,
@@ -52,6 +59,7 @@ export interface ContextHealthProseTabProps {
   onOpenSettings?: () => void;
   onOpenHelp?: (topicId: MechanicsTopicId) => void;
   proseVarietyAuto?: ProseVarietyAutoModalConfig;
+  actorSamplerContext?: ActorSamplerContext | null;
   initialDiagnostics?: ProseDiagnosticsResponse | null;
   initialDiagnosticsError?: string | null;
 }
@@ -59,6 +67,7 @@ export interface ContextHealthProseTabProps {
 export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   campaignId,
   leafTurnId = null,
+  telemetry = null,
   composerInputText = "",
   onInsertNarratorHint,
   onApplyTopNarratorHints,
@@ -66,6 +75,7 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   onOpenSettings,
   onOpenHelp,
   proseVarietyAuto,
+  actorSamplerContext,
   initialDiagnostics,
   initialDiagnosticsError = null,
 }) => {
@@ -82,8 +92,85 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(initialDiagnosticsError);
   const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const [batchAddedAny, setBatchAddedAny] = useState(false);
+  const [providersList, setProvidersList] = useState<LLMProvider[]>([]);
   const reqSeqRef = useRef(0);
   const autoRefreshNonce = proseVarietyAuto?.diagnosticsRefreshNonce ?? 0;
+
+  const explicitActorSamplerContext =
+    actorSamplerContext !== undefined
+      ? actorSamplerContext
+      : proseVarietyAuto?.actorSamplerContext;
+  const phase4Call = telemetry?.phases?.phase4_prose?.calls?.[0] ?? null;
+  const actorProviderId =
+    phase4Call?.provider_id ?? proseVarietyAuto?.actorProfile?.provider_id ?? null;
+  const actorProviderType =
+    (phase4Call?.provider_type as ProviderType | undefined) ?? null;
+  const actorModel =
+    phase4Call?.model ?? proseVarietyAuto?.actorProfile?.model ?? "";
+
+  useEffect(() => {
+    if (
+      explicitActorSamplerContext !== undefined ||
+      initialDiagnostics !== undefined ||
+      (!actorProviderId && !actorModel.trim())
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    providersApi
+      .listProviders(controller.signal)
+      .then((items) => {
+        if (!cancelled) setProvidersList(items);
+      })
+      .catch(() => {
+        if (!cancelled) setProvidersList([]);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    explicitActorSamplerContext,
+    initialDiagnostics,
+    actorProviderId,
+    actorModel,
+  ]);
+
+  const resolvedActorSamplerContext = useMemo<ActorSamplerContext | null>(() => {
+    if (explicitActorSamplerContext !== undefined) {
+      return explicitActorSamplerContext;
+    }
+    const byId = actorProviderId
+      ? providersList.find((p) => p.id === actorProviderId)
+      : undefined;
+    const typeMatches =
+      !byId && actorProviderType
+        ? providersList.filter((p) => p.type === actorProviderType)
+        : [];
+    const matchedProvider =
+      byId ?? (typeMatches.length === 1 ? typeMatches[0] : undefined);
+    const effectiveType = matchedProvider?.type ?? actorProviderType ?? null;
+    if (!effectiveType && !actorModel.trim()) {
+      return null;
+    }
+    return {
+      providerType: effectiveType,
+      model: actorModel,
+      protocol: null,
+      supportedParameters: resolveModelSupportedParameters(
+        matchedProvider,
+        undefined,
+        actorModel
+      ),
+    };
+  }, [
+    explicitActorSamplerContext,
+    actorProviderId,
+    actorProviderType,
+    actorModel,
+    providersList,
+  ]);
 
   useEffect(() => {
     if (initialDiagnostics !== undefined || initialDiagnosticsError != null) {
@@ -366,11 +453,32 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
             activeAutoCount={activeAutoIdSet.size}
             snoozedHints={diagnostics.snoozed_hints ?? []}
             activeDepth={activeDepth}
+            selectedWindow={windowSize}
             isUpdating={proseVarietyAuto?.isUpdatingSettings}
             onToggleAutoMode={proseVarietyAuto?.onToggleAutoMode}
             onChangeSensitivity={proseVarietyAuto?.onChangeSensitivity}
             onUnmuteSnooze={proseVarietyAuto?.onUnmuteSnooze}
           />
+
+          {!effectiveAutoEnabled &&
+            diagnostics.overall_status === "elevated" &&
+            proseVarietyAuto?.onToggleAutoMode && (
+              <div className="prose-auto-elevated-callout" role="status">
+                <span>
+                  Repetition is elevated — enable Auto Mode to automatically steer
+                  top recurring tics on upcoming turns.
+                </span>
+                <button
+                  type="button"
+                  className="prose-impact-samplers-btn"
+                  disabled={proseVarietyAuto.isUpdatingSettings}
+                  onClick={() => proseVarietyAuto.onToggleAutoMode?.(true)}
+                >
+                  <Sparkles size={11} aria-hidden="true" />
+                  <span>Enable Auto Mode</span>
+                </button>
+              </div>
+            )}
 
           {limitNotice && (
             <div className="prose-diag-limit-note" role="status">
@@ -400,6 +508,20 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
               <ProseGuidanceImpactPanel
                 impacts={guidanceImpacts}
                 onOpenSettings={onOpenSettings}
+                actorSamplerContext={resolvedActorSamplerContext}
+                autoModeEnabled={effectiveAutoEnabled}
+                autoSensitivity={effectiveSensitivity}
+                isUpdatingAutoSettings={proseVarietyAuto?.isUpdatingSettings}
+                onEnableAutoMode={
+                  proseVarietyAuto?.onToggleAutoMode
+                    ? () => proseVarietyAuto.onToggleAutoMode?.(true)
+                    : undefined
+                }
+                onUpgradeAutoSensitivity={
+                  proseVarietyAuto?.onChangeSensitivity
+                    ? () => proseVarietyAuto.onChangeSensitivity?.("strict")
+                    : undefined
+                }
               />
 
               {diagnostics.overall_status === "clean" &&

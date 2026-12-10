@@ -18,6 +18,7 @@ export interface ChatComposerProseGuidanceProps {
   nonEmptyCount: number;
   autoCount?: number;
   autoModeEnabled?: boolean;
+  autoModePausedForEdit?: boolean;
   firstEntryPreview: string | null;
   totalChars: number;
   isPulsing: boolean;

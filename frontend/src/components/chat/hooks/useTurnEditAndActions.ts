@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type {
   ActiveSlashCommand,
+  AppliedProseHintRecord,
   CampaignTurnSendOptions,
   CharacterChoiceSet,
   ComposerTrayId,
@@ -50,7 +51,10 @@ export interface UseTurnEditAndActionsParams {
   onCheckoutTurn: (turnId: string) => Promise<void> | void;
   onDeleteLastTurn?: () => Promise<void> | void;
   stagedProseGuidanceRef: React.MutableRefObject<ProseGuidanceEntry[]>;
-  hydrateProseGuidance: (guidance: string | null | undefined) => void;
+  hydrateProseGuidance: (
+    guidance: string | null | undefined,
+    appliedHints?: readonly AppliedProseHintRecord[] | null
+  ) => void;
   restoreProseGuidance: (entries: readonly ProseGuidanceEntry[]) => void;
   clearProseGuidance: () => void;
 }
@@ -121,7 +125,7 @@ export function useTurnEditAndActions({
       turn.pre_turn?.prose_guidance?.trim() || null,
       turn.pre_turn?.applied_prose_hints
     );
-    hydrateProseGuidance(savedGuidance);
+    hydrateProseGuidance(savedGuidance, turn.pre_turn?.applied_prose_hints);
 
     setEditingTurn(turn);
     setActiveSlash(null);

@@ -833,3 +833,43 @@
 .prose-presence-dot.is-clean {
   opacity: 0.45;
 }
+
+.prose-auto-window-note,
+.prose-guidance-paused-note {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.prose-auto-elevated-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--amber-border-subtle);
+  background: var(--amber-bg-subtle);
+  color: var(--text-soft);
+  font-size: 0.74rem;
+}
+
+.prose-impact-unsupported-note {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.prose-impact-settings-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--amber-fg);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}

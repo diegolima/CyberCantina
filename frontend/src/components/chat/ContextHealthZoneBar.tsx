@@ -1,5 +1,10 @@
 import React from "react";
-import type { Phase4BudgetReport, ProseAutoSensitivity } from "../../types";
+import type {
+  ModelProfile,
+  Phase4BudgetReport,
+  ProseAutoSensitivity,
+} from "../../types";
+import type { ActorSamplerContext } from "./proseDiagnosticsHelpers";
 import { formatTokenCount } from "./contextHealthHelpers";
 
 export interface ProseVarietyAutoModalConfig {
@@ -8,6 +13,8 @@ export interface ProseVarietyAutoModalConfig {
   activeAutoHintIds?: ReadonlySet<string>;
   isUpdatingSettings?: boolean;
   diagnosticsRefreshNonce?: number;
+  actorProfile?: ModelProfile | null;
+  actorSamplerContext?: ActorSamplerContext | null;
   onToggleAutoMode?: (enabled: boolean) => void;
   onChangeSensitivity?: (sensitivity: ProseAutoSensitivity) => void;
   onUnmuteSnooze?: (hintId: string) => void;

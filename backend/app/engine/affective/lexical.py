@@ -146,12 +146,12 @@ def describe_pad_disposition(
             )
         if pos_d:
             return (
-                "Measured and self-possessed",
+                "Steady and self-possessed",
                 "Even-tempered, observant, and quietly self-possessed.",
             )
         return (
             "Quiet and guarded",
-            "Subdued, observant, and keeping a careful, measured distance.",
+            "Subdued, observant, and keeping a careful, guarded distance.",
         )
 
     if pos_v and high_a and pos_d:
@@ -255,7 +255,7 @@ def describe_outward_demeanor(
     mag = pad_radial_magnitude(valence, arousal, dominance)
     if composure >= COMPOSURE_MASK_THRESHOLD:
         if mag < 0.28:
-            return "Outwardly calm, measured, and attentive"
+            return "Outwardly calm, attentive, and unhurried"
         if valence >= 0.30:
             if composure >= 0.75:
                 return "Outwardly poised with a subtle, controlled warmth"
@@ -265,16 +265,16 @@ def describe_outward_demeanor(
                 "Outwardly controlled and hard to read, though posture is taut and hyper-alert"
             )
         if dominance >= 0.25:
-            return "Outwardly cool, deliberate, and unreadable behind a steady gaze"
+            return "Outwardly cool, poised, and hard to read"
         return "Outwardly reserved and composed, giving very little away"
 
     # Composure cracked (C < 0.35) -> visible affective leakage
     if valence <= -0.25 and arousal >= 0.55:
         if dominance >= 0.05:
-            return "Visibly rattled—jaw clenched, voice tight with barely contained anger"
-        return "Visibly shaken—breathing shallow, eyes darting with unmasked strain"
+            return "Visibly rattled—openly sharp, clipped, and struggling to keep anger out of speech and action"
+        return "Visibly shaken—unsteady, rushed, and unable to hide mounting strain"
     if valence <= -0.25:
-        return "Visibly worn down—shoulders tense, struggling to hide quiet distress"
+        return "Visibly worn down—subdued, heavy-spirited, and struggling to hide quiet distress"
     if valence >= 0.25 and arousal >= 0.55:
         return "Visibly flushed and animated, unable to hide a rush of excitement"
     return f"Composure frayed—outwardly {short_mood_label.lower()}"
@@ -284,16 +284,16 @@ def _describe_composure_directive(composure: float, arousal: float) -> str:
     if composure >= 0.75:
         if arousal >= 0.62:
             return (
-                "Ironclad self-control—keeping outward voice and expression deliberate despite high internal tension."
+                "Ironclad self-control—keeping outward voice and bearing even despite high internal tension."
             )
         return "Steady and self-possessed—fully in command of outward expression and body language."
     if composure >= COMPOSURE_MASK_THRESHOLD:
         return (
-            "Guarded self-control—maintaining a measured front, though sharp micro-reactions may slip under pressure."
+            "Guarded self-control—maintaining an even front, though sharp micro-reactions may slip under pressure."
         )
     if composure >= 0.18:
         return (
-            "Composure cracking—struggling to mask raw emotion; tension leaks into cadence, hands, and gaze."
+            "Composure cracking—struggling to mask raw emotion; strain leaks into timing, posture, and speech."
         )
     return (
         "Composure shattered—emotionally raw and unmasked, unable to maintain a detached facade."

@@ -426,5 +426,23 @@ describe("ProseGuidanceCollapsedBar & ProseGuidanceDrawer SSR", () => {
     expect(autoDrawerHtml).toContain("Prose Variety");
     expect(autoDrawerHtml).toContain("prose-guidance-auto-badge");
     expect(autoDrawerHtml).toContain("Snooze this pattern for 10 turns");
+
+    const pausedEditDrawerHtml = renderToStaticMarkup(
+      <ProseGuidanceDrawer
+        entries={[]}
+        totalChars={0}
+        autoModeEnabled={true}
+        autoModePausedForEdit={true}
+        onAddEntry={vi.fn()}
+        onUpdateEntry={vi.fn()}
+        onRemoveEntry={vi.fn()}
+        onClearAll={vi.fn()}
+        onCollapse={vi.fn()}
+        onToggleAutoMode={vi.fn()}
+        onOpenProseVariety={vi.fn()}
+      />
+    );
+    expect(pausedEditDrawerHtml).toContain("Auto paused while editing");
+    expect(useProseGuidanceStateSource).toContain("visibleAutoEntriesRef.current");
   });
 });

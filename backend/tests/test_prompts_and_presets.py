@@ -345,3 +345,35 @@ def test_active_prompt_preset_api_and_isolation(client_with_auth: tuple[TestClie
     defaults_deleted = client.get("/api/prompts/defaults").json()
     assert defaults_deleted["active_preset_id"] is None
 
+
+def test_zone1_prose_craft_block_presence_and_fast_concise_exclusion() -> None:
+    """Verify W2: positive prose craft rules appear in Default/Storyteller/Novelistic Zone 1 only."""
+    from app.prompts.defaults import (
+        DEFAULT_ACTOR_STORYTELLER_ZONE1,
+        DEFAULT_ACTOR_ZONE1_SYSTEM,
+        FAST_CONCISE_ACTOR_STORYTELLER_ZONE1,
+        FAST_CONCISE_ACTOR_ZONE1,
+        NOVELISTIC_ACTOR_STORYTELLER_ZONE1,
+        NOVELISTIC_ACTOR_ZONE1,
+    )
+
+    for prompt in (
+        DEFAULT_ACTOR_ZONE1_SYSTEM,
+        DEFAULT_ACTOR_STORYTELLER_ZONE1,
+        NOVELISTIC_ACTOR_ZONE1,
+        NOVELISTIC_ACTOR_STORYTELLER_ZONE1,
+    ):
+        assert "=== PROSE CRAFT & VARIETY ===" in prompt
+        assert "Vary sentence length, paragraph openings, and beat structure" in prompt
+        assert "End turns on live speech, concrete action, or a tangible detail" in prompt
+        assert "jaw clenched" not in prompt.lower()
+        assert "clenched fists" not in prompt.lower()
+        assert "darting eyes" not in prompt.lower()
+
+    for fast_prompt in (
+        FAST_CONCISE_ACTOR_ZONE1,
+        FAST_CONCISE_ACTOR_STORYTELLER_ZONE1,
+    ):
+        assert "=== PROSE CRAFT & VARIETY ===" not in fast_prompt
+
+
