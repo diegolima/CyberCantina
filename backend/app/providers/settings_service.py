@@ -5,15 +5,120 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 
 from app.config import AppSettings, persist_settings, settings
 from app.db.provider_store import ProviderStore
 from app.db.vector_store import current_embedding_fingerprint
+from app.providers.reasoning import normalize_optional_reasoning_effort
+from app.schemas.auth import UserModelSettingsPayload
 from app.schemas.provider import ProviderRecord
 
+if TYPE_CHECKING:
+    from app.db.repository import CantinaRepository
+
 _APPLY_LOCK = threading.Lock()
+
+MEMORY_BEHAVIOR_FIELDS: tuple[str, ...] = (
+    "working_memory_turns",
+    "max_scene_flags",
+    "min_working_memory_turns",
+    "lod_summary_chunks",
+    "lod_importance_bonus",
+    "zone2_budget_share_pct",
+    "recall_budget_prose_tokens",
+    "recall_budget_cognition_tokens",
+)
+ADMIN_UI_TOP_LEVEL_BEHAVIOR_FIELDS: tuple[str, ...] = (
+    "agent_dispatch_mode",
+    "chapter_max_tokens",
+    "chapter_context_size",
+    "chapter_temperature",
+)
+ADMIN_UI_BEHAVIOR_FIELDS: tuple[str, ...] = (
+    ADMIN_UI_TOP_LEVEL_BEHAVIOR_FIELDS + MEMORY_BEHAVIOR_FIELDS
+)
+GM_BEHAVIOR_FIELDS: tuple[str, ...] = (
+    "gm_model_role",
+    "gm_temperature",
+    "gm_max_tokens",
+    "gm_tools_enabled",
+    "gm_reasoning_effort",
+)
+SHARED_BEHAVIOR_FIELDS: tuple[str, ...] = ADMIN_UI_BEHAVIOR_FIELDS + GM_BEHAVIOR_FIELDS
+
+
+def get_app_setting_behavior_value(app_settings: AppSettings, field_name: str) -> object:
+    """Return the effective global default value for a shared behavior field."""
+    val = (
+        getattr(app_settings.memory_config, field_name)
+        if field_name in MEMORY_BEHAVIOR_FIELDS
+        else getattr(app_settings, field_name)
+    )
+    if field_name == "gm_reasoning_effort":
+        return normalize_optional_reasoning_effort(val) or "auto"
+    return val
+
+
+def _normalized_user_behavior_value(field_name: str, user_val: object) -> object:
+    if field_name == "gm_reasoning_effort":
+        return normalize_optional_reasoning_effort(
+            user_val if isinstance(user_val, str) else None
+        ) or "auto"
+    return user_val
+
+
+def strip_redundant_behavior_overrides(
+    payload: UserModelSettingsPayload,
+    app_settings: AppSettings,
+) -> UserModelSettingsPayload:
+    """Null out shared behavior overrides that match ``app_settings`` so defaults stay inherited."""
+    updates: dict[str, object] = {}
+    for field_name in SHARED_BEHAVIOR_FIELDS:
+        user_val = getattr(payload, field_name)
+        if user_val is None:
+            continue
+        if _normalized_user_behavior_value(field_name, user_val) == get_app_setting_behavior_value(
+            app_settings, field_name
+        ):
+            updates[field_name] = None
+    if payload.persona_disclosure_mode == "llm_intent":
+        updates["persona_disclosure_mode"] = None
+    return payload.model_copy(update=updates) if updates else payload
+
+
+def reconcile_single_user_behavior_after_admin_save(
+    repo: CantinaRepository,
+    before: AppSettings | None,
+    after: AppSettings,
+) -> bool:
+    """Clear stale or redundant single-user behavior overrides when Admin settings are saved."""
+    if before is None or not repo.is_single_user_passwordless_mode():
+        return False
+    admin = repo.get_passwordless_admin()
+    if admin is None:
+        return False
+    user_settings = repo.get_user_model_settings(admin.id)
+    if user_settings is None:
+        return False
+
+    updates: dict[str, object] = {}
+    for field_name in SHARED_BEHAVIOR_FIELDS:
+        user_val = getattr(user_settings, field_name)
+        if user_val is None:
+            continue
+        before_val = get_app_setting_behavior_value(before, field_name)
+        after_val = get_app_setting_behavior_value(after, field_name)
+        user_cmp = _normalized_user_behavior_value(field_name, user_val)
+        if before_val != after_val or user_cmp == after_val:
+            updates[field_name] = None
+
+    if not updates:
+        return False
+    repo.save_user_model_settings(admin.id, user_settings.model_copy(update=updates))
+    return True
 
 
 class CredentialPurgeRequiredError(RuntimeError):
@@ -33,6 +138,7 @@ class SettingsApplyResult:
     settings: AppSettings
     embedding_changed: bool
     purged_provider_ids: list[str] = field(default_factory=list)
+    previous_settings: AppSettings | None = None
 
 
 def _require_system_provider(store: ProviderStore, provider_id: str | None, role: str) -> ProviderRecord | None:
@@ -161,4 +267,5 @@ def apply_settings(
             settings=settings,
             embedding_changed=before_fp != current_embedding_fingerprint(),
             purged_provider_ids=purged_ids,
+            previous_settings=snapshot,
         )

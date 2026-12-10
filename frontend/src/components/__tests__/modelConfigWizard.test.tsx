@@ -461,7 +461,27 @@ describe("Model Configuration Wizard helpers & components", () => {
     });
     expect(profilePatch.actor_profile?.model).toBe("deepseek/deepseek-chat");
     expect(profilePatch.clerk_profile?.model).toBe("qwen3:8b");
-    expect(profilePatch.working_memory_turns).toBe(12);
+    expect(profilePatch.working_memory_turns).toBeNull();
+
+    const cloudBudgetPatch = buildProfilePayloadPatch(profileRes, {
+      actorProviderId: "prov_or",
+      actorProviderType: "openrouter",
+      actorModel: "deepseek/deepseek-chat",
+      actorContextSize: null,
+      clerkProviderId: "prov_or",
+      clerkProviderType: "openrouter",
+      clerkModel: "google/gemini-2.5-flash",
+      clerkContextSize: null,
+      clerkMirrorsActor: false,
+      clerkRunOnCpu: false,
+      dispatchMode: "parallel",
+      budgetProfile: "cloud",
+      applyBudgets: true,
+      pauseRouting: false,
+    });
+    expect(cloudBudgetPatch.working_memory_turns).toBe(
+      BUDGET_PRESETS.cloud.workingMemoryTurns
+    );
   });
 
   it("renders OS-tabbed OllamaEnvGuide defaulting to Windows for both CORS and OLLAMA_MAX_LOADED_MODELS", () => {

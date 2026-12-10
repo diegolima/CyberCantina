@@ -377,6 +377,7 @@ export function buildUserModelSettingsPayload(
   draft: ProfileModelDraft,
   settings: ProfileModelSettingsResponse
 ): UserModelSettingsPayload {
+  const defaults = getBehaviorDefaultsFromSettings(settings);
   return {
     actor_profile: {
       ...settings.effective_actor_profile,
@@ -400,32 +401,81 @@ export function buildUserModelSettingsPayload(
       context_size: draft.clerkContextSize,
       reasoning_effort: draft.clerkReasoningEffort,
     },
-    working_memory_turns: draft.workingMemoryTurns,
+    working_memory_turns:
+      draft.workingMemoryTurns !== defaults.workingMemoryTurns
+        ? draft.workingMemoryTurns
+        : null,
     active_prompt_preset_id: draft.activePromptPresetId,
-    max_scene_flags: draft.maxSceneFlags,
-    agent_dispatch_mode: draft.agentDispatchMode,
-    persona_disclosure_mode: draft.personaDisclosureMode,
+    max_scene_flags:
+      draft.maxSceneFlags !== defaults.maxSceneFlags
+        ? draft.maxSceneFlags
+        : null,
+    agent_dispatch_mode:
+      draft.agentDispatchMode !== defaults.agentDispatchMode
+        ? draft.agentDispatchMode
+        : null,
+    persona_disclosure_mode:
+      draft.personaDisclosureMode !== defaults.personaDisclosureMode
+        ? draft.personaDisclosureMode
+        : null,
     clerk_mirrors_actor: draft.clerkMirrorsActor,
-    min_working_memory_turns: draft.minWorkingMemoryTurns,
-    lod_summary_chunks: draft.lodSummaryChunks,
-    lod_importance_bonus: draft.lodImportanceBonus,
-    zone2_budget_share_pct: draft.zone2BudgetSharePct,
-    recall_budget_prose_tokens: draft.recallBudgetProseTokens,
-    recall_budget_cognition_tokens: draft.recallBudgetCognitionTokens,
-    gm_model_role: draft.gmModelRole,
-    gm_temperature: draft.gmTemperature,
-    gm_max_tokens: draft.gmMaxTokens,
-    gm_tools_enabled: draft.gmToolsEnabled,
-    gm_reasoning_effort: draft.gmReasoningEffort,
+    min_working_memory_turns:
+      draft.minWorkingMemoryTurns !== defaults.minWorkingMemoryTurns
+        ? draft.minWorkingMemoryTurns
+        : null,
+    lod_summary_chunks:
+      draft.lodSummaryChunks !== defaults.lodSummaryChunks
+        ? draft.lodSummaryChunks
+        : null,
+    lod_importance_bonus:
+      draft.lodImportanceBonus !== defaults.lodImportanceBonus
+        ? draft.lodImportanceBonus
+        : null,
+    zone2_budget_share_pct:
+      draft.zone2BudgetSharePct !== defaults.zone2BudgetSharePct
+        ? draft.zone2BudgetSharePct
+        : null,
+    recall_budget_prose_tokens:
+      draft.recallBudgetProseTokens !== defaults.recallBudgetProseTokens
+        ? draft.recallBudgetProseTokens
+        : null,
+    recall_budget_cognition_tokens:
+      draft.recallBudgetCognitionTokens !== defaults.recallBudgetCognitionTokens
+        ? draft.recallBudgetCognitionTokens
+        : null,
+    gm_model_role:
+      draft.gmModelRole !== defaults.gmModelRole ? draft.gmModelRole : null,
+    gm_temperature:
+      draft.gmTemperature !== defaults.gmTemperature ? draft.gmTemperature : null,
+    gm_max_tokens:
+      draft.gmMaxTokens !== defaults.gmMaxTokens ? draft.gmMaxTokens : null,
+    gm_tools_enabled:
+      draft.gmToolsEnabled !== defaults.gmToolsEnabled
+        ? draft.gmToolsEnabled
+        : null,
+    gm_reasoning_effort:
+      normalizeReasoningEffort(draft.gmReasoningEffort) !==
+      normalizeReasoningEffort(defaults.gmReasoningEffort)
+        ? draft.gmReasoningEffort
+        : null,
     chapter_actor_profile: draft.chapterActorProfile
       ? {
           ...draft.chapterActorProfile,
           samplers: canonicalizeSamplers(draft.chapterActorProfile.samplers),
         }
       : null,
-    chapter_max_tokens: draft.chapterMaxTokens,
-    chapter_context_size: draft.chapterContextSize,
-    chapter_temperature: draft.chapterTemperature,
+    chapter_max_tokens:
+      draft.chapterMaxTokens !== defaults.chapterMaxTokens
+        ? draft.chapterMaxTokens
+        : null,
+    chapter_context_size:
+      draft.chapterContextSize !== defaults.chapterContextSize
+        ? draft.chapterContextSize
+        : null,
+    chapter_temperature:
+      draft.chapterTemperature !== defaults.chapterTemperature
+        ? draft.chapterTemperature
+        : null,
     model_routing: draft.modelRouting,
   };
 }

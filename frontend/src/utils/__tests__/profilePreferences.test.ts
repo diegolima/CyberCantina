@@ -288,4 +288,61 @@ describe("profilePreferences helpers", () => {
 
     expect(formatModelWarningRoleLabel("chapter_actor")).toBe("Chapter Novelization");
   });
+
+  it("emits sparse null behavior fields when matching defaults and preserves single-field overrides", () => {
+    const draft = extractDraftFromProfileSettings(SAMPLE_SETTINGS);
+    const defaultPayload = buildUserModelSettingsPayload(draft, SAMPLE_SETTINGS);
+
+    expect(defaultPayload.working_memory_turns).toBeNull();
+    expect(defaultPayload.max_scene_flags).toBeNull();
+    expect(defaultPayload.agent_dispatch_mode).toBeNull();
+    expect(defaultPayload.persona_disclosure_mode).toBeNull();
+    expect(defaultPayload.min_working_memory_turns).toBeNull();
+    expect(defaultPayload.lod_summary_chunks).toBeNull();
+    expect(defaultPayload.lod_importance_bonus).toBeNull();
+    expect(defaultPayload.zone2_budget_share_pct).toBeNull();
+    expect(defaultPayload.recall_budget_prose_tokens).toBeNull();
+    expect(defaultPayload.recall_budget_cognition_tokens).toBeNull();
+    expect(defaultPayload.gm_model_role).toBeNull();
+    expect(defaultPayload.gm_temperature).toBeNull();
+    expect(defaultPayload.gm_max_tokens).toBeNull();
+    expect(defaultPayload.gm_tools_enabled).toBeNull();
+    expect(defaultPayload.gm_reasoning_effort).toBeNull();
+    expect(defaultPayload.chapter_max_tokens).toBeNull();
+    expect(defaultPayload.chapter_context_size).toBeNull();
+    expect(defaultPayload.chapter_temperature).toBeNull();
+
+    const singleOverride = buildUserModelSettingsPayload(
+      { ...draft, gmToolsEnabled: true },
+      SAMPLE_SETTINGS
+    );
+    expect(singleOverride.gm_tools_enabled).toBe(true);
+    expect(singleOverride.agent_dispatch_mode).toBeNull();
+    expect(singleOverride.working_memory_turns).toBeNull();
+    expect(singleOverride.chapter_max_tokens).toBeNull();
+
+    const resetOverride = buildUserModelSettingsPayload(
+      { ...draft, gmToolsEnabled: false },
+      {
+        ...SAMPLE_SETTINGS,
+        effective_gm_tools_enabled: true,
+        user_gm_tools_enabled: true,
+        default_gm_tools_enabled: false,
+      }
+    );
+    expect(resetOverride.gm_tools_enabled).toBeNull();
+    expect(serializeProfileModelPayload(resetOverride)).not.toBe(
+      serializeProfileModelPayload(
+        buildUserModelSettingsPayload(
+          { ...draft, gmToolsEnabled: true },
+          {
+            ...SAMPLE_SETTINGS,
+            effective_gm_tools_enabled: true,
+            user_gm_tools_enabled: true,
+            default_gm_tools_enabled: false,
+          }
+        )
+      )
+    );
+  });
 });

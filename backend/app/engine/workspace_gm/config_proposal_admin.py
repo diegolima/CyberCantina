@@ -34,7 +34,10 @@ from app.engine.workspace_gm.proposals_common import (
     ProposalValidationError,
     merge_inline_edited_value,
 )
-from app.providers.settings_service import apply_settings
+from app.providers.settings_service import (
+    apply_settings,
+    reconcile_single_user_behavior_after_admin_save,
+)
 from app.schemas.auth import UserProfile
 from app.schemas.workspace_gm import (
     MAX_CHANGES_PER_PROPOSAL,
@@ -526,6 +529,8 @@ def apply_admin_config_proposal(
                 "Global server settings were modified concurrently."
             ) from exc
         raise ProposalValidationError("Invalid server configuration values.") from exc
+
+    reconcile_single_user_behavior_after_admin_save(repo, res.previous_settings, res.settings)
 
     return (
         False,

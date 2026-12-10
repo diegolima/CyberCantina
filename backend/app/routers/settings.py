@@ -36,7 +36,12 @@ from app.engine.model_router import (
 from app.providers.local_relay import relay_tab_context, relay_user_context
 from app.providers.probe import probe_service
 from app.providers.resolver import ProviderUnavailableError, resolve_endpoint
-from app.providers.settings_service import CredentialPurgeRequiredError, apply_settings
+from app.providers.settings_service import (
+    CredentialPurgeRequiredError,
+    apply_settings,
+    reconcile_single_user_behavior_after_admin_save,
+    strip_redundant_behavior_overrides,
+)
 from app.security.log_sanitize import sanitize_log_value
 from app.security.url_policy import UrlBlockedError, assert_url_allowed, normalize_base_url
 from app.schemas.auth import (
@@ -173,6 +178,9 @@ async def update_settings(
         for pid in result.purged_provider_ids:
             probe_service.invalidate(pid)
         await asyncio.to_thread(repo.providers.compact_after_purge)
+    reconcile_single_user_behavior_after_admin_save(
+        repo, result.previous_settings, result.settings
+    )
     logger.info("Updated global app settings")
     stale = repo.vector_store.count_stale_entries()
     payload = result.settings.model_dump()
@@ -372,7 +380,7 @@ def get_profile_models(
         or user_override.active_prompt_preset_id is not None
         or user_override.max_scene_flags is not None
         or user_override.agent_dispatch_mode is not None
-        or user_override.persona_disclosure_mode is not None
+        or user_override.persona_disclosure_mode not in (None, "llm_intent")
         or (not single_user and user_override.clerk_mirrors_actor is not None)
         or user_override.min_working_memory_turns is not None
         or user_override.lod_summary_chunks is not None
@@ -439,7 +447,11 @@ def get_profile_models(
         user_working_memory_turns=user_override.working_memory_turns if user_override else None,
         user_max_scene_flags=user_override.max_scene_flags if user_override else None,
         user_agent_dispatch_mode=user_override.agent_dispatch_mode if user_override else None,
-        user_persona_disclosure_mode=user_override.persona_disclosure_mode if user_override else None,
+        user_persona_disclosure_mode=(
+            user_override.persona_disclosure_mode
+            if (user_override and user_override.persona_disclosure_mode not in (None, "llm_intent"))
+            else None
+        ),
         user_clerk_mirrors_actor=(
             user_override.clerk_mirrors_actor if not single_user and user_override else None
         ),
@@ -563,6 +575,7 @@ def update_profile_models(
         existing = repo.get_user_model_settings(current_user.id)
         if existing and existing.active_prompt_preset_id:
             payload.active_prompt_preset_id = existing.active_prompt_preset_id
+    payload = strip_redundant_behavior_overrides(payload, settings)
     repo.save_user_model_settings(current_user.id, payload)
     return get_profile_models(current_user=current_user)
 

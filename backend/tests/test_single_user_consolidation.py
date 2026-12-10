@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.config import AppSettings, ModelProfile, ModelRoutingConfig, ModelRoutingRule, settings
+from app import config
+from app.config import AppSettings, ModelProfile, ModelRoutingConfig, ModelRoutingRule, persist_settings, settings
 from app.db.repository import CantinaRepository
 from app.dependencies import (
     get_effective_agent_dispatch_mode,
@@ -233,3 +236,217 @@ def test_single_user_mode_ignores_stale_model_overrides_but_honors_behavior_when
     assert put_body["user_actor_profile"] is None
     assert put_body["effective_actor_profile"]["model"] == "global-actor"
     assert put_body["effective_working_memory_turns"] == 26
+
+
+def test_profile_models_put_strips_default_behavior_fields_and_has_override(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+) -> None:
+    client, repo, _media_dir = api_env
+    admin_id = _make_single_user_admin(repo)
+
+    res = client.put(
+        "/api/profile/models",
+        json={
+            "working_memory_turns": settings.memory_config.working_memory_turns,
+            "agent_dispatch_mode": settings.agent_dispatch_mode,
+            "chapter_max_tokens": settings.chapter_max_tokens,
+            "persona_disclosure_mode": "llm_intent",
+            "gm_reasoning_effort": "auto",
+            "gm_tools_enabled": True,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["has_override"] is True
+    assert body["user_persona_disclosure_mode"] is None
+    assert body["user_agent_dispatch_mode"] is None
+    assert body["user_working_memory_turns"] is None
+    assert body["user_chapter_max_tokens"] is None
+    assert body["user_gm_tools_enabled"] is True
+
+    stored = repo.get_user_model_settings(admin_id)
+    assert stored is not None
+    assert stored.agent_dispatch_mode is None
+    assert stored.working_memory_turns is None
+    assert stored.chapter_max_tokens is None
+    assert stored.gm_reasoning_effort is None
+    assert stored.gm_tools_enabled is True
+
+    # Resetting gm_tools_enabled back to global default leaves has_override False
+    reset_res = client.put(
+        "/api/profile/models",
+        json={
+            "persona_disclosure_mode": "llm_intent",
+            "gm_tools_enabled": settings.gm_tools_enabled,
+        },
+    )
+    assert reset_res.status_code == 200
+    reset_body = reset_res.json()
+    assert reset_body["has_override"] is False
+    assert reset_body["user_persona_disclosure_mode"] is None
+    assert reset_body["user_gm_tools_enabled"] is None
+
+
+def test_admin_settings_save_reconciles_single_user_behavior_but_not_multi_user(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+) -> None:
+    client, repo, _media_dir = api_env
+    admin_id = _make_single_user_admin(repo)
+    sys_prov = repo.providers.create(
+        name="System Ollama",
+        type="ollama",
+        scope="system",
+        owner_id=None,
+        color="cyan",
+        is_enabled=True,
+        base_url="http://127.0.0.1:11434",
+        bearer_token=None,
+        network_restricted=False,
+    )
+    settings.actor_profile = ModelProfile(provider_id=sys_prov.id, model="global-actor")
+    settings.clerk_profile = ModelProfile(provider_id=sys_prov.id, model="global-clerk")
+    settings.agent_dispatch_mode = "sequential"
+    settings.chapter_max_tokens = 4096
+
+    # Stale profile row shadowing dispatch and chapter_max_tokens, plus deliberate overrides.
+    repo.save_user_model_settings(
+        admin_id,
+        UserModelSettingsPayload(
+            agent_dispatch_mode="sequential",
+            chapter_max_tokens=4096,
+            working_memory_turns=22,
+            gm_tools_enabled=True,
+            persona_disclosure_mode="hybrid",
+        ),
+    )
+
+    cfg = client.get("/api/settings").json()
+    cfg["agent_dispatch_mode"] = "parallel"
+    cfg["chapter_max_tokens"] = 16384
+    save_res = client.put("/api/settings", json=cfg)
+    assert save_res.status_code == 200
+
+    assert get_effective_agent_dispatch_mode(admin_id) == "parallel"
+    assert resolve_effective_models(admin_id).chapter_max_tokens == 16384
+    after = repo.get_user_model_settings(admin_id)
+    assert after is not None
+    assert after.agent_dispatch_mode is None
+    assert after.chapter_max_tokens is None
+    assert after.working_memory_turns == 22
+    assert after.gm_tools_enabled is True
+    assert after.persona_disclosure_mode == "hybrid"
+
+    # Multi-user mode: setting an admin password disables passwordless single-user reconciliation.
+    pw_res = client.post(
+        "/api/profile/password",
+        json={
+            "current_password": "",
+            "new_password": "AdminSecurePassword99!",
+            "confirm_blank_password": False,
+        },
+    )
+    assert pw_res.status_code == 200
+    assert repo.is_single_user_passwordless_mode() is False
+    login_res = client.post(
+        "/api/auth/login",
+        json={"username": "local_admin", "password": "AdminSecurePassword99!"},
+    )
+    assert login_res.status_code == 200
+    repo.save_user_model_settings(
+        admin_id,
+        UserModelSettingsPayload(
+            agent_dispatch_mode="sequential",
+            chapter_max_tokens=4096,
+        ),
+    )
+    cfg2 = client.get("/api/settings").json()
+    cfg2["agent_dispatch_mode"] = "sequential"
+    cfg2["chapter_max_tokens"] = 8192
+    assert client.put("/api/settings", json=cfg2).status_code == 200
+    multi_after = repo.get_user_model_settings(admin_id)
+    assert multi_after is not None
+    assert multi_after.agent_dispatch_mode == "sequential"
+    assert multi_after.chapter_max_tokens == 4096
+
+
+def test_consolidate_single_user_overrides_clears_stale_admin_ui_behavior_when_settings_newer(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+) -> None:
+    _client, repo, _media_dir = api_env
+    admin_id = _make_single_user_admin(repo)
+
+    repo.save_user_model_settings(
+        admin_id,
+        UserModelSettingsPayload(
+            agent_dispatch_mode="sequential",
+            chapter_max_tokens=4096,
+            working_memory_turns=12,  # redundant with default 12
+            max_scene_flags=6,  # deliberate override while Admin stays at factory default 10
+            gm_tools_enabled=True,
+            persona_disclosure_mode="hybrid",
+        ),
+    )
+
+    settings.agent_dispatch_mode = "parallel"
+    settings.chapter_max_tokens = 16384
+    settings_path = config.SETTINGS_FILE_PATH
+    persist_settings(settings)
+    future_ts = time.time() + 120
+    os.utime(settings_path, (future_ts, future_ts))
+
+    changed = consolidate_single_user_overrides(repo, settings, settings_path=settings_path)
+    assert changed is True
+
+    after = repo.get_user_model_settings(admin_id)
+    assert after is not None
+    assert after.agent_dispatch_mode is None
+    assert after.chapter_max_tokens is None
+    assert after.working_memory_turns is None
+    assert after.max_scene_flags == 6
+    assert after.gm_tools_enabled is True
+    assert after.persona_disclosure_mode == "hybrid"
+
+    assert consolidate_single_user_overrides(repo, settings, settings_path=settings_path) is False
+
+
+def test_consolidate_single_user_overrides_preserves_newer_behavior_when_promoting_models(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+) -> None:
+    _client, repo, _media_dir = api_env
+    admin_id = _make_single_user_admin(repo)
+    sys_prov = repo.providers.create(
+        name="System Ollama",
+        type="ollama",
+        scope="system",
+        owner_id=None,
+        color="cyan",
+        is_enabled=True,
+        base_url="http://127.0.0.1:11434",
+        bearer_token=None,
+        network_restricted=False,
+    )
+
+    # Admin settings file was written *earlier* with a customized working_memory_turns=20.
+    settings.memory_config.working_memory_turns = 20
+    settings_path = config.SETTINGS_FILE_PATH
+    persist_settings(settings)
+    past_ts = time.time() - 300
+    os.utime(settings_path, (past_ts, past_ts))
+
+    # User later saved both a model override and a deliberate working_memory_turns=18.
+    repo.save_user_model_settings(
+        admin_id,
+        UserModelSettingsPayload(
+            actor_profile=ModelProfile(provider_id=sys_prov.id, model="promoted-actor"),
+            working_memory_turns=18,
+        ),
+    )
+
+    changed = consolidate_single_user_overrides(repo, settings, settings_path=settings_path)
+    assert changed is True
+    assert settings.actor_profile.model == "promoted-actor"
+
+    after = repo.get_user_model_settings(admin_id)
+    assert after is not None
+    assert after.actor_profile is None
+    assert after.working_memory_turns == 18

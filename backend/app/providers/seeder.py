@@ -25,6 +25,12 @@ from app.db.vector_math import (
     combine_entry_text,
     load_fastembed_model_sync,
 )
+from app.providers.reasoning import normalize_optional_reasoning_effort
+from app.providers.settings_service import (
+    ADMIN_UI_BEHAVIOR_FIELDS,
+    SHARED_BEHAVIOR_FIELDS,
+    get_app_setting_behavior_value,
+)
 from app.providers.webgpu_catalog import (
     DEFAULT_WEBGPU_CONTEXT_SIZE,
     DEFAULT_WEBGPU_MODEL,
@@ -593,9 +599,18 @@ def consolidate_single_user_overrides(
             if store.promote_to_system(p.id) is not None:
                 changed = True
 
-    user_settings = repo.get_user_model_settings(admin.id)
+    user_settings, user_updated_at = repo.get_user_model_settings_with_meta(admin.id)
     if user_settings is None:
         return changed
+
+    pre_persist_settings_mtime: datetime | None = None
+    if settings_path is not None and settings_path.exists():
+        try:
+            pre_persist_settings_mtime = datetime.fromtimestamp(
+                settings_path.stat().st_mtime, tz=UTC
+            )
+        except OSError:
+            pre_persist_settings_mtime = None
 
     has_model_overrides = (
         user_settings.actor_profile is not None
@@ -604,67 +619,100 @@ def consolidate_single_user_overrides(
         or user_settings.clerk_mirrors_actor is not None
         or user_settings.model_routing is not None
     )
-    if not has_model_overrides:
-        return changed
 
-    usable_system_ids = {p.id for p in store.list_system() if p.is_enabled}
-    settings_changed = False
+    if has_model_overrides:
+        usable_system_ids = {p.id for p in store.list_system() if p.is_enabled}
+        settings_changed = False
 
-    if user_settings.actor_profile is not None:
-        pid = user_settings.actor_profile.provider_id
-        if pid is None or pid in usable_system_ids:
-            app_settings.actor_profile = user_settings.actor_profile
+        if user_settings.actor_profile is not None:
+            pid = user_settings.actor_profile.provider_id
+            if pid is None or pid in usable_system_ids:
+                app_settings.actor_profile = user_settings.actor_profile
+                settings_changed = True
+
+        if user_settings.clerk_profile is not None:
+            pid = user_settings.clerk_profile.provider_id
+            if pid is None or pid in usable_system_ids:
+                app_settings.clerk_profile = user_settings.clerk_profile
+                settings_changed = True
+
+        if user_settings.clerk_mirrors_actor is not None:
+            app_settings.clerk_mirrors_actor = user_settings.clerk_mirrors_actor
             settings_changed = True
 
-    if user_settings.clerk_profile is not None:
-        pid = user_settings.clerk_profile.provider_id
-        if pid is None or pid in usable_system_ids:
-            app_settings.clerk_profile = user_settings.clerk_profile
-            settings_changed = True
+        if user_settings.chapter_actor_profile is not None:
+            pid = user_settings.chapter_actor_profile.provider_id
+            if pid is None or pid in usable_system_ids:
+                app_settings.chapter_actor_profile = user_settings.chapter_actor_profile
+                settings_changed = True
 
-    if user_settings.clerk_mirrors_actor is not None:
-        app_settings.clerk_mirrors_actor = user_settings.clerk_mirrors_actor
-        settings_changed = True
-
-    if user_settings.chapter_actor_profile is not None:
-        pid = user_settings.chapter_actor_profile.provider_id
-        if pid is None or pid in usable_system_ids:
-            app_settings.chapter_actor_profile = user_settings.chapter_actor_profile
-            settings_changed = True
-
-    if user_settings.model_routing is not None:
-        routing = user_settings.model_routing
-        classifier_ok = (
-            routing.classifier_profile is None
-            or routing.classifier_profile.provider_id is None
-            or routing.classifier_profile.provider_id in usable_system_ids
-        )
-        rules_ok = all(
-            (r.actor_profile.provider_id is None or r.actor_profile.provider_id in usable_system_ids)
-            and (
-                r.clerk_profile is None
-                or r.clerk_profile.provider_id is None
-                or r.clerk_profile.provider_id in usable_system_ids
+        if user_settings.model_routing is not None:
+            routing = user_settings.model_routing
+            classifier_ok = (
+                routing.classifier_profile is None
+                or routing.classifier_profile.provider_id is None
+                or routing.classifier_profile.provider_id in usable_system_ids
             )
-            for r in routing.rules
+            rules_ok = all(
+                (r.actor_profile.provider_id is None or r.actor_profile.provider_id in usable_system_ids)
+                and (
+                    r.clerk_profile is None
+                    or r.clerk_profile.provider_id is None
+                    or r.clerk_profile.provider_id in usable_system_ids
+                )
+                for r in routing.rules
+            )
+            if classifier_ok and rules_ok:
+                app_settings.model_routing = routing
+                settings_changed = True
+
+        if settings_changed:
+            app_settings.settings_revision = app_settings.settings_revision + 1
+            if settings_path is not None:
+                persist_settings(app_settings)
+
+    updates: dict[str, Any] = {}
+    if has_model_overrides:
+        updates.update(
+            {
+                "actor_profile": None,
+                "clerk_profile": None,
+                "chapter_actor_profile": None,
+                "clerk_mirrors_actor": None,
+                "model_routing": None,
+            }
         )
-        if classifier_ok and rules_ok:
-            app_settings.model_routing = routing
-            settings_changed = True
 
-    if settings_changed:
-        app_settings.settings_revision = app_settings.settings_revision + 1
-        if settings_path is not None:
-            persist_settings(app_settings)
+    for field_name in SHARED_BEHAVIOR_FIELDS:
+        user_val = getattr(user_settings, field_name)
+        if user_val is None:
+            continue
+        app_val = get_app_setting_behavior_value(app_settings, field_name)
+        user_cmp = (
+            (normalize_optional_reasoning_effort(user_val) or "auto")
+            if field_name == "gm_reasoning_effort"
+            else user_val
+        )
+        if user_cmp == app_val:
+            updates[field_name] = None
 
-    cleared = user_settings.model_copy(
-        update={
-            "actor_profile": None,
-            "clerk_profile": None,
-            "chapter_actor_profile": None,
-            "clerk_mirrors_actor": None,
-            "model_routing": None,
-        }
-    )
-    repo.save_user_model_settings(admin.id, cleared)
-    return True
+    if pre_persist_settings_mtime is not None and user_updated_at:
+        try:
+            user_dt = datetime.fromisoformat(user_updated_at.replace("Z", "+00:00"))
+            if user_dt.tzinfo is None:
+                user_dt = user_dt.replace(tzinfo=UTC)
+            if pre_persist_settings_mtime > user_dt:
+                factory = AppSettings()
+                for field_name in ADMIN_UI_BEHAVIOR_FIELDS:
+                    if getattr(user_settings, field_name) is not None and field_name not in updates:
+                        if get_app_setting_behavior_value(
+                            app_settings, field_name
+                        ) != get_app_setting_behavior_value(factory, field_name):
+                            updates[field_name] = None
+        except ValueError:
+            pass
+
+    if updates:
+        repo.save_user_model_settings(admin.id, user_settings.model_copy(update=updates))
+        return True
+    return changed

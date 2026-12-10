@@ -37,6 +37,7 @@ from app.engine.workspace_gm.proposals_common import (
     ProposalValidationError,
     merge_inline_edited_value,
 )
+from app.providers.settings_service import strip_redundant_behavior_overrides
 from app.schemas.auth import UserModelSettingsPayload, UserProfile
 from app.schemas.workspace_gm import (
     MAX_CHANGES_PER_PROPOSAL,
@@ -628,6 +629,7 @@ def apply_user_config_proposal(
     except (ValidationError, ValueError) as exc:
         raise ProposalValidationError("Updated user model settings failed validation.") from exc
 
+    validated = strip_redundant_behavior_overrides(validated, app_settings)
     repo.save_user_model_settings(user.id, validated)
     _fresh_payload, new_ts = repo.get_user_model_settings_with_meta(user.id)
     return (
