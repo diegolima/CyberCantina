@@ -151,7 +151,7 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
     const matchedProvider =
       byId ?? (typeMatches.length === 1 ? typeMatches[0] : undefined);
     const effectiveType = matchedProvider?.type ?? actorProviderType ?? null;
-    if (!effectiveType && !actorModel.trim()) {
+    if (!effectiveType) {
       return null;
     }
     return {

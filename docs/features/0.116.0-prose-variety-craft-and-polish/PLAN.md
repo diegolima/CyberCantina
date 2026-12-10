@@ -1,8 +1,8 @@
 ---
 feature: prose-variety-craft-and-polish
-target_version: TBD
+target_version: 0.116.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
@@ -95,7 +95,7 @@ last_updated: 2026-12-10
 ## Stage 6: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/prose-variety-craft-and-polish` to `main`.)*
 
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document Turn-1 positive prose-craft guidance in default/Storyteller/Novelistic presets, the 1-click **Enable Auto Mode** prompt on elevated repetition, and manual diagnostic hint preservation during **Edit Last Turn** (with Auto hints paused until edit finishes).
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document capability-aware **Impact Ledger** actions (tailored to provider DRY/XTC vs. penalties vs. cloud Auto Mode fallback), retention of resolved patterns in the **Branch Trend** sparkline, and the trailing **20-turn** Auto Mode evaluation note when viewing 10/35-turn windows.
-- [ ] `../cybercantina-wiki/Prompt-Customization-and-Presets.md`: Note the `=== PROSE CRAFT & VARIETY ===` section in Default, Storyteller, and Novelistic Zone 1 presets (omitted from Fast & Concise for 8B speed) and softened somatic composure guidance.
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document Turn-1 positive prose-craft guidance in default/Storyteller/Novelistic presets, the 1-click **Enable Auto Mode** prompt on elevated repetition, and manual diagnostic hint preservation during **Edit Last Turn** (with Auto hints paused until edit finishes).
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document capability-aware **Impact Ledger** actions (tailored to provider DRY/XTC vs. penalties vs. cloud Auto Mode fallback), retention of resolved patterns in the **Branch Trend** sparkline, and the trailing **20-turn** Auto Mode evaluation note when viewing 10/35-turn windows.
+- [x] `../cybercantina-wiki/Prompt-Customization-and-Presets.md`: Note the `=== PROSE CRAFT & VARIETY ===` section in Default, Storyteller, and Novelistic Zone 1 presets (omitted from Fast & Concise for 8B speed) and softened somatic composure guidance.
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.

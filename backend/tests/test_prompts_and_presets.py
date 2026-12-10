@@ -356,6 +356,8 @@ def test_zone1_prose_craft_block_presence_and_fast_concise_exclusion() -> None:
         NOVELISTIC_ACTOR_STORYTELLER_ZONE1,
         NOVELISTIC_ACTOR_ZONE1,
     )
+    from app.services.prose_diagnostics_core import extract_turn_sentences_and_tokens
+    from app.services.prose_diagnostics_lexicon import VARIANT_INDEX, VARIANT_LENGTHS
 
     for prompt in (
         DEFAULT_ACTOR_ZONE1_SYSTEM,
@@ -366,9 +368,24 @@ def test_zone1_prose_craft_block_presence_and_fast_concise_exclusion() -> None:
         assert "=== PROSE CRAFT & VARIETY ===" in prompt
         assert "Vary sentence length, paragraph openings, and beat structure" in prompt
         assert "End turns on live speech, concrete action, or a tangible detail" in prompt
-        assert "jaw clenched" not in prompt.lower()
-        assert "clenched fists" not in prompt.lower()
-        assert "darting eyes" not in prompt.lower()
+        lowered = prompt.lower()
+        for bad in (
+            "jaw clenched",
+            "clenched fists",
+            "darting eyes",
+            "ragged breathing",
+            "voice breaks",
+            "steady breath",
+            "measured tone",
+        ):
+            assert bad not in lowered, f"Forbidden '{bad}' in Zone 1 prompt"
+        sent_entries, _ = extract_turn_sentences_and_tokens(prompt)
+        for _, tokens in sent_entries:
+            for idx in range(len(tokens)):
+                for v_len in VARIANT_LENGTHS:
+                    if idx + v_len <= len(tokens):
+                        window = tuple(tokens[idx : idx + v_len])
+                        assert window not in VARIANT_INDEX, f"Lexicon collision {window} in Zone 1 prompt"
 
     for fast_prompt in (
         FAST_CONCISE_ACTOR_ZONE1,

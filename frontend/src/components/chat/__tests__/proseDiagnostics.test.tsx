@@ -767,7 +767,25 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
       label: "Enable Auto Mode",
     });
 
-    // 5. Elevated status + Auto Off in ContextHealthProseTab renders 1-click Enable Auto Mode callout
+    // 4b. Unknown providerType (even with a Claude model name) -> neutral "Actor Samplers" fallback (never defaults to ollama)
+    expect(
+      resolveActorSamplerCta({
+        actorContext: {
+          providerType: null,
+          model: "anthropic/claude-3.7-sonnet",
+        },
+        autoModeEnabled: false,
+        autoSensitivity: "balanced",
+        hasOnOpenSettings: true,
+        hasOnEnableAutoMode: true,
+        hasOnUpgradeSensitivity: true,
+      })
+    ).toEqual({
+      kind: "open_settings",
+      label: "Actor Samplers",
+    });
+
+    // 5. Elevated status + Auto Off in ContextHealthProseTab renders 1-click Enable Auto Mode callout (negative: Auto On or Mild hides it)
     const elevatedCalloutHtml = ReactDOMServer.renderToStaticMarkup(
       <ContextHealthProseTab
         campaignId="camp_1"
@@ -782,7 +800,36 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
     expect(elevatedCalloutHtml).toContain("prose-auto-elevated-callout");
     expect(elevatedCalloutHtml).toContain("Enable Auto Mode");
 
-    // 6. ProseAutoModeBar displays trailing 20-turn note only when selectedWindow !== 20
+    const elevatedAutoOnHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        proseVarietyAuto={{
+          autoModeEnabled: true,
+          autoSensitivity: "balanced",
+          onToggleAutoMode: vi.fn(),
+        }}
+        initialDiagnostics={SAMPLE_ELEVATED_REPORT}
+      />
+    );
+    expect(elevatedAutoOnHtml).not.toContain("prose-auto-elevated-callout");
+
+    const mildAutoOffHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        proseVarietyAuto={{
+          autoModeEnabled: false,
+          autoSensitivity: "balanced",
+          onToggleAutoMode: vi.fn(),
+        }}
+        initialDiagnostics={{
+          ...SAMPLE_ELEVATED_REPORT,
+          overall_status: "mild",
+        }}
+      />
+    );
+    expect(mildAutoOffHtml).not.toContain("prose-auto-elevated-callout");
+
+    // 6. ProseAutoModeBar displays trailing 20-turn note only when autoModeEnabled && selectedWindow !== 20
     const window10Html = ReactDOMServer.renderToStaticMarkup(
       <ProseAutoModeBar
         autoModeEnabled={true}
@@ -794,6 +841,34 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
       />
     );
     expect(window10Html).toContain(
+      "Auto Mode stages hints from the trailing 20 turns"
+    );
+
+    const window35Html = ReactDOMServer.renderToStaticMarkup(
+      <ProseAutoModeBar
+        autoModeEnabled={true}
+        autoSensitivity="balanced"
+        activeAutoCount={1}
+        snoozedHints={[]}
+        activeDepth={35}
+        selectedWindow={35}
+      />
+    );
+    expect(window35Html).toContain(
+      "Auto Mode stages hints from the trailing 20 turns"
+    );
+
+    const window10AutoOffHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseAutoModeBar
+        autoModeEnabled={false}
+        autoSensitivity="balanced"
+        activeAutoCount={0}
+        snoozedHints={[]}
+        activeDepth={10}
+        selectedWindow={10}
+      />
+    );
+    expect(window10AutoOffHtml).not.toContain(
       "Auto Mode stages hints from the trailing 20 turns"
     );
 

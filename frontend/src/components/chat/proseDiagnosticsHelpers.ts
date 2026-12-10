@@ -209,10 +209,7 @@ export function resolveActorSamplerCta(opts: {
     hasOnEnableAutoMode,
     hasOnUpgradeSensitivity,
   } = opts;
-  if (
-    !actorContext ||
-    (!actorContext.providerType && !actorContext.model?.trim())
-  ) {
+  if (!actorContext || !actorContext.providerType) {
     return hasOnOpenSettings
       ? { kind: "open_settings", label: "Actor Samplers" }
       : null;

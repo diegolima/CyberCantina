@@ -691,6 +691,15 @@ def test_turn_trend_retains_resolved_tracked_patterns_and_ignores_diversity() ->
         source="manual",
         avoided_on_turn=True,
     )
+    resolved_phrase_hint = AppliedProseHintRecord(
+        hint_id="phrase:amber_neon",
+        category="phrase",
+        target_term="",
+        label="'amber neon'",
+        hint_text="Vary imagery instead of reusing 'amber neon'.",
+        source="manual",
+        avoided_on_turn=True,
+    )
     diversity_hint = AppliedProseHintRecord(
         hint_id="diversity:low_mattr",
         category="diversity",
@@ -702,21 +711,27 @@ def test_turn_trend_retains_resolved_tracked_patterns_and_ignores_diversity() ->
     )
     turns = [
         t0,
-        _turn("t1", 1, "Her jaw tightened as she waited."),
-        _turn("t2", 2, "She stepped into the hallway quietly.", applied_hints=[resolved_hint, diversity_hint]),
+        _turn("t1", 1, "Her jaw tightened under amber neon."),
+        _turn(
+            "t2",
+            2,
+            "She stepped into the hallway quietly.",
+            applied_hints=[resolved_hint, resolved_phrase_hint, diversity_hint],
+        ),
         _turn("t3", 3, "Rain tapped steadily against the windowpane."),
         _turn("t4", 4, "A kettle hissed softly near the hearth."),
         _turn("t5", 5, "Footsteps echoed along the stone corridor."),
     ]
-    # Window=5 covers t1..t5: only 1 hit in t1 (<2 turns), so jaw_tension is NOT an active finding anymore,
-    # yet its tracked hint in t2 must keep t1's pre-resolution hit bar visible while status stays "resolved".
+    # Window=5 covers t1..t5: only 1 hit in t1 (<2 turns), so neither is an active finding anymore,
+    # yet tracked hints in t2 (including empty target_term phrase fallback) keep t1's hit bars while status stays "resolved".
     report = analyze_campaign_prose(_bundle(turns, auto_enabled=False), window=5)
     assert report.mannerism_hits == []
+    assert report.repeated_phrases == []
     impact_map = {item.hint_id: item for item in report.guidance_impacts}
-    assert "mannerism:jaw_tension" in impact_map
     assert impact_map["mannerism:jaw_tension"].status == "resolved"
+    assert impact_map["phrase:amber_neon"].status == "resolved"
     trend_by_depth = {pt.depth_index: pt for pt in report.turn_trend}
-    assert trend_by_depth[1].hit_count >= 1
+    assert trend_by_depth[1].hit_count >= 2
     assert trend_by_depth[2].hit_count == 0
     assert trend_by_depth[3].hit_count == 0
 

@@ -12,6 +12,7 @@ import { ComposerFooterControls } from "../composer/ComposerFooterControls";
 import { ComposerInputArea } from "../composer/ComposerInputArea";
 import useChatStageEffectsSource from "../hooks/useChatStageEffects.ts?raw";
 import useProseGuidanceStateSource from "../hooks/useProseGuidanceState.ts?raw";
+import chatStageSource from "../../ChatStage.tsx?raw";
 
 const CHAR_MIRA: CharacterRecord = {
   id: "char_mira",
@@ -443,6 +444,30 @@ describe("ProseGuidanceCollapsedBar & ProseGuidanceDrawer SSR", () => {
       />
     );
     expect(pausedEditDrawerHtml).toContain("Auto paused while editing");
-    expect(useProseGuidanceStateSource).toContain("visibleAutoEntriesRef.current");
+
+    const unpausedEditDrawerHtml = renderToStaticMarkup(
+      <ProseGuidanceDrawer
+        entries={[]}
+        totalChars={0}
+        autoModeEnabled={true}
+        autoModePausedForEdit={false}
+        onAddEntry={vi.fn()}
+        onUpdateEntry={vi.fn()}
+        onRemoveEntry={vi.fn()}
+        onClearAll={vi.fn()}
+        onCollapse={vi.fn()}
+        onToggleAutoMode={vi.fn()}
+        onOpenProseVariety={vi.fn()}
+      />
+    );
+    expect(unpausedEditDrawerHtml).not.toContain("Auto paused while editing");
+
+    // Verify ChatStage suspends Auto entries while editingTurn is active, and clearAllByUser gates snoozing on visibleAutoEntriesRef
+    expect(chatStageSource).toContain(
+      "autoEntries: editingTurn ? [] : proseVarietyAuto.autoEntries"
+    );
+    expect(useProseGuidanceStateSource).toMatch(
+      /const activeAutos = visibleAutoEntriesRef\.current[\s\S]*?if \(activeAutos\.length > 0\) \{\s*onSnoozeAutoHints\?\.\(activeAutos\);\s*\}/
+    );
   });
 });
