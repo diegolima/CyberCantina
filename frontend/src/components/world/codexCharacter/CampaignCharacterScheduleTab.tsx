@@ -11,6 +11,7 @@ import {
   type MovementPlanSuggestResponse,
   type MovementPlanUpdatePayload,
   type PartyRecord,
+  type ScheduleCopySource,
 } from "../../../types";
 import { findCharacterParty } from "../../../utils/scheduleHelpers";
 import { ScheduleEditor, type ScheduleSaveResult } from "../../party/ScheduleEditor";
@@ -24,6 +25,7 @@ export interface CodexCharacterScheduleContext {
   parties: PartyRecord[];
   worldTimestamp: string | null;
   activeLocationId?: string;
+  copySources?: ScheduleCopySource[];
   onPatchCharacterMovementPlan?: (
     characterId: string,
     payload: MovementPlanUpdatePayload
@@ -167,6 +169,7 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         unlockLore={unlockLore}
         isLocked={isMutatingLocked}
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}
+        copySources={scheduleContext?.copySources}
         warningBanner={warningBanner}
         saveHandleRef={scheduleSaveRef}
         onClickCurrentLocation={onClickCurrentLocation}

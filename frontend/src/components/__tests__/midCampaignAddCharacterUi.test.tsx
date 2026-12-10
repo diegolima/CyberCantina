@@ -330,7 +330,9 @@ describe("Mid-Campaign Add Character UI SSR contracts", () => {
       />
     );
     expect(htmlOffscreenChecked).toContain("schedule-editor");
-    expect(htmlOffscreenChecked).toContain("New Route on Map");
+    expect(htmlOffscreenChecked).toContain("Pick route stops on the map");
+    expect(htmlOffscreenChecked).toContain("<span>New</span>");
+    expect(htmlOffscreenChecked).not.toContain("New Route on Map");
     expect(htmlOffscreenChecked).toContain("add-char-route-hint");
   });
 

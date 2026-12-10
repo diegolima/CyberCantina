@@ -219,3 +219,25 @@ export interface MovementPlanSuggestResponse {
   rationale: string;
   clock_parseable: boolean;
 }
+
+export type ScheduleImportCategory = "appointments" | "routine" | "route";
+
+export type ScheduleCopySourcePlan = Partial<
+  Pick<
+    MovementPlan,
+    | "appointments"
+    | "routine_entries"
+    | "route_stops"
+    | "target_location_ids"
+    | "dwell_minutes"
+    | "loop"
+  >
+>;
+
+export interface ScheduleCopySource {
+  unitKind: "solo" | "party";
+  unitId: string;
+  unitName: string;
+  isPausedInParty?: boolean;
+  plan: ScheduleCopySourcePlan | null;
+}

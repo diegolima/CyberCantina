@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { AlertCircle } from "lucide-react";
 import type { WorldTab } from "../../types/appShell";
+import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
 import { DEPRECATED_WORLD_KEYS } from "../../utils/unsupportedFields";
 import { UnsupportedFieldsTab } from "../shared/UnsupportedFieldsTab";
 import { WorldCodexTab } from "./WorldCodexTab";
@@ -77,6 +78,18 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
   } = props;
 
   const s = useWorldInspectorState(props);
+  const scheduleCopySources = useMemo(
+    () =>
+      s.isCampaignMode
+        ? buildCampaignScheduleCopySources({
+            characterRecords,
+            characterStates,
+            campaignCharacterEntries: campaignCharacters,
+            parties,
+          })
+        : [],
+    [s.isCampaignMode, characterRecords, characterStates, campaignCharacters, parties]
+  );
 
   return (
     <WorldSheetDirtyProvider store={s.dirtyRegistry}>
@@ -245,6 +258,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
                     parties,
                     worldTimestamp,
                     activeLocationId,
+                    copySources: scheduleCopySources,
                     onPatchCharacterMovementPlan,
                     onSuggestMovementPlan,
                     onOpenPartyModal,

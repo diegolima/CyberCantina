@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { Users, X } from "lucide-react";
 import type {
   CharacterRecord,
@@ -15,6 +15,7 @@ import type {
   PartyActionSpec,
   PartyRecord,
 } from "../../types";
+import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { usePartyManagementState } from "./usePartyManagementState";
@@ -134,6 +135,16 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     onDisbandNpcParty,
     onSuggestMovementPlan,
   });
+
+  const scheduleCopySources = useMemo(
+    () =>
+      buildCampaignScheduleCopySources({
+        characterRecords,
+        characterStates,
+        parties,
+      }),
+    [characterRecords, characterStates, parties]
+  );
 
   if (!isOpen) return null;
 
@@ -277,6 +288,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             onOpenMoveNpcParty={state.openMoveNpcPartyPicker}
             onPickBuilderLocation={state.openBuilderRoutinePicker}
             handleDisbandNpcGroup={state.handleDisbandNpcGroup}
+            copySources={scheduleCopySources}
             onPatchPartyMovementPlan={onPatchPartyMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
           />
@@ -301,6 +313,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             playerReachableIds={state.playerReachableIds}
             isLocked={state.isLocked}
             getCharCurrentLoc={state.getCharCurrentLoc}
+            copySources={scheduleCopySources}
             onOpenRelocateCharacter={(charId) => state.openRelocateCharacterPicker(charId, null)}
             onPatchCharacterMovementPlan={onPatchCharacterMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}

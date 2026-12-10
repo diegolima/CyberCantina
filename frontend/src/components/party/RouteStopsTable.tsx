@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Loader2, MapPin, Plus, Repeat, Route, Sparkles, Trash2 } from "lucide-react";
 import type {
   LocationEdge,
@@ -14,6 +14,8 @@ import {
   formatLingerMinutes,
   formatTravelMinutesCompact,
 } from "../../utils/scheduleHelpers";
+import type { EligibleRouteSource } from "../../utils/scheduleImportHelpers";
+import { ScheduleImportPopover } from "./ScheduleImportPopover";
 
 export interface RouteStopsTableProps {
   unitLabel: string;
@@ -33,6 +35,8 @@ export interface RouteStopsTableProps {
   isLocked: boolean;
   suggesting?: boolean;
   hasRoutineFallback: boolean;
+  importSources?: readonly EligibleRouteSource[];
+  onImportRoute?: (source: EligibleRouteSource) => void;
   onChangeStops: (next: RouteStop[]) => void;
   onToggleLoop: (next: boolean) => void;
   onToggleDepartNextTurn?: (next: boolean) => void;
@@ -60,6 +64,8 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
   isLocked,
   suggesting = false,
   hasRoutineFallback,
+  importSources = [],
+  onImportRoute,
   onChangeStops,
   onToggleLoop,
   onToggleDepartNextTurn,
@@ -68,6 +74,7 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
   onPickSingleStop,
   onSuggestRoute,
 }) => {
+  const [importOpen, setImportOpen] = useState(false);
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const l of locations) map[l.id] = l.name;
@@ -138,8 +145,14 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
     return Array.from(set).sort((a, b) => a - b);
   };
 
+  const canShowImport =
+    stops.length === 0 && importSources.length > 0 && Boolean(onImportRoute);
+
   return (
-    <section className="schedule-section" aria-label={`Active Route for ${unitLabel}`}>
+    <section
+      className={`schedule-section${importOpen ? " has-active-popover" : ""}`}
+      aria-label={`Active Route for ${unitLabel}`}
+    >
       <div className="schedule-section-header">
         <div className="schedule-section-title-group">
           <Route size={14} />
@@ -155,6 +168,27 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
           </span>
         </div>
         <div className="schedule-section-actions">
+          {stops.length === 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={isLocked || locations.length === 0}
+              onClick={onPickMultiStops}
+              title="Pick route stops on the map"
+            >
+              <Plus size={12} />
+              <span>New</span>
+            </button>
+          )}
+          {canShowImport && (
+            <ScheduleImportPopover
+              category="route"
+              disabled={isLocked}
+              routeSources={importSources}
+              onOpenChange={setImportOpen}
+              onSelectRoute={onImportRoute}
+            />
+          )}
           {onSuggestRoute && (
             <button
               type="button"
@@ -164,7 +198,7 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
               title="Draft an ordered Route with AI"
             >
               {suggesting ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-              <span>AI Suggest</span>
+              <span>Suggest</span>
             </button>
           )}
           {stops.length > 0 && (
@@ -193,15 +227,6 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
           <p className="muted" style={{ margin: 0, fontSize: "0.76rem" }}>
             Queue one or more destinations on the map to temporarily override {unitLabel}&apos;s routine.
           </p>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={isLocked || locations.length === 0}
-            onClick={onPickMultiStops}
-          >
-            <Plus size={12} />
-            <span>New Route on Map</span>
-          </button>
         </div>
       ) : (
         <div className="route-stops-table-wrap">

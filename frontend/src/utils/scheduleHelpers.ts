@@ -400,3 +400,32 @@ export function isGmProposalRouteDepartureEligible(params: {
     unitSpeedModifier,
   });
 }
+
+/** Toggle a bidirectional link override (`known_secret_links` or `bypass_blocked_links`) for an edge. */
+export function toggleMovementLinkOverride(
+  list: MovementLinkOverride[],
+  edge: LocationEdge
+): MovementLinkOverride[] {
+  const exists = list.some(
+    (ov) =>
+      (ov.from_location_id === edge.from_location_id && ov.to_location_id === edge.to_location_id) ||
+      (ov.bidirectional &&
+        ov.from_location_id === edge.to_location_id &&
+        ov.to_location_id === edge.from_location_id)
+  );
+  if (exists) {
+    return list.filter(
+      (ov) =>
+        !(
+          (ov.from_location_id === edge.from_location_id && ov.to_location_id === edge.to_location_id) ||
+          (ov.bidirectional &&
+            ov.from_location_id === edge.to_location_id &&
+            ov.to_location_id === edge.from_location_id)
+        )
+    );
+  }
+  return [
+    ...list,
+    { from_location_id: edge.from_location_id, to_location_id: edge.to_location_id, bidirectional: true },
+  ];
+}

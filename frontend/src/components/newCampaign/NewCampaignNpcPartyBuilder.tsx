@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { Clock, Loader2, Sparkles } from "lucide-react";
 import type {
   CharacterRecord,
@@ -6,13 +6,19 @@ import type {
   LocationNode,
   MovementPlanSuggestPayload,
   RoutineEntry,
+  ScheduleCopySource,
 } from "../../types";
 import {
   hasDuplicateRoutineTimes,
   hasInvalidRoutineTimes,
 } from "../../utils/movementHelpers";
+import {
+  copyRoutineFromSource,
+  getEligibleRoutineSources,
+} from "../../utils/scheduleImportHelpers";
 import type { DraftStartingRoutine } from "../newCampaignHelpers";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
+import { ScheduleImportPopover } from "../party/ScheduleImportPopover";
 import { clampRoutineSpeed } from "./newCampaignInitializers";
 
 export interface NewCampaignNpcPartyBuilderProps {
@@ -35,6 +41,8 @@ export interface NewCampaignNpcPartyBuilderProps {
   suggestError?: string;
   suggestRationale?: string;
   speedDraft?: string;
+  copySources?: ScheduleCopySource[];
+  allowedLocationIds?: ReadonlySet<string>;
   onCancel: () => void;
   onToggleMember: (charId: string) => void;
   onChangeLocationId: (id: string) => void;
@@ -73,6 +81,8 @@ export const NewCampaignNpcPartyBuilder: React.FC<
   suggestError,
   suggestRationale,
   speedDraft,
+  copySources = [],
+  allowedLocationIds,
   onCancel,
   onToggleMember,
   onChangeLocationId,
@@ -84,7 +94,21 @@ export const NewCampaignNpcPartyBuilder: React.FC<
   onClearSuggestUi,
   onSuggestRoutine,
   onSaveParty,
-}) => (
+}) => {
+  const [importOpen, setImportOpen] = useState(false);
+
+  const eligibleRoutineSources = useMemo(
+    () =>
+      getEligibleRoutineSources({
+        sources: copySources,
+        excludeUnitKind: "party",
+        excludeUnitId: "__npc_builder__",
+        allowedLocationIds,
+      }),
+    [copySources, allowedLocationIds]
+  );
+
+  return (
   <div className="party-card">
     <div className="party-card-top">
       <strong style={{ fontSize: "0.8rem" }}>New Starting NPC Party</strong>
@@ -222,7 +246,10 @@ export const NewCampaignNpcPartyBuilder: React.FC<
     </div>
 
     {canConfigureStartingRoutines && (
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div
+        className={importOpen ? "has-active-popover" : undefined}
+        style={{ display: "flex", flexDirection: "column", gap: 6 }}
+      >
         <div
           style={{
             display: "flex",
@@ -249,6 +276,24 @@ export const NewCampaignNpcPartyBuilder: React.FC<
               flexWrap: "wrap",
             }}
           >
+            {!npcBuilderRoutine && eligibleRoutineSources.length > 0 && (
+              <ScheduleImportPopover
+                category="routine"
+                disabled={isSubmitting}
+                routineSources={eligibleRoutineSources}
+                onOpenChange={setImportOpen}
+                onSelectRoutine={(src) => {
+                  const res = copyRoutineFromSource(src);
+                  if (res.entries.length > 0) {
+                    onSetRoutine({
+                      routine_entries: res.entries,
+                      unit_speed_modifier: clampRoutineSpeed(speedDraft ?? "1.0"),
+                    });
+                    onClearSuggestUi();
+                  }
+                }}
+              />
+            )}
             <button
               type="button"
               className="btn btn-sm movement-suggest-wand-btn"
@@ -384,4 +429,5 @@ export const NewCampaignNpcPartyBuilder: React.FC<
       </button>
     </div>
   </div>
-);
+  );
+};

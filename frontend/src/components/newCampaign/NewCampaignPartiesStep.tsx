@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { Clock, Loader2, MapPin, Plus, Sparkles, Trash2 } from "lucide-react";
 import type {
   CharacterRecord,
@@ -9,11 +9,17 @@ import type {
   WorldRecord,
 } from "../../types";
 import { isWorldClockParseable } from "../../utils/movementHelpers";
+import {
+  buildStep3ScheduleCopySources,
+  copyRoutineFromSource,
+  getEligibleRoutineSources,
+} from "../../utils/scheduleImportHelpers";
 import type {
   DraftStartingNpcParty,
   DraftStartingRoutine,
 } from "../newCampaignHelpers";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
+import { ScheduleImportPopover } from "../party/ScheduleImportPopover";
 import { NewCampaignNpcPartyBuilder } from "./NewCampaignNpcPartyBuilder";
 import { clampRoutineSpeed } from "./newCampaignInitializers";
 
@@ -125,6 +131,22 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
   onRunRoutineSuggest,
 }) => {
   const edges: LocationEdge[] = selectedWorld?.edges ?? [];
+  const [activeImportKey, setActiveImportKey] = useState<string | null>(null);
+
+  const spawnLocationIds = useMemo(
+    () => new Set(availableSpawnLocations.map((l) => l.id)),
+    [availableSpawnLocations]
+  );
+
+  const step3CopySources = useMemo(
+    () =>
+      buildStep3ScheduleCopySources({
+        soloCharacters,
+        charRoutines,
+        draftNpcParties,
+      }),
+    [soloCharacters, charRoutines, draftNpcParties]
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -208,6 +230,8 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
             suggestError={suggestErrors.builder}
             suggestRationale={suggestRationales.builder}
             speedDraft={routineSpeedDrafts.builder}
+            copySources={step3CopySources}
+            allowedLocationIds={spawnLocationIds}
             onCancel={onCancelNpcBuilder}
             onToggleMember={onToggleBuilderMember}
             onChangeLocationId={onChangeBuilderLocationId}
@@ -244,9 +268,21 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
             const pKey = `party:${party.id}`;
             const isOpen = openRoutineKey === pKey;
             const stopCount = party.routine?.routine_entries.length ?? 0;
+            const partyImportSources =
+              canConfigureStartingRoutines && stopCount === 0
+                ? getEligibleRoutineSources({
+                    sources: step3CopySources,
+                    excludeUnitKind: "party",
+                    excludeUnitId: party.id,
+                    allowedLocationIds: spawnLocationIds,
+                  })
+                : [];
 
             return (
-              <div key={party.id} className="party-card">
+              <div
+                key={party.id}
+                className={`party-card${activeImportKey === pKey ? " has-active-popover" : ""}`}
+              >
                 <div className="party-card-top">
                   <div
                     style={{
@@ -314,6 +350,41 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                         <Clock size={11} />
                         {stopCount > 0 ? `Routine (${stopCount} stops)` : "Add Routine"}
                       </button>
+                      {stopCount === 0 && partyImportSources.length > 0 && (
+                        <ScheduleImportPopover
+                          category="routine"
+                          disabled={isSubmitting}
+                          routineSources={partyImportSources}
+                          onOpenChange={(open) =>
+                            setActiveImportKey((curr) =>
+                              open ? pKey : curr === pKey ? null : curr
+                            )
+                          }
+                          onSelectRoutine={(src) => {
+                            const res = copyRoutineFromSource(src);
+                            if (res.entries.length === 0) return;
+                            const speedNum = clampRoutineSpeed(
+                              routineSpeedDrafts[pKey] ??
+                                String(party.routine?.unit_speed_modifier ?? 1.0)
+                            );
+                            onSetDraftNpcParties((prev) =>
+                              prev.map((p) =>
+                                p.id === party.id
+                                  ? {
+                                      ...p,
+                                      routine: {
+                                        routine_entries: res.entries,
+                                        unit_speed_modifier: speedNum,
+                                      },
+                                    }
+                                  : p
+                              )
+                            );
+                            onClearSuggestUiKey(pKey);
+                            onSetOpenRoutineKey(pKey);
+                          }}
+                        />
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm movement-suggest-wand-btn"
@@ -489,9 +560,19 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                 const soloRoutine = charRoutines[ch.id];
                 const isRoutineOpen = openRoutineKey === sKey;
                 const stopCount = soloRoutine?.routine_entries.length ?? 0;
+                const soloImportSources =
+                  canConfigureStartingRoutines && stopCount === 0
+                    ? getEligibleRoutineSources({
+                        sources: step3CopySources,
+                        excludeUnitKind: "solo",
+                        excludeUnitId: ch.id,
+                        allowedLocationIds: spawnLocationIds,
+                      })
+                    : [];
                 return (
                   <div
                     key={ch.id}
+                    className={activeImportKey === sKey ? "has-active-popover" : undefined}
                     style={{ display: "flex", flexDirection: "column", gap: 6 }}
                   >
                     <div className="party-member-row">
@@ -542,6 +623,35 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                                 {stopCount > 0 ? `Routine (${stopCount})` : "Routine"}
                               </span>
                             </button>
+                            {stopCount === 0 && soloImportSources.length > 0 && (
+                              <ScheduleImportPopover
+                                category="routine"
+                                disabled={isSubmitting}
+                                routineSources={soloImportSources}
+                                onOpenChange={(open) =>
+                                  setActiveImportKey((curr) =>
+                                    open ? sKey : curr === sKey ? null : curr
+                                  )
+                                }
+                                onSelectRoutine={(src) => {
+                                  const res = copyRoutineFromSource(src);
+                                  if (res.entries.length === 0) return;
+                                  const speedNum = clampRoutineSpeed(
+                                    routineSpeedDrafts[sKey] ??
+                                      String(soloRoutine?.unit_speed_modifier ?? 1.0)
+                                  );
+                                  onSetCharRoutines((prev) => ({
+                                    ...prev,
+                                    [ch.id]: {
+                                      routine_entries: res.entries,
+                                      unit_speed_modifier: speedNum,
+                                    },
+                                  }));
+                                  onClearSuggestUiKey(sKey);
+                                  onSetOpenRoutineKey(sKey);
+                                }}
+                              />
+                            )}
                             <button
                               type="button"
                               className="btn btn-sm movement-suggest-wand-btn"

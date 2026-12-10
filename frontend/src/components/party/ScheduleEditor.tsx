@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Loader2, Save, Sparkles, Trash2 } from "lucide-react";
+import { Loader2, Save, Sparkles, X } from "lucide-react";
 import type {
   AppointmentEntry,
   LocationContainer,
@@ -12,6 +12,7 @@ import type {
   MovementPlanUpdatePayload,
   RouteStop,
   RoutineEntry,
+  ScheduleCopySource,
 } from "../../types";
 import {
   getAppointmentValidationError,
@@ -28,16 +29,19 @@ import {
   getRouteStopsFromPlan,
   isRouteDepartureEligible,
   sortRoutineEntriesWithDays,
+  toggleMovementLinkOverride,
 } from "../../utils/scheduleHelpers";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { AppointmentsSection } from "./AppointmentsSection";
 import { RouteStopsTable } from "./RouteStopsTable";
-import { RoutineStopsEditor } from "./RoutineStopsEditor";
+import { ScheduleRoutineSection } from "./ScheduleRoutineSection";
 import { ScheduleStatusStrip } from "./ScheduleStatusStrip";
 import { TravelSettingsPanel } from "./TravelSettingsPanel";
+import { useScheduleImport } from "./useScheduleImport";
 
 const EMPTY_CONTAINERS: LocationContainer[] = [];
 const EMPTY_IDS: string[] = [];
+const EMPTY_COPY_SOURCES: ScheduleCopySource[] = [];
 
 export interface ScheduleSaveResult {
   ok: boolean;
@@ -62,6 +66,7 @@ export interface ScheduleEditorProps {
   draftMode?: boolean;
   isPausedInParty?: boolean;
   warningBanner?: React.ReactNode;
+  copySources?: ScheduleCopySource[];
   saveHandleRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onClickCurrentLocation?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -81,18 +86,8 @@ type ActivePickerState =
   | { kind: "route_multi" }
   | null;
 
-function edgeOverrideExists(list: MovementLinkOverride[], e: LocationEdge): boolean {
-  return list.some(
-    (ov) =>
-      (ov.from_location_id === e.from_location_id && ov.to_location_id === e.to_location_id) ||
-      (ov.bidirectional &&
-        ov.from_location_id === e.to_location_id &&
-        ov.to_location_id === e.from_location_id)
-  );
-}
-
 export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
-  unitKind: _unitKind,
+  unitKind,
   unitId,
   unitLabel,
   currentLocationId,
@@ -109,6 +104,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   draftMode = false,
   isPausedInParty = false,
   warningBanner,
+  copySources = EMPTY_COPY_SOURCES,
   saveHandleRef,
   onClickCurrentLocation,
   onDirtyChange,
@@ -161,6 +157,49 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pickerState, setPickerState] = useState<ActivePickerState>(null);
 
+  const playerReachableIds = useMemo(() => {
+    if (unlockLore) return undefined;
+    return computeNonSecretReachableLocationIds(locations, edges, {
+      revealedEdgeIds,
+      visitedLocationIds,
+      currentLocationId: playerLocationId,
+    });
+  }, [unlockLore, locations, edges, playerLocationId, revealedEdgeIds, visitedLocationIds]);
+
+  const locNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const l of locations) map[l.id] = l.name;
+    return map;
+  }, [locations]);
+
+  const {
+    importNotice,
+    setImportNotice,
+    eligibleAppointments,
+    eligibleRoutineSources,
+    eligibleRouteSources,
+    handleImportAppointment,
+    handleImportRoutine,
+    handleImportRoute,
+  } = useScheduleImport({
+    copySources,
+    unitKind,
+    unitId,
+    playerReachableIds,
+    locNameById,
+    worldTimestamp,
+    appointments,
+    routineCount: routineEntries.length,
+    routeCount: routeStops.length,
+    isLocked,
+    setAppointments,
+    setRoutineEntries,
+    setRouteStops,
+    setLoop,
+    setDepartNextTurn,
+    setErrorMsg,
+  });
+
   const prevIdentityRef = useRef<string>("");
   const serializedPlan = useMemo(() => JSON.stringify(existingPlan ?? null), [existingPlan]);
   const currentIdentity = `${unitId}::${serializedPlan}`;
@@ -178,28 +217,14 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     setKnownSecretLinks(h.secret);
     setBypassBlockedLinks(h.blocked);
     setSuggestRationale(null);
+    setImportNotice(null);
     setErrorMsg(null);
-  }, [currentIdentity, existingPlan]);
-
-  const playerReachableIds = useMemo(() => {
-    if (unlockLore) return undefined;
-    return computeNonSecretReachableLocationIds(locations, edges, {
-      revealedEdgeIds,
-      visitedLocationIds,
-      currentLocationId: playerLocationId,
-    });
-  }, [unlockLore, locations, edges, playerLocationId, revealedEdgeIds, visitedLocationIds]);
+  }, [currentIdentity, existingPlan, setImportNotice]);
 
   const allowedLocations = useMemo(() => {
     if (!playerReachableIds) return locations;
     return locations.filter((l) => playerReachableIds.has(l.id));
   }, [locations, playerReachableIds]);
-
-  const locNameById = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const l of locations) map[l.id] = l.name;
-    return map;
-  }, [locations]);
 
   const currentLoc = useMemo(
     () => locations.find((l) => l.id === currentLocationId) ?? null,
@@ -338,32 +363,6 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     onDraftChange(buildValidatedPayload());
   }, [draftMode, onDraftChange, appointments, routineEntries, worldTimestamp, buildValidatedPayload]);
 
-  const handleToggleOverride = (
-    list: MovementLinkOverride[],
-    setList: React.Dispatch<React.SetStateAction<MovementLinkOverride[]>>,
-    edge: LocationEdge
-  ) => {
-    const exists = edgeOverrideExists(list, edge);
-    if (exists) {
-      setList(
-        list.filter(
-          (ov) =>
-            !(
-              (ov.from_location_id === edge.from_location_id && ov.to_location_id === edge.to_location_id) ||
-              (ov.bidirectional &&
-                ov.from_location_id === edge.to_location_id &&
-                ov.to_location_id === edge.from_location_id)
-            )
-        )
-      );
-    } else {
-      setList([
-        ...list,
-        { from_location_id: edge.from_location_id, to_location_id: edge.to_location_id, bidirectional: true },
-      ]);
-    }
-  };
-
   const handleDiscard = () => {
     const h = hydrateState(existingPlan);
     setAppointments(h.appointments);
@@ -374,6 +373,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     setSpeedInput(h.speed);
     setKnownSecretLinks(h.secret);
     setBypassBlockedLinks(h.blocked);
+    setImportNotice(null);
     setErrorMsg(null);
     onCancel?.();
   };
@@ -471,6 +471,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       ]);
       setRoutineEntries(payload.routine_entries ?? []);
       setRouteStops(payload.route_stops ?? []);
+      setImportNotice(null);
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to save schedule.";
@@ -497,6 +498,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   const handleSuggestLayer = async (layer: "routine" | "route") => {
     if (!onSuggest || isLocked) return;
     setSuggestingLayer(layer);
+    setImportNotice(null);
     setErrorMsg(null);
     try {
       const res = await onSuggest(layer === "routine" ? "routine" : "manual", layer);
@@ -555,6 +557,20 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         </div>
       )}
 
+      {importNotice && (
+        <div role="status" className="schedule-import-notice">
+          <span>{importNotice}</span>
+          <button
+            type="button"
+            className="schedule-import-notice-close"
+            aria-label="Dismiss import notice"
+            onClick={() => setImportNotice(null)}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       {/* Section 0: One-Time Dated Appointments */}
       <AppointmentsSection
         unitLabel={unitLabel}
@@ -566,6 +582,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         isLocked={isLocked}
         draftMode={draftMode}
         hasSecretRedacted={hasSecretAppointments}
+        importSources={eligibleAppointments.sources}
+        totalImportableCount={eligibleAppointments.totalImportableCount}
+        onImportAppointment={handleImportAppointment}
         onChangeAppointments={setAppointments}
         onClearAppointments={() =>
           setAppointments((prev) =>
@@ -578,70 +597,29 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       />
 
       {/* Section 1: Daily / Recurring Routine */}
-      <section className="schedule-section" aria-label={`Routine for ${unitLabel}`}>
-        <div className="schedule-section-header">
-          <div className="schedule-section-title-group">
-            <CalendarClock size={14} />
-            <h4>Routine</h4>
-            <span className="schedule-section-subtitle">
-              {clockParseable
-                ? "Daily & weekday checkpoints · resumes automatically after any Route"
-                : "Requires a YYYY-MM-DD HH:MM world clock"}
-            </span>
-          </div>
-          <div className="schedule-section-actions">
-            {onSuggest && clockParseable && (
-              <button
-                type="button"
-                className="btn btn-ai-assist btn-sm"
-                disabled={isLocked || Boolean(suggestingLayer) || allowedLocations.length === 0}
-                onClick={() => handleSuggestLayer("routine")}
-              >
-                {suggestingLayer === "routine" ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
-                <span>AI Suggest</span>
-              </button>
-            )}
-            {routineEntries.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm btn-danger-subtle"
-                disabled={isLocked}
-                onClick={() => setRoutineEntries([])}
-              >
-                <Trash2 size={11} />
-                <span>Clear Routine</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {clockParseable ? (
-          <RoutineStopsEditor
-            unitLabel={unitLabel}
-            entries={routineEntries}
-            speedInput={speedInput}
-            onChangeEntries={setRoutineEntries}
-            onChangeSpeed={setSpeedInput}
-            onBlurSpeed={() => setSpeedInput(String(parsedSpeed))}
-            locations={allowedLocations}
-            edges={edges}
-            startLocationId={currentLocationId}
-            bypassBlockedLinks={bypassBlockedLinks}
-            knownSecretLinks={knownSecretLinks}
-            disabled={isLocked}
-            allowEmpty={true}
-            hideSpeedControl={true}
-            hasSecretRedactedStops={hasSecretRoutine}
-            onPickLocation={(initialLocId, onSelect) =>
-              setPickerState({ kind: "routine", initialLocId, onSelect })
-            }
-          />
-        ) : (
-          <p className="muted" style={{ margin: "4px 0 0", fontSize: "0.75rem" }}>
-            Daily clock routines are disabled on custom non-timestamp calendars. Use ordered Route stops below.
-          </p>
-        )}
-      </section>
+      <ScheduleRoutineSection
+        unitLabel={unitLabel}
+        entries={routineEntries}
+        speedInput={speedInput}
+        clockParseable={clockParseable}
+        locations={allowedLocations}
+        edges={edges}
+        currentLocationId={currentLocationId}
+        bypassBlockedLinks={bypassBlockedLinks}
+        knownSecretLinks={knownSecretLinks}
+        isLocked={isLocked}
+        suggesting={suggestingLayer === "routine"}
+        hasSecretRedactedStops={hasSecretRoutine}
+        importSources={eligibleRoutineSources}
+        onChangeEntries={setRoutineEntries}
+        onChangeSpeed={setSpeedInput}
+        onBlurSpeed={() => setSpeedInput(String(parsedSpeed))}
+        onPickLocation={(initialLocId, onSelect) =>
+          setPickerState({ kind: "routine", initialLocId, onSelect })
+        }
+        onSuggestRoutine={onSuggest ? () => handleSuggestLayer("routine") : undefined}
+        onImportRoutine={handleImportRoutine}
+      />
 
       {/* Section 2: Temporary / Looping Route */}
       <RouteStopsTable
@@ -662,6 +640,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         isLocked={isLocked}
         suggesting={suggestingLayer === "route"}
         hasRoutineFallback={routineEntries.length > 0 && clockParseable}
+        importSources={eligibleRouteSources}
+        onImportRoute={handleImportRoute}
         onChangeStops={setRouteStops}
         onToggleLoop={setLoop}
         onToggleDepartNextTurn={setDepartNextTurn}
@@ -687,8 +667,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         unlockLore={unlockLore}
         knownSecretLinks={knownSecretLinks}
         bypassBlockedLinks={bypassBlockedLinks}
-        onToggleSecretLink={(edge) => handleToggleOverride(knownSecretLinks, setKnownSecretLinks, edge)}
-        onToggleBlockedLink={(edge) => handleToggleOverride(bypassBlockedLinks, setBypassBlockedLinks, edge)}
+        onToggleSecretLink={(edge) => setKnownSecretLinks((prev) => toggleMovementLinkOverride(prev, edge))}
+        onToggleBlockedLink={(edge) => setBypassBlockedLinks((prev) => toggleMovementLinkOverride(prev, edge))}
         isLocked={isLocked}
       />
 

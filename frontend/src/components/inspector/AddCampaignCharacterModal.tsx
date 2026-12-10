@@ -36,6 +36,7 @@ import {
   getEligibleAddCharacters,
 } from "../../utils/midCampaignCharacter";
 import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
+import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
 import { ScheduleEditor } from "../party/ScheduleEditor";
 import { CharacterWorldBadge } from "../shared/CharacterWorldBadge";
 import { WorldFilterSelect } from "../shared/WorldFilterSelect";
@@ -123,6 +124,24 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
   );
   const worldState = bundle.current_world_snapshot;
   const activeLocationId = bundle.active_location.id;
+
+  const scheduleCopySources = useMemo(
+    () =>
+      buildCampaignScheduleCopySources({
+        characterRecords: bundle.character_records,
+        characterStates: bundle.character_states,
+        fallbackCharacters: allCharacters,
+        fallbackCurrentState: bundle.current_character_state,
+        parties: worldState?.parties,
+      }),
+    [
+      bundle.character_records,
+      bundle.character_states,
+      allCharacters,
+      bundle.current_character_state,
+      worldState?.parties,
+    ]
+  );
 
   const selectableLocations = useMemo(() => {
     if (unlockLore) return visibleLocations;
@@ -639,6 +658,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                             unlockLore={unlockLore}
                             isLocked={disabledAll}
                             worldTimestamp={worldState?.world_timestamp ?? null}
+                            copySources={scheduleCopySources}
                             onDraftChange={setDraftMovementPlan}
                             onSuggest={
                               onSuggestMovementPlan && selectedCharacter

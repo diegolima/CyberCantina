@@ -1278,10 +1278,13 @@ erDiagram
 | `frontend/src/components/party/RouteStopsTable.tsx` |
 | `frontend/src/components/party/RoutineStopsEditor.tsx` |
 | `frontend/src/components/party/ScheduleEditor.tsx` |
+| `frontend/src/components/party/ScheduleImportPopover.tsx` |
+| `frontend/src/components/party/ScheduleRoutineSection.tsx` |
 | `frontend/src/components/party/ScheduleStatusStrip.tsx` |
 | `frontend/src/components/party/SoloCharactersSection.tsx` |
 | `frontend/src/components/party/TravelSettingsPanel.tsx` |
 | `frontend/src/components/party/usePartyManagementState.ts` |
+| `frontend/src/components/party/useScheduleImport.ts` |
 
 #### `components/prompts`
 
@@ -1549,6 +1552,7 @@ erDiagram
 | `frontend/src/utils/pwa.ts` |
 | `frontend/src/utils/samplerPresets.ts` |
 | `frontend/src/utils/scheduleHelpers.ts` |
+| `frontend/src/utils/scheduleImportHelpers.ts` |
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |
 | `frontend/src/utils/spatialDistance.ts` |

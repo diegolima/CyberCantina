@@ -25,6 +25,9 @@ import {
   suggestDefaultAppointmentTimestamp,
 } from "../../utils/appointmentHelpers";
 
+import type { EligibleAppointmentSource } from "../../utils/scheduleImportHelpers";
+import { ScheduleImportPopover } from "./ScheduleImportPopover";
+
 export interface AppointmentsSectionProps {
   unitLabel: string;
   appointments: AppointmentEntry[];
@@ -36,6 +39,12 @@ export interface AppointmentsSectionProps {
   draftMode?: boolean;
   compact?: boolean;
   hasSecretRedacted?: boolean;
+  importSources?: readonly EligibleAppointmentSource[];
+  totalImportableCount?: number;
+  onImportAppointment?: (
+    source: EligibleAppointmentSource,
+    appointmentId?: string
+  ) => void;
   onChangeAppointments: (next: AppointmentEntry[]) => void;
   onClearAppointments?: () => void;
   onPickLocation?: (initialLocId: string, onSelect: (locId: string) => void) => void;
@@ -52,10 +61,14 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
   draftMode = false,
   compact = false,
   hasSecretRedacted = false,
+  importSources = [],
+  totalImportableCount = 0,
+  onImportAppointment,
   onChangeAppointments,
   onClearAppointments,
   onPickLocation,
 }) => {
+  const [importOpen, setImportOpen] = useState(false);
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const l of locations) map[l.id] = l.name;
@@ -114,9 +127,18 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
     onChangeAppointments(appointments.filter((_, i) => i !== idx));
   };
 
+  const canShowImport =
+    clockParseable &&
+    appointments.length < MAX_APPOINTMENTS_PER_UNIT &&
+    totalImportableCount > 0 &&
+    importSources.length > 0 &&
+    Boolean(onImportAppointment);
+
   return (
     <section
-      className={`schedule-section appointments-section${compact ? " appointments-section--compact" : ""}`}
+      className={`schedule-section appointments-section${
+        compact ? " appointments-section--compact" : ""
+      }${importOpen ? " has-active-popover" : ""}`}
       aria-label={`Appointments for ${unitLabel}`}
     >
       <div className="schedule-section-header">
@@ -144,6 +166,15 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
               <Plus size={12} />
               <span>New</span>
             </button>
+          )}
+          {canShowImport && (
+            <ScheduleImportPopover
+              category="appointments"
+              disabled={isLocked}
+              appointmentSources={importSources}
+              onOpenChange={setImportOpen}
+              onSelectAppointment={onImportAppointment}
+            />
           )}
           {appointments.length > 0 && (
             <button

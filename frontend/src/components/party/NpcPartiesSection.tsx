@@ -10,6 +10,7 @@ import type {
   MovementPlanUpdatePayload,
   PartyRecord,
   RoutineEntry,
+  ScheduleCopySource,
 } from "../../types";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { RoutineStopsEditor } from "./RoutineStopsEditor";
@@ -70,6 +71,7 @@ export interface NpcPartiesSectionProps {
     onSelect: (locId: string) => void
   ) => void;
   handleDisbandNpcGroup: (partyId: string) => Promise<void>;
+  copySources?: ScheduleCopySource[];
   onPatchPartyMovementPlan?: (
     partyId: string,
     payload: MovementPlanUpdatePayload
@@ -129,6 +131,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
   onOpenMoveNpcParty,
   onPickBuilderLocation,
   handleDisbandNpcGroup,
+  copySources,
   onPatchPartyMovementPlan,
   onSuggestMovementPlan,
 }) => (
@@ -533,6 +536,7 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                 unlockLore={unlockLore}
                 worldTimestamp={worldTimestamp}
                 isLocked={isLocked}
+                copySources={copySources}
                 onSuggest={
                   onSuggestMovementPlan
                     ? (preferredMode, preferredLayer) =>
