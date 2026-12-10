@@ -1,15 +1,15 @@
 ---
 feature: reasoning-effort-controls
-target_version: TBD
+target_version: 0.119.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Feature Requirements Document (FRD)
 ## Per-Role Reasoning Effort Controls, Smart-Fast Auto & Thinking Telemetry
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.119.0`)  
 **Scope:**
 - **Backend:**
   - `backend/app/providers/reasoning.py` *(new zero-upward-import leaf module)*

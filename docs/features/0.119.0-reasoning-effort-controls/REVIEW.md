@@ -1,13 +1,13 @@
 ---
 feature: reasoning-effort-controls
-target_version: TBD
+target_version: 0.119.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Architectural & Engineering Review
-## Per-Role Reasoning Effort Controls (`TBD`)
+## Per-Role Reasoning Effort Controls (`0.119.0`)
 
 This document captures the structural traps, code-size budget limits, edge cases, and verification guardrails identified during codebase inspection prior to implementing `reasoning-effort-controls`.
 

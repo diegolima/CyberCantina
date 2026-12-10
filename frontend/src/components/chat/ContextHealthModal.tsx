@@ -48,6 +48,7 @@ import {
 import { ContextHealthEpisodicTab } from "./ContextHealthEpisodicTab";
 import {
   computePhaseCacheTotals,
+  computePhaseReasoningTotals,
   computeTurnCacheTotals,
   computeTurnReasoningTotals,
   formatCacheTotalsPair,
@@ -586,15 +587,9 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                       const isExpanded = Boolean(expandedPhases[phaseKey]);
                       const hasCalls = Boolean(summary && summary.calls.length > 0);
                       const isPending = phaseKey === "phase5_clerk" && telemetry.phase5_pending;
-                      const phaseCacheTotals = summary?.calls
-                        ? computePhaseCacheTotals(summary.calls)
-                        : null;
-                      const phaseCacheText = phaseCacheTotals
-                        ? formatCacheTotalsPair(
-                            phaseCacheTotals.readTokens,
-                            phaseCacheTotals.creationTokens,
-                          )
-                        : null;
+                      const phaseCacheTotals = summary?.calls ? computePhaseCacheTotals(summary.calls) : null;
+                      const phaseCacheText = phaseCacheTotals ? formatCacheTotalsPair(phaseCacheTotals.readTokens, phaseCacheTotals.creationTokens) : null;
+                      const phaseReasoningTok = summary?.total_reasoning_tokens || (summary?.calls ? computePhaseReasoningTotals(summary.calls) : 0);
 
                       return (
                         <div
@@ -621,19 +616,10 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                               <div>
                                 <div className="context-health-phase-title">
                                   {meta.title}
-                                  {summary && summary.call_count > 1 && (
-                                    <span className="context-health-call-count">
-                                      {summary.call_count} calls
-                                    </span>
-                                  )}
-                                  {phaseCacheText && (
-                                    <span className="context-health-call-count">
-                                      cache: {phaseCacheText}
-                                    </span>
-                                  )}
-                                  {isPending && (
-                                    <span className="context-health-call-count">running…</span>
-                                  )}
+                                  {summary && summary.call_count > 1 && <span className="context-health-call-count">{summary.call_count} calls</span>}
+                                  {phaseReasoningTok > 0 && <span className="context-health-call-count">{formatTokenCount(phaseReasoningTok)} thinking</span>}
+                                  {phaseCacheText && <span className="context-health-call-count">cache: {phaseCacheText}</span>}
+                                  {isPending && <span className="context-health-call-count">running…</span>}
                                 </div>
                                 <div className="context-health-phase-subtitle">{meta.subtitle}</div>
                               </div>

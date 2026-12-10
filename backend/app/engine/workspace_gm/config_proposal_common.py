@@ -411,6 +411,12 @@ def _clean_nested_routing_profile(
         raise ProposalValidationError(f"{role} must be a structured profile object.")
     _scan_nested_forbidden_keys(raw)
     clean_dict = dict(raw)
+    if "reasoning_effort" in raw and raw["reasoning_effort"] is not None:
+        clean_dict["reasoning_effort"] = validate_scalar_value(
+            PROFILE_SUBFIELD_SPECS["reasoning_effort"],
+            raw["reasoning_effort"],
+            field_label="Reasoning Effort",
+        )
     clean_dict["base_url"] = fallback_profile.base_url
     clean_dict["api_key"] = fallback_profile.api_key
     clean_dict["resolved"] = None

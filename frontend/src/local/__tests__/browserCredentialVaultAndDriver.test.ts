@@ -1499,5 +1499,63 @@ describe("remoteProviderDriver", () => {
       () => {}
     );
     expect(notSalvaged.content).toBe("");
+
+    // 5) Explicit "minimal" with exclude rejected drops exclude -> omits reasoning (never shifts to "low")
+    const minimalFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"exclude rejected"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response('{"error":"effort rejected"}', { status: 400 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Plain minimal" } }] }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", minimalFetch);
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-min-explicit",
+        driver: "openrouter",
+        provider_id: "prov_min",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "model/min-explicit",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 256, reasoning_effort: "minimal" },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    expect(JSON.parse(minimalFetch.mock.calls[0][1].body).reasoning).toEqual({
+      effort: "minimal",
+      exclude: true,
+    });
+    expect(JSON.parse(minimalFetch.mock.calls[1][1].body).reasoning).toEqual({ effort: "minimal" });
+    expect("reasoning" in JSON.parse(minimalFetch.mock.calls[2][1].body)).toBe(false);
+
+    // 6) AI Horde fails fast on fatal non-sampler errors without stripping reasoning_effort
+    const hordeFailFast = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"context_length_exceeded"}', { status: 400 }));
+    vi.stubGlobal("fetch", hordeFailFast);
+    await expect(
+      runRemoteProviderChat(
+        {
+          type: "llm.request",
+          request_id: "r-horde-failfast",
+          driver: "aihorde",
+          provider_id: "prov_horde_ff",
+          mode: "complete",
+          base_url: "https://oai.stablehorde.net/v1",
+          model: "horde/model",
+          messages: [{ role: "user", content: "hi" }],
+          options: { temperature: 0.7, max_tokens: 256, reasoning_effort: "off" },
+        },
+        "horde-test-key",
+        () => {}
+      )
+    ).rejects.toThrow(/400/);
+    expect(hordeFailFast).toHaveBeenCalledTimes(1);
   });
 });

@@ -595,6 +595,7 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                     value={appSettingsForm.chapter_actor_profile ?? null}
                     fallbackProfile={appSettingsForm.actor_profile}
                     systemOnly={true}
+                    maxTokens={appSettingsForm.chapter_max_tokens ?? 4096}
                     onSamplersValidityChange={setChapterSamplersValid}
                     onChange={(next) =>
                       setAppSettingsForm({

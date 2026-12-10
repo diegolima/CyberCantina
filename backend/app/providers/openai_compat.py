@@ -648,22 +648,6 @@ class AIHordeProvider(OpenAICompatProvider):
             return
         payload["reasoning_effort"] = effort
 
-    def next_bad_request_payload(
-        self,
-        payload: dict[str, Any],
-        error_text_lower: str,
-        attempt: int,
-        *,
-        is_suppress_mode: bool = True,
-    ) -> dict[str, Any] | None:
-        if "reasoning_effort" in payload:
-            retry = dict(payload)
-            retry.pop("reasoning_effort", None)
-            return retry
-        return super().next_bad_request_payload(
-            payload, error_text_lower, attempt, is_suppress_mode=is_suppress_mode
-        )
-
     def request_semaphore(self, headers: dict[str, str]) -> contextlib.AbstractAsyncContextManager[Any]:
         if _AIHORDE_ANON_TOKEN in headers.get("Authorization", ""):
             return _AIHORDE_ANON_SEMAPHORE

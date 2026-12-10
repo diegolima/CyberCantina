@@ -378,7 +378,9 @@ async def complete_with_tools_openai(
     thinking_text = str(
         choice_msg.get("reasoning_content") or choice_msg.get("reasoning") or ""
     ).strip()
-    reasoning_tok = extract_reasoning_token_usage(usage) or estimate_thinking_tokens(thinking_text)
+    reasoning_tok = extract_reasoning_token_usage(usage)
+    if reasoning_tok is None and thinking_text:
+        reasoning_tok = estimate_thinking_tokens(thinking_text)
     _record_llm_telemetry(
         messages=oai_msgs,
         output_text=final_text or json.dumps([c.model_dump() for c in parsed_calls]),

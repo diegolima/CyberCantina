@@ -12,7 +12,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.config import ModelProfile, ModelRoutingConfig, ModelRoutingRule, settings
+from app.config import ModelProfile, settings
 from app.dependencies import EffectiveModels, resolve_effective_models, resolve_gm_profile
 from app.engine.llm.discovery_and_target import CallTarget
 from app.engine.llm.transport_ollama import try_complete_text_ollama, try_stream_chat_ollama
@@ -839,6 +839,84 @@ def test_workspace_gm_config_proposals_for_reasoning_controls(
     assert len(user_prop.changes) == 1
     assert user_prop.changes[0].after == "low"
 
+    # Negative validation cases must raise ProposalValidationError (including routing rule profiles!)
+    from app.engine.workspace_gm.proposals_common import ProposalValidationError
+    from app.engine.workspace_gm.config_proposals import apply_config_proposal
+
+    with pytest.raises(ProposalValidationError):
+        build_config_proposal(
+            repo,
+            player,
+            section_id="user_model_settings",
+            summary="Bad user reasoning",
+            patches=[{"field": "actor_profile.reasoning_effort", "op": "set", "value": "ultra", "rationale": "bad"}],
+            eff=eff,
+            app_settings=settings,
+        )
+
+    with pytest.raises(ProposalValidationError):
+        build_config_proposal(
+            repo,
+            player,
+            section_id="profile_preferences",
+            summary="Bad gm reasoning",
+            patches=[{"field": "gm_reasoning_effort", "op": "set", "value": "ultra", "rationale": "bad"}],
+            eff=eff,
+            app_settings=settings,
+        )
+
+    sys_prov = repo.providers.create(
+        name="Router OAI",
+        type="openai_compat",
+        scope="system",
+        owner_id=None,
+        color="neutral",
+        is_enabled=True,
+        base_url="https://api.example.com/v1",
+        bearer_token=None,
+        network_restricted=False,
+    )
+    with pytest.raises(ProposalValidationError):
+        build_admin_config_proposal(
+            repo,
+            admin,
+            section_id="model_routing",
+            summary="Bad routing rule effort",
+            patches=[
+                {
+                    "field": "model_routing.rules",
+                    "op": "add_item",
+                    "value": {
+                        "name": "Combat",
+                        "condition": "Combat turns",
+                        "actor_profile": {
+                            "provider_id": sys_prov.id,
+                            "model": "m1",
+                            "reasoning_effort": "ultra",
+                        },
+                    },
+                    "rationale": "invalid effort",
+                }
+            ],
+            app_settings=settings,
+        )
+
+    # Apply user and admin proposals end-to-end and verify persistence
+    restart1, sec1, _d1 = apply_config_proposal(
+        repo,
+        player,
+        user_prop,
+        selected_items=list(user_prop.changes),
+        edited_values={},
+        eff=eff,
+        app_settings=settings,
+        persist_fn=lambda _s: None,
+    )
+    assert restart1 is False and sec1 == "user_model_settings"
+    eff_after_user = repo.get_user_model_settings(player.id)
+    assert eff_after_user is not None and eff_after_user.actor_profile is not None
+    assert eff_after_user.actor_profile.reasoning_effort == "low"
+
     pref_prop, _pref_ref = build_config_proposal(
         repo,
         player,
@@ -853,6 +931,26 @@ def test_workspace_gm_config_proposals_for_reasoning_controls(
     assert len(pref_prop.changes) == 1
     assert pref_prop.changes[0].after == "medium"
 
+    restart2, sec2, _d2 = apply_config_proposal(
+        repo,
+        player,
+        pref_prop,
+        selected_items=list(pref_prop.changes),
+        edited_values={},
+        eff=eff,
+        app_settings=settings,
+        persist_fn=lambda _s: None,
+    )
+    assert restart2 is False and sec2 == "profile_preferences"
+    eff_after_pref = repo.get_user_model_settings(player.id)
+    assert eff_after_pref is not None and eff_after_pref.gm_reasoning_effort == "medium"
+
+    # Legacy/corrupt DB value in gm_reasoning_effort deserializes safely to None
+    with repo._connect() as conn:
+        conn.execute("UPDATE user_model_settings SET gm_reasoning_effort = 'bogus' WHERE user_id = ?", (player.id,))
+    corrupt_read = repo.get_user_model_settings(player.id)
+    assert corrupt_read is not None and corrupt_read.gm_reasoning_effort is None
+
     admin_prop, _admin_ref = build_admin_config_proposal(
         repo,
         admin,
@@ -863,30 +961,226 @@ def test_workspace_gm_config_proposals_for_reasoning_controls(
     )
     assert admin_prop.changes[0].after == "off"
 
-    # Routing rule validation rejects invalid reasoning_effort
-    with pytest.raises(Exception):
-        build_admin_config_proposal(
+    orig_gm_reasoning = settings.gm_reasoning_effort
+    try:
+        from app.engine.workspace_gm.config_proposal_admin import apply_admin_config_proposal
+
+        restart3, sec3, _d3 = apply_admin_config_proposal(
             repo,
             admin,
-            section_id="model_routing",
-            summary="Bad effort",
-            patches=[
-                {
-                    "field": "rules",
-                    "op": "add",
-                    "value": ModelRoutingRule(
-                        id="r1",
-                        name="Combat",
-                        description="Combat turns",
-                        actor_profile=ModelProfile(model="m1", reasoning_effort="high"),
-                    ).model_dump()
-                    | {"actor_profile": {"model": "m1", "reasoning_effort": "ultra"}},
-                    "rationale": "invalid effort",
-                }
-            ],
+            admin_prop,
+            selected_items=list(admin_prop.changes),
+            edited_values={},
             app_settings=settings,
+            persist_fn=lambda _s: None,
         )
-    # Valid routing config compiles cleanly
-    _ = ModelRoutingConfig(
-        rules=[ModelRoutingRule(id="r1", name="C", description="D", actor_profile=ModelProfile(model="m1", reasoning_effort="high"))]
+        assert restart3 is False and sec3 == "gm_settings"
+        assert settings.gm_reasoning_effort == "off"
+    finally:
+        settings.gm_reasoning_effort = orig_gm_reasoning
+
+
+def test_audit_regressions_aihorde_failfast_openrouter_explicit_step_zero_tools_and_relay_transport() -> None:
+    # 1) AI Horde fails fast on context/auth errors even when reasoning_effort is present
+    horde = AIHordeProvider()
+    assert horde.next_bad_request_payload(
+        {"model": "m", "reasoning_effort": "none"}, "context_length_exceeded", 0
+    ) is None
+    assert horde.next_bad_request_payload(
+        {"model": "m", "reasoning_effort": "medium"}, "invalid_api_key", 0
+    ) is None
+    stripped_h = horde.next_bad_request_payload(
+        {"model": "m", "reasoning_effort": "none"}, "unknown field reasoning_effort", 0
     )
+    assert stripped_h is not None and "reasoning_effort" not in stripped_h
+
+    # 2) OpenRouter explicit "minimal" drops exclude first then omits (never shifts minimal -> low -> exclude)
+    or_prov = OpenRouterProvider()
+    p_min = {"model": "m", "reasoning": {"effort": "minimal", "exclude": True}}
+    s1 = or_prov.next_bad_request_payload(p_min, "exclude unsupported", 0, is_suppress_mode=False)
+    assert s1 is not None and s1["reasoning"] == {"effort": "minimal"}
+    s2 = or_prov.next_bad_request_payload(s1, "effort unsupported", 1, is_suppress_mode=False)
+    assert s2 is not None and "reasoning" not in s2
+
+    # 3) complete_with_tools_openai preserves explicit provider reasoning_tokens == 0
+    target = _make_target(provider_type="openai_compat")
+    profile = ModelProfile(model="gpt-5-mini", max_tokens=256, reasoning_effort="off")
+
+    async def zero_tok_tool_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "content": "",
+                            "reasoning_content": "Non-empty trace",
+                            "tool_calls": [
+                                {"id": "c1", "type": "function", "function": {"name": "ping", "arguments": "{}"}}
+                            ],
+                        },
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 50,
+                    "completion_tokens": 10,
+                    "completion_tokens_details": {"reasoning_tokens": 0},
+                },
+            },
+        )
+
+    collector = TurnTelemetryCollector()
+    tool_def = LlmToolDefinition(name="ping", description="Ping", parameters={"type": "object"})
+    with telemetry_phase_scope("phase1_pre", "zero-tool"):
+        from app.engine.telemetry import active_turn_telemetry
+
+        tok = active_turn_telemetry.set(collector)
+        try:
+            async def _run_zero() -> Any:
+                async with _mock_client(zero_tok_tool_handler) as c:
+                    return await complete_with_tools_openai(
+                        client=c,
+                        messages=[{"role": "user", "content": "ping"}],
+                        tool_dicts=[tool_def.to_openai_tool()],
+                        active_profile=profile,
+                        target=target,
+                        temperature=0.0,
+                        max_tokens=128,
+                        disable_reasoning=True,
+                        started_at=time.monotonic(),
+                        reasoning_effort="off",
+                    )
+
+            asyncio.run(_run_zero())
+        finally:
+            active_turn_telemetry.reset(tok)
+
+    calls = collector.build_snapshot().phases["phase1_pre"].calls
+    assert calls[0].reasoning_tokens == 0
+
+    # 4) transport_relay forwards reasoning_effort + supported_parameters and restricts thinking salvage to JSON
+    from app.engine.llm.transport_relay import (
+        complete_text_relay,
+        complete_with_tools_relay,
+        stream_chat_relay,
+    )
+    from app.providers.local_relay import RelayCompletionResult, RelayStreamUsage
+
+    seen_calls: list[dict[str, Any]] = []
+
+    class _FakeRelayHub:
+        async def complete(self, **kwargs: Any) -> RelayCompletionResult:
+            seen_calls.append(kwargs)
+            if kwargs.get("tools"):
+                return RelayCompletionResult(
+                    content="",
+                    thinking="tool internal thought",
+                    tool_calls=[{"id": "t1", "type": "function", "function": {"name": "ping", "arguments": "{}"}}],
+                    reasoning_tokens=17,
+                )
+            return RelayCompletionResult(content="", thinking='{"ok": true}', reasoning_tokens=11)
+
+        async def stream(self, **kwargs: Any) -> Any:
+            seen_calls.append(kwargs)
+            usage_out = kwargs.get("usage_out")
+            if isinstance(usage_out, list):
+                usage_out.append(RelayStreamUsage(prompt_tokens=10, completion_tokens=5, reasoning_tokens=9))
+            yield "Hello relay"
+
+    from app.engine import llm_client as llm_facade_mod
+    from app.engine.llm import transport_relay
+
+    orig_hub = transport_relay.local_relay_hub
+    orig_facade_hub = llm_facade_mod.local_relay_hub
+    transport_relay.local_relay_hub = _FakeRelayHub()  # type: ignore[assignment]
+    llm_facade_mod.local_relay_hub = transport_relay.local_relay_hub
+    try:
+        relay_target = _make_target(
+            provider_type="openrouter",
+            supported_parameters=("reasoning_effort",),
+            reasoning_supported_efforts=("low", "high"),
+        )
+        relay_target = CallTarget(
+            provider_id="p_rel",
+            provider_type="openrouter",
+            provider_name="OpenRouter",
+            provider_color="purple",
+            root_url="https://openrouter.ai/api/v1",
+            native_headers={},
+            openai_headers={},
+            owner_id="u1",
+            caller_user_id="u1",
+            credential_storage="browser",
+            supported_parameters=("reasoning_effort",),
+            reasoning_supported_efforts=("low", "high"),
+        )
+        txt_plain = asyncio.run(
+            complete_text_relay(
+                messages=[{"role": "user", "content": "hi"}],
+                active_profile=profile,
+                target=relay_target,
+                temperature=0.5,
+                max_tokens=128,
+                json_mode=False,
+                json_schema=None,
+                disable_reasoning=False,
+                started_at=time.monotonic(),
+                reasoning_effort="low",
+            )
+        )
+        assert txt_plain == ""
+        assert seen_calls[-1]["reasoning_effort"] == "low"
+        assert seen_calls[-1]["supported_parameters"] == ("reasoning_effort",)
+
+        txt_json = asyncio.run(
+            complete_text_relay(
+                messages=[{"role": "user", "content": "hi"}],
+                active_profile=profile,
+                target=relay_target,
+                temperature=0.5,
+                max_tokens=128,
+                json_mode=True,
+                json_schema=None,
+                disable_reasoning=False,
+                started_at=time.monotonic(),
+                reasoning_effort="low",
+            )
+        )
+        assert txt_json == '{"ok": true}'
+
+        tool_res = asyncio.run(
+            complete_with_tools_relay(
+                messages=[{"role": "user", "content": "ping"}],
+                tool_dicts=[tool_def.to_openai_tool()],
+                active_profile=profile,
+                target=relay_target,
+                temperature=0.0,
+                max_tokens=128,
+                disable_reasoning=True,
+                started_at=time.monotonic(),
+                reasoning_effort="off",
+            )
+        )
+        assert tool_res.content == ""
+        assert tool_res.thinking == "tool internal thought"
+
+        async def _run_relay_stream() -> str:
+            out: list[str] = []
+            async for ch in stream_chat_relay(
+                messages=[{"role": "user", "content": "hi"}],
+                active_profile=profile,
+                target=relay_target,
+                disable_reasoning=False,
+                cache_breakpoints=None,
+                started_at=time.monotonic(),
+                reasoning_effort="high",
+            ):
+                out.append(ch)
+            return "".join(out)
+
+        assert asyncio.run(_run_relay_stream()) == "Hello relay"
+        assert seen_calls[-1]["reasoning_effort"] == "high"
+    finally:
+        transport_relay.local_relay_hub = orig_hub
+        llm_facade_mod.local_relay_hub = orig_facade_hub

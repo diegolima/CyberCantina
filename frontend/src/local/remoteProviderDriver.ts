@@ -706,20 +706,6 @@ class AiHordeAdapter extends OpenAiCompatAdapter {
     payload.reasoning_effort = effort;
   }
 
-  override nextBadRequestPayload(
-    activePayload: Record<string, unknown>,
-    errTextLower: string,
-    attempt: number,
-    isSuppressMode = true
-  ): Record<string, unknown> | null {
-    if ("reasoning_effort" in activePayload) {
-      const retryPayload = { ...activePayload };
-      delete retryPayload.reasoning_effort;
-      return retryPayload;
-    }
-    return super.nextBadRequestPayload(activePayload, errTextLower, attempt, isSuppressMode);
-  }
-
   override async resolveModelFallback(
     root: string,
     headers: Record<string, string>,
@@ -1233,6 +1219,9 @@ export async function runRemoteProviderChat(
                 reasoning_tokens: estimateThinkingTokens(retryThinking),
                 ...extractOllamaUsage(retryData),
               };
+            }
+            if ((req.options.json_mode || req.options.json_schema) && retryThinking.includes("{")) {
+              return { content: "", thinking: retryThinking, done_reason: retryData?.done_reason || null, reasoning_tokens: estimateThinkingTokens(retryThinking), ...extractOllamaUsage(retryData) };
             }
           }
         }

@@ -148,6 +148,7 @@ export const ProfileChapterBehaviorCard: React.FC<ProfileChapterBehaviorCardProp
             fallbackProfile={fallbackProfile}
             systemOnly={false}
             disabled={isLocked}
+            maxTokens={chapterMaxTokensVal}
             onSamplersValidityChange={(valid) =>
               setFieldValidity("chapterSamplers", valid)
             }

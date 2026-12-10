@@ -17,6 +17,7 @@ export interface ChapterModelOverrideControlProps {
   systemOnly?: boolean;
   disabled?: boolean;
   labelAction?: React.ReactNode;
+  maxTokens?: number | null;
   onChange: (next: ModelProfile | null) => void;
   onSamplersValidityChange?: (valid: boolean) => void;
 }
@@ -26,6 +27,7 @@ interface ChapterDedicatedModelFieldsProps {
   value: ModelProfile;
   systemOnly: boolean;
   disabled: boolean;
+  maxTokens?: number | null;
   onChange: (next: ModelProfile | null) => void;
   onSamplersValidityChange?: (valid: boolean) => void;
 }
@@ -36,6 +38,7 @@ const ChapterDedicatedModelFields: React.FC<ChapterDedicatedModelFieldsProps> = 
   value,
   systemOnly,
   disabled,
+  maxTokens,
   onChange,
   onSamplersValidityChange,
 }) => {
@@ -101,6 +104,7 @@ const ChapterDedicatedModelFields: React.FC<ChapterDedicatedModelFieldsProps> = 
         }
         supportedEfforts={supportedEfforts}
         roleHint="chapter"
+        maxTokens={maxTokens}
         disabled={disabled}
       />
     </div>
@@ -114,6 +118,7 @@ export const ChapterModelOverrideControl: React.FC<ChapterModelOverrideControlPr
   systemOnly = false,
   disabled = false,
   labelAction,
+  maxTokens = null,
   onChange,
   onSamplersValidityChange,
 }) => {
@@ -162,6 +167,7 @@ export const ChapterModelOverrideControl: React.FC<ChapterModelOverrideControlPr
           value={value}
           systemOnly={systemOnly}
           disabled={disabled}
+          maxTokens={maxTokens}
           onChange={onChange}
           onSamplersValidityChange={onSamplersValidityChange}
         />
