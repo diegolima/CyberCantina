@@ -11,7 +11,7 @@ import type {
   WorldRecord,
 } from "../../types";
 import { CodexCharacterDetail } from "../world/CodexCharacterDetail";
-import { CodexLocationDetail } from "../world/CodexLocationDetail";
+import { CodexLocationDetail, findHighlightedLoreElement } from "../world/CodexLocationDetail";
 import { CodexLoreEditor } from "../world/CodexLoreEditor";
 import { WorldCodexTab } from "../world/WorldCodexTab";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
@@ -1245,5 +1245,35 @@ describe("World Codex Helpers & Components (v0.20.0)", () => {
     );
     expect(browseCodexHtml).toContain("Maintains the outer beacons.");
     expect(browseCodexHtml).toContain("Creator Notes");
+  });
+
+  it("matches highlighted lore elements safely by exact ID without CSS selector interpolation", () => {
+    const queriedSelectors: string[] = [];
+    const nodes = [
+      { getAttribute: (name: string) => (name === "data-lore-id" ? "lore_plain" : null) },
+      { getAttribute: (name: string) => (name === "data-lore-id" ? 'lore\\slash"quote\\' : null) },
+      { getAttribute: (name: string) => (name === "data-lore-id" ? 'lore_\\"bracket]line\n2' : null) },
+      { dataset: { loreId: "lore_dataset_only'quote" } },
+    ];
+    const container = {
+      querySelectorAll(selector: string) {
+        queriedSelectors.push(selector);
+        return nodes;
+      },
+    };
+
+    expect(findHighlightedLoreElement(container, "")).toBeNull();
+    expect(queriedSelectors).toEqual([]);
+
+    expect(findHighlightedLoreElement(container, 'lore\\slash"quote\\')).toBe(nodes[1]);
+    expect(findHighlightedLoreElement(container, 'lore_\\"bracket]line\n2')).toBe(nodes[2]);
+    expect(findHighlightedLoreElement(container, "lore_dataset_only'quote")).toBe(nodes[3]);
+    expect(findHighlightedLoreElement(container, "lore_missing")).toBeNull();
+    expect(queriedSelectors).toEqual([
+      "[data-lore-id]",
+      "[data-lore-id]",
+      "[data-lore-id]",
+      "[data-lore-id]",
+    ]);
   });
 });

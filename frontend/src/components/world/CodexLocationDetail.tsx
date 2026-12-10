@@ -55,6 +55,35 @@ interface CodexLocationDetailProps {
   ) => void;
 }
 
+export interface LoreElementCandidate {
+  dataset?: { loreId?: string };
+  getAttribute?(name: string): string | null;
+}
+
+export interface LoreQueryRoot<T extends LoreElementCandidate = Element> {
+  querySelectorAll(selectors: string): ArrayLike<T>;
+}
+
+/**
+ * Matches a lore element by exact ID without interpolating untrusted characters into a CSS selector.
+ */
+export function findHighlightedLoreElement<T extends LoreElementCandidate>(
+  container: LoreQueryRoot<T>,
+  highlightedLoreId: string
+): T | null {
+  if (!highlightedLoreId) return null;
+  const nodes = container.querySelectorAll("[data-lore-id]");
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const id =
+      typeof node.getAttribute === "function"
+        ? node.getAttribute("data-lore-id")
+        : node.dataset?.loreId;
+    if (id === highlightedLoreId) return node;
+  }
+  return null;
+}
+
 export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
   kind,
   location,
@@ -85,10 +114,7 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
 
   useEffect(() => {
     if (!highlightedLoreId || !detailStackRef.current) return;
-    const escaped = highlightedLoreId.replace(/"/g, '\\"');
-    const el = detailStackRef.current.querySelector<HTMLElement>(
-      `[data-lore-id="${escaped}"]`
-    );
+    const el = findHighlightedLoreElement(detailStackRef.current, highlightedLoreId);
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }

@@ -40,8 +40,22 @@ export function clampRoutineSpeed(raw: string): number {
   return Math.max(0.25, Math.min(10, parsed));
 }
 
+let fallbackPrefixIndex = 0;
+
+/**
+ * Selects a campaign title prefix using Web Crypto when available, or deterministic rotation otherwise.
+ */
 export function getRandomPrefix(): string {
-  const idx = Math.floor(Math.random() * CAMPAIGN_PREFIXES.length);
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.getRandomValues === "function"
+  ) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return CAMPAIGN_PREFIXES[buf[0] % CAMPAIGN_PREFIXES.length];
+  }
+  const idx = fallbackPrefixIndex;
+  fallbackPrefixIndex = (fallbackPrefixIndex + 1) % CAMPAIGN_PREFIXES.length;
   return CAMPAIGN_PREFIXES[idx];
 }
 

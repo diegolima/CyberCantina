@@ -32,6 +32,7 @@ dependencies = [
 embeddings = [
     "fastembed>=0.3.0",
     "sqlite-vec>=0.1.1",
+    "filelock>=4.3.0",
 ]
 dev = [
     "pytest>=8.1.0",

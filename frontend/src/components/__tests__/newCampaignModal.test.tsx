@@ -1,5 +1,9 @@
 import ReactDOMServer from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CAMPAIGN_PREFIXES,
+  getRandomPrefix,
+} from "../newCampaign/newCampaignInitializers";
 import {
   NewCampaignModal,
   resolveDefaultNarrativeVoice,
@@ -109,6 +113,10 @@ function makePersona(overrides: Partial<PersonaRecord> = {}): PersonaRecord {
     ...overrides,
   };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("NewCampaignModal stale/pending_deletion selection safety", () => {
   it("falls back to the first active world when initialWorldId is stale or pending_deletion", () => {
@@ -462,5 +470,30 @@ describe("NewCampaignModal starting locations & party helpers", () => {
         shared_goal: "Patrol",
       },
     ]);
+  });
+
+  it("selects campaign prefixes via Web Crypto when available and rotates deterministically otherwise", () => {
+    vi.stubGlobal("crypto", {
+      getRandomValues: (arr: Uint32Array) => {
+        arr[0] = 3;
+        return arr;
+      },
+    });
+    expect(getRandomPrefix()).toBe(CAMPAIGN_PREFIXES[3]);
+
+    vi.stubGlobal("crypto", {
+      getRandomValues: (arr: Uint32Array) => {
+        arr[0] = CAMPAIGN_PREFIXES.length + 2;
+        return arr;
+      },
+    });
+    expect(getRandomPrefix()).toBe(CAMPAIGN_PREFIXES[2]);
+
+    vi.stubGlobal("crypto", undefined);
+    const rotated: string[] = [];
+    for (let i = 0; i < CAMPAIGN_PREFIXES.length + 1; i += 1) {
+      rotated.push(getRandomPrefix());
+    }
+    expect(rotated).toEqual([...CAMPAIGN_PREFIXES, CAMPAIGN_PREFIXES[0]]);
   });
 });
