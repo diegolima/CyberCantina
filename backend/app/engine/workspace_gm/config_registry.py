@@ -237,6 +237,7 @@ def _safe_profile_summary(
         "context_size": profile.context_size,
         "run_on_cpu": profile.run_on_cpu,
         "keep_alive_minutes": profile.keep_alive_minutes,
+        "reasoning_effort": profile.reasoning_effort,
         "samplers": profile.samplers.model_dump(exclude_none=True) if profile.samplers else None,
     }
 
@@ -261,6 +262,7 @@ def _read_profile_preferences(
         "effective_gm_temperature": getattr(eff, "gm_temperature", 0.5),
         "effective_gm_max_tokens": getattr(eff, "gm_max_tokens", 1024),
         "effective_gm_tools_enabled": bool(getattr(eff, "gm_tools_enabled", False)),
+        "effective_gm_reasoning_effort": getattr(eff, "gm_reasoning_effort", "auto"),
     }
 
 
@@ -352,6 +354,7 @@ def _read_admin_section(
             "gm_temperature": app_settings.gm_temperature,
             "gm_max_tokens": app_settings.gm_max_tokens,
             "gm_tools_enabled": app_settings.gm_tools_enabled,
+            "gm_reasoning_effort": app_settings.gm_reasoning_effort,
         }
     if section_id == "memory_config":
         return app_settings.memory_config.model_dump()

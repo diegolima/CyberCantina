@@ -231,4 +231,50 @@ describe("ollamaDriver", () => {
       )
     ).rejects.toMatchObject({ code: "tools_unsupported" });
   });
+
+  it("performs 2-stage think fallback (high -> true -> omit) and estimates reasoning tokens without delta leaks", async () => {
+    const encoder = new TextEncoder();
+    const streamBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('{"message":{"thinking":"internal step one two three","content":""},"done":false}\n')
+        );
+        controller.enqueue(
+          encoder.encode('{"message":{"content":"Answer."},"done":true,"done_reason":"stop","eval_count":12,"prompt_eval_count":20}\n')
+        );
+        controller.close();
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"invalid think string"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response('{"error":"think unsupported"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response(streamBody, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks: string[] = [];
+    const res = await runBrowserOllamaChat(
+      {
+        type: "llm.request",
+        request_id: "r-think-2stage",
+        driver: "browser_ollama",
+        mode: "stream",
+        base_url: "http://localhost:11434",
+        model: "qwen3:8b",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.5, max_tokens: 256, reasoning_effort: "high" },
+      },
+      (delta) => chunks.push(delta)
+    );
+
+    const first = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const second = JSON.parse(fetchMock.mock.calls[1][1].body);
+    const third = JSON.parse(fetchMock.mock.calls[2][1].body);
+    expect(first.think).toBe("high");
+    expect(second.think).toBe(true);
+    expect("think" in third).toBe(false);
+    expect(chunks.join("")).toBe("Answer.");
+    expect(chunks.join("")).not.toContain("internal step");
+    expect(res.reasoning_tokens).toBeGreaterThan(0);
+  });
 });

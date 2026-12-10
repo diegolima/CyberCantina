@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from app.config import ModelProfile, ModelRoutingConfig
 from app.db.connection import ConnectionManager
+from app.providers.reasoning import normalize_optional_reasoning_effort
 from app.schemas.auth import UserModelSettingsPayload
 
 
@@ -27,7 +28,7 @@ class UserModelSettingsRepo:
                        agent_dispatch_mode, persona_disclosure_mode, clerk_mirrors_actor,
                        min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                        zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
-                       gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
+                       gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled, gm_reasoning_effort,
                        chapter_actor_profile_json, chapter_max_tokens, chapter_context_size, chapter_temperature,
                        model_routing_json, updated_at
                 FROM user_model_settings WHERE user_id = ?
@@ -102,6 +103,11 @@ class UserModelSettingsRepo:
                     if "gm_tools_enabled" in rkeys and row["gm_tools_enabled"] is not None
                     else None
                 ),
+                gm_reasoning_effort=(
+                    normalize_optional_reasoning_effort(row["gm_reasoning_effort"])
+                    if "gm_reasoning_effort" in rkeys
+                    else None
+                ),
                 chapter_actor_profile=chapter_actor,
                 chapter_max_tokens=row["chapter_max_tokens"] if "chapter_max_tokens" in rkeys else None,
                 chapter_context_size=row["chapter_context_size"] if "chapter_context_size" in rkeys else None,
@@ -157,11 +163,11 @@ class UserModelSettingsRepo:
                     agent_dispatch_mode, persona_disclosure_mode, clerk_mirrors_actor,
                     min_working_memory_turns, lod_summary_chunks, lod_importance_bonus,
                     zone2_budget_share_pct, recall_budget_prose_tokens, recall_budget_cognition_tokens,
-                    gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled,
+                    gm_model_role, gm_temperature, gm_max_tokens, gm_tools_enabled, gm_reasoning_effort,
                     chapter_actor_profile_json, chapter_max_tokens, chapter_context_size, chapter_temperature,
                     model_routing_json, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     actor_profile_json = excluded.actor_profile_json,
                     clerk_profile_json = excluded.clerk_profile_json,
@@ -181,6 +187,7 @@ class UserModelSettingsRepo:
                     gm_temperature = excluded.gm_temperature,
                     gm_max_tokens = excluded.gm_max_tokens,
                     gm_tools_enabled = excluded.gm_tools_enabled,
+                    gm_reasoning_effort = excluded.gm_reasoning_effort,
                     chapter_actor_profile_json = excluded.chapter_actor_profile_json,
                     chapter_max_tokens = excluded.chapter_max_tokens,
                     chapter_context_size = excluded.chapter_context_size,
@@ -208,6 +215,7 @@ class UserModelSettingsRepo:
                     payload.gm_temperature,
                     payload.gm_max_tokens,
                     gm_tools_val,
+                    payload.gm_reasoning_effort,
                     chapter_actor_json,
                     payload.chapter_max_tokens,
                     payload.chapter_context_size,

@@ -133,6 +133,7 @@ def classify_phase_telemetry(
 
     total_prompt = sum(c.prompt_tokens for c in calls)
     total_completion = sum(c.completion_tokens for c in calls)
+    total_reasoning = sum(c.reasoning_tokens or 0 for c in calls)
     peak_prompt = max((c.prompt_tokens for c in calls), default=0)
 
     # Determine peak single-call utilization and corresponding ceiling
@@ -223,6 +224,7 @@ def classify_phase_telemetry(
         peak_prompt_tokens=peak_prompt,
         total_prompt_tokens=total_prompt,
         total_completion_tokens=total_completion,
+        total_reasoning_tokens=total_reasoning,
         context_ceiling=effective_ceiling,
         peak_utilization_pct=peak_pct,
         usage_source=_aggregate_usage_source([c.usage_source for c in calls]),
@@ -259,6 +261,7 @@ class TurnTelemetryCollector:
             overall_status=overall,
             total_prompt_tokens=sum(c.prompt_tokens for c in self._calls),
             total_completion_tokens=sum(c.completion_tokens for c in self._calls),
+            total_reasoning_tokens=sum(c.reasoning_tokens or 0 for c in self._calls),
             usage_source=_aggregate_usage_source([c.usage_source for c in self._calls]),
             phase5_pending=phase5_pending,
             phases=phases,
@@ -299,10 +302,16 @@ class TurnTelemetryCollector:
             if all_calls
             else sum(summary.total_completion_tokens for summary in merged_phases.values())
         )
+        total_reasoning = (
+            sum(c.reasoning_tokens or 0 for c in all_calls)
+            if all_calls
+            else sum(summary.total_reasoning_tokens for summary in merged_phases.values())
+        )
         return TurnTelemetry(
             overall_status=overall,
             total_prompt_tokens=total_prompt,
             total_completion_tokens=total_completion,
+            total_reasoning_tokens=total_reasoning,
             usage_source=_aggregate_usage_source([c.usage_source for c in all_calls]),
             phase5_pending=phase5_pending,
             phases=merged_phases,

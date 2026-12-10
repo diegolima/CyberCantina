@@ -13,12 +13,18 @@ import type {
   AgentDispatchMode,
   DisclosureDetectionMode,
   ModelProfile,
+  ReasoningEffort,
 } from "../../types";
 import {
   BEHAVIOR_CARD_META,
   type BehaviorIconKey,
 } from "../../utils/profilePreferences";
+import {
+  getReasoningEffortLabel,
+  normalizeReasoningEffort,
+} from "../../utils/reasoningEffort";
 import { IntegerField } from "../models/IntegerField";
+import { ReasoningEffortControl } from "../models/ReasoningEffortControl";
 import {
   type ChapterBehaviorValues,
   ProfileChapterBehaviorCard,
@@ -39,6 +45,7 @@ export interface ProfileBehaviorValues extends ChapterBehaviorValues {
   gmTemperature: number;
   gmMaxTokens: number;
   gmToolsEnabled: boolean;
+  gmReasoningEffort?: ReasoningEffort;
 }
 
 export interface ProfileBehaviorCardsProps {
@@ -48,6 +55,7 @@ export interface ProfileBehaviorCardsProps {
   clerkMirrorsActor?: boolean;
   singleUserMode?: boolean;
   defaultActorProfile?: ModelProfile | null;
+  gmSupportedEfforts?: readonly string[] | null;
   onChangeField: <K extends keyof ProfileBehaviorValues>(
     key: K,
     value: ProfileBehaviorValues[K],
@@ -111,6 +119,7 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
   clerkMirrorsActor = false,
   singleUserMode = false,
   defaultActorProfile = null,
+  gmSupportedEfforts = null,
   onChangeField,
   onFieldBlurSettled,
   onBehaviorInvalidChange,
@@ -691,6 +700,38 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
               Allow Neuromancer to run read-only Codex/turn lookups and propose World Codex entries conversationally. Requires a tool-capable GM model (tip: keep a prose model on Primary and assign a tool-capable model to Clerk).
             </div>
           </div>
+
+          <ReasoningEffortControl
+            label="GM Reasoning Effort"
+            value={normalizeReasoningEffort(values.gmReasoningEffort)}
+            onChange={(nextEffort) =>
+              onChangeField("gmReasoningEffort", nextEffort, { immediate: true })
+            }
+            supportedEfforts={gmSupportedEfforts}
+            roleHint="gm"
+            maxTokens={values.gmMaxTokens}
+            disabled={isLocked}
+            labelAction={
+              <FieldResetButton
+                fieldLabel="GM Reasoning Effort"
+                defaultDisplay={getReasoningEffortLabel(
+                  normalizeReasoningEffort(defaults.gmReasoningEffort)
+                )}
+                visible={
+                  !isLocked &&
+                  normalizeReasoningEffort(values.gmReasoningEffort) !==
+                    normalizeReasoningEffort(defaults.gmReasoningEffort)
+                }
+                onReset={() =>
+                  onChangeField(
+                    "gmReasoningEffort",
+                    normalizeReasoningEffort(defaults.gmReasoningEffort),
+                    { immediate: true }
+                  )
+                }
+              />
+            }
+          />
         </div>
       </section>
 

@@ -142,6 +142,7 @@ def apply_settings(
             settings.gm_temperature = updated.gm_temperature
             settings.gm_max_tokens = updated.gm_max_tokens
             settings.gm_tools_enabled = updated.gm_tools_enabled
+            settings.gm_reasoning_effort = updated.gm_reasoning_effort
             settings.model_routing = updated.model_routing
             settings.settings_revision = settings.settings_revision + 1
             persist(settings)

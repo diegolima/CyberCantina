@@ -2,8 +2,12 @@ import React, { useEffect, useRef } from "react";
 import type { ModelProfile } from "../../types";
 import { cloneSamplers, getSamplerPresetLabel } from "../../utils/samplerPresets";
 import { ModelPicker } from "../models/ModelPicker";
-import { resolveModelSupportedParameters } from "../models/modelPickerLogic";
+import {
+  resolveModelReasoningEfforts,
+  resolveModelSupportedParameters,
+} from "../models/modelPickerLogic";
 import { ProseSamplerControl } from "../models/ProseSamplerControl";
+import { ReasoningEffortControl } from "../models/ReasoningEffortControl";
 import { useProviders } from "../providers/ProvidersContext";
 
 export interface ChapterModelOverrideControlProps {
@@ -47,6 +51,11 @@ const ChapterDedicatedModelFields: React.FC<ChapterDedicatedModelFieldsProps> = 
     probeResult,
     value.model
   );
+  const supportedEfforts = resolveModelReasoningEfforts(
+    selectedProvider,
+    probeResult,
+    value.model
+  );
 
   return (
     <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -81,6 +90,18 @@ const ChapterDedicatedModelFields: React.FC<ChapterDedicatedModelFieldsProps> = 
         supportedParameters={supportedParams}
         disabled={disabled}
         onValidityChange={onSamplersValidityChange}
+      />
+      <ReasoningEffortControl
+        value={value.reasoning_effort ?? "auto"}
+        onChange={(nextEffort) =>
+          onChange({
+            ...value,
+            reasoning_effort: nextEffort,
+          })
+        }
+        supportedEfforts={supportedEfforts}
+        roleHint="chapter"
+        disabled={disabled}
       />
     </div>
   );

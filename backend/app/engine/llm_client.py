@@ -47,6 +47,11 @@ from app.providers.local_relay import RelayUnavailableError, local_relay_hub  # 
 from app.providers.openai_compat import get_openai_compat_provider, is_openai_compat_provider  # noqa: F401
 from app.providers.openrouter_catalog import openrouter_catalog_service  # noqa: F401
 from app.providers.probe import probe_service  # noqa: F401
+from app.providers.reasoning import (
+    ExplicitReasoningEffort,
+    normalize_reasoning_effort,
+    resolve_effective_reasoning_effort,
+)
 from app.providers.resolver import ProviderUnavailableError  # noqa: F401
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult, LlmToolDefinition  # noqa: F401
 from app.security.log_sanitize import sanitize_log_value
@@ -54,6 +59,32 @@ from app.security.log_sanitize import sanitize_log_value
 logger = logging.getLogger("cybercantina.llm")
 
 T = TypeVar("T", bound=BaseModel)
+
+
+def _is_ollama_profile_hint(profile: ModelProfile) -> bool:
+    """Zero-I/O check for whether ``profile`` targets Ollama (for structured token floor sizing)."""
+    resolved = getattr(profile, "resolved", None)
+    if resolved is not None:
+        return getattr(resolved, "type", None) in ("ollama", "browser_ollama")
+    if getattr(profile, "provider_id", None):
+        return False
+    base = (getattr(profile, "base_url", "") or "").lower()
+    return "11434" in base or "localhost" in base or "127.0.0.1" in base
+
+
+def _resolve_profile_reasoning(
+    profile: ModelProfile,
+    *,
+    disable_reasoning: bool,
+    is_ollama: bool,
+) -> tuple[ExplicitReasoningEffort | None, bool]:
+    effort = normalize_reasoning_effort(getattr(profile, "reasoning_effort", "auto"))
+    effective = resolve_effective_reasoning_effort(
+        effort,
+        default_suppress=disable_reasoning,
+        is_ollama=is_ollama,
+    )
+    return effective, (effective == "off")
 
 
 class LLMClient:
@@ -96,12 +127,18 @@ class LLMClient:
         started_at = time.monotonic()
 
         target = await build_call_target(active_profile)
+        effective_effort, eff_suppress = _resolve_profile_reasoning(
+            active_profile,
+            disable_reasoning=disable_reasoning,
+            is_ollama=(target.provider_type in ("ollama", "browser_ollama")),
+        )
 
         if target.provider_type in ("browser_ollama", "webgpu") or target.credential_storage == "browser":
             return await complete_text_relay(
                 messages=messages, active_profile=active_profile, target=target,
                 temperature=temp, max_tokens=max_tok, json_mode=json_mode,
-                json_schema=json_schema, disable_reasoning=disable_reasoning, started_at=started_at,
+                json_schema=json_schema, disable_reasoning=eff_suppress,
+                reasoning_effort=effective_effort, started_at=started_at,
                 apply_samplers=apply_samplers,
             )
 
@@ -112,7 +149,7 @@ class LLMClient:
                 client=client, messages=messages, active_profile=active_profile, target=target,
                 temperature=temp, max_tokens=max_tok, json_mode=json_mode,
                 json_schema=json_schema, started_at=started_at,
-                apply_samplers=apply_samplers,
+                apply_samplers=apply_samplers, reasoning_effort=effective_effort,
             )
             if ollama_result is not None:
                 return ollama_result
@@ -120,7 +157,8 @@ class LLMClient:
         return await complete_text_openai(
             client=client, messages=messages, active_profile=active_profile, target=target,
             temperature=temp, max_tokens=max_tok, json_mode=json_mode,
-            json_schema=json_schema, disable_reasoning=disable_reasoning, started_at=started_at,
+            json_schema=json_schema, disable_reasoning=eff_suppress,
+            reasoning_effort=effective_effort, started_at=started_at,
             apply_samplers=apply_samplers,
         )
 
@@ -134,10 +172,18 @@ class LLMClient:
         temperature: float | None = None,
         required_properties: list[str] | None = None,
         json_schema: dict[str, Any] | None = None,
+        disable_reasoning: bool = False,
     ) -> T:
-        """Call Ollama with native JSON Schema grammar enforcement and validate into a Pydantic model."""
+        """Call Ollama/OpenAI with JSON Schema enforcement and adaptive token headroom."""
         active_profile = profile or settings.clerk_profile
-        effective_max_tokens = max(max_tokens or active_profile.max_tokens, 2048)
+        effective_effort, _ = _resolve_profile_reasoning(
+            active_profile,
+            disable_reasoning=disable_reasoning,
+            is_ollama=_is_ollama_profile_hint(active_profile),
+        )
+        initial_floor = 2048 if effective_effort == "off" else 4096
+        retry_floor = 4096 if effective_effort == "off" else 6144
+        effective_max_tokens = max(max_tokens or active_profile.max_tokens, initial_floor)
         effective_schema = prepare_structured_json_schema(
             schema_cls, required_properties=required_properties, json_schema=json_schema,
         )
@@ -145,6 +191,7 @@ class LLMClient:
             raw = await self.complete_text(
                 messages, profile=active_profile, max_tokens=effective_max_tokens,
                 temperature=temperature, json_mode=True, json_schema=effective_schema,
+                disable_reasoning=disable_reasoning,
             )
             return schema_cls.model_validate(extract_json_object(raw))
         except (RelayUnavailableError, ProviderUnavailableError, ContentFilterBlockedError):
@@ -156,8 +203,9 @@ class LLMClient:
             )
             raw_retry = await self.complete_text(
                 [*messages, build_structured_retry_message(effective_schema)],
-                profile=active_profile, max_tokens=max(effective_max_tokens, 4096),
+                profile=active_profile, max_tokens=max(effective_max_tokens, retry_floor),
                 temperature=temperature, json_mode=True, json_schema=None,
+                disable_reasoning=disable_reasoning,
             )
             return schema_cls.model_validate(extract_json_object(raw_retry))
 
@@ -184,12 +232,18 @@ class LLMClient:
             )
 
         tool_dicts = [t.to_openai_tool() for t in tools]
+        effective_effort, eff_suppress = _resolve_profile_reasoning(
+            active_profile,
+            disable_reasoning=disable_reasoning,
+            is_ollama=(target.provider_type in ("ollama", "browser_ollama")),
+        )
 
         if target.provider_type == "browser_ollama" or target.credential_storage == "browser":
             return await complete_with_tools_relay(
                 messages=messages, tool_dicts=tool_dicts, active_profile=active_profile,
                 target=target, temperature=temp, max_tokens=max_tok,
-                disable_reasoning=disable_reasoning, started_at=started_at,
+                disable_reasoning=eff_suppress, reasoning_effort=effective_effort,
+                started_at=started_at,
             )
 
         client = await self.get_http_client(timeout=active_profile.timeout_seconds)
@@ -198,7 +252,8 @@ class LLMClient:
             ollama_result = await try_complete_with_tools_ollama(
                 client=client, messages=messages, tool_dicts=tool_dicts,
                 active_profile=active_profile, target=target, temperature=temp,
-                max_tokens=max_tok, disable_reasoning=disable_reasoning, started_at=started_at,
+                max_tokens=max_tok, disable_reasoning=eff_suppress,
+                reasoning_effort=effective_effort, started_at=started_at,
             )
             if ollama_result is not None:
                 return ollama_result
@@ -206,7 +261,8 @@ class LLMClient:
         return await complete_with_tools_openai(
             client=client, messages=messages, tool_dicts=tool_dicts,
             active_profile=active_profile, target=target, temperature=temp,
-            max_tokens=max_tok, disable_reasoning=disable_reasoning, started_at=started_at,
+            max_tokens=max_tok, disable_reasoning=eff_suppress,
+            reasoning_effort=effective_effort, started_at=started_at,
         )
 
     async def stream_chat(
@@ -222,11 +278,17 @@ class LLMClient:
         active_profile = profile or settings.actor_profile
         started_at = time.monotonic()
         target = await build_call_target(active_profile)
+        effective_effort, eff_suppress = _resolve_profile_reasoning(
+            active_profile,
+            disable_reasoning=disable_reasoning,
+            is_ollama=(target.provider_type in ("ollama", "browser_ollama")),
+        )
 
         if target.provider_type in ("browser_ollama", "webgpu") or target.credential_storage == "browser":
             async with aclosing(stream_chat_relay(
                 messages=messages, active_profile=active_profile, target=target,
-                disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints, started_at=started_at,
+                disable_reasoning=eff_suppress, reasoning_effort=effective_effort,
+                cache_breakpoints=cache_breakpoints, started_at=started_at,
                 apply_samplers=apply_samplers,
             )) as stream:
                 async for delta in stream:
@@ -238,7 +300,7 @@ class LLMClient:
             async with aclosing(try_stream_chat_ollama(
                 client=client, messages=messages, active_profile=active_profile, target=target,
                 started_at=started_at, stream_state=stream_state,
-                apply_samplers=apply_samplers,
+                apply_samplers=apply_samplers, reasoning_effort=effective_effort,
             )) as stream:
                 async for delta in stream:
                     yield delta
@@ -246,7 +308,8 @@ class LLMClient:
                 return
         async with aclosing(stream_chat_openai(
             client=client, messages=messages, active_profile=active_profile, target=target,
-            disable_reasoning=disable_reasoning, cache_breakpoints=cache_breakpoints, started_at=started_at,
+            disable_reasoning=eff_suppress, reasoning_effort=effective_effort,
+            cache_breakpoints=cache_breakpoints, started_at=started_at,
             apply_samplers=apply_samplers,
         )) as stream:
             async for delta in stream:

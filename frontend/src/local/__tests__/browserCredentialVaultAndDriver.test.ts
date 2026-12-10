@@ -1270,4 +1270,234 @@ describe("remoteProviderDriver", () => {
       })
     ).toBeNull();
   });
+
+  it("supports explicit reasoning effort clamping, exclude fallback, cross-effort cache isolation, SSE reasoning_tokens, and JSON-only salvage", async () => {
+    clearRemoteCapabilityCache();
+    // 1) Explicit "medium" clamps to ["low","high"] -> "low" with exclude fallback on 400
+    const explicitFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"exclude not allowed"}', { status: 400 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: "Clamped reply" } }],
+            usage: {
+              prompt_tokens: 50,
+              completion_tokens: 30,
+              completion_tokens_details: { reasoning_tokens: 14 },
+            },
+          }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", explicitFetch);
+
+    const resExplicit = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-explicit-clamp",
+        driver: "openrouter",
+        provider_id: "prov_clamp",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "google/gemini-clamp",
+        messages: [{ role: "user", content: "hi" }],
+        options: {
+          temperature: 0.7,
+          max_tokens: 512,
+          reasoning_effort: "medium",
+          reasoning_supported_efforts: ["low", "high"],
+        },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    expect(JSON.parse(explicitFetch.mock.calls[0][1].body).reasoning).toEqual({
+      effort: "low",
+      exclude: true,
+    });
+    expect(JSON.parse(explicitFetch.mock.calls[1][1].body).reasoning).toEqual({ effort: "low" });
+    expect(resExplicit.reasoning_tokens).toBe(14);
+
+    // 2) Cross-effort cache isolation: "off" omit step-down must NOT strip explicit "high"
+    const isolationFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"reasoning none invalid"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response('{"error":"reasoning minimal invalid"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response('{"error":"reasoning low invalid"}', { status: 400 }))
+      .mockResolvedValueOnce(new Response('{"error":"reasoning exclude invalid"}', { status: 400 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Ok off" } }] }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Ok high" } }] }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", isolationFetch);
+
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-iso-off",
+        driver: "openrouter",
+        provider_id: "prov_iso",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "model/iso",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 256, reasoning_effort: "off" },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-iso-high",
+        driver: "openrouter",
+        provider_id: "prov_iso",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "model/iso",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 512, reasoning_effort: "high" },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    expect(JSON.parse(isolationFetch.mock.calls[5][1].body).reasoning).toEqual({
+      effort: "high",
+      exclude: true,
+    });
+
+    // 3) Explicit effort complete rejection sets reasoningParamUnsupported
+    const unsupFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"error":"reasoning unsupported"}', { status: 400 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "Plain" } }] }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", unsupFetch);
+    await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-unsup",
+        driver: "openai_compat",
+        provider_id: "prov_unsup",
+        mode: "complete",
+        base_url: "https://api.example.com/v1",
+        model: "plain-model",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 256, reasoning_effort: "medium" },
+      },
+      "sk-test",
+      () => {}
+    );
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_unsup",
+        rootUrl: "https://api.example.com/v1",
+        model: "plain-model",
+      })?.reasoningParamUnsupported
+    ).toBe(true);
+
+    // 4) SSE reasoning_tokens extraction without leaking reasoning delta, plus JSON-only salvage
+    const encoder = new TextEncoder();
+    const sseBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"choices":[{"delta":{"reasoning":"secret thought","content":"Visible "}}]}\n\n')
+        );
+        controller.enqueue(
+          encoder.encode(
+            'data: {"choices":[{"delta":{"content":"prose"},"finish_reason":"stop"}],"usage":{"prompt_tokens":25,"completion_tokens":35,"completion_tokens_details":{"reasoning_tokens":19}}}\n\n'
+          )
+        );
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      },
+    });
+    const salvageFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(sseBody, { status: 200, headers: { "Content-Type": "text/event-stream" } }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: "", reasoning_content: '{"salvaged":true}' } }],
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: "", reasoning_content: '{"ignored":true}' } }],
+          }),
+          { status: 200 }
+        )
+      );
+    vi.stubGlobal("fetch", salvageFetch);
+
+    const sseChunks: string[] = [];
+    const sseRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-sse-reason",
+        driver: "openrouter",
+        provider_id: "prov_sse",
+        mode: "stream",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "google/gemini-3-flash",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 256, reasoning_effort: "low" },
+      },
+      "sk-or-test",
+      (delta) => sseChunks.push(delta)
+    );
+    expect(sseChunks.join("")).toBe("Visible prose");
+    expect(sseChunks.join("")).not.toContain("secret thought");
+    expect(sseRes.reasoning_tokens).toBe(19);
+
+    const salvaged = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-salvage-json",
+        driver: "openrouter",
+        provider_id: "prov_salvage",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "google/gemini-3-flash",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.2, max_tokens: 256, json_mode: true },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    expect(salvaged.content).toBe('{"salvaged":true}');
+
+    const notSalvaged = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-salvage-prose",
+        driver: "openrouter",
+        provider_id: "prov_salvage",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "google/gemini-3-flash",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 256, json_mode: false },
+      },
+      "sk-or-test",
+      () => {}
+    );
+    expect(notSalvaged.content).toBe("");
+  });
 });

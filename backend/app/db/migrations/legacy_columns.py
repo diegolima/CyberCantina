@@ -104,6 +104,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("gm_temperature", "REAL NULL"),
             ("gm_max_tokens", "INTEGER NULL"),
             ("gm_tools_enabled", "INTEGER NULL"),
+            ("gm_reasoning_effort", "TEXT NULL"),
             ("chapter_max_tokens", "INTEGER NULL"),
             ("chapter_context_size", "INTEGER NULL"),
             ("chapter_temperature", "REAL NULL"),

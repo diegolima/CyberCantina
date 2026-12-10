@@ -165,6 +165,13 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
                 actor_profile: { ...appSettingsForm.actor_profile, samplers: v },
               })
             }
+            actorReasoningEffort={appSettingsForm.actor_profile.reasoning_effort ?? "auto"}
+            onActorReasoningEffort={(v) =>
+              setAppSettingsForm({
+                ...appSettingsForm,
+                actor_profile: { ...appSettingsForm.actor_profile, reasoning_effort: v },
+              })
+            }
             clerkSelection={{
               providerId: appSettingsForm.clerk_profile.provider_id ?? null,
               model: appSettingsForm.clerk_profile.model,
@@ -209,6 +216,13 @@ export const AdminModelsTab: React.FC<AdminModelsTabProps> = ({
               setAppSettingsForm({
                 ...appSettingsForm,
                 clerk_profile: { ...appSettingsForm.clerk_profile, context_size: v },
+              })
+            }
+            clerkReasoningEffort={appSettingsForm.clerk_profile.reasoning_effort ?? "auto"}
+            onClerkReasoningEffort={(v) =>
+              setAppSettingsForm({
+                ...appSettingsForm,
+                clerk_profile: { ...appSettingsForm.clerk_profile, reasoning_effort: v },
               })
             }
             clerkMirrorsActor={!!appSettingsForm.clerk_mirrors_actor}

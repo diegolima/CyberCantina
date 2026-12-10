@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import time
 from typing import Any, Final, Literal, cast
 
+from app.providers.reasoning import ExplicitReasoningEffort
 from app.providers.samplers import SAMPLER_FALLBACK_TIERS
 
 ReasoningDowngradeMode = Literal["minimal", "low", "exclude", "omit"]
@@ -88,6 +89,7 @@ class ModelCapabilityHint:
 
     stripped_sampler_tiers: int = 0
     reasoning_mode: ReasoningDowngradeMode | None = None
+    reasoning_param_unsupported: bool = False
     expires_at: float = 0.0
 
 
@@ -137,6 +139,7 @@ class TransportCapabilityCache:
         root_url: str,
         model: str,
         disable_reasoning: bool,
+        reasoning_effort: ExplicitReasoningEffort | None = None,
     ) -> dict[str, Any]:
         """Apply cached sampler-tier stripping and monotonic reasoning step-downs."""
         hint = self.get(provider_scope, root_url, model)
@@ -149,11 +152,20 @@ class TransportCapabilityCache:
                 for key in tier_keys:
                     out.pop(key, None)
 
-        if disable_reasoning and "reasoning" in out and hint.reasoning_mode is not None:
-            current_rank = _REASONING_RANK.get(_classify_reasoning_mode(out), 0)
-            cached_rank = _REASONING_RANK.get(hint.reasoning_mode, 0)
-            if cached_rank > current_rank:
-                _apply_reasoning_mode(out, hint.reasoning_mode)
+        effective_effort: ExplicitReasoningEffort | None = (
+            reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
+        )
+        if hint.reasoning_param_unsupported:
+            out.pop("reasoning", None)
+            out.pop("reasoning_effort", None)
+        elif effective_effort == "off":
+            if "reasoning" in out and hint.reasoning_mode is not None:
+                current_rank = _REASONING_RANK.get(_classify_reasoning_mode(out), 0)
+                cached_rank = _REASONING_RANK.get(hint.reasoning_mode, 0)
+                if cached_rank > current_rank:
+                    _apply_reasoning_mode(out, hint.reasoning_mode)
+            elif hint.reasoning_mode == "omit":
+                out.pop("reasoning_effort", None)
 
         return out
 
@@ -166,6 +178,7 @@ class TransportCapabilityCache:
         initial_payload: dict[str, Any],
         final_payload: dict[str, Any],
         disable_reasoning: bool,
+        reasoning_effort: ExplicitReasoningEffort | None = None,
     ) -> None:
         """Record sampler/reasoning downgrades after HTTP 200 retry success."""
         stripped_tiers = 0
@@ -173,17 +186,28 @@ class TransportCapabilityCache:
             if any(k in initial_payload and k not in final_payload for k in tier_keys):
                 stripped_tiers = idx + 1
 
+        effective_effort: ExplicitReasoningEffort | None = (
+            reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
+        )
+        omitted_reasoning_param = (
+            ("reasoning" in initial_payload and "reasoning" not in final_payload)
+            or ("reasoning_effort" in initial_payload and "reasoning_effort" not in final_payload)
+        )
+        new_param_unsupported = omitted_reasoning_param and effective_effort != "off"
         new_reasoning_mode: ReasoningDowngradeMode | None = None
-        if disable_reasoning and "reasoning" in initial_payload:
-            init_mode = _classify_reasoning_mode(initial_payload)
-            final_mode = _classify_reasoning_mode(final_payload)
-            if (
-                _REASONING_RANK.get(final_mode, 0) > _REASONING_RANK.get(init_mode, 0)
-                and final_mode in ("minimal", "low", "exclude", "omit")
-            ):
-                new_reasoning_mode = cast(ReasoningDowngradeMode, final_mode)
+        if effective_effort == "off":
+            if "reasoning" in initial_payload:
+                init_mode = _classify_reasoning_mode(initial_payload)
+                final_mode = _classify_reasoning_mode(final_payload)
+                if (
+                    _REASONING_RANK.get(final_mode, 0) > _REASONING_RANK.get(init_mode, 0)
+                    and final_mode in ("minimal", "low", "exclude", "omit")
+                ):
+                    new_reasoning_mode = cast(ReasoningDowngradeMode, final_mode)
+            elif "reasoning_effort" in initial_payload and "reasoning_effort" not in final_payload:
+                new_reasoning_mode = "omit"
 
-        if stripped_tiers == 0 and new_reasoning_mode is None:
+        if stripped_tiers == 0 and new_reasoning_mode is None and not new_param_unsupported:
             return
 
         key = self.make_key(provider_scope, root_url, model)
@@ -199,10 +223,15 @@ class TransportCapabilityCache:
                 _REASONING_RANK[new_reasoning_mode] > _REASONING_RANK[merged_reasoning]
             ):
                 merged_reasoning = new_reasoning_mode
+        merged_unsupported = bool(
+            (existing.reasoning_param_unsupported if existing is not None else False)
+            or new_param_unsupported
+        )
 
         self._entries[key] = ModelCapabilityHint(
             stripped_sampler_tiers=merged_tiers,
             reasoning_mode=merged_reasoning,
+            reasoning_param_unsupported=merged_unsupported,
             expires_at=self._clock() + self._ttl_seconds,
         )
         self._entries.move_to_end(key)

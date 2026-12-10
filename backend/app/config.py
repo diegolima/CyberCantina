@@ -13,6 +13,10 @@ from typing import Final, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.providers.endpoint import ResolvedEndpoint
+from app.providers.reasoning import (  # noqa: F401
+    ReasoningEffort,
+    normalize_reasoning_effort,
+)
 from app.providers.samplers import (  # noqa: F401
     SAMPLER_PRESETS,
     ProseSamplerConfig,
@@ -96,11 +100,20 @@ class ModelProfile(BaseModel):
         default=None,
         description="Optional prose-only decoding & anti-repetition sampler configuration (ignored for Clerk/Classifier).",
     )
+    reasoning_effort: ReasoningEffort = Field(
+        default="auto",
+        description="Reasoning/thinking effort policy ('auto', 'off', 'minimal', 'low', 'medium', 'high').",
+    )
 
     @field_validator("samplers", mode="after")
     @classmethod
     def _normalize_samplers(cls, value: ProseSamplerConfig | None) -> ProseSamplerConfig | None:
         return normalize_prose_samplers(value)
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _normalize_reasoning_effort(cls, value: object) -> ReasoningEffort:
+        return normalize_reasoning_effort(value)
 
 
 class EmbeddingProfile(BaseModel):
@@ -433,6 +446,10 @@ class AppSettings(BaseModel):
     gm_tools_enabled: bool = Field(
         default=False,
         description="When True, GM Talk uses native LLM tool calling for read-only lookups and World Codex proposals (requires a tool-capable GM model).",
+    )
+    gm_reasoning_effort: ReasoningEffort = Field(
+        default="auto",
+        description="Default reasoning/thinking effort policy for GM Talk and Workspace Neuromancer.",
     )
     chapter_actor_profile: ModelProfile | None = Field(
         default=None,

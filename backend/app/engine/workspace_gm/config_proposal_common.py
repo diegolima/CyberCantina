@@ -21,6 +21,7 @@ from app.db.provider_store import ProviderStore
 from app.db.repository import CantinaRepository
 from app.engine.workspace_gm.config_registry import CONFIG_BLOCKLIST_FIELDS
 from app.engine.workspace_gm.proposals_common import ProposalValidationError
+from app.providers.reasoning import REASONING_EFFORT_VALUES
 from app.providers.resolver import ProviderUnavailableError, resolve_endpoint
 from app.schemas.auth import UserModelSettingsPayload, UserProfile
 from app.schemas.provider import ProviderRecord
@@ -74,6 +75,9 @@ PROFILE_PREFERENCE_SPECS: dict[str, ScalarFieldSpec] = {
         "Neuromancer Max Tokens", "number", min_value=128, max_value=4096, is_int=True
     ),
     "gm_tools_enabled": ScalarFieldSpec("Neuromancer Native Tools", "boolean"),
+    "gm_reasoning_effort": ScalarFieldSpec(
+        "Neuromancer Reasoning Effort", "string", allowed_values=REASONING_EFFORT_VALUES
+    ),
 }
 
 USER_BEHAVIOR_SPECS: dict[str, ScalarFieldSpec] = {
@@ -152,6 +156,7 @@ ADMIN_GM_SPECS: dict[str, ScalarFieldSpec] = {
     "gm_temperature": PROFILE_PREFERENCE_SPECS["gm_temperature"],
     "gm_max_tokens": PROFILE_PREFERENCE_SPECS["gm_max_tokens"],
     "gm_tools_enabled": PROFILE_PREFERENCE_SPECS["gm_tools_enabled"],
+    "gm_reasoning_effort": PROFILE_PREFERENCE_SPECS["gm_reasoning_effort"],
 }
 
 ADMIN_SERVER_POLICY_SPECS: dict[str, ScalarFieldSpec] = {
@@ -216,6 +221,9 @@ PROFILE_SUBFIELD_SPECS: dict[str, ScalarFieldSpec] = {
     "keep_alive_minutes": ScalarFieldSpec(
         "Keep Alive (Minutes)", "number", min_value=-1, max_value=1440, is_int=True
     ),
+    "reasoning_effort": ScalarFieldSpec(
+        "Reasoning Effort", "string", allowed_values=REASONING_EFFORT_VALUES
+    ),
 }
 
 
@@ -231,6 +239,7 @@ def strip_secret_profile_dict(profile: ModelProfile | None) -> dict[str, Any] | 
         "context_size": profile.context_size,
         "run_on_cpu": profile.run_on_cpu,
         "keep_alive_minutes": profile.keep_alive_minutes,
+        "reasoning_effort": profile.reasoning_effort,
         "samplers": profile.samplers.model_dump(exclude_none=True) if profile.samplers else None,
     }
 
@@ -573,6 +582,7 @@ def compute_admin_section_snapshot_hash(section_id: str, app_settings: AppSettin
             "gm_temperature": float(app_settings.gm_temperature),
             "gm_max_tokens": int(app_settings.gm_max_tokens),
             "gm_tools_enabled": bool(app_settings.gm_tools_enabled),
+            "gm_reasoning_effort": app_settings.gm_reasoning_effort,
         }
     elif section_id == "memory_config":
         snap = {"revision": rev, **app_settings.memory_config.model_dump()}
@@ -624,6 +634,7 @@ def compute_user_section_snapshot_hash(
             "gm_temperature": payload.gm_temperature if payload and payload.gm_temperature is not None else getattr(eff, "gm_temperature", 0.5),
             "gm_max_tokens": payload.gm_max_tokens if payload and payload.gm_max_tokens is not None else getattr(eff, "gm_max_tokens", 1024),
             "gm_tools_enabled": payload.gm_tools_enabled if payload and payload.gm_tools_enabled is not None else bool(getattr(eff, "gm_tools_enabled", False)),
+            "gm_reasoning_effort": payload.gm_reasoning_effort if payload and payload.gm_reasoning_effort else getattr(eff, "gm_reasoning_effort", "auto"),
         }
         return _canonical_hash(snap)
     if section_id == "user_model_settings":

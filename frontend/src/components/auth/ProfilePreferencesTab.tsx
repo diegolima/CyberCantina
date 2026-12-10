@@ -20,6 +20,7 @@ import {
 } from "../../types";
 import { ModelRoutingPanel } from "./ModelRoutingPanel";
 import {
+  buildBehaviorValuesFromDraft,
   buildUserModelSettingsPayload,
   canAutoSaveProfileModels,
   createInitialProfileDraft,
@@ -31,18 +32,17 @@ import {
   ProfilePrefSubTab,
   serializeProfileModelPayload,
 } from "../../utils/profilePreferences";
+import { normalizeReasoningEffort } from "../../utils/reasoningEffort";
 import { cloneSamplers } from "../../utils/samplerPresets";
 import { ModelDeck } from "../models/ModelDeck";
+import { resolveModelReasoningEfforts } from "../models/modelPickerLogic";
 import {
   DEFAULT_ACTOR_CONTEXT_SIZE,
   DEFAULT_CLERK_CONTEXT_SIZE,
 } from "../models/modelLimits";
 import { ProvidersManager } from "../providers/ProvidersManager";
 import { useProviders } from "../providers/ProvidersContext";
-import {
-  ProfileBehaviorCards,
-  ProfileBehaviorValues,
-} from "./ProfileBehaviorCards";
+import { ProfileBehaviorCards } from "./ProfileBehaviorCards";
 
 export interface ProfilePreferencesTabProps {
   activePrefTab: ProfilePrefSubTab;
@@ -371,6 +371,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
         actorKeepAlive: def.keep_alive_minutes ?? 30,
         actorContextSize: def.context_size ?? DEFAULT_ACTOR_CONTEXT_SIZE,
         actorSamplers: cloneSamplers(def.samplers),
+        actorReasoningEffort: normalizeReasoningEffort(def.reasoning_effort),
       },
       { immediate: true }
     );
@@ -387,6 +388,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
         clerkTokens: def.max_tokens,
         clerkKeepAlive: def.keep_alive_minutes ?? 30,
         clerkContextSize: def.context_size ?? DEFAULT_CLERK_CONTEXT_SIZE,
+        clerkReasoningEffort: normalizeReasoningEffort(def.reasoning_effort),
         clerkMirrorsActor: modelSettings.default_clerk_mirrors_actor ?? false,
         clerkRunOnCpu: def.run_on_cpu ?? false,
       },
@@ -411,7 +413,9 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
       (modelSettings?.default_clerk_profile.context_size ??
         DEFAULT_CLERK_CONTEXT_SIZE) ||
     draft.clerkMirrorsActor !==
-      (modelSettings?.default_clerk_mirrors_actor ?? false);
+      (modelSettings?.default_clerk_mirrors_actor ?? false) ||
+    draft.clerkReasoningEffort !==
+      normalizeReasoningEffort(modelSettings?.default_clerk_profile.reasoning_effort);
 
   const applyExternalProfileSettings = useCallback(
     (res: ProfileModelSettingsResponse) => {
@@ -458,26 +462,14 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
     }
   };
 
-  const behaviorValues: ProfileBehaviorValues = {
-    workingMemoryTurns: draft.workingMemoryTurns,
-    minWorkingMemoryTurns: draft.minWorkingMemoryTurns,
-    lodSummaryChunks: draft.lodSummaryChunks,
-    lodImportanceBonus: draft.lodImportanceBonus,
-    zone2BudgetSharePct: draft.zone2BudgetSharePct,
-    recallBudgetProseTokens: draft.recallBudgetProseTokens,
-    recallBudgetCognitionTokens: draft.recallBudgetCognitionTokens,
-    maxSceneFlags: draft.maxSceneFlags,
-    agentDispatchMode: draft.agentDispatchMode,
-    personaDisclosureMode: draft.personaDisclosureMode,
-    gmModelRole: draft.gmModelRole,
-    gmTemperature: draft.gmTemperature,
-    gmMaxTokens: draft.gmMaxTokens,
-    gmToolsEnabled: draft.gmToolsEnabled,
-    chapterActorProfile: draft.chapterActorProfile,
-    chapterMaxTokens: draft.chapterMaxTokens,
-    chapterContextSize: draft.chapterContextSize,
-    chapterTemperature: draft.chapterTemperature,
-  };
+  const behaviorValues = buildBehaviorValuesFromDraft(draft);
+  const gmPid = draft.gmModelRole === "clerk" && !draft.clerkMirrorsActor ? draft.clerkProviderId : draft.actorProviderId;
+  const gmMod = draft.gmModelRole === "clerk" && !draft.clerkMirrorsActor ? draft.clerkModel : draft.actorModel;
+  const gmSupportedEfforts = resolveModelReasoningEfforts(
+    providerStore.byId(gmPid),
+    gmPid ? providerStore.status[gmPid]?.result : undefined,
+    gmMod
+  );
 
   const behaviorDefaults = getBehaviorDefaultsFromSettings(modelSettings);
   const isLocked = singleUserMode
@@ -774,6 +766,8 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
                 onActorContextSize={(v) => updateDraft({ actorContextSize: v })}
                 actorSamplers={draft.actorSamplers}
                 onActorSamplers={(v) => updateDraft({ actorSamplers: v }, { immediate: true })}
+                actorReasoningEffort={draft.actorReasoningEffort}
+                onActorReasoningEffort={(v) => updateDraft({ actorReasoningEffort: v }, { immediate: true })}
                 actorOverridden={isActorOverridden}
                 onResetActor={handleResetActor}
                 clerkSelection={{
@@ -805,6 +799,8 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
                 onClerkKeepAlive={(v) => updateDraft({ clerkKeepAlive: v })}
                 clerkContextSize={draft.clerkContextSize}
                 onClerkContextSize={(v) => updateDraft({ clerkContextSize: v })}
+                clerkReasoningEffort={draft.clerkReasoningEffort}
+                onClerkReasoningEffort={(v) => updateDraft({ clerkReasoningEffort: v }, { immediate: true })}
                 clerkMirrorsActor={draft.clerkMirrorsActor}
                 onToggleClerkMirror={(v) =>
                   updateDraft({ clerkMirrorsActor: v }, { immediate: true })
@@ -930,6 +926,7 @@ export const ProfilePreferencesTab: React.FC<ProfilePreferencesTabProps> = ({
             isLocked={isLocked}
             clerkMirrorsActor={draft.clerkMirrorsActor}
             singleUserMode={singleUserMode}
+            gmSupportedEfforts={gmSupportedEfforts}
             defaultActorProfile={
               modelSettings
                 ? {

@@ -765,6 +765,8 @@ export const LocalRelayProvider: React.FC<{
           sendJson(ws, { type: "llm.chunk", request_id: req.request_id, delta });
         };
         const result = await executeLlmDispatch(req, emitChunk, controller.signal);
+        const toOptInt = (v: unknown): number | null =>
+          typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
 
         sendJson(ws, {
           type: "llm.done",
@@ -774,18 +776,9 @@ export const LocalRelayProvider: React.FC<{
           done_reason: result.done_reason || null,
           prompt_tokens: typeof result.prompt_tokens === "number" ? result.prompt_tokens : null,
           completion_tokens: typeof result.completion_tokens === "number" ? result.completion_tokens : null,
-          cache_read_tokens:
-            typeof result.cache_read_tokens === "number" &&
-            Number.isFinite(result.cache_read_tokens) &&
-            result.cache_read_tokens >= 0
-              ? Math.floor(result.cache_read_tokens)
-              : null,
-          cache_creation_tokens:
-            typeof result.cache_creation_tokens === "number" &&
-            Number.isFinite(result.cache_creation_tokens) &&
-            result.cache_creation_tokens >= 0
-              ? Math.floor(result.cache_creation_tokens)
-              : null,
+          reasoning_tokens: toOptInt(result.reasoning_tokens),
+          cache_read_tokens: toOptInt(result.cache_read_tokens),
+          cache_creation_tokens: toOptInt(result.cache_creation_tokens),
           eval_duration_ms:
             typeof result.eval_duration_ms === "number" &&
             Number.isFinite(result.eval_duration_ms) &&

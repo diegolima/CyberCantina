@@ -22,6 +22,7 @@ export interface LlmCallTelemetry {
   provider_color?: ProviderColor | null;
   prompt_tokens: number;
   completion_tokens: number;
+  reasoning_tokens?: number | null;
   cache_read_tokens?: number | null;
   cache_creation_tokens?: number | null;
   usage_source: TokenUsageSource;
@@ -61,6 +62,7 @@ export interface PhaseTelemetrySummary {
   peak_prompt_tokens: number;
   total_prompt_tokens: number;
   total_completion_tokens: number;
+  total_reasoning_tokens?: number;
   context_ceiling?: number | null;
   peak_utilization_pct?: number | null;
   usage_source: AggregateUsageSource;
@@ -75,6 +77,7 @@ export interface TurnTelemetry {
   overall_status: ContextHealthStatus;
   total_prompt_tokens: number;
   total_completion_tokens: number;
+  total_reasoning_tokens?: number;
   usage_source: AggregateUsageSource;
   phase5_pending: boolean;
   phases: Partial<Record<TelemetryPhaseKey, PhaseTelemetrySummary>>;

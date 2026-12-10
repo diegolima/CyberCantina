@@ -1,4 +1,4 @@
-import type { PromptCacheTtl, ProviderModelInfo } from "../types";
+import type { ExplicitReasoningEffort, PromptCacheTtl, ProviderModelInfo } from "../types";
 
 export interface RelayLlmOptions {
   temperature: number;
@@ -8,11 +8,13 @@ export interface RelayLlmOptions {
   json_mode?: boolean;
   json_schema?: Record<string, unknown> | null;
   disable_reasoning?: boolean;
+  reasoning_effort?: ExplicitReasoningEffort | null;
   tools?: Record<string, unknown>[];
   prompt_cache_ttl?: PromptCacheTtl;
   cache_breakpoints?: number[];
   samplers?: Record<string, number>;
   reasoning_supported_efforts?: string[];
+  supported_parameters?: string[];
 }
 
 export interface RelayLlmMessage {
@@ -56,6 +58,7 @@ export interface RelayDriverResult {
   done_reason?: string | null;
   prompt_tokens?: number | null;
   completion_tokens?: number | null;
+  reasoning_tokens?: number | null;
   cache_read_tokens?: number | null;
   cache_creation_tokens?: number | null;
   eval_duration_ms?: number | null;

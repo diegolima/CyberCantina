@@ -34,6 +34,7 @@ class LlmCallTelemetry(BaseModel):
     provider_color: ProviderColor | None = None
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
+    reasoning_tokens: int | None = Field(default=None, ge=0)
     cache_read_tokens: int | None = Field(default=None, ge=0)
     cache_creation_tokens: int | None = Field(default=None, ge=0)
     usage_source: TokenUsageSource = "estimated"
@@ -81,6 +82,7 @@ class PhaseTelemetrySummary(BaseModel):
     peak_prompt_tokens: int = Field(default=0, ge=0)
     total_prompt_tokens: int = Field(default=0, ge=0)
     total_completion_tokens: int = Field(default=0, ge=0)
+    total_reasoning_tokens: int = Field(default=0, ge=0)
     context_ceiling: int | None = Field(default=None, ge=1)
     peak_utilization_pct: float | None = Field(default=None, ge=0.0)
     usage_source: AggregateUsageSource = "none"
@@ -97,6 +99,7 @@ class TurnTelemetry(BaseModel):
     overall_status: ContextHealthStatus = "idle"
     total_prompt_tokens: int = Field(default=0, ge=0)
     total_completion_tokens: int = Field(default=0, ge=0)
+    total_reasoning_tokens: int = Field(default=0, ge=0)
     usage_source: AggregateUsageSource = "none"
     phase5_pending: bool = False
     phases: dict[TelemetryPhaseKey, PhaseTelemetrySummary] = Field(default_factory=dict)

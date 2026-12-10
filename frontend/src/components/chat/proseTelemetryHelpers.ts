@@ -281,3 +281,71 @@ export function computeTurnCacheTotals(
   }
   return computePhaseCacheTotals(allCalls);
 }
+
+/** Sum provider-reported or estimated reasoning tokens across a phase's calls. */
+export function computePhaseReasoningTotals(
+  calls: readonly LlmCallTelemetry[],
+): number {
+  let total = 0;
+  for (const c of calls) {
+    if (
+      typeof c.reasoning_tokens === "number" &&
+      Number.isFinite(c.reasoning_tokens) &&
+      c.reasoning_tokens > 0
+    ) {
+      total += Math.floor(c.reasoning_tokens);
+    }
+  }
+  return total;
+}
+
+/** Sum reasoning tokens across a turn (prefers persisted total_reasoning_tokens, falls back to calls). */
+export function computeTurnReasoningTotals(
+  telemetry: TurnTelemetry | null | undefined,
+): number {
+  if (!telemetry) return 0;
+  if (
+    typeof telemetry.total_reasoning_tokens === "number" &&
+    Number.isFinite(telemetry.total_reasoning_tokens) &&
+    telemetry.total_reasoning_tokens > 0
+  ) {
+    return Math.floor(telemetry.total_reasoning_tokens);
+  }
+  if (!telemetry.phases) return 0;
+  let total = 0;
+  for (const phaseKey of TELEMETRY_PHASE_ORDER) {
+    const summary = telemetry.phases[phaseKey];
+    if (!summary) continue;
+    if (
+      typeof summary.total_reasoning_tokens === "number" &&
+      Number.isFinite(summary.total_reasoning_tokens) &&
+      summary.total_reasoning_tokens > 0
+    ) {
+      total += Math.floor(summary.total_reasoning_tokens);
+    } else if (summary.calls) {
+      total += computePhaseReasoningTotals(summary.calls);
+    }
+  }
+  return total;
+}
+
+/** Format output tokens with optional thinking token parenthetical when > 0. */
+export function formatOutputTokensWithReasoning(
+  completionTokens: number | null | undefined,
+  reasoningTokens: number | null | undefined,
+  unitSuffix = "",
+): string {
+  const safeCompletion =
+    typeof completionTokens === "number" && Number.isFinite(completionTokens)
+      ? Math.max(0, Math.floor(completionTokens))
+      : 0;
+  const base = `${safeCompletion.toLocaleString()}${unitSuffix}`;
+  if (
+    typeof reasoningTokens === "number" &&
+    Number.isFinite(reasoningTokens) &&
+    reasoningTokens > 0
+  ) {
+    return `${base} (${Math.floor(reasoningTokens).toLocaleString()} thinking)`;
+  }
+  return base;
+}

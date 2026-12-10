@@ -65,6 +65,20 @@ export function resolveModelSupportedParameters(
     : null;
 }
 
+/** Return model-level `reasoning_supported_efforts` from live or cached catalog when advertised. */
+export function resolveModelReasoningEfforts(
+  provider: LLMProvider | undefined,
+  live: ProviderProbeResponse | undefined,
+  model: string
+): readonly string[] | null {
+  if (!provider || !model.trim()) return null;
+  const { models } = modelsForProvider(provider, live);
+  const hit = models.find((m) => sameModel(m.name, model));
+  return hit?.reasoning_supported_efforts && hit.reasoning_supported_efforts.length > 0
+    ? hit.reasoning_supported_efforts
+    : null;
+}
+
 export function pickerIssues(
   value: RoleSelection,
   provider: LLMProvider | undefined,

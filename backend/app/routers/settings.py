@@ -384,6 +384,7 @@ def get_profile_models(
         or user_override.gm_temperature is not None
         or user_override.gm_max_tokens is not None
         or user_override.gm_tools_enabled is not None
+        or user_override.gm_reasoning_effort is not None
         or user_override.chapter_max_tokens is not None
         or user_override.chapter_context_size is not None
         or user_override.chapter_temperature is not None
@@ -415,6 +416,7 @@ def get_profile_models(
         effective_gm_temperature=eff.gm_temperature,
         effective_gm_max_tokens=eff.gm_max_tokens,
         effective_gm_tools_enabled=eff.gm_tools_enabled,
+        effective_gm_reasoning_effort=eff.gm_reasoning_effort,
         effective_chapter_actor_profile=(
             _public_profile(eff.chapter_actor_profile, current_user)
             if eff.chapter_actor_profile is not None
@@ -451,6 +453,7 @@ def get_profile_models(
         user_gm_temperature=user_override.gm_temperature if user_override else None,
         user_gm_max_tokens=user_override.gm_max_tokens if user_override else None,
         user_gm_tools_enabled=user_override.gm_tools_enabled if user_override else None,
+        user_gm_reasoning_effort=user_override.gm_reasoning_effort if user_override else None,
         user_chapter_actor_profile=(
             _public_profile(user_override.chapter_actor_profile, current_user)
             if not single_user and user_override and user_override.chapter_actor_profile is not None
@@ -482,6 +485,7 @@ def get_profile_models(
         default_gm_temperature=settings.gm_temperature,
         default_gm_max_tokens=settings.gm_max_tokens,
         default_gm_tools_enabled=settings.gm_tools_enabled,
+        default_gm_reasoning_effort=settings.gm_reasoning_effort,
         default_chapter_actor_profile=(
             _public_profile(settings.chapter_actor_profile, current_user)
             if settings.chapter_actor_profile is not None

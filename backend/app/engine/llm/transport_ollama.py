@@ -26,9 +26,23 @@ from app.engine.llm.errors_and_tools import (
     _is_tools_unsupported_error_text,
     _parse_tool_calls,
 )
-from app.engine.llm.telemetry_and_cache import _ns_to_ms, _record_llm_telemetry
+from app.engine.llm.telemetry_and_cache import (
+    _ns_to_ms,
+    _record_llm_telemetry,
+    estimate_thinking_tokens,
+)
+from app.providers.reasoning import ExplicitReasoningEffort, map_ollama_think_value
 from app.providers.samplers import resolve_wire_samplers
 from app.schemas.llm_tools import LlmToolCompletionResult
+
+
+def _next_ollama_think_retry(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Step down Ollama ``think`` parameter on HTTP 400: string effort -> ``True`` -> omit."""
+    if isinstance(payload.get("think"), str):
+        return {**payload, "think": True}
+    if "think" in payload:
+        return {k: v for k, v in payload.items() if k != "think"}
+    return None
 
 
 def _record_ollama_text_success(
@@ -41,6 +55,8 @@ def _record_ollama_text_success(
     started_at: float,
     retries: int,
 ) -> str:
+    msg = data.get("message") or {}
+    thinking_text = str(msg.get("thinking") or "")
     _record_llm_telemetry(
         messages=messages,
         output_text=output_text,
@@ -55,6 +71,7 @@ def _record_ollama_text_success(
         started_at=started_at,
         retries=retries,
         eval_duration_ms=_ns_to_ms(data.get("eval_duration")),
+        reasoning_tokens=estimate_thinking_tokens(thinking_text),
     )
     return output_text
 
@@ -79,6 +96,7 @@ async def _parse_ollama_200_text(
     target: CallTarget,
     temperature: float,
     max_tokens: int,
+    json_mode: bool,
     json_schema: dict[str, Any] | None,
     started_at: float,
     ollama_retries: int,
@@ -86,6 +104,7 @@ async def _parse_ollama_200_text(
 ) -> str | None:
     msg = data.get("message") or {}
     content = (msg.get("content") or "").strip()
+    is_structured = json_mode or json_schema is not None
     if _is_safety_finish_reason(data.get("done_reason")) and not content:
         raise ContentFilterBlockedError(
             str(data.get("done_reason") or "content_filter"),
@@ -132,7 +151,7 @@ async def _parse_ollama_200_text(
                     retries=ollama_retries,
                 )
             thinking_fallback = (retry_msg.get("thinking") or "").strip()
-            if thinking_fallback and "{" in thinking_fallback:
+            if is_structured and thinking_fallback and "{" in thinking_fallback:
                 return _record_ollama_text_success(
                     messages=messages,
                     output_text=thinking_fallback,
@@ -144,7 +163,7 @@ async def _parse_ollama_200_text(
                 )
 
     thinking_text = (msg.get("thinking") or "").strip()
-    if thinking_text and "{" in thinking_text:
+    if is_structured and thinking_text and "{" in thinking_text:
         return _record_ollama_text_success(
             messages=messages,
             output_text=thinking_text,
@@ -169,6 +188,7 @@ async def try_complete_text_ollama(
     json_schema: dict[str, Any] | None,
     started_at: float,
     apply_samplers: bool = False,
+    reasoning_effort: ExplicitReasoningEffort | None = "off",
 ) -> str | None:
     """Attempt native Ollama ``/api/chat`` completion, returning ``None`` to fall through to OpenAI-compat."""
     wire_samplers = (
@@ -187,7 +207,6 @@ async def try_complete_text_ollama(
         "model": active_profile.model,
         "messages": messages,
         "stream": False,
-        "think": False,
         "keep_alive": format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
         "options": _build_ollama_options(
             active_profile,
@@ -196,6 +215,9 @@ async def try_complete_text_ollama(
             samplers=wire_samplers or None,
         ),
     }
+    think_val = map_ollama_think_value(reasoning_effort)
+    if think_val is not None:
+        ollama_payload["think"] = think_val
     if json_schema is not None:
         ollama_payload["format"] = json_schema
     elif json_mode:
@@ -203,10 +225,11 @@ async def try_complete_text_ollama(
 
     try:
         ollama_retries = 0
+        active_payload = dict(ollama_payload)
         resp = await client.post(
             ollama_chat_url,
             headers=target.native_headers,
-            json=ollama_payload,
+            json=active_payload,
             timeout=active_profile.timeout_seconds,
         )
         if _is_safety_http_error(resp.status_code, resp.text):
@@ -215,19 +238,23 @@ async def try_complete_text_ollama(
                 provider_type=target.provider_type,
                 model=active_profile.model,
             )
-        if resp.status_code == 400:
+        while resp.status_code == 400 and ollama_retries < 2:
+            retry_payload = _next_ollama_think_retry(active_payload)
+            if retry_payload is None:
+                break
             ollama_retries += 1
-            retry_payload = {k: v for k, v in ollama_payload.items() if k != "think"}
-            retry_payload["options"] = _build_ollama_options(
-                active_profile,
-                temperature=temperature,
-                num_predict=max(max_tokens * 3, 4096),
-                samplers=wire_samplers or None,
-            )
+            if "think" not in retry_payload:
+                retry_payload["options"] = _build_ollama_options(
+                    active_profile,
+                    temperature=temperature,
+                    num_predict=max(max_tokens * 3, 4096),
+                    samplers=wire_samplers or None,
+                )
+            active_payload = retry_payload
             resp = await client.post(
                 ollama_chat_url,
                 headers=target.native_headers,
-                json=retry_payload,
+                json=active_payload,
                 timeout=active_profile.timeout_seconds,
             )
             if _is_safety_http_error(resp.status_code, resp.text):
@@ -241,12 +268,13 @@ async def try_complete_text_ollama(
             return await _parse_ollama_200_text(
                 client=client,
                 ollama_chat_url=ollama_chat_url,
-                ollama_payload=ollama_payload,
+                ollama_payload=active_payload,
                 messages=messages,
                 active_profile=active_profile,
                 target=target,
                 temperature=temperature,
                 max_tokens=max_tokens,
+                json_mode=json_mode,
                 json_schema=json_schema,
                 started_at=started_at,
                 ollama_retries=ollama_retries,
@@ -271,8 +299,11 @@ async def try_complete_with_tools_ollama(
     max_tokens: int,
     disable_reasoning: bool,
     started_at: float,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> LlmToolCompletionResult | None:
     """Attempt native Ollama ``/api/chat`` tool call, returning ``None`` to fall through."""
+    eff_reasoning = reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
+    think_val = map_ollama_think_value(eff_reasoning)
     ollama_msgs = _format_messages_for_ollama_tools(messages)
     ollama_chat_url = f"{target.root_url}/api/chat"
     ollama_payload: dict[str, Any] = {
@@ -283,40 +314,40 @@ async def try_complete_with_tools_ollama(
         "options": _build_ollama_options(active_profile, temperature=temperature, num_predict=max_tokens),
         "tools": tool_dicts,
     }
-    if disable_reasoning:
-        ollama_payload["think"] = False
+    if think_val is not None:
+        ollama_payload["think"] = think_val
 
     try:
         ollama_retries = 0
+        active_payload = dict(ollama_payload)
         resp = await client.post(
             ollama_chat_url,
             headers=target.native_headers,
-            json=ollama_payload,
+            json=active_payload,
             timeout=active_profile.timeout_seconds,
         )
-        if resp.status_code == 400:
+        while resp.status_code == 400:
             if _is_tools_unsupported_error_text(resp.text.lower()):
                 raise ToolsUnsupportedError(
                     f"Ollama model '{active_profile.model}' does not support tools."
                 )
-            if "think" in ollama_payload:
-                ollama_retries += 1
-                retry_payload = {k: v for k, v in ollama_payload.items() if k != "think"}
-                resp = await client.post(
-                    ollama_chat_url,
-                    headers=target.native_headers,
-                    json=retry_payload,
-                    timeout=active_profile.timeout_seconds,
-                )
-                if resp.status_code == 400 and _is_tools_unsupported_error_text(resp.text.lower()):
-                    raise ToolsUnsupportedError(
-                        f"Ollama model '{active_profile.model}' does not support tools."
-                    )
+            retry_payload = _next_ollama_think_retry(active_payload)
+            if retry_payload is None or ollama_retries >= 2:
+                break
+            ollama_retries += 1
+            active_payload = retry_payload
+            resp = await client.post(
+                ollama_chat_url,
+                headers=target.native_headers,
+                json=active_payload,
+                timeout=active_profile.timeout_seconds,
+            )
 
         if resp.status_code == 200:
             data = resp.json()
             msg = data.get("message") or {}
             content = (msg.get("content") or "").strip()
+            thinking_text = (msg.get("thinking") or "").strip()
             parsed_calls = _parse_tool_calls(msg.get("tool_calls"))
             _record_llm_telemetry(
                 messages=ollama_msgs,
@@ -332,10 +363,11 @@ async def try_complete_with_tools_ollama(
                 started_at=started_at,
                 retries=ollama_retries,
                 eval_duration_ms=_ns_to_ms(data.get("eval_duration")),
+                reasoning_tokens=estimate_thinking_tokens(thinking_text),
             )
             return LlmToolCompletionResult(
                 content=content,
-                thinking=(msg.get("thinking") or "").strip(),
+                thinking=thinking_text,
                 tool_calls=parsed_calls,
                 done_reason=data.get("done_reason"),
                 prompt_tokens=data.get("prompt_eval_count"),
@@ -359,6 +391,7 @@ async def _consume_ollama_ndjson_stream(
     retries: int,
 ) -> AsyncIterator[str]:
     parts: list[str] = []
+    thinking_chars = 0
     prompt_tok: int | None = None
     comp_tok: int | None = None
     done_reason: Any = None
@@ -370,7 +403,11 @@ async def _consume_ollama_ndjson_stream(
                 continue
             try:
                 chunk = json.loads(line)
-                delta = chunk.get("message", {}).get("content")
+                msg = chunk.get("message") or {}
+                thinking_delta = msg.get("thinking")
+                if isinstance(thinking_delta, str) and thinking_delta:
+                    thinking_chars += len(thinking_delta)
+                delta = msg.get("content")
                 if delta:
                     if first_token_at is None:
                         first_token_at = time.monotonic()
@@ -404,6 +441,7 @@ async def _consume_ollama_ndjson_stream(
                 else None
             ),
             eval_duration_ms=_ns_to_ms(eval_duration_ns),
+            reasoning_tokens=(max(1, thinking_chars // 4) if thinking_chars > 0 else None),
         )
     if _is_safety_finish_reason(done_reason) and not "".join(parts).strip():
         raise ContentFilterBlockedError(
@@ -428,6 +466,7 @@ async def try_stream_chat_ollama(
     started_at: float,
     stream_state: dict[str, bool],
     apply_samplers: bool = False,
+    reasoning_effort: ExplicitReasoningEffort | None = "off",
 ) -> AsyncIterator[str]:
     """Stream from native Ollama ``/api/chat``; leaves ``entered_http_200=False`` on fallthrough."""
     wire_samplers = (
@@ -446,7 +485,6 @@ async def try_stream_chat_ollama(
         "model": active_profile.model,
         "messages": messages,
         "stream": True,
-        "think": False,
         "keep_alive": format_ollama_keep_alive(getattr(active_profile, "keep_alive_minutes", 30)),
         "options": _build_ollama_options(
             active_profile,
@@ -455,54 +493,18 @@ async def try_stream_chat_ollama(
             samplers=wire_samplers or None,
         ),
     }
+    think_val = map_ollama_think_value(reasoning_effort)
+    if think_val is not None:
+        ollama_payload["think"] = think_val
     try:
-        need_retry_without_think = False
-        async with client.stream(
-            "POST",
-            ollama_chat_url,
-            headers=target.native_headers,
-            json=ollama_payload,
-            timeout=active_profile.timeout_seconds,
-        ) as resp:
-            if resp.status_code == 200:
-                stream_state["entered_http_200"] = True
-                async with aclosing(
-                    _consume_ollama_ndjson_stream(
-                        resp=resp,
-                        messages=messages,
-                        active_profile=active_profile,
-                        target=target,
-                        started_at=started_at,
-                        retries=0,
-                    )
-                ) as stream:
-                    async for delta in stream:
-                        yield delta
-                return
-            if resp.status_code in (400, 403, 404):
-                err_text = (await resp.aread()).decode("utf-8", errors="ignore")
-                if _is_safety_http_error(resp.status_code, err_text):
-                    raise ContentFilterBlockedError(
-                        f"http_{resp.status_code}",
-                        provider_type=target.provider_type,
-                        model=active_profile.model,
-                    )
-                if resp.status_code == 400:
-                    need_retry_without_think = True
-                elif resp.status_code == 404:
-                    if "model" in err_text.lower() and "not found" in err_text.lower():
-                        raise RuntimeError(
-                            f"Ollama model '{active_profile.model}' is not installed. "
-                            f"Run `ollama pull {active_profile.model}` or select an installed model in Settings."
-                        )
-
-        if need_retry_without_think:
-            retry_payload = {k: v for k, v in ollama_payload.items() if k != "think"}
+        active_payload = dict(ollama_payload)
+        for retries in range(3):
+            next_retry_payload: dict[str, Any] | None = None
             async with client.stream(
                 "POST",
                 ollama_chat_url,
                 headers=target.native_headers,
-                json=retry_payload,
+                json=active_payload,
                 timeout=active_profile.timeout_seconds,
             ) as resp:
                 if resp.status_code == 200:
@@ -514,12 +516,31 @@ async def try_stream_chat_ollama(
                             active_profile=active_profile,
                             target=target,
                             started_at=started_at,
-                            retries=1,
+                            retries=retries,
                         )
                     ) as stream:
                         async for delta in stream:
                             yield delta
                     return
+                if resp.status_code in (400, 403, 404):
+                    err_text = (await resp.aread()).decode("utf-8", errors="ignore")
+                    if _is_safety_http_error(resp.status_code, err_text):
+                        raise ContentFilterBlockedError(
+                            f"http_{resp.status_code}",
+                            provider_type=target.provider_type,
+                            model=active_profile.model,
+                        )
+                    if resp.status_code == 400:
+                        next_retry_payload = _next_ollama_think_retry(active_payload)
+                    elif resp.status_code == 404:
+                        if "model" in err_text.lower() and "not found" in err_text.lower():
+                            raise RuntimeError(
+                                f"Ollama model '{active_profile.model}' is not installed. "
+                                f"Run `ollama pull {active_profile.model}` or select an installed model in Settings."
+                            )
+            if next_retry_payload is None:
+                break
+            active_payload = next_retry_payload
     except RuntimeError:
         raise
     except httpx.HTTPError:

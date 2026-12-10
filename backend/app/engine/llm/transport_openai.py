@@ -28,15 +28,21 @@ from app.engine.llm.facade_lookup import resolve_llm_facade_attr
 from app.engine.llm.telemetry_and_cache import (
     _coerce_opt_cost_usd,
     _record_llm_telemetry,
+    apply_openai_capability_cache as _apply_capability_cache,
+    attach_openai_reasoning_kwargs as _attach_reasoning_kwargs,
+    attach_openai_samplers_kwarg as _attach_samplers_kwarg,
+    estimate_thinking_tokens,
     extract_cache_token_usage,
+    extract_reasoning_token_usage,
+    next_openai_bad_request_payload as _next_bad_request_payload,
+    record_openai_capability_downgrade as _record_capability_downgrade,
 )
-from app.providers.capability_cache import transport_capability_cache
 from app.providers.openai_compat import (
     DEFAULT_OPENAI_COMPAT_PROVIDER,
     get_openai_compat_provider,
     is_openai_compat_provider,
 )
-from app.providers.samplers import resolve_wire_samplers
+from app.providers.reasoning import ExplicitReasoningEffort
 from app.schemas.llm_tools import LlmToolCompletionResult
 from app.security.log_sanitize import sanitize_log_value
 
@@ -50,96 +56,6 @@ def _resolve_adapter_and_endpoint(target: CallTarget) -> tuple[Any, str, dict[st
     return adapter, get_url(target), target.openai_headers
 
 
-def _apply_capability_cache(
-    payload: dict[str, Any],
-    *,
-    target: CallTarget,
-    model: str,
-    disable_reasoning: bool,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return ``(active_payload, pre_retry_snapshot)`` after applying cached downgrades."""
-    active_payload = transport_capability_cache.apply_to_payload(
-        payload,
-        provider_scope=target.provider_id or target.provider_type,
-        root_url=target.root_url,
-        model=model,
-        disable_reasoning=disable_reasoning,
-    )
-    return active_payload, dict(active_payload)
-
-
-def _record_capability_downgrade(
-    *,
-    target: CallTarget,
-    model: str,
-    initial_payload: dict[str, Any],
-    final_payload: dict[str, Any],
-    disable_reasoning: bool,
-    retries: int,
-    used_fallback: bool,
-) -> None:
-    """Persist successful HTTP 200 sampler/reasoning downgrades when no fallback substituted the model."""
-    if retries <= 0 or used_fallback:
-        return
-    transport_capability_cache.record_downgrade(
-        provider_scope=target.provider_id or target.provider_type,
-        root_url=target.root_url,
-        model=model,
-        initial_payload=initial_payload,
-        final_payload=final_payload,
-        disable_reasoning=disable_reasoning,
-    )
-
-
-def _attach_samplers_kwarg(
-    adapter: Any,
-    build_kwargs: dict[str, Any],
-    *,
-    active_profile: ModelProfile,
-    target: CallTarget,
-    apply_samplers: bool,
-) -> None:
-    if not apply_samplers:
-        return
-    wire_samplers = resolve_wire_samplers(
-        getattr(active_profile, "samplers", None),
-        target_format="openai",
-        provider_type=target.provider_type,
-        model=active_profile.model,
-        supported_parameters=target.supported_parameters,
-    )
-    if not wire_samplers:
-        return
-    try:
-        sig = inspect.signature(adapter.build_chat_payload)
-        has_varkw = any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        )
-        if has_varkw or "samplers" in sig.parameters:
-            build_kwargs["samplers"] = wire_samplers
-    except (ValueError, TypeError):
-        pass
-
-
-def _attach_reasoning_efforts_kwarg(
-    adapter: Any,
-    build_kwargs: dict[str, Any],
-    *,
-    target: CallTarget,
-) -> None:
-    if not target.reasoning_supported_efforts:
-        return
-    try:
-        sig = inspect.signature(adapter.build_chat_payload)
-        has_varkw = any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        )
-        if has_varkw or "reasoning_supported_efforts" in sig.parameters:
-            build_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
-    except (ValueError, TypeError):
-        pass
-
-
 def _build_openai_text_payload(
     adapter: Any,
     *,
@@ -151,6 +67,7 @@ def _build_openai_text_payload(
     json_mode: bool,
     json_schema: dict[str, Any] | None,
     disable_reasoning: bool,
+    reasoning_effort: ExplicitReasoningEffort | None,
     apply_samplers: bool,
 ) -> dict[str, Any]:
     build_kwargs: dict[str, Any] = {
@@ -170,8 +87,30 @@ def _build_openai_text_payload(
         target=target,
         apply_samplers=apply_samplers,
     )
-    _attach_reasoning_efforts_kwarg(adapter, build_kwargs, target=target)
+    _attach_reasoning_kwargs(adapter, build_kwargs, target=target, reasoning_effort=reasoning_effort)
     return adapter.build_chat_payload(**build_kwargs)
+
+
+def _parse_openai_completion_message(
+    data: dict[str, Any],
+    *,
+    json_mode: bool,
+    json_schema: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any], str, int | None, int | None, int | None]:
+    """Extract choice, usage, final text (with JSON-only reasoning salvage), and token metrics."""
+    choice0 = data["choices"][0]
+    choice_msg = choice0["message"]
+    usage = data.get("usage") or {}
+    cache_read_tok, cache_create_tok = extract_cache_token_usage(usage)
+    raw_content = str(choice_msg.get("content") or "")
+    reasoning_fb = str(choice_msg.get("reasoning_content") or choice_msg.get("reasoning") or "")
+    final_text = raw_content
+    if not raw_content.strip() and (json_mode or json_schema is not None) and "{" in reasoning_fb:
+        final_text = reasoning_fb
+    reasoning_tok = extract_reasoning_token_usage(usage)
+    if reasoning_tok is None and reasoning_fb.strip():
+        reasoning_tok = estimate_thinking_tokens(reasoning_fb)
+    return choice0, usage, final_text, cache_read_tok, cache_create_tok, reasoning_tok
 
 
 async def complete_text_openai(
@@ -187,8 +126,11 @@ async def complete_text_openai(
     disable_reasoning: bool,
     started_at: float,
     apply_samplers: bool = False,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> str:
     """Execute non-streaming text completion against an OpenAI-compatible ``/chat/completions`` endpoint."""
+    eff_reasoning = reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
+    eff_suppress = eff_reasoning == "off"
     adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
     oai_payload = _build_openai_text_payload(
         adapter,
@@ -199,7 +141,8 @@ async def complete_text_openai(
         max_tokens=max_tokens,
         json_mode=json_mode,
         json_schema=json_schema,
-        disable_reasoning=disable_reasoning,
+        disable_reasoning=eff_suppress,
+        reasoning_effort=eff_reasoning,
         apply_samplers=apply_samplers,
     )
 
@@ -208,7 +151,8 @@ async def complete_text_openai(
             oai_payload,
             target=target,
             model=active_profile.model,
-            disable_reasoning=disable_reasoning,
+            disable_reasoning=eff_suppress,
+            reasoning_effort=eff_reasoning,
         )
         used_model_fallback = False
         resp = await client.post(
@@ -222,8 +166,8 @@ async def complete_text_openai(
                     provider_type=target.provider_type,
                     model=active_profile.model,
                 )
-            retry_payload = adapter.next_bad_request_payload(
-                active_payload, resp.text.lower(), attempt
+            retry_payload = _next_bad_request_payload(
+                adapter, active_payload, resp.text.lower(), attempt, is_suppress_mode=eff_suppress
             )
             if retry_payload is None:
                 break
@@ -278,21 +222,14 @@ async def complete_text_openai(
             model=active_profile.model,
             initial_payload=pre_retry_payload,
             final_payload=active_payload,
-            disable_reasoning=disable_reasoning,
+            disable_reasoning=eff_suppress,
+            reasoning_effort=eff_reasoning,
             retries=attempt,
             used_fallback=used_model_fallback,
         )
 
-    data = resp.json()
-    choice0 = data["choices"][0]
-    choice_msg = choice0["message"]
-    usage = data.get("usage") or {}
-    cache_read_tok, cache_create_tok = extract_cache_token_usage(usage)
-    final_text = (
-        choice_msg.get("content")
-        or choice_msg.get("reasoning_content")
-        or choice_msg.get("reasoning")
-        or ""
+    choice0, usage, final_text, cache_read_tok, cache_create_tok, reasoning_tok = (
+        _parse_openai_completion_message(resp.json(), json_mode=json_mode, json_schema=json_schema)
     )
     _record_llm_telemetry(
         messages=messages,
@@ -311,6 +248,7 @@ async def complete_text_openai(
         cost_usd=_coerce_opt_cost_usd(usage.get("cost")),
         cache_read_tokens=cache_read_tok,
         cache_creation_tokens=cache_create_tok,
+        reasoning_tokens=reasoning_tok,
     )
     if _is_safety_finish_reason(choice0.get("finish_reason")) and not str(final_text or "").strip():
         raise ContentFilterBlockedError(
@@ -332,8 +270,11 @@ async def complete_with_tools_openai(
     max_tokens: int,
     disable_reasoning: bool,
     started_at: float,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> LlmToolCompletionResult:
     """Execute non-streaming function-tool completion against an OpenAI-compatible endpoint."""
+    eff_reasoning = reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
+    eff_suppress = eff_reasoning == "off"
     adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
     oai_msgs = _format_messages_for_openai_tools(messages)
     tool_build_kwargs: dict[str, Any] = {
@@ -342,11 +283,11 @@ async def complete_with_tools_openai(
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": False,
-        "disable_reasoning": disable_reasoning,
+        "disable_reasoning": eff_suppress,
         "tools": tool_dicts,
         "tool_choice": "auto",
     }
-    _attach_reasoning_efforts_kwarg(adapter, tool_build_kwargs, target=target)
+    _attach_reasoning_kwargs(adapter, tool_build_kwargs, target=target, reasoning_effort=eff_reasoning)
     oai_payload = adapter.build_chat_payload(**tool_build_kwargs)
 
     async with adapter.request_semaphore(headers):
@@ -354,7 +295,8 @@ async def complete_with_tools_openai(
             oai_payload,
             target=target,
             model=active_profile.model,
-            disable_reasoning=disable_reasoning,
+            disable_reasoning=eff_suppress,
+            reasoning_effort=eff_reasoning,
         )
         used_model_fallback = False
         resp = await client.post(
@@ -367,7 +309,9 @@ async def complete_with_tools_openai(
                 raise ToolsUnsupportedError(
                     f"{adapter.display_name} model '{active_profile.model}' does not support tools."
                 )
-            retry_payload = adapter.next_bad_request_payload(active_payload, err_lower, attempt)
+            retry_payload = _next_bad_request_payload(
+                adapter, active_payload, err_lower, attempt, is_suppress_mode=eff_suppress
+            )
             if retry_payload is None:
                 break
             active_payload = retry_payload
@@ -418,7 +362,8 @@ async def complete_with_tools_openai(
             model=active_profile.model,
             initial_payload=pre_retry_payload,
             final_payload=active_payload,
-            disable_reasoning=disable_reasoning,
+            disable_reasoning=eff_suppress,
+            reasoning_effort=eff_reasoning,
             retries=attempt,
             used_fallback=used_model_fallback,
         )
@@ -429,12 +374,11 @@ async def complete_with_tools_openai(
     usage = data.get("usage") or {}
     cache_read_tok, cache_create_tok = extract_cache_token_usage(usage)
     parsed_calls = _parse_tool_calls(choice_msg.get("tool_calls"))
-    final_text = (
-        choice_msg.get("content")
-        or choice_msg.get("reasoning_content")
-        or choice_msg.get("reasoning")
-        or ""
+    final_text = str(choice_msg.get("content") or "").strip()
+    thinking_text = str(
+        choice_msg.get("reasoning_content") or choice_msg.get("reasoning") or ""
     ).strip()
+    reasoning_tok = extract_reasoning_token_usage(usage) or estimate_thinking_tokens(thinking_text)
     _record_llm_telemetry(
         messages=oai_msgs,
         output_text=final_text or json.dumps([c.model_dump() for c in parsed_calls]),
@@ -452,9 +396,11 @@ async def complete_with_tools_openai(
         cost_usd=_coerce_opt_cost_usd(usage.get("cost")),
         cache_read_tokens=cache_read_tok,
         cache_creation_tokens=cache_create_tok,
+        reasoning_tokens=reasoning_tok,
     )
     return LlmToolCompletionResult(
         content=final_text,
+        thinking=thinking_text,
         tool_calls=parsed_calls,
         done_reason=choice0.get("finish_reason"),
         prompt_tokens=usage.get("prompt_tokens"),
@@ -469,6 +415,7 @@ def _build_openai_stream_payload(
     target: CallTarget,
     messages: list[dict[str, str]],
     disable_reasoning: bool,
+    reasoning_effort: ExplicitReasoningEffort | None,
     cache_breakpoints: Sequence[int] | None,
     apply_samplers: bool = False,
 ) -> dict[str, Any]:
@@ -487,7 +434,7 @@ def _build_openai_stream_payload(
         target=target,
         apply_samplers=apply_samplers,
     )
-    _attach_reasoning_efforts_kwarg(adapter, build_kwargs, target=target)
+    _attach_reasoning_kwargs(adapter, build_kwargs, target=target, reasoning_effort=reasoning_effort)
     if cache_breakpoints and target.prompt_cache_ttl in ("5m", "1h"):
         try:
             sig = inspect.signature(adapter.build_chat_payload)
@@ -516,6 +463,7 @@ async def _handle_openai_stream_error_status(
     active_payload: dict[str, Any],
     current_model: str,
     bad_request_attempt: int,
+    is_suppress_mode: bool,
 ) -> tuple[bool, dict[str, Any], str, int]:
     """Handle HTTP >= 400 stream responses; returns ``(should_retry, payload, model, bad_req_attempts)``."""
     if resp.status_code in (400, 422):
@@ -533,8 +481,8 @@ async def _handle_openai_stream_error_status(
                 current_model,
                 bad_request_attempt,
             )
-        retry_payload = adapter.next_bad_request_payload(
-            active_payload, err_text, bad_request_attempt
+        retry_payload = _next_bad_request_payload(
+            adapter, active_payload, err_text, bad_request_attempt, is_suppress_mode=is_suppress_mode
         )
         if retry_payload is not None:
             return True, retry_payload, current_model, bad_request_attempt + 1
@@ -591,6 +539,7 @@ async def _consume_openai_sse_response(
     cost_usd: float | None = None
     cache_read_tok: int | None = None
     cache_create_tok: int | None = None
+    reasoning_tok: int | None = None
     first_token_at: float | None = None
     try:
         async for line in resp.aiter_lines():
@@ -616,6 +565,9 @@ async def _consume_openai_sse_response(
                         cache_read_tok = c_read
                     if c_create is not None:
                         cache_create_tok = c_create
+                    r_tok = extract_reasoning_token_usage(chunk_usage)
+                    if r_tok is not None:
+                        reasoning_tok = r_tok
                 choices = chunk.get("choices", [])
                 if choices:
                     if choices[0].get("finish_reason"):
@@ -651,6 +603,7 @@ async def _consume_openai_sse_response(
             cost_usd=cost_usd,
             cache_read_tokens=cache_read_tok,
             cache_creation_tokens=cache_create_tok,
+            reasoning_tokens=reasoning_tok,
         )
     if _is_safety_finish_reason(finish_reason) and not "".join(parts).strip():
         raise ContentFilterBlockedError(
@@ -676,8 +629,11 @@ async def stream_chat_openai(
     cache_breakpoints: Sequence[int] | None,
     started_at: float,
     apply_samplers: bool = False,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> AsyncIterator[str]:
     """Stream SSE text deltas from an OpenAI-compatible ``/chat/completions`` endpoint."""
+    eff_reasoning = reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
+    eff_suppress = eff_reasoning == "off"
     adapter, v1_url, headers = _resolve_adapter_and_endpoint(target)
     is_oai_compat = resolve_llm_facade_attr(
         "is_openai_compat_provider", is_openai_compat_provider
@@ -687,7 +643,8 @@ async def stream_chat_openai(
         active_profile=active_profile,
         target=target,
         messages=messages,
-        disable_reasoning=disable_reasoning,
+        disable_reasoning=eff_suppress,
+        reasoning_effort=eff_reasoning,
         cache_breakpoints=cache_breakpoints,
         apply_samplers=apply_samplers,
     )
@@ -695,7 +652,8 @@ async def stream_chat_openai(
         base_payload,
         target=target,
         model=active_profile.model,
-        disable_reasoning=disable_reasoning,
+        disable_reasoning=eff_suppress,
+        reasoning_effort=eff_reasoning,
     )
     current_model = str(active_profile.model)
     bad_request_attempt = 0
@@ -721,6 +679,7 @@ async def stream_chat_openai(
                             active_payload=active_payload,
                             current_model=current_model,
                             bad_request_attempt=bad_request_attempt,
+                            is_suppress_mode=eff_suppress,
                         )
                     )
                     if should_retry:
@@ -731,7 +690,8 @@ async def stream_chat_openai(
                         model=active_profile.model,
                         initial_payload=pre_retry_payload,
                         final_payload=active_payload,
-                        disable_reasoning=disable_reasoning,
+                        disable_reasoning=eff_suppress,
+                        reasoning_effort=eff_reasoning,
                         retries=bad_request_attempt,
                         used_fallback=(current_model != active_profile.model),
                     )

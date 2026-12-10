@@ -232,3 +232,32 @@
   border-color: var(--border-strong, var(--border-subtle));
   background: var(--surface-glass-2);
 }
+
+.reasoning-effort-bar {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.reasoning-effort-pill {
+  min-width: 0;
+  padding: 5px 4px;
+}
+
+.reasoning-effort-token-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-1);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.reasoning-effort-token-hint svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent-cyan);
+}

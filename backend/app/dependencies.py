@@ -28,10 +28,8 @@ from app.config import (
     settings,
 )
 from app.db.repository import CantinaRepository
-from app.providers.effective_routing import (
-    _finalize_routing_config,
-    resolve_chapter_actor_override,
-)
+from app.providers.effective_routing import _finalize_routing_config, resolve_chapter_actor_override
+from app.providers.reasoning import ReasoningEffort
 from app.providers.resolver import ProviderUnavailableError, attach_endpoint, resolve_endpoint
 from app.schemas.auth import AuthSessionResponse, EffectiveWarning, UserProfile
 from app.security.log_sanitize import sanitize_log_value
@@ -94,6 +92,7 @@ class EffectiveModels:
     gm_temperature: float = 0.5
     gm_max_tokens: int = 1024
     gm_tools_enabled: bool = False
+    gm_reasoning_effort: ReasoningEffort = "auto"
     chapter_actor_profile: ModelProfile | None = None
     chapter_max_tokens: int = 4096
     chapter_context_size: int | None = None
@@ -242,6 +241,7 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
     gm_temp = settings.gm_temperature
     gm_tokens = settings.gm_max_tokens
     gm_tools = settings.gm_tools_enabled
+    gm_reasoning: ReasoningEffort = settings.gm_reasoning_effort
     chap_tokens = settings.chapter_max_tokens
     chap_ctx = settings.chapter_context_size
     chap_temp = settings.chapter_temperature
@@ -296,6 +296,8 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
             gm_tokens = user_settings.gm_max_tokens
         if user_settings.gm_tools_enabled is not None:
             gm_tools = user_settings.gm_tools_enabled
+        if user_settings.gm_reasoning_effort is not None:
+            gm_reasoning = user_settings.gm_reasoning_effort
         if user_settings.chapter_max_tokens is not None:
             chap_tokens = user_settings.chapter_max_tokens
         if user_settings.chapter_context_size is not None:
@@ -335,48 +337,26 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         warnings=warnings,
     )
     return EffectiveModels(
-        actor,
-        clerk,
-        wm_turns,
-        max_flags,
-        mirror,
-        warnings,
-        min_working_memory_turns=min_wm_turns,
-        lod_summary_chunks=lod_chunks,
-        lod_importance_bonus=lod_bonus,
-        zone2_budget_share_pct=z2_share,
-        recall_budget_prose_tokens=recall_prose,
-        recall_budget_cognition_tokens=recall_cog,
-        gm_model_role=gm_role,
-        gm_temperature=gm_temp,
-        gm_max_tokens=gm_tokens,
-        gm_tools_enabled=gm_tools,
-        chapter_actor_profile=effective_chapter_actor,
-        chapter_max_tokens=chap_tokens,
-        chapter_context_size=chap_ctx,
-        chapter_temperature=chap_temp,
-        has_recall_prose_override=has_recall_prose_override,
-        model_routing=effective_routing,
+        actor, clerk, wm_turns, max_flags, mirror, warnings,
+        min_working_memory_turns=min_wm_turns, lod_summary_chunks=lod_chunks,
+        lod_importance_bonus=lod_bonus, zone2_budget_share_pct=z2_share,
+        recall_budget_prose_tokens=recall_prose, recall_budget_cognition_tokens=recall_cog,
+        gm_model_role=gm_role, gm_temperature=gm_temp, gm_max_tokens=gm_tokens,
+        gm_tools_enabled=gm_tools, gm_reasoning_effort=gm_reasoning,
+        chapter_actor_profile=effective_chapter_actor, chapter_max_tokens=chap_tokens,
+        chapter_context_size=chap_ctx, chapter_temperature=chap_temp,
+        has_recall_prose_override=has_recall_prose_override, model_routing=effective_routing,
     )
 
 
 def resolve_gm_profile(eff: EffectiveModels) -> tuple[ModelProfile, Literal["primary", "clerk"]]:
-    """Select the effective Actor or Clerk profile for GM Talk, overriding only temperature and max_tokens."""
+    """Select the effective Actor or Clerk profile for GM Talk, overriding temperature, max_tokens, and reasoning."""
     if eff.gm_model_role == "clerk" and not eff.clerk_mirrors_actor:
-        base = eff.clerk
-        effective_role: Literal["primary", "clerk"] = "clerk"
+        base, effective_role = eff.clerk, "clerk"
     else:
-        base = eff.actor
-        effective_role = "primary"
-    return (
-        base.model_copy(
-            update={
-                "temperature": eff.gm_temperature,
-                "max_tokens": eff.gm_max_tokens,
-            }
-        ),
-        effective_role,
-    )
+        base, effective_role = eff.actor, "primary"
+    upd = {"temperature": eff.gm_temperature, "max_tokens": eff.gm_max_tokens, "reasoning_effort": getattr(eff, "gm_reasoning_effort", "auto")}
+    return base.model_copy(update=upd), effective_role  # type: ignore[return-value]
 
 
 def resolve_chapter_profile(

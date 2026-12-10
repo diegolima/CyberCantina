@@ -6,6 +6,11 @@ import {
   RelayLlmRequest,
 } from "./types";
 import { filterOllamaSamplers } from "./samplerFilter";
+import {
+  estimateThinkingTokens,
+  mapOllamaThinkValue,
+  nextOllamaThinkRetry,
+} from "./reasoningFallback";
 
 const EMBED_KEYWORDS = [
   "embed",
@@ -296,14 +301,23 @@ export async function runBrowserOllamaChat(
     opts.num_ctx = req.options.context_size;
   }
 
+  const effReasoning =
+    "reasoning_effort" in req.options
+      ? (req.options.reasoning_effort ?? null)
+      : req.options.disable_reasoning === false
+        ? null
+        : "off";
+  const thinkVal = mapOllamaThinkValue(effReasoning);
   const basePayload: Record<string, unknown> = {
     model: req.model,
     messages: req.messages,
     stream: req.mode === "stream",
-    think: false,
     keep_alive: req.options.keep_alive ?? "30m",
     options: opts,
   };
+  if (thinkVal !== undefined) {
+    basePayload.think = thinkVal;
+  }
   if (req.options.tools && req.options.tools.length > 0 && req.mode === "complete") {
     basePayload.tools = req.options.tools;
   } else if (req.options.json_schema) {
@@ -323,31 +337,35 @@ export async function runBrowserOllamaChat(
       })
     );
 
-  let resp = await postChat(basePayload);
+  let activePayload = { ...basePayload };
+  let resp = await postChat(activePayload);
   let cached400Text = "";
-  if (resp.status === 400) {
+  let ollamaRetries = 0;
+  while (resp.status === 400 && ollamaRetries < 2) {
     cached400Text = await resp.text().catch(() => "");
     if (isToolsUnsupportedErrorText(cached400Text.toLowerCase())) {
       const err = new Error(`Ollama model '${req.model}' does not support native tools.`);
       (err as Error & { code?: string }).code = "tools_unsupported";
       throw err;
     }
-    const retryPayload = { ...basePayload };
-    delete retryPayload.think;
-    if (req.mode === "complete") {
+    const retryPayload = nextOllamaThinkRetry(activePayload);
+    if (!retryPayload) break;
+    ollamaRetries += 1;
+    if (!("think" in retryPayload) && req.mode === "complete") {
       retryPayload.options = {
         ...opts,
         num_predict: Math.max(req.options.max_tokens * 3, 4096),
       };
     }
-    resp = await postChat(retryPayload);
-    if (resp.status === 400) {
-      cached400Text = await resp.text().catch(() => "");
-      if (isToolsUnsupportedErrorText(cached400Text.toLowerCase())) {
-        const err = new Error(`Ollama model '${req.model}' does not support native tools.`);
-        (err as Error & { code?: string }).code = "tools_unsupported";
-        throw err;
-      }
+    activePayload = retryPayload;
+    resp = await postChat(activePayload);
+  }
+  if (resp.status === 400) {
+    cached400Text = await resp.text().catch(() => "");
+    if (isToolsUnsupportedErrorText(cached400Text.toLowerCase())) {
+      const err = new Error(`Ollama model '${req.model}' does not support native tools.`);
+      (err as Error & { code?: string }).code = "tools_unsupported";
+      throw err;
     }
   }
 
@@ -374,6 +392,7 @@ export async function runBrowserOllamaChat(
     const decoder = new TextDecoder();
     let buffer = "";
     let fullContent = "";
+    let thinkingChars = 0;
     let doneReason: string | null = null;
 
     while (true) {
@@ -387,6 +406,10 @@ export async function runBrowserOllamaChat(
         if (line) {
           try {
             const chunk = JSON.parse(line);
+            const tDelta = chunk?.message?.thinking;
+            if (typeof tDelta === "string" && tDelta.length > 0) {
+              thinkingChars += tDelta.length;
+            }
             const delta = chunk?.message?.content;
             if (typeof delta === "string" && delta.length > 0) {
               fullContent += delta;
@@ -397,6 +420,7 @@ export async function runBrowserOllamaChat(
               return {
                 content: fullContent,
                 done_reason: doneReason,
+                reasoning_tokens: thinkingChars > 0 ? Math.max(1, Math.floor(thinkingChars / 4)) : null,
                 ...extractOllamaUsage(chunk),
               };
             }
@@ -410,6 +434,10 @@ export async function runBrowserOllamaChat(
     if (buffer.trim()) {
       try {
         const chunk = JSON.parse(buffer.trim());
+        const tDelta = chunk?.message?.thinking;
+        if (typeof tDelta === "string" && tDelta.length > 0) {
+          thinkingChars += tDelta.length;
+        }
         const delta = chunk?.message?.content;
         if (typeof delta === "string" && delta.length > 0) {
           fullContent += delta;
@@ -420,7 +448,11 @@ export async function runBrowserOllamaChat(
         // ignore trailing partial bytes
       }
     }
-    return { content: fullContent, done_reason: doneReason };
+    return {
+      content: fullContent,
+      done_reason: doneReason,
+      reasoning_tokens: thinkingChars > 0 ? Math.max(1, Math.floor(thinkingChars / 4)) : null,
+    };
   }
 
   const data = await resp.json();
@@ -433,6 +465,7 @@ export async function runBrowserOllamaChat(
       content,
       thinking,
       done_reason: data?.done_reason || null,
+      reasoning_tokens: estimateThinkingTokens(thinking),
       ...extractOllamaUsage(data),
       tool_calls: toolCalls,
     };
@@ -440,7 +473,7 @@ export async function runBrowserOllamaChat(
 
   if (req.options.json_schema || data?.done_reason === "length") {
     const fallbackPayload: Record<string, unknown> = {
-      ...basePayload,
+      ...activePayload,
       options: {
         ...opts,
         num_predict: Math.max(req.options.max_tokens * 3, 4096),
@@ -454,20 +487,22 @@ export async function runBrowserOllamaChat(
       const retryData = await retryResp.json();
       const retryMsg = retryData?.message || {};
       const retryContent = String(retryMsg.content || "").trim();
+      const retryThinking = String(retryMsg.thinking || "").trim();
       if (retryContent) {
         return {
           content: retryContent,
-          thinking: String(retryMsg.thinking || "").trim(),
+          thinking: retryThinking,
           done_reason: retryData?.done_reason || null,
+          reasoning_tokens: estimateThinkingTokens(retryThinking),
           ...extractOllamaUsage(retryData),
         };
       }
-      const retryThinking = String(retryMsg.thinking || "").trim();
-      if (retryThinking.includes("{")) {
+      if ((req.options.json_mode || req.options.json_schema) && retryThinking.includes("{")) {
         return {
           content: "",
           thinking: retryThinking,
           done_reason: retryData?.done_reason || null,
+          reasoning_tokens: estimateThinkingTokens(retryThinking),
           ...extractOllamaUsage(retryData),
         };
       }
@@ -478,6 +513,7 @@ export async function runBrowserOllamaChat(
     content,
     thinking,
     done_reason: data?.done_reason || null,
+    reasoning_tokens: estimateThinkingTokens(thinking),
     ...extractOllamaUsage(data),
   };
 }

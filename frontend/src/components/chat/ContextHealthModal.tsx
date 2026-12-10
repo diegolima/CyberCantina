@@ -49,8 +49,10 @@ import { ContextHealthEpisodicTab } from "./ContextHealthEpisodicTab";
 import {
   computePhaseCacheTotals,
   computeTurnCacheTotals,
+  computeTurnReasoningTotals,
   formatCacheTotalsPair,
   formatDurationMs,
+  formatOutputTokensWithReasoning,
 } from "./proseTelemetryHelpers";
 import { ContextHealthProseTab } from "./ContextHealthProseTab";
 import { ContextHealthRoutingTab } from "./ContextHealthRoutingTab";
@@ -482,7 +484,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                     </div>
                     <div className="context-health-summary-stat">
                       <span className="context-health-stat-label">Total Output</span>
-                      <strong>{formatTokenCount(telemetry.total_completion_tokens)} tok</strong>
+                      <strong>{formatOutputTokensWithReasoning(telemetry.total_completion_tokens, computeTurnReasoningTotals(telemetry), " tok")}</strong>
                     </div>
                     <div className="context-health-summary-stat">
                       <span className="context-health-stat-label">Measurement</span>
@@ -497,12 +499,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                     {turnCacheTotals && (
                       <div className="context-health-summary-stat">
                         <span className="context-health-stat-label">Prompt Cache</span>
-                        <strong>
-                          {formatCacheTotalsPair(
-                            turnCacheTotals.readTokens,
-                            turnCacheTotals.creationTokens,
-                          )}
-                        </strong>
+                        <strong>{formatCacheTotalsPair(turnCacheTotals.readTokens, turnCacheTotals.creationTokens)}</strong>
                       </div>
                     )}
                   </div>
@@ -738,7 +735,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                                       </td>
                                       <td className="context-health-mono">{c.model || "—"}</td>
                                       <td>{formatTokenCount(c.prompt_tokens)}</td>
-                                      <td>{formatTokenCount(c.completion_tokens)}</td>
+                                      <td>{formatOutputTokensWithReasoning(c.completion_tokens, c.reasoning_tokens)}</td>
                                       <td className="context-health-mono">
                                         {formatCacheTotalsPair(
                                           c.cache_read_tokens ?? 0,

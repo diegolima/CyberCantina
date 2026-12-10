@@ -1,3 +1,4 @@
+import type { ExplicitReasoningEffort } from "../types";
 import { SAMPLER_FALLBACK_TIERS } from "./samplerFilter";
 
 export type ReasoningDowngradeMode = "minimal" | "low" | "exclude" | "omit";
@@ -5,6 +6,7 @@ export type ReasoningDowngradeMode = "minimal" | "low" | "exclude" | "omit";
 export interface RemoteCapabilityHint {
   strippedSamplerTiers: number;
   reasoningMode: ReasoningDowngradeMode | null;
+  reasoningParamUnsupported?: boolean;
   expiresAt: number;
 }
 
@@ -96,13 +98,17 @@ export interface RemoteCapabilityCache {
   get: (params: CapabilityKeyParams) => RemoteCapabilityHint | null;
   applyToPayload: (
     payload: Record<string, unknown>,
-    params: CapabilityKeyParams & { disableReasoning: boolean }
+    params: CapabilityKeyParams & {
+      disableReasoning: boolean;
+      reasoningEffort?: ExplicitReasoningEffort | null;
+    }
   ) => Record<string, unknown>;
   recordDowngrade: (
     params: CapabilityKeyParams & {
       initialPayload: Record<string, unknown>;
       finalPayload: Record<string, unknown>;
       disableReasoning: boolean;
+      reasoningEffort?: ExplicitReasoningEffort | null;
     }
   ) => void;
   invalidate: (opts?: { providerScope?: string | null; rootUrl?: string | null }) => void;
@@ -158,7 +164,10 @@ export function createRemoteCapabilityCache(opts?: {
 
   const applyToPayload = (
     payload: Record<string, unknown>,
-    params: CapabilityKeyParams & { disableReasoning: boolean }
+    params: CapabilityKeyParams & {
+      disableReasoning: boolean;
+      reasoningEffort?: ExplicitReasoningEffort | null;
+    }
   ): Record<string, unknown> => {
     const hint = get(params);
     if (!hint) return { ...payload };
@@ -172,11 +181,24 @@ export function createRemoteCapabilityCache(opts?: {
       }
     }
 
-    if (params.disableReasoning && "reasoning" in out && hint.reasoningMode !== null) {
-      const currentRank = REASONING_RANK[classifyReasoningMode(out)] ?? 0;
-      const cachedRank = REASONING_RANK[hint.reasoningMode] ?? 0;
-      if (cachedRank > currentRank) {
-        applyReasoningMode(out, hint.reasoningMode);
+    const effectiveEffort: ExplicitReasoningEffort | null =
+      params.reasoningEffort !== undefined
+        ? params.reasoningEffort
+        : params.disableReasoning
+          ? "off"
+          : null;
+    if (hint.reasoningParamUnsupported) {
+      delete out.reasoning;
+      delete out.reasoning_effort;
+    } else if (effectiveEffort === "off") {
+      if ("reasoning" in out && hint.reasoningMode !== null) {
+        const currentRank = REASONING_RANK[classifyReasoningMode(out)] ?? 0;
+        const cachedRank = REASONING_RANK[hint.reasoningMode] ?? 0;
+        if (cachedRank > currentRank) {
+          applyReasoningMode(out, hint.reasoningMode);
+        }
+      } else if (hint.reasoningMode === "omit") {
+        delete out.reasoning_effort;
       }
     }
     return out;
@@ -187,6 +209,7 @@ export function createRemoteCapabilityCache(opts?: {
       initialPayload: Record<string, unknown>;
       finalPayload: Record<string, unknown>;
       disableReasoning: boolean;
+      reasoningEffort?: ExplicitReasoningEffort | null;
     }
   ): void => {
     let strippedTiers = 0;
@@ -197,22 +220,37 @@ export function createRemoteCapabilityCache(opts?: {
       }
     }
 
+    const effectiveEffort: ExplicitReasoningEffort | null =
+      params.reasoningEffort !== undefined
+        ? params.reasoningEffort
+        : params.disableReasoning
+          ? "off"
+          : null;
+    const omittedReasoningParam =
+      ("reasoning" in params.initialPayload && !("reasoning" in params.finalPayload)) ||
+      ("reasoning_effort" in params.initialPayload && !("reasoning_effort" in params.finalPayload));
+    const newParamUnsupported = omittedReasoningParam && effectiveEffort !== "off";
+
     let newReasoningMode: ReasoningDowngradeMode | null = null;
-    if (params.disableReasoning && "reasoning" in params.initialPayload) {
-      const initMode = classifyReasoningMode(params.initialPayload);
-      const finalMode = classifyReasoningMode(params.finalPayload);
-      if (
-        (REASONING_RANK[finalMode] ?? 0) > (REASONING_RANK[initMode] ?? 0) &&
-        (finalMode === "minimal" ||
-          finalMode === "low" ||
-          finalMode === "exclude" ||
-          finalMode === "omit")
-      ) {
-        newReasoningMode = finalMode;
+    if (effectiveEffort === "off") {
+      if ("reasoning" in params.initialPayload) {
+        const initMode = classifyReasoningMode(params.initialPayload);
+        const finalMode = classifyReasoningMode(params.finalPayload);
+        if (
+          (REASONING_RANK[finalMode] ?? 0) > (REASONING_RANK[initMode] ?? 0) &&
+          (finalMode === "minimal" ||
+            finalMode === "low" ||
+            finalMode === "exclude" ||
+            finalMode === "omit")
+        ) {
+          newReasoningMode = finalMode;
+        }
+      } else if ("reasoning_effort" in params.initialPayload && !("reasoning_effort" in params.finalPayload)) {
+        newReasoningMode = "omit";
       }
     }
 
-    if (strippedTiers === 0 && newReasoningMode === null) {
+    if (strippedTiers === 0 && newReasoningMode === null && !newParamUnsupported) {
       return;
     }
 
@@ -227,6 +265,7 @@ export function createRemoteCapabilityCache(opts?: {
         mergedReasoning = newReasoningMode;
       }
     }
+    const mergedUnsupported = Boolean(existing?.reasoningParamUnsupported || newParamUnsupported);
 
     const { key, providerScope, rootUrl } = makeKey(params);
     entries.delete(key);
@@ -236,6 +275,7 @@ export function createRemoteCapabilityCache(opts?: {
       hint: {
         strippedSamplerTiers: mergedTiers,
         reasoningMode: mergedReasoning,
+        reasoningParamUnsupported: mergedUnsupported,
         expiresAt: clock() + ttlMs,
       },
     });
@@ -288,7 +328,7 @@ export function getCachedRemoteCapabilities(params: CapabilityKeyParams): Remote
 
 export function applyCachedRemoteCapabilities(
   payload: Record<string, unknown>,
-  params: CapabilityKeyParams & { disableReasoning: boolean }
+  params: CapabilityKeyParams & { disableReasoning: boolean; reasoningEffort?: ExplicitReasoningEffort | null }
 ): Record<string, unknown> {
   return defaultCache.applyToPayload(payload, params);
 }
@@ -298,6 +338,7 @@ export function recordRemoteCapabilityDowngrade(
     initialPayload: Record<string, unknown>;
     finalPayload: Record<string, unknown>;
     disableReasoning: boolean;
+    reasoningEffort?: ExplicitReasoningEffort | null;
   }
 ): void {
   defaultCache.recordDowngrade(params);

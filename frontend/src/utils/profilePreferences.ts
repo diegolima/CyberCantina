@@ -6,8 +6,10 @@ import type {
   ModelRoutingConfig,
   ProfileModelSettingsResponse,
   ProseSamplerConfig,
+  ReasoningEffort,
   UserModelSettingsPayload,
 } from "../types";
+import { normalizeReasoningEffort } from "./reasoningEffort";
 import { canonicalizeSamplers, cloneSamplers, samplersEqual } from "./samplerPresets";
 
 export type ProfileTopTab = "appearance" | "preferences" | "account";
@@ -33,12 +35,14 @@ export interface ProfileModelDraft {
   actorKeepAlive: number;
   actorContextSize: number;
   actorSamplers: ProseSamplerConfig | null;
+  actorReasoningEffort: ReasoningEffort;
   clerkProviderId: string | null;
   clerkModel: string;
   clerkTemp: number;
   clerkTokens: number;
   clerkKeepAlive: number;
   clerkContextSize: number;
+  clerkReasoningEffort: ReasoningEffort;
   clerkMirrorsActor: boolean;
   clerkRunOnCpu: boolean;
   workingMemoryTurns: number;
@@ -55,6 +59,7 @@ export interface ProfileModelDraft {
   gmTemperature: number;
   gmMaxTokens: number;
   gmToolsEnabled: boolean;
+  gmReasoningEffort: ReasoningEffort;
   chapterActorProfile: ModelProfile | null;
   chapterMaxTokens: number;
   chapterContextSize: number | null;
@@ -83,12 +88,14 @@ export function createInitialProfileDraft(
     actorKeepAlive: 30,
     actorContextSize,
     actorSamplers: null,
+    actorReasoningEffort: "auto",
     clerkProviderId: null,
     clerkModel: "",
     clerkTemp: 0.2,
     clerkTokens: 768,
     clerkKeepAlive: 30,
     clerkContextSize,
+    clerkReasoningEffort: "auto",
     clerkMirrorsActor: false,
     clerkRunOnCpu: false,
     workingMemoryTurns: 12,
@@ -105,6 +112,7 @@ export function createInitialProfileDraft(
     gmTemperature: 0.5,
     gmMaxTokens: 1024,
     gmToolsEnabled: false,
+    gmReasoningEffort: "auto",
     chapterActorProfile: null,
     chapterMaxTokens: 4096,
     chapterContextSize: null,
@@ -262,6 +270,7 @@ export function extractDraftFromProfileSettings(
       data.default_actor_profile.context_size ??
       FALLBACK_ACTOR_CONTEXT_SIZE,
     actorSamplers: cloneSamplers(activeActor.samplers),
+    actorReasoningEffort: normalizeReasoningEffort(activeActor.reasoning_effort),
     clerkProviderId: activeClerk.provider_id ?? null,
     clerkModel: activeClerk.model,
     clerkTemp: activeClerk.temperature,
@@ -271,6 +280,7 @@ export function extractDraftFromProfileSettings(
       activeClerk.context_size ??
       data.default_clerk_profile.context_size ??
       FALLBACK_CLERK_CONTEXT_SIZE,
+    clerkReasoningEffort: normalizeReasoningEffort(activeClerk.reasoning_effort),
     clerkMirrorsActor: useDefaults
       ? (data.default_clerk_mirrors_actor ?? false)
       : (data.user_clerk_mirrors_actor ??
@@ -333,6 +343,11 @@ export function extractDraftFromProfileSettings(
     gmToolsEnabled: useDefaults
       ? (data.default_gm_tools_enabled ?? false)
       : (data.user_gm_tools_enabled ?? data.default_gm_tools_enabled ?? false),
+    gmReasoningEffort: normalizeReasoningEffort(
+      useDefaults
+        ? data.default_gm_reasoning_effort
+        : (data.user_gm_reasoning_effort ?? data.default_gm_reasoning_effort)
+    ),
     chapterActorProfile: (() => {
       const src = useDefaults
         ? data.default_chapter_actor_profile
@@ -372,6 +387,7 @@ export function buildUserModelSettingsPayload(
       keep_alive_minutes: draft.actorKeepAlive,
       context_size: draft.actorContextSize,
       samplers: canonicalizeSamplers(draft.actorSamplers),
+      reasoning_effort: draft.actorReasoningEffort,
     },
     clerk_profile: {
       ...settings.effective_clerk_profile,
@@ -382,6 +398,7 @@ export function buildUserModelSettingsPayload(
       run_on_cpu: draft.clerkRunOnCpu,
       keep_alive_minutes: draft.clerkKeepAlive,
       context_size: draft.clerkContextSize,
+      reasoning_effort: draft.clerkReasoningEffort,
     },
     working_memory_turns: draft.workingMemoryTurns,
     active_prompt_preset_id: draft.activePromptPresetId,
@@ -399,6 +416,7 @@ export function buildUserModelSettingsPayload(
     gm_temperature: draft.gmTemperature,
     gm_max_tokens: draft.gmMaxTokens,
     gm_tools_enabled: draft.gmToolsEnabled,
+    gm_reasoning_effort: draft.gmReasoningEffort,
     chapter_actor_profile: draft.chapterActorProfile
       ? {
           ...draft.chapterActorProfile,
@@ -427,6 +445,7 @@ export function serializeProfileModelPayload(
           context_size:
             payload.actor_profile.context_size ?? FALLBACK_ACTOR_CONTEXT_SIZE,
           samplers: canonicalizeSamplers(payload.actor_profile.samplers),
+          reasoning_effort: normalizeReasoningEffort(payload.actor_profile.reasoning_effort),
         }
       : null,
     clerk_profile: payload.clerk_profile
@@ -439,6 +458,7 @@ export function serializeProfileModelPayload(
           keep_alive_minutes: payload.clerk_profile.keep_alive_minutes ?? 30,
           context_size:
             payload.clerk_profile.context_size ?? FALLBACK_CLERK_CONTEXT_SIZE,
+          reasoning_effort: normalizeReasoningEffort(payload.clerk_profile.reasoning_effort),
         }
       : null,
     working_memory_turns: payload.working_memory_turns ?? null,
@@ -457,11 +477,13 @@ export function serializeProfileModelPayload(
     gm_temperature: payload.gm_temperature ?? null,
     gm_max_tokens: payload.gm_max_tokens ?? null,
     gm_tools_enabled: payload.gm_tools_enabled ?? null,
+    gm_reasoning_effort: payload.gm_reasoning_effort ?? null,
     chapter_actor_profile: payload.chapter_actor_profile
       ? {
           provider_id: payload.chapter_actor_profile.provider_id ?? null,
           model: payload.chapter_actor_profile.model,
           samplers: canonicalizeSamplers(payload.chapter_actor_profile.samplers),
+          reasoning_effort: normalizeReasoningEffort(payload.chapter_actor_profile.reasoning_effort),
         }
       : null,
     chapter_max_tokens: payload.chapter_max_tokens ?? null,
@@ -525,7 +547,8 @@ export function isActorProfileOverridden(
     draft.actorTemp !== def.temperature ||
     draft.actorTokens !== def.max_tokens ||
     draft.actorContextSize !== (def.context_size ?? fallbackActorContextSize) ||
-    !samplersEqual(draft.actorSamplers, def.samplers)
+    !samplersEqual(draft.actorSamplers, def.samplers) ||
+    draft.actorReasoningEffort !== normalizeReasoningEffort(def.reasoning_effort)
   );
 }
 
@@ -539,7 +562,9 @@ export function isChapterProfileChanged(
   return (
     (current.provider_id ?? null) !== (defaults.provider_id ?? null) ||
     (current.model ?? "") !== (defaults.model ?? "") ||
-    !samplersEqual(current.samplers, defaults.samplers)
+    !samplersEqual(current.samplers, defaults.samplers) ||
+    normalizeReasoningEffort(current.reasoning_effort) !==
+      normalizeReasoningEffort(defaults.reasoning_effort)
   );
 }
 
@@ -603,6 +628,7 @@ export interface ProfileBehaviorDefaults {
   gmTemperature: number;
   gmMaxTokens: number;
   gmToolsEnabled: boolean;
+  gmReasoningEffort: ReasoningEffort;
   chapterActorProfile: ModelProfile | null;
   chapterMaxTokens: number;
   chapterContextSize: number | null;
@@ -624,6 +650,7 @@ export const FALLBACK_BEHAVIOR_DEFAULTS: ProfileBehaviorDefaults = {
   gmTemperature: 0.5,
   gmMaxTokens: 1024,
   gmToolsEnabled: false,
+  gmReasoningEffort: "auto",
   chapterActorProfile: null,
   chapterMaxTokens: 4096,
   chapterContextSize: null,
@@ -652,9 +679,37 @@ export function getBehaviorDefaultsFromSettings(
     gmTemperature: settings.default_gm_temperature ?? 0.5,
     gmMaxTokens: settings.default_gm_max_tokens ?? 1024,
     gmToolsEnabled: settings.default_gm_tools_enabled ?? false,
+    gmReasoningEffort: normalizeReasoningEffort(settings.default_gm_reasoning_effort),
     chapterActorProfile: settings.default_chapter_actor_profile ?? null,
     chapterMaxTokens: settings.default_chapter_max_tokens ?? 4096,
     chapterContextSize: settings.default_chapter_context_size ?? null,
     chapterTemperature: settings.default_chapter_temperature ?? 0.7,
+  };
+}
+
+/** Extract ProfileBehaviorDefaults-shaped values from a ProfileModelDraft. */
+export function buildBehaviorValuesFromDraft(
+  draft: ProfileModelDraft
+): ProfileBehaviorDefaults {
+  return {
+    workingMemoryTurns: draft.workingMemoryTurns,
+    minWorkingMemoryTurns: draft.minWorkingMemoryTurns,
+    lodSummaryChunks: draft.lodSummaryChunks,
+    lodImportanceBonus: draft.lodImportanceBonus,
+    zone2BudgetSharePct: draft.zone2BudgetSharePct,
+    recallBudgetProseTokens: draft.recallBudgetProseTokens,
+    recallBudgetCognitionTokens: draft.recallBudgetCognitionTokens,
+    maxSceneFlags: draft.maxSceneFlags,
+    agentDispatchMode: draft.agentDispatchMode,
+    personaDisclosureMode: draft.personaDisclosureMode,
+    gmModelRole: draft.gmModelRole,
+    gmTemperature: draft.gmTemperature,
+    gmMaxTokens: draft.gmMaxTokens,
+    gmToolsEnabled: draft.gmToolsEnabled,
+    gmReasoningEffort: draft.gmReasoningEffort,
+    chapterActorProfile: draft.chapterActorProfile,
+    chapterMaxTokens: draft.chapterMaxTokens,
+    chapterContextSize: draft.chapterContextSize,
+    chapterTemperature: draft.chapterTemperature,
   };
 }

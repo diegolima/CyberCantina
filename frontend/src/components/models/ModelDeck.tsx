@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import type { ProseSamplerConfig } from "../../types";
+import type { ProseSamplerConfig, ReasoningEffort } from "../../types";
+import { getReasoningEffortLabel, normalizeReasoningEffort } from "../../utils/reasoningEffort";
 import { canonicalizeSamplers, getSamplerPresetLabel } from "../../utils/samplerPresets";
 import { clampWebGpuContext } from "../../local/webgpuCatalog";
 import { useProviders } from "../providers/ProvidersContext";
@@ -16,10 +17,12 @@ import {
 } from "./modelLimits";
 import {
   RoleSelection,
+  resolveModelReasoningEfforts,
   resolveModelSupportedParameters,
 } from "./modelPickerLogic";
 import { NumericSliderField } from "./NumericSliderField";
 import { ProseSamplerControl } from "./ProseSamplerControl";
+import { ReasoningEffortControl } from "./ReasoningEffortControl";
 import { formatValue } from "./sliderMath";
 
 export interface ModelDeckProps {
@@ -39,6 +42,8 @@ export interface ModelDeckProps {
   onActorContextSize?: (v: number) => void;
   actorSamplers?: ProseSamplerConfig | null;
   onActorSamplers?: (v: ProseSamplerConfig | null) => void;
+  actorReasoningEffort?: ReasoningEffort;
+  onActorReasoningEffort?: (v: ReasoningEffort) => void;
   actorOverridden?: boolean;
   onResetActor?: () => void;
 
@@ -53,6 +58,8 @@ export interface ModelDeckProps {
   onClerkKeepAlive?: (v: number) => void;
   clerkContextSize?: number;
   onClerkContextSize?: (v: number) => void;
+  clerkReasoningEffort?: ReasoningEffort;
+  onClerkReasoningEffort?: (v: ReasoningEffort) => void;
   clerkMirrorsActor?: boolean;
   onToggleClerkMirror?: (val: boolean) => void;
   clerkRunOnCpu?: boolean;
@@ -108,6 +115,8 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
   onActorContextSize,
   actorSamplers = null,
   onActorSamplers,
+  actorReasoningEffort = "auto",
+  onActorReasoningEffort,
   actorOverridden = false,
   onResetActor,
 
@@ -121,6 +130,8 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
   onClerkKeepAlive,
   clerkContextSize = DEFAULT_CLERK_CONTEXT_SIZE,
   onClerkContextSize,
+  clerkReasoningEffort = "auto",
+  onClerkReasoningEffort,
   clerkMirrorsActor = false,
   onToggleClerkMirror,
   clerkRunOnCpu = false,
@@ -194,6 +205,11 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
     actorProbeResult,
     actorSelection.model
   );
+  const actorSupportedEfforts = resolveModelReasoningEfforts(
+    actorProvider,
+    actorProbeResult,
+    actorSelection.model
+  );
   const isActorNativeOllama =
     (isActorOllama && actorProbeProtocol !== "openai_compat") || isActorWebGpu;
 
@@ -203,9 +219,13 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
     clerkProvider.type === "ollama" ||
     clerkProvider.type === "browser_ollama";
   const isClerkWebGpu = clerkProvider?.type === "webgpu";
-  const clerkProbeProtocol = clerkSelection.providerId
-    ? store.status[clerkSelection.providerId]?.result?.protocol
+  const clerkProbeResult = clerkSelection.providerId
+    ? store.status[clerkSelection.providerId]?.result
     : undefined;
+  const clerkProbeProtocol = clerkProbeResult?.protocol;
+  const clerkSupportedEfforts = clerkMirrorsActor
+    ? actorSupportedEfforts
+    : resolveModelReasoningEfforts(clerkProvider, clerkProbeResult, clerkSelection.model);
   const isClerkNativeOllama =
     (isClerkOllama && clerkProbeProtocol !== "openai_compat") || isClerkWebGpu;
 
@@ -252,12 +272,22 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
     canonicalizeSamplers(actorSamplers) !== null
       ? ` · ${getSamplerPresetLabel(actorSamplers)}`
       : "";
+  const actorReasoningNorm = normalizeReasoningEffort(actorReasoningEffort);
+  const actorReasoningSuffix =
+    actorReasoningNorm !== "auto"
+      ? ` · Reasoning: ${getReasoningEffortLabel(actorReasoningNorm)}`
+      : "";
+  const clerkReasoningNorm = normalizeReasoningEffort(clerkReasoningEffort);
+  const clerkReasoningSuffix =
+    clerkReasoningNorm !== "auto"
+      ? ` · Reasoning: ${getReasoningEffortLabel(clerkReasoningNorm)}`
+      : "";
   const actorSummary = isActorNativeOllama
-    ? `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens · ${formatContextTokens(actorContextSize)} ctx${actorPresetSuffix}`
-    : `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens${actorPresetSuffix}`;
+    ? `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens · ${formatContextTokens(actorContextSize)} ctx${actorPresetSuffix}${actorReasoningSuffix}`
+    : `Temp ${formatValue(actorTemp, 2)} · ${actorTokens} max tokens${actorPresetSuffix}${actorReasoningSuffix}`;
   const clerkSummary = isClerkNativeOllama
-    ? `Temp ${formatValue(clerkTemp, 2)} · ${clerkTokens} max tokens · ${formatContextTokens(effectiveClerkContext)} ctx`
-    : `Temp ${formatValue(clerkTemp, 2)} · ${clerkTokens} max tokens`;
+    ? `Temp ${formatValue(clerkTemp, 2)} · ${clerkTokens} max tokens · ${formatContextTokens(effectiveClerkContext)} ctx${clerkReasoningSuffix}`
+    : `Temp ${formatValue(clerkTemp, 2)} · ${clerkTokens} max tokens${clerkReasoningSuffix}`;
   const vectorSummary = `Turns N=${workingMemoryTurns} · Chunks K=${episodicChunkSize} · Flags=${maxSceneFlags}`;
 
   const actorHints: string[] = [];
@@ -378,6 +408,16 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
                   onValidityChange={setActorSamplersValid}
                 />
               )}
+              {onActorReasoningEffort && (
+                <ReasoningEffortControl
+                  value={actorReasoningEffort}
+                  onChange={onActorReasoningEffort}
+                  supportedEfforts={actorSupportedEfforts}
+                  roleHint="actor"
+                  maxTokens={actorTokens}
+                  disabled={isLocked}
+                />
+              )}
               {actorHints.map((hint, idx) => (
                 <div
                   key={idx}
@@ -455,6 +495,16 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
                   disabled={isLocked}
                   onCommit={onClerkKeepAlive}
                   onValidityChange={setClerkKeepAliveValid}
+                />
+              )}
+              {onClerkReasoningEffort && (
+                <ReasoningEffortControl
+                  value={clerkReasoningEffort}
+                  onChange={onClerkReasoningEffort}
+                  supportedEfforts={clerkSupportedEfforts}
+                  roleHint="clerk"
+                  maxTokens={clerkTokens}
+                  disabled={isLocked}
                 />
               )}
               {clerkHints.map((hint, idx) => (

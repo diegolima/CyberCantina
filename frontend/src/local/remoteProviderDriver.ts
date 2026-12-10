@@ -1,4 +1,5 @@
 import type {
+  ExplicitReasoningEffort,
   ProbeErrorCode,
   ProviderModelInfo,
   ProviderProbeResponse,
@@ -29,11 +30,21 @@ import {
   stripNextSamplerTier,
 } from "./samplerFilter";
 import {
+  applyGenericOpenAiReasoning,
+  estimateThinkingTokens,
+  extractCacheUsage,
+  extractOpenAiReasoningTokens,
+  mapOllamaThinkValue,
+  nextOllamaThinkRetry,
   nextReasoningFallbackPayload,
+  readOllamaNdjsonStream,
+  resolveRelayReasoningEffort,
   selectInitialDisableReasoning,
+  selectReasoningObjectPayload,
+  stripGenericReasoningEffort,
 } from "./reasoningFallback";
 
-export { applyPromptCacheControl, hasPromptCacheControl, stripPromptCacheControl };
+export { applyPromptCacheControl, hasPromptCacheControl, stripPromptCacheControl, extractCacheUsage };
 
 const RESPONSE_FORMAT_ERR_MARKERS = [
   "response_format",
@@ -54,51 +65,8 @@ const CACHE_CONTROL_ERR_MARKERS = [
   "content array",
 ];
 
-function coerceNonnegInt(val: unknown): number | null {
-  if (typeof val !== "number" || !Number.isFinite(val) || val < 0) return null;
-  return Math.floor(val);
-}
-
 export function isClaudeModelId(model: string | null | undefined): boolean {
   return (model ?? "").toLowerCase().includes("claude");
-}
-
-function pickCacheTokenCount(candidates: readonly unknown[]): number | null {
-  let sawZero = false;
-  for (const candidate of candidates) {
-    const coerced = coerceNonnegInt(candidate);
-    if (coerced === null) continue;
-    if (coerced > 0) return coerced;
-    sawZero = true;
-  }
-  return sawZero ? 0 : null;
-}
-
-export function extractCacheUsage(usage: any): {
-  cache_read_tokens: number | null;
-  cache_creation_tokens: number | null;
-} {
-  if (!usage || typeof usage !== "object") {
-    return { cache_read_tokens: null, cache_creation_tokens: null };
-  }
-  const details =
-    usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
-      ? usage.prompt_tokens_details
-      : {};
-  const cacheRead = pickCacheTokenCount([
-    details.cached_tokens,
-    usage.cache_read_input_tokens,
-    usage.cached_tokens,
-  ]);
-  const cacheCreation = pickCacheTokenCount([
-    usage.cache_creation_input_tokens,
-    usage.cache_write_tokens,
-    details.cache_write_tokens,
-  ]);
-  return {
-    cache_read_tokens: cacheRead,
-    cache_creation_tokens: cacheCreation,
-  };
 }
 
 const EMBED_KEYWORDS = [
@@ -415,10 +383,22 @@ class OpenAiCompatAdapter {
     ) {
       payload.response_format = { type: "json_object" };
     }
-    if (req.options.disable_reasoning) {
-      this.applyDisableReasoning(payload, req.options.reasoning_supported_efforts);
+    const effReasoning = resolveRelayReasoningEffort(req.options);
+    if (effReasoning !== null) {
+      this.applyReasoningEffort(payload, effReasoning, req);
     }
     return payload;
+  }
+
+  applyReasoningEffort(payload: Record<string, unknown>, effort: ExplicitReasoningEffort, req: RelayLlmRequest): void {
+    if (effort === "off") {
+      this.applyDisableReasoning(payload, req.options.reasoning_supported_efforts);
+      if (!("reasoning" in payload) && !("reasoning_effort" in payload)) {
+        applyGenericOpenAiReasoning(payload, effort, req.options.supported_parameters, false);
+      }
+      return;
+    }
+    applyGenericOpenAiReasoning(payload, effort, req.options.supported_parameters, false);
   }
 
   applyDisableReasoning(_payload: Record<string, unknown>, _supportedEfforts?: string[]): void {
@@ -428,7 +408,8 @@ class OpenAiCompatAdapter {
   nextBadRequestPayload(
     activePayload: Record<string, unknown>,
     errTextLower: string,
-    attempt: number
+    attempt: number,
+    _isSuppressMode = true
   ): Record<string, unknown> | null {
     if (
       "response_format" in activePayload &&
@@ -451,7 +432,10 @@ class OpenAiCompatAdapter {
     if (isNonSamplerBadRequestError(errTextLower)) {
       return null;
     }
-    return stripNextSamplerTier(activePayload);
+    return (
+      stripGenericReasoningEffort(activePayload, errTextLower) ??
+      stripNextSamplerTier(activePayload)
+    );
   }
 
   async resolveModelFallback(
@@ -478,14 +462,23 @@ class ReasoningObjectOpenAiAdapter extends OpenAiCompatAdapter {
     payload.reasoning = selectInitialDisableReasoning(supportedEfforts);
   }
 
+  override applyReasoningEffort(payload: Record<string, unknown>, effort: ExplicitReasoningEffort, req: RelayLlmRequest): void {
+    if (effort === "off") {
+      this.applyDisableReasoning(payload, req.options.reasoning_supported_efforts);
+      return;
+    }
+    payload.reasoning = selectReasoningObjectPayload(effort, req.options.reasoning_supported_efforts);
+  }
+
   override nextBadRequestPayload(
     activePayload: Record<string, unknown>,
     errTextLower: string,
-    attempt: number
+    attempt: number,
+    isSuppressMode = true
   ): Record<string, unknown> | null {
     return (
-      nextReasoningFallbackPayload(activePayload, errTextLower) ??
-      super.nextBadRequestPayload(activePayload, errTextLower, attempt)
+      nextReasoningFallbackPayload(activePayload, errTextLower, isSuppressMode) ??
+      super.nextBadRequestPayload(activePayload, errTextLower, attempt, isSuppressMode)
     );
   }
 }
@@ -705,17 +698,26 @@ class AiHordeAdapter extends OpenAiCompatAdapter {
     payload.reasoning_effort = "none";
   }
 
+  override applyReasoningEffort(payload: Record<string, unknown>, effort: ExplicitReasoningEffort): void {
+    if (effort === "off") {
+      this.applyDisableReasoning(payload);
+      return;
+    }
+    payload.reasoning_effort = effort;
+  }
+
   override nextBadRequestPayload(
     activePayload: Record<string, unknown>,
     errTextLower: string,
-    attempt: number
+    attempt: number,
+    isSuppressMode = true
   ): Record<string, unknown> | null {
     if ("reasoning_effort" in activePayload) {
       const retryPayload = { ...activePayload };
       delete retryPayload.reasoning_effort;
       return retryPayload;
     }
-    return super.nextBadRequestPayload(activePayload, errTextLower, attempt);
+    return super.nextBadRequestPayload(activePayload, errTextLower, attempt, isSuppressMode);
   }
 
   override async resolveModelFallback(
@@ -1039,6 +1041,7 @@ async function readSseStream(
   let completionTokens: number | null = null;
   let cacheReadTokens: number | null = null;
   let cacheCreationTokens: number | null = null;
+  let reasoningTokens: number | null = null;
   let costUsd: number | null = null;
   let finishReason: string | null = null;
 
@@ -1060,6 +1063,8 @@ async function readSseStream(
         if (cacheUsage.cache_creation_tokens !== null) {
           cacheCreationTokens = cacheUsage.cache_creation_tokens;
         }
+        const rTok = extractOpenAiReasoningTokens(usage);
+        if (rTok !== null) reasoningTokens = rTok;
       }
       const fr = chunk?.choices?.[0]?.finish_reason;
       if (typeof fr === "string" && fr) {
@@ -1092,69 +1097,11 @@ async function readSseStream(
     done_reason: finishReason,
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
+    reasoning_tokens: reasoningTokens,
     cache_read_tokens: cacheReadTokens,
     cache_creation_tokens: cacheCreationTokens,
     cost_usd: costUsd,
   };
-}
-
-async function readOllamaNdjsonStream(
-  resp: Response,
-  onChunk: (delta: string) => void
-): Promise<RelayDriverResult> {
-  if (!resp.body) {
-    throw new RemoteDriverError("inference_failed", "Ollama streaming response had no body.");
-  }
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let fullContent = "";
-  let doneReason: string | null = null;
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl = buffer.indexOf("\n");
-    while (nl !== -1) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (line) {
-        try {
-          const chunk = JSON.parse(line);
-          const delta = chunk?.message?.content;
-          if (typeof delta === "string" && delta.length > 0) {
-            fullContent += delta;
-            onChunk(delta);
-          }
-          if (chunk?.done) {
-            return {
-              content: fullContent,
-              done_reason: chunk?.done_reason || null,
-              ...extractOllamaUsage(chunk),
-            };
-          }
-        } catch {
-          // ignore partial NDJSON line
-        }
-      }
-      nl = buffer.indexOf("\n");
-    }
-  }
-  if (buffer.trim()) {
-    try {
-      const chunk = JSON.parse(buffer.trim());
-      const delta = chunk?.message?.content;
-      if (typeof delta === "string" && delta.length > 0) {
-        fullContent += delta;
-        onChunk(delta);
-      }
-      doneReason = chunk?.done_reason || doneReason;
-    } catch {
-      // ignore trailing bytes
-    }
-  }
-  return { content: fullContent, done_reason: doneReason };
 }
 
 export async function runRemoteProviderChat(
@@ -1188,14 +1135,21 @@ export async function runRemoteProviderChat(
       if (req.options.context_size != null) {
         opts.num_ctx = req.options.context_size;
       }
+      const effOllamaReasoning =
+        "reasoning_effort" in req.options
+          ? (req.options.reasoning_effort ?? null)
+          : req.options.disable_reasoning === false
+            ? null
+            : "off";
+      const thinkVal = mapOllamaThinkValue(effOllamaReasoning);
       const nativePayload: Record<string, unknown> = {
         model: req.model,
         messages: req.messages,
         stream: req.mode === "stream",
-        think: false,
         keep_alive: req.options.keep_alive ?? "30m",
         options: opts,
       };
+      if (thinkVal !== undefined) nativePayload.think = thinkVal;
       if (req.options.tools && req.options.tools.length > 0 && req.mode === "complete") {
         nativePayload.tools = req.options.tools;
       } else if (req.options.json_schema) {
@@ -1211,32 +1165,25 @@ export async function runRemoteProviderChat(
           signal,
         });
 
-      let nativeResp = await postNative(nativePayload);
-      if (nativeResp.status === 400) {
+      let activeNativePayload = { ...nativePayload };
+      let nativeResp = await postNative(activeNativePayload);
+      for (let retry = 0; retry < 2 && nativeResp.status === 400; retry += 1) {
         const native400 = (await nativeResp.text().catch(() => "")).toLowerCase();
         if (isToolsUnsupportedErrorText(native400)) {
-          throw new RemoteDriverError(
-            "tools_unsupported",
-            `Ollama model '${req.model}' does not support native tools.`
-          );
+          throw new RemoteDriverError("tools_unsupported", `Ollama model '${req.model}' does not support native tools.`);
         }
-        const retryPayload = { ...nativePayload };
-        delete retryPayload.think;
-        if (req.mode === "complete") {
-          retryPayload.options = {
-            ...opts,
-            num_predict: Math.max(req.options.max_tokens * 3, 4096),
-          };
+        const retryPayload = nextOllamaThinkRetry(activeNativePayload);
+        if (!retryPayload) break;
+        if (!("think" in retryPayload) && req.mode === "complete") {
+          retryPayload.options = { ...opts, num_predict: Math.max(req.options.max_tokens * 3, 4096) };
         }
-        nativeResp = await postNative(retryPayload);
-        if (nativeResp.status === 400) {
-          const retry400 = (await nativeResp.text().catch(() => "")).toLowerCase();
-          if (isToolsUnsupportedErrorText(retry400)) {
-            throw new RemoteDriverError(
-              "tools_unsupported",
-              `Ollama model '${req.model}' does not support native tools.`
-            );
-          }
+        activeNativePayload = retryPayload;
+        nativeResp = await postNative(activeNativePayload);
+      }
+      if (nativeResp.status === 400) {
+        const retry400 = (await nativeResp.text().catch(() => "")).toLowerCase();
+        if (isToolsUnsupportedErrorText(retry400)) {
+          throw new RemoteDriverError("tools_unsupported", `Ollama model '${req.model}' does not support native tools.`);
         }
       }
 
@@ -1261,13 +1208,14 @@ export async function runRemoteProviderChat(
             content,
             thinking,
             done_reason: data?.done_reason || null,
+            reasoning_tokens: estimateThinkingTokens(thinking),
             ...extractOllamaUsage(data),
             tool_calls: toolCalls,
           };
         }
         if (req.options.json_schema || data?.done_reason === "length") {
           const fallbackPayload: Record<string, unknown> = {
-            ...nativePayload,
+            ...activeNativePayload,
             options: { ...opts, num_predict: Math.max(req.options.max_tokens * 3, 4096) },
           };
           if (req.options.json_schema) fallbackPayload.format = "json";
@@ -1276,11 +1224,13 @@ export async function runRemoteProviderChat(
             const retryData = await retryResp.json();
             const retryMsg = retryData?.message || {};
             const retryContent = String(retryMsg.content || "").trim();
+            const retryThinking = String(retryMsg.thinking || "").trim();
             if (retryContent) {
               return {
                 content: retryContent,
-                thinking: String(retryMsg.thinking || "").trim(),
+                thinking: retryThinking,
                 done_reason: retryData?.done_reason || null,
+                reasoning_tokens: estimateThinkingTokens(retryThinking),
                 ...extractOllamaUsage(retryData),
               };
             }
@@ -1290,6 +1240,7 @@ export async function runRemoteProviderChat(
           content,
           thinking,
           done_reason: data?.done_reason || null,
+          reasoning_tokens: estimateThinkingTokens(thinking),
           ...extractOllamaUsage(data),
         };
       }
@@ -1323,12 +1274,14 @@ export async function runRemoteProviderChat(
       });
 
     const capabilityScope = req.provider_id || req.driver;
-    const disableReasoning = Boolean(req.options.disable_reasoning);
+    const reasoningEffort = resolveRelayReasoningEffort(req.options);
+    const disableReasoning = reasoningEffort === "off";
     let activePayload = applyCachedRemoteCapabilities(basePayload, {
       providerScope: capabilityScope,
       rootUrl: root,
       model: req.model,
       disableReasoning,
+      reasoningEffort,
     });
     const preRetryPayload = { ...activePayload };
     if (req.mode === "stream" && driver !== "aihorde") {
@@ -1358,7 +1311,8 @@ export async function runRemoteProviderChat(
           nextPayload = activeAdapter.nextBadRequestPayload(
             activePayload,
             errLower,
-            retryAttempt
+            retryAttempt,
+            disableReasoning
           );
         }
         if (!nextPayload) break;
@@ -1425,6 +1379,7 @@ export async function runRemoteProviderChat(
         initialPayload: preRetryPayload,
         finalPayload: activePayload,
         disableReasoning,
+        reasoningEffort,
       });
     }
 
@@ -1434,17 +1389,24 @@ export async function runRemoteProviderChat(
 
     const data = await resp.json();
     const choiceMsg = data?.choices?.[0]?.message ?? {};
-    const content = String(
-      choiceMsg.content || choiceMsg.reasoning_content || choiceMsg.reasoning || ""
-    );
+    const toolCalls = Array.isArray(choiceMsg.tool_calls) ? choiceMsg.tool_calls : undefined;
+    const rawContent = String(choiceMsg.content || "");
+    const thinking = String(choiceMsg.reasoning_content || choiceMsg.reasoning || "").trim();
+    const isStructured = Boolean(req.options.json_mode || req.options.json_schema);
+    const content =
+      !rawContent.trim() && !toolCalls?.length && isStructured && thinking.includes("{")
+        ? thinking
+        : rawContent;
     const usage = data?.usage;
     const cacheUsage = extractCacheUsage(usage);
-    const toolCalls = Array.isArray(choiceMsg.tool_calls) ? choiceMsg.tool_calls : undefined;
+    const reasoningTokens = extractOpenAiReasoningTokens(usage) ?? estimateThinkingTokens(thinking);
     return {
       content,
+      thinking: thinking || undefined,
       done_reason: data?.choices?.[0]?.finish_reason || null,
       prompt_tokens: typeof usage?.prompt_tokens === "number" ? usage.prompt_tokens : null,
       completion_tokens: typeof usage?.completion_tokens === "number" ? usage.completion_tokens : null,
+      reasoning_tokens: reasoningTokens,
       cache_read_tokens: cacheUsage.cache_read_tokens,
       cache_creation_tokens: cacheUsage.cache_creation_tokens,
       cost_usd: extractCostUsd(usage?.cost),

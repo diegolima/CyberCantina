@@ -261,6 +261,7 @@ def _derive_clerk_from_actor(
             or default_clerk.context_size
             or DEFAULT_CLERK_CONTEXT_SIZE,
             "samplers": None,
+            "reasoning_effort": default_clerk.reasoning_effort,
         }
     )
 

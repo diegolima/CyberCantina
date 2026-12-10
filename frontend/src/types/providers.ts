@@ -1,6 +1,9 @@
 import type { ModelRoutingConfig } from "./routing";
 import type { AgentDispatchMode } from "./turn";
 
+export type ReasoningEffort = "auto" | "off" | "minimal" | "low" | "medium" | "high";
+export type ExplicitReasoningEffort = Exclude<ReasoningEffort, "auto">;
+
 export type SamplerPresetId =
   | "default"
   | "balanced"
@@ -37,6 +40,7 @@ export interface ModelProfile {
   keep_alive_minutes?: number;
   context_size?: number | null;
   samplers?: ProseSamplerConfig | null;
+  reasoning_effort?: ReasoningEffort;
 }
 
 export interface AppSettings {
@@ -86,6 +90,7 @@ export interface AppSettings {
   chapter_max_tokens?: number;
   chapter_context_size?: number | null;
   chapter_temperature?: number;
+  gm_reasoning_effort?: ReasoningEffort;
   model_routing?: ModelRoutingConfig;
 }
 

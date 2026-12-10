@@ -824,6 +824,7 @@ erDiagram
 | `backend/app/providers/openai_compat.py` | Generic OpenAI-compatible provider adapter and provider-specific extensions. |
 | `backend/app/providers/openrouter_catalog.py` | Global singleton in-memory cache for OpenRouter model catalog. |
 | `backend/app/providers/probe.py` | Provider health probing: bounded, single-flight, cached, SSRF-checked, secret-safe. |
+| `backend/app/providers/reasoning.py` | Leaf reasoning-effort types, Smart-fast Auto resolution, and provider mapping helpers. |
 | `backend/app/providers/references.py` | Find (and clear) everything that points at a provider: system roles and per-user overrides. |
 | `backend/app/providers/resolver.py` | Resolve a role profile's ``provider_id`` to a callable endpoint, enforcing visibility at call time. |
 | `backend/app/providers/samplers.py` | Leaf module defining Actor prose sampler schemas, canonical presets, and wire capability filtering. |
@@ -1272,6 +1273,7 @@ erDiagram
 | `frontend/src/components/models/NullableSamplerSlider.tsx` |
 | `frontend/src/components/models/NumericSliderField.tsx` |
 | `frontend/src/components/models/ProseSamplerControl.tsx` |
+| `frontend/src/components/models/ReasoningEffortControl.tsx` |
 | `frontend/src/components/models/ThemedPickerDropdown.tsx` |
 | `frontend/src/components/models/modelFormatting.ts` |
 | `frontend/src/components/models/modelLimits.ts` |
@@ -1580,6 +1582,7 @@ erDiagram
 | `frontend/src/utils/promptGovernance.ts` |
 | `frontend/src/utils/proseGuidance.ts` |
 | `frontend/src/utils/pwa.ts` |
+| `frontend/src/utils/reasoningEffort.ts` |
 | `frontend/src/utils/samplerPresets.ts` |
 | `frontend/src/utils/scheduleHelpers.ts` |
 | `frontend/src/utils/scheduleImportHelpers.ts` |

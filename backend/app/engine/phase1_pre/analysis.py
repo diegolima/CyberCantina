@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import inspect
 import random
 import sys
+from typing import Any
 
 from app.config import ModelProfile, ModelRoutingRule, settings
 from app.engine.affective_engine import (
@@ -440,13 +442,23 @@ async def _invoke_phase1_llm_or_heuristic(
     active_llm = getattr(facade, "llm_client", llm_client) if facade is not None else llm_client
     try:
         with telemetry_phase_scope("phase1_pre", "Pre-Turn Analysis"):
+            p1_call_kwargs: dict[str, Any] = {"profile": clerk_prof}
+            try:
+                sig = inspect.signature(active_llm.complete_structured)
+                has_varkw = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                )
+                if has_varkw or "disable_reasoning" in sig.parameters:
+                    p1_call_kwargs["disable_reasoning"] = True
+            except (ValueError, TypeError):
+                pass
             raw_output = await active_llm.complete_structured(
                 [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
                 schema_cls,
-                profile=clerk_prof,
+                **p1_call_kwargs,
             )
         return raw_output, PreTurnAnalysis(**raw_output.model_dump())
     except ContentFilterBlockedError:

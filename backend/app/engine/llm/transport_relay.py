@@ -21,13 +21,14 @@ from app.engine.llm.errors_and_tools import (
     _parse_tool_calls,
 )
 from app.engine.llm.facade_lookup import resolve_llm_facade_attr
-from app.engine.llm.telemetry_and_cache import _record_llm_telemetry
+from app.engine.llm.telemetry_and_cache import _record_llm_telemetry, estimate_thinking_tokens
 from app.providers.local_relay import (
     RelayRemoteError,
     RelayStreamUsage,
     local_relay_hub,
     relay_user_context,
 )
+from app.providers.reasoning import ExplicitReasoningEffort
 from app.providers.samplers import resolve_wire_samplers
 from app.providers.webgpu_catalog import get_webgpu_max_context
 from app.schemas.llm_tools import LlmToolCompletionResult
@@ -55,6 +56,7 @@ async def complete_text_relay(
     disable_reasoning: bool,
     started_at: float,
     apply_samplers: bool = False,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> str:
     """Execute a non-streaming text completion over the browser local relay."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
@@ -90,6 +92,10 @@ async def complete_text_relay(
         complete_kwargs["samplers"] = canonical_samplers
     if target.reasoning_supported_efforts:
         complete_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
+    if reasoning_effort is not None:
+        complete_kwargs["reasoning_effort"] = reasoning_effort
+    if target.supported_parameters:
+        complete_kwargs["supported_parameters"] = target.supported_parameters
     try:
         res = await relay_hub.complete(**complete_kwargs)
     except RelayRemoteError as exc:
@@ -102,7 +108,16 @@ async def complete_text_relay(
         raise
     content = (res.content or "").strip()
     thinking_text = (res.thinking or "").strip()
-    final_text = content or (thinking_text if thinking_text and "{" in thinking_text else content)
+    is_structured = json_mode or json_schema is not None
+    final_text = (
+        content
+        or (thinking_text if is_structured and thinking_text and "{" in thinking_text else content)
+    )
+    r_tokens = (
+        res.reasoning_tokens
+        if res.reasoning_tokens is not None
+        else estimate_thinking_tokens(thinking_text)
+    )
     _record_llm_telemetry(
         messages=messages,
         output_text=final_text,
@@ -119,6 +134,7 @@ async def complete_text_relay(
         cost_usd=res.cost_usd,
         cache_read_tokens=res.cache_read_tokens,
         cache_creation_tokens=res.cache_creation_tokens,
+        reasoning_tokens=r_tokens,
     )
     if _is_safety_finish_reason(res.done_reason) and not final_text.strip():
         raise ContentFilterBlockedError(
@@ -139,6 +155,7 @@ async def complete_with_tools_relay(
     max_tokens: int,
     disable_reasoning: bool,
     started_at: float,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> LlmToolCompletionResult:
     """Execute a native tool-calling completion over the browser local relay."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
@@ -168,6 +185,10 @@ async def complete_with_tools_relay(
     }
     if target.reasoning_supported_efforts:
         tool_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
+    if reasoning_effort is not None:
+        tool_kwargs["reasoning_effort"] = reasoning_effort
+    if target.supported_parameters:
+        tool_kwargs["supported_parameters"] = target.supported_parameters
     try:
         res = await relay_hub.complete(**tool_kwargs)
     except RelayRemoteError as exc:
@@ -179,6 +200,12 @@ async def complete_with_tools_relay(
 
     parsed_calls = _parse_tool_calls(res.tool_calls)
     content = (res.content or "").strip()
+    thinking_text = (res.thinking or "").strip()
+    r_tokens = (
+        res.reasoning_tokens
+        if res.reasoning_tokens is not None
+        else estimate_thinking_tokens(thinking_text)
+    )
     _record_llm_telemetry(
         messages=wire_msgs,
         output_text=content or json.dumps([c.model_dump() for c in parsed_calls]),
@@ -195,6 +222,7 @@ async def complete_with_tools_relay(
         cost_usd=res.cost_usd,
         cache_read_tokens=res.cache_read_tokens,
         cache_creation_tokens=res.cache_creation_tokens,
+        reasoning_tokens=r_tokens,
     )
     return LlmToolCompletionResult(
         content=content,
@@ -215,6 +243,7 @@ async def stream_chat_relay(
     cache_breakpoints: Sequence[int] | None,
     started_at: float,
     apply_samplers: bool = False,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
 ) -> AsyncIterator[str]:
     """Stream text deltas from the browser local relay with guaranteed telemetry recording."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
@@ -254,6 +283,10 @@ async def stream_chat_relay(
         stream_kwargs["samplers"] = canonical_samplers
     if target.reasoning_supported_efforts:
         stream_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
+    if reasoning_effort is not None:
+        stream_kwargs["reasoning_effort"] = reasoning_effort
+    if target.supported_parameters:
+        stream_kwargs["supported_parameters"] = target.supported_parameters
     try:
         async for delta in relay_hub.stream(**stream_kwargs):
             if delta and first_token_at is None:
@@ -291,6 +324,7 @@ async def stream_chat_relay(
             cost_usd=u.cost_usd if u else None,
             cache_read_tokens=u.cache_read_tokens if u else None,
             cache_creation_tokens=u.cache_creation_tokens if u else None,
+            reasoning_tokens=u.reasoning_tokens if u else None,
         )
     u_final = usage_out[-1] if usage_out else None
     if (

@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from fastapi import WebSocket
 
+from app.providers.reasoning import ExplicitReasoningEffort
 from app.schemas.provider import ProbeErrorCode, ProviderModelInfo, ProviderProbeResponse
 from app.security.log_sanitize import sanitize_log_value
 
@@ -47,6 +48,7 @@ class RelayCompletionResult:
     done_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    reasoning_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
     eval_duration_ms: int | None = None
@@ -58,6 +60,7 @@ class RelayCompletionResult:
 class RelayStreamUsage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    reasoning_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
     done_reason: str | None = None
@@ -228,6 +231,7 @@ class LocalRelayHub:
                         RelayStreamUsage(
                             prompt_tokens=_coerce_opt_int(raw.get("prompt_tokens")),
                             completion_tokens=_coerce_opt_int(raw.get("completion_tokens")),
+                            reasoning_tokens=_coerce_opt_int(raw.get("reasoning_tokens")),
                             cache_read_tokens=_coerce_opt_int(raw.get("cache_read_tokens")),
                             cache_creation_tokens=_coerce_opt_int(raw.get("cache_creation_tokens")),
                             done_reason=(str(raw["done_reason"]) if raw.get("done_reason") else None),
@@ -246,6 +250,7 @@ class LocalRelayHub:
                         done_reason=(str(raw["done_reason"]) if raw.get("done_reason") else None),
                         prompt_tokens=_coerce_opt_int(raw.get("prompt_tokens")),
                         completion_tokens=_coerce_opt_int(raw.get("completion_tokens")),
+                        reasoning_tokens=_coerce_opt_int(raw.get("reasoning_tokens")),
                         cache_read_tokens=_coerce_opt_int(raw.get("cache_read_tokens")),
                         cache_creation_tokens=_coerce_opt_int(raw.get("cache_creation_tokens")),
                         eval_duration_ms=_coerce_opt_int(raw.get("eval_duration_ms")),
@@ -295,6 +300,8 @@ class LocalRelayHub:
         tools: list[dict[str, Any]] | None = None,
         samplers: dict[str, int | float] | None = None,
         reasoning_supported_efforts: Sequence[str] | None = None,
+        reasoning_effort: ExplicitReasoningEffort | None = None,
+        supported_parameters: Sequence[str] | None = None,
     ) -> RelayCompletionResult:
         session = self._pick_session(user_id, relay_tab_context.get())
         request_id = f"req_{uuid.uuid4().hex}"
@@ -322,6 +329,10 @@ class LocalRelayHub:
             options_payload["samplers"] = dict(samplers)
         if reasoning_supported_efforts:
             options_payload["reasoning_supported_efforts"] = list(reasoning_supported_efforts)
+        if reasoning_effort is not None:
+            options_payload["reasoning_effort"] = reasoning_effort
+        if supported_parameters:
+            options_payload["supported_parameters"] = list(supported_parameters)
         payload = {
             "type": "llm.request",
             "request_id": request_id,
@@ -361,6 +372,8 @@ class LocalRelayHub:
         cache_breakpoints: Sequence[int] | None = None,
         samplers: dict[str, int | float] | None = None,
         reasoning_supported_efforts: Sequence[str] | None = None,
+        reasoning_effort: ExplicitReasoningEffort | None = None,
+        supported_parameters: Sequence[str] | None = None,
     ) -> AsyncIterator[str]:
         session = self._pick_session(user_id, relay_tab_context.get())
         request_id = f"req_{uuid.uuid4().hex}"
@@ -394,6 +407,10 @@ class LocalRelayHub:
             options_payload["samplers"] = dict(samplers)
         if reasoning_supported_efforts:
             options_payload["reasoning_supported_efforts"] = list(reasoning_supported_efforts)
+        if reasoning_effort is not None:
+            options_payload["reasoning_effort"] = reasoning_effort
+        if supported_parameters:
+            options_payload["supported_parameters"] = list(supported_parameters)
         payload = {
             "type": "llm.request",
             "request_id": request_id,

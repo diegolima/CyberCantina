@@ -5,6 +5,7 @@ import type {
   EffectiveWarning,
   ModelProfile,
   ProviderCredentialStoreMode,
+  ReasoningEffort,
 } from "./providers";
 import type { ModelRoutingConfig } from "./routing";
 import type { AgentDispatchMode } from "./turn";
@@ -155,6 +156,7 @@ export interface UserModelSettingsPayload {
   gm_temperature?: number | null;
   gm_max_tokens?: number | null;
   gm_tools_enabled?: boolean | null;
+  gm_reasoning_effort?: ReasoningEffort | null;
   chapter_actor_profile?: ModelProfile | null;
   chapter_max_tokens?: number | null;
   chapter_context_size?: number | null;
@@ -187,6 +189,7 @@ export interface ProfileModelSettingsResponse {
   effective_gm_temperature?: number;
   effective_gm_max_tokens?: number;
   effective_gm_tools_enabled?: boolean;
+  effective_gm_reasoning_effort?: ReasoningEffort;
   effective_chapter_actor_profile?: ModelProfile | null;
   effective_chapter_max_tokens?: number;
   effective_chapter_context_size?: number | null;
@@ -208,6 +211,7 @@ export interface ProfileModelSettingsResponse {
   user_gm_temperature?: number | null;
   user_gm_max_tokens?: number | null;
   user_gm_tools_enabled?: boolean | null;
+  user_gm_reasoning_effort?: ReasoningEffort | null;
   user_chapter_actor_profile?: ModelProfile | null;
   user_chapter_max_tokens?: number | null;
   user_chapter_context_size?: number | null;
@@ -230,6 +234,7 @@ export interface ProfileModelSettingsResponse {
   default_gm_temperature?: number;
   default_gm_max_tokens?: number;
   default_gm_tools_enabled?: boolean;
+  default_gm_reasoning_effort?: ReasoningEffort;
   default_chapter_actor_profile?: ModelProfile | null;
   default_chapter_max_tokens?: number;
   default_chapter_context_size?: number | null;

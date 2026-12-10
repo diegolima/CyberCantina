@@ -246,6 +246,7 @@ def _build_global_models_changes(
                         before=getattr(base_prof, sub, None) if base_prof else None,
                         after=val,
                         editable_inline=spec.editable_inline,
+                        allowed_values=list(spec.allowed_values) if spec.allowed_values else None,
                         min_value=spec.min_value,
                         max_value=spec.max_value,
                         nullable=spec.nullable,

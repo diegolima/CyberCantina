@@ -145,6 +145,9 @@ def _build_profile_preferences_changes(
         "gm_tools_enabled": (
             existing.gm_tools_enabled if existing and existing.gm_tools_enabled is not None else bool(getattr(eff, "gm_tools_enabled", False))
         ),
+        "gm_reasoning_effort": (
+            existing.gm_reasoning_effort if existing and existing.gm_reasoning_effort else getattr(eff, "gm_reasoning_effort", "auto")
+        ),
     }
     for patch in patches:
         field_path, op, raw_val, _target_id, rationale = parse_patch_entry(patch)
@@ -235,6 +238,7 @@ def _build_role_subfield_change(
         before=getattr(base_prof, sub, None) if base_prof else None,
         after=val,
         editable_inline=spec.editable_inline,
+        allowed_values=list(spec.allowed_values) if spec.allowed_values else None,
         min_value=spec.min_value,
         max_value=spec.max_value,
         nullable=spec.nullable,

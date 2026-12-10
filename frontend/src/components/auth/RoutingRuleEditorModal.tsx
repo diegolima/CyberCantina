@@ -10,9 +10,13 @@ import type {
 import { TagChipsInput } from "../TagChipsInput";
 import { DisclosureSection } from "../models/DisclosureSection";
 import { ModelPicker } from "../models/ModelPicker";
-import { resolveModelSupportedParameters } from "../models/modelPickerLogic";
+import {
+  resolveModelReasoningEfforts,
+  resolveModelSupportedParameters,
+} from "../models/modelPickerLogic";
 import { NumericSliderField } from "../models/NumericSliderField";
 import { ProseSamplerControl } from "../models/ProseSamplerControl";
+import { ReasoningEffortControl } from "../models/ReasoningEffortControl";
 import {
   CONFIDENCE_THRESHOLD_SPEC,
   DEFAULT_ACTOR_CONTEXT_SIZE,
@@ -120,6 +124,20 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
     actorProbeResult,
     draft.actor_profile.model
   );
+  const actorSupportedEfforts = resolveModelReasoningEfforts(
+    actorProvider,
+    actorProbeResult,
+    draft.actor_profile.model
+  );
+  const clerkProvider = draft.clerk_profile?.provider_id
+    ? store.byId(draft.clerk_profile.provider_id)
+    : undefined;
+  const clerkProbeResult = draft.clerk_profile?.provider_id
+    ? store.status[draft.clerk_profile.provider_id]?.result
+    : undefined;
+  const clerkSupportedEfforts = draft.clerk_profile
+    ? resolveModelReasoningEfforts(clerkProvider, clerkProbeResult, draft.clerk_profile.model)
+    : null;
   const isActorNativeOllama =
     (isActorOllama && actorProbeProtocol !== "openai_compat") || isActorWebGpu;
   const showContextSlider =
@@ -466,6 +484,21 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
                   supportedParameters={actorSupportedParams}
                   onValidityChange={setSamplersValid}
                 />
+                <ReasoningEffortControl
+                  value={draft.actor_profile.reasoning_effort ?? "auto"}
+                  onChange={(nextEffort) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      actor_profile: {
+                        ...prev.actor_profile,
+                        reasoning_effort: nextEffort,
+                      },
+                    }))
+                  }
+                  supportedEfforts={actorSupportedEfforts}
+                  roleHint="actor"
+                  maxTokens={draft.actor_profile.max_tokens}
+                />
               </div>
             </div>
 
@@ -590,25 +623,42 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
                       </label>
 
                       {useCustomClerk && draft.clerk_profile && (
-                        <ModelPicker
-                          role={`routing-clerk-${draft.id}`}
-                          value={{
-                            providerId: draft.clerk_profile.provider_id ?? null,
-                            model: draft.clerk_profile.model,
-                          }}
-                          onChange={(sel) =>
-                            setDraft((prev) => ({
-                              ...prev,
-                              clerk_profile: {
-                                ...(prev.clerk_profile ?? defaultClerkProfile),
-                                provider_id: sel.providerId,
-                                model: sel.model,
-                              },
-                            }))
-                          }
-                          modelKind="chat"
-                          systemOnly={systemOnly}
-                        />
+                        <>
+                          <ModelPicker
+                            role={`routing-clerk-${draft.id}`}
+                            value={{
+                              providerId: draft.clerk_profile.provider_id ?? null,
+                              model: draft.clerk_profile.model,
+                            }}
+                            onChange={(sel) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                clerk_profile: {
+                                  ...(prev.clerk_profile ?? defaultClerkProfile),
+                                  provider_id: sel.providerId,
+                                  model: sel.model,
+                                },
+                              }))
+                            }
+                            modelKind="chat"
+                            systemOnly={systemOnly}
+                          />
+                          <ReasoningEffortControl
+                            value={draft.clerk_profile.reasoning_effort ?? "auto"}
+                            onChange={(nextEffort) =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                clerk_profile: {
+                                  ...(prev.clerk_profile ?? defaultClerkProfile),
+                                  reasoning_effort: nextEffort,
+                                },
+                              }))
+                            }
+                            supportedEfforts={clerkSupportedEfforts}
+                            roleHint="clerk"
+                            maxTokens={draft.clerk_profile.max_tokens}
+                          />
+                        </>
                       )}
                     </div>
                   )}

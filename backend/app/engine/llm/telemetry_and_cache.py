@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 import time
 from collections.abc import Sequence
 from typing import Any
 
 from app.config import ModelProfile
+from app.engine.llm.discovery_and_target import CallTarget
 from app.engine.llm.errors_and_tools import (
     _estimate_messages_tokens_local,
     _estimate_text_tokens_local,
@@ -18,8 +20,11 @@ from app.engine.telemetry import (
     active_telemetry_phase,
     active_turn_telemetry,
 )
+from app.providers.capability_cache import transport_capability_cache
 from app.providers.openrouter_catalog import openrouter_catalog_service
 from app.providers.probe import probe_service
+from app.providers.reasoning import ExplicitReasoningEffort
+from app.providers.samplers import resolve_wire_samplers
 from app.providers.webgpu_catalog import get_webgpu_max_context
 from app.schemas.provider import ProviderColor
 from app.schemas.telemetry import LlmCallTelemetry
@@ -70,6 +75,31 @@ def extract_cache_token_usage(usage: Any) -> tuple[int | None, int | None]:
         )
     )
     return cache_read, cache_creation
+
+
+def extract_reasoning_token_usage(usage: Any) -> int | None:
+    """Extract provider-reported reasoning/thinking token count from OpenAI/OpenRouter/Anthropic usage shapes."""
+    if not isinstance(usage, dict):
+        return None
+    comp_details = usage.get("completion_tokens_details")
+    comp_dict = comp_details if isinstance(comp_details, dict) else {}
+    out_details = usage.get("output_tokens_details")
+    out_dict = out_details if isinstance(out_details, dict) else {}
+    return _pick_cache_token_count(
+        (
+            comp_dict.get("reasoning_tokens"),
+            out_dict.get("reasoning_tokens"),
+            usage.get("reasoning_tokens"),
+        )
+    )
+
+
+def estimate_thinking_tokens(thinking_text: str | None) -> int | None:
+    """Estimate thinking token count (~4 chars/token) when Ollama returns ``message.thinking`` text."""
+    cleaned = (thinking_text or "").strip()
+    if not cleaned:
+        return None
+    return max(1, len(cleaned) // 4)
 
 
 def compute_four_zone_cache_breakpoints(
@@ -198,6 +228,7 @@ def _record_llm_telemetry(
     cost_usd: float | None = None,
     cache_read_tokens: int | None = None,
     cache_creation_tokens: int | None = None,
+    reasoning_tokens: int | None = None,
 ) -> None:
     collector = active_turn_telemetry.get()
     phase = active_telemetry_phase.get()
@@ -228,6 +259,7 @@ def _record_llm_telemetry(
             provider_color=_coerce_provider_color(provider_color),
             prompt_tokens=p_tok,
             completion_tokens=c_tok,
+            reasoning_tokens=_coerce_nonneg_int(reasoning_tokens),
             cache_read_tokens=_coerce_nonneg_int(cache_read_tokens),
             cache_creation_tokens=_coerce_nonneg_int(cache_creation_tokens),
             usage_source=usage_source,
@@ -246,3 +278,118 @@ def _record_llm_telemetry(
             error=error,
         )
     )
+
+
+def apply_openai_capability_cache(
+    payload: dict[str, Any],
+    *,
+    target: CallTarget,
+    model: str,
+    disable_reasoning: bool,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return ``(active_payload, pre_retry_snapshot)`` after applying cached downgrades."""
+    active_payload = transport_capability_cache.apply_to_payload(
+        payload,
+        provider_scope=target.provider_id or target.provider_type,
+        root_url=target.root_url,
+        model=model,
+        disable_reasoning=disable_reasoning,
+        reasoning_effort=reasoning_effort,
+    )
+    return active_payload, dict(active_payload)
+
+
+def record_openai_capability_downgrade(
+    *,
+    target: CallTarget,
+    model: str,
+    initial_payload: dict[str, Any],
+    final_payload: dict[str, Any],
+    disable_reasoning: bool,
+    reasoning_effort: ExplicitReasoningEffort | None = None,
+    retries: int,
+    used_fallback: bool,
+) -> None:
+    """Persist successful HTTP 200 sampler/reasoning downgrades when no fallback substituted the model."""
+    if retries <= 0 or used_fallback:
+        return
+    transport_capability_cache.record_downgrade(
+        provider_scope=target.provider_id or target.provider_type,
+        root_url=target.root_url,
+        model=model,
+        initial_payload=initial_payload,
+        final_payload=final_payload,
+        disable_reasoning=disable_reasoning,
+        reasoning_effort=reasoning_effort,
+    )
+
+
+def attach_openai_samplers_kwarg(
+    adapter: Any,
+    build_kwargs: dict[str, Any],
+    *,
+    active_profile: ModelProfile,
+    target: CallTarget,
+    apply_samplers: bool,
+) -> None:
+    if not apply_samplers:
+        return
+    wire_samplers = resolve_wire_samplers(
+        getattr(active_profile, "samplers", None),
+        target_format="openai",
+        provider_type=target.provider_type,
+        model=active_profile.model,
+        supported_parameters=target.supported_parameters,
+    )
+    if not wire_samplers:
+        return
+    try:
+        sig = inspect.signature(adapter.build_chat_payload)
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if has_varkw or "samplers" in sig.parameters:
+            build_kwargs["samplers"] = wire_samplers
+    except (ValueError, TypeError):
+        pass
+
+
+def attach_openai_reasoning_kwargs(
+    adapter: Any,
+    build_kwargs: dict[str, Any],
+    *,
+    target: CallTarget,
+    reasoning_effort: ExplicitReasoningEffort | None,
+) -> None:
+    try:
+        sig = inspect.signature(adapter.build_chat_payload)
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if target.reasoning_supported_efforts and (
+            has_varkw or "reasoning_supported_efforts" in sig.parameters
+        ):
+            build_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
+        if target.supported_parameters and (has_varkw or "supported_parameters" in sig.parameters):
+            build_kwargs["supported_parameters"] = target.supported_parameters
+        if reasoning_effort is not None and (has_varkw or "reasoning_effort" in sig.parameters):
+            build_kwargs["reasoning_effort"] = reasoning_effort
+    except (ValueError, TypeError):
+        pass
+
+
+def next_openai_bad_request_payload(
+    adapter: Any,
+    payload: dict[str, Any],
+    err_text_lower: str,
+    attempt: int,
+    *,
+    is_suppress_mode: bool,
+) -> dict[str, Any] | None:
+    try:
+        sig = inspect.signature(adapter.next_bad_request_payload)
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if has_varkw or "is_suppress_mode" in sig.parameters:
+            return adapter.next_bad_request_payload(
+                payload, err_text_lower, attempt, is_suppress_mode=is_suppress_mode
+            )
+    except (ValueError, TypeError):
+        pass
+    return adapter.next_bad_request_payload(payload, err_text_lower, attempt)
