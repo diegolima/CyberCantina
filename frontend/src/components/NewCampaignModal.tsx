@@ -185,6 +185,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               draftNpcParties={s.draftNpcParties}
               charLocationMap={s.charLocationMap}
               charRoutines={s.charRoutines}
+              charRoutineOverrides={s.charRoutineOverrides}
               routineSpeedDrafts={s.routineSpeedDrafts}
               openRoutineKey={s.openRoutineKey}
               suggestingKey={s.suggestingKey}
@@ -203,6 +204,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               startLocId={s.startLocId}
               charStartingLocs={s.charStartingLocs}
               availableSpawnLocations={s.availableSpawnLocations}
+              nonSecretReachableLocations={s.nonSecretReachableLocations}
+              nonSecretReachableIds={s.nonSecretReachableIds}
               canConfigureStartingRoutines={s.canConfigureStartingRoutines}
               isSubmitting={s.isSubmitting}
               onTogglePlayerPartyMember={s.handleTogglePlayerPartyMember}

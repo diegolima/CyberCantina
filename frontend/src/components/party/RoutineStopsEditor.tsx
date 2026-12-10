@@ -37,6 +37,9 @@ export interface RoutineStopsEditorProps {
   disabled?: boolean;
   allowEmpty?: boolean;
   hasSecretRedactedStops?: boolean;
+  secretLocationDisplay?: string;
+  secretRedactedNotice?: string;
+  lockSecretRowTiming?: boolean;
   hideSpeedControl?: boolean;
   onPickLocation?: (currentLocationId: string, onSelect: (locId: string) => void) => void;
 }
@@ -77,6 +80,9 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
   disabled = false,
   allowEmpty = false,
   hasSecretRedactedStops = false,
+  secretLocationDisplay,
+  secretRedactedNotice,
+  lockSecretRowTiming = false,
   hideSpeedControl = false,
   onPickLocation,
 }) => {
@@ -179,8 +185,8 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
     <div className="routine-stops-editor" data-unit-label={unitLabel}>
       {hasSecretRedactedStops && (
         <div className="routine-notice-info" role="note">
-          One or more secret destinations are hidden in Player Mode; saving replaces the routine
-          with visible stops only.
+          {secretRedactedNotice ||
+            "One or more secret destinations are hidden in Player Mode; saving replaces the routine with visible stops only."}
         </div>
       )}
 
@@ -205,7 +211,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                   aria-label={`Stop ${idx + 1} time for ${unitLabel}`}
                   className="field-input routine-time-input"
                   value={entry.target_time}
-                  disabled={disabled}
+                  disabled={disabled || (lockSecretRowTiming && isSecret)}
                   onChange={(e) => {
                     const val = e.target.value;
                     onChangeEntries(entries.map((item, i) => (i === idx ? { ...item, target_time: val } : item)));
@@ -257,7 +263,9 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                   >
                     {(isSecret || !locations.some((loc) => loc.id === entry.location_id)) && (
                       <option value={entry.location_id} disabled>
-                        {isSecret ? "Hidden / Unrevealed Location" : "Unknown / Hidden Location"}
+                        {isSecret
+                          ? secretLocationDisplay || "Hidden / Unrevealed Location"
+                          : "Unknown / Hidden Location"}
                       </option>
                     )}
                     {locations.map((loc) => (
@@ -288,7 +296,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                   aria-label={`Stop ${idx + 1} repeat days for ${unitLabel}`}
                   className="field-select routine-days-select"
                   value={preset}
-                  disabled={disabled}
+                  disabled={disabled || (lockSecretRowTiming && isSecret)}
                   onChange={(e) => {
                     const nextPreset = e.target.value as RoutineDaysPreset;
                     const nextDays = daysForRoutinePreset(nextPreset);
@@ -329,7 +337,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                         className={`routine-day-chip${checked ? " is-active" : ""}`}
                         aria-pressed={checked}
                         aria-label={`${ROUTINE_DAY_SHORT_LABELS[dayIdx]} for stop ${idx + 1}`}
-                        disabled={disabled}
+                        disabled={disabled || (lockSecretRowTiming && isSecret)}
                         onClick={() => {
                           const nextDays = normalizeRoutineDays(toggleDayInList(entry.days_of_week, dayIdx));
                           commitEntries(

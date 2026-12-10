@@ -82,6 +82,7 @@ class CampaignAddCharacterRequest(BaseModel):
     active_want: str | None = Field(default=None, max_length=500)
     active_plan: str | None = Field(default=None, max_length=500)
     movement_plan: MovementPlanUpdateRequest | None = None
+    apply_default_routine: bool = False
 
 
 class BranchCheckoutRequest(BaseModel):

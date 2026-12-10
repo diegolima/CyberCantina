@@ -160,6 +160,7 @@ def compute_character_snapshot_hash(char: CharacterRecord) -> str:
         "version": int(char.version),
         "world_id": char.world_id,
         "default_starting_location_id": char.default_starting_location_id,
+        "default_routine": char.default_routine.model_dump() if char.default_routine else None,
         "name": char.name,
         "tagline": char.tagline,
         "character_bio": char.character_bio,

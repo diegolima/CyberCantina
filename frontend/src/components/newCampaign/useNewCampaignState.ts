@@ -20,12 +20,11 @@ import {
   type CharacterWorldFilterValue,
 } from "../../utils/characterWorldFilter";
 import {
-  hasDuplicateRoutineTimes,
-  hasInvalidRoutineTimes,
-  isWorldClockParseable,
-  normalizeRoutineHhmm,
-  sortRoutineEntries,
-} from "../../utils/movementHelpers";
+  computeStep3WorldRoutineState,
+  hasAnyInvalidStep3DraftRoutine,
+  parseSuggestedStep3Routine,
+  resolveAllEffectiveSoloRoutines,
+} from "./step3RoutineHelpers";
 import {
   createDraftNpcPartyId,
   getCharacterStartingLocations,
@@ -180,7 +179,7 @@ export function useNewCampaignState({
   const [npcBuilderRoutine, setNpcBuilderRoutine] =
     useState<DraftStartingRoutine | null>(null);
   const [charRoutines, setCharRoutines] = useState<
-    Record<string, DraftStartingRoutine>
+    Record<string, DraftStartingRoutine | null>
   >({});
   const [routineSpeedDrafts, setRoutineSpeedDrafts] = useState<
     Record<string, string>
@@ -211,31 +210,14 @@ export function useNewCampaignState({
     () => (startingLoc ? [startingLoc, ...charStartingLocs] : charStartingLocs),
     [startingLoc, charStartingLocs]
   );
-  const canConfigureStartingRoutines = useMemo(
-    () =>
-      isWorldClockParseable(selectedWorld?.global_rules?.starting_timestamp) &&
-      availableSpawnLocations.length >= 2,
-    [selectedWorld, availableSpawnLocations]
-  );
-  const hasInvalidDraftRoutines = useMemo(() => {
-    if (!canConfigureStartingRoutines) return false;
-    const isRoutineBroken = (r?: DraftStartingRoutine | null) =>
-      Boolean(
-        r &&
-          r.routine_entries.length > 0 &&
-          (hasDuplicateRoutineTimes(r.routine_entries) ||
-            hasInvalidRoutineTimes(r.routine_entries))
-      );
-    if (showNpcBuilder && isRoutineBroken(npcBuilderRoutine)) return true;
-    if (draftNpcParties.some((p) => isRoutineBroken(p.routine))) return true;
-    return Object.values(charRoutines).some((r) => isRoutineBroken(r));
-  }, [
+  const {
+    nonSecretReachableIds,
+    nonSecretReachableLocations,
     canConfigureStartingRoutines,
-    showNpcBuilder,
-    npcBuilderRoutine,
-    draftNpcParties,
-    charRoutines,
-  ]);
+  } = useMemo(
+    () => computeStep3WorldRoutineState(selectedWorld, startLocId),
+    [selectedWorld, startLocId]
+  );
   const hasWorldStartMsg = Boolean(startingLoc?.starting_message?.trim());
 
   const [startFocus, setStartFocus] = useState<"world" | "character">(() =>
@@ -372,12 +354,11 @@ export function useNewCampaignState({
         world: w,
         charLocationMap,
         draftNpcParties,
-        charRoutines,
         characters: selectableCharacters,
       });
       setCharLocationMap(reconciled.charLocationMap);
       setDraftNpcParties(reconciled.draftNpcParties);
-      setCharRoutines(reconciled.charRoutines);
+      setCharRoutines({});
       setRoutineSpeedDrafts({});
       setOpenRoutineKey(null);
       resetNpcBuilder(nextStartId);
@@ -421,24 +402,14 @@ export function useNewCampaignState({
       if (suggestTokenRef.current !== token || worldEpochRef.current !== epoch) {
         return;
       }
-      const spawnSet = new Set(availableSpawnLocations.map((l) => l.id));
-      const cleaned = sortRoutineEntries(
-        (res.routine_entries ?? [])
-          .filter(
-            (e) =>
-              spawnSet.has(e.location_id) &&
-              Boolean(normalizeRoutineHhmm(e.target_time))
-          )
-          .map((e) => ({
-            target_time: normalizeRoutineHhmm(e.target_time)!,
-            location_id: e.location_id,
-            label: e.label ?? null,
-          }))
+      const cleaned = parseSuggestedStep3Routine(
+        res.routine_entries,
+        nonSecretReachableIds
       );
       if (cleaned.length === 0) {
         setSuggestErrors((prev) => ({
           ...prev,
-          [targetKey]: "Suggested routine had no valid starting locations.",
+          [targetKey]: "Suggested routine had no valid reachable locations.",
         }));
         return;
       }
@@ -492,12 +463,11 @@ export function useNewCampaignState({
         startInPartyIds,
         charLocationMap,
         draftNpcParties,
-        charRoutines,
       });
       setStartInPartyIds(reconciled.startInPartyIds);
       setCharLocationMap(reconciled.charLocationMap);
       setDraftNpcParties(reconciled.draftNpcParties);
-      setCharRoutines(reconciled.charRoutines);
+      setCharRoutines((prev) => omitRecordKey(prev, charId));
       if (openRoutineKey === `solo:${charId}`) setOpenRoutineKey(null);
       clearRoutineSuggestUiKey(`solo:${charId}`);
       const nextBuilder = npcBuilderMemberIds.filter((id) => id !== charId);
@@ -520,6 +490,35 @@ export function useNewCampaignState({
   const soloCharacters = useMemo(
     () => selectedCharacters.filter((c) => !assignedToAnyPartyIds.has(c.id)),
     [selectedCharacters, assignedToAnyPartyIds]
+  );
+
+  const effectiveSoloRoutines = useMemo(
+    () =>
+      resolveAllEffectiveSoloRoutines(
+        soloCharacters,
+        selectedWorld,
+        canConfigureStartingRoutines,
+        charRoutines
+      ),
+    [soloCharacters, selectedWorld, canConfigureStartingRoutines, charRoutines]
+  );
+
+  const hasInvalidDraftRoutines = useMemo(
+    () =>
+      hasAnyInvalidStep3DraftRoutine({
+        canConfigureStartingRoutines,
+        showNpcBuilder,
+        npcBuilderRoutine,
+        draftNpcParties,
+        effectiveSoloRoutines,
+      }),
+    [
+      canConfigureStartingRoutines,
+      showNpcBuilder,
+      npcBuilderRoutine,
+      draftNpcParties,
+      effectiveSoloRoutines,
+    ]
   );
 
   const focusedCharacter =
@@ -546,16 +545,7 @@ export function useNewCampaignState({
       : startInPartyIds.filter((id) => id !== charId);
     setStartInPartyIds(nextStartInParty);
     if (checked) {
-      setCharLocationMap((prev) => {
-        const copy = { ...prev };
-        delete copy[charId];
-        return copy;
-      });
-      setCharRoutines((prev) => {
-        const copy = { ...prev };
-        delete copy[charId];
-        return copy;
-      });
+      setCharLocationMap((prev) => omitRecordKey(prev, charId));
       if (openRoutineKey === `solo:${charId}`) setOpenRoutineKey(null);
       clearRoutineSuggestUiKey(`solo:${charId}`);
       const nextAssigned = new Set<string>(nextStartInParty);
@@ -613,11 +603,6 @@ export function useNewCampaignState({
       for (const mid of nextParty.member_ids) delete copy[mid];
       return copy;
     });
-    setCharRoutines((prev) => {
-      const copy = { ...prev };
-      for (const mid of nextParty.member_ids) delete copy[mid];
-      return copy;
-    });
     for (const mid of nextParty.member_ids) {
       clearRoutineSuggestUiKey(`solo:${mid}`);
       if (openRoutineKey === `solo:${mid}`) setOpenRoutineKey(null);
@@ -644,6 +629,7 @@ export function useNewCampaignState({
       startInPartyIds,
       draftNpcParties,
       availableSpawnLocations,
+      nonSecretReachableIds,
       startLocId,
       charLocationMap,
       charRoutines,
@@ -728,7 +714,8 @@ export function useNewCampaignState({
     setNpcBuilderGoal,
     npcBuilderRoutine,
     setNpcBuilderRoutine,
-    charRoutines,
+    charRoutines: effectiveSoloRoutines,
+    charRoutineOverrides: charRoutines,
     setCharRoutines,
     routineSpeedDrafts,
     setRoutineSpeedDrafts,
@@ -742,6 +729,8 @@ export function useNewCampaignState({
     startLocId,
     charStartingLocs,
     availableSpawnLocations,
+    nonSecretReachableLocations,
+    nonSecretReachableIds,
     canConfigureStartingRoutines,
     hasInvalidDraftRoutines,
     hasWorldStartMsg,

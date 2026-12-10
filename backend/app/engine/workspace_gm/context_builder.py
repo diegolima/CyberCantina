@@ -213,6 +213,24 @@ def serialize_character_detail(
         (entry["name"] for entry in char_starts if entry["id"] == char.default_starting_location_id),
         None,
     )
+    loc_name_by_id = {loc.id: loc.name for loc in (world.locations if world else [])}
+    default_routine_summary: dict[str, Any] | None = None
+    if char.default_routine is not None:
+        default_routine_summary = {
+            "unit_speed_modifier": char.default_routine.unit_speed_modifier,
+            "known_secret_links_count": len(char.default_routine.known_secret_links),
+            "bypass_blocked_links_count": len(char.default_routine.bypass_blocked_links),
+            "stops": [
+                {
+                    "target_time": e.target_time,
+                    "location_id": e.location_id,
+                    "location_name": loc_name_by_id.get(e.location_id),
+                    "label": e.label,
+                    "days_of_week": e.days_of_week,
+                }
+                for e in char.default_routine.routine_entries
+            ],
+        }
     return {
         "id": char.id,
         "name": char.name,
@@ -225,6 +243,7 @@ def serialize_character_detail(
         "world_id": char.world_id,
         "default_starting_location_id": char.default_starting_location_id,
         "default_starting_location_name": default_loc_name,
+        "default_routine": default_routine_summary,
         "available_character_starting_locations": char_starts,
         "build_and_height": char.build_and_height,
         "distinctive_features": list(char.distinctive_features),

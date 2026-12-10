@@ -3,6 +3,7 @@ import {
   type CharacterStateSnapshot,
   type GmMovementPlanAction,
   type LocationEdge,
+  type LocationNode,
   type MovementEvent,
   type MovementLinkOverride,
   type MovementPlan,
@@ -428,4 +429,78 @@ export function toggleMovementLinkOverride(
     ...list,
     { from_location_id: edge.from_location_id, to_location_id: edge.to_location_id, bidirectional: true },
   ];
+}
+
+function overrideMatchesEdge(
+  fromId: string,
+  toId: string,
+  overrides: readonly MovementLinkOverride[]
+): boolean {
+  return overrides.some(
+    (ov) =>
+      (ov.from_location_id === fromId && ov.to_location_id === toId) ||
+      (ov.bidirectional && ov.from_location_id === toId && ov.to_location_id === fromId)
+  );
+}
+
+/**
+ * Compute location IDs reachable from `startLocationId` without traversing unrevealed secret edges.
+ * Optionally expands across `knownSecretLinks` (and respects `bypassBlockedLinks` when `requireTraversable` is set).
+ */
+export function computeNonSecretReachableLocationIds(
+  locations: readonly LocationNode[],
+  edges: readonly LocationEdge[],
+  startLocationId?: string | null,
+  options?: {
+    knownSecretLinks?: readonly MovementLinkOverride[];
+    bypassBlockedLinks?: readonly MovementLinkOverride[];
+    requireTraversable?: boolean;
+  }
+): Set<string> {
+  const validIds = new Set(locations.map((l) => l.id));
+  const reachable = new Set<string>();
+  const resolvedStart =
+    startLocationId && validIds.has(startLocationId)
+      ? startLocationId
+      : (locations.find((l) => l.is_starting_location) ?? locations[0])?.id;
+  if (!resolvedStart) return reachable;
+
+  const knownSecret = options?.knownSecretLinks ?? [];
+  const bypassBlocked = options?.bypassBlockedLinks ?? [];
+  const requireTraversable = Boolean(options?.requireTraversable);
+  const adj = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!validIds.has(edge.from_location_id) || !validIds.has(edge.to_location_id)) {
+      continue;
+    }
+    if (
+      requireTraversable &&
+      edge.is_blocked &&
+      !overrideMatchesEdge(edge.from_location_id, edge.to_location_id, bypassBlocked)
+    ) {
+      continue;
+    }
+    if (
+      edge.is_secret &&
+      !overrideMatchesEdge(edge.from_location_id, edge.to_location_id, knownSecret)
+    ) {
+      continue;
+    }
+    const list = adj.get(edge.from_location_id);
+    if (list) list.push(edge.to_location_id);
+    else adj.set(edge.from_location_id, [edge.to_location_id]);
+  }
+
+  reachable.add(resolvedStart);
+  const queue: string[] = [resolvedStart];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const nxt of adj.get(cur) ?? []) {
+      if (!reachable.has(nxt)) {
+        reachable.add(nxt);
+        queue.push(nxt);
+      }
+    }
+  }
+  return reachable;
 }

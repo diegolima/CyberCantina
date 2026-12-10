@@ -22,6 +22,11 @@ from app.schemas.character import (
     merge_superseded_turn_ids,
 )
 from app.schemas.turn import CampaignStateBundle
+from app.db.repos.character_routine_helpers import (
+    resolve_character_update_world_and_routine,
+    sanitize_character_default_routine,
+    serialize_character_default_routine,
+)
 from app.db.repos.base import (
     _build_character_version_snapshot,
     _resolve_character_update_world_and_default_loc,
@@ -336,6 +341,10 @@ class CharacterVersionsMixin:
             target_world_id, target_default_loc_id = _resolve_character_update_world_and_default_loc(
                 conn, orig, payload
             )
+            target_default_routine = resolve_character_update_world_and_routine(
+                conn, orig, payload, target_world_id
+            )
+            target_default_routine_json = serialize_character_default_routine(target_default_routine)
             c_owner_row = conn.execute(
                 "SELECT owner_id, seed_key, seed_version, seed_modified, dismissed_seed_version FROM characters WHERE id = ?",
                 (character_id,),
@@ -475,6 +484,8 @@ class CharacterVersionsMixin:
                 char_changed = (
                     target_world_id != orig.world_id
                     or target_default_loc_id != orig.default_starting_location_id
+                    or (target_default_routine.model_dump() if target_default_routine else None)
+                    != (orig.default_routine.model_dump() if orig.default_routine else None)
                     or payload.name != orig.name
                     or payload.tagline != orig.tagline
                     or payload.species != orig.species
@@ -520,7 +531,7 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     UPDATE characters
-                    SET world_id = ?, default_starting_location_id = ?, name = ?, tagline = ?, species = ?, sex = ?, pronouns = ?, age = ?,
+                    SET world_id = ?, default_starting_location_id = ?, default_routine_json = ?, name = ?, tagline = ?, species = ?, sex = ?, pronouns = ?, age = ?,
                         character_bio = ?, physical_appearance = ?, build_and_height = ?, distinctive_features_json = ?,
                         posture = ?, mannerisms_json = ?, modifications_json = ?, visual_aesthetic = ?,
                         personality_traits_json = ?, core_persona = ?, moral_code_json = ?, quirks_flaws_json = ?,
@@ -534,6 +545,7 @@ class CharacterVersionsMixin:
                     (
                         target_world_id,
                         target_default_loc_id,
+                        target_default_routine_json,
                         payload.name,
                         payload.tagline,
                         payload.species,
@@ -579,6 +591,7 @@ class CharacterVersionsMixin:
                     character_id=target_char_id,
                     world_id=target_world_id,
                     default_starting_location_id=target_default_loc_id,
+                    default_routine=target_default_routine,
                     source=payload,
                     physical_appearance=clean_phys,
                     modifications=list(clean_mods),
@@ -613,7 +626,7 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     INSERT INTO characters (
-                        id, owner_id, world_id, default_starting_location_id, name, tagline, species, sex, pronouns, age,
+                        id, owner_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                         character_bio, physical_appearance, build_and_height, distinctive_features_json,
                         posture, mannerisms_json, modifications_json, visual_aesthetic,
                         personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -625,7 +638,7 @@ class CharacterVersionsMixin:
                         pending_deletion, created_at
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -642,6 +655,7 @@ class CharacterVersionsMixin:
                         effective_owner_id,
                         target_world_id,
                         target_default_loc_id,
+                        target_default_routine_json,
                         payload.name,
                         payload.tagline,
                         payload.species,
@@ -700,6 +714,7 @@ class CharacterVersionsMixin:
                     character_id=target_char_id,
                     world_id=target_world_id,
                     default_starting_location_id=target_default_loc_id,
+                    default_routine=target_default_routine,
                     source=payload,
                     physical_appearance=clean_phys,
                     modifications=list(clean_mods),
@@ -943,9 +958,15 @@ class CharacterVersionsMixin:
             restored_default_loc_id = _sanitize_world_character_starting_location_id(
                 conn, snap.world_id, snap.default_starting_location_id
             )
+            restored_default_routine = sanitize_character_default_routine(
+                conn, snap.world_id, snap.default_routine
+            )
+            restored_default_routine_json = serialize_character_default_routine(
+                restored_default_routine
+            )
 
             core_snap_fields = (
-                snap.world_id, restored_default_loc_id, snap.name, snap.tagline, snap.species, snap.sex, snap.pronouns,
+                snap.world_id, restored_default_loc_id, restored_default_routine_json, snap.name, snap.tagline, snap.species, snap.sex, snap.pronouns,
                 snap.age, snap.character_bio, snap.physical_appearance, snap.build_and_height, distinctive_features_json,
                 snap.posture, mannerisms_json, modifications_json, snap.visual_aesthetic, personality_traits_json,
                 snap.core_persona, moral_code_json, quirks_flaws_json, communication_style_json, snap.initial_message,
@@ -963,7 +984,7 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     UPDATE characters
-                    SET world_id = ?, default_starting_location_id = ?, name = ?, tagline = ?, species = ?, sex = ?, pronouns = ?, age = ?,
+                    SET world_id = ?, default_starting_location_id = ?, default_routine_json = ?, name = ?, tagline = ?, species = ?, sex = ?, pronouns = ?, age = ?,
                         character_bio = ?, physical_appearance = ?, build_and_height = ?, distinctive_features_json = ?,
                         posture = ?, mannerisms_json = ?, modifications_json = ?, visual_aesthetic = ?,
                         personality_traits_json = ?, core_persona = ?, moral_code_json = ?, quirks_flaws_json = ?,
@@ -995,7 +1016,7 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     INSERT INTO characters (
-                        id, owner_id, world_id, default_starting_location_id, name, tagline, species, sex, pronouns, age,
+                        id, owner_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                         character_bio, physical_appearance, build_and_height, distinctive_features_json,
                         posture, mannerisms_json, modifications_json, visual_aesthetic,
                         personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -1007,7 +1028,7 @@ class CharacterVersionsMixin:
                         pending_deletion, created_at
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,

@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from app.db.repos.base import format_lore_vector_fields, utc_now_iso
+from app.db.repos.character_routine_helpers import remap_and_prune_character_default_routine
 from app.db.repository import CantinaRepository
 from app.errors import DomainBadRequestError
 from app.db.seed import (
@@ -153,6 +154,35 @@ def _load_char_start_location_ids_by_name(conn: Any, world_id: str) -> dict[str,
     return {str(r["name"]).strip().casefold(): str(r["id"]) for r in rows if r["name"]}
 
 
+def _load_all_base_location_ids_by_name(conn: Any, world_id: str) -> dict[str, str]:
+    """Build normalized-name -> location_id map for all base locations in world_id."""
+    rows = conn.execute(
+        """
+        SELECT id, name
+        FROM location_nodes
+        WHERE world_id = ?
+          AND created_at_turn_id IS NULL
+          AND superseded_at_turn_id IS NULL
+        """,
+        (world_id,),
+    ).fetchall()
+    return {str(r["name"]).strip().casefold(): str(r["id"]) for r in rows if r["name"]}
+
+
+def _load_base_edge_pairs_for_world(conn: Any, world_id: str) -> set[tuple[str, str]]:
+    rows = conn.execute(
+        """
+        SELECT from_location_id, to_location_id
+        FROM location_edges
+        WHERE world_id = ?
+          AND created_at_turn_id IS NULL
+          AND superseded_at_turn_id IS NULL
+        """,
+        (world_id,),
+    ).fetchall()
+    return {(str(r["from_location_id"]), str(r["to_location_id"])) for r in rows}
+
+
 def _remap_characters_for_updated_world(
     conn: Any,
     char_rows: list[Any],
@@ -162,14 +192,49 @@ def _remap_characters_for_updated_world(
     *,
     old_loc_name_by_id: dict[str, str] | None = None,
     new_char_start_by_name: dict[str, str] | None = None,
+    new_loc_id_by_name: dict[str, str] | None = None,
     loc_id_remap: dict[str, str] | None = None,
     valid_char_start_ids: set[str] | None = None,
+    valid_loc_ids: set[str] | None = None,
+    valid_edge_pairs: set[tuple[str, str]] | None = None,
 ) -> None:
-    """Re-link characters to target_world_id and remap artifact lore_ids and default starting locations."""
+    """Re-link characters to target_world_id and remap artifact lore_ids, default spawns, and default routines."""
+    resolved_valid_loc_ids = valid_loc_ids
+    if resolved_valid_loc_ids is None:
+        if loc_id_remap is not None:
+            resolved_valid_loc_ids = set(loc_id_remap.values())
+        elif new_loc_id_by_name is not None:
+            resolved_valid_loc_ids = set(new_loc_id_by_name.values())
+        else:
+            resolved_valid_loc_ids = {
+                str(r["id"])
+                for r in conn.execute(
+                    "SELECT id FROM location_nodes WHERE world_id = ? AND created_at_turn_id IS NULL AND superseded_at_turn_id IS NULL",
+                    (target_world_id,),
+                ).fetchall()
+            }
+    resolved_edge_pairs = (
+        valid_edge_pairs
+        if valid_edge_pairs is not None
+        else _load_base_edge_pairs_for_world(conn, target_world_id)
+    )
     for cr in char_rows:
         cid = str(cr["id"])
         cr_keys = cr.keys()
         old_default_loc = cr["default_starting_location_id"] if "default_starting_location_id" in cr_keys else None
+        old_default_routine = cr["default_routine_json"] if "default_routine_json" in cr_keys else None
+        next_default_routine = (
+            remap_and_prune_character_default_routine(
+                old_default_routine,
+                valid_loc_ids=resolved_valid_loc_ids,
+                valid_edge_pairs=resolved_edge_pairs,
+                loc_id_map=loc_id_remap,
+                old_loc_name_by_id=old_loc_name_by_id,
+                new_loc_id_by_name=new_loc_id_by_name,
+            )
+            if old_default_routine
+            else None
+        )
         if old_default_loc:
             if loc_id_remap is not None:
                 mapped_loc = loc_id_remap.get(str(old_default_loc))
@@ -184,8 +249,13 @@ def _remap_characters_for_updated_world(
             else:
                 next_default_loc = None
             conn.execute(
-                "UPDATE characters SET world_id = ?, default_starting_location_id = ? WHERE id = ?",
-                (target_world_id, next_default_loc, cid),
+                "UPDATE characters SET world_id = ?, default_starting_location_id = ?, default_routine_json = ? WHERE id = ?",
+                (target_world_id, next_default_loc, next_default_routine, cid),
+            )
+        elif old_default_routine is not None:
+            conn.execute(
+                "UPDATE characters SET world_id = ?, default_routine_json = ? WHERE id = ?",
+                (target_world_id, next_default_routine, cid),
             )
         else:
             conn.execute(
@@ -620,7 +690,7 @@ def update_seeded_world_for_user(
         }
         linked_chars = conn.execute(
             """
-            SELECT id, seed_key, seed_modified, default_starting_location_id, equipped_json, inventory_json
+            SELECT id, seed_key, seed_modified, default_starting_location_id, default_routine_json, equipped_json, inventory_json
             FROM characters
             WHERE world_id = ? AND pending_deletion = 0
             """,
@@ -709,6 +779,7 @@ def update_seeded_world_for_user(
             )
             _, new_artifact_by_title = _load_artifact_lore_maps(conn, target_world_id)
             new_char_start_by_name = _load_char_start_location_ids_by_name(conn, target_world_id)
+            new_loc_id_by_name = _load_all_base_location_ids_by_name(conn, target_world_id)
             _remap_characters_for_updated_world(
                 conn,
                 linked_chars,
@@ -717,6 +788,7 @@ def update_seeded_world_for_user(
                 new_artifact_by_title,
                 old_loc_name_by_id=old_loc_name_by_id,
                 new_char_start_by_name=new_char_start_by_name,
+                new_loc_id_by_name=new_loc_id_by_name,
             )
         else:
             # mode == "copy_and_update"
@@ -792,6 +864,7 @@ def update_seeded_world_for_user(
             )
             _, new_artifact_by_title = _load_artifact_lore_maps(conn, target_world_id)
             new_char_start_by_name = _load_char_start_location_ids_by_name(conn, target_world_id)
+            new_loc_id_by_name = _load_all_base_location_ids_by_name(conn, target_world_id)
             _remap_characters_for_updated_world(
                 conn,
                 unmodified_seeded_chars,
@@ -800,6 +873,7 @@ def update_seeded_world_for_user(
                 new_artifact_by_title,
                 old_loc_name_by_id=old_loc_name_by_id,
                 new_char_start_by_name=new_char_start_by_name,
+                new_loc_id_by_name=new_loc_id_by_name,
             )
 
         conn.commit()

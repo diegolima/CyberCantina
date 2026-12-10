@@ -34,6 +34,7 @@ import { getEntityPrimaryImage } from "../../utils/entityImages";
 import {
   computeContinuousStayInfo,
   getEligibleAddCharacters,
+  isCharEligibleForDefaultRoutine,
 } from "../../utils/midCampaignCharacter";
 import { computeNonSecretReachableLocationIds } from "../../utils/movementHelpers";
 import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
@@ -198,8 +199,14 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
   const [activePlan, setActivePlan] = useState<string>(
     resolvedInitialChar?.baseline_psyche?.default_plan ?? ""
   );
-  const [assignMovementPlan, setAssignMovementPlan] = useState<boolean>(
-    defaultAssignMovementPlan
+  const campaignWorldId = bundle.campaign.world_id;
+  const worldTimestamp = worldState?.world_timestamp;
+  const [applyDefaultRoutine, setApplyDefaultRoutine] = useState<boolean>(() =>
+    isCharEligibleForDefaultRoutine(resolvedInitialChar, campaignWorldId, worldTimestamp)
+  );
+  const [assignMovementPlan, setAssignMovementPlan] = useState<boolean>(() =>
+    defaultAssignMovementPlan &&
+    !isCharEligibleForDefaultRoutine(resolvedInitialChar, campaignWorldId, worldTimestamp)
   );
   const [draftMovementPlan, setDraftMovementPlan] =
     useState<MovementPlanUpdatePayload | null>(null);
@@ -212,6 +219,16 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
     setArcObjectiveDeadline(obj?.summary ? obj?.deadline_cue ?? "" : "");
     setActiveWant(char?.baseline_psyche?.default_want ?? "");
     setActivePlan(char?.baseline_psyche?.default_plan ?? "");
+    const eligible = isCharEligibleForDefaultRoutine(
+      char,
+      campaignWorldId,
+      worldTimestamp
+    );
+    setApplyDefaultRoutine(eligible);
+    if (eligible) {
+      setAssignMovementPlan(false);
+      setDraftMovementPlan(null);
+    }
   };
 
   useEffect(() => {
@@ -224,8 +241,18 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
     setLocationId(defaultLocationId);
     setEntryMode("arrived");
     setCustomizeOpen(defaultCustomizeOpen);
-    prefillFromCharacter(resolvedInitialChar);
-    setAssignMovementPlan(defaultAssignMovementPlan);
+    const obj = resolvedInitialChar?.baseline_psyche?.default_objective;
+    setArcObjectiveSummary(obj?.summary ?? "");
+    setArcObjectiveDeadline(obj?.summary ? obj?.deadline_cue ?? "" : "");
+    setActiveWant(resolvedInitialChar?.baseline_psyche?.default_want ?? "");
+    setActivePlan(resolvedInitialChar?.baseline_psyche?.default_plan ?? "");
+    const eligible = isCharEligibleForDefaultRoutine(
+      resolvedInitialChar,
+      campaignWorldId,
+      worldTimestamp
+    );
+    setApplyDefaultRoutine(eligible);
+    setAssignMovementPlan(defaultAssignMovementPlan && !eligible);
     setDraftMovementPlan(null);
     setSubmitError(null);
   }, [
@@ -235,6 +262,8 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
     defaultLocationId,
     defaultCustomizeOpen,
     defaultAssignMovementPlan,
+    campaignWorldId,
+    worldTimestamp,
   ]);
 
   const effectiveWorldFilter = resolveEffectiveWorldFilter(
@@ -277,6 +306,11 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
   const isFirstPerson =
     bundle.campaign.world_settings?.narrative_voice === "first_person";
   const disabledAll = isMutatingLocked || submitting;
+  const hasEligibleDefaultRoutine = isCharEligibleForDefaultRoutine(
+    selectedCharacter,
+    campaignWorldId,
+    worldTimestamp
+  );
   const hasInvalidDraftPlan =
     !isSameRoom && assignMovementPlan && !draftMovementPlan;
 
@@ -303,6 +337,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
     const trimmedObjective = arcObjectiveSummary.trim();
     const trimmedDeadline = trimmedObjective ? arcObjectiveDeadline.trim() : "";
 
+    const useCustomPlan = !isSameRoom && assignMovementPlan;
     const payload: AddCampaignCharacterPayload = {
       character_id: selectedCharacter.id,
       location_id: locationId,
@@ -311,7 +346,8 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
       arc_objective_deadline: trimmedDeadline || null,
       active_want: activeWant.trim() || null,
       active_plan: activePlan.trim() || null,
-      movement_plan: !isSameRoom && assignMovementPlan ? draftMovementPlan : null,
+      movement_plan: useCustomPlan ? draftMovementPlan : null,
+      apply_default_routine: hasEligibleDefaultRoutine && applyDefaultRoutine && !useCustomPlan,
     };
 
     setSubmitting(true);
@@ -549,6 +585,32 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                 </div>
               )}
 
+              {hasEligibleDefaultRoutine && selectedCharacter && (
+                <label className="add-char-checkbox-row" style={{ marginTop: 6 }}>
+                  <input
+                    type="checkbox"
+                    checked={applyDefaultRoutine}
+                    disabled={disabledAll}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setApplyDefaultRoutine(checked);
+                      if (checked) {
+                        setAssignMovementPlan(false);
+                        setDraftMovementPlan(null);
+                      }
+                    }}
+                  />
+                  <span>
+                    Apply character&apos;s default daily routine (
+                    {selectedCharacter.default_routine!.routine_entries.length}{" "}
+                    {selectedCharacter.default_routine!.routine_entries.length === 1
+                      ? "stop"
+                      : "stops"}
+                    ){isSameRoom ? " — starts paused in current scene" : ""}
+                  </span>
+                </label>
+              )}
+
               {isFirstPerson && (
                 <div className="add-char-pov-note">
                   <Info size={13} style={{ flexShrink: 0 }} />
@@ -640,7 +702,9 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setAssignMovementPlan(checked);
-                            if (!checked) {
+                            if (checked) {
+                              setApplyDefaultRoutine(false);
+                            } else {
                               setDraftMovementPlan(null);
                             }
                           }}

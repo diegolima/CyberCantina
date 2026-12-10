@@ -417,6 +417,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0003_lore_event_timestamp.py` | Add event_timestamp to lore_nodes and backfill legacy Major Event titles/records. |
 | `backend/app/db/migrations/versions/m0004_workspace_gm_messages.py` | Create workspace_gm_messages table for out-of-campaign Workspace Neuromancer. |
 | `backend/app/db/migrations/versions/m0005_character_default_starting_location.py` | Add default_starting_location_id column to characters. |
+| `backend/app/db/migrations/versions/m0006_character_default_routine.py` | Add default_routine_json column to characters. |
 
 #### `app.db.repos`
 
@@ -433,6 +434,7 @@ erDiagram
 | `backend/app/db/repos/campaign_lore_items/persona_items.py` | Campaign player persona inventory item add/equip/unequip/update/remove mixin. |
 | `backend/app/db/repos/campaign_lore_items/props.py` | Campaign location prop overrides, reveal toggles, and inventory transfers. |
 | `backend/app/db/repos/campaign_map_update.py` | Campaign full map bulk update and spatial synchronization. |
+| `backend/app/db/repos/campaign_routine_helpers.py` | Campaign creation and mid-campaign character routine validation/building helpers. |
 | `backend/app/db/repos/campaign_spatial/__init__.py` | Campaign spatial repository mixins compatibility facade. |
 | `backend/app/db/repos/campaign_spatial/edges.py` | Campaign linked-location creation and branch-safe edge CRUD mixin. |
 | `backend/app/db/repos/campaign_spatial/hydration.py` | Campaign spatial overrides, Clerk location mutations, and SQLite row mappers. |
@@ -441,6 +443,7 @@ erDiagram
 | `backend/app/db/repos/campaign_spatial/plan_merge.py` | Pure helper functions for merging and validating layered MovementPlan updates. |
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
 | `backend/app/db/repos/chapters.py` | Compatibility shim preserving ``ChapterBoundaryConflictError`` import path. |
+| `backend/app/db/repos/character_routine_helpers.py` | Validation, serialization, and remapping helpers for character default routines. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
@@ -1082,6 +1085,7 @@ erDiagram
 | :--- |
 | `frontend/src/components/character/CharacterAppearanceTab.tsx` |
 | `frontend/src/components/character/CharacterBaseTab.tsx` |
+| `frontend/src/components/character/CharacterDefaultRoutineSection.tsx` |
 | `frontend/src/components/character/CharacterInspectorModal.tsx` |
 | `frontend/src/components/character/CharacterInventoryTab.tsx` |
 | `frontend/src/components/character/CharacterMediaTab.tsx` |
@@ -1089,6 +1093,7 @@ erDiagram
 | `frontend/src/components/character/CharacterPersonalityTab.tsx` |
 | `frontend/src/components/character/CharacterUnsupportedTab.tsx` |
 | `frontend/src/components/character/CharacterVoiceTab.tsx` |
+| `frontend/src/components/character/characterInspectorHelpers.ts` |
 | `frontend/src/components/character/characterMediaUtils.ts` |
 | `frontend/src/components/character/index.ts` |
 | `frontend/src/components/character/unsupportedFields.ts` |
@@ -1266,6 +1271,7 @@ erDiagram
 | `frontend/src/components/newCampaign/NewCampaignSetupSteps.tsx` |
 | `frontend/src/components/newCampaign/NewCampaignSoloRow.tsx` |
 | `frontend/src/components/newCampaign/newCampaignInitializers.ts` |
+| `frontend/src/components/newCampaign/step3RoutineHelpers.ts` |
 | `frontend/src/components/newCampaign/useNewCampaignState.ts` |
 
 #### `components/party`

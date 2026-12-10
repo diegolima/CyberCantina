@@ -11,7 +11,12 @@ import type {
   WorldviewProfile,
 } from "./affective";
 import type { ChoiceComplianceOutcome } from "./mechanics";
-import type { MovementPlan, PartyInviteDecision, TravelIntent } from "./party";
+import type {
+  CharacterDefaultRoutineSpec,
+  MovementPlan,
+  PartyInviteDecision,
+  TravelIntent,
+} from "./party";
 import type { PersonaKnowledgeProvenance } from "./persona";
 import type { PhysicalStance } from "./physical";
 import type { WorldWizardDraft } from "./world";
@@ -219,6 +224,7 @@ export const BASELINE_MOOD_PRESETS: MoodPreset[] = [
 export interface CharacterWizardDraft {
   name: string;
   default_starting_location_id?: string | null;
+  default_routine?: CharacterDefaultRoutineSpec | null;
   tagline: string;
   character_bio?: string;
   physical_appearance?: string;

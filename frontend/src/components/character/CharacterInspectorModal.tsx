@@ -9,16 +9,22 @@ import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import { CharacterBaseTab, CharacterAppearanceTab, CharacterPersonalityTab, CharacterVoiceTab, CharacterUnsupportedTab, CharacterBaseData, CharacterAppearanceData, CharacterPersonalityData, CharacterVoiceData, appendLegacyBio, buildUnsupportedFieldsState, filterRemainingUnsupportedFields, mergeUniqueDistinctiveFeatures } from ".";
 import type {
   AppSettings,
+  CharacterDefaultRoutineSpec,
   CharacterRecord,
   CharacterVersionSummary,
   GalleryImage,
-  ItemFlag,
   ItemInstance,
   MemoryShard,
   VoiceAnchor,
   WorldRecord,
 } from "../../types";
-import { hasItemFlag, normalizeItemList } from "../../types";
+import { normalizeItemList } from "../../types";
+import {
+  sanitizeDefaultRoutineForSave,
+  sanitizeDefaultStartingLocationForSave,
+  sanitizeInspectorItemsForSave,
+  unlinkForeignArtifactsForWorld,
+} from "./characterInspectorHelpers";
 import { CharacterMemoriesTab } from "./CharacterMemoriesTab";
 import { CharacterInventoryTab } from "./CharacterInventoryTab";
 import { CharacterMediaTab } from "./CharacterMediaTab";
@@ -67,6 +73,9 @@ export const CharacterInspectorModal: React.FC<
   const [worldId, setWorldId] = useState<string>(character.world_id ?? "");
   const [defaultStartingLocationId, setDefaultStartingLocationId] = useState<string>(
     character.default_starting_location_id ?? ""
+  );
+  const [defaultRoutine, setDefaultRoutine] = useState<CharacterDefaultRoutineSpec | null>(
+    character.default_routine ?? null
   );
   const [characterBio, setCharacterBio] = useState(character.character_bio ?? "");
   const [species, setSpecies] = useState(character.species ?? "Human");
@@ -204,6 +213,49 @@ export const CharacterInspectorModal: React.FC<
       .catch((err) => console.warn("Failed to load versions", err));
   }, [characterId]);
 
+  const applyCharacterSnapshotFields = (
+    snap: CharacterRecord,
+    fallbackMedia?: { portraits: Record<string, string>; gallery: GalleryImage[] }
+  ) => {
+    setName(snap.name);
+    setTagline(snap.tagline);
+    setWorldId(snap.world_id ?? "");
+    setDefaultStartingLocationId(snap.default_starting_location_id ?? "");
+    setDefaultRoutine(snap.default_routine ?? null);
+    setCharacterBio(snap.character_bio ?? "");
+    setSpecies(snap.species ?? "Human");
+    setSex(snap.sex ?? "");
+    setPronouns(snap.pronouns ?? "");
+    setAge(snap.age ?? "");
+    setBuildAndHeight(snap.build_and_height ?? "");
+    setDistinctiveFeatures(snap.distinctive_features ?? []);
+    const nextUnsupported = buildUnsupportedFieldsState(snap);
+    setUnsupportedFields(nextUnsupported);
+    setStagedUnsupportedDeletes(new Set());
+    if (activeTab === "unsupported" && Object.keys(nextUnsupported).length === 0) {
+      setActiveTab("base");
+    }
+    setPosture(snap.posture ?? "");
+    setMannerisms(snap.mannerisms ?? []);
+    setVisualAesthetic(snap.visual_aesthetic ?? "");
+    setPersonalityTraits(snap.personality_traits ?? []);
+    setCorePersona(snap.core_persona);
+    setMoralCode(snap.moral_code ?? []);
+    setQuirksFlaws(snap.quirks_flaws ?? []);
+    setCommunicationStyle(snap.communication_style ?? []);
+    setInitialMessage(snap.initial_message ?? "");
+    setEquipped(normalizeItemList(snap.equipped));
+    setInventory(normalizeItemList(snap.inventory));
+    setBaselinePsyche({ ...snap.baseline_psyche });
+    setVoiceAnchors(snap.voice_anchors.map((v) => ({ ...v })));
+    setMemoryShards(snap.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] })));
+    setTags(snap.tags ?? []);
+    setCreator(snap.creator ?? "");
+    setCreatorNotes(snap.creator_notes ?? "");
+    setPortraits(snap.portraits ?? fallbackMedia?.portraits ?? {});
+    setGallery(snap.gallery ?? fallbackMedia?.gallery ?? []);
+  };
+
   const handleSelectVersion = async (targetVer: number) => {
     if (isDirty) {
       if (!window.confirm("You have unsaved changes. Discard them to inspect a different version?")) {
@@ -216,42 +268,7 @@ export const CharacterInspectorModal: React.FC<
       setSelectedVersion(version);
       setHistoricalData(null);
       setIsDirty(false);
-      setName(latestCharacter.name);
-      setTagline(latestCharacter.tagline);
-      setWorldId(latestCharacter.world_id ?? "");
-      setDefaultStartingLocationId(latestCharacter.default_starting_location_id ?? "");
-      setCharacterBio(latestCharacter.character_bio ?? "");
-      setSpecies(latestCharacter.species ?? "Human");
-      setSex(latestCharacter.sex ?? "");
-      setPronouns(latestCharacter.pronouns ?? "");
-      setAge(latestCharacter.age ?? "");
-      setBuildAndHeight(latestCharacter.build_and_height ?? "");
-      setDistinctiveFeatures(latestCharacter.distinctive_features ?? []);
-      const nextUnsupported = buildUnsupportedFieldsState(latestCharacter);
-      setUnsupportedFields(nextUnsupported);
-      setStagedUnsupportedDeletes(new Set());
-      if (activeTab === "unsupported" && Object.keys(nextUnsupported).length === 0) {
-        setActiveTab("base");
-      }
-      setPosture(latestCharacter.posture ?? "");
-      setMannerisms(latestCharacter.mannerisms ?? []);
-      setVisualAesthetic(latestCharacter.visual_aesthetic ?? "");
-      setPersonalityTraits(latestCharacter.personality_traits ?? []);
-      setCorePersona(latestCharacter.core_persona);
-      setMoralCode(latestCharacter.moral_code ?? []);
-      setQuirksFlaws(latestCharacter.quirks_flaws ?? []);
-      setCommunicationStyle(latestCharacter.communication_style ?? []);
-      setInitialMessage(latestCharacter.initial_message ?? "");
-      setEquipped(normalizeItemList(latestCharacter.equipped));
-      setInventory(normalizeItemList(latestCharacter.inventory));
-      setBaselinePsyche({ ...latestCharacter.baseline_psyche });
-      setVoiceAnchors(latestCharacter.voice_anchors.map((v) => ({ ...v })));
-      setMemoryShards(latestCharacter.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] })));
-      setTags(latestCharacter.tags ?? []);
-      setCreator(latestCharacter.creator ?? "");
-      setCreatorNotes(latestCharacter.creator_notes ?? "");
-      setPortraits(latestCharacter.portraits ?? {});
-      setGallery(latestCharacter.gallery ?? []);
+      applyCharacterSnapshotFields(latestCharacter);
       return;
     }
 
@@ -263,42 +280,10 @@ export const CharacterInspectorModal: React.FC<
       setSelectedVersion(targetVer);
       setViewingHistory(true);
       setIsDirty(false);
-      setName(snap.name);
-      setTagline(snap.tagline);
-      setWorldId(snap.world_id ?? "");
-      setDefaultStartingLocationId(snap.default_starting_location_id ?? "");
-      setCharacterBio(snap.character_bio ?? "");
-      setSpecies(snap.species ?? "Human");
-      setSex(snap.sex ?? "");
-      setPronouns(snap.pronouns ?? "");
-      setAge(snap.age ?? "");
-      setBuildAndHeight(snap.build_and_height ?? "");
-      setDistinctiveFeatures(snap.distinctive_features ?? []);
-      const snapUnsupported = buildUnsupportedFieldsState(snap);
-      setUnsupportedFields(snapUnsupported);
-      setStagedUnsupportedDeletes(new Set());
-      if (activeTab === "unsupported" && Object.keys(snapUnsupported).length === 0) {
-        setActiveTab("base");
-      }
-      setPosture(snap.posture ?? "");
-      setMannerisms(snap.mannerisms ?? []);
-      setVisualAesthetic(snap.visual_aesthetic ?? "");
-      setPersonalityTraits(snap.personality_traits ?? []);
-      setCorePersona(snap.core_persona);
-      setMoralCode(snap.moral_code ?? []);
-      setQuirksFlaws(snap.quirks_flaws ?? []);
-      setCommunicationStyle(snap.communication_style ?? []);
-      setInitialMessage(snap.initial_message ?? "");
-      setEquipped(normalizeItemList(snap.equipped));
-      setInventory(normalizeItemList(snap.inventory));
-      setBaselinePsyche({ ...snap.baseline_psyche });
-      setVoiceAnchors(snap.voice_anchors.map((v) => ({ ...v })));
-      setMemoryShards(snap.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] })));
-      setTags(snap.tags ?? []);
-      setCreator(snap.creator ?? "");
-      setCreatorNotes(snap.creator_notes ?? "");
-      setPortraits(snap.portraits ?? latestCharacter.portraits ?? {});
-      setGallery(snap.gallery ?? latestCharacter.gallery ?? []);
+      applyCharacterSnapshotFields(snap, {
+        portraits: latestCharacter.portraits ?? {},
+        gallery: latestCharacter.gallery ?? [],
+      });
     } catch (err) {
       setError(`Failed to fetch version ${targetVer}: ${String(err)}`);
     } finally {
@@ -324,43 +309,7 @@ export const CharacterInspectorModal: React.FC<
       setViewingHistory(false);
       setHistoricalData(null);
       setIsDirty(false);
-
-      setName(updated.name);
-      setTagline(updated.tagline);
-      setWorldId(updated.world_id ?? "");
-      setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
-      setCharacterBio(updated.character_bio ?? "");
-      setSpecies(updated.species ?? "Human");
-      setSex(updated.sex ?? "");
-      setPronouns(updated.pronouns ?? "");
-      setAge(updated.age ?? "");
-      setBuildAndHeight(updated.build_and_height ?? "");
-      setDistinctiveFeatures(updated.distinctive_features ?? []);
-      const restoredUnsupported = buildUnsupportedFieldsState(updated);
-      setUnsupportedFields(restoredUnsupported);
-      setStagedUnsupportedDeletes(new Set());
-      if (activeTab === "unsupported" && Object.keys(restoredUnsupported).length === 0) {
-        setActiveTab("base");
-      }
-      setPosture(updated.posture ?? "");
-      setMannerisms(updated.mannerisms ?? []);
-      setVisualAesthetic(updated.visual_aesthetic ?? "");
-      setPersonalityTraits(updated.personality_traits ?? []);
-      setCorePersona(updated.core_persona);
-      setMoralCode(updated.moral_code ?? []);
-      setQuirksFlaws(updated.quirks_flaws ?? []);
-      setCommunicationStyle(updated.communication_style ?? []);
-      setInitialMessage(updated.initial_message ?? "");
-      setEquipped(normalizeItemList(updated.equipped));
-      setInventory(normalizeItemList(updated.inventory));
-      setBaselinePsyche({ ...updated.baseline_psyche });
-      setVoiceAnchors(updated.voice_anchors.map((v) => ({ ...v })));
-      setMemoryShards(updated.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] })));
-      setTags(updated.tags ?? []);
-      setCreator(updated.creator ?? "");
-      setCreatorNotes(updated.creator_notes ?? "");
-      setPortraits(updated.portraits ?? {});
-      setGallery(updated.gallery ?? []);
+      applyCharacterSnapshotFields(updated);
 
       const nextVersions = await api.listCharacterVersions(updated.id);
       setVersions(nextVersions);
@@ -386,33 +335,12 @@ export const CharacterInspectorModal: React.FC<
     selectedWorldArtifacts.map((ln) => [ln.id, ln.title])
   );
 
-  const sanitizeItemsForSave = (list: ItemInstance[]): ItemInstance[] =>
-    list
-      .map((it) => {
-        const cleanName = it.name.trim();
-        const validArtifact =
-          hasItemFlag(it, "artifact") &&
-          Boolean(it.lore_id) &&
-          selectedWorldArtifactIds.has(it.lore_id as string);
-        const cleanFlags: ItemFlag[] = [];
-        if (hasItemFlag(it, "permanent")) cleanFlags.push("permanent");
-        if (validArtifact) cleanFlags.push("artifact");
-        return {
-          ...it,
-          name: cleanName,
-          note: (it.note ?? "").trim().slice(0, 300),
-          flags: cleanFlags,
-          lore_id: validArtifact ? it.lore_id ?? null : null,
-        };
-      })
-      .filter((it) => it.name.length > 0);
-
   const handleSave = async () => {
     setSaving(true);
     setError(null);
     try {
-      const cleanEquipped = sanitizeItemsForSave(equipped);
-      const cleanInventory = sanitizeItemsForSave(inventory);
+      const cleanEquipped = sanitizeInspectorItemsForSave(equipped, selectedWorldArtifactIds);
+      const cleanInventory = sanitizeInspectorItemsForSave(inventory, selectedWorldArtifactIds);
       const remainingUnsupported = filterRemainingUnsupportedFields(
         unsupportedFields,
         stagedUnsupportedDeletes
@@ -449,12 +377,17 @@ export const CharacterInspectorModal: React.FC<
         portraits: portraits,
         gallery: gallery,
         world_id: worldId || null,
-        default_starting_location_id: defaultStartingLocationId && selectedWorldObj?.locations.some((loc) => loc.id === defaultStartingLocationId && Boolean(loc.is_character_starting_location) && !loc.is_starting_location) ? defaultStartingLocationId : null,
+        default_starting_location_id: sanitizeDefaultStartingLocationForSave(
+          defaultStartingLocationId,
+          selectedWorldObj
+        ),
+        default_routine: sanitizeDefaultRoutineForSave(defaultRoutine, selectedWorldObj),
         unsupported_fields: remainingUnsupported,
       });
       setLatestCharacter(updated);
       setCharacterId(updated.id);
       setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
+      setDefaultRoutine(updated.default_routine ?? null);
       setPortraits(updated.portraits ?? {});
       setGallery(updated.gallery ?? []);
       setEquipped(normalizeItemList(updated.equipped));
@@ -495,29 +428,21 @@ export const CharacterInspectorModal: React.FC<
     if (updated.default_starting_location_id !== undefined) {
       setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
     }
+    if (updated.default_routine !== undefined) {
+      setDefaultRoutine(updated.default_routine ?? null);
+    }
     if (updated.world_id !== undefined) {
       const nextWorldId = updated.world_id;
       const nextWorld = worlds.find((w) => w.id === nextWorldId);
-      const nextArtIds = new Set(
-        (nextWorld?.lore_nodes ?? [])
-          .filter((ln) => ln.category === "artifact" && !ln.location_id)
-          .map((ln) => ln.id)
-      );
-      const unlinkForeignArtifacts = (items: ItemInstance[]): ItemInstance[] =>
-        items.map((it) => {
-          if (it.lore_id && nextArtIds.has(it.lore_id)) return it;
-          return {
-            ...it,
-            flags: it.flags.filter((f) => f !== "artifact"),
-            lore_id: null,
-          };
-        });
       setWorldId(nextWorldId ?? "");
       if ((nextWorldId ?? "") !== worldId || updated.default_starting_location_id === null) {
         setDefaultStartingLocationId("");
       }
-      setEquipped((prev) => unlinkForeignArtifacts(prev));
-      setInventory((prev) => unlinkForeignArtifacts(prev));
+      if ((nextWorldId ?? "") !== worldId || updated.default_routine === null) {
+        setDefaultRoutine(null);
+      }
+      setEquipped((prev) => unlinkForeignArtifactsForWorld(prev, nextWorld));
+      setInventory((prev) => unlinkForeignArtifactsForWorld(prev, nextWorld));
     }
   };
 
@@ -865,11 +790,13 @@ export const CharacterInspectorModal: React.FC<
             </div>
 
             <CharacterBaseTab
+              characterId={characterId}
               data={{
                 name,
                 tagline,
                 world_id: worldId,
                 default_starting_location_id: defaultStartingLocationId || null,
+                default_routine: defaultRoutine,
                 character_bio: characterBio,
                 species,
                 sex,

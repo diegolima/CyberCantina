@@ -12,6 +12,10 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.db.repos.base import _sanitize_world_character_starting_location_id
+from app.db.repos.character_routine_helpers import (
+    remap_and_prune_character_default_routine,
+    parse_character_default_routine_json,
+)
 from app.db.repos.media_assets import build_asset_url
 from app.db.repository import CantinaRepository, utc_now_iso
 from app.dependencies import (
@@ -353,6 +357,48 @@ def _resolve_imported_default_starting_location_id(
         conn.close()
 
 
+def _resolve_imported_default_routine(
+    repo: CantinaRepository,
+    new_world_id: str | None,
+    raw_routine: Any,
+    id_remap: dict[str, str],
+) -> Any:
+    """Remap and prune an imported character's default_routine against the imported world."""
+    if not new_world_id or not raw_routine:
+        return None
+    conn = repo._connect()
+    try:
+        valid_loc_ids = {
+            str(r["id"])
+            for r in conn.execute(
+                """
+                SELECT id FROM location_nodes
+                WHERE world_id = ? AND created_at_turn_id IS NULL AND superseded_at_turn_id IS NULL
+                """,
+                (new_world_id,),
+            ).fetchall()
+        }
+        valid_edge_pairs = {
+            (str(r["from_location_id"]), str(r["to_location_id"]))
+            for r in conn.execute(
+                """
+                SELECT from_location_id, to_location_id FROM location_edges
+                WHERE world_id = ? AND created_at_turn_id IS NULL AND superseded_at_turn_id IS NULL
+                """,
+                (new_world_id,),
+            ).fetchall()
+        }
+    finally:
+        conn.close()
+    remapped_json = remap_and_prune_character_default_routine(
+        raw_routine,
+        valid_loc_ids=valid_loc_ids,
+        valid_edge_pairs=valid_edge_pairs,
+        loc_id_map=id_remap,
+    )
+    return parse_character_default_routine_json(remapped_json)
+
+
 def _ingest_single_character(
     repo: CantinaRepository,
     zf: zipfile.ZipFile,
@@ -467,6 +513,7 @@ def _ingest_single_character(
     draft = CharacterWizardDraft(
         name=final_name,
         default_starting_location_id=clean_default_loc_id,
+        default_routine=_resolve_imported_default_routine(repo, new_world_id, c.get("default_routine"), id_remap),
         tagline=c.get("tagline") or "",
         character_bio=c.get("character_bio") or "",
         physical_appearance="",

@@ -246,15 +246,51 @@ def _collapse_consecutive_route_stops(stops: list[RouteStop]) -> list[RouteStop]
     return collapsed[:64]
 
 
+def _dedupe_schema_link_overrides(
+    overrides: Sequence[MovementLinkOverride],
+) -> list[MovementLinkOverride]:
+    seen: set[tuple[str, str, bool]] = set()
+    out: list[MovementLinkOverride] = []
+    for ov in overrides:
+        if ov.from_location_id == ov.to_location_id:
+            continue
+        key = (ov.from_location_id, ov.to_location_id, bool(ov.bidirectional))
+        if key not in seen:
+            seen.add(key)
+            out.append(ov)
+    return out
+
+
 class StartingRoutineSpec(BaseModel):
     """Campaign-creation Mode 2 routine configuration for a solo character or starting NPC party."""
 
     routine_entries: list[RoutineEntry] = Field(min_length=1, max_length=48)
     unit_speed_modifier: float = Field(default=1.0, ge=0.25, le=10.0)
+    inherit_default_link_overrides: bool = False
 
     @model_validator(mode="after")
     def _validate_and_sort(self) -> StartingRoutineSpec:
         self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
+        return self
+
+
+class CharacterDefaultRoutineSpec(BaseModel):
+    """World-scoped default daily/weekly clock routine stored on a CharacterRecord."""
+
+    routine_entries: list[RoutineEntry] = Field(min_length=1, max_length=48)
+    unit_speed_modifier: float = Field(
+        default=1.0,
+        ge=MIN_UNIT_SPEED_MODIFIER,
+        le=MAX_UNIT_SPEED_MODIFIER,
+    )
+    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+
+    @model_validator(mode="after")
+    def _validate_and_normalize(self) -> CharacterDefaultRoutineSpec:
+        self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
+        self.known_secret_links = _dedupe_schema_link_overrides(self.known_secret_links)
+        self.bypass_blocked_links = _dedupe_schema_link_overrides(self.bypass_blocked_links)
         return self
 
 
@@ -620,6 +656,9 @@ class MovementPlanSuggestRequest(BaseModel):
     preferred_mode: MovementPlanMode | None = None
     preferred_layer: Literal["routine", "route"] | None = None
     hint: str | None = Field(default=None, max_length=300)
+    character_summary: str | None = Field(default=None, max_length=600)
+    known_secret_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(default_factory=list, max_length=64)
 
 
 class MovementPlanSuggestResponse(BaseModel):

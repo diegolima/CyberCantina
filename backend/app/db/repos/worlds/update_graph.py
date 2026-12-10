@@ -12,6 +12,7 @@ from app.db.repos.base import (
     _remap_character_items_for_world_update,
     format_lore_vector_fields,
 )
+from app.db.repos.character_routine_helpers import remap_and_prune_character_default_routine
 from app.db.repos.worlds.read import _world_payload_differs
 from app.db.vector_store import current_embedding_fingerprint
 from app.schemas.world import (
@@ -294,15 +295,18 @@ class WorldsUpdateGraphMixin:
         loc_id_map: dict[str, str],
         reuse_ids: bool,
         char_default_locs: list[sqlite3.Row] = (),  # type: ignore[assignment]
+        char_default_routines: list[sqlite3.Row] = (),  # type: ignore[assignment]
     ) -> None:
         """Insert remapped location edges and repoint active template characters & default spawns."""
         existing_taken_edge_ids = {r["id"] for r in conn.execute("SELECT id FROM location_edges").fetchall()}
         occupied_from: dict[str, set[str]] = {}
+        valid_edge_pairs: set[tuple[str, str]] = set()
         for edge in base_edges:
             from_id = loc_id_map.get(edge.from_location_id)
             to_id = loc_id_map.get(edge.to_location_id)
             if not from_id or not to_id:
                 continue
+            valid_edge_pairs.add((from_id, to_id))
             can_reuse_edge = (
                 reuse_ids and bool(edge.id) and not edge.id.startswith("new_") and edge.id not in existing_taken_edge_ids
             )
@@ -366,6 +370,20 @@ class WorldsUpdateGraphMixin:
                 conn.execute(
                     "UPDATE characters SET default_starting_location_id = ? WHERE id = ?",
                     (next_default_loc, str(cr["id"])),
+                )
+
+        if char_default_routines:
+            valid_loc_ids = set(loc_id_map.values())
+            for cr in char_default_routines:
+                next_routine_json = remap_and_prune_character_default_routine(
+                    cr["default_routine_json"],
+                    valid_loc_ids=valid_loc_ids,
+                    valid_edge_pairs=valid_edge_pairs,
+                    loc_id_map=loc_id_map,
+                )
+                conn.execute(
+                    "UPDATE characters SET default_routine_json = ? WHERE id = ?",
+                    (next_routine_json, str(cr["id"])),
                 )
 
     def _replace_world_level_lore_and_remap_items_conn(

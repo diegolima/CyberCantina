@@ -1,0 +1,106 @@
+import {
+  hasItemFlag,
+  type CharacterDefaultRoutineSpec,
+  type ItemFlag,
+  type ItemInstance,
+  type MovementLinkOverride,
+  type WorldRecord,
+} from "../../types";
+
+/**
+ * Strip world-bound artifact flags/lore links from items when switching to a world
+ * that does not contain those artifacts.
+ */
+export function unlinkForeignArtifactsForWorld(
+  items: ItemInstance[],
+  nextWorld?: WorldRecord | null
+): ItemInstance[] {
+  const nextArtIds = new Set(
+    (nextWorld?.lore_nodes ?? [])
+      .filter((ln) => ln.category === "artifact" && !ln.location_id)
+      .map((ln) => ln.id)
+  );
+  return items.map((it) => {
+    if (it.lore_id && nextArtIds.has(it.lore_id)) return it;
+    return {
+      ...it,
+      flags: it.flags.filter((f) => f !== "artifact"),
+      lore_id: null,
+    };
+  });
+}
+
+/**
+ * Sanitize equipped/inventory items prior to saving via `api.updateCharacter`.
+ */
+export function sanitizeInspectorItemsForSave(
+  list: ItemInstance[],
+  selectedWorldArtifactIds: ReadonlySet<string>
+): ItemInstance[] {
+  return list
+    .map((it) => {
+      const cleanName = it.name.trim();
+      const validArtifact =
+        hasItemFlag(it, "artifact") &&
+        Boolean(it.lore_id) &&
+        selectedWorldArtifactIds.has(it.lore_id as string);
+      const cleanFlags: ItemFlag[] = [];
+      if (hasItemFlag(it, "permanent")) cleanFlags.push("permanent");
+      if (validArtifact) cleanFlags.push("artifact");
+      return {
+        ...it,
+        name: cleanName,
+        note: (it.note ?? "").trim().slice(0, 300),
+        flags: cleanFlags,
+        lore_id: validArtifact ? it.lore_id ?? null : null,
+      };
+    })
+    .filter((it) => it.name.length > 0);
+}
+
+/**
+ * Return `locationId` only if it is a valid Character Starting Location on `world`.
+ */
+export function sanitizeDefaultStartingLocationForSave(
+  locationId: string,
+  world?: WorldRecord | null
+): string | null {
+  if (!locationId || !world) return null;
+  const ok = world.locations.some(
+    (loc) =>
+      loc.id === locationId &&
+      Boolean(loc.is_character_starting_location) &&
+      !loc.is_starting_location
+  );
+  return ok ? locationId : null;
+}
+
+/**
+ * Prune any removed locations/edges from a character's `default_routine` before save.
+ */
+export function sanitizeDefaultRoutineForSave(
+  routine: CharacterDefaultRoutineSpec | null | undefined,
+  world?: WorldRecord | null
+): CharacterDefaultRoutineSpec | null {
+  if (!routine || !world || !routine.routine_entries?.length) return null;
+  const validLocIds = new Set(world.locations.map((l) => l.id));
+  const keptEntries = routine.routine_entries.filter(
+    (e) => Boolean(e.location_id) && validLocIds.has(e.location_id)
+  );
+  if (keptEntries.length === 0) return null;
+  const filterOverrides = (ovs: readonly MovementLinkOverride[]) =>
+    ovs.filter(
+      (ov) =>
+        ov.from_location_id !== ov.to_location_id &&
+        validLocIds.has(ov.from_location_id) &&
+        validLocIds.has(ov.to_location_id)
+    );
+  const rawSpeed = Number(routine.unit_speed_modifier);
+  const speed = Number.isFinite(rawSpeed) ? Math.max(0.25, Math.min(10, rawSpeed)) : 1.0;
+  return {
+    routine_entries: keptEntries,
+    unit_speed_modifier: speed,
+    known_secret_links: filterOverrides(routine.known_secret_links ?? []),
+    bypass_blocked_links: filterOverrides(routine.bypass_blocked_links ?? []),
+  };
+}

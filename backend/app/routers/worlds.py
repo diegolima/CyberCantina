@@ -39,7 +39,11 @@ from app.dependencies import (
     safe_resolve_world_media_path,
 )
 from app.engine.llm_client import ContentFilterBlockedError
-from app.engine.movement import is_world_clock_parseable
+from app.engine.movement import (
+    compute_non_secret_reachable_location_ids,
+    is_edge_traversable,
+    is_world_clock_parseable,
+)
 from app.engine.parties import default_party_name
 from app.engine.routine_extractor import suggest_unit_movement_plan
 from app.errors import AppDomainError
@@ -56,6 +60,7 @@ from app.schemas.auth import UserProfile
 from app.schemas.party import MovementPlanSuggestRequest, MovementPlanSuggestResponse
 from app.schemas.seed import SeedUpdateRequest
 from app.schemas.world import (
+    LocationNode,
     WorldMapDraft,
     WorldMapReimagineRequest,
     WorldRecord,
@@ -518,6 +523,46 @@ def delete_world_media(
         )
 
 
+def _compute_world_suggest_allowed_ids(
+    world: WorldRecord,
+    req: MovementPlanSuggestRequest,
+    starting_loc: LocationNode | None,
+) -> set[str]:
+    """Compute non-secret-reachable IDs expanded by any explicitly enabled authoring link overrides."""
+    valid_loc_ids = {loc.id for loc in world.locations}
+    allowed_ids = compute_non_secret_reachable_location_ids(
+        world.locations,
+        world.edges,
+        start_location_id=starting_loc.id if starting_loc is not None else None,
+    )
+    if req.known_secret_links or req.bypass_blocked_links:
+        from collections import deque
+
+        adj: dict[str, list[str]] = {}
+        for edge in world.edges:
+            if (
+                edge.from_location_id in valid_loc_ids
+                and edge.to_location_id in valid_loc_ids
+                and is_edge_traversable(
+                    edge,
+                    known_secret_links=req.known_secret_links,
+                    bypass_blocked_links=req.bypass_blocked_links,
+                )
+            ):
+                adj.setdefault(edge.from_location_id, []).append(edge.to_location_id)
+        seeds = list(allowed_ids)
+        if req.start_location_id and req.start_location_id.strip() in allowed_ids:
+            seeds.append(req.start_location_id.strip())
+        queue = deque(seeds)
+        while queue:
+            cur = queue.popleft()
+            for nxt in adj.get(cur, ()):
+                if nxt not in allowed_ids:
+                    allowed_ids.add(nxt)
+                    queue.append(nxt)
+    return allowed_ids
+
+
 @router.post(
     "/api/worlds/{world_id}/movement-plan/suggest",
     response_model=MovementPlanSuggestResponse,
@@ -527,7 +572,7 @@ async def suggest_world_movement_plan(
     req: MovementPlanSuggestRequest,
     current_user: UserProfile = Depends(get_current_user),
 ) -> MovementPlanSuggestResponse:
-    """Draft a constrained Step 3 Mode 2 starting routine strictly within spawn-eligible locations."""
+    """Draft a constrained Step 3 Mode 2 starting routine strictly within reachable world locations."""
     repo = get_repo()
     try:
         world = repo.get_world(world_id, base_only=True, owner_id=current_user.id)
@@ -547,15 +592,14 @@ async def suggest_world_movement_plan(
         (loc for loc in world.locations if loc.is_starting_location),
         world.locations[0] if world.locations else None,
     )
-    spawn_pool_ids = (
-        {starting_loc.id} if starting_loc is not None else set()
-    ) | {loc.id for loc in world.locations if loc.is_character_starting_location}
-    if len(spawn_pool_ids) < 2:
+    allowed_ids = _compute_world_suggest_allowed_ids(world, req, starting_loc)
+
+    if len(allowed_ids) < 2:
         raise HTTPException(
             status_code=422,
-            detail="Daily routine suggestions require at least 2 starting/spawn-eligible locations in this world.",
+            detail="Daily routine suggestions require at least 2 reachable locations in this world.",
         )
-    allowed_locations = [loc for loc in world.locations if loc.id in spawn_pool_ids]
+    allowed_locations = [loc for loc in world.locations if loc.id in allowed_ids]
 
     raw_cids: list[str] = []
     if req.unit_id and req.unit_id != "user":
@@ -588,10 +632,12 @@ async def suggest_world_movement_plan(
         if req.unit_kind == "party"
         else (loaded_names.get(target_cids[0], target_cids[0]) if target_cids else "Traveler")
     )
+    if not char_summaries and req.character_summary and req.character_summary.strip():
+        char_summaries.append(f"{unit_name}: {req.character_summary.strip()[:300]}")
     start_loc_id = (req.start_location_id or "").strip() or (
         starting_loc.id if starting_loc is not None else None
     )
-    if start_loc_id not in spawn_pool_ids:
+    if start_loc_id not in allowed_ids:
         start_loc_id = starting_loc.id if starting_loc is not None else None
 
     eff = resolve_effective_models(current_user.id)
@@ -614,6 +660,8 @@ async def suggest_world_movement_plan(
             user_hint=req.hint,
             clerk_profile=eff.clerk,
             prompt_template=effective_prompts.get("movement_plan_suggest_system"),
+            known_secret_links=req.known_secret_links,
+            bypass_blocked_links=req.bypass_blocked_links,
         )
         return MovementPlanSuggestResponse(
             mode=res.mode,

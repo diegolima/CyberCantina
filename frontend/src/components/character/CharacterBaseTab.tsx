@@ -1,12 +1,19 @@
 import React from "react";
-import { WorldRecord } from "../../types";
+import type {
+  CharacterDefaultRoutineSpec,
+  MovementPlanSuggestPayload,
+  MovementPlanSuggestResponse,
+  WorldRecord,
+} from "../../types";
 import { ClickToEditField } from "../shared/ClickToEditField";
 import { TagChipsInput } from "../TagChipsInput";
+import { CharacterDefaultRoutineSection } from "./CharacterDefaultRoutineSection";
 
 export interface CharacterBaseData {
   name: string;
   world_id?: string | null;
   default_starting_location_id?: string | null;
+  default_routine?: CharacterDefaultRoutineSpec | null;
   tagline: string;
   character_bio?: string;
   physical_appearance?: string;
@@ -25,6 +32,11 @@ export interface CharacterBaseTabProps {
   onChange?: (updated: Partial<CharacterBaseData>) => void;
   readOnly?: boolean;
   worlds?: WorldRecord[];
+  characterId?: string | null;
+  onSuggestRoutine?: (
+    worldId: string,
+    payload: MovementPlanSuggestPayload
+  ) => Promise<MovementPlanSuggestResponse>;
 }
 
 export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
@@ -32,6 +44,8 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
   onChange,
   readOnly = false,
   worlds = [],
+  characterId = null,
+  onSuggestRoutine,
 }) => {
   const bioValue = data.character_bio ?? "";
   const speciesValue = data.species ?? "Human";
@@ -85,9 +99,23 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
               disabled={readOnly}
               onChange={(e) => {
                 if (readOnly || !onChange) return;
+                const nextWorldId = e.target.value || null;
+                const hasRoutine = Boolean(data.default_routine?.routine_entries?.length);
+                if (
+                  hasRoutine &&
+                  nextWorldId !== (data.world_id ?? null) &&
+                  typeof window !== "undefined" &&
+                  typeof window.confirm === "function" &&
+                  !window.confirm(
+                    "Changing the Home World Association will clear this character's Default Daily Routine and Default Starting Location. Continue?"
+                  )
+                ) {
+                  return;
+                }
                 onChange({
-                  world_id: e.target.value || null,
+                  world_id: nextWorldId,
                   default_starting_location_id: null,
+                  default_routine: null,
                 });
               }}
             >
@@ -147,6 +175,19 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
           </>
         )}
       </div>
+
+      {/* Default Daily Routine */}
+      <CharacterDefaultRoutineSection
+        characterId={characterId}
+        characterName={data.name}
+        characterSummary={data.tagline || data.character_bio}
+        defaultStartingLocationId={matchedDefaultLoc ? matchedDefaultLoc.id : null}
+        defaultRoutine={data.default_routine ?? null}
+        linkedWorld={linkedWorld}
+        readOnly={readOnly}
+        onSuggestRoutine={onSuggestRoutine}
+        onChange={(nextRoutine) => handleFieldChange("default_routine", nextRoutine)}
+      />
 
       {/* Evocative Tagline */}
       <ClickToEditField

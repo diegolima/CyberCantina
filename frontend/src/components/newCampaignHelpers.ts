@@ -7,15 +7,20 @@ import type {
   WorldRecord,
 } from "../types";
 import {
-  hasDuplicateRoutineTimes,
   isWorldClockParseable,
   normalizeRoutineHhmm,
-  sortRoutineEntries,
 } from "../utils/movementHelpers";
+import {
+  computeNonSecretReachableLocationIds,
+  normalizeRoutineDays,
+  routineEntriesOverlap,
+  sortRoutineEntriesWithDays,
+} from "../utils/scheduleHelpers";
 
 export interface DraftStartingRoutine {
   routine_entries: RoutineEntry[];
   unit_speed_modifier: number;
+  inherit_default_link_overrides?: boolean;
 }
 
 export interface DraftStartingNpcParty {
@@ -39,29 +44,30 @@ export function sanitizeDraftRoutine(
   for (const e of routine.routine_entries) {
     const normTime = normalizeRoutineHhmm(e.target_time);
     if (!normTime || !e.location_id || !allowedLocIds.has(e.location_id)) continue;
+    const normDays = normalizeRoutineDays(e.days_of_week);
     cleanEntries.push({
       target_time: normTime,
       location_id: e.location_id,
       label: e.label?.trim() || null,
+      ...(e.days_of_week !== undefined ? { days_of_week: normDays } : {}),
     });
   }
   if (cleanEntries.length === 0) return null;
-  const dedupedByTime: RoutineEntry[] = [];
-  const seen = new Set<string>();
-  for (const e of sortRoutineEntries(cleanEntries)) {
-    if (seen.has(e.target_time)) continue;
-    seen.add(e.target_time);
-    dedupedByTime.push(e);
+  const nonOverlapping: RoutineEntry[] = [];
+  for (const e of sortRoutineEntriesWithDays(cleanEntries)) {
+    if (nonOverlapping.some((prev) => routineEntriesOverlap(prev, e))) continue;
+    nonOverlapping.push(e);
   }
-  if (dedupedByTime.length === 0 || hasDuplicateRoutineTimes(dedupedByTime)) {
+  if (nonOverlapping.length === 0) {
     return null;
   }
   const speed = Number.isFinite(routine.unit_speed_modifier)
     ? Math.max(0.25, Math.min(10, routine.unit_speed_modifier))
     : 1.0;
   return {
-    routine_entries: dedupedByTime,
+    routine_entries: nonOverlapping,
     unit_speed_modifier: speed,
+    ...(routine.inherit_default_link_overrides ? { inherit_default_link_overrides: true } : {}),
   };
 }
 
@@ -131,14 +137,21 @@ export function reconcileStateOnWorldChange(params: {
 } {
   const startLocId = getPlayerStartingLocation(params.world)?.id ?? "";
   const charStartLocs = getCharacterStartingLocations(params.world);
-  const allowedIds = new Set<string>(
+  const spawnPoolIds = new Set<string>(
     [startLocId, ...charStartLocs.map((l) => l.id)].filter(Boolean)
   );
+  const nonSecretReachableIds = params.world
+    ? computeNonSecretReachableLocationIds(
+        params.world.locations,
+        params.world.edges,
+        startLocId
+      )
+    : new Set<string>();
   const charById = new Map<string, CharacterRecord>();
   for (const c of params.characters ?? []) charById.set(c.id, c);
   const routinesSupported =
     isWorldClockParseable(params.world?.global_rules?.starting_timestamp) &&
-    allowedIds.size >= 2;
+    nonSecretReachableIds.size >= 2;
 
   const nextLocMap: Record<string, string> = {};
   for (const [cid, lid] of Object.entries(params.charLocationMap)) {
@@ -148,19 +161,19 @@ export function reconcileStateOnWorldChange(params: {
         params.world,
         charStartLocs
       ) || startLocId;
-    if (lid && allowedIds.has(lid) && lid !== defaultTarget) {
+    if (lid && spawnPoolIds.has(lid) && lid !== defaultTarget) {
       nextLocMap[cid] = lid;
     }
   }
 
   const nextParties = params.draftNpcParties.map((party) => {
     const cleanRoutine = routinesSupported
-      ? sanitizeDraftRoutine(party.routine, allowedIds)
+      ? sanitizeDraftRoutine(party.routine, nonSecretReachableIds)
       : null;
     return {
       ...party,
       location_id:
-        party.location_id && allowedIds.has(party.location_id)
+        party.location_id && spawnPoolIds.has(party.location_id)
           ? party.location_id
           : startLocId,
       routine: cleanRoutine
@@ -175,11 +188,12 @@ export function reconcileStateOnWorldChange(params: {
   const nextCharRoutines: Record<string, DraftStartingRoutine> = {};
   if (routinesSupported && params.charRoutines) {
     for (const [cid, spec] of Object.entries(params.charRoutines)) {
-      const cleaned = sanitizeDraftRoutine(spec, allowedIds);
+      const cleaned = sanitizeDraftRoutine(spec, nonSecretReachableIds);
       if (cleaned) {
         nextCharRoutines[cid] = {
           routine_entries: cleaned.routine_entries,
           unit_speed_modifier: cleaned.unit_speed_modifier ?? 1.0,
+          ...(cleaned.inherit_default_link_overrides ? { inherit_default_link_overrides: true } : {}),
         };
       }
     }
@@ -389,13 +403,15 @@ export function toCharacterRoutinesPayload(params: {
   charRoutines: Record<string, DraftStartingRoutine>;
   soloCharIds: ReadonlySet<string>;
   allowedLocIds: ReadonlySet<string>;
+  allowedLocIdsByChar?: ReadonlyMap<string, ReadonlySet<string>>;
   routinesSupported: boolean;
 }): Record<string, StartingRoutineSpec> | undefined {
   if (!params.routinesSupported) return undefined;
   const out: Record<string, StartingRoutineSpec> = {};
   for (const [cid, draft] of Object.entries(params.charRoutines)) {
     if (!params.soloCharIds.has(cid)) continue;
-    const cleaned = sanitizeDraftRoutine(draft, params.allowedLocIds);
+    const charAllowed = params.allowedLocIdsByChar?.get(cid) ?? params.allowedLocIds;
+    const cleaned = sanitizeDraftRoutine(draft, charAllowed);
     if (cleaned) out[cid] = cleaned;
   }
   return Object.keys(out).length > 0 ? out : undefined;

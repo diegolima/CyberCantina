@@ -6,6 +6,8 @@ import asyncio
 from typing import Any
 
 from app.auth import get_current_user
+from app.db.repos.base import ForbiddenMovementPlanError
+from app.db.repos.campaign_routine_helpers import validate_campaign_starting_routines
 from app.db.repository import UNSET
 from app.dependencies import (
     get_effective_user_model_settings,
@@ -187,54 +189,36 @@ async def create_campaign(
     for pid in start_party_ids:
         loc_map[pid] = start_loc.id
 
-    # Pre-LLM validation for Mode 2 Step 3 starting routines (spoiler-safe spawn pool & clock check)
-    spawn_pool_ids = {start_loc.id} | {
-        loc.id for loc in world.locations if getattr(loc, "is_character_starting_location", False)
-    }
-    has_any_routine = bool(req.character_routines) or any(
-        spec.routine is not None for spec in normalized_npc_parties
-    )
-    if has_any_routine:
-        if not is_world_clock_parseable(world.global_rules.starting_timestamp):
-            raise HTTPException(
-                status_code=422,
-                detail="Clock-driven routines require a world with a canonical YYYY-MM-DD HH:MM starting clock.",
-            )
-        if len(spawn_pool_ids) < 2:
-            raise HTTPException(
-                status_code=422,
-                detail="Starting routines require at least 2 starting locations in this world.",
-            )
-
-    def _validate_api_starting_routine(routine_spec: Any) -> None:
-        for entry in routine_spec.routine_entries:
-            if entry.location_id not in valid_loc_ids:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Unknown starting routine location '{entry.location_id}'.",
-                )
-            if entry.location_id not in spawn_pool_ids:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Starting routine stops are restricted to character starting locations.",
-                )
-
-    for npc_spec in normalized_npc_parties:
-        if npc_spec.routine is not None:
-            _validate_api_starting_routine(npc_spec.routine)
-
-    for r_cid, r_spec in (req.character_routines or {}).items():
-        if r_cid not in all_char_ids:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Starting routine references non-participant character '{r_cid}'.",
-            )
-        if r_cid in assigned_party_members:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Character '{r_cid}' belongs to a starting party and cannot take a solo starting routine.",
-            )
-        _validate_api_starting_routine(r_spec)
+    try:
+        validate_campaign_starting_routines(
+            world=world,
+            player_loc_id=start_loc.id,
+            all_char_ids=all_char_ids,
+            assigned_party_members=assigned_party_members,
+            normalized_npc_parties=normalized_npc_parties,
+            character_routines=req.character_routines,
+            characters_by_id=loaded_chars,
+        )
+    except ForbiddenMovementPlanError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="Starting routine stops cannot target undiscovered secret locations.",
+        ) from exc
+    except ValueError as exc:
+        msg = str(exc)
+        if "canonical" in msg:
+            detail = "Clock-driven routines require a world with a canonical YYYY-MM-DD HH:MM starting clock."
+        elif "at least 2" in msg:
+            detail = "Starting routines require at least 2 reachable locations in this world."
+        elif "starting party" in msg:
+            detail = "Characters belonging to a starting party cannot take a solo starting routine."
+        elif "non-participant" in msg:
+            detail = "Starting routine references a character not included in this campaign."
+        elif "Unknown starting routine" in msg:
+            detail = "Starting routine references an unknown location in this world."
+        else:
+            detail = "Invalid starting routine configuration."
+        raise HTTPException(status_code=422, detail=detail) from exc
 
     if req.start_focus == "character":
         focused_loc_id = loc_map.get(primary_char_id, start_loc.id)
@@ -289,7 +273,7 @@ async def create_campaign(
     with campaign_error_boundary(
         not_found_detail="Campaign, world, character, or location not found.",
         bad_request_detail="Invalid campaign creation request.",
-        override_forbidden_detail="Starting routine stops are restricted to character starting locations.",
+        override_forbidden_detail="Starting routine stops cannot target undiscovered secret locations.",
     ):
         camp = repo.create_campaign(
             name=req.name,
@@ -343,6 +327,7 @@ async def add_campaign_character(
                     movement_plan_spec=(
                         req.movement_plan.model_dump() if req.movement_plan is not None else None
                     ),
+                    apply_default_routine=req.apply_default_routine,
                     owner_id=current_user.id,
                 )
             except ValueError as exc:

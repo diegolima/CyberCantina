@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.affective import TemperamentConfig, WorldviewProfile
+from app.schemas.party import CharacterDefaultRoutineSpec
 from app.schemas.character.items_and_markup import (
     ItemInstance,
     MemoryOrigin,
@@ -258,6 +259,7 @@ CANONICAL_CHARACTER_RECORD_KEYS: frozenset[str] = frozenset(
         "id",
         "world_id",
         "default_starting_location_id",
+        "default_routine",
         "pending_deletion",
         "version",
         "created_at",
@@ -337,6 +339,10 @@ class _CharacterFieldsBase(BaseModel):
     default_starting_location_id: str | None = Field(
         default=None,
         description="Optional base Character Starting Location ID within the character's linked world.",
+    )
+    default_routine: CharacterDefaultRoutineSpec | None = Field(
+        default=None,
+        description="Optional pre-populated Mode 2 daily/weekly routine bound to the character's linked world.",
     )
     tagline: str = Field(description="One-line evocative summary of the character.")
     character_bio: str = Field(
@@ -573,6 +579,12 @@ class CharacterRecord(_CharacterFieldsBase):
         description="Library-only showcase seed update availability metadata (excluded from .zcc exports and campaigns).",
     )
 
+    @model_validator(mode="after")
+    def _clear_unlinked_default_routine(self) -> CharacterRecord:
+        if not (self.world_id and str(self.world_id).strip()):
+            self.default_routine = None
+        return self
+
 
 class CharacterSeedUpdateResponse(BaseModel):
     """Response payload after updating a seeded character (optionally preserving a custom copy)."""
@@ -609,3 +621,9 @@ class CharacterUpdatePayload(CharacterWizardDraft):
     @classmethod
     def _coerce_items(cls, val: Any) -> list[ItemInstance]:
         return coerce_item_list(val, strict_artifact_link=True)
+
+    @model_validator(mode="after")
+    def _clear_explicitly_unlinked_routine(self) -> CharacterUpdatePayload:
+        if "world_id" in self.model_fields_set and not (self.world_id and str(self.world_id).strip()):
+            self.default_routine = None
+        return self

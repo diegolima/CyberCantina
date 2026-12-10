@@ -7,6 +7,10 @@ import type {
   WorldRecord,
 } from "../../types";
 import {
+  buildSoloAllowedRoutineLocIds,
+  resolveEffectiveSoloRoutine,
+} from "./step3RoutineHelpers";
+import {
   resolveCharacterEffectiveLocations,
   sanitizeDraftNpcParties,
   toCharacterRoutinesPayload,
@@ -103,9 +107,10 @@ export function buildCreateCampaignPayload(params: {
   startInPartyIds: readonly string[];
   draftNpcParties: readonly DraftStartingNpcParty[];
   availableSpawnLocations: readonly LocationNode[];
+  nonSecretReachableIds?: ReadonlySet<string>;
   startLocId: string;
   charLocationMap: Record<string, string>;
-  charRoutines: Record<string, DraftStartingRoutine>;
+  charRoutines: Record<string, DraftStartingRoutine | null>;
   startFocus: "world" | "character";
   focusCharId: string;
   selectedPersonaId?: string;
@@ -123,6 +128,7 @@ export function buildCreateCampaignPayload(params: {
     startInPartyIds,
     draftNpcParties,
     availableSpawnLocations,
+    nonSecretReachableIds,
     startLocId,
     charLocationMap,
     charRoutines,
@@ -176,6 +182,7 @@ export function buildCreateCampaignPayload(params: {
         : effectiveCharIds[0];
 
   const allowedSpawnLocIds = new Set(availableSpawnLocations.map((l) => l.id));
+  const routinePoolIds = nonSecretReachableIds ?? allowedSpawnLocIds;
   const claimedPartyMembers = new Set<string>(effectiveStartInPartyIds);
   for (const p of sanitizedNpcParties) {
     for (const mid of p.member_ids) claimedPartyMembers.add(mid);
@@ -183,10 +190,30 @@ export function buildCreateCampaignPayload(params: {
   const soloParticipantIds = new Set(
     effectiveCharIds.filter((cid) => !claimedPartyMembers.has(cid))
   );
+  const selectedCharRecords = selectableCharacters.filter((c) =>
+    effectiveCharIds.includes(c.id)
+  );
+  const resolvedSoloRoutines: Record<string, DraftStartingRoutine> = {};
+  for (const ch of selectedCharRecords) {
+    if (!soloParticipantIds.has(ch.id)) continue;
+    const eff = resolveEffectiveSoloRoutine(
+      ch,
+      selectedWorld,
+      canConfigureStartingRoutines,
+      charRoutines[ch.id]
+    );
+    if (eff) resolvedSoloRoutines[ch.id] = eff;
+  }
+  const allowedLocIdsByChar = buildSoloAllowedRoutineLocIds(
+    selectedCharRecords,
+    selectedWorld,
+    routinePoolIds
+  );
   const characterRoutinesPayload = toCharacterRoutinesPayload({
-    charRoutines,
+    charRoutines: resolvedSoloRoutines,
     soloCharIds: soloParticipantIds,
-    allowedLocIds: allowedSpawnLocIds,
+    allowedLocIds: routinePoolIds,
+    allowedLocIdsByChar,
     routinesSupported: canConfigureStartingRoutines,
   });
 
@@ -202,7 +229,7 @@ export function buildCreateCampaignPayload(params: {
     start_in_party_character_ids: effectiveStartInPartyIds,
     starting_npc_parties: toStartingNpcPartyPayload(
       sanitizedNpcParties,
-      allowedSpawnLocIds,
+      routinePoolIds,
       canConfigureStartingRoutines
     ),
     character_routines: characterRoutinesPayload,

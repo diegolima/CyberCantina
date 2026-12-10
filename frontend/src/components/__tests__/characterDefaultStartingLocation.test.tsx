@@ -365,7 +365,7 @@ describe("Character Default Starting Location", () => {
         startingLoc={world.locations[0]}
         charStartingLocs={charStarts}
         availableSpawnLocations={world.locations}
-        spawnLocationIds={new Set(world.locations.map((l) => l.id))}
+        nonSecretReachableIds={new Set(world.locations.map((l) => l.id))}
         canConfigureStartingRoutines={true}
         isSubmitting={false}
         step3CopySources={[]}
@@ -394,7 +394,7 @@ describe("Character Default Starting Location", () => {
         startingLoc={world.locations[0]}
         charStartingLocs={charStarts}
         availableSpawnLocations={world.locations}
-        spawnLocationIds={new Set(world.locations.map((l) => l.id))}
+        nonSecretReachableIds={new Set(world.locations.map((l) => l.id))}
         canConfigureStartingRoutines={true}
         isSubmitting={false}
         step3CopySources={[]}

@@ -18,7 +18,11 @@ from app.engine.llm_client import (
     ToolsUnsupportedError,
     llm_client,
 )
-from app.engine.movement import is_world_clock_parseable, parse_routine_world_timestamp
+from app.engine.movement import (
+    is_edge_traversable,
+    is_world_clock_parseable,
+    parse_routine_world_timestamp,
+)
 from app.engine.telemetry import telemetry_phase_scope
 from app.prompts import (
     DEFAULT_MOVEMENT_PLAN_SUGGEST_SYSTEM,
@@ -32,6 +36,7 @@ from app.schemas.party import (
     MAX_DWELL_MINUTES,
     MAX_UNIT_SPEED_MODIFIER,
     MIN_UNIT_SPEED_MODIFIER,
+    MovementLinkOverride,
     MovementPlanMode,
     RouteStop,
     RoutineEntry,
@@ -442,6 +447,9 @@ def _build_offline_suggestion(
 def _format_locations_and_edges_context(
     allowed_locations: Sequence[LocationNode],
     edges: Sequence[LocationEdge],
+    *,
+    known_secret_links: Sequence[MovementLinkOverride] = (),
+    bypass_blocked_links: Sequence[MovementLinkOverride] = (),
 ) -> str:
     allowed_ids = {loc.id for loc in allowed_locations}
     loc_lines = [
@@ -453,8 +461,11 @@ def _format_locations_and_edges_context(
         for edge in edges
         if edge.from_location_id in allowed_ids
         and edge.to_location_id in allowed_ids
-        and not edge.is_secret
-        and not edge.is_blocked
+        and is_edge_traversable(
+            edge,
+            known_secret_links=known_secret_links,
+            bypass_blocked_links=bypass_blocked_links,
+        )
     ]
     directed_pairs = {(e.from_location_id, e.to_location_id) for e in visible_edges}
     edge_lines: list[str] = []
@@ -494,6 +505,8 @@ async def suggest_unit_movement_plan(
     clerk_profile: ModelProfile | None = None,
     llm_client_override: Any | None = None,
     prompt_template: str | None = None,
+    known_secret_links: Sequence[MovementLinkOverride] = (),
+    bypass_blocked_links: Sequence[MovementLinkOverride] = (),
 ) -> ExtractedRoutineResult:
     """Generate a constrained Route or Routine suggestion via the Clerk model without mutating state."""
     if not allowed_locations:
@@ -544,7 +557,7 @@ async def suggest_unit_movement_plan(
         f"{goal_line}"
         f"{hint_line}"
         f"Character Context:\n{char_block}\n\n"
-        f"{_format_locations_and_edges_context(allowed_locations, edges)}\n\n"
+        f"{_format_locations_and_edges_context(allowed_locations, edges, known_secret_links=known_secret_links, bypass_blocked_links=bypass_blocked_links)}\n\n"
         "Set `has_routine=true` and return the constrained draft."
     )
 
@@ -606,6 +619,8 @@ async def extract_party_routine_from_turn(
     clerk_profile: ModelProfile | None = None,
     llm_client_override: Any | None = None,
     prompt_template: str | None = None,
+    known_secret_links: Sequence[MovementLinkOverride] = (),
+    bypass_blocked_links: Sequence[MovementLinkOverride] = (),
 ) -> ExtractedRoutineResult:
     """Opt-in Phase 5 extraction for newly formed/split NPC parties when prose implies cyclical movement."""
     if len(allowed_locations) < 2:

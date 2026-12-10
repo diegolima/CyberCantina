@@ -21,6 +21,11 @@ from app.schemas.character import (
     dump_items_json,
 )
 from app.security.media_path import validate_safe_character_id
+from app.db.repos.character_routine_helpers import (
+    parse_character_default_routine_json,
+    serialize_character_default_routine,
+    validate_and_normalize_character_default_routine,
+)
 from app.db.repos.base import (
     _build_character_version_snapshot,
     _validate_world_artifact_lore_id,
@@ -84,6 +89,10 @@ class CharactersMixin(CharacterVersionsMixin):
             default_loc_id = _validate_world_character_starting_location_id(
                 conn, world_id, draft.default_starting_location_id
             )
+            default_routine = validate_and_normalize_character_default_routine(
+                conn, world_id, getattr(draft, "default_routine", None)
+            )
+            default_routine_json = serialize_character_default_routine(default_routine)
             equipped_json = dump_items_json(draft.equipped)
             inventory_json = dump_items_json(draft.inventory)
             distinctive_features_json = json.dumps(draft.distinctive_features)
@@ -97,7 +106,7 @@ class CharactersMixin(CharacterVersionsMixin):
             conn.execute(
                 """
                 INSERT INTO characters (
-                    id, owner_id, world_id, default_starting_location_id, name, tagline, species, sex, pronouns, age,
+                    id, owner_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                     character_bio, physical_appearance, build_and_height, distinctive_features_json,
                     posture, mannerisms_json, modifications_json, visual_aesthetic,
                     personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -107,7 +116,7 @@ class CharactersMixin(CharacterVersionsMixin):
                     version, created_at
                 )
                 VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?, ?,
@@ -122,6 +131,7 @@ class CharactersMixin(CharacterVersionsMixin):
                     owner_id,
                     world_id,
                     default_loc_id,
+                    default_routine_json,
                     draft.name,
                     draft.tagline,
                     draft.species,
@@ -161,6 +171,7 @@ class CharactersMixin(CharacterVersionsMixin):
                 character_id=c_id,
                 world_id=world_id,
                 default_starting_location_id=default_loc_id,
+                default_routine=default_routine,
                 source=draft,
                 physical_appearance=draft.physical_appearance,
                 modifications=list(draft.modifications),
@@ -398,6 +409,11 @@ class CharactersMixin(CharacterVersionsMixin):
                 id=row["id"],
                 world_id=row["world_id"],
                 default_starting_location_id=row["default_starting_location_id"] if "default_starting_location_id" in row_keys else None,
+                default_routine=(
+                    parse_character_default_routine_json(row["default_routine_json"])
+                    if "default_routine_json" in row_keys and row["world_id"]
+                    else None
+                ),
                 name=row["name"],
                 tagline=row["tagline"],
                 species=row["species"] if "species" in row_keys and row["species"] else "Human",
@@ -507,6 +523,7 @@ class CharactersMixin(CharacterVersionsMixin):
             CharacterUpdatePayload(
                 world_id=orig.world_id,
                 default_starting_location_id=orig.default_starting_location_id,
+                default_routine=orig.default_routine,
                 name=orig.name,
                 tagline=orig.tagline,
                 species=orig.species,

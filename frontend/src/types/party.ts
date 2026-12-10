@@ -72,6 +72,14 @@ export interface RouteStop {
 export interface StartingRoutineSpec {
   routine_entries: RoutineEntry[];
   unit_speed_modifier?: number;
+  inherit_default_link_overrides?: boolean;
+}
+
+export interface CharacterDefaultRoutineSpec {
+  routine_entries: RoutineEntry[];
+  unit_speed_modifier: number;
+  known_secret_links: MovementLinkOverride[];
+  bypass_blocked_links: MovementLinkOverride[];
 }
 
 export interface MovementPlan {
@@ -206,6 +214,9 @@ export interface MovementPlanSuggestPayload {
   preferred_mode?: MovementPlanMode | null;
   preferred_layer?: "routine" | "route" | null;
   hint?: string | null;
+  character_summary?: string | null;
+  known_secret_links?: MovementLinkOverride[];
+  bypass_blocked_links?: MovementLinkOverride[];
 }
 
 export interface MovementPlanSuggestResponse {

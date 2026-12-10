@@ -762,6 +762,7 @@ export interface AddCampaignCharacterPayload {
   active_want?: string | null;
   active_plan?: string | null;
   movement_plan?: MovementPlanUpdatePayload | null;
+  apply_default_routine?: boolean;
 }
 
 export interface CampaignStreamError {

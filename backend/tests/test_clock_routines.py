@@ -315,33 +315,58 @@ def test_step3_campaign_creation_validation_and_turn0_anchor(
     )
     assert r_dup_time.status_code == 422
 
-    # 3. Pre-LLM 403 on secret or non-spawn destination in Step 3 (even Ops Office isn't spawn-eligible)
-    for forbidden_id in (vault_id, office_id):
-        r_forbidden = client.post(
-            "/api/campaigns",
-            headers=headers,
-            json={
-                "name": "Forbidden Spawn Routine",
-                "world_id": world.id,
-                "character_id": c1.id,
-                "character_ids": [c1.id, c2.id, c3.id],
-                "character_locations": {c1.id: cafe_id, c2.id: cafe_id, c3.id: cafe_id},
-                "starting_npc_parties": [
-                    {
-                        "leader_id": c2.id,
-                        "member_ids": [c2.id, c3.id],
-                        "location_id": cafe_id,
-                        "routine": {
-                            "routine_entries": [
-                                {"target_time": "10:00", "location_id": forbidden_id}
-                            ]
-                        },
-                    }
-                ],
-                "start_focus": "world",
-            },
-        )
-        assert r_forbidden.status_code == 403
+    # 3. Pre-LLM 403 on secret-only destination in Step 3 (Ops Office is non-secret-reachable, Secret Vault is gated)
+    r_forbidden = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "Forbidden Spawn Routine",
+            "world_id": world.id,
+            "character_id": c1.id,
+            "character_ids": [c1.id, c2.id, c3.id],
+            "character_locations": {c1.id: cafe_id, c2.id: cafe_id, c3.id: cafe_id},
+            "starting_npc_parties": [
+                {
+                    "leader_id": c2.id,
+                    "member_ids": [c2.id, c3.id],
+                    "location_id": cafe_id,
+                    "routine": {
+                        "routine_entries": [
+                            {"target_time": "10:00", "location_id": vault_id}
+                        ]
+                    },
+                }
+            ],
+            "start_focus": "world",
+        },
+    )
+    assert r_forbidden.status_code == 403
+
+    r_office_ok = client.post(
+        "/api/campaigns",
+        headers=headers,
+        json={
+            "name": "Reachable Non-Spawn Routine",
+            "world_id": world.id,
+            "character_id": c1.id,
+            "character_ids": [c1.id, c2.id, c3.id],
+            "character_locations": {c1.id: cafe_id, c2.id: cafe_id, c3.id: cafe_id},
+            "starting_npc_parties": [
+                {
+                    "leader_id": c2.id,
+                    "member_ids": [c2.id, c3.id],
+                    "location_id": cafe_id,
+                    "routine": {
+                        "routine_entries": [
+                            {"target_time": "10:00", "location_id": office_id}
+                        ]
+                    },
+                }
+            ],
+            "start_focus": "world",
+        },
+    )
+    assert r_office_ok.status_code == 200
 
     # 4. Valid Step 3 solo + NPC party routines succeed and anchor cleanly on Turn 0
     r_ok = client.post(

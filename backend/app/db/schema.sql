@@ -242,6 +242,7 @@ CREATE TABLE IF NOT EXISTS characters (
     owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
     world_id TEXT NULL REFERENCES worlds(id) ON DELETE SET NULL,
     default_starting_location_id TEXT NULL REFERENCES location_nodes(id) ON DELETE SET NULL,
+    default_routine_json TEXT NULL,
     name TEXT NOT NULL,
     tagline TEXT NOT NULL,
     species TEXT NOT NULL DEFAULT 'Human',

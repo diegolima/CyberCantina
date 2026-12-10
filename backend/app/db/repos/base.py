@@ -277,6 +277,7 @@ def _build_character_version_snapshot(
     character_id: str,
     world_id: str | None,
     default_starting_location_id: str | None,
+    default_routine: Any = None,
     source: Any,
     physical_appearance: str,
     modifications: list[str],
@@ -294,6 +295,11 @@ def _build_character_version_snapshot(
         "id": character_id,
         "world_id": world_id,
         "default_starting_location_id": default_starting_location_id,
+        "default_routine": (
+            default_routine.model_dump()
+            if hasattr(default_routine, "model_dump")
+            else default_routine
+        ),
         "name": source.name,
         "tagline": source.tagline,
         "species": source.species,

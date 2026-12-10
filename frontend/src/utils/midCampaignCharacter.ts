@@ -4,6 +4,7 @@ import type {
   CharacterStateSnapshot,
   TurnNodeRecord,
 } from "../types";
+import { isWorldClockParseable } from "./movementHelpers";
 
 export interface ContinuousStayInfo {
   startTurnId: string;
@@ -70,4 +71,18 @@ export function canUndoLeafAddedCharacter(
   if (characterId === campaign.character_id) return false;
   if (leafTurn.actor_id === characterId) return false;
   return state.join_meta?.joined_at_turn_id === leafTurn.id;
+}
+
+/** Return true when `char` has a saved default routine matching `campaignWorldId` on a clocked world. */
+export function isCharEligibleForDefaultRoutine(
+  char: CharacterRecord | null,
+  campaignWorldId: string,
+  worldTimestamp?: string | null
+): boolean {
+  return Boolean(
+    char &&
+      char.world_id === campaignWorldId &&
+      char.default_routine?.routine_entries?.length &&
+      isWorldClockParseable(worldTimestamp)
+  );
 }

@@ -9,9 +9,9 @@ import type {
   ScheduleCopySource,
 } from "../../types";
 import {
-  hasDuplicateRoutineTimes,
   hasInvalidRoutineTimes,
 } from "../../utils/movementHelpers";
+import { findRoutineScheduleOverlaps } from "../../utils/scheduleHelpers";
 import {
   copyRoutineFromSource,
   getEligibleRoutineSources,
@@ -34,6 +34,7 @@ export interface NewCampaignNpcPartyBuilderProps {
   startLocId: string;
   charStartingLocs: LocationNode[];
   availableSpawnLocations: LocationNode[];
+  nonSecretReachableLocations?: LocationNode[];
   edges: LocationEdge[];
   canConfigureStartingRoutines: boolean;
   isSubmitting: boolean;
@@ -74,6 +75,7 @@ export const NewCampaignNpcPartyBuilder: React.FC<
   startLocId,
   charStartingLocs,
   availableSpawnLocations,
+  nonSecretReachableLocations,
   edges,
   canConfigureStartingRoutines,
   isSubmitting,
@@ -337,10 +339,11 @@ export const NewCampaignNpcPartyBuilder: React.FC<
                   onSetRoutine(null);
                   onClearSuggestUi();
                 } else {
+                  const routinePool = nonSecretReachableLocations ?? availableSpawnLocations;
                   const defStop =
-                    availableSpawnLocations.find(
+                    routinePool.find(
                       (l) => l.id !== (npcBuilderLocationId || startLocId)
-                    )?.id ?? availableSpawnLocations[0]?.id;
+                    )?.id ?? routinePool[0]?.id;
                   if (defStop) {
                     onSetRoutine({
                       routine_entries: [
@@ -403,7 +406,7 @@ export const NewCampaignNpcPartyBuilder: React.FC<
                 unit_speed_modifier: eff,
               });
             }}
-            locations={availableSpawnLocations}
+            locations={nonSecretReachableLocations ?? availableSpawnLocations}
             edges={edges}
             startLocationId={npcBuilderLocationId || startLocId}
             allowEmpty={true}
@@ -420,7 +423,7 @@ export const NewCampaignNpcPartyBuilder: React.FC<
           npcBuilderMemberIds.length < 2 ||
           (canConfigureStartingRoutines &&
             Boolean(npcBuilderRoutine) &&
-            (hasDuplicateRoutineTimes(npcBuilderRoutine!.routine_entries) ||
+            (findRoutineScheduleOverlaps(npcBuilderRoutine!.routine_entries).size > 0 ||
               hasInvalidRoutineTimes(npcBuilderRoutine!.routine_entries)))
         }
         onClick={onSaveParty}

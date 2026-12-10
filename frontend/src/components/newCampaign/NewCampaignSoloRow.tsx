@@ -1,5 +1,5 @@
 import React from "react";
-import { Clock, Loader2, Sparkles } from "lucide-react";
+import { Clock, Loader2, RotateCcw, Sparkles } from "lucide-react";
 import type {
   CharacterRecord,
   LocationEdge,
@@ -17,6 +17,11 @@ import {
   resolveCharacterDefaultLocationId,
   type DraftStartingRoutine,
 } from "../newCampaignHelpers";
+import {
+  buildMaskedStep3RoutineDisplay,
+  mergeEditedStep3RoutineEntries,
+  resolveCharacterDefaultRoutine,
+} from "./step3RoutineHelpers";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { ScheduleImportPopover } from "../party/ScheduleImportPopover";
 import { clampRoutineSpeed } from "./newCampaignInitializers";
@@ -27,6 +32,7 @@ export interface NewCampaignSoloRowProps {
   edges: LocationEdge[];
   charLocationMap: Record<string, string>;
   soloRoutine?: DraftStartingRoutine;
+  routineOverride?: DraftStartingRoutine | null;
   speedDraft?: string;
   isRoutineOpen: boolean;
   isImportActive: boolean;
@@ -37,7 +43,8 @@ export interface NewCampaignSoloRowProps {
   startingLoc?: LocationNode;
   charStartingLocs: LocationNode[];
   availableSpawnLocations: LocationNode[];
-  spawnLocationIds: ReadonlySet<string>;
+  nonSecretReachableLocations?: LocationNode[];
+  nonSecretReachableIds?: ReadonlySet<string>;
   canConfigureStartingRoutines: boolean;
   isSubmitting: boolean;
   step3CopySources: ScheduleCopySource[];
@@ -45,7 +52,7 @@ export interface NewCampaignSoloRowProps {
     React.SetStateAction<Record<string, string>>
   >;
   onSetCharRoutines: React.Dispatch<
-    React.SetStateAction<Record<string, DraftStartingRoutine>>
+    React.SetStateAction<Record<string, DraftStartingRoutine | null>>
   >;
   onSetRoutineSpeedDrafts: React.Dispatch<
     React.SetStateAction<Record<string, string>>
@@ -66,6 +73,7 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
   edges,
   charLocationMap,
   soloRoutine,
+  routineOverride,
   speedDraft,
   isRoutineOpen,
   isImportActive,
@@ -76,7 +84,8 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
   startingLoc,
   charStartingLocs,
   availableSpawnLocations,
-  spawnLocationIds,
+  nonSecretReachableLocations,
+  nonSecretReachableIds,
   canConfigureStartingRoutines,
   isSubmitting,
   step3CopySources,
@@ -104,6 +113,23 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
     Boolean(charDefaultLocId) &&
     !hasExplicitOverride &&
     assignedLocId === charDefaultLocId;
+  const routineLocations = nonSecretReachableLocations ?? availableSpawnLocations;
+  const routineLocationIds =
+    nonSecretReachableIds ?? new Set(routineLocations.map((l) => l.id));
+  const templateRoutine = resolveCharacterDefaultRoutine(
+    ch,
+    selectedWorld,
+    canConfigureStartingRoutines
+  );
+  const hasTemplateRoutine = Boolean(templateRoutine);
+  const isUsingDefaultRoutine =
+    hasTemplateRoutine && routineOverride === undefined;
+  const canRestoreDefault =
+    hasTemplateRoutine && routineOverride !== undefined;
+  const maskedDisplay = buildMaskedStep3RoutineDisplay(
+    soloRoutine,
+    routineLocationIds
+  );
   const sKey = `solo:${ch.id}`;
   const stopCount = soloRoutine?.routine_entries.length ?? 0;
   const soloImportSources =
@@ -112,7 +138,7 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
           sources: step3CopySources,
           excludeUnitKind: "solo",
           excludeUnitId: ch.id,
-          allowedLocationIds: spawnLocationIds,
+          allowedLocationIds: routineLocationIds,
         })
       : [];
 
@@ -165,6 +191,14 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
           )}
           {canConfigureStartingRoutines && (
             <>
+              {isUsingDefaultRoutine && (
+                <span
+                  className="party-pill party-pill--subtle"
+                  title="Character's pre-populated default daily routine"
+                >
+                  Default
+                </span>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -176,6 +210,26 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
                   {stopCount > 0 ? `Routine (${stopCount})` : "Routine"}
                 </span>
               </button>
+              {canRestoreDefault && (
+                <button
+                  type="button"
+                  className="btn btn-sm step3-routine-restore-btn"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    onSetCharRoutines((prev) => {
+                      const copy = { ...prev };
+                      delete copy[ch.id];
+                      return copy;
+                    });
+                    onClearSuggestUiKey(sKey);
+                  }}
+                  aria-label={`Restore default routine for ${ch.name}`}
+                  title="Restore character's pre-populated default routine"
+                >
+                  <RotateCcw size={11} />
+                  <span>Restore</span>
+                </button>
+              )}
               {stopCount === 0 && soloImportSources.length > 0 && (
                 <ScheduleImportPopover
                   category="routine"
@@ -260,27 +314,38 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
       {canConfigureStartingRoutines && isRoutineOpen && (
         <RoutineStopsEditor
           unitLabel={ch.name}
-          entries={soloRoutine?.routine_entries ?? []}
+          entries={maskedDisplay.displayEntries}
+          hasSecretRedactedStops={maskedDisplay.hasMaskedStops}
+          secretLocationDisplay="????"
+          secretRedactedNotice="Secret destinations are masked as ???? and preserved when you edit other stops (delete a row or Clear to remove them)."
+          lockSecretRowTiming={true}
           speedInput={
             speedDraft ?? String(soloRoutine?.unit_speed_modifier ?? 1.0)
           }
-          onChangeEntries={(next: RoutineEntry[]) => {
-            if (next.length === 0) onClearSuggestUiKey(sKey);
-            onSetCharRoutines((prev) => {
-              const copy = { ...prev };
-              if (next.length === 0) {
-                delete copy[ch.id];
-              } else {
-                copy[ch.id] = {
-                  routine_entries: next,
-                  unit_speed_modifier: clampRoutineSpeed(
-                    speedDraft ??
-                      String(prev[ch.id]?.unit_speed_modifier ?? 1.0)
-                  ),
-                };
-              }
-              return copy;
-            });
+          onChangeEntries={(nextDisplay: RoutineEntry[]) => {
+            const prevActual = soloRoutine?.routine_entries ?? [];
+            const merged = mergeEditedStep3RoutineEntries(
+              prevActual,
+              nextDisplay,
+              routineLocationIds
+            );
+            if (merged.length === 0) onClearSuggestUiKey(sKey);
+            onSetCharRoutines((prev) => ({
+              ...prev,
+              [ch.id]:
+                merged.length === 0
+                  ? null
+                  : {
+                      routine_entries: merged,
+                      unit_speed_modifier: clampRoutineSpeed(
+                        speedDraft ??
+                          String(soloRoutine?.unit_speed_modifier ?? 1.0)
+                      ),
+                      ...(soloRoutine?.inherit_default_link_overrides
+                        ? { inherit_default_link_overrides: true }
+                        : {}),
+                    },
+            }));
           }}
           onChangeSpeed={(raw) => {
             onSetRoutineSpeedDrafts((prev) => ({
@@ -288,18 +353,15 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
               [sKey]: raw,
             }));
             const parsed = Number(raw);
-            if (Number.isFinite(parsed) && parsed > 0) {
+            if (Number.isFinite(parsed) && parsed > 0 && soloRoutine) {
               const eff = Math.max(0.25, Math.min(10, parsed));
-              onSetCharRoutines((prev) => {
-                if (!prev[ch.id]) return prev;
-                return {
-                  ...prev,
-                  [ch.id]: {
-                    ...prev[ch.id],
-                    unit_speed_modifier: eff,
-                  },
-                };
-              });
+              onSetCharRoutines((prev) => ({
+                ...prev,
+                [ch.id]: {
+                  ...soloRoutine,
+                  unit_speed_modifier: eff,
+                },
+              }));
             }
           }}
           onBlurSpeed={() => {
@@ -310,18 +372,17 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
               ...prev,
               [sKey]: String(eff),
             }));
-            onSetCharRoutines((prev) => {
-              if (!prev[ch.id]) return prev;
-              return {
+            if (soloRoutine) {
+              onSetCharRoutines((prev) => ({
                 ...prev,
                 [ch.id]: {
-                  ...prev[ch.id],
+                  ...soloRoutine,
                   unit_speed_modifier: eff,
                 },
-              };
-            });
+              }));
+            }
           }}
-          locations={availableSpawnLocations}
+          locations={routineLocations}
           edges={edges}
           startLocationId={assignedLocId}
           allowEmpty={true}

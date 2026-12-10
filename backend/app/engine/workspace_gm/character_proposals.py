@@ -493,6 +493,7 @@ async def apply_character_proposal(
     data: dict[str, Any] = {
         "world_id": orig.world_id,
         "default_starting_location_id": orig.default_starting_location_id,
+        "default_routine": orig.default_routine.model_dump() if orig.default_routine else None,
         "name": orig.name,
         "tagline": orig.tagline,
         "character_bio": orig.character_bio,

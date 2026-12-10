@@ -94,6 +94,7 @@ def _serialize_character_for_zcc(
     if char.world_id not in exported_world_ids:
         char_data["world_id"] = None
         char_data["default_starting_location_id"] = None
+        char_data["default_routine"] = None
         for it in char_data.get("equipped", []):
             if it.get("lore_id"):
                 it["lore_id"] = None

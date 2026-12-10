@@ -69,6 +69,14 @@ class WorldsUpdateMixin:
                 """,
                 (world_id,),
             ).fetchall()
+            char_default_routines = conn.execute(
+                """
+                SELECT id, default_routine_json
+                FROM characters
+                WHERE world_id = ? AND pending_deletion = 0 AND default_routine_json IS NOT NULL
+                """,
+                (world_id,),
+            ).fetchall()
 
             target_world_id, reuse_ids, campaigns_using, valid_image_media_ids = (
                 self._prepare_world_update_target_conn(
@@ -99,6 +107,7 @@ class WorldsUpdateMixin:
                 loc_id_map=loc_id_map,
                 reuse_ids=reuse_ids,
                 char_default_locs=char_default_locs,
+                char_default_routines=char_default_routines,
             )
 
             existing_taken_lore_ids = {r["id"] for r in conn.execute("SELECT id FROM lore_nodes").fetchall()}

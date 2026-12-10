@@ -32,6 +32,7 @@ export interface NewCampaignPartiesStepProps {
   draftNpcParties: DraftStartingNpcParty[];
   charLocationMap: Record<string, string>;
   charRoutines: Record<string, DraftStartingRoutine>;
+  charRoutineOverrides?: Record<string, DraftStartingRoutine | null>;
   routineSpeedDrafts: Record<string, string>;
   openRoutineKey: string | null;
   suggestingKey: string | null;
@@ -50,6 +51,8 @@ export interface NewCampaignPartiesStepProps {
   startLocId: string;
   charStartingLocs: LocationNode[];
   availableSpawnLocations: LocationNode[];
+  nonSecretReachableLocations?: LocationNode[];
+  nonSecretReachableIds?: ReadonlySet<string>;
   canConfigureStartingRoutines: boolean;
   isSubmitting: boolean;
   onTogglePlayerPartyMember: (charId: string, checked: boolean) => void;
@@ -70,7 +73,7 @@ export interface NewCampaignPartiesStepProps {
     React.SetStateAction<Record<string, string>>
   >;
   onSetCharRoutines: React.Dispatch<
-    React.SetStateAction<Record<string, DraftStartingRoutine>>
+    React.SetStateAction<Record<string, DraftStartingRoutine | null>>
   >;
   onSetRoutineSpeedDrafts: React.Dispatch<
     React.SetStateAction<Record<string, string>>
@@ -92,6 +95,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
   draftNpcParties,
   charLocationMap,
   charRoutines,
+  charRoutineOverrides = {},
   routineSpeedDrafts,
   openRoutineKey,
   suggestingKey,
@@ -110,6 +114,8 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
   startLocId,
   charStartingLocs,
   availableSpawnLocations,
+  nonSecretReachableLocations,
+  nonSecretReachableIds,
   canConfigureStartingRoutines,
   isSubmitting,
   onTogglePlayerPartyMember,
@@ -134,9 +140,12 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
   const edges: LocationEdge[] = selectedWorld?.edges ?? [];
   const [activeImportKey, setActiveImportKey] = useState<string | null>(null);
 
-  const spawnLocationIds = useMemo(
-    () => new Set(availableSpawnLocations.map((l) => l.id)),
-    [availableSpawnLocations]
+  const routineLocations = nonSecretReachableLocations ?? availableSpawnLocations;
+  const routineLocationIds = useMemo(
+    () =>
+      nonSecretReachableIds ??
+      new Set(routineLocations.map((l) => l.id)),
+    [nonSecretReachableIds, routineLocations]
   );
 
   const step3CopySources = useMemo(
@@ -224,6 +233,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
             startLocId={startLocId}
             charStartingLocs={charStartingLocs}
             availableSpawnLocations={availableSpawnLocations}
+            nonSecretReachableLocations={routineLocations}
             edges={edges}
             canConfigureStartingRoutines={canConfigureStartingRoutines}
             isSubmitting={isSubmitting}
@@ -232,7 +242,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
             suggestRationale={suggestRationales.builder}
             speedDraft={routineSpeedDrafts.builder}
             copySources={step3CopySources}
-            allowedLocationIds={spawnLocationIds}
+            allowedLocationIds={routineLocationIds}
             onCancel={onCancelNpcBuilder}
             onToggleMember={onToggleBuilderMember}
             onChangeLocationId={onChangeBuilderLocationId}
@@ -275,7 +285,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                     sources: step3CopySources,
                     excludeUnitKind: "party",
                     excludeUnitId: party.id,
-                    allowedLocationIds: spawnLocationIds,
+                    allowedLocationIds: routineLocationIds,
                   })
                 : [];
 
@@ -515,7 +525,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                             )
                           );
                         }}
-                        locations={availableSpawnLocations}
+                        locations={routineLocations}
                         edges={edges}
                         startLocationId={party.location_id || startLocId}
                         allowEmpty={true}
@@ -545,7 +555,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
           <div className="movement-clock-lock-note">
             {!isWorldClockParseable(selectedWorld?.global_rules?.starting_timestamp)
               ? "Daily clock routines are disabled on custom-calendar worlds."
-              : "Daily routines during campaign setup require at least 2 character starting locations on this world."}
+              : "Daily routines during campaign setup require at least 2 reachable locations on this world."}
           </div>
         )}
         <div className="party-card">
@@ -565,6 +575,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                     edges={edges}
                     charLocationMap={charLocationMap}
                     soloRoutine={charRoutines[ch.id]}
+                    routineOverride={charRoutineOverrides[ch.id]}
                     speedDraft={routineSpeedDrafts[sKey]}
                     isRoutineOpen={openRoutineKey === sKey}
                     isImportActive={activeImportKey === sKey}
@@ -575,7 +586,8 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                     startingLoc={startingLoc}
                     charStartingLocs={charStartingLocs}
                     availableSpawnLocations={availableSpawnLocations}
-                    spawnLocationIds={spawnLocationIds}
+                    nonSecretReachableLocations={routineLocations}
+                    nonSecretReachableIds={routineLocationIds}
                     canConfigureStartingRoutines={canConfigureStartingRoutines}
                     isSubmitting={isSubmitting}
                     step3CopySources={step3CopySources}
