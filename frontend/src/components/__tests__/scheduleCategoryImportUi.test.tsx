@@ -4,6 +4,7 @@ import {
   SECRET_ROUTINE_LOCATION_SENTINEL,
   USER_PARTY_MEMBER_ID,
   type AppointmentEntry,
+  type CampaignStateBundle,
   type CharacterRecord,
   type CharacterStateSnapshot,
   type LocationEdge,
@@ -11,6 +12,7 @@ import {
   type MovementPlan,
   type PartyRecord,
   type ScheduleCopySource,
+  type TurnNodeRecord,
   type WorldRecord,
 } from "../../types";
 import { MAX_APPOINTMENTS_PER_UNIT } from "../../utils/appointmentHelpers";
@@ -24,6 +26,8 @@ import {
   getEligibleRouteSources,
   getEligibleRoutineSources,
 } from "../../utils/scheduleImportHelpers";
+import { AddCampaignCharacterModal } from "../inspector/AddCampaignCharacterModal";
+import { NewCampaignNpcPartyBuilder } from "../newCampaign/NewCampaignNpcPartyBuilder";
 import { NewCampaignPartiesStep } from "../newCampaign/NewCampaignPartiesStep";
 import { ScheduleEditor } from "../party/ScheduleEditor";
 import { ScheduleImportPopover } from "../party/ScheduleImportPopover";
@@ -403,9 +407,9 @@ describe("Per-Category Schedule Import helpers & UI", () => {
     expect(addedSingle.id).not.toBe("a_ok1");
     expect(addedSingle.id.startsWith("appt_imp_")).toBe(true);
     expect(addedSingle.arrived_at).toBeNull();
-    expect(single.notice).toContain("3 hidden/past/completed");
+    expect(single.notice).toBeNull();
 
-    // All(2) skips already-scheduled 12:00 and imports both 14:00 and 18:00
+    // All(2) skips already-scheduled 12:00 and imports both 14:00 and 18:00 while reporting excluded hidden/past & conflicts
     const batch = copyAppointmentsFromSource({
       source: res.sources[0],
       existingAppointments: existing,
@@ -413,6 +417,8 @@ describe("Per-Category Schedule Import helpers & UI", () => {
     });
     expect(batch.addedCount).toBe(2);
     expect(batch.appointments).toHaveLength(3);
+    expect(batch.notice).toContain("3 hidden/past/completed");
+    expect(batch.notice).toContain("1 already-scheduled");
 
     // Enforces MAX_APPOINTMENTS_PER_UNIT (24)
     const almostFull: AppointmentEntry[] = Array.from(
@@ -800,5 +806,282 @@ describe("Per-Category Schedule Import helpers & UI", () => {
     expect(step3Html).toContain("Copy routine from…");
     expect(step3Html).toContain("<span>Import</span>");
     expect(step3Html).toContain("Routine (1)");
+  });
+
+  it("covers intra-source canonical dedup, legacy Mode 1 route sources, campaignCharacterEntries fallback, AddCampaignCharacterModal draftMode, and NewCampaignNpcPartyBuilder", () => {
+    const kira = makeChar("char_kira", "Kira");
+    const recruit = makeChar("char_recruit", "Soren");
+
+    // 1. Canonical timestamp dedup within a single source's All(N) batch
+    const dupSource: ScheduleCopySource = {
+      unitKind: "solo",
+      unitId: kira.id,
+      unitName: kira.name,
+      plan: {
+        appointments: [
+          { id: "d1", scheduled_arrival_at: "2084-06-15 14:00", location_id: HUB.id, label: "First" },
+          { id: "d2", scheduled_arrival_at: "2084-06-15T14:00", location_id: ALLEY.id, label: "Duplicate format" },
+          { id: "d3", scheduled_arrival_at: "2084-06-15 16:00", location_id: DOCKS.id, label: "Second" },
+        ],
+      },
+    };
+    const dupRes = getEligibleAppointmentSources({
+      sources: [dupSource],
+      excludeUnitKind: "solo",
+      excludeUnitId: recruit.id,
+      worldTimestamp: "2084-06-15 08:00",
+      existingAppointments: [],
+    });
+    expect(dupRes.sources[0].importableCount).toBe(2);
+    const dupBatch = copyAppointmentsFromSource({
+      source: dupRes.sources[0],
+      existingAppointments: [],
+      nowMs: 1700000000000,
+    });
+    expect(dupBatch.addedCount).toBe(2);
+    expect(dupBatch.appointments.map((a) => a.scheduled_arrival_at)).toEqual([
+      "2084-06-15 14:00",
+      "2084-06-15 16:00",
+    ]);
+
+    // 2. Legacy Mode 1 route source (target_location_ids + dwell_minutes without route_stops)
+    const legacyRouteSources = getEligibleRouteSources({
+      sources: [
+        {
+          unitKind: "party",
+          unitId: "p_legacy",
+          unitName: "Legacy Patrol",
+          plan: {
+            target_location_ids: [HUB.id, ALLEY.id],
+            dwell_minutes: 45,
+            loop: true,
+          },
+        },
+      ],
+      excludeUnitKind: "solo",
+      excludeUnitId: recruit.id,
+      locNameById: { [HUB.id]: HUB.name, [ALLEY.id]: ALLEY.name },
+    });
+    expect(legacyRouteSources).toHaveLength(1);
+    expect(legacyRouteSources[0].summary).toBe("2 stops · Loop · Station Hub → East Alley");
+    const copiedLegacy = copyRouteFromSource(legacyRouteSources[0]);
+    expect(copiedLegacy.stops).toEqual([
+      { location_id: HUB.id, label: null, linger_minutes: 45 },
+      { location_id: ALLEY.id, label: null, linger_minutes: 45 },
+    ]);
+    expect(copiedLegacy.loop).toBe(true);
+
+    // 3. buildCampaignScheduleCopySources with campaignCharacterEntries ({ record, state })
+    const entrySources = buildCampaignScheduleCopySources({
+      campaignCharacterEntries: [
+        {
+          record: kira,
+          state: makeSnap(
+            kira.id,
+            HUB.id,
+            makePlan({
+              routine_entries: [{ target_time: "09:00", location_id: ALLEY.id, label: "Patrol" }],
+              appointments: [
+                { id: "ap_past", scheduled_arrival_at: "2084-06-15 07:00", location_id: ALLEY.id },
+                { id: "ap_future", scheduled_arrival_at: "2084-06-15 15:00", location_id: ALLEY.id },
+              ],
+            })
+          ),
+        },
+      ],
+    });
+    expect(entrySources).toHaveLength(1);
+    expect(entrySources[0].unitName).toBe("Kira");
+
+    // 4. AddCampaignCharacterModal (draftMode=true) surfaces Import for existing schedules while still filtering past appointments
+    const draftAppts = getEligibleAppointmentSources({
+      sources: entrySources,
+      excludeUnitKind: "solo",
+      excludeUnitId: recruit.id,
+      worldTimestamp: "2084-06-15 08:00",
+      existingAppointments: [],
+    });
+    expect(draftAppts.sources[0].options.map((o) => o.appointment.id)).toEqual(["ap_future"]);
+
+    const turn: TurnNodeRecord = {
+      id: "t1",
+      campaign_id: "c1",
+      parent_turn_id: null,
+      depth_index: 1,
+      user_message: "Hi",
+      actor_id: kira.id,
+      raw_prose: "Hello",
+      cognition: {
+        recall: "",
+        feeling: "Alert",
+        valence: 0,
+        arousal: 0.4,
+        want: "Hold",
+        plan: "Wait",
+      },
+      pre_turn: {
+        user_sentiment: "neutral",
+        subtext_interpretation: "",
+        mentioned_entities: [],
+        memory_search_queries: [],
+        spatial_intent: "stay",
+        mechanics_check: {
+          requires_roll: false,
+          action_description: "",
+          skill_or_approach: "",
+          difficulty_class: 12,
+          relevant_modifier: 0,
+        },
+      },
+      world_snapshot: {
+        turn_id: "t1",
+        world_timestamp: "2084-06-15 08:00",
+        active_location_id: HUB.id,
+        scene_flags: [],
+        visited_location_ids: [HUB.id, ALLEY.id],
+      },
+      character_state: makeSnap(kira.id, HUB.id),
+      recalled_items: [],
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const bundle: CampaignStateBundle = {
+      campaign: {
+        id: "c1",
+        name: "Camp",
+        world_id: "w1",
+        character_id: kira.id,
+        world_settings: { describe_on_first_visit: true, unlock_lore: false },
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      active_branch_turns: [turn],
+      all_turn_nodes: [turn],
+      current_world_snapshot: turn.world_snapshot,
+      current_character_state: entrySources[0] ? makeSnap(kira.id, HUB.id, makePlan({
+        routine_entries: [{ target_time: "09:00", location_id: ALLEY.id, label: "Patrol" }],
+      })) : makeSnap(kira.id, HUB.id),
+      character_states: {
+        [kira.id]: makeSnap(
+          kira.id,
+          HUB.id,
+          makePlan({
+            routine_entries: [{ target_time: "09:00", location_id: ALLEY.id, label: "Patrol" }],
+          })
+        ),
+      },
+      character_records: { [kira.id]: kira },
+      active_location: HUB,
+      neighbor_locations: [],
+      visible_locations: [ALLEY],
+      visible_edges: EDGES,
+      episodic_chunks: [],
+    };
+    const world: WorldRecord = {
+      id: "w1",
+      name: "Clock World",
+      global_rules: {
+        genre: "Sci-Fi",
+        setting_overview: "Orbital station.",
+        tech_or_magic_rules: "Standard",
+        tone: "Grounded",
+        starting_timestamp: "2084-06-15 08:00",
+        describe_on_first_visit: true,
+        auto_spawn_props_on_search_crit: false,
+      },
+      locations: [HUB, ALLEY],
+      edges: EDGES,
+      containers: [],
+      lore_nodes: [],
+      created_at: "2026-01-01T00:00:00Z",
+    };
+
+    const addCharHtml = renderToStaticMarkup(
+      <AddCampaignCharacterModal
+        isOpen
+        onClose={() => {}}
+        bundle={bundle}
+        allCharacters={[kira, recruit]}
+        worlds={[world]}
+        branchTurns={[turn]}
+        initialCharacterId={recruit.id}
+        defaultCustomizeOpen
+        defaultAssignMovementPlan
+        onSubmit={async () => {}}
+      />
+    );
+    expect(addCharHtml).toContain("Copy routine from…");
+
+    // 5. NewCampaignNpcPartyBuilder renders Import when !npcBuilderRoutine and hides it once populated
+    const builderEmptyHtml = renderToStaticMarkup(
+      <NewCampaignNpcPartyBuilder
+        npcPartyCandidateChars={[kira, recruit]}
+        npcBuilderMemberIds={[kira.id, recruit.id]}
+        npcBuilderLocationId={HUB.id}
+        npcBuilderLeaderId={kira.id}
+        npcBuilderName="Shift"
+        npcBuilderGoal=""
+        npcBuilderRoutine={null}
+        charById={new Map([[kira.id, kira], [recruit.id, recruit]])}
+        startingLoc={HUB}
+        startLocId={HUB.id}
+        charStartingLocs={[ALLEY]}
+        availableSpawnLocations={[HUB, ALLEY]}
+        edges={EDGES}
+        canConfigureStartingRoutines
+        isSubmitting={false}
+        suggestingKey={null}
+        copySources={entrySources}
+        allowedLocationIds={new Set([HUB.id, ALLEY.id])}
+        onCancel={() => {}}
+        onToggleMember={() => {}}
+        onChangeLocationId={() => {}}
+        onChangeLeaderId={() => {}}
+        onChangeName={() => {}}
+        onChangeGoal={() => {}}
+        onSetRoutine={() => {}}
+        onSetSpeedDraft={() => {}}
+        onClearSuggestUi={() => {}}
+        onSuggestRoutine={() => {}}
+        onSaveParty={() => {}}
+      />
+    );
+    expect(builderEmptyHtml).toContain("Copy routine from…");
+
+    const builderPopulatedHtml = renderToStaticMarkup(
+      <NewCampaignNpcPartyBuilder
+        npcPartyCandidateChars={[kira, recruit]}
+        npcBuilderMemberIds={[kira.id, recruit.id]}
+        npcBuilderLocationId={HUB.id}
+        npcBuilderLeaderId={kira.id}
+        npcBuilderName="Shift"
+        npcBuilderGoal=""
+        npcBuilderRoutine={{
+          routine_entries: [{ target_time: "09:00", location_id: ALLEY.id, label: "Busy" }],
+          unit_speed_modifier: 1,
+        }}
+        charById={new Map([[kira.id, kira], [recruit.id, recruit]])}
+        startingLoc={HUB}
+        startLocId={HUB.id}
+        charStartingLocs={[ALLEY]}
+        availableSpawnLocations={[HUB, ALLEY]}
+        edges={EDGES}
+        canConfigureStartingRoutines
+        isSubmitting={false}
+        suggestingKey={null}
+        copySources={entrySources}
+        allowedLocationIds={new Set([HUB.id, ALLEY.id])}
+        onCancel={() => {}}
+        onToggleMember={() => {}}
+        onChangeLocationId={() => {}}
+        onChangeLeaderId={() => {}}
+        onChangeName={() => {}}
+        onChangeGoal={() => {}}
+        onSetRoutine={() => {}}
+        onSetSpeedDraft={() => {}}
+        onClearSuggestUi={() => {}}
+        onSuggestRoutine={() => {}}
+        onSaveParty={() => {}}
+      />
+    );
+    expect(builderPopulatedHtml).not.toContain("Copy routine from…");
   });
 });

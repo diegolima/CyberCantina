@@ -561,7 +561,7 @@ export function copyAppointmentsFromSource(params: {
   }
 
   const reasons: string[] = [];
-  if (source.omittedHiddenOrPastCount > 0) {
+  if (!appointmentId && source.omittedHiddenOrPastCount > 0) {
     reasons.push(
       `${source.omittedHiddenOrPastCount} hidden/past/completed appointment${
         source.omittedHiddenOrPastCount === 1 ? "" : "s"

@@ -1,14 +1,14 @@
 ---
 feature: schedule-category-import
-target_version: TBD
+target_version: 0.111.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Implementation Plan — Per-Category Schedule Import
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.111.0`)
 
 ## Stage 0: Feature Package Lifecycle
 - [x] Create isolated worktree `.worktrees/schedule-category-import` (`feat/schedule-category-import`)
@@ -105,7 +105,6 @@ last_updated: 2026-12-10
 ---
 
 ## Stage 6: Planned Wiki Updates (Applied at Merge Time)
-Defer edits to `../cybercantina-wiki` (`master`) until merge time so parallel worktrees never collide:
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document per-category **Import** (`Appointments`, `Routine`, `Route`) in Codex Character Schedule & Party Management, plus updated compact header buttons (`+ New`, `Suggest`).
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document copying appointments, routines, and routes between characters and NPC parties (draft-only behavior, `Paused`/`Party` badges, Player-Mode secret-stop filtering, and upcoming-only appointment imports).
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note starting-routine **Import** alongside **Suggest** in New Campaign Step 3.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document per-category **Import** (`Appointments`, `Routine`, `Route`) in Codex Character Schedule & Party Management, plus updated compact header buttons (`+ New`, `Suggest`).
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document copying appointments, routines, and routes between characters and NPC parties (draft-only behavior, `Paused`/`Party` badges, Player-Mode secret-stop filtering, and upcoming-only appointment imports).
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note starting-routine **Import** alongside **Suggest** in New Campaign Step 3.

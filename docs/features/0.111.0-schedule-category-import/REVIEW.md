@@ -1,14 +1,14 @@
 ---
 feature: schedule-category-import
-target_version: TBD
+target_version: 0.111.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Pre-Implementation Review — Per-Category Schedule Import
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.111.0`)  
 **Builds On:**
 - [FRD.md](./FRD.md)
 - [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md)
