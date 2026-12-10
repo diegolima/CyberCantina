@@ -315,7 +315,11 @@ export class WebGpuDriver {
       // Start generation timing strictly after ensureEngine() so cold downloads/shader compiles never pollute tok/s.
       const genStartMs = this.deps.now();
 
-      const webGpuSamplers = filterWebGpuSamplers(req.options.samplers);
+      const webGpuSamplers = filterWebGpuSamplers(req.options.samplers, {
+        maxTokens: req.options.max_tokens,
+        longForm: req.options.long_form,
+        samplerPreset: req.options.sampler_preset,
+      });
 
       if (req.mode === "stream") {
         const chunks = await engine.chat.completions.create({

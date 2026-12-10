@@ -1,5 +1,18 @@
-import type { ProviderModelInfo } from "../types";
+import type { ProviderModelInfo, SamplerPresetId } from "../types";
+import { UNWINDOWED_LONG_FORM_MAX_TOKENS } from "../utils/samplerPresets";
 import type { RelayDriver } from "./types";
+
+export const UNWINDOWED_UNSAFE_PENALTY_KEYS = new Set([
+  "frequency_penalty",
+  "repeat_penalty",
+  "repetition_penalty",
+]);
+
+const NAMED_SAMPLER_PRESETS = new Set<string>([
+  "balanced",
+  "anti_cliche",
+  "grounded",
+]);
 
 const OLLAMA_KEYS = new Set([
   "top_p",
@@ -64,6 +77,23 @@ export const SAMPLER_FALLBACK_TIERS: readonly (readonly string[])[] = [
   ["frequency_penalty", "presence_penalty", "top_p"],
 ];
 
+function gateDependentSamplers(
+  out: Record<string, number>
+): Record<string, number> {
+  if (out.dry_multiplier === undefined || out.dry_multiplier <= 0) {
+    delete out.dry_base;
+    delete out.dry_allowed_length;
+  }
+  if (out.xtc_probability === undefined || out.xtc_probability <= 0) {
+    delete out.xtc_threshold;
+  }
+  const repVal = out.repetition_penalty ?? out.repeat_penalty;
+  if (repVal === undefined || repVal === 1.0) {
+    delete out.repeat_last_n;
+  }
+  return out;
+}
+
 function cleanFiniteSamplers(
   raw?: Record<string, number> | null
 ): Record<string, number> {
@@ -74,15 +104,33 @@ function cleanFiniteSamplers(
       out[k] = v;
     }
   }
-  if (out.dry_multiplier === undefined || out.dry_multiplier <= 0) {
-    delete out.dry_base;
-    delete out.dry_allowed_length;
+  return gateDependentSamplers(out);
+}
+
+export function isLongFormSamplerCall(
+  maxTokens?: number | null,
+  longForm?: boolean
+): boolean {
+  if (longForm) return true;
+  return (
+    typeof maxTokens === "number" &&
+    Number.isFinite(maxTokens) &&
+    maxTokens > UNWINDOWED_LONG_FORM_MAX_TOKENS
+  );
+}
+
+export function stripUnwindowedPenaltiesFromPayload(
+  payload: Record<string, unknown>,
+  opts?: { maxTokens?: number | null; longForm?: boolean }
+): Record<string, unknown> {
+  const rawMax = opts?.maxTokens ?? payload.max_tokens;
+  const effMax = typeof rawMax === "number" && Number.isFinite(rawMax) ? rawMax : null;
+  if (!isLongFormSamplerCall(effMax, opts?.longForm) || "repeat_last_n" in payload) {
+    return { ...payload };
   }
-  if (out.xtc_probability === undefined || out.xtc_probability <= 0) {
-    delete out.xtc_threshold;
-  }
-  if (out.repeat_penalty === undefined || out.repeat_penalty === 1.0) {
-    delete out.repeat_last_n;
+  const out = { ...payload };
+  for (const key of UNWINDOWED_UNSAFE_PENALTY_KEYS) {
+    delete out[key];
   }
   return out;
 }
@@ -178,9 +226,17 @@ export function filterOllamaSamplers(
   return out;
 }
 
+export interface OpenAiSamplerFilterOptions {
+  maxTokens?: number | null;
+  longForm?: boolean;
+  supportedParameters?: readonly string[] | null;
+  samplerPreset?: SamplerPresetId | null;
+}
+
 /** Filter & map canonical relay samplers (`repeat_penalty` -> `repetition_penalty`) for WebLLM. */
 export function filterWebGpuSamplers(
-  raw?: Record<string, number> | null
+  raw?: Record<string, number> | null,
+  opts?: Pick<OpenAiSamplerFilterOptions, "maxTokens" | "longForm" | "samplerPreset">
 ): Record<string, number> {
   const clean = cleanFiniteSamplers(raw);
   const out: Record<string, number> = {};
@@ -190,14 +246,23 @@ export function filterWebGpuSamplers(
       out[wireKey] = v;
     }
   }
+  const isNamedPreset =
+    typeof opts?.samplerPreset === "string" &&
+    NAMED_SAMPLER_PRESETS.has(opts.samplerPreset);
+  if (isNamedPreset || isLongFormSamplerCall(opts?.maxTokens, opts?.longForm)) {
+    for (const key of UNWINDOWED_UNSAFE_PENALTY_KEYS) {
+      delete out[key];
+    }
+  }
   return out;
 }
 
-/** Filter & map canonical relay samplers for OpenAI-compatible remote endpoints (with Claude guard). */
+/** Filter & map canonical relay samplers for OpenAI-compatible remote endpoints (with Claude & unwindowed guards). */
 export function filterOpenAiSamplers(
   raw: Record<string, number> | null | undefined,
   driver: RelayDriver,
-  model: string
+  model: string,
+  opts?: OpenAiSamplerFilterOptions
 ): Record<string, number> {
   const clean = cleanFiniteSamplers(raw);
   const isClaude = (model || "").toLowerCase().includes("claude");
@@ -206,27 +271,67 @@ export function filterOpenAiSamplers(
       ? OPENROUTER_CEILING
       : driver === "nanogpt"
         ? NANOGPT_KEYS
-        : OPENAI_COMPAT_ALL_KEYS;
+        : driver === "webgpu"
+          ? WEBGPU_KEYS
+          : OPENAI_COMPAT_ALL_KEYS;
+
+  const advertised = opts?.supportedParameters
+    ?.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+    .map((p) => p.trim());
+  const supportedSet = advertised && advertised.length > 0 ? new Set(advertised) : null;
 
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(clean)) {
     const wireKey = k === "repeat_penalty" ? "repetition_penalty" : k;
     if (!ceiling.has(wireKey)) continue;
     if (isClaude && wireKey === "top_p") continue;
+    if (supportedSet) {
+      if (wireKey === "repetition_penalty") {
+        if (!supportedSet.has("repeat_penalty") && !supportedSet.has("repetition_penalty")) {
+          continue;
+        }
+      } else if (!supportedSet.has(wireKey)) {
+        continue;
+      }
+    }
     out[wireKey] = v;
+  }
+  gateDependentSamplers(out);
+
+  const isAlwaysUnwindowed =
+    driver === "openrouter" || driver === "nanogpt" || driver === "webgpu";
+  const windowed =
+    !isAlwaysUnwindowed && (!supportedSet || supportedSet.has("repeat_last_n"));
+  const isNamedPreset =
+    typeof opts?.samplerPreset === "string" &&
+    NAMED_SAMPLER_PRESETS.has(opts.samplerPreset);
+  const isLongForm = isLongFormSamplerCall(opts?.maxTokens, opts?.longForm);
+
+  if (
+    (!windowed && (isNamedPreset || isLongForm)) ||
+    (isLongForm && !("repeat_last_n" in out))
+  ) {
+    for (const key of UNWINDOWED_UNSAFE_PENALTY_KEYS) {
+      delete out[key];
+    }
+    gateDependentSamplers(out);
   }
   return out;
 }
 
 /** Strip the next highest-risk sampler tier from an OpenAI-compatible payload on HTTP 400/422. */
 export function stripNextSamplerTier(
-  activePayload: Record<string, unknown>
+  activePayload: Record<string, unknown>,
+  opts?: { maxTokens?: number | null; longForm?: boolean }
 ): Record<string, unknown> | null {
   for (const tier of SAMPLER_FALLBACK_TIERS) {
     if (tier.some((k) => k in activePayload)) {
-      const next = { ...activePayload };
+      let next: Record<string, unknown> = { ...activePayload };
       for (const k of tier) {
         delete next[k];
+      }
+      if ("repeat_last_n" in activePayload && !("repeat_last_n" in next)) {
+        next = stripUnwindowedPenaltiesFromPayload(next, opts);
       }
       return next;
     }

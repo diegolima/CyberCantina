@@ -482,6 +482,8 @@ export const RoutingRuleEditorModal: React.FC<RoutingRuleEditorModalProps> = ({
                   model={draft.actor_profile.model}
                   protocol={actorProbeProtocol ?? null}
                   supportedParameters={actorSupportedParams}
+                  maxTokens={draft.actor_profile.max_tokens}
+                  roleHint="actor"
                   onValidityChange={setSamplersValid}
                 />
                 <ReasoningEffortControl

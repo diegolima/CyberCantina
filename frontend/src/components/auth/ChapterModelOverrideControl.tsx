@@ -91,6 +91,8 @@ const ChapterDedicatedModelFields: React.FC<ChapterDedicatedModelFieldsProps> = 
         model={value.model}
         protocol={probeResult?.protocol ?? null}
         supportedParameters={supportedParams}
+        maxTokens={maxTokens}
+        roleHint="chapter"
         disabled={disabled}
         onValidityChange={onSamplersValidityChange}
       />

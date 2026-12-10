@@ -405,10 +405,13 @@ def _build_chapter_stream_kwargs(
     }
     try:
         sig = inspect.signature(client.stream_chat)
-        if "apply_samplers" in sig.parameters or any(
+        has_varkw = any(
             p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        ):
+        )
+        if has_varkw or "apply_samplers" in sig.parameters:
             kwargs["apply_samplers"] = True
+        if has_varkw or "long_form" in sig.parameters:
+            kwargs["long_form"] = True
     except (ValueError, TypeError):
         pass
     return kwargs

@@ -404,6 +404,8 @@ export const ModelDeck: React.FC<ModelDeckProps> = ({
                   model={actorSelection.model}
                   protocol={actorProbeProtocol ?? null}
                   supportedParameters={actorSupportedParams}
+                  maxTokens={actorTokens}
+                  roleHint="actor"
                   disabled={isLocked}
                   onValidityChange={setActorSamplersValid}
                 />

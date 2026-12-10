@@ -57,20 +57,27 @@ async def complete_text_relay(
     started_at: float,
     apply_samplers: bool = False,
     reasoning_effort: ExplicitReasoningEffort | None = None,
+    long_form: bool = False,
 ) -> str:
     """Execute a non-streaming text completion over the browser local relay."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
     ctx = _resolve_relay_ctx_size(active_profile, target.provider_type)
+    raw_samplers = getattr(active_profile, "samplers", None)
     canonical_samplers = (
         resolve_wire_samplers(
-            getattr(active_profile, "samplers", None),
+            raw_samplers,
             target_format="canonical",
             provider_type=target.provider_type,
             model=active_profile.model,
             supported_parameters=target.supported_parameters,
+            max_tokens=max_tokens,
+            long_form=long_form,
         )
         if apply_samplers
         else {}
+    )
+    sampler_preset = (
+        raw_samplers.preset if (apply_samplers and raw_samplers is not None) else None
     )
     complete_kwargs: dict[str, Any] = {
         "user_id": target.owner_id or target.caller_user_id or relay_user_context.get(),
@@ -90,6 +97,10 @@ async def complete_text_relay(
     }
     if canonical_samplers:
         complete_kwargs["samplers"] = canonical_samplers
+    if sampler_preset:
+        complete_kwargs["sampler_preset"] = sampler_preset
+    if long_form:
+        complete_kwargs["long_form"] = True
     if target.reasoning_supported_efforts:
         complete_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
     if reasoning_effort is not None:
@@ -244,20 +255,27 @@ async def stream_chat_relay(
     started_at: float,
     apply_samplers: bool = False,
     reasoning_effort: ExplicitReasoningEffort | None = None,
+    long_form: bool = False,
 ) -> AsyncIterator[str]:
     """Stream text deltas from the browser local relay with guaranteed telemetry recording."""
     relay_hub = resolve_llm_facade_attr("local_relay_hub", local_relay_hub)
     ctx = _resolve_relay_ctx_size(active_profile, target.provider_type)
+    raw_samplers = getattr(active_profile, "samplers", None)
     canonical_samplers = (
         resolve_wire_samplers(
-            getattr(active_profile, "samplers", None),
+            raw_samplers,
             target_format="canonical",
             provider_type=target.provider_type,
             model=active_profile.model,
             supported_parameters=target.supported_parameters,
+            max_tokens=active_profile.max_tokens,
+            long_form=long_form,
         )
         if apply_samplers
         else {}
+    )
+    sampler_preset = (
+        raw_samplers.preset if (apply_samplers and raw_samplers is not None) else None
     )
     usage_out: list[RelayStreamUsage] = []
     output_parts: list[str] = []
@@ -281,6 +299,10 @@ async def stream_chat_relay(
     }
     if canonical_samplers:
         stream_kwargs["samplers"] = canonical_samplers
+    if sampler_preset:
+        stream_kwargs["sampler_preset"] = sampler_preset
+    if long_form:
+        stream_kwargs["long_form"] = True
     if target.reasoning_supported_efforts:
         stream_kwargs["reasoning_supported_efforts"] = target.reasoning_supported_efforts
     if reasoning_effort is not None:

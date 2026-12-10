@@ -287,6 +287,7 @@ def apply_openai_capability_cache(
     model: str,
     disable_reasoning: bool,
     reasoning_effort: ExplicitReasoningEffort | None = None,
+    long_form: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return ``(active_payload, pre_retry_snapshot)`` after applying cached downgrades."""
     active_payload = transport_capability_cache.apply_to_payload(
@@ -296,6 +297,7 @@ def apply_openai_capability_cache(
         model=model,
         disable_reasoning=disable_reasoning,
         reasoning_effort=reasoning_effort,
+        long_form=long_form,
     )
     return active_payload, dict(active_payload)
 
@@ -310,6 +312,7 @@ def record_openai_capability_downgrade(
     reasoning_effort: ExplicitReasoningEffort | None = None,
     retries: int,
     used_fallback: bool,
+    long_form: bool = False,
 ) -> None:
     """Persist successful HTTP 200 sampler/reasoning downgrades when no fallback substituted the model."""
     if retries <= 0 or used_fallback:
@@ -322,6 +325,7 @@ def record_openai_capability_downgrade(
         final_payload=final_payload,
         disable_reasoning=disable_reasoning,
         reasoning_effort=reasoning_effort,
+        long_form=long_form,
     )
 
 
@@ -332,15 +336,20 @@ def attach_openai_samplers_kwarg(
     active_profile: ModelProfile,
     target: CallTarget,
     apply_samplers: bool,
+    max_tokens: int | None = None,
+    long_form: bool = False,
 ) -> None:
     if not apply_samplers:
         return
+    eff_max_tokens = max_tokens if max_tokens is not None else active_profile.max_tokens
     wire_samplers = resolve_wire_samplers(
         getattr(active_profile, "samplers", None),
         target_format="openai",
         provider_type=target.provider_type,
         model=active_profile.model,
         supported_parameters=target.supported_parameters,
+        max_tokens=eff_max_tokens,
+        long_form=long_form,
     )
     if not wire_samplers:
         return
@@ -382,13 +391,19 @@ def next_openai_bad_request_payload(
     attempt: int,
     *,
     is_suppress_mode: bool,
+    long_form: bool = False,
 ) -> dict[str, Any] | None:
     try:
         sig = inspect.signature(adapter.next_bad_request_payload)
         has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        extra_kwargs: dict[str, Any] = {}
         if has_varkw or "is_suppress_mode" in sig.parameters:
+            extra_kwargs["is_suppress_mode"] = is_suppress_mode
+        if has_varkw or "long_form" in sig.parameters:
+            extra_kwargs["long_form"] = long_form
+        if extra_kwargs:
             return adapter.next_bad_request_payload(
-                payload, err_text_lower, attempt, is_suppress_mode=is_suppress_mode
+                payload, err_text_lower, attempt, **extra_kwargs
             )
     except (ValueError, TypeError):
         pass

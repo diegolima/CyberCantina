@@ -1,4 +1,9 @@
-import type { ExplicitReasoningEffort, PromptCacheTtl, ProviderModelInfo } from "../types";
+import type {
+  ExplicitReasoningEffort,
+  PromptCacheTtl,
+  ProviderModelInfo,
+  SamplerPresetId,
+} from "../types";
 
 export interface RelayLlmOptions {
   temperature: number;
@@ -13,6 +18,8 @@ export interface RelayLlmOptions {
   prompt_cache_ttl?: PromptCacheTtl;
   cache_breakpoints?: number[];
   samplers?: Record<string, number>;
+  sampler_preset?: SamplerPresetId | null;
+  long_form?: boolean;
   reasoning_supported_efforts?: string[];
   supported_parameters?: string[];
 }

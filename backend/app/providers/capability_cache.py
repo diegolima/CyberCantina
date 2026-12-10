@@ -13,7 +13,12 @@ import time
 from typing import Any, Final, Literal, cast
 
 from app.providers.reasoning import ExplicitReasoningEffort
-from app.providers.samplers import SAMPLER_FALLBACK_TIERS
+from app.providers.samplers import (
+    SAMPLER_FALLBACK_TIERS,
+    UNWINDOWED_UNSAFE_PENALTY_KEYS,
+    is_long_form_sampler_call,
+    strip_unwindowed_penalties_from_payload,
+)
 
 ReasoningDowngradeMode = Literal["minimal", "low", "exclude", "omit"]
 
@@ -140,6 +145,7 @@ class TransportCapabilityCache:
         model: str,
         disable_reasoning: bool,
         reasoning_effort: ExplicitReasoningEffort | None = None,
+        long_form: bool = False,
     ) -> dict[str, Any]:
         """Apply cached sampler-tier stripping and monotonic reasoning step-downs."""
         hint = self.get(provider_scope, root_url, model)
@@ -151,6 +157,7 @@ class TransportCapabilityCache:
             for tier_keys in SAMPLER_FALLBACK_TIERS[: hint.stripped_sampler_tiers]:
                 for key in tier_keys:
                     out.pop(key, None)
+            out = strip_unwindowed_penalties_from_payload(out, long_form=long_form)
 
         effective_effort: ExplicitReasoningEffort | None = (
             reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
@@ -179,11 +186,22 @@ class TransportCapabilityCache:
         final_payload: dict[str, Any],
         disable_reasoning: bool,
         reasoning_effort: ExplicitReasoningEffort | None = None,
+        long_form: bool = False,
     ) -> None:
         """Record sampler/reasoning downgrades after HTTP 200 retry success."""
+        raw_max = initial_payload.get("max_tokens")
+        init_max = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) else None
+        cascade_dropped_unwindowed = is_long_form_sampler_call(
+            max_tokens=init_max, long_form=long_form
+        ) and ("repeat_last_n" in initial_payload and "repeat_last_n" not in final_payload)
         stripped_tiers = 0
         for idx, tier_keys in enumerate(SAMPLER_FALLBACK_TIERS):
-            if any(k in initial_payload and k not in final_payload for k in tier_keys):
+            effective_keys = (
+                [k for k in tier_keys if k not in UNWINDOWED_UNSAFE_PENALTY_KEYS]
+                if cascade_dropped_unwindowed and idx > 0
+                else tier_keys
+            )
+            if any(k in initial_payload and k not in final_payload for k in effective_keys):
                 stripped_tiers = idx + 1
 
         effective_effort: ExplicitReasoningEffort | None = (

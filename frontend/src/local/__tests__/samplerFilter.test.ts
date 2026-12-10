@@ -646,4 +646,136 @@ describe("browser drivers sampler integration", () => {
     nowMs += 1_800_000;
     expect(localCache.get({ providerScope: "p1", rootUrl: "https://api.example.com/v1", model: "m2" })).toBeNull();
   });
+
+  it("enforces unwindowed sampler guard across presets, long-form custom, supportedParameters, and Tier-1 cascade", () => {
+    // 1. Named preset on OpenRouter strips frequency_penalty & repetition_penalty even on short turns.
+    expect(
+      filterOpenAiSamplers(
+        {
+          min_p: 0.05,
+          frequency_penalty: 0.1,
+          presence_penalty: 0.1,
+          repeat_penalty: 1.03,
+        },
+        "openrouter",
+        "moonshotai/kimi-k3",
+        { maxTokens: 1024, samplerPreset: "balanced" }
+      )
+    ).toEqual({
+      min_p: 0.05,
+      presence_penalty: 0.1,
+    });
+
+    // 2. Short-turn Custom on OpenRouter preserves explicit penalties, while long-form (>1024 or longForm) strips them.
+    const customRaw = {
+      min_p: 0.05,
+      frequency_penalty: 0.15,
+      presence_penalty: 0.1,
+      repeat_penalty: 1.05,
+    };
+    expect(
+      filterOpenAiSamplers(customRaw, "openrouter", "moonshotai/kimi-k3", {
+        maxTokens: 1024,
+        samplerPreset: "custom",
+      })
+    ).toEqual({
+      min_p: 0.05,
+      frequency_penalty: 0.15,
+      presence_penalty: 0.1,
+      repetition_penalty: 1.05,
+    });
+    expect(
+      filterOpenAiSamplers(customRaw, "openrouter", "moonshotai/kimi-k3", {
+        maxTokens: 4096,
+        samplerPreset: "custom",
+      })
+    ).toEqual({
+      min_p: 0.05,
+      presence_penalty: 0.1,
+    });
+    expect(
+      filterOpenAiSamplers(customRaw, "openrouter", "moonshotai/kimi-k3", {
+        maxTokens: 512,
+        longForm: true,
+        samplerPreset: "custom",
+      })
+    ).toEqual({
+      min_p: 0.05,
+      presence_penalty: 0.1,
+    });
+
+    // 3. WebGPU matches cloud preset & long-form guard.
+    expect(
+      filterWebGpuSamplers(
+        { top_p: 0.9, frequency_penalty: 0.1, presence_penalty: 0.1, repeat_penalty: 1.03 },
+        { maxTokens: 512, samplerPreset: "balanced" }
+      )
+    ).toEqual({
+      top_p: 0.9,
+      presence_penalty: 0.1,
+    });
+
+    // 4. Generic openai_compat intersects supportedParameters and guards missing repeat_last_n.
+    expect(
+      filterOpenAiSamplers(
+        { min_p: 0.05, frequency_penalty: 0.1, presence_penalty: 0.1, repeat_penalty: 1.03, repeat_last_n: 128 },
+        "openai_compat",
+        "vllm-model",
+        {
+          maxTokens: 1024,
+          samplerPreset: "balanced",
+          supportedParameters: ["min_p", "presence_penalty", "frequency_penalty", "repetition_penalty"],
+        }
+      )
+    ).toEqual({
+      min_p: 0.05,
+      presence_penalty: 0.1,
+    });
+
+    // 5. Tier-1 cascade drops frequency_penalty & repetition_penalty on long-form without inflating strippedSamplerTiers.
+    const cache = createRemoteCapabilityCache();
+    const initial = {
+      model: "strict-oai",
+      max_tokens: 512,
+      dry_multiplier: 0.5,
+      repeat_last_n: 128,
+      min_p: 0.05,
+      repetition_penalty: 1.03,
+      frequency_penalty: 0.1,
+      presence_penalty: 0.1,
+    };
+    const afterTier1 = stripNextSamplerTier(initial, { longForm: true });
+    expect(afterTier1).toEqual({
+      model: "strict-oai",
+      max_tokens: 512,
+      min_p: 0.05,
+      presence_penalty: 0.1,
+    });
+    cache.recordDowngrade({
+      providerScope: "p-strict",
+      rootUrl: "https://api.example.com/v1",
+      model: "strict-oai",
+      initialPayload: initial,
+      finalPayload: afterTier1!,
+      disableReasoning: false,
+      longForm: true,
+    });
+    expect(
+      cache.get({ providerScope: "p-strict", rootUrl: "https://api.example.com/v1", model: "strict-oai" })
+        ?.strippedSamplerTiers
+    ).toBe(1);
+    const reapplied = cache.applyToPayload(initial, {
+      providerScope: "p-strict",
+      rootUrl: "https://api.example.com/v1",
+      model: "strict-oai",
+      disableReasoning: false,
+      longForm: true,
+    });
+    expect(reapplied).toEqual({
+      model: "strict-oai",
+      max_tokens: 512,
+      min_p: 0.05,
+      presence_penalty: 0.1,
+    });
+  });
 });

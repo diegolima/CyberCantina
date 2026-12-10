@@ -14,6 +14,7 @@ import {
   formatSamplersSummary,
   getSamplerCapabilities,
   getUnsupportedActiveSamplers,
+  getUnwindowedBypassedSamplers,
 } from "../../../utils/samplerPresets";
 import { ChapterModelOverrideControl } from "../../auth/ChapterModelOverrideControl";
 import { ProvidersProvider } from "../../providers/ProvidersContext";
@@ -301,5 +302,73 @@ describe("ProseSamplerControl SSR", () => {
       />
     );
     expect(inheritHintHtml).toContain("inherit your Primary Actor preset (Anti-Cliché)");
+  });
+
+  it("surfaces unwindowed bypass notices and editable Bypassed pills for cloud presets and long-form Custom", () => {
+    const orBalancedBypass = getUnwindowedBypassedSamplers(
+      { preset: "balanced" },
+      { providerType: "openrouter", model: "moonshotai/kimi-k3", maxTokens: 1024, roleHint: "actor" }
+    );
+    expect(orBalancedBypass.reason).toBe("unwindowed_preset");
+    expect(orBalancedBypass.specs.map((s) => s.key)).toEqual([
+      "frequency_penalty",
+      "repeat_penalty",
+    ]);
+
+    const orCustomShort = getUnwindowedBypassedSamplers(
+      { preset: "custom", frequency_penalty: 0.15, repeat_penalty: 1.05 },
+      { providerType: "openrouter", model: "moonshotai/kimi-k3", maxTokens: 1024, roleHint: "actor" }
+    );
+    expect(orCustomShort.reason).toBeNull();
+    expect(orCustomShort.specs).toEqual([]);
+
+    const orCustomChapter = getUnwindowedBypassedSamplers(
+      { preset: "custom", frequency_penalty: 0.15, repeat_penalty: 1.05 },
+      { providerType: "openrouter", model: "moonshotai/kimi-k3", maxTokens: 512, roleHint: "chapter" }
+    );
+    expect(orCustomChapter.reason).toBe("unwindowed_long_form");
+    expect(orCustomChapter.specs.map((s) => s.key)).toEqual([
+      "frequency_penalty",
+      "repeat_penalty",
+    ]);
+
+    const ollamaLong = getUnwindowedBypassedSamplers(
+      { preset: "balanced" },
+      { providerType: "ollama", model: "qwen2.5:14b", maxTokens: 4096, roleHint: "chapter" }
+    );
+    expect(ollamaLong.reason).toBeNull();
+
+    const orBalancedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ProseSamplerControl
+          value={{ preset: "balanced", ...SAMPLER_PRESETS.balanced }}
+          onChange={vi.fn()}
+          providerType="openrouter"
+          model="moonshotai/kimi-k3"
+          maxTokens={1024}
+          roleHint="actor"
+        />
+      </ProvidersProvider>
+    );
+    expect(orBalancedHtml).toContain("Auto-bypassed on OpenRouter (no sliding window): Freq, Rep");
+    expect(orBalancedHtml).toContain("Bypassed");
+
+    const orCustomChapterHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProvidersProvider>
+        <ProseSamplerControl
+          value={{ preset: "custom", frequency_penalty: 0.15, repeat_penalty: 1.05 }}
+          onChange={vi.fn()}
+          providerType="openrouter"
+          model="moonshotai/kimi-k3"
+          maxTokens={4096}
+          roleHint="chapter"
+        />
+      </ProvidersProvider>
+    );
+    expect(orCustomChapterHtml).toContain("Auto-bypassed for long-form output (&gt; 1,024 tokens, no sliding window)");
+    expect(orCustomChapterHtml).toContain("Bypassed");
+    // Custom sliders remain editable and clearable when bypassed (no disabled attribute on Freq Pen input).
+    expect(orCustomChapterHtml).toContain('aria-label="Reset Frequency Penalty to Auto"');
+    expect(orCustomChapterHtml).not.toMatch(/aria-label="Frequency Penalty"[^>]*disabled/);
   });
 });

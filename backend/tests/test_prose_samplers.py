@@ -135,7 +135,7 @@ def test_dependent_parameter_gating_and_provider_filtering() -> None:
     assert llamacpp_wire["dry_multiplier"] == SAMPLER_PRESETS["anti_cliche"]["dry_multiplier"]
     assert llamacpp_wire["xtc_probability"] == SAMPLER_PRESETS["anti_cliche"]["xtc_probability"]
 
-    # Claude omits top_p when temperature is sent.
+    # Claude omits top_p when temperature is sent, and OpenRouter named presets drop unwindowed penalties.
     grounded = ProseSamplerConfig(preset="grounded")
     claude_wire = resolve_wire_samplers(
         grounded,
@@ -144,9 +144,13 @@ def test_dependent_parameter_gating_and_provider_filtering() -> None:
         model="anthropic/claude-3.7-sonnet",
     )
     assert "top_p" not in claude_wire
-    assert claude_wire["frequency_penalty"] == SAMPLER_PRESETS["grounded"]["frequency_penalty"]
+    assert "frequency_penalty" not in claude_wire
+    assert "repetition_penalty" not in claude_wire
+    assert claude_wire["min_p"] == SAMPLER_PRESETS["grounded"]["min_p"]
+    assert claude_wire["presence_penalty"] == SAMPLER_PRESETS["grounded"]["presence_penalty"]
 
-    # OpenRouter supported_parameters intersection.
+    # OpenRouter supported_parameters intersection: named preset omits unwindowed penalties,
+    # whereas short-turn Custom preserves explicit frequency_penalty & repetition_penalty.
     or_wire = resolve_wire_samplers(
         anti,
         target_format="openai",
@@ -154,7 +158,17 @@ def test_dependent_parameter_gating_and_provider_filtering() -> None:
         model="deepseek/deepseek-chat",
         supported_parameters=("temperature", "top_p", "frequency_penalty", "repetition_penalty"),
     )
-    assert set(or_wire.keys()) == {"frequency_penalty", "repetition_penalty"}
+    assert or_wire == {}
+
+    custom_short_or = resolve_wire_samplers(
+        ProseSamplerConfig(preset="custom", top_p=0.9, frequency_penalty=0.15, repeat_penalty=1.04),
+        target_format="openai",
+        provider_type="openrouter",
+        model="deepseek/deepseek-chat",
+        supported_parameters=("temperature", "top_p", "frequency_penalty", "repetition_penalty"),
+        max_tokens=1024,
+    )
+    assert custom_short_or == {"top_p": 0.9, "frequency_penalty": 0.15, "repetition_penalty": 1.04}
 
     # Ollama -> OpenAI-compat fallthrough preserves repetition_penalty and OpenAI-compat ceiling.
     ollama_oai_fallthrough = resolve_wire_samplers(
@@ -1278,3 +1292,344 @@ async def test_non_sampler_400_fail_fast_and_negative_sampler_retry_cases() -> N
     assert res_or_trap == "Reasoning Trap5 ok"
     assert len(or_trap_payloads) == 2
     assert or_trap_payloads[1]["reasoning"] == {"effort": "minimal", "exclude": True}
+
+
+def test_unwindowed_sampler_guard_matrix() -> None:
+    balanced = ProseSamplerConfig(preset="balanced")
+    custom_pen = ProseSamplerConfig(
+        preset="custom",
+        min_p=0.05,
+        presence_penalty=0.1,
+        frequency_penalty=0.15,
+        repeat_penalty=1.05,
+        repeat_last_n=128,
+    )
+    custom_freq_only = ProseSamplerConfig(
+        preset="custom",
+        min_p=0.05,
+        presence_penalty=0.1,
+        frequency_penalty=0.15,
+    )
+
+    # 1. OpenRouter / NanoGPT / WebGPU: named presets strip unwindowed penalties even on short turns.
+    for ptype in ("openrouter", "nanogpt", "webgpu"):
+        short_preset = resolve_wire_samplers(
+            balanced, target_format="openai", provider_type=ptype, model="moonshotai/kimi-k3", max_tokens=1024
+        )
+        assert "frequency_penalty" not in short_preset
+        assert "repetition_penalty" not in short_preset
+        assert short_preset["presence_penalty"] == SAMPLER_PRESETS["balanced"]["presence_penalty"]
+
+        # Short-turn custom (<= 1024) keeps explicit frequency_penalty & repetition_penalty.
+        short_custom = resolve_wire_samplers(
+            custom_pen, target_format="openai", provider_type=ptype, model="moonshotai/kimi-k3", max_tokens=1024
+        )
+        assert short_custom["frequency_penalty"] == 0.15
+        assert short_custom["repetition_penalty"] == 1.05
+
+        # Long-form custom (> 1024 or long_form=True even with max_tokens=512) strips unwindowed penalties.
+        long_custom = resolve_wire_samplers(
+            custom_pen, target_format="openai", provider_type=ptype, model="moonshotai/kimi-k3", max_tokens=4096
+        )
+        assert "frequency_penalty" not in long_custom
+        assert "repetition_penalty" not in long_custom
+        assert long_custom["presence_penalty"] == 0.1
+
+        chapter_512 = resolve_wire_samplers(
+            custom_pen,
+            target_format="openai",
+            provider_type=ptype,
+            model="moonshotai/kimi-k3",
+            max_tokens=512,
+            long_form=True,
+        )
+        assert "frequency_penalty" not in chapter_512
+        assert "repetition_penalty" not in chapter_512
+        assert chapter_512["presence_penalty"] == 0.1
+
+    # 2. Native Ollama and browser_ollama canonical relay stay windowed on long-form chapters.
+    ol_long = resolve_wire_samplers(
+        balanced, target_format="ollama", provider_type="ollama", model="qwen2.5:14b", max_tokens=4096, long_form=True
+    )
+    assert ol_long["repeat_penalty"] == SAMPLER_PRESETS["balanced"]["repeat_penalty"]
+    assert ol_long["frequency_penalty"] == SAMPLER_PRESETS["balanced"]["frequency_penalty"]
+    assert ol_long["repeat_last_n"] == SAMPLER_PRESETS["balanced"]["repeat_last_n"]
+
+    rel_ol_long = resolve_wire_samplers(
+        custom_freq_only,
+        target_format="canonical",
+        provider_type="browser_ollama",
+        model="qwen2.5:14b",
+        max_tokens=4096,
+        long_form=True,
+    )
+    assert rel_ol_long["frequency_penalty"] == 0.15
+
+    # 3. Generic openai_compat without repeat_last_n (or freq-only custom) drops unwindowed penalties on long-form.
+    oai_no_window = resolve_wire_samplers(
+        balanced,
+        target_format="openai",
+        provider_type="openai_compat",
+        model="vllm-model",
+        supported_parameters=("min_p", "presence_penalty", "frequency_penalty", "repetition_penalty"),
+        max_tokens=1024,
+    )
+    assert oai_no_window == {"min_p": 0.05, "presence_penalty": 0.1}
+
+    oai_freq_only_long = resolve_wire_samplers(
+        custom_freq_only,
+        target_format="openai",
+        provider_type="openai_compat",
+        model="vllm-model",
+        max_tokens=2048,
+    )
+    assert oai_freq_only_long == {"min_p": 0.05, "presence_penalty": 0.1}
+
+    # Generic openai_compat WITH repeat_last_n preserves full windowed preset on long-form.
+    oai_windowed_long = resolve_wire_samplers(
+        balanced,
+        target_format="openai",
+        provider_type="openai_compat",
+        model="llama.cpp-model",
+        max_tokens=4096,
+        long_form=True,
+    )
+    assert oai_windowed_long["repeat_last_n"] == 128
+    assert oai_windowed_long["frequency_penalty"] == 0.1
+    assert oai_windowed_long["repetition_penalty"] == 1.03
+
+
+@pytest.mark.asyncio
+async def test_long_form_tier1_cascade_and_capability_cache_non_inflation(monkeypatch) -> None:
+    transport_capability_cache.clear()
+    endpoint = ResolvedEndpoint(
+        provider_id="p-tier1",
+        type="openai_compat",
+        root_url="http://localhost:8080/v1",
+        bearer_token="sk-t1",
+    )
+    monkeypatch.setattr(
+        "app.engine.llm.discovery_and_target.resolve_system_profile",
+        lambda _p, _r: endpoint,
+    )
+
+    # 1. Sync long_form=True with max_tokens=512: Tier-1 HTTP 400 on repeat_last_n cascades to drop
+    # frequency_penalty & repetition_penalty while keeping min_p & presence_penalty, and caches tier=1 only!
+    sent_sync: list[dict] = []
+
+    def sync_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        sent_sync.append(body)
+        if "repeat_last_n" in body or "dry_multiplier" in body:
+            return httpx.Response(400, json={"error": "Unsupported parameter: repeat_last_n"})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Long ok"}, "finish_reason": "stop"}]},
+        )
+
+    prof = ModelProfile(
+        provider_id="p-tier1",
+        model="strict-gateway",
+        max_tokens=512,
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=endpoint,
+    )
+    client = LLMClient()
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(sync_handler))
+
+    out1 = await client.complete_text(
+        [{"role": "user", "content": "chapter"}],
+        profile=prof,
+        apply_samplers=True,
+        long_form=True,
+    )
+    assert out1 == "Long ok"
+    assert len(sent_sync) == 2
+    assert "repeat_last_n" not in sent_sync[1]
+    assert "frequency_penalty" not in sent_sync[1]
+    assert "repetition_penalty" not in sent_sync[1]
+    assert sent_sync[1]["min_p"] == 0.05
+    assert sent_sync[1]["presence_penalty"] == 0.1
+
+    hint = transport_capability_cache.get("p-tier1", endpoint.root_url, "strict-gateway")
+    assert hint is not None
+    assert hint.stripped_sampler_tiers == 1
+
+    # Turn 2 via streaming: cache applies Tier 1 and post-apply guard strips unwindowed penalties on 1st try!
+    sent_stream: list[dict] = []
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        sent_stream.append(body)
+        return httpx.Response(
+            200,
+            content=b'data: {"choices":[{"delta":{"content":"Streamed"}}]}\n\ndata: [DONE]\n\n',
+            headers={"content-type": "text/event-stream"},
+        )
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(stream_handler))
+    chunks = [
+        c
+        async for c in client.stream_chat(
+            [{"role": "user", "content": "chapter 2"}],
+            profile=prof,
+            apply_samplers=True,
+            long_form=True,
+        )
+    ]
+    assert "".join(chunks) == "Streamed"
+    assert len(sent_stream) == 1
+    assert "repeat_last_n" not in sent_stream[0]
+    assert "frequency_penalty" not in sent_stream[0]
+    assert "repetition_penalty" not in sent_stream[0]
+    assert sent_stream[0]["min_p"] == 0.05
+    assert sent_stream[0]["presence_penalty"] == 0.1
+
+    # 2. Genuine Tier-2 rejection on stream still records stripped_sampler_tiers == 2.
+    transport_capability_cache.clear()
+    stream_tier2: list[dict] = []
+
+    def stream_tier2_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        stream_tier2.append(body)
+        if "dry_multiplier" in body:
+            return httpx.Response(400, json={"error": "Unsupported: dry_multiplier"})
+        if "min_p" in body:
+            return httpx.Response(400, json={"error": "Unsupported: min_p"})
+        return httpx.Response(
+            200,
+            content=b'data: {"choices":[{"delta":{"content":"T2"}}]}\n\ndata: [DONE]\n\n',
+            headers={"content-type": "text/event-stream"},
+        )
+
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(stream_tier2_handler))
+    _ = [
+        c
+        async for c in client.stream_chat(
+            [{"role": "user", "content": "chapter 3"}],
+            profile=prof,
+            apply_samplers=True,
+            long_form=True,
+        )
+    ]
+    assert len(stream_tier2) == 3
+    hint2 = transport_capability_cache.get("p-tier1", endpoint.root_url, "strict-gateway")
+    assert hint2 is not None
+    assert hint2.stripped_sampler_tiers == 2
+
+
+@pytest.mark.asyncio
+async def test_chapter_novelizer_forwards_long_form_and_guards_openrouter(monkeypatch) -> None:
+    from app.engine.chapter_novelizer import stream_chapter_novelization
+
+    or_ep = ResolvedEndpoint(
+        provider_id="p-or-chap",
+        type="openrouter",
+        root_url="https://openrouter.ai/api/v1",
+        bearer_token="sk-or",
+    )
+    chap_prof = ModelProfile(
+        provider_id="p-or-chap",
+        model="moonshotai/kimi-k3",
+        max_tokens=4096,
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=or_ep,
+    )
+    clerk_prof = ModelProfile(model="clerk-model", resolved=or_ep)
+    sent_payloads: list[dict] = []
+
+    def or_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        sent_payloads.append(body)
+        return httpx.Response(
+            200,
+            content=b'data: {"choices":[{"delta":{"content":"Clean chapter prose."}}]}\n\ndata: [DONE]\n\n',
+            headers={"content-type": "text/event-stream"},
+        )
+
+    monkeypatch.setattr("app.engine.llm.discovery_and_target.resolve_system_profile", lambda _p, _r: or_ep)
+    real_llm = LLMClient()
+    real_llm._client = httpx.AsyncClient(transport=httpx.MockTransport(or_handler))
+    monkeypatch.setattr(real_llm, "complete_structured", AsyncMock(side_effect=RuntimeError("skip meta")))
+
+    loc = LocationNode(
+        id="loc1",
+        world_id="w1",
+        name="Great Hall",
+        summary="Marble hall.",
+        description="Sunlit hall.",
+    )
+    wsnap = WorldStateSnapshot(
+        turn_id="t1",
+        world_timestamp="2026-12-10 08:15",
+        active_location_id="loc1",
+    )
+    state = CharacterStateSnapshot(
+        turn_id="t1",
+        character_id="c1",
+        current_location_id="loc1",
+        mood_label="Calm",
+        active_want="Orient",
+        active_plan="Observe",
+    )
+    pre = PreTurnAnalysis(
+        user_sentiment="neutral",
+        subtext_interpretation="calm",
+        spatial_intent="stay",
+    )
+    turn = TurnNodeRecord(
+        id="t1",
+        campaign_id="camp1",
+        parent_turn_id=None,
+        depth_index=0,
+        user_message="Begin",
+        actor_id="__narrator__",
+        raw_prose="The heavy oak doors swung shut.",
+        cognition=CognitionBlock(),
+        pre_turn=pre,
+        world_snapshot=wsnap,
+        character_state=state,
+        character_states={"c1": state},
+        created_at="2026-12-10T00:00:00Z",
+    )
+    bundle = CampaignStateBundle(
+        campaign=CampaignRecord(
+            id="camp1",
+            name="St. Jude",
+            world_id="w1",
+            character_id="c1",
+            active_leaf_turn_id="t1",
+            created_at="2026-12-10T00:00:00Z",
+        ),
+        active_branch_turns=[turn],
+        all_turn_nodes=[turn],
+        current_world_snapshot=wsnap,
+        current_character_state=state,
+        character_states={"c1": state},
+        active_location=loc,
+        neighbor_locations=[],
+        visible_locations=[loc],
+        character_records={},
+        episodic_chunks=[],
+    )
+
+    events = [
+        evt
+        async for evt in stream_chapter_novelization(
+            [turn],
+            bundle,
+            world_name="St. Jude's Academy",
+            chapter_number=1,
+            chapter_profile=chap_prof,
+            clerk_profile=clerk_prof,
+            chapter_max_tokens=4096,
+            resolved_prompts={},
+            llm=real_llm,
+        )
+    ]
+    assert any(e.get("event") == "complete" for e in events)
+    assert len(sent_payloads) == 1
+    assert "frequency_penalty" not in sent_payloads[0]
+    assert "repetition_penalty" not in sent_payloads[0]
+    assert sent_payloads[0]["min_p"] == 0.05
+    assert sent_payloads[0]["presence_penalty"] == 0.1

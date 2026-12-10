@@ -40,6 +40,8 @@ export interface SamplerPresetMeta {
   description: string;
 }
 
+export const UNWINDOWED_LONG_FORM_MAX_TOKENS = 1024;
+
 export const SAMPLER_PRESET_ORDER: readonly SamplerPresetId[] = [
   "default",
   "balanced",
@@ -475,4 +477,91 @@ export function getUnsupportedActiveSamplers(
   return SAMPLER_FIELD_SPECS.filter(
     (spec) => active[spec.key] !== undefined && !caps.supported.has(spec.key)
   );
+}
+
+export type UnwindowedBypassReason = "unwindowed_preset" | "unwindowed_long_form";
+
+export interface UnwindowedBypassInfo {
+  specs: SamplerFieldSpec[];
+  reason: UnwindowedBypassReason | null;
+  providerLabel: string;
+}
+
+const UNWINDOWED_GUARDED_KEYS: readonly SamplerFieldKey[] = [
+  "frequency_penalty",
+  "repeat_penalty",
+];
+
+/** Return active penalty fields that the unwindowed cloud/long-form guard will auto-bypass on the wire. */
+export function getUnwindowedBypassedSamplers(
+  cfg: ProseSamplerConfig | null | undefined,
+  opts: {
+    providerType?: ProviderType | null;
+    model?: string;
+    protocol?: "ollama_native" | "openai_compat" | null;
+    supportedParameters?: readonly string[] | null;
+    maxTokens?: number | null;
+    roleHint?: "actor" | "chapter";
+  }
+): UnwindowedBypassInfo {
+  const canon = canonicalizeSamplers(cfg);
+  const caps = getSamplerCapabilities(opts);
+  if (!canon) {
+    return { specs: [], reason: null, providerLabel: caps.providerLabel };
+  }
+
+  const ptype = opts.providerType ?? "ollama";
+  const isOllamaNative =
+    (ptype === "ollama" || ptype === "browser_ollama") &&
+    opts.protocol !== "openai_compat";
+  if (isOllamaNative) {
+    return { specs: [], reason: null, providerLabel: caps.providerLabel };
+  }
+
+  const active = resolveSamplerValues(canon);
+  const guardedSpecs = SAMPLER_FIELD_SPECS.filter(
+    (spec) =>
+      UNWINDOWED_GUARDED_KEYS.includes(spec.key) &&
+      active[spec.key] !== undefined &&
+      caps.supported.has(spec.key)
+  );
+  if (guardedSpecs.length === 0) {
+    return { specs: [], reason: null, providerLabel: caps.providerLabel };
+  }
+
+  const isAlwaysUnwindowed =
+    ptype === "openrouter" || ptype === "nanogpt" || ptype === "webgpu";
+  const hasAdvertisedParams = Boolean(
+    opts.supportedParameters?.some((p) => Boolean(p && p.trim()))
+  );
+  const isUnwindowedProvider =
+    isAlwaysUnwindowed ||
+    (hasAdvertisedParams && !caps.supported.has("repeat_last_n"));
+
+  const isNamedPreset =
+    canon.preset === "balanced" ||
+    canon.preset === "anti_cliche" ||
+    canon.preset === "grounded";
+  if (isNamedPreset && isUnwindowedProvider) {
+    return {
+      specs: guardedSpecs,
+      reason: "unwindowed_preset",
+      providerLabel: caps.providerLabel,
+    };
+  }
+
+  const isLongForm =
+    opts.roleHint === "chapter" ||
+    (typeof opts.maxTokens === "number" &&
+      Number.isFinite(opts.maxTokens) &&
+      opts.maxTokens > UNWINDOWED_LONG_FORM_MAX_TOKENS);
+  if (isLongForm && (isUnwindowedProvider || active.repeat_last_n === undefined)) {
+    return {
+      specs: guardedSpecs,
+      reason: "unwindowed_long_form",
+      providerLabel: caps.providerLabel,
+    };
+  }
+
+  return { specs: [], reason: null, providerLabel: caps.providerLabel };
 }

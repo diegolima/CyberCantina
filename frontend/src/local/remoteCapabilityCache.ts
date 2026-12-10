@@ -1,5 +1,10 @@
 import type { ExplicitReasoningEffort } from "../types";
-import { SAMPLER_FALLBACK_TIERS } from "./samplerFilter";
+import {
+  SAMPLER_FALLBACK_TIERS,
+  UNWINDOWED_UNSAFE_PENALTY_KEYS,
+  isLongFormSamplerCall,
+  stripUnwindowedPenaltiesFromPayload,
+} from "./samplerFilter";
 
 export type ReasoningDowngradeMode = "minimal" | "low" | "exclude" | "omit";
 
@@ -101,6 +106,7 @@ export interface RemoteCapabilityCache {
     params: CapabilityKeyParams & {
       disableReasoning: boolean;
       reasoningEffort?: ExplicitReasoningEffort | null;
+      longForm?: boolean;
     }
   ) => Record<string, unknown>;
   recordDowngrade: (
@@ -109,6 +115,7 @@ export interface RemoteCapabilityCache {
       finalPayload: Record<string, unknown>;
       disableReasoning: boolean;
       reasoningEffort?: ExplicitReasoningEffort | null;
+      longForm?: boolean;
     }
   ) => void;
   invalidate: (opts?: { providerScope?: string | null; rootUrl?: string | null }) => void;
@@ -167,18 +174,20 @@ export function createRemoteCapabilityCache(opts?: {
     params: CapabilityKeyParams & {
       disableReasoning: boolean;
       reasoningEffort?: ExplicitReasoningEffort | null;
+      longForm?: boolean;
     }
   ): Record<string, unknown> => {
     const hint = get(params);
     if (!hint) return { ...payload };
 
-    const out: Record<string, unknown> = { ...payload };
+    let out: Record<string, unknown> = { ...payload };
     if (hint.strippedSamplerTiers > 0) {
       for (const tierKeys of SAMPLER_FALLBACK_TIERS.slice(0, hint.strippedSamplerTiers)) {
         for (const key of tierKeys) {
           delete out[key];
         }
       }
+      out = stripUnwindowedPenaltiesFromPayload(out, { longForm: params.longForm });
     }
 
     const effectiveEffort: ExplicitReasoningEffort | null =
@@ -210,12 +219,25 @@ export function createRemoteCapabilityCache(opts?: {
       finalPayload: Record<string, unknown>;
       disableReasoning: boolean;
       reasoningEffort?: ExplicitReasoningEffort | null;
+      longForm?: boolean;
     }
   ): void => {
+    const rawMax = params.initialPayload.max_tokens;
+    const initMax =
+      typeof rawMax === "number" && Number.isFinite(rawMax) ? rawMax : null;
+    const cascadeDroppedUnwindowed =
+      isLongFormSamplerCall(initMax, params.longForm) &&
+      "repeat_last_n" in params.initialPayload &&
+      !("repeat_last_n" in params.finalPayload);
+
     let strippedTiers = 0;
     for (let idx = 0; idx < SAMPLER_FALLBACK_TIERS.length; idx += 1) {
       const tierKeys = SAMPLER_FALLBACK_TIERS[idx];
-      if (tierKeys.some((k) => k in params.initialPayload && !(k in params.finalPayload))) {
+      const effectiveKeys =
+        cascadeDroppedUnwindowed && idx > 0
+          ? tierKeys.filter((k) => !UNWINDOWED_UNSAFE_PENALTY_KEYS.has(k))
+          : tierKeys;
+      if (effectiveKeys.some((k) => k in params.initialPayload && !(k in params.finalPayload))) {
         strippedTiers = idx + 1;
       }
     }
@@ -328,7 +350,11 @@ export function getCachedRemoteCapabilities(params: CapabilityKeyParams): Remote
 
 export function applyCachedRemoteCapabilities(
   payload: Record<string, unknown>,
-  params: CapabilityKeyParams & { disableReasoning: boolean; reasoningEffort?: ExplicitReasoningEffort | null }
+  params: CapabilityKeyParams & {
+    disableReasoning: boolean;
+    reasoningEffort?: ExplicitReasoningEffort | null;
+    longForm?: boolean;
+  }
 ): Record<string, unknown> {
   return defaultCache.applyToPayload(payload, params);
 }
@@ -339,6 +365,7 @@ export function recordRemoteCapabilityDowngrade(
     finalPayload: Record<string, unknown>;
     disableReasoning: boolean;
     reasoningEffort?: ExplicitReasoningEffort | null;
+    longForm?: boolean;
   }
 ): void {
   defaultCache.recordDowngrade(params);

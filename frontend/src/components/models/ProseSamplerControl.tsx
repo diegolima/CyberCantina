@@ -11,15 +11,28 @@ import {
   SAMPLER_PRESET_META,
   SAMPLER_PRESET_ORDER,
   type SamplerFieldKey,
+  UNWINDOWED_LONG_FORM_MAX_TOKENS,
   canonicalizeSamplers,
   formatSamplersSummary,
   getSamplerCapabilities,
   getUnsupportedActiveSamplers,
+  getUnwindowedBypassedSamplers,
   resolveSamplerValues,
 } from "../../utils/samplerPresets";
 import { InfoTooltip } from "../shared/InfoTooltip";
 import { DisclosureSection } from "./DisclosureSection";
 import { NullableSamplerSlider } from "./NullableSamplerSlider";
+
+function formatBypassSliderReason(
+  reason: "unwindowed_preset" | "unwindowed_long_form" | null,
+  providerLabel: string
+): string | null {
+  if (!reason) return null;
+  if (reason === "unwindowed_long_form") {
+    return `Auto-bypassed for long-form output (> ${UNWINDOWED_LONG_FORM_MAX_TOKENS.toLocaleString("en-US")} tokens) when no sliding repeat_last_n window is present.`;
+  }
+  return `Auto-bypassed on ${providerLabel} because the preset omits unwindowed cumulative penalties without repeat_last_n.`;
+}
 
 export interface ProseSamplerControlProps {
   value: ProseSamplerConfig | null | undefined;
@@ -28,6 +41,8 @@ export interface ProseSamplerControlProps {
   model?: string;
   protocol?: "ollama_native" | "openai_compat" | null;
   supportedParameters?: readonly string[] | null;
+  maxTokens?: number | null;
+  roleHint?: "actor" | "chapter";
   disabled?: boolean;
   onValidityChange?: (valid: boolean) => void;
 }
@@ -40,6 +55,8 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
   model = "",
   protocol = null,
   supportedParameters = null,
+  maxTokens = null,
+  roleHint = "actor",
   disabled = false,
   onValidityChange,
 }) => {
@@ -61,6 +78,24 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
   const unsupportedActive = useMemo(
     () => getUnsupportedActiveSamplers(canonical, capabilities),
     [canonical, capabilities]
+  );
+
+  const bypassedInfo = useMemo(
+    () =>
+      getUnwindowedBypassedSamplers(canonical, {
+        providerType,
+        model,
+        protocol,
+        supportedParameters,
+        maxTokens,
+        roleHint,
+      }),
+    [canonical, providerType, model, protocol, supportedParameters, maxTokens, roleHint]
+  );
+
+  const bypassedKeys = useMemo(
+    () => new Set(bypassedInfo.specs.map((s) => s.key)),
+    [bypassedInfo]
   );
 
   const [invalidFields, setInvalidFields] = useState<Partial<Record<SamplerFieldKey, boolean>>>({});
@@ -136,6 +171,10 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
         unsupportedReason = `${spec.label} is not supported by ${capabilities.providerLabel}.`;
       }
     }
+    const bypassedReason = formatBypassSliderReason(
+      bypassedKeys.has(spec.key) ? bypassedInfo.reason : null,
+      bypassedInfo.providerLabel
+    );
     const displayVal =
       activePreset === "custom"
         ? (canonical?.[spec.key] ?? null)
@@ -148,6 +187,7 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
         value={displayVal}
         disabled={disabled}
         unsupportedReason={unsupportedReason}
+        bypassedReason={bypassedReason}
         onCommit={(nextVal) => handleFieldCommit(spec.key, nextVal)}
         onValidityChange={(valid) => handleFieldValidity(spec.key, valid)}
       />
@@ -157,14 +197,25 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
   const capabilityNotice = useMemo(() => {
     if (unsupportedActive.length === 0) return null;
     const names = unsupportedActive.map((s) => s.shortLabel).join(", ");
+    const suffix =
+      bypassedInfo.specs.length > 0 ? "" : " (supported penalties still apply)";
     if (
       capabilities.claudeTopPBlocked &&
       unsupportedActive.some((s) => s.key === "top_p")
     ) {
-      return `Claude omits Top-P when Temperature is set (${names} skipped; supported penalties still apply).`;
+      return `Claude omits Top-P when Temperature is set (${names} skipped${suffix}).`;
     }
-    return `Skipped on ${capabilities.providerLabel}: ${names} (supported penalties still apply).`;
-  }, [unsupportedActive, capabilities]);
+    return `Skipped on ${capabilities.providerLabel}: ${names}${suffix}.`;
+  }, [unsupportedActive, capabilities, bypassedInfo.specs.length]);
+
+  const bypassNotice = useMemo(() => {
+    if (bypassedInfo.specs.length === 0 || !bypassedInfo.reason) return null;
+    const names = bypassedInfo.specs.map((s) => s.shortLabel).join(", ");
+    if (bypassedInfo.reason === "unwindowed_long_form") {
+      return `Auto-bypassed for long-form output (> ${UNWINDOWED_LONG_FORM_MAX_TOKENS.toLocaleString("en-US")} tokens, no sliding window): ${names} (Min-P, Top-P, and Presence Pen still apply).`;
+    }
+    return `Auto-bypassed on ${bypassedInfo.providerLabel} (no sliding window): ${names} (Min-P, Top-P, and Presence Pen still apply).`;
+  }, [bypassedInfo]);
 
   return (
     <div className="prose-sampler-control">
@@ -220,6 +271,13 @@ export const ProseSamplerControl: React.FC<ProseSamplerControlProps> = ({
         <div className="prose-sampler-capability-note" role="status">
           <AlertTriangle size={12} />
           <span>{capabilityNotice}</span>
+        </div>
+      )}
+
+      {bypassNotice && (
+        <div className="prose-sampler-capability-note" role="status">
+          <AlertTriangle size={12} />
+          <span>{bypassNotice}</span>
         </div>
       )}
 

@@ -299,6 +299,8 @@ class LocalRelayHub:
         provider_id: str | None = None,
         tools: list[dict[str, Any]] | None = None,
         samplers: dict[str, int | float] | None = None,
+        sampler_preset: str | None = None,
+        long_form: bool = False,
         reasoning_supported_efforts: Sequence[str] | None = None,
         reasoning_effort: ExplicitReasoningEffort | None = None,
         supported_parameters: Sequence[str] | None = None,
@@ -327,6 +329,10 @@ class LocalRelayHub:
             options_payload["tools"] = tools
         if samplers:
             options_payload["samplers"] = dict(samplers)
+        if sampler_preset:
+            options_payload["sampler_preset"] = sampler_preset
+        if long_form:
+            options_payload["long_form"] = True
         if reasoning_supported_efforts:
             options_payload["reasoning_supported_efforts"] = list(reasoning_supported_efforts)
         if reasoning_effort is not None:
@@ -371,6 +377,8 @@ class LocalRelayHub:
         prompt_cache_ttl: str = "off",
         cache_breakpoints: Sequence[int] | None = None,
         samplers: dict[str, int | float] | None = None,
+        sampler_preset: str | None = None,
+        long_form: bool = False,
         reasoning_supported_efforts: Sequence[str] | None = None,
         reasoning_effort: ExplicitReasoningEffort | None = None,
         supported_parameters: Sequence[str] | None = None,
@@ -405,6 +413,10 @@ class LocalRelayHub:
                 options_payload["cache_breakpoints"] = safe_bps
         if samplers:
             options_payload["samplers"] = dict(samplers)
+        if sampler_preset:
+            options_payload["sampler_preset"] = sampler_preset
+        if long_form:
+            options_payload["long_form"] = True
         if reasoning_supported_efforts:
             options_payload["reasoning_supported_efforts"] = list(reasoning_supported_efforts)
         if reasoning_effort is not None:

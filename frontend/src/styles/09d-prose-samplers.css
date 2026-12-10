@@ -183,6 +183,16 @@
   color: var(--accent-amber);
 }
 
+.prose-sampler-bypassed-pill {
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cyan-border);
+  background: var(--cyan-bg-subtle);
+  color: var(--cyan-fg);
+}
+
 .prose-sampler-slider-row {
   display: flex;
   align-items: center;

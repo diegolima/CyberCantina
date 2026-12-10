@@ -119,6 +119,7 @@ class LLMClient:
         json_schema: dict[str, Any] | None = None,
         disable_reasoning: bool = False,
         apply_samplers: bool = False,
+        long_form: bool = False,
     ) -> str:
         """Execute a non-streaming chat completion call against Ollama or OpenAI-compatible server."""
         active_profile = profile or settings.clerk_profile
@@ -139,7 +140,7 @@ class LLMClient:
                 temperature=temp, max_tokens=max_tok, json_mode=json_mode,
                 json_schema=json_schema, disable_reasoning=eff_suppress,
                 reasoning_effort=effective_effort, started_at=started_at,
-                apply_samplers=apply_samplers,
+                apply_samplers=apply_samplers, long_form=long_form,
             )
 
         client = await self.get_http_client(timeout=active_profile.timeout_seconds)
@@ -159,7 +160,7 @@ class LLMClient:
             temperature=temp, max_tokens=max_tok, json_mode=json_mode,
             json_schema=json_schema, disable_reasoning=eff_suppress,
             reasoning_effort=effective_effort, started_at=started_at,
-            apply_samplers=apply_samplers,
+            apply_samplers=apply_samplers, long_form=long_form,
         )
 
     async def complete_structured(
@@ -273,6 +274,7 @@ class LLMClient:
         disable_reasoning: bool = False,
         cache_breakpoints: Sequence[int] | None = None,
         apply_samplers: bool = False,
+        long_form: bool = False,
     ) -> AsyncIterator[str]:
         """Stream token deltas from Ollama (/api/chat or /v1/chat/completions) or OpenRouter."""
         active_profile = profile or settings.actor_profile
@@ -289,7 +291,7 @@ class LLMClient:
                 messages=messages, active_profile=active_profile, target=target,
                 disable_reasoning=eff_suppress, reasoning_effort=effective_effort,
                 cache_breakpoints=cache_breakpoints, started_at=started_at,
-                apply_samplers=apply_samplers,
+                apply_samplers=apply_samplers, long_form=long_form,
             )) as stream:
                 async for delta in stream:
                     yield delta
@@ -310,7 +312,7 @@ class LLMClient:
             client=client, messages=messages, active_profile=active_profile, target=target,
             disable_reasoning=eff_suppress, reasoning_effort=effective_effort,
             cache_breakpoints=cache_breakpoints, started_at=started_at,
-            apply_samplers=apply_samplers,
+            apply_samplers=apply_samplers, long_form=long_form,
         )) as stream:
             async for delta in stream:
                 yield delta

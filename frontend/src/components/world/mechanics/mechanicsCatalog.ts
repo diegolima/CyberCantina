@@ -27,6 +27,7 @@ import {
   SAMPLER_PRESETS,
   SAMPLER_PRESET_META,
   SAMPLER_PRESET_ORDER,
+  UNWINDOWED_LONG_FORM_MAX_TOKENS,
 } from "../../../utils/samplerPresets";
 import { PROSE_GUIDANCE_MAX_CHARS } from "../../../utils/mentions";
 import { PROSE_DIAGNOSTICS_WINDOWS } from "../../chat/proseDiagnosticsHelpers";
@@ -1123,6 +1124,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     ],
     effectOnPlay: [
       "Applies strictly to Phase 4 Actor prose and Chapter Novelization streaming—never to Phase 1 routing/checks, Phase 3 cognition, Phase 5 Clerk/CARE memory updates, or tool calls.",
+      `Window-aware cloud & long-form guard: because cloud gateways without repeat_last_n (OpenRouter, NanoGPT, WebGPU) apply frequency_penalty cumulatively across an entire completion, named presets automatically omit frequency_penalty and repeat_penalty on unwindowed providers (relying on Min-P, Top-P, and bounded Presence Penalty). Explicit Custom values remain active on short RP turns (<= ${UNWINDOWED_LONG_FORM_MAX_TOKENS.toLocaleString("en-US")} tokens), while long-form outputs (Chapters or > ${UNWINDOWED_LONG_FORM_MAX_TOKENS.toLocaleString("en-US")} tokens without repeat_last_n) also drop unwindowed frequency/repeat penalties to prevent punctuation and function-word starvation.`,
       "Unsupported parameters for a backend (such as DRY/XTC on Ollama or Top-P alongside Temperature on Claude) are filtered automatically, with a 3-tier HTTP 400/422 fallback so turns never fail on strict gateways.",
     ],
     underTheHood: {

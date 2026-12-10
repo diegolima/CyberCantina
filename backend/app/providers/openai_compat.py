@@ -20,7 +20,11 @@ from app.providers.models import (
 )
 from app.providers.openrouter_catalog import openrouter_catalog_service
 from app.providers.reasoning import ExplicitReasoningEffort, clamp_effort_to_supported
-from app.providers.samplers import OPENAI_COMPAT_SAMPLER_KEYS, SAMPLER_FALLBACK_TIERS
+from app.providers.samplers import (
+    OPENAI_COMPAT_SAMPLER_KEYS,
+    SAMPLER_FALLBACK_TIERS,
+    strip_unwindowed_penalties_from_payload,
+)
 from app.schemas.provider import ProbeErrorCode, ProviderModelInfo
 from app.security.url_policy import (
     AIHORDE_DEFAULT_BASE_URL,
@@ -385,6 +389,7 @@ class OpenAICompatProvider:
         attempt: int,
         *,
         is_suppress_mode: bool = True,
+        long_form: bool = False,
     ) -> dict[str, Any] | None:
         """Return an adjusted payload to retry on HTTP 400, or None to stop retrying."""
         if "response_format" in payload and (
@@ -411,6 +416,8 @@ class OpenAICompatProvider:
                 retry = dict(payload)
                 for key in tier_keys:
                     retry.pop(key, None)
+                if "repeat_last_n" in payload and "repeat_last_n" not in retry:
+                    retry = strip_unwindowed_penalties_from_payload(retry, long_form=long_form)
                 return retry
         return None
 
@@ -487,6 +494,7 @@ class _ReasoningObjectOpenAICompatProvider(OpenAICompatProvider):
         attempt: int,
         *,
         is_suppress_mode: bool = True,
+        long_form: bool = False,
     ) -> dict[str, Any] | None:
         if "reasoning" in payload and any(
             marker in error_text_lower for marker in ("reasoning", "effort", "thinking", "exclude")
@@ -520,7 +528,11 @@ class _ReasoningObjectOpenAICompatProvider(OpenAICompatProvider):
             retry.pop("reasoning", None)
             return retry
         return super().next_bad_request_payload(
-            payload, error_text_lower, attempt, is_suppress_mode=is_suppress_mode
+            payload,
+            error_text_lower,
+            attempt,
+            is_suppress_mode=is_suppress_mode,
+            long_form=long_form,
         )
 
 

@@ -8,6 +8,7 @@ export interface NullableSamplerSliderProps {
   value: number | null | undefined;
   disabled?: boolean;
   unsupportedReason?: string | null;
+  bypassedReason?: string | null;
   onCommit: (next: number | null) => void;
   onValidityChange?: (valid: boolean) => void;
 }
@@ -39,6 +40,7 @@ export const NullableSamplerSlider: React.FC<NullableSamplerSliderProps> = ({
   value,
   disabled = false,
   unsupportedReason = null,
+  bypassedReason = null,
   onCommit,
   onValidityChange,
 }) => {
@@ -112,6 +114,13 @@ export const NullableSamplerSlider: React.FC<NullableSamplerSliderProps> = ({
             title={unsupportedReason}
           >
             Unsupported
+          </span>
+        ) : bypassedReason ? (
+          <span
+            className="prose-sampler-bypassed-pill"
+            title={bypassedReason}
+          >
+            Bypassed
           </span>
         ) : !isSet ? (
           <span className="prose-sampler-auto-pill">Auto</span>

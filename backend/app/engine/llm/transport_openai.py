@@ -69,6 +69,7 @@ def _build_openai_text_payload(
     disable_reasoning: bool,
     reasoning_effort: ExplicitReasoningEffort | None,
     apply_samplers: bool,
+    long_form: bool = False,
 ) -> dict[str, Any]:
     build_kwargs: dict[str, Any] = {
         "model": active_profile.model,
@@ -86,6 +87,8 @@ def _build_openai_text_payload(
         active_profile=active_profile,
         target=target,
         apply_samplers=apply_samplers,
+        max_tokens=max_tokens,
+        long_form=long_form,
     )
     _attach_reasoning_kwargs(adapter, build_kwargs, target=target, reasoning_effort=reasoning_effort)
     return adapter.build_chat_payload(**build_kwargs)
@@ -113,6 +116,44 @@ def _parse_openai_completion_message(
     return choice0, usage, final_text, cache_read_tok, cache_create_tok, reasoning_tok
 
 
+async def _apply_sync_model_fallback(
+    *,
+    client: httpx.AsyncClient,
+    adapter: Any,
+    target: CallTarget,
+    v1_url: str,
+    headers: dict[str, str],
+    active_profile: ModelProfile,
+    active_payload: dict[str, Any],
+    resp: httpx.Response,
+) -> tuple[httpx.Response, dict[str, Any], bool]:
+    fallback, fatal_err = await adapter.resolve_model_fallback(
+        client, target.root_url, headers, active_profile.model, resp.status_code, resp.text
+    )
+    if fallback:
+        logger.warning(
+            "%s model '%s' offline; attempting fallback to '%s'",
+            adapter.display_name,
+            sanitize_log_value(active_profile.model),
+            sanitize_log_value(fallback),
+        )
+        fallback_payload = dict(active_payload)
+        fallback_payload["model"] = fallback
+        fallback_resp = await client.post(
+            v1_url, headers=headers, json=fallback_payload, timeout=active_profile.timeout_seconds
+        )
+        if fallback_resp.status_code == 200:
+            return fallback_resp, fallback_payload, True
+        raise RuntimeError(
+            f"{adapter.display_name} model '{active_profile.model}' is offline, and automatic fallback "
+            f"to '{fallback}' failed (HTTP {fallback_resp.status_code}: {fallback_resp.text}). "
+            "Please choose an active model in Settings."
+        )
+    if fatal_err:
+        raise RuntimeError(fatal_err)
+    return resp, active_payload, False
+
+
 async def complete_text_openai(
     *,
     client: httpx.AsyncClient,
@@ -127,6 +168,7 @@ async def complete_text_openai(
     started_at: float,
     apply_samplers: bool = False,
     reasoning_effort: ExplicitReasoningEffort | None = None,
+    long_form: bool = False,
 ) -> str:
     """Execute non-streaming text completion against an OpenAI-compatible ``/chat/completions`` endpoint."""
     eff_reasoning = reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
@@ -144,6 +186,7 @@ async def complete_text_openai(
         disable_reasoning=eff_suppress,
         reasoning_effort=eff_reasoning,
         apply_samplers=apply_samplers,
+        long_form=long_form,
     )
 
     async with adapter.request_semaphore(headers):
@@ -153,8 +196,8 @@ async def complete_text_openai(
             model=active_profile.model,
             disable_reasoning=eff_suppress,
             reasoning_effort=eff_reasoning,
+            long_form=long_form,
         )
-        used_model_fallback = False
         resp = await client.post(
             v1_url, headers=headers, json=active_payload, timeout=active_profile.timeout_seconds
         )
@@ -167,7 +210,12 @@ async def complete_text_openai(
                     model=active_profile.model,
                 )
             retry_payload = _next_bad_request_payload(
-                adapter, active_payload, resp.text.lower(), attempt, is_suppress_mode=eff_suppress
+                adapter,
+                active_payload,
+                resp.text.lower(),
+                attempt,
+                is_suppress_mode=eff_suppress,
+                long_form=long_form,
             )
             if retry_payload is None:
                 break
@@ -184,33 +232,16 @@ async def complete_text_openai(
                 model=str(active_payload.get("model") or active_profile.model),
             )
 
-        fallback, fatal_err = await adapter.resolve_model_fallback(
-            client, target.root_url, headers, active_profile.model, resp.status_code, resp.text
+        resp, active_payload, used_model_fallback = await _apply_sync_model_fallback(
+            client=client,
+            adapter=adapter,
+            target=target,
+            v1_url=v1_url,
+            headers=headers,
+            active_profile=active_profile,
+            active_payload=active_payload,
+            resp=resp,
         )
-        if fallback:
-            logger.warning(
-                "%s model '%s' offline; attempting fallback to '%s'",
-                adapter.display_name,
-                sanitize_log_value(active_profile.model),
-                sanitize_log_value(fallback),
-            )
-            fallback_payload = dict(active_payload)
-            fallback_payload["model"] = fallback
-            fallback_resp = await client.post(
-                v1_url, headers=headers, json=fallback_payload, timeout=active_profile.timeout_seconds
-            )
-            if fallback_resp.status_code == 200:
-                used_model_fallback = True
-                active_payload = fallback_payload
-                resp = fallback_resp
-            else:
-                raise RuntimeError(
-                    f"{adapter.display_name} model '{active_profile.model}' is offline, and automatic fallback "
-                    f"to '{fallback}' failed (HTTP {fallback_resp.status_code}: {fallback_resp.text}). "
-                    "Please choose an active model in Settings."
-                )
-        elif fatal_err:
-            raise RuntimeError(fatal_err)
 
         if resp.status_code == 404 and "model" in resp.text.lower():
             raise RuntimeError(
@@ -226,6 +257,7 @@ async def complete_text_openai(
             reasoning_effort=eff_reasoning,
             retries=attempt,
             used_fallback=used_model_fallback,
+            long_form=long_form,
         )
 
     choice0, usage, final_text, cache_read_tok, cache_create_tok, reasoning_tok = (
@@ -420,6 +452,7 @@ def _build_openai_stream_payload(
     reasoning_effort: ExplicitReasoningEffort | None,
     cache_breakpoints: Sequence[int] | None,
     apply_samplers: bool = False,
+    long_form: bool = False,
 ) -> dict[str, Any]:
     build_kwargs: dict[str, Any] = {
         "model": active_profile.model,
@@ -435,6 +468,8 @@ def _build_openai_stream_payload(
         active_profile=active_profile,
         target=target,
         apply_samplers=apply_samplers,
+        max_tokens=active_profile.max_tokens,
+        long_form=long_form,
     )
     _attach_reasoning_kwargs(adapter, build_kwargs, target=target, reasoning_effort=reasoning_effort)
     if cache_breakpoints and target.prompt_cache_ttl in ("5m", "1h"):
@@ -466,6 +501,7 @@ async def _handle_openai_stream_error_status(
     current_model: str,
     bad_request_attempt: int,
     is_suppress_mode: bool,
+    long_form: bool = False,
 ) -> tuple[bool, dict[str, Any], str, int]:
     """Handle HTTP >= 400 stream responses; returns ``(should_retry, payload, model, bad_req_attempts)``."""
     if resp.status_code in (400, 422):
@@ -484,7 +520,12 @@ async def _handle_openai_stream_error_status(
                 bad_request_attempt,
             )
         retry_payload = _next_bad_request_payload(
-            adapter, active_payload, err_text, bad_request_attempt, is_suppress_mode=is_suppress_mode
+            adapter,
+            active_payload,
+            err_text,
+            bad_request_attempt,
+            is_suppress_mode=is_suppress_mode,
+            long_form=long_form,
         )
         if retry_payload is not None:
             return True, retry_payload, current_model, bad_request_attempt + 1
@@ -632,6 +673,7 @@ async def stream_chat_openai(
     started_at: float,
     apply_samplers: bool = False,
     reasoning_effort: ExplicitReasoningEffort | None = None,
+    long_form: bool = False,
 ) -> AsyncIterator[str]:
     """Stream SSE text deltas from an OpenAI-compatible ``/chat/completions`` endpoint."""
     eff_reasoning = reasoning_effort if reasoning_effort is not None else ("off" if disable_reasoning else None)
@@ -649,6 +691,7 @@ async def stream_chat_openai(
         reasoning_effort=eff_reasoning,
         cache_breakpoints=cache_breakpoints,
         apply_samplers=apply_samplers,
+        long_form=long_form,
     )
     active_payload, pre_retry_payload = _apply_capability_cache(
         base_payload,
@@ -656,6 +699,7 @@ async def stream_chat_openai(
         model=active_profile.model,
         disable_reasoning=eff_suppress,
         reasoning_effort=eff_reasoning,
+        long_form=long_form,
     )
     current_model = str(active_profile.model)
     bad_request_attempt = 0
@@ -682,6 +726,7 @@ async def stream_chat_openai(
                             current_model=current_model,
                             bad_request_attempt=bad_request_attempt,
                             is_suppress_mode=eff_suppress,
+                            long_form=long_form,
                         )
                     )
                     if should_retry:
@@ -696,6 +741,7 @@ async def stream_chat_openai(
                         reasoning_effort=eff_reasoning,
                         retries=bad_request_attempt,
                         used_fallback=(current_model != active_profile.model),
+                        long_form=long_form,
                     )
                     async with aclosing(
                         _consume_openai_sse_response(

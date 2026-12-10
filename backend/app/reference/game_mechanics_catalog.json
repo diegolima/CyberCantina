@@ -926,6 +926,7 @@
       ],
       "effect_on_play": [
         "Applies strictly to Phase 4 Actor prose and Chapter Novelization streaming—never to Phase 1 routing/checks, Phase 3 cognition, Phase 5 Clerk/CARE memory updates, or tool calls.",
+        "Window-aware cloud & long-form guard: because cloud gateways without repeat_last_n (OpenRouter, NanoGPT, WebGPU) apply frequency_penalty cumulatively across an entire completion, named presets automatically omit frequency_penalty and repeat_penalty on unwindowed providers (relying on Min-P, Top-P, and bounded Presence Penalty). Explicit Custom values remain active on short RP turns (<= 1,024 tokens), while long-form outputs (Chapters or > 1,024 tokens without repeat_last_n) also drop unwindowed frequency/repeat penalties to prevent punctuation and function-word starvation.",
         "Unsupported parameters for a backend (such as DRY/XTC on Ollama or Top-P alongside Temperature on Claude) are filtered automatically, with a 3-tier HTTP 400/422 fallback so turns never fail on strict gateways."
       ],
       "under_the_hood": {

@@ -370,7 +370,12 @@ class OpenAiCompatAdapter {
       messages: wireMessages,
       temperature: req.options.temperature,
       max_tokens: maxTokens,
-      ...filterOpenAiSamplers(req.options.samplers, req.driver, req.model),
+      ...filterOpenAiSamplers(req.options.samplers, req.driver, req.model, {
+        maxTokens,
+        longForm: req.options.long_form,
+        supportedParameters: req.options.supported_parameters,
+        samplerPreset: req.options.sampler_preset,
+      }),
       stream: req.mode === "stream",
     };
     if (req.mode === "complete" && req.options.tools && req.options.tools.length > 0) {
@@ -409,7 +414,8 @@ class OpenAiCompatAdapter {
     activePayload: Record<string, unknown>,
     errTextLower: string,
     attempt: number,
-    _isSuppressMode = true
+    _isSuppressMode = true,
+    longForm = false
   ): Record<string, unknown> | null {
     if (
       "response_format" in activePayload &&
@@ -434,7 +440,7 @@ class OpenAiCompatAdapter {
     }
     return (
       stripGenericReasoningEffort(activePayload, errTextLower) ??
-      stripNextSamplerTier(activePayload)
+      stripNextSamplerTier(activePayload, { longForm })
     );
   }
 
@@ -474,11 +480,18 @@ class ReasoningObjectOpenAiAdapter extends OpenAiCompatAdapter {
     activePayload: Record<string, unknown>,
     errTextLower: string,
     attempt: number,
-    isSuppressMode = true
+    isSuppressMode = true,
+    longForm = false
   ): Record<string, unknown> | null {
     return (
       nextReasoningFallbackPayload(activePayload, errTextLower, isSuppressMode) ??
-      super.nextBadRequestPayload(activePayload, errTextLower, attempt, isSuppressMode)
+      super.nextBadRequestPayload(
+        activePayload,
+        errTextLower,
+        attempt,
+        isSuppressMode,
+        longForm
+      )
     );
   }
 }
@@ -1265,12 +1278,14 @@ export async function runRemoteProviderChat(
     const capabilityScope = req.provider_id || req.driver;
     const reasoningEffort = resolveRelayReasoningEffort(req.options);
     const disableReasoning = reasoningEffort === "off";
+    const longForm = Boolean(req.options.long_form);
     let activePayload = applyCachedRemoteCapabilities(basePayload, {
       providerScope: capabilityScope,
       rootUrl: root,
       model: req.model,
       disableReasoning,
       reasoningEffort,
+      longForm,
     });
     const preRetryPayload = { ...activePayload };
     if (req.mode === "stream" && driver !== "aihorde") {
@@ -1301,7 +1316,8 @@ export async function runRemoteProviderChat(
             activePayload,
             errLower,
             retryAttempt,
-            disableReasoning
+            disableReasoning,
+            longForm
           );
         }
         if (!nextPayload) break;
@@ -1369,6 +1385,7 @@ export async function runRemoteProviderChat(
         finalPayload: activePayload,
         disableReasoning,
         reasoningEffort,
+        longForm,
       });
     }
 
