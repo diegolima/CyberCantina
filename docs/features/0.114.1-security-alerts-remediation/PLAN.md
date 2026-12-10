@@ -1,8 +1,8 @@
 ---
 feature: security-alerts-remediation
-target_version: TBD
+target_version: 0.114.1
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 

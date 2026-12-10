@@ -116,6 +116,7 @@ function makePersona(overrides: Partial<PersonaRecord> = {}): PersonaRecord {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("NewCampaignModal stale/pending_deletion selection safety", () => {
@@ -473,6 +474,8 @@ describe("NewCampaignModal starting locations & party helpers", () => {
   });
 
   it("selects campaign prefixes via Web Crypto when available and rotates deterministically otherwise", () => {
+    const mathRandomSpy = vi.spyOn(Math, "random");
+
     vi.stubGlobal("crypto", {
       getRandomValues: (arr: Uint32Array) => {
         arr[0] = 3;
@@ -495,5 +498,9 @@ describe("NewCampaignModal starting locations & party helpers", () => {
       rotated.push(getRandomPrefix());
     }
     expect(rotated).toEqual([...CAMPAIGN_PREFIXES, CAMPAIGN_PREFIXES[0]]);
+
+    vi.stubGlobal("crypto", {});
+    expect(getRandomPrefix()).toBe(CAMPAIGN_PREFIXES[1]);
+    expect(mathRandomSpy).not.toHaveBeenCalled();
   });
 });
