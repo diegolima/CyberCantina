@@ -113,7 +113,6 @@ def _setup_campaign_with_two_branches(
                 summary="Foggy industrial quay.",
                 description="Rusting cranes loom over dark water.",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
     )

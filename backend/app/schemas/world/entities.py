@@ -431,7 +431,6 @@ class LocationNode(BaseModel):
     environmental_tags: list[str] = Field(default_factory=list)
     is_starting_location: bool = False
     is_character_starting_location: bool = False
-    is_hub: bool = False
     starting_message: str = Field(
         default="",
         description="Atmospheric Turn 0 opening scene prose if this room serves as campaign entry.",

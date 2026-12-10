@@ -81,7 +81,6 @@ def _make_bundle(
         summary="Dim chrome bar.",
         description="Neon light reflects on synth-oak tables.",
         is_starting_location=True,
-        is_hub=True,
     )
     char = CharacterRecord(
         id="char_kira",
@@ -375,7 +374,6 @@ def test_prose_diagnostics_http_route_ownership_and_bounds(
                 summary="Orbital concourse.",
                 description="Aluminum struts frame the dock.",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
     )

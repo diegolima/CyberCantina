@@ -6,10 +6,7 @@ import type {
   LocationEdge,
   LocationNode,
 } from "../../../types";
-import type {
-  EmptyCanvasLinkState,
-  PassageHubCollisionState,
-} from "../MapDialogs";
+import type { EmptyCanvasLinkState } from "../MapDialogs";
 import { inferMapIconKey } from "../mapIcons";
 import { formatSuggestedDistanceLabel } from "../spatialConsistency";
 import {
@@ -17,7 +14,6 @@ import {
   resolveDefaultNewEdgeDistance,
   resolveNodeConnectionEndpoint,
 } from "./edgeSnapshotOps";
-import { computeHubCollisionSnapshot } from "../topologySnapshotOps";
 import {
   clampEdgeDistanceMeters,
   computePromotionCandidates,
@@ -47,10 +43,6 @@ export interface UseTopologyConnectionMutationsParams {
   setSelectedContainerId: React.Dispatch<React.SetStateAction<string | null>>;
   setSelectedLocId: React.Dispatch<React.SetStateAction<string | null>>;
   setStatusNotice: React.Dispatch<React.SetStateAction<string | null>>;
-  hubCollisionModal: PassageHubCollisionState | null;
-  setHubCollisionModal: React.Dispatch<
-    React.SetStateAction<PassageHubCollisionState | null>
-  >;
   emptyCanvasModal: EmptyCanvasLinkState | null;
   setEmptyCanvasModal: React.Dispatch<
     React.SetStateAction<EmptyCanvasLinkState | null>
@@ -73,13 +65,10 @@ export function useTopologyConnectionMutations({
   locationMap,
   occupiedSlotsByLocId,
   projectedTopology,
-  fullMapCoords,
   commitNextGraph,
   setSelectedContainerId,
   setSelectedLocId,
   setStatusNotice,
-  hubCollisionModal,
-  setHubCollisionModal,
   emptyCanvasModal,
   setEmptyCanvasModal,
   setPromotionPrompt,
@@ -196,8 +185,6 @@ export function useTopologyConnectionMutations({
         return;
       }
 
-      const srcPt = fullMapCoords[opts.sourceId] ?? { x: 0, y: 0 };
-      const tgtPt = fullMapCoords[opts.targetId] ?? { x: 100, y: 0 };
       const targetOccupiedSet =
         occupiedSlotsByLocId.get(tgtInfo.loc.id) ?? new Set<CompassDirection>();
       const resolvedTarget = resolveAutoTargetSlot(
@@ -206,11 +193,6 @@ export function useTopologyConnectionMutations({
         opts.explicitTargetSlot
       );
 
-      const srcExistingEdge = workingEdges.find(
-        (e) =>
-          e.from_location_id === srcInfo.loc!.id &&
-          e.compass_direction === opts.sourceSlot
-      );
       const isContainerBodyDrop =
         opts.targetKind === "container" && !opts.explicitTargetSlot;
       const candidates = computePromotionCandidates(
@@ -223,44 +205,6 @@ export function useTopologyConnectionMutations({
         isContainerBodyDrop ||
         (tgtInfo.container != null && tgtInfo.candidates.length > 1) ||
         candidates.length > 0;
-
-      const tgtExistingEdge =
-        !needsModal && resolvedTarget.collides
-          ? workingEdges.find(
-              (e) =>
-                e.from_location_id === tgtInfo.loc!.id &&
-                e.compass_direction === resolvedTarget.slot
-            )
-          : undefined;
-
-      if (srcExistingEdge || tgtExistingEdge) {
-        const collidingSide =
-          srcExistingEdge && tgtExistingEdge
-            ? "both"
-            : tgtExistingEdge
-            ? "target"
-            : "source";
-        const occEdge = srcExistingEdge || tgtExistingEdge!;
-        const occOther =
-          locationMap.get(occEdge.to_location_id)?.name ?? "another location";
-        setHubCollisionModal({
-          sourceNodeId: srcInfo.loc.id,
-          sourceName: srcInfo.loc.name,
-          sourceSlot: opts.sourceSlot,
-          targetNodeId: tgtInfo.loc.id,
-          targetName: tgtInfo.loc.name,
-          targetSlot: resolvedTarget.slot,
-          collidingSide,
-          occupiedByName: occOther,
-          suggestedHubName: `${
-            collidingSide === "target" ? tgtInfo.loc.name : srcInfo.loc.name
-          } — Junction`,
-          distanceMeters,
-          x: Math.round((srcPt.x + tgtPt.x) / 2),
-          y: Math.round((srcPt.y + tgtPt.y) / 2),
-        });
-        return;
-      }
 
       if (needsModal) {
         setPromotionPrompt({
@@ -307,11 +251,9 @@ export function useTopologyConnectionMutations({
       workingEdges,
       projectedTopology.dynamicPortalIds,
       containerMap,
-      fullMapCoords,
       occupiedSlotsByLocId,
       executeDirectEdgeCreation,
       setStatusNotice,
-      setHubCollisionModal,
       setPromotionPrompt,
       currentContainerId,
       mode,
@@ -337,39 +279,6 @@ export function useTopologyConnectionMutations({
         targetOccupiedSet,
         explicitTargetSlot
       );
-      if (resolvedTarget.collides) {
-        const occEdge = workingEdges.find(
-          (e) =>
-            e.from_location_id === toLoc.id &&
-            e.compass_direction === resolvedTarget.slot
-        );
-        const occOther = occEdge
-          ? locationMap.get(occEdge.to_location_id)?.name ?? "another location"
-          : "another location";
-        const srcPt =
-          fullMapCoords[fromLoc.id] ??
-          fullMapCoords[fromLoc.container_id ?? ""] ?? { x: 0, y: 0 };
-        const tgtPt =
-          fullMapCoords[toLoc.id] ??
-          fullMapCoords[toLoc.container_id ?? ""] ?? { x: 100, y: 0 };
-        setPromotionPrompt(null);
-        setHubCollisionModal({
-          sourceNodeId: fromLoc.id,
-          sourceName: fromLoc.name,
-          sourceSlot: direction,
-          targetNodeId: toLoc.id,
-          targetName: toLoc.name,
-          targetSlot: resolvedTarget.slot,
-          collidingSide: "target",
-          occupiedByName: occOther,
-          suggestedHubName: `${toLoc.name} — Junction`,
-          distanceMeters,
-          x: Math.round((srcPt.x + tgtPt.x) / 2),
-          y: Math.round((srcPt.y + tgtPt.y) / 2),
-          promoteIds: promoteIds.size > 0 ? Array.from(promoteIds) : undefined,
-        });
-        return;
-      }
 
       executeDirectEdgeCreation(
         fromLoc,
@@ -385,65 +294,13 @@ export function useTopologyConnectionMutations({
     },
     [
       occupiedSlotsByLocId,
-      workingEdges,
-      locationMap,
-      fullMapCoords,
-      setPromotionPrompt,
-      setHubCollisionModal,
       executeDirectEdgeCreation,
-    ]
-  );
-
-  const handleConfirmHubCollision = useCallback(
-    (hubName: string, distanceMeters: number) => {
-      if (!hubCollisionModal) return;
-      const st = hubCollisionModal;
-      const srcLoc = locationMap.get(st.sourceNodeId);
-      const tgtLoc = locationMap.get(st.targetNodeId);
-      if (!srcLoc || !tgtLoc) {
-        setHubCollisionModal(null);
-        return;
-      }
-      const { snapshot, hubId } = computeHubCollisionSnapshot({
-        worldId,
-        st,
-        hubName,
-        distanceMeters,
-        srcLoc,
-        tgtLoc,
-        workingContainers,
-        workingLocations,
-        workingEdges,
-        locationMap,
-        fullMapCoords,
-        occupiedSlotsByLocId,
-      });
-      commitNextGraph(snapshot);
-      setHubCollisionModal(null);
-      setSelectedContainerId(null);
-      setSelectedLocId(hubId);
-      setStatusNotice(`Created Passage Hub "${hubName}" branching both paths.`);
-    },
-    [
-      hubCollisionModal,
-      locationMap,
-      worldId,
-      workingEdges,
-      workingContainers,
-      workingLocations,
-      fullMapCoords,
-      occupiedSlotsByLocId,
-      commitNextGraph,
-      setHubCollisionModal,
-      setSelectedContainerId,
-      setSelectedLocId,
-      setStatusNotice,
     ]
   );
 
   const handleConfirmEmptyCanvasCreate = useCallback(
     (opts: {
-      kind: "location" | "hub" | "container";
+      kind: "location" | "container";
       name: string;
       distanceMeters: number;
       containerDepth?: 1 | 2 | 3 | 4;
@@ -497,7 +354,6 @@ export function useTopologyConnectionMutations({
           environmental_tags: ["entrance"],
           is_starting_location: false,
           is_character_starting_location: false,
-          is_hub: false,
           is_visited: false,
           props: [],
           icon: inferMapIconKey({
@@ -530,30 +386,26 @@ export function useTopologyConnectionMutations({
         return;
       }
 
-      const isHub = opts.kind === "hub";
-      const newLocId = makeUniqueId(isHub ? "new_hub" : "new_loc");
+      const newLocId = makeUniqueId("new_loc");
       const newLoc: LocationNode = {
         id: newLocId,
         world_id: worldId,
         container_id: currentContainerId,
         is_entry_exit: false,
         name: opts.name,
-        summary: isHub ? "Passage junction." : opts.name,
-        description: isHub
-          ? "A connecting corridor junction linking adjoining locations."
-          : "A newly connected location awaiting description.",
-        environmental_tags: isHub ? ["corridor"] : [],
+        summary: opts.name,
+        description: "A newly connected location awaiting description.",
+        environmental_tags: [],
         is_starting_location: false,
         is_character_starting_location: false,
-        is_hub: isHub,
         is_visited: false,
         props: [],
         ui_x: Math.round(st.dropX),
         ui_y: Math.round(st.dropY),
         icon: inferMapIconKey({
-          kind: isHub ? "hub" : "location",
+          kind: "location",
           name: opts.name,
-          tags: isHub ? ["corridor"] : [],
+          tags: [],
         }),
       };
 
@@ -619,7 +471,6 @@ export function useTopologyConnectionMutations({
     executeDirectEdgeCreation,
     initiateConnection,
     handleConfirmPortalPrompt,
-    handleConfirmHubCollision,
     handleConfirmEmptyCanvasCreate,
     handleLinkExistingFromEmptyCanvas,
   };

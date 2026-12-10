@@ -9,7 +9,6 @@ import { computeReconciliationPlan } from "./spatialConsistency";
 import type {
   EmptyCanvasLinkState,
   GroupIntoContainerState,
-  PassageHubCollisionState,
   StandaloneContainerCreateState,
 } from "./MapDialogs";
 import { applyAdjustmentsToEdges } from "./mutations/edgeSnapshotOps";
@@ -55,10 +54,6 @@ export interface UseTopologyMutationsParams {
   setSelectedContainerId: React.Dispatch<React.SetStateAction<string | null>>;
   setSelectedLocId: React.Dispatch<React.SetStateAction<string | null>>;
   setStatusNotice: React.Dispatch<React.SetStateAction<string | null>>;
-  hubCollisionModal: PassageHubCollisionState | null;
-  setHubCollisionModal: React.Dispatch<
-    React.SetStateAction<PassageHubCollisionState | null>
-  >;
   emptyCanvasModal: EmptyCanvasLinkState | null;
   setEmptyCanvasModal: React.Dispatch<
     React.SetStateAction<EmptyCanvasLinkState | null>
@@ -102,8 +97,6 @@ export function useTopologyMutations({
   setSelectedContainerId,
   setSelectedLocId,
   setStatusNotice,
-  hubCollisionModal,
-  setHubCollisionModal,
   emptyCanvasModal,
   setEmptyCanvasModal,
   groupModal,
@@ -215,8 +208,6 @@ export function useTopologyMutations({
     setSelectedContainerId,
     setSelectedLocId,
     setStatusNotice,
-    hubCollisionModal,
-    setHubCollisionModal,
     emptyCanvasModal,
     setEmptyCanvasModal,
     setPromotionPrompt,

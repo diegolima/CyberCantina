@@ -494,7 +494,6 @@ def test_cc05_first_person_pov_uses_primary_character_private_recall(
                 summary="Quiet hub.",
                 description="Stone hearth.",
                 is_starting_location=True,
-                is_hub=True,
                 starting_message="The fire crackles.",
             )
         ],

@@ -679,10 +679,10 @@ describe("spatialConsistency", () => {
     expect(freeSug?.resolvedSourceSlot).toBe("NE");
     expect(freeSug?.sourceWasOccupied).toBe(false);
     expect(freeSug?.sourceChangedFromDragged).toBe(true);
-    // SW on The Pillory is occupied by Ticker, so TargetEdgeSelector fallback picks adjacent free slot (W or S)
+    // SW on The Pillory is already occupied by Ticker, so TargetEdgeSelector notes shared SW port
     expect(freeSug?.targetWasOccupied).toBe(true);
 
-    // When NE on Tunnel 2-N is already occupied, keep dragged slot SE and mark sourceWasOccupied
+    // When NE on Tunnel 2-N is already occupied, geometric alignment keeps NE -> SW (multi-edge sharing)
     const occupiedSug = suggestExistingLinkGeometry({
       fromLocationId: "t2n",
       toLocationId: "pillory",
@@ -695,8 +695,8 @@ describe("spatialConsistency", () => {
       edges,
     });
     expect(occupiedSug?.sourceWasOccupied).toBe(true);
-    expect(occupiedSug?.resolvedSourceSlot).toBe("SE");
-    expect(occupiedSug?.resolvedTargetSlot).toBe("NW");
+    expect(occupiedSug?.resolvedSourceSlot).toBe("NE");
+    expect(occupiedSug?.resolvedTargetSlot).toBe("SW");
 
     // Unlinked / disconnected node returns null cleanly
     expect(

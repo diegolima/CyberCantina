@@ -48,7 +48,6 @@ function makeWorld(overrides: Partial<WorldRecord> = {}): WorldRecord {
         description: "Neon bar",
         environmental_tags: [],
         is_starting_location: true,
-        is_hub: true,
         starting_message: "Rain taps against the glass.",
       },
     ],

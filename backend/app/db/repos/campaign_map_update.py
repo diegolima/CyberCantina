@@ -235,11 +235,10 @@ class CampaignMapUpdateMixin:
                     )
                     structural_narrative_changed = (
                         loc.starting_message != orig_loc.starting_message
-                        or bool(loc.is_hub) != bool(orig_loc.is_hub)
                     )
                     if structural_narrative_changed or (gm_editable_changed and not gm_unlocked):
                         raise ValueError(
-                            f"Cannot modify name, summary, description, tags, or hub role of visited location '{orig_loc.name}'."
+                            f"Cannot modify name, summary, description, or tags of visited location '{orig_loc.name}'."
                         )
             raw_anchor = getattr(loc, "anchor_location_id", None)
             mapped_anchor = (
@@ -447,9 +446,9 @@ class CampaignMapUpdateMixin:
                         INSERT INTO location_nodes (
                             id, world_id, created_at_turn_id, superseded_at_turn_id, container_id,
                             is_entry_exit, name, summary, description, environmental_tags_json,
-                            is_starting_location, is_character_starting_location, is_hub, starting_message, ui_x, ui_y, icon, anchor_location_id
+                            is_starting_location, is_character_starting_location, starting_message, ui_x, ui_y, icon, anchor_location_id
                         )
-                        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
                         """,
                         (
                             nloc.id,
@@ -461,7 +460,6 @@ class CampaignMapUpdateMixin:
                             nloc.summary,
                             nloc.description,
                             json.dumps(nloc.environmental_tags),
-                            1 if nloc.is_hub else 0,
                             nloc.starting_message,
                             nloc.ui_x,
                             nloc.ui_y,
@@ -502,7 +500,6 @@ class CampaignMapUpdateMixin:
                         or nloc.summary != orig_loc.summary
                         or nloc.description != orig_loc.description
                         or list(nloc.environmental_tags) != list(orig_loc.environmental_tags)
-                        or bool(nloc.is_hub) != bool(orig_loc.is_hub)
                         or nloc.starting_message != orig_loc.starting_message
                         or nloc.ui_x != orig_loc.ui_x
                         or nloc.ui_y != orig_loc.ui_y
@@ -515,7 +512,7 @@ class CampaignMapUpdateMixin:
                                 """
                                 UPDATE location_nodes
                                 SET container_id = ?, is_entry_exit = ?, name = ?, summary = ?,
-                                    description = ?, environmental_tags_json = ?, is_hub = ?,
+                                    description = ?, environmental_tags_json = ?,
                                     starting_message = ?, ui_x = ?, ui_y = ?, icon = ?,
                                     anchor_location_id = ?
                                 WHERE id = ?
@@ -527,7 +524,6 @@ class CampaignMapUpdateMixin:
                                     nloc.summary,
                                     nloc.description,
                                     json.dumps(nloc.environmental_tags),
-                                    1 if nloc.is_hub else 0,
                                     nloc.starting_message,
                                     nloc.ui_x,
                                     nloc.ui_y,
@@ -547,8 +543,6 @@ class CampaignMapUpdateMixin:
                             meta_dict["description"] = nloc.description
                         if list(nloc.environmental_tags) != list(raw_loc.environmental_tags):
                             meta_dict["environmental_tags"] = list(nloc.environmental_tags)
-                        if bool(nloc.is_hub) != bool(raw_loc.is_hub):
-                            meta_dict["is_hub"] = bool(nloc.is_hub)
                         if nloc.starting_message != raw_loc.starting_message:
                             meta_dict["starting_message"] = nloc.starting_message
                         if nloc.anchor_location_id != raw_loc.anchor_location_id:

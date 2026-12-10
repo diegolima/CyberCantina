@@ -16,7 +16,7 @@ export interface MapIconBrowserModalProps {
   isOpen: boolean;
   title: string;
   currentIconKey?: string | null;
-  kind: "location" | "hub" | "container";
+  kind: "location" | "container";
   depth?: 1 | 2 | 3 | 4;
   genre?: string;
   elementName?: string;

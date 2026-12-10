@@ -4,7 +4,6 @@ import {
   Check,
   Crosshair,
   DoorOpen,
-  GitBranch,
   HelpCircle,
   Layers,
   LayoutGrid,
@@ -14,6 +13,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import type { CompassDirection } from "../../../types";
 import type { PaletteItemKind } from "../MapPaletteBar";
 import type { ReconciliationAdjustment } from "../spatialConsistency";
 import {
@@ -52,6 +52,7 @@ export interface CanvasHtmlOverlaysProps {
   activeInlinePreviewMeters: number;
   armedTouchPort: ArmedTouchPortState | null;
   setArmedTouchPort: React.Dispatch<React.SetStateAction<ArmedTouchPortState | null>>;
+  onStartTouchPortLink?: (locationId: string, slot: CompassDirection) => void;
   isMutatingLocked: boolean;
   nodeDrag: NodeDragState | null;
   statusNotice: string | null;
@@ -96,6 +97,7 @@ export const CanvasHtmlOverlays: React.FC<CanvasHtmlOverlaysProps> = ({
   activeInlinePreviewMeters,
   armedTouchPort,
   setArmedTouchPort,
+  onStartTouchPortLink,
   isMutatingLocked,
   nodeDrag,
   statusNotice,
@@ -267,9 +269,25 @@ export const CanvasHtmlOverlays: React.FC<CanvasHtmlOverlaysProps> = ({
               }}
             >
               <span>
-                {activePortPreview.tooltipText} · Tap an empty port to move, or tap{" "}
-                {armedTouchPort.slot} again to inspect
+                {activePortPreview.tooltipText} ·{" "}
+                {(armedTouchPort.edgeCount ?? 1) >= 2
+                  ? `Tap ${armedTouchPort.slot} again to cycle links`
+                  : `Tap another port to move, or tap ${armedTouchPort.slot} again to inspect`}
               </span>
+              {onStartTouchPortLink && (
+                <button
+                  type="button"
+                  className="btn btn-cyan"
+                  style={{ padding: "2px 7px", fontSize: "0.68rem" }}
+                  onClick={() => {
+                    const { locationId, slot } = armedTouchPort;
+                    setArmedTouchPort(null);
+                    onStartTouchPortLink(locationId, slot);
+                  }}
+                >
+                  + Link
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"
@@ -472,10 +490,7 @@ export const CanvasHtmlOverlays: React.FC<CanvasHtmlOverlaysProps> = ({
             <div className="map-legend-desktop">
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <strong style={{ color: "#f59e0b" }}>■</strong>{" "}
-                {mode === "campaign" ? "Current / Start" : "Starting Hub"}
-              </span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <GitBranch size={11} color="#c084fc" /> Passage Hub
+                {mode === "campaign" ? "Current / Start" : "Starting Location"}
               </span>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 <DoorOpen size={11} color="#22d3ee" /> Portal
@@ -509,10 +524,7 @@ export const CanvasHtmlOverlays: React.FC<CanvasHtmlOverlaysProps> = ({
                 <div className="map-mobile-legend-items">
                   <span>
                     <strong style={{ color: "#f59e0b" }}>■</strong>{" "}
-                    {mode === "campaign" ? "Current / Start" : "Starting Hub"}
-                  </span>
-                  <span>
-                    <GitBranch size={11} color="#c084fc" /> Passage Hub
+                    {mode === "campaign" ? "Current / Start" : "Starting Location"}
                   </span>
                   <span>
                     <DoorOpen size={11} color="#22d3ee" /> Portal
@@ -544,18 +556,6 @@ export const CanvasHtmlOverlays: React.FC<CanvasHtmlOverlaysProps> = ({
                 >
                   <MapPin size={13} color="#22d3ee" />
                   <span>+ Location</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="btn map-mobile-add-item"
-                  onClick={() => {
-                    onQuickAdd("hub");
-                    setShowMobileAddMenu(false);
-                  }}
-                >
-                  <GitBranch size={13} color="#c084fc" />
-                  <span>+ Passage Hub</span>
                 </button>
                 <button
                   type="button"

@@ -22,7 +22,6 @@ function makeSpawnWorldFixture() {
       environmental_tags: ["atrium"],
       is_starting_location: true,
       is_character_starting_location: false,
-      is_hub: true,
       ui_x: 0,
       ui_y: 0,
     },

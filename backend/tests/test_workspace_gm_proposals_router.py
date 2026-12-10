@@ -87,7 +87,6 @@ def _seed_env(tmp_path: Path) -> tuple[CantinaRepository, Any, Any, Any, Any, An
                 environmental_tags=["airlock"],
                 starting_message="Dock alarms hum gently.",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
         global_rules=WorldGlobalRules(

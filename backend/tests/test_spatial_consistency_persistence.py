@@ -75,9 +75,9 @@ def _seed_green_lie_like_world(
             """
             INSERT INTO location_nodes (
                 id, world_id, created_at_turn_id, name, summary, description,
-                environmental_tags_json, is_starting_location, is_hub, is_entry_exit, starting_message
+                environmental_tags_json, is_starting_location, is_entry_exit, starting_message
             )
-            VALUES ('loc_boot_s9', ?, NULL, 'Boot Sector 9', 'Boot', 'Temp start node.', '[]', 1, 0, 0, 'Boot.')
+            VALUES ('loc_boot_s9', ?, NULL, 'Boot Sector 9', 'Boot', 'Temp start node.', '[]', 1, 0, 'Boot.')
             """,
             (world_id,),
         )

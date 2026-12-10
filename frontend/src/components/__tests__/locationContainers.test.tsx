@@ -588,7 +588,6 @@ describe("Location Containers Frontend Architecture", () => {
         ? {
             ...loc,
             is_starting_location: true,
-            is_hub: true,
             is_entry_exit: true,
             ui_x: 155,
             ui_y: -75,

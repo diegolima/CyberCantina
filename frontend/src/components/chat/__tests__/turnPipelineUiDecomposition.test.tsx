@@ -58,7 +58,6 @@ const WORLD: WorldRecord = {
       description: "Frost clings to the airlock.",
       environmental_tags: [],
       is_starting_location: true,
-      is_hub: true,
       starting_message: "Airlock cycles.",
     },
   ],

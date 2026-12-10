@@ -11,13 +11,11 @@ import {
   GroupIntoContainerModal,
   MapContextMenu,
   MapIconBrowserModal,
-  PassageHubCollisionModal,
   StandaloneContainerCreateModal,
   type EmptyCanvasLinkState,
   type ExistingLinkTargetOption,
   type GroupIntoContainerState,
   type MapContextMenuState,
-  type PassageHubCollisionState,
   type StandaloneContainerCreateState,
 } from "../MapDialogs";
 import { computeEdgeClippedSegment, type NodeShapeDescriptor } from "../mapGeometry";
@@ -35,7 +33,7 @@ import { resolveNodeConnectionEndpoint } from "../topologySnapshotOps";
 export interface IconBrowserTargetState {
   targetKind: "location" | "container";
   targetId: string;
-  kind: "location" | "hub" | "container";
+  kind: "location" | "container";
   depth?: 1 | 2 | 3 | 4;
   currentIconKey?: string | null;
   name?: string;
@@ -59,8 +57,6 @@ export interface TopologyDialogsHostProps {
   ghostCoords: Record<string, { x: number; y: number }>;
   contextMenu: MapContextMenuState | null;
   setContextMenu: React.Dispatch<React.SetStateAction<MapContextMenuState | null>>;
-  hubCollisionModal: PassageHubCollisionState | null;
-  setHubCollisionModal: React.Dispatch<React.SetStateAction<PassageHubCollisionState | null>>;
   emptyCanvasModal: EmptyCanvasLinkState | null;
   setEmptyCanvasModal: React.Dispatch<React.SetStateAction<EmptyCanvasLinkState | null>>;
   groupModal: GroupIntoContainerState | null;
@@ -105,9 +101,8 @@ export interface TopologyDialogsHostProps {
   handleDeleteEdgeGroup: (edgeIds: string[]) => void;
   patchLocation: (locId: string, patch: Partial<LocationNode>, pushUndo?: boolean) => void;
   patchContainer: (contId: string, patch: Partial<LocationContainer>, pushUndo?: boolean) => void;
-  handleConfirmHubCollision: (hubName: string, distanceMeters: number) => void;
   handleConfirmEmptyCanvasCreate: (opts: {
-    kind: "location" | "hub" | "container";
+    kind: "location" | "container";
     name: string;
     distanceMeters: number;
     containerDepth?: 1 | 2 | 3 | 4;
@@ -152,8 +147,6 @@ export const TopologyDialogsHost: React.FC<TopologyDialogsHostProps> = ({
   ghostCoords,
   contextMenu,
   setContextMenu,
-  hubCollisionModal,
-  setHubCollisionModal,
   emptyCanvasModal,
   setEmptyCanvasModal,
   groupModal,
@@ -187,7 +180,6 @@ export const TopologyDialogsHost: React.FC<TopologyDialogsHostProps> = ({
   handleDeleteEdgeGroup,
   patchLocation,
   patchContainer,
-  handleConfirmHubCollision,
   handleConfirmEmptyCanvasCreate,
   handleLinkExistingFromEmptyCanvas,
   handleConfirmGroupIntoContainer,
@@ -393,9 +385,7 @@ export const TopologyDialogsHost: React.FC<TopologyDialogsHostProps> = ({
                   return { kind: "ghost" };
                 }
                 if (containerMap.has(id)) return { kind: "container" };
-                return locationMap.get(id)?.is_hub
-                  ? { kind: "hub" }
-                  : { kind: "location" };
+                return { kind: "location" };
               };
               const clipped = computeEdgeClippedSegment(
                 p1,
@@ -421,12 +411,6 @@ export const TopologyDialogsHost: React.FC<TopologyDialogsHostProps> = ({
                     patchLocation(locId, { anchor_location_id: anchorId }, true)
                 : undefined
             }
-          />
-
-          <PassageHubCollisionModal
-            state={hubCollisionModal}
-            onCancel={() => setHubCollisionModal(null)}
-            onConfirm={handleConfirmHubCollision}
           />
 
           <EmptyCanvasCreateModal

@@ -70,7 +70,6 @@ const TEST_LOCATION: LocationNode = {
   description: "A corroded hatch sits at the end of a narrow alley.",
   environmental_tags: ["peeling paint", "oil sheen"],
   is_starting_location: true,
-  is_hub: false,
   lore_nodes: [
     {
       id: "lore_loc_1",

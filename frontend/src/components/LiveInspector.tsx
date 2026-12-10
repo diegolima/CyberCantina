@@ -23,7 +23,6 @@ import {
   LocationOverrideOptions,
   LocationProp,
   MechanicsTopicId,
-  NeighborLocationView,
   PhysicalStateOverridePayload,
   WorldRecord,
 } from "../types";
@@ -47,6 +46,11 @@ import {
 import { CharacterRow } from "./inspector/CharacterRow";
 import { InspectorLocationCard } from "./inspector/InspectorLocationCard";
 import {
+  buildAllImmediateNeighbors,
+  buildMiniMapSlotGroups,
+  type MiniMapSelectionState,
+} from "./inspector/miniMapClusters";
+import {
   MINI_MAP_CENTER,
   MINI_MAP_RX,
   MINI_MAP_RY,
@@ -59,7 +63,6 @@ import {
   COMPASS_ANGLES,
   buildContainerBreadcrumbChain,
   computeDynamicPortalIds,
-  pickCompassSlot,
   SpatialTopologyView,
 } from "./SpatialTopologyView";
 
@@ -169,7 +172,22 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   isMutatingLocked = false,
 }) => {
   const activeLoc = bundle.active_location;
-  const [selectedLocId, setSelectedLocId] = useState<string>(activeLoc.id);
+  const [miniMapSelection, setMiniMapSelection] =
+    useState<MiniMapSelectionState>({ kind: "location", id: activeLoc.id });
+  const selectedLocId =
+    miniMapSelection.kind === "location" ? miniMapSelection.id : "";
+  const selectedClusterSlot =
+    miniMapSelection.kind === "cluster" ? miniMapSelection.slot : null;
+  const setSelectedLocId: React.Dispatch<React.SetStateAction<string>> = (
+    action
+  ) =>
+    setMiniMapSelection((prev) => ({
+      kind: "location",
+      id:
+        typeof action === "function"
+          ? action(prev.kind === "location" ? prev.id : activeLoc.id)
+          : action,
+    }));
   const [showFullMap, setShowFullMap] = useState(false);
   const [fullMapDirty, setFullMapDirty] = useState(false);
   const [fullMapOpenIntent, setFullMapOpenIntent] =
@@ -333,29 +351,27 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   );
 
   useEffect(() => {
-    setSelectedLocId(activeLoc.id);
+    setMiniMapSelection({ kind: "location", id: activeLoc.id });
     setHoveredCharacterId(null);
   }, [activeLoc.id, bundle.campaign.id]);
 
-  // 1. Deduplicate immediate 1-hop neighbors (capped at 8 compass slots) for the centered mini-map
-  const immediateNeighbors = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<NeighborLocationView & { slot: CompassDirection }> = [];
-    const occupied = new Set<CompassDirection>();
-    for (const nb of bundle.neighbor_locations) {
-      if (nb.destination.id === activeLoc.id || seen.has(nb.destination.id)) {
-        continue;
-      }
-      seen.add(nb.destination.id);
-      const slot = pickCompassSlot(nb.compass_direction, occupied);
-      occupied.add(slot);
-      list.push({ ...nb, slot });
-      if (list.length >= 8) break;
-    }
-    return list;
-  }, [bundle.neighbor_locations, activeLoc.id]);
+  // 1. Deduplicate all immediate 1-hop neighbors (preserving shared compass slots)
+  const immediateNeighbors = useMemo(
+    () => buildAllImmediateNeighbors(bundle.neighbor_locations, activeLoc.id),
+    [bundle.neighbor_locations, activeLoc.id]
+  );
 
-  // Mini-map coordinates: activeLoc always centered; only immediate 1-hop neighbors displayed
+  const miniMapSlots = useMemo(
+    () =>
+      buildMiniMapSlotGroups({
+        activeLoc,
+        neighbors: immediateNeighbors,
+        containerMap,
+      }),
+    [activeLoc, immediateNeighbors, containerMap]
+  );
+
+  // Mini-map coordinates: activeLoc centered; cluster members share their slot's (x, y)
   const miniMapCenter = MINI_MAP_CENTER;
   const miniMapCoords = useMemo(() => {
     const map: Record<string, { x: number; y: number; slot?: CompassDirection }> = {
@@ -566,6 +582,13 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         selectedLocation={selectedLocation}
         selectedNeighbor={selectedNeighbor}
         immediateNeighbors={immediateNeighbors}
+        miniMapSlots={miniMapSlots}
+        selectedClusterSlot={selectedClusterSlot}
+        onSelectClusterSlot={(slot) =>
+          slot
+            ? setMiniMapSelection({ kind: "cluster", slot })
+            : setMiniMapSelection({ kind: "location", id: activeLoc.id })
+        }
         miniMapCenter={miniMapCenter}
         miniMapCoords={miniMapCoords}
         miniDynamicPortalIds={miniDynamicPortalIds}

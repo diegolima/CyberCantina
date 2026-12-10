@@ -97,7 +97,6 @@ def _bundle(
         summary="Dim bar.",
         description="Chrome counter.",
         is_starting_location=True,
-        is_hub=True,
     )
     char = CharacterRecord(
         id="char_kira",
@@ -354,7 +353,6 @@ def test_world_settings_patch_snooze_unmute_spoof_guard_and_delta_summary(
                 summary="Metal bay.",
                 description="Steel floor.",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
     )
@@ -647,7 +645,6 @@ def test_gentle_recency_gate_breaker_recovery_impacts_and_validation(
                 summary="Dock",
                 description="Bay",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
     )

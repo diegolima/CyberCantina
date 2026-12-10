@@ -25,7 +25,6 @@ import {
   GroupIntoContainerModal,
   MapContextMenu,
   MapIconBrowserModal,
-  PassageHubCollisionModal,
   StandaloneContainerCreateModal,
 } from "../MapDialogs";
 import { SpatialTopologyCanvas } from "../SpatialTopologyCanvas";
@@ -298,6 +297,14 @@ describe("Map Topology Editor decomposition parity & invariants", () => {
     const reassigned = reassignEdgeCompassSlot([e1, e2], "e1", "NE");
     expect(reassigned.changed).toBe(true);
     expect(reassigned.edges.find((e) => e.id === "e1")?.compass_direction).toBe("NE");
+
+    const shared = reassignEdgeCompassSlot(
+      [e1, { ...e2, id: "e3", from_location_id: "l1", compass_direction: "NE" }],
+      "e1",
+      "NE"
+    );
+    expect(shared.changed).toBe(true);
+    expect(shared.edges.find((e) => e.id === "e1")?.compass_direction).toBe("NE");
 
     const patched = applyEdgePairPatchToEdges([e1, e2], "e1", {
       distance_meters: 120,
@@ -595,7 +602,6 @@ describe("Map Topology Editor decomposition parity & invariants", () => {
 
     const dialogHtml = renderToStaticMarkup(
       <>
-        <PassageHubCollisionModal state={null} onCancel={vi.fn()} onConfirm={vi.fn()} />
         <EmptyCanvasCreateModal
           state={{
             sourceKind: "location",

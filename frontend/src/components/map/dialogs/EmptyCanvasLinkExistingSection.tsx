@@ -165,7 +165,7 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                   const isSelected = selectedExisting?.location.id === item.location.id;
                   const LocIcon = resolveMapIconComponent(
                     item.location.icon,
-                    item.location.is_hub ? "hub" : "location"
+                    "location"
                   );
                   return (
                     <button
@@ -220,13 +220,7 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                       >
                         <LocIcon
                           size={13}
-                          color={
-                            isSelected
-                              ? "#6ee7b7"
-                              : item.location.is_hub
-                              ? "#c084fc"
-                              : "#38bdf8"
-                          }
+                          color={isSelected ? "#6ee7b7" : "#38bdf8"}
                         />
                         <span style={{ minWidth: 0 }}>
                           <div
@@ -268,8 +262,6 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                           ? "Already linked"
                           : item.isPortal
                           ? "[Portal]"
-                          : item.location.is_hub
-                          ? "[Hub]"
                           : ""}
                       </span>
                     </button>
@@ -305,7 +297,7 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                       · <strong>{existingSuggestion.sourceCompass}</strong> ↔{" "}
                       <strong>{existingSuggestion.targetCompass}</strong>
                       {existingSuggestion.sourceWasOccupied
-                        ? ` (${existingSuggestion.sourceCompass} is occupied on ${state.sourceName}; using ${activeSourceSlot})`
+                        ? ` (${existingSuggestion.sourceCompass} already links elsewhere; can share)`
                         : ""}
                     </span>
                     <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
@@ -322,8 +314,7 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                           Keep {state.sourceSlot}
                         </button>
                       )}
-                      {!existingSuggestion.sourceWasOccupied &&
-                        activeSourceSlot !== existingSuggestion.resolvedSourceSlot && (
+                      {activeSourceSlot !== existingSuggestion.resolvedSourceSlot && (
                           <button
                             type="button"
                             className="btn btn-cyan"
@@ -377,7 +368,7 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                       <Compass size={12} color="#38bdf8" />
                       Source Edge on &ldquo;{state.sourceName}&rdquo;
                     </span>
-                    {existingSuggestion && !existingSuggestion.sourceWasOccupied && (
+                    {existingSuggestion && (
                       <span style={{ fontSize: "0.68rem", color: "#67e8f9" }}>
                         Suggested: [{existingSuggestion.resolvedSourceSlot}]
                       </span>
@@ -405,7 +396,7 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                           aria-pressed={isSelected}
                           title={
                             occupiedBy
-                              ? `${slot} — occupied by ${occupiedBy}`
+                              ? `${slot} — shares port with ${occupiedBy}`
                               : `${slot} — available`
                           }
                           style={{
@@ -414,25 +405,19 @@ export const EmptyCanvasLinkExistingSection: React.FC<
                             fontSize: "0.69rem",
                             fontWeight: isSelected ? 700 : 500,
                             borderColor: isSelected
-                              ? occupiedBy
-                                ? "#c084fc"
-                                : "#22d3ee"
+                              ? "#22d3ee"
                               : occupiedBy
-                              ? "rgba(245, 158, 11, 0.35)"
+                              ? "rgba(6, 182, 212, 0.35)"
                               : "var(--border-subtle)",
                             background: isSelected
-                              ? occupiedBy
-                                ? "rgba(168, 85, 247, 0.2)"
-                                : "rgba(6, 182, 212, 0.2)"
+                              ? "rgba(6, 182, 212, 0.2)"
                               : occupiedBy
-                              ? "rgba(245, 158, 11, 0.08)"
+                              ? "rgba(6, 182, 212, 0.08)"
                               : "var(--bg-panel)",
                             color: isSelected
-                              ? occupiedBy
-                                ? "#e9d5ff"
-                                : "#67e8f9"
+                              ? "#67e8f9"
                               : occupiedBy
-                              ? "#fbbf24"
+                              ? "#67e8f9"
                               : "var(--text-secondary)",
                           }}
                         >

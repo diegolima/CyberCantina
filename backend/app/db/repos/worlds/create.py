@@ -111,7 +111,6 @@ class WorldsCreateMixin:
             is_char_start = (
                 0 if is_start else (1 if getattr(loc, "is_character_starting_location", False) else 0)
             )
-            is_hub = 1 if getattr(loc, "is_hub", False) else 0
             raw_cont_id = getattr(loc, "container_id", None)
             mapped_loc_cont = cont_id_map.get(raw_cont_id) if raw_cont_id else None
             if raw_cont_id and not mapped_loc_cont:
@@ -124,10 +123,10 @@ class WorldsCreateMixin:
                 """
                 INSERT INTO location_nodes (
                     id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, name, summary,
-                    description, environmental_tags_json, is_starting_location, is_character_starting_location, is_hub,
+                    description, environmental_tags_json, is_starting_location, is_character_starting_location,
                     is_entry_exit, starting_message, ui_x, ui_y, icon
                 )
-                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     loc_id,
@@ -139,7 +138,6 @@ class WorldsCreateMixin:
                     json.dumps(loc.environmental_tags),
                     is_start,
                     is_char_start,
-                    is_hub,
                     is_portal,
                     starting_msg,
                     getattr(loc, "ui_x", None),
@@ -246,7 +244,12 @@ class WorldsCreateMixin:
             edge_id = f"edge_{uuid.uuid4().hex[:10]}"
             from_occ = occupied_from.setdefault(from_id, set())
             preferred_dir = normalize_compass_direction(edge.compass_direction, edge.direction_label)
-            fwd_dir = pick_available_compass_direction(preferred_dir, from_occ)
+            has_explicit_dir = bool(getattr(edge, "compass_direction", None))
+            fwd_dir = (
+                preferred_dir
+                if has_explicit_dir
+                else pick_available_compass_direction(preferred_dir, from_occ)
+            )
             from_occ.add(fwd_dir)
             fwd_label = edge.direction_label.strip() or f"Passage to {key_to_loc_name.get(edge.to_key, edge.to_key)}"
             fwd_speed = normalize_edge_speed_modifier(edge.speed_modifier)
@@ -276,7 +279,11 @@ class WorldsCreateMixin:
             if edge.bidirectional:
                 rev_id = f"edge_{uuid.uuid4().hex[:10]}"
                 to_occ = occupied_from.setdefault(to_id, set())
-                rev_dir = pick_available_compass_direction(OPPOSITE_COMPASS[fwd_dir], to_occ)
+                rev_dir = (
+                    OPPOSITE_COMPASS[fwd_dir]
+                    if has_explicit_dir
+                    else pick_available_compass_direction(OPPOSITE_COMPASS[fwd_dir], to_occ)
+                )
                 to_occ.add(rev_dir)
                 rev_label = (
                     edge.reverse_direction_label.strip()

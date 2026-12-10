@@ -268,9 +268,20 @@
   stroke: rgba(245, 158, 11, 0.72);
 }
 
-.minimap-node-hit-target {
-  cursor: pointer;
+.minimap-node-hit-target { cursor: pointer; }
+.minimap-cluster-preview { display: flex; flex-direction: column; gap: 8px; }
+.minimap-cluster-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.minimap-cluster-row {
+  padding: 6px 8px; border-radius: 6px; background: var(--bg-panel);
+  border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 3px;
 }
+.minimap-cluster-row:hover { border-color: var(--accent-cyan); }
+.minimap-cluster-row-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.minimap-cluster-row-title {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 0.76rem;
+  font-weight: 600; color: var(--accent-cyan); min-width: 0;
+}
+.minimap-cluster-row-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.7rem; color: var(--text-secondary); }
 
 .inspector-preview-actions {
   display: inline-flex;

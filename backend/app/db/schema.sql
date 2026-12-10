@@ -188,7 +188,6 @@ CREATE TABLE IF NOT EXISTS location_nodes (
     environmental_tags_json TEXT NOT NULL DEFAULT '[]',
     is_starting_location INTEGER NOT NULL DEFAULT 0,
     is_character_starting_location INTEGER NOT NULL DEFAULT 0,
-    is_hub INTEGER NOT NULL DEFAULT 0,
     starting_message TEXT NOT NULL DEFAULT '',
     ui_x REAL NULL,
     ui_y REAL NULL,

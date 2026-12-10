@@ -158,9 +158,6 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
                 !location.is_starting_location && (
                   <span className="badge codex-badge--location">Character Spawn</span>
                 )}
-              {location.is_hub && (
-                <span className="badge codex-badge--violet">Hub</span>
-              )}
               {isCurrent && (
                 <span className="badge codex-badge--amber">Current</span>
               )}

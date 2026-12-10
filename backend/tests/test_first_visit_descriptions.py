@@ -70,9 +70,9 @@ def _seed_nested_world_and_character(
             """
             INSERT INTO location_nodes (
                 id, world_id, created_at_turn_id, name, summary, description,
-                environmental_tags_json, is_starting_location, is_hub, is_entry_exit, starting_message
+                environmental_tags_json, is_starting_location, is_entry_exit, starting_message
             )
-            VALUES (?, ?, NULL, 'Start Foyer', 'Warm brass foyer.', 'Lanterns flicker against riveted bronze walls.', '["foyer"]', 1, 0, 1, ?)
+            VALUES (?, ?, NULL, 'Start Foyer', 'Warm brass foyer.', 'Lanterns flicker against riveted bronze walls.', '["foyer"]', 1, 1, ?)
             """,
             (
                 f"loc_start_{w_id}",

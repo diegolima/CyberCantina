@@ -62,7 +62,6 @@ def _seed_codex_campaign(repo: CantinaRepository, owner_id: str) -> dict[str, An
                 description="Fluorescent inspection arches stand near the bay doors.",
                 environmental_tags=["cyberclinic"],
                 is_starting_location=True,
-                is_hub=True,
                 lore_nodes=[
                     LocationLoreNodeDraft(
                         title="Hidden Override Key",

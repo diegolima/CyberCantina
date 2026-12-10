@@ -180,7 +180,6 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "location_nodes",
         (
-            ("is_hub", "INTEGER NOT NULL DEFAULT 0"),
             ("starting_message", "TEXT NOT NULL DEFAULT ''"),
             ("superseded_at_turn_id", "TEXT NULL"),
             ("ui_x", "REAL NULL"),

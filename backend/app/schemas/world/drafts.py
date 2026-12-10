@@ -193,7 +193,6 @@ class WizardLocationNodeLLMOutput(BaseModel):
         default=False,
         description="Whether characters may start at this location (mutually exclusive with is_starting_location).",
     )
-    is_hub: bool = Field(default=False)
     starting_message: str = Field(
         default="",
         description="Atmospheric Turn 0 opening scene prose if this room serves as campaign entry.",
@@ -216,7 +215,6 @@ class WizardLocationNodeLLMOutput(BaseModel):
             is_character_starting_location=(
                 False if self.is_starting_location else self.is_character_starting_location
             ),
-            is_hub=self.is_hub,
             starting_message=self.starting_message,
             lore_nodes=[],
         )
@@ -239,7 +237,6 @@ class LocationNodeDraft(BaseModel):
     )
     is_starting_location: bool = Field(default=False)
     is_character_starting_location: bool = Field(default=False)
-    is_hub: bool = Field(default=False)
     starting_message: str = Field(
         default="",
         description="Atmospheric Turn 0 opening scene prose if this room serves as campaign entry.",

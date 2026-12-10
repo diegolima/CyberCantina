@@ -960,7 +960,7 @@ def test_npc_party_location_override_rest_and_invariants(
         owner_id=user_id,
         name="NPC Move Sector",
         locations=[
-            LocationNodeDraft(key="lobby", name="Lobby", summary="Lobby", description="Lobby", is_starting_location=True, is_hub=True),
+            LocationNodeDraft(key="lobby", name="Lobby", summary="Lobby", description="Lobby", is_starting_location=True),
             LocationNodeDraft(key="vault", name="Vault", summary="Vault", description="Vault"),
             LocationNodeDraft(key="rooftop", name="Rooftop", summary="Rooftop", description="Rooftop"),
             LocationNodeDraft(key="bunker", name="Hidden Bunker", summary="Secret", description="Concealed bunker."),
@@ -1061,7 +1061,6 @@ def test_npc_party_location_override_rest_and_invariants(
                 summary="Other",
                 description="Other",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
     )

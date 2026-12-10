@@ -203,7 +203,6 @@ def _seed_hub_plaza_vault_world(
                 summary="Main hub",
                 description="Hub.",
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="plaza",

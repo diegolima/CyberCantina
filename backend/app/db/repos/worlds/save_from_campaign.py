@@ -148,9 +148,11 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 continue
             new_edge_id = f"edge_{uuid.uuid4().hex[:10]}"
             occ = occupied_from.setdefault(from_id, set())
-            cdir = pick_available_compass_direction(
-                normalize_compass_direction(edge.compass_direction, edge.direction_label),
-                occ,
+            preferred_dir = normalize_compass_direction(edge.compass_direction, edge.direction_label)
+            cdir = (
+                preferred_dir
+                if getattr(edge, "compass_direction", None)
+                else pick_available_compass_direction(preferred_dir, occ)
             )
             occ.add(cdir)
             conn.execute(

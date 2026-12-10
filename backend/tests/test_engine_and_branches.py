@@ -46,7 +46,6 @@ def _seed_engine_scenario(repo: CantinaRepository) -> tuple[str, str, str]:
                 description="Amber neon illuminates the scarred zinc bar counter.",
                 environmental_tags=["scarred zinc bar", "holo-jukebox"],
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="backroom_clinic",
@@ -519,7 +518,6 @@ async def test_character_and_world_wizards(empty_repo: CantinaRepository) -> Non
     )
     w_draft = await generate_world_draft(w_seed)
     assert all(edge.compass_direction is not None for edge in w_draft.edges)
-    assert all(loc.is_hub is False for loc in w_draft.locations)
     # Simulate editing the draft in the World Sheet before committing (e.g. changing starting location)
     w_draft.locations[0].is_starting_location = False
     w_draft.locations[1].is_starting_location = True
@@ -529,7 +527,6 @@ async def test_character_and_world_wizards(empty_repo: CantinaRepository) -> Non
     starting_locs = [loc for loc in created_world.locations if loc.is_starting_location]
     assert len(starting_locs) == 1
     assert starting_locs[0].name == w_draft.locations[1].name
-    assert starting_locs[0].is_hub is False
 
     c_seed = CharacterWizardSeed(
         name="Master Artificer Thorne",
@@ -1424,7 +1421,7 @@ async def test_branch_safe_delete_preserves_developed_sibling_and_blocks_interio
 async def test_max_eight_neighbors_and_passage_hub_reconnection(
     empty_repo: CantinaRepository,
 ) -> None:
-    """Verify a node is capped at 8 neighbors (N..NW) and a 9th spawns a directional Passage Hub that reconnects nodes in that direction safely across branches."""
+    """Verify a node supports >8 direct neighbors and multiple exits sharing the same compass slot ('N') safely across branches without spawning a Passage Hub."""
     _seed_world_id, _seed_char_id, _seed_camp_id = _seed_engine_scenario(empty_repo)
     camp_id = _seed_camp_id
     bundle_0 = empty_repo.get_campaign_state_bundle(camp_id)
@@ -1438,7 +1435,7 @@ async def test_max_eight_neighbors_and_passage_hub_reconnection(
     )
     assert len(initial_nbs) == 3
 
-    # Add 5 more improvised locations on root_turn_id so Main Floor reaches the maximum of 8 adjacent nodes
+    # Add 5 more improvised locations on root_turn_id so Main Floor has 8 adjacent nodes
     extra_dirs = ["NE", "SE", "S", "SW", "NW"]
     for idx, cdir in enumerate(extra_dirs):
         empty_repo.add_improvised_location(
@@ -1462,9 +1459,8 @@ async def test_max_eight_neighbors_and_passage_hub_reconnection(
     )
     assert len(nbs_at_8) == 8
     assert {nb.compass_direction for nb in nbs_at_8} == set(COMPASS_DIRECTIONS)
-    assert all(not nb.destination.is_hub for nb in nbs_at_8)
 
-    # Create a new turn (Turn 1) so we can also test branch rollback of the 9th-node Hub rewiring
+    # Create a new turn (Turn 1) so we can also test branch rollback of 9th/10th direct neighbors
     req_t1 = TurnSubmitRequest(
         user_message="I stay at the bar and look around the room.",
         parent_turn_id=root_turn_id,
@@ -1475,7 +1471,7 @@ async def test_max_eight_neighbors_and_passage_hub_reconnection(
     turn_1_id = bundle_t1.active_branch_turns[-1].id
     branch_turn_ids = {root_turn_id, turn_1_id}
 
-    # Now create a 9th neighbor from Main Floor in the North ('N') direction on Turn 1
+    # Adding a 9th neighbor in 'N' connects directly to Main Floor on 'N' alongside Backroom Ripperdoc Bay
     ninth_loc = empty_repo.add_improvised_location(
         world_id=world_id,
         from_location_id=main_bar_id,
@@ -1492,39 +1488,29 @@ async def test_max_eight_neighbors_and_passage_hub_reconnection(
         valid_turn_ids=branch_turn_ids,
     )
     assert ninth_loc.name == "Northern Smuggler Vault"
-    assert ninth_loc.is_hub is False
 
-    # Main Floor must still have exactly 8 neighbors, and its 'N' neighbor is now 'North Passage' (is_hub=True)
     nbs_after_9 = empty_repo.get_neighbor_locations(
         world_id, main_bar_id, valid_turn_ids=branch_turn_ids
     )
-    assert len(nbs_after_9) == 8
-    north_nb = next(nb for nb in nbs_after_9 if nb.compass_direction == "N")
-    assert north_nb.destination.is_hub is True
-    assert "North Passage" in north_nb.destination.name
+    assert len(nbs_after_9) == 9
+    north_nbs = [nb for nb in nbs_after_9 if nb.compass_direction == "N"]
+    assert {nb.destination.name for nb in north_nbs} == {
+        "Backroom Ripperdoc Bay",
+        "Northern Smuggler Vault",
+    }
 
-    # Both the original North neighbor ('Backroom Ripperdoc Bay') and the 9th node ('Northern Smuggler Vault')
-    # are now connected to the North Passage hub!
-    hub_nbs = empty_repo.get_neighbor_locations(
-        world_id, north_nb.destination.id, valid_turn_ids=branch_turn_ids
-    )
-    hub_dest_names = {nb.destination.name for nb in hub_nbs}
-    assert "The Neon Rust Main Floor" in hub_dest_names
-    assert "Backroom Ripperdoc Bay" in hub_dest_names
-    assert "Northern Smuggler Vault" in hub_dest_names
-
-    # Adding a 10th node in 'N' from Main Floor attaches to the existing North Passage hub without exceeding 8 on Main Floor
+    # Adding a 10th node in 'N' also attaches directly to Main Floor on 'N'
     tenth_loc = empty_repo.add_improvised_location(
         world_id=world_id,
         from_location_id=main_bar_id,
         created_at_turn_id=turn_1_id,
         spec=ImprovisedLocationSpec(
             name="North Generator Alcove",
-            summary="Generator room off the north passage.",
+            summary="Generator room off the north side.",
             description="Humming auxiliary generator alcove.",
             compass_direction="N",
             entry_direction_label="Grated Generator Door",
-            return_direction_label="Back to North Passage",
+            return_direction_label="Back to Main Floor",
             distance_meters=20,
         ),
         valid_turn_ids=branch_turn_ids,
@@ -1533,20 +1519,22 @@ async def test_max_eight_neighbors_and_passage_hub_reconnection(
     nbs_after_10 = empty_repo.get_neighbor_locations(
         world_id, main_bar_id, valid_turn_ids=branch_turn_ids
     )
-    assert len(nbs_after_10) == 8
-    hub_nbs_after_10 = empty_repo.get_neighbor_locations(
-        world_id, north_nb.destination.id, valid_turn_ids=branch_turn_ids
-    )
-    assert "North Generator Alcove" in {nb.destination.name for nb in hub_nbs_after_10}
+    assert len(nbs_after_10) == 10
+    assert {
+        nb.destination.name for nb in nbs_after_10 if nb.compass_direction == "N"
+    } == {
+        "Backroom Ripperdoc Bay",
+        "Northern Smuggler Vault",
+        "North Generator Alcove",
+    }
 
-    # Checking out Turn 0 (before the 9th node was created) sees the original direct connection to Backroom Ripperdoc Bay!
+    # Checking out Turn 0 (before the 9th/10th nodes were created) sees only the original 8 neighbors
     nbs_on_root_branch = empty_repo.get_neighbor_locations(
         world_id, main_bar_id, valid_turn_ids={root_turn_id}
     )
     assert len(nbs_on_root_branch) == 8
-    root_north_nb = next(nb for nb in nbs_on_root_branch if nb.compass_direction == "N")
-    assert root_north_nb.destination.name == "Backroom Ripperdoc Bay"
-    assert root_north_nb.destination.is_hub is False
+    root_north_nbs = [nb for nb in nbs_on_root_branch if nb.compass_direction == "N"]
+    assert [nb.destination.name for nb in root_north_nbs] == ["Backroom Ripperdoc Bay"]
 
 
 async def test_location_override_affects_next_turn_and_swipe(

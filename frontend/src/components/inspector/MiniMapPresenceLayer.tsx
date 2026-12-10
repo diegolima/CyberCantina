@@ -2,6 +2,7 @@ import React from "react";
 import { Navigation, User, Users } from "lucide-react";
 import type {
   CompassDirection,
+  LocationContainer,
   LocationNode,
   NeighborLocationView,
 } from "../../types";
@@ -13,10 +14,20 @@ import {
   type VisibleMapPresenceModel,
 } from "../../utils/mapPresence";
 import { MINI_MAP_HEIGHT, MINI_MAP_WIDTH } from "./miniMapGeometry";
+import {
+  buildMiniMapSlotGroups,
+  collectSlotStationaryOccupants,
+  collectSlotTransitBucket,
+  resolveHighlightedSlotGroup,
+  type MiniMapSlotGroup,
+} from "./miniMapClusters";
+
+const EMPTY_CONTAINER_MAP = new Map<string, LocationContainer>();
 
 export interface MiniMapPresenceLayerProps {
   activeLoc: LocationNode;
   immediateNeighbors: Array<NeighborLocationView & { slot: CompassDirection }>;
+  miniMapSlots?: MiniMapSlotGroup[];
   miniMapCenter: { x: number; y: number };
   miniMapCoords: Record<
     string,
@@ -25,43 +36,54 @@ export interface MiniMapPresenceLayerProps {
   mapPresence?: VisibleMapPresenceModel;
   hoverHighlight?: MinimapHoverHighlight | null;
   onSelectLoc?: (locId: string) => void;
+  onSelectClusterSlot?: (slot: CompassDirection) => void;
 }
 
 export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
   activeLoc,
   immediateNeighbors,
+  miniMapSlots,
   miniMapCenter,
   miniMapCoords,
   mapPresence,
   hoverHighlight = null,
   onSelectLoc,
+  onSelectClusterSlot,
 }) => {
   if (!mapPresence && !hoverHighlight) return null;
 
-  const visibleLocs = [
-    activeLoc,
-    ...immediateNeighbors.map((nb) => nb.destination),
-  ];
+  const slots =
+    miniMapSlots ??
+    buildMiniMapSlotGroups({
+      activeLoc,
+      neighbors: immediateNeighbors,
+      containerMap: EMPTY_CONTAINER_MAP,
+    });
 
+  const getSlotPoint = (group: MiniMapSlotGroup) => {
+    for (const nb of group.neighbors) {
+      const pt = miniMapCoords[nb.destination.id];
+      if (pt) return pt;
+    }
+    return undefined;
+  };
+
+  const highlightedGroup = resolveHighlightedSlotGroup(hoverHighlight, slots);
   const routeToNeighbor =
     hoverHighlight?.kind === "route-to"
       ? immediateNeighbors.find(
           (nb) => nb.destination.id === hoverHighlight.firstHopNeighborId
-        )
+        ) ?? highlightedGroup?.neighbors[0]
       : undefined;
-  const routeToPt = routeToNeighbor
-    ? miniMapCoords[routeToNeighbor.destination.id]
-    : undefined;
+  const routeToPt =
+    hoverHighlight?.kind === "route-to" && highlightedGroup
+      ? getSlotPoint(highlightedGroup)
+      : undefined;
 
-  const transitRayNeighbor =
-    hoverHighlight?.kind === "transit-ray"
-      ? immediateNeighbors.find(
-          (nb) => nb.destination.id === hoverHighlight.neighborId
-        )
+  const transitRayPt =
+    hoverHighlight?.kind === "transit-ray" && highlightedGroup
+      ? getSlotPoint(highlightedGroup)
       : undefined;
-  const transitRayPt = transitRayNeighbor
-    ? miniMapCoords[transitRayNeighbor.destination.id]
-    : undefined;
 
   const trimRaySegment = (
     p1: { x: number; y: number },
@@ -154,16 +176,20 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
         );
       })()}
 
-      {/* Hover Highlight: Direct Visible Node */}
+      {/* Hover Highlight: Direct Visible Node or Slot Cluster */}
       {hoverHighlight?.kind === "node" && (() => {
-        const pt = miniMapCoords[hoverHighlight.locationId];
-        if (!pt) return null;
         const isCurrent = hoverHighlight.locationId === activeLoc.id;
+        const pt = isCurrent
+          ? miniMapCoords[activeLoc.id]
+          : highlightedGroup
+          ? getSlotPoint(highlightedGroup)
+          : miniMapCoords[hoverHighlight.locationId];
+        if (!pt) return null;
         return (
           <circle
             cx={pt.x}
             cy={pt.y}
-            r={isCurrent ? 18 : 16}
+            r={isCurrent ? 18 : highlightedGroup?.kind === "cluster" ? 17 : 16}
             fill="none"
             stroke="var(--accent-emerald)"
             strokeWidth={2}
@@ -175,13 +201,16 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
 
       {/* Mid-Ray In-Transit Badges */}
       {mapPresence &&
-        immediateNeighbors.map((nb) => {
-          const p2 = miniMapCoords[nb.destination.id];
+        slots.map((group) => {
+          const p2 = getSlotPoint(group);
           if (!p2) return null;
-          const pairKey = canonicalLocationPairKey(activeLoc.id, nb.destination.id);
-          const bucket = mapPresence.transitBucketsByPairKey[pairKey];
+          const bucket = collectSlotTransitBucket(group, activeLoc.id, mapPresence);
           if (!bucket) return null;
-          const bp = computeMinimapTransitBadgePoint(miniMapCenter, p2, nb.slot, {
+          const transitKey =
+            group.kind === "single"
+              ? canonicalLocationPairKey(activeLoc.id, group.neighbors[0].destination.id)
+              : `cluster:${group.slot}`;
+          const bp = computeMinimapTransitBadgePoint(miniMapCenter, p2, group.slot, {
             minX: 10,
             maxX: MINI_MAP_WIDTH - 10,
             minY: 10,
@@ -189,12 +218,12 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
           });
           const isHighlighted =
             hoverHighlight?.kind === "transit-ray" &&
-            hoverHighlight.neighborId === nb.destination.id;
+            highlightedGroup?.slot === group.slot;
           const IconComp = bucket.isGroup ? Users : User;
           return (
             <g
-              key={`transit-${pairKey}`}
-              data-minimap-transit={pairKey}
+              key={`transit-${transitKey}`}
+              data-minimap-transit={transitKey}
               data-occupant-kind={bucket.isGroup ? "group" : "single"}
             >
               <title>{bucket.tooltip}</title>
@@ -229,13 +258,18 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
           );
         })}
 
-      {/* Node Stationary Occupant Badges (Top-Left Corner) */}
-      {mapPresence &&
-        visibleLocs.map((loc) => {
-          const occupants = mapPresence.stationaryByLocationId[loc.id];
-          if (!occupants || occupants.length === 0) return null;
-          const pt = miniMapCoords[loc.id];
-          if (!pt) return null;
+      {/* Node Stationary Occupant Badges (Active Room + Per-Slot Groups) */}
+      {mapPresence && (() => {
+        const activeOccupants = mapPresence.stationaryByLocationId[activeLoc.id];
+        const activePt = miniMapCoords[activeLoc.id];
+        const renderBadge = (
+          key: string,
+          dataAttr: string,
+          pt: { x: number; y: number },
+          occupants: ReturnType<typeof collectSlotStationaryOccupants>,
+          onClickBadge?: () => void
+        ) => {
+          if (occupants.length === 0) return null;
           const isGroup = occupants.length >= 2;
           const IconComp = isGroup ? Users : User;
           const bx = pt.x - 11;
@@ -245,14 +279,14 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
           }: ${formatOccupantsSummaryText(occupants)}`;
           return (
             <g
-              key={`occ-${loc.id}`}
-              data-minimap-occupants={loc.id}
+              key={key}
+              data-minimap-occupants={dataAttr}
               data-occupant-kind={isGroup ? "group" : "single"}
-              style={{ cursor: onSelectLoc ? "pointer" : undefined }}
+              style={{ cursor: onClickBadge ? "pointer" : undefined }}
               onClick={(e) => {
-                if (!onSelectLoc) return;
+                if (!onClickBadge) return;
                 e.stopPropagation();
-                onSelectLoc(loc.id);
+                onClickBadge();
               }}
             >
               <title>{tooltip}</title>
@@ -273,7 +307,37 @@ export const MiniMapPresenceLayer: React.FC<MiniMapPresenceLayerProps> = ({
               />
             </g>
           );
-        })}
+        };
+        return (
+          <>
+            {activeOccupants &&
+              activePt &&
+              renderBadge(
+                `occ-${activeLoc.id}`,
+                activeLoc.id,
+                activePt,
+                activeOccupants,
+                onSelectLoc ? () => onSelectLoc(activeLoc.id) : undefined
+              )}
+            {slots.map((group) => {
+              const pt = getSlotPoint(group);
+              if (!pt) return null;
+              const occupants = collectSlotStationaryOccupants(group, mapPresence);
+              const attr =
+                group.kind === "single"
+                  ? group.neighbors[0].destination.id
+                  : `cluster:${group.slot}`;
+              const handler =
+                group.kind === "cluster" && onSelectClusterSlot
+                  ? () => onSelectClusterSlot(group.slot)
+                  : onSelectLoc && group.neighbors[0]
+                  ? () => onSelectLoc(group.neighbors[0].destination.id)
+                  : undefined;
+              return renderBadge(`occ-${attr}`, attr, pt, occupants, handler);
+            })}
+          </>
+        );
+      })()}
     </g>
   );
 };

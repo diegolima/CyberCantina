@@ -69,6 +69,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
   handleDeleteEdge,
   handleDeleteEdgeGroup,
   onReassignEdgeSlot,
+  onStartTouchPortLink,
   drillIntoContainer,
   onJumpToContainer,
   handleCenter,
@@ -411,6 +412,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
             drillIntoContainer={drillIntoContainer}
             onJumpToContainer={onJumpToContainer}
             onSelectEdgePair={onSelectEdgePair}
+            selectedEdgeId={selectedEdgeState?.kind === "pair" ? selectedEdgeState.edgeId : null}
             onReassignEdgeSlot={onReassignEdgeSlot}
             projectedPresence={effectiveProjectedPresence}
             externalFocusHighlight={externalFocusHighlight}
@@ -463,6 +465,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
         activeInlinePreviewMeters={activeInlinePreviewMeters}
         armedTouchPort={armedTouchPort}
         setArmedTouchPort={setArmedTouchPort}
+        onStartTouchPortLink={onStartTouchPortLink}
         isMutatingLocked={isMutatingLocked}
         nodeDrag={nodeDrag}
         statusNotice={statusNotice}

@@ -48,7 +48,6 @@ function makeWorld(
         environmental_tags: [],
         is_starting_location: true,
         is_character_starting_location: false,
-        is_hub: true,
         starting_message: "Rain taps the glass.",
       },
       {
@@ -60,7 +59,6 @@ function makeWorld(
         environmental_tags: [],
         is_starting_location: false,
         is_character_starting_location: true,
-        is_hub: false,
       },
       {
         id: `${id}_dock`,
@@ -71,7 +69,6 @@ function makeWorld(
         environmental_tags: [],
         is_starting_location: false,
         is_character_starting_location: true,
-        is_hub: false,
       },
       ...extraLocs,
     ],
@@ -527,7 +524,6 @@ describe("Character Default Starting Location", () => {
         environmental_tags: [],
         is_starting_location: false,
         is_character_starting_location: true,
-        is_hub: false,
       },
     ]);
     const doc = makeCharacter({

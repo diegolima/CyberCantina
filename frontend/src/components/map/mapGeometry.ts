@@ -210,7 +210,6 @@ export const MAX_MAP_ZOOM = 3;
 
 export type NodeShapeDescriptor =
   | { kind: "location" }
-  | { kind: "hub" }
   | { kind: "container" }
   | { kind: "ghost" };
 
@@ -273,21 +272,6 @@ function rayRoundedRectExitDistance(
   return tBox;
 }
 
-function rayOctagonExitDistance(ux: number, uy: number, radius: number): number {
-  // Matches hubPoints vertices at k * (pi/4) + (pi/8), so flat face normals are m * (pi/4)
-  const apothem = radius * Math.cos(Math.PI / 8);
-  let minT = Infinity;
-  for (let m = 0; m < 8; m++) {
-    const angle = (m * Math.PI) / 4;
-    const proj = ux * Math.cos(angle) + uy * Math.sin(angle);
-    if (proj > 1e-9) {
-      const t = apothem / proj;
-      if (t < minT) minT = t;
-    }
-  }
-  return Number.isFinite(minT) ? minT : radius;
-}
-
 /** Compute ray exit distance from shape center along direction (dx, dy). */
 export function computeRayShapeExitDistance(
   dx: number,
@@ -316,9 +300,6 @@ export function computeRayShapeExitDistance(
       GHOST_CARD_HALF_H,
       GHOST_CARD_RX
     );
-  }
-  if (shape.kind === "hub") {
-    return rayOctagonExitDistance(ux, uy, HUB_RADIUS);
   }
   return rayRoundedRectExitDistance(
     ux,

@@ -100,7 +100,6 @@ def _seed_rich_campaign(
         description="Chrome stools line a scarred zinc counter.",
         environmental_tags=["crowded"],
         is_starting_location=True,
-        is_hub=True,
         lore_nodes=[
             LocationLoreNodeDraft(
                 title="Bartender's Killswitch",

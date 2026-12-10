@@ -61,7 +61,6 @@ def _make_persona_scenario(
                 summary="Neon-lit docking bay.",
                 description="Rain sheets across steel decking.",
                 is_starting_location=True,
-                is_hub=True,
                 lore_nodes=[
                     LocationLoreNodeDraft(
                         title="Docking Locker Cache",

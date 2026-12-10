@@ -760,7 +760,6 @@ def test_zcc_world_and_persona_unsupported_fields_roundtrip_and_bounds(client_an
                 description="Pressurized arrival concourse.",
                 environmental_tags=["orbital", "dock"],
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
         edges=[],

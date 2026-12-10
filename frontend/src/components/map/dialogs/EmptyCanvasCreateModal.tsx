@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { GitBranch, Layers, Link2, MapPin, X } from "lucide-react";
+import { Layers, Link2, MapPin, X } from "lucide-react";
 import type { CompassDirection } from "../../../types";
 import {
   CONTAINER_DEPTH_LABELS,
@@ -28,7 +28,7 @@ export interface EmptyCanvasCreateModalProps {
   onSuggestExistingLink?: (targetLocationId: string) => ExistingLinkSuggestion | null;
   onCancel: () => void;
   onCreate: (opts: {
-    kind: "location" | "hub" | "container";
+    kind: "location" | "container";
     name: string;
     distanceMeters: number;
     containerDepth?: 1 | 2 | 3 | 4;
@@ -51,7 +51,7 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
   onCreate,
   onLinkExisting,
 }) => {
-  const [kind, setKind] = useState<"location" | "hub" | "container" | "existing">(
+  const [kind, setKind] = useState<"location" | "container" | "existing">(
     "location"
   );
   const [name, setName] = useState("");
@@ -92,7 +92,7 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
     if (!state || distanceDirty) return;
     if (kind === "container") {
       setDistanceDraft(String(DEFAULT_EXTERIOR_DISTANCE_METERS));
-    } else if (kind === "location" || kind === "hub") {
+    } else if (kind === "location") {
       setDistanceDraft(
         String(
           clampEdgeDistanceMeters(
@@ -139,9 +139,7 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
   if (!state) return null;
 
   const placeholder =
-    kind === "hub"
-      ? `${state.sourceName} — Corridor`
-      : kind === "container"
+    kind === "container"
       ? "New District or Building"
       : "New Location Name";
 
@@ -229,22 +227,6 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
             }}
           >
             <MapPin size={13} /> Location
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setKind("hub")}
-            style={{
-              justifyContent: "center",
-              fontSize: "0.72rem",
-              padding: "6px 5px",
-              borderColor: kind === "hub" ? "#a855f7" : "var(--border-subtle)",
-              background:
-                kind === "hub" ? "rgba(168, 85, 247, 0.16)" : "var(--bg-panel)",
-              color: kind === "hub" ? "#e9d5ff" : "var(--text-secondary)",
-            }}
-          >
-            <GitBranch size={13} /> Passage Hub
           </button>
           <button
             type="button"

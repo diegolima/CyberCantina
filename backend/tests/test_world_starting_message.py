@@ -54,7 +54,6 @@ def test_location_node_starting_message_db_persistence(empty_repo: CantinaReposi
                 description="Cold black water rises to mid-calf. Torches sputter in iron sconces.",
                 environmental_tags=["water", "torches", "stone"],
                 is_starting_location=True,
-                is_hub=False,
                 starting_message="*Water ripples against your boots as you step into the submerged rotunda. Damp air smells of moss and old iron.*",
             )
         ],

@@ -70,7 +70,6 @@ def _seed_three_room_world(
             description="A marble hall with velvet ropes.",
             environmental_tags=["marble", "atrium"],
             is_starting_location=True,
-            is_hub=True,
         ),
         LocationNodeDraft(
             key="bog",
@@ -751,7 +750,6 @@ def test_phase5_clerk_travel_time_floor_and_exit_phrases(
                 summary="Main hub",
                 description="Platform.",
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="marsh",

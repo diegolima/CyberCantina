@@ -363,7 +363,6 @@ def test_pydantic_and_api_validation_world_and_location_lore(
                 "description": "Towering iron archway.",
                 "environmental_tags": ["iron"],
                 "is_starting_location": True,
-                "is_hub": True,
                 "lore_nodes": [
                     {
                         "title": "Gatehouse Murder-Holes",
@@ -524,7 +523,6 @@ def test_world_wizard_salvages_llm_output_and_never_autogenerates_location_lore(
                 description="Embers glow in a central hearth.",
                 environmental_tags=["hearth", "smoke"],
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
         edges=[],
@@ -590,7 +588,6 @@ def test_campaign_cow_isolation_world_fork_remapping_and_vector_cleanup(
                 description="Clang of magnetic clamps and ozone.",
                 environmental_tags=["airlock", "clamps"],
                 is_starting_location=True,
-                is_hub=True,
                 lore_nodes=[
                     LocationLoreNodeDraft(
                         title="Berth 4 Decompression",
@@ -613,7 +610,6 @@ def test_campaign_cow_isolation_world_fork_remapping_and_vector_cleanup(
                 description="Rows of bioluminescent algae vats.",
                 environmental_tags=["algae", "humid"],
                 is_starting_location=False,
-                is_hub=False,
                 lore_nodes=[
                     LocationLoreNodeDraft(
                         title="Blighted Vat Row",

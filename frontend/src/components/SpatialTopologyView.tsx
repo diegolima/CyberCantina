@@ -22,7 +22,6 @@ import type {
   EmptyCanvasLinkState,
   GroupIntoContainerState,
   MapContextMenuState,
-  PassageHubCollisionState,
   StandaloneContainerCreateState,
 } from "./map/MapDialogs";
 import { computeScopedAutoLayout, computeViewportFitForCoords } from "./map/mapAutoLayout";
@@ -36,6 +35,8 @@ import {
   COMPASS_ANGLES,
   COMPASS_ORDER,
   CONTAINER_DEPTH_LABELS,
+  DEFAULT_FALLBACK_DISTANCE_METERS,
+  DEFAULT_INTERIOR_DISTANCE_METERS,
   OPPOSITE_COMPASS,
   areGraphSnapshotsEqual,
   buildContainerBreadcrumbChain,
@@ -381,7 +382,6 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
   const [nodeDrag, setNodeDrag] = useState<NodeDragState | null>(null);
   const [linkDrag, setLinkDrag] = useState<LinkDragState | null>(null);
   const [portReassignDrag, setPortReassignDrag] = useState<PortReassignDragState | null>(null);
-  const [hubCollisionModal, setHubCollisionModal] = useState<PassageHubCollisionState | null>(null);
   const [emptyCanvasModal, setEmptyCanvasModal] = useState<EmptyCanvasLinkState | null>(null);
   const [groupModal, setGroupModal] = useState<GroupIntoContainerState | null>(null);
   const [standaloneContainerModal, setStandaloneContainerModal] = useState<StandaloneContainerCreateState | null>(null);
@@ -418,7 +418,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     projectedTopology: proj.projectedTopology, fullMapCoords: proj.fullMapCoords,
     selectedLocId, selectedContainerId, isMutatingLocked: effectiveMutatingLocked,
     commitNextGraph, setSelectedContainerId, setSelectedLocId, setStatusNotice,
-    hubCollisionModal, setHubCollisionModal, emptyCanvasModal, setEmptyCanvasModal,
+    emptyCanvasModal, setEmptyCanvasModal,
     groupModal, setGroupModal, standaloneContainerModal, setStandaloneContainerModal,
     onEdgesRemoved: (removedIds) => {
       setInlineEdgeEdit((prev) => (prev && removedIds.has(prev.edgeId) ? null : prev));
@@ -486,7 +486,9 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     occupiedSlotsByLocId: proj.occupiedSlotsByLocId, onReassignEdgeSlot: mut.handleReassignEdgeSlot,
     onSelectEdgePair: selectEdgePair, pan, zoom, svgRef, viewportGroupRef,
     projectedTopology: proj.projectedTopology, fullMapCoords: proj.fullMapCoords,
-    currentContainerId, workingContainers, workingLocations, mode, propContainers,
+    currentContainerId, workingContainers, workingLocations, workingEdges,
+    selectedEdgeId: selectedEdgeState?.kind === "pair" ? selectedEdgeState.edgeId : null,
+    mode, propContainers,
     propLocations, locationMap: proj.locationMap, containerMap: proj.containerMap,
     setSelectedContainerId: handleUserSelectContainerId,
     setSelectedLocId: handleUserSelectLocId,
@@ -506,7 +508,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
     containerMap: proj.containerMap, locationMap: proj.locationMap,
     projectedTopology: proj.projectedTopology, visibleFootprints: proj.visibleFootprints,
     consistencyReport: proj.consistencyReport, emptyCanvasModal, contextMenu, setContextMenu,
-    hubCollisionModal, groupModal, standaloneContainerModal, promotionPrompt,
+    groupModal, standaloneContainerModal, promotionPrompt,
     iconBrowserTarget, inlineEdgeEdit, setInlineEdgeEdit, autoLayoutPreview,
     setAutoLayoutPreview, reconcilePreview, setReconcilePreview, isConsistencyPanelOpen,
     setIsConsistencyPanelOpen, setStatusNotice, setInternalSaving, setSaveError,
@@ -666,7 +668,27 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             }} setContextMenu={setContextMenu}
             openContextMenuAt={actions.openContextMenuAt} handleUpdateEdgeDistance={mut.handleUpdateEdgeDistance}
             handleDeleteEdge={mut.handleDeleteEdge} handleDeleteEdgeGroup={mut.handleDeleteEdgeGroup}
-            onReassignEdgeSlot={mut.handleReassignEdgeSlot} drillIntoContainer={vp.drillIntoContainer}
+            onReassignEdgeSlot={mut.handleReassignEdgeSlot}
+            onStartTouchPortLink={(locationId, slot) => {
+              const srcLoc = proj.locationMap.get(locationId);
+              if (!srcLoc) return;
+              const srcPt = proj.fullMapCoords[locationId] ?? { x: 0, y: 0 };
+              const angle = COMPASS_ANGLES[slot];
+              setEmptyCanvasModal({
+                sourceKind: "location",
+                sourceId: locationId,
+                sourceName: srcLoc.name,
+                sourceSlot: slot,
+                dropX: Math.round(srcPt.x + Math.cos(angle) * 140),
+                dropY: Math.round(srcPt.y + Math.sin(angle) * 140),
+                canCreateContainer: mut.canAddContainerHere,
+                availableDepths: mut.availableContainerDepthsHere,
+                defaultDistanceMeters: srcLoc.container_id
+                  ? DEFAULT_INTERIOR_DISTANCE_METERS
+                  : DEFAULT_FALLBACK_DISTANCE_METERS,
+              });
+            }}
+            drillIntoContainer={vp.drillIntoContainer}
             onJumpToContainer={vp.handleJumpToContainer} handleCenter={vp.handleCenter}
             isMobileViewport={vp.isMobileViewport} undoCount={undoStack.length} onUndo={handleUndo}
             validationMessage={proj.paletteValidationMessage}
@@ -691,7 +713,6 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             workingLocations={workingLocations} workingContainers={workingContainers}
             containerMap={proj.containerMap} fullMapCoords={proj.fullMapCoords} ghostCoords={proj.ghostCoords}
             contextMenu={contextMenu} setContextMenu={setContextMenu}
-            hubCollisionModal={hubCollisionModal} setHubCollisionModal={setHubCollisionModal}
             emptyCanvasModal={emptyCanvasModal} setEmptyCanvasModal={setEmptyCanvasModal}
             groupModal={groupModal} setGroupModal={setGroupModal}
             standaloneContainerModal={standaloneContainerModal}
@@ -711,7 +732,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             openEdgeInDrawer={actions.openEdgeInDrawer} handleToggleEdgeBlocked={mut.handleToggleEdgeBlocked}
             handleToggleEdgeSecret={mut.handleToggleEdgeSecret} handleDeleteEdge={mut.handleDeleteEdge}
             handleDeleteEdgeGroup={mut.handleDeleteEdgeGroup} patchLocation={mut.patchLocation}
-            patchContainer={mut.patchContainer} handleConfirmHubCollision={mut.handleConfirmHubCollision}
+            patchContainer={mut.patchContainer}
             handleConfirmEmptyCanvasCreate={mut.handleConfirmEmptyCanvasCreate}
             handleLinkExistingFromEmptyCanvas={mut.handleLinkExistingFromEmptyCanvas}
             handleConfirmGroupIntoContainer={mut.handleConfirmGroupIntoContainer}

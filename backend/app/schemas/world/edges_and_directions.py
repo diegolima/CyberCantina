@@ -582,18 +582,6 @@ OPPOSITE_COMPASS: dict[str, CompassDirection] = {
 }
 
 
-COMPASS_PASSAGE_NAMES: dict[str, str] = {
-    "N": "North Passage",
-    "NE": "Northeast Passage",
-    "E": "East Passage",
-    "SE": "Southeast Passage",
-    "S": "South Passage",
-    "SW": "Southwest Passage",
-    "W": "West Passage",
-    "NW": "Northwest Passage",
-}
-
-
 def normalize_compass_direction(
     raw_dir: str | None = None,
     fallback_text: str = "",

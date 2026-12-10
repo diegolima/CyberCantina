@@ -109,7 +109,6 @@ def _seed_tools_campaign(repo: CantinaRepository, owner_id: str) -> dict[str, An
         description="Chrome stools line a scarred zinc counter.",
         environmental_tags=["crowded"],
         is_starting_location=True,
-        is_hub=True,
         lore_nodes=[
             LocationLoreNodeDraft(
                 title="Bar Local Public Lore",

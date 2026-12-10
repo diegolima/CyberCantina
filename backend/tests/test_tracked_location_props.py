@@ -109,7 +109,6 @@ def _seed_prop_scenario(
                 description="Greasy desk and flickering desk lamp.",
                 environmental_tags=["desk", "lamp"],
                 is_starting_location=True,
-                is_hub=True,
                 props=[
                     LocationProp(
                         id="prop_keycard",
@@ -208,7 +207,6 @@ def test_schema_migrations_and_world_prop_crud_and_codex_exclusion(
                 description="Greasy desk and flickering desk lamp.",
                 environmental_tags=["desk", "lamp"],
                 is_starting_location=True,
-                is_hub=True,
                 props=[
                     LocationProp(
                         id="prop_keycard",

@@ -9,7 +9,6 @@ import type {
   EmptyCanvasLinkState,
   GroupIntoContainerState,
   MapContextMenuState,
-  PassageHubCollisionState,
   StandaloneContainerCreateState,
 } from "../MapDialogs";
 import type { PaletteItemKind } from "../MapPaletteBar";
@@ -64,7 +63,6 @@ export interface UseTopologyPreviewsAndPersistenceParams {
   emptyCanvasModal: EmptyCanvasLinkState | null;
   contextMenu: MapContextMenuState | null;
   setContextMenu: React.Dispatch<React.SetStateAction<MapContextMenuState | null>>;
-  hubCollisionModal: PassageHubCollisionState | null;
   groupModal: GroupIntoContainerState | null;
   standaloneContainerModal: StandaloneContainerCreateState | null;
   promotionPrompt: PromotionPromptState | null;
@@ -161,7 +159,6 @@ export function useTopologyPreviewsAndPersistence({
   emptyCanvasModal,
   contextMenu,
   setContextMenu,
-  hubCollisionModal,
   groupModal,
   standaloneContainerModal,
   promotionPrompt,
@@ -525,11 +522,10 @@ export function useTopologyPreviewsAndPersistence({
     }
   };
 
-  // Global Delete-key removal for selected location, hub, container, or link pair (Undo-backed)
+  // Global Delete-key removal for selected location, container, or link pair (Undo-backed)
   const hasBlockingOverlayOpen = Boolean(
     inlineEdgeEdit ||
       contextMenu ||
-      hubCollisionModal ||
       emptyCanvasModal ||
       groupModal ||
       standaloneContainerModal ||

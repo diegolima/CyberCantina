@@ -11,7 +11,6 @@ export interface MapSearchMatch {
   kind: "location" | "container";
   id: string;
   name: string;
-  isHub: boolean;
   isStarting: boolean;
   isCharacterStart?: boolean;
   containerDepth?: 1 | 2 | 3 | 4;
@@ -79,7 +78,6 @@ export function filterAndRankMapSearchResults({
       kind: "container",
       id: cont.id,
       name: displayName,
-      isHub: false,
       isStarting: false,
       containerDepth: cont.depth,
       depthLabel: CONTAINER_DEPTH_LABELS[cont.depth] ?? `Level ${cont.depth}`,
@@ -101,7 +99,6 @@ export function filterAndRankMapSearchResults({
       kind: "location",
       id: loc.id,
       name: displayName,
-      isHub: Boolean(loc.is_hub),
       isStarting: Boolean(loc.is_starting_location),
       isCharacterStart: Boolean(
         loc.is_character_starting_location && !loc.is_starting_location

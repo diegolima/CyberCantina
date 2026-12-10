@@ -5,6 +5,7 @@ import {
   type MapViewBox,
   clampZoom,
 } from "./mapGeometry";
+import { computeFannedRayOffsets } from "./multiEdgeSlots";
 import {
   COMPASS_ANGLES,
   COMPASS_ORDER,
@@ -314,6 +315,67 @@ export function computeScopedAutoLayout({
     const pos: Record<string, { x: number; y: number }> = {
       [root]: { x: 0, y: 0 },
     };
+
+    // Pre-pass: Symmetric sibling fan-out in BFS spanning-tree parent order
+    // when multiple unseeded children share the same compass sector from parent P.
+    const fanQueue = [root];
+    const fanVisited = new Set<string>([root]);
+    while (fanQueue.length > 0) {
+      const parent = fanQueue.shift()!;
+      const sectorGroups = new Map<
+        number,
+        Array<{ child: string; edge: ReducedLayoutEdge; outwardAngle: number }>
+      >();
+      for (const item of adj.get(parent) ?? []) {
+        if (fanVisited.has(item.neighbor)) continue;
+        fanVisited.add(item.neighbor);
+        fanQueue.push(item.neighbor);
+        const outwardAngle =
+          item.edge.u === parent
+            ? item.edge.angleUV
+            : item.edge.angleUV + Math.PI;
+        const sectorKey = ((Math.round(outwardAngle / (Math.PI / 4)) % 8) + 8) % 8;
+        const list = sectorGroups.get(sectorKey);
+        const entry = { child: item.neighbor, edge: item.edge, outwardAngle };
+        if (list) list.push(entry);
+        else sectorGroups.set(sectorKey, [entry]);
+      }
+      for (const items of sectorGroups.values()) {
+        if (items.length < 2) continue;
+        items.sort((a, b) => a.child.localeCompare(b.child));
+        let sumCos = 0;
+        let sumSin = 0;
+        let maxW = 0;
+        let maxH = 0;
+        for (const it of items) {
+          sumCos += Math.cos(it.outwardAngle);
+          sumSin += Math.sin(it.outwardAngle);
+          const fp = getFootprint(it.child, footprints);
+          maxW = Math.max(maxW, fp.halfW * 2);
+          maxH = Math.max(maxH, fp.halfH * 2);
+        }
+        const baseAngle =
+          Math.hypot(sumCos, sumSin) > 1e-4
+            ? Math.atan2(sumSin, sumCos)
+            : items[0].outwardAngle;
+        const perpChord =
+          Math.abs(Math.sin(baseAngle)) * maxW +
+          Math.abs(Math.cos(baseAngle)) * maxH +
+          AUTO_LAYOUT_BOX_PAD;
+        const offsets = computeFannedRayOffsets({
+          count: items.length,
+          baseAngle,
+          baseLengths: items.map((it) => it.edge.targetLength),
+          minChordPx: Math.max(96, perpChord),
+        });
+        items.forEach((it, idx) => {
+          const next = offsets[idx];
+          it.edge.angleUV =
+            it.edge.u === parent ? next.angle : next.angle + Math.PI;
+          it.edge.targetLength = next.targetLength;
+        });
+      }
+    }
 
     // Phase A: Compass-guided BFS seed
     const bfsQueue = [root];

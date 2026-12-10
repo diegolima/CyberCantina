@@ -963,7 +963,6 @@ async def test_clerk_placement_and_world_wizard_spawn_normalization(
                 environmental_tags=["hall"],
                 is_starting_location=True,
                 is_character_starting_location=True,
-                is_hub=False,
                 starting_message="",
                 lore_nodes=[],
             ),

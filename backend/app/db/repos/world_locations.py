@@ -9,8 +9,6 @@ import uuid
 from app.errors import DomainBadRequestError
 from app.schemas.turn import ImprovisedLinkSpec, ImprovisedLocationSpec
 from app.schemas.world import (
-    COMPASS_PASSAGE_NAMES,
-    DEFAULT_INTERIOR_DISTANCE_METERS,
     MAX_EDGE_DISTANCE_METERS,
     OPPOSITE_COMPASS,
     LocationContainer,
@@ -418,7 +416,7 @@ class WorldLocationsMixin:
         spec: ImprovisedLocationSpec,
         valid_turn_ids: set[str] | None = None,
     ) -> LocationNode:
-        """Dynamically add a newly explored room to the Spatial Graph (capped at 8 neighbors per node, spawning a directional Passage Hub on the 9th)."""
+        """Dynamically add a newly explored room directly to the Spatial Graph (allowing multi-edge compass slots)."""
         effective_turns: set[str] | None = None
         if valid_turn_ids is not None:
             effective_turns = set(valid_turn_ids) | {created_at_turn_id}
@@ -436,7 +434,6 @@ class WorldLocationsMixin:
             valid_turn_ids=effective_turns,
         )
         from_loc = self.get_location(from_location_id)
-        distinct_dest_ids = {nb.destination.id for nb in current_neighbors}
         target_dir = normalize_compass_direction(
             spec.compass_direction,
             f"{spec.entry_direction_label} {spec.name}",
@@ -459,243 +456,31 @@ class WorldLocationsMixin:
             finally:
                 conn_cont.close()
 
-        # If fewer than 8 adjacent nodes exist, connect directly in target_dir (or nearest free compass slot)
-        if len(distinct_dest_ids) < 8:
+        has_explicit_dir = "compass_direction" in spec.model_fields_set and bool(spec.compass_direction)
+        if has_explicit_dir:
+            assigned_dir = target_dir
+        else:
             occupied_dirs = {
                 nb.compass_direction
                 for nb in current_neighbors
                 if nb.compass_direction is not None
             }
             assigned_dir = pick_available_compass_direction(target_dir, occupied_dirs)
-            rev_dir = OPPOSITE_COMPASS[assigned_dir]
+        rev_dir = OPPOSITE_COMPASS[assigned_dir]
 
-            new_loc_id = f"loc_{uuid.uuid4().hex[:10]}"
-            fwd_edge_id = f"edge_{uuid.uuid4().hex[:10]}"
-            rev_edge_id = f"edge_{uuid.uuid4().hex[:10]}"
-
-            conn = self._connect()
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO location_nodes (
-                        id, world_id, created_at_turn_id, container_id, name, summary,
-                        description, environmental_tags_json, is_starting_location, is_hub, is_entry_exit
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0)
-                    """,
-                    (
-                        new_loc_id,
-                        world_id,
-                        created_at_turn_id,
-                        new_container_id,
-                        spec.name,
-                        spec.summary,
-                        spec.description,
-                        json.dumps(spec.environmental_tags),
-                    ),
-                )
-                self._insert_edge_row(
-                    conn,
-                    edge_id=fwd_edge_id,
-                    world_id=world_id,
-                    from_location_id=from_location_id,
-                    to_location_id=new_loc_id,
-                    direction_label=spec.entry_direction_label,
-                    compass_direction=assigned_dir,
-                    distance_meters=spec.distance_meters,
-                    distance_mode=spec.distance_mode,
-                    is_vertical=spec.is_vertical,
-                    created_at_turn_id=created_at_turn_id,
-                )
-                self._insert_edge_row(
-                    conn,
-                    edge_id=rev_edge_id,
-                    world_id=world_id,
-                    from_location_id=new_loc_id,
-                    to_location_id=from_location_id,
-                    direction_label=spec.return_direction_label,
-                    compass_direction=rev_dir,
-                    distance_meters=spec.distance_meters,
-                    distance_mode=spec.distance_mode,
-                    is_vertical=spec.is_vertical,
-                    created_at_turn_id=created_at_turn_id,
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
-            return self.get_location(new_loc_id)
-
-        # 9th+ neighbor overflow: find existing neighbor(s) in target_dir
-        neighbors_in_dir = [
-            nb for nb in current_neighbors if nb.compass_direction == target_dir
-        ]
-        if not neighbors_in_dir and current_neighbors:
-            neighbors_in_dir = [current_neighbors[0]]
-            if neighbors_in_dir[0].compass_direction:
-                target_dir = neighbors_in_dir[0].compass_direction
-
-        # If a Hub already exists in target_dir, delegate to it (recursively handling any overflow on that Hub)
-        existing_hub = next(
-            (nb.destination for nb in neighbors_in_dir if nb.destination.is_hub),
-            None,
-        )
-        if existing_hub is not None:
-            return self.add_improvised_location(
-                world_id=world_id,
-                from_location_id=existing_hub.id,
-                created_at_turn_id=created_at_turn_id,
-                spec=spec,
-                valid_turn_ids=effective_turns,
-            )
-
-        # Create a new Passage Hub in target_dir and reconnect existing nodes in that direction to it
-        base_passage_name = COMPASS_PASSAGE_NAMES[target_dir]
-        world_snapshot = self.get_world(world_id, valid_turn_ids=effective_turns)
-        existing_names_lower = {loc.name.lower() for loc in world_snapshot.locations}
-        hub_name = (
-            base_passage_name
-            if base_passage_name.lower() not in existing_names_lower
-            else f"{from_loc.name} — {base_passage_name}"
-        )
-
-        hub_id = f"loc_{uuid.uuid4().hex[:10]}"
         new_loc_id = f"loc_{uuid.uuid4().hex[:10]}"
-        hub_back_dir = OPPOSITE_COMPASS[target_dir]
-        hub_occupied_dirs: set[str] = {hub_back_dir}
-        hub_crosses_boundary = from_loc.container_id is not None and (
-            any(nb.destination.container_id != from_loc.container_id for nb in neighbors_in_dir)
-            or new_container_id != from_loc.container_id
-        )
+        fwd_edge_id = f"edge_{uuid.uuid4().hex[:10]}"
+        rev_edge_id = f"edge_{uuid.uuid4().hex[:10]}"
 
         conn = self._connect()
         try:
-            # 1. Insert the new Hub node
             conn.execute(
                 """
                 INSERT INTO location_nodes (
                     id, world_id, created_at_turn_id, container_id, name, summary,
-                    description, environmental_tags_json, is_starting_location, is_hub, is_entry_exit
+                    description, environmental_tags_json, is_starting_location, is_entry_exit
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)
-                """,
-                (
-                    hub_id,
-                    world_id,
-                    created_at_turn_id,
-                    from_loc.container_id,
-                    hub_name,
-                    f"Connecting passageway branching {target_dir} from {from_loc.name}.",
-                    (
-                        f"A connecting junction and passageway extending {target_dir} from {from_loc.name}, "
-                        "linking multiple adjoining rooms and thresholds."
-                    ),
-                    json.dumps(["hub", "passageway", f"{target_dir.lower()} passage"]),
-                    1 if hub_crosses_boundary else 0,
-                ),
-            )
-
-            # 2. Connect from_location_id <-> Hub at target_dir
-            self._insert_edge_row(
-                conn,
-                edge_id=f"edge_{uuid.uuid4().hex[:10]}",
-                world_id=world_id,
-                from_location_id=from_location_id,
-                to_location_id=hub_id,
-                direction_label=f"Passage to {hub_name}",
-                compass_direction=target_dir,
-                distance_meters=DEFAULT_INTERIOR_DISTANCE_METERS,
-                created_at_turn_id=created_at_turn_id,
-            )
-            self._insert_edge_row(
-                conn,
-                edge_id=f"edge_{uuid.uuid4().hex[:10]}",
-                world_id=world_id,
-                from_location_id=hub_id,
-                to_location_id=from_location_id,
-                direction_label=f"Back to {from_loc.name}",
-                compass_direction=hub_back_dir,
-                distance_meters=DEFAULT_INTERIOR_DISTANCE_METERS,
-                created_at_turn_id=created_at_turn_id,
-            )
-
-            # 3. Reconnect existing neighbor(s) in target_dir to the Hub (superseding old direct edges for branch safety)
-            reconnected_dest_ids: set[str] = set()
-            for old_nb in neighbors_in_dir:
-                old_dest_id = old_nb.destination.id
-                if old_dest_id in reconnected_dest_ids:
-                    continue
-                reconnected_dest_ids.add(old_dest_id)
-
-                # Mark direct edges between from_location_id and old_dest_id as superseded at created_at_turn_id
-                conn.execute(
-                    """
-                    UPDATE location_edges
-                    SET superseded_at_turn_id = ?
-                    WHERE world_id = ?
-                      AND superseded_at_turn_id IS NULL
-                      AND (
-                          (from_location_id = ? AND to_location_id = ?)
-                          OR (from_location_id = ? AND to_location_id = ?)
-                      )
-                    """,
-                    (
-                        created_at_turn_id,
-                        world_id,
-                        from_location_id,
-                        old_dest_id,
-                        old_dest_id,
-                        from_location_id,
-                    ),
-                )
-
-                old_slot = pick_available_compass_direction(target_dir, hub_occupied_dirs)
-                hub_occupied_dirs.add(old_slot)
-                self._insert_edge_row(
-                    conn,
-                    edge_id=f"edge_{uuid.uuid4().hex[:10]}",
-                    world_id=world_id,
-                    from_location_id=hub_id,
-                    to_location_id=old_dest_id,
-                    direction_label=old_nb.direction_label,
-                    compass_direction=old_slot,
-                    distance_meters=old_nb.distance_meters,
-                    speed_modifier=old_nb.speed_modifier,
-                    travel_mode=old_nb.travel_mode,
-                    obstacles=old_nb.obstacles,
-                    is_blocked=old_nb.is_blocked,
-                    is_secret=old_nb.is_secret,
-                    distance_mode=old_nb.distance_mode,
-                    is_vertical=old_nb.is_vertical,
-                    created_at_turn_id=created_at_turn_id,
-                )
-                self._insert_edge_row(
-                    conn,
-                    edge_id=f"edge_{uuid.uuid4().hex[:10]}",
-                    world_id=world_id,
-                    from_location_id=old_dest_id,
-                    to_location_id=hub_id,
-                    direction_label=f"Return to {hub_name}",
-                    compass_direction=OPPOSITE_COMPASS[old_slot],
-                    distance_meters=old_nb.distance_meters,
-                    speed_modifier=old_nb.speed_modifier,
-                    travel_mode=old_nb.travel_mode,
-                    obstacles=old_nb.obstacles,
-                    is_blocked=old_nb.is_blocked,
-                    is_secret=old_nb.is_secret,
-                    distance_mode=old_nb.distance_mode,
-                    is_vertical=old_nb.is_vertical,
-                    created_at_turn_id=created_at_turn_id,
-                )
-
-            # 4. Insert the newly explored 9th location and connect it to the Hub
-            conn.execute(
-                """
-                INSERT INTO location_nodes (
-                    id, world_id, created_at_turn_id, container_id, name, summary,
-                    description, environmental_tags_json, is_starting_location, is_hub, is_entry_exit
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
                 """,
                 (
                     new_loc_id,
@@ -708,16 +493,14 @@ class WorldLocationsMixin:
                     json.dumps(spec.environmental_tags),
                 ),
             )
-            new_slot = pick_available_compass_direction(target_dir, hub_occupied_dirs)
-            hub_occupied_dirs.add(new_slot)
             self._insert_edge_row(
                 conn,
-                edge_id=f"edge_{uuid.uuid4().hex[:10]}",
+                edge_id=fwd_edge_id,
                 world_id=world_id,
-                from_location_id=hub_id,
+                from_location_id=from_location_id,
                 to_location_id=new_loc_id,
                 direction_label=spec.entry_direction_label,
-                compass_direction=new_slot,
+                compass_direction=assigned_dir,
                 distance_meters=spec.distance_meters,
                 distance_mode=spec.distance_mode,
                 is_vertical=spec.is_vertical,
@@ -725,12 +508,12 @@ class WorldLocationsMixin:
             )
             self._insert_edge_row(
                 conn,
-                edge_id=f"edge_{uuid.uuid4().hex[:10]}",
+                edge_id=rev_edge_id,
                 world_id=world_id,
                 from_location_id=new_loc_id,
-                to_location_id=hub_id,
+                to_location_id=from_location_id,
                 direction_label=spec.return_direction_label,
-                compass_direction=OPPOSITE_COMPASS[new_slot],
+                compass_direction=rev_dir,
                 distance_meters=spec.distance_meters,
                 distance_mode=spec.distance_mode,
                 is_vertical=spec.is_vertical,
@@ -807,29 +590,9 @@ class WorldLocationsMixin:
             f"{spec.entry_direction_label} {to_loc.name}",
         )
 
-        # Respect 8-neighbor cap cleanly if source already has 8 distinct neighbors and a hub in target_dir
-        distinct_from_dests = {nb.destination.id for nb in from_neighbors}
         actual_from_id = from_location_id
         actual_from_name = from_loc.name
         actual_from_neighbors = from_neighbors
-        if len(distinct_from_dests) >= 8:
-            hub_nb = next(
-                (
-                    nb
-                    for nb in from_neighbors
-                    if nb.compass_direction == target_dir and nb.destination.is_hub
-                ),
-                None,
-            )
-            if hub_nb is not None:
-                return self.add_improvised_link(
-                    world_id=world_id,
-                    from_location_id=hub_nb.destination.id,
-                    to_location_id=to_location_id,
-                    created_at_turn_id=created_at_turn_id,
-                    spec=spec,
-                    valid_turn_ids=effective_turns,
-                )
 
         to_neighbors = self.get_neighbor_locations(
             world_id,
@@ -837,19 +600,27 @@ class WorldLocationsMixin:
             valid_turn_ids=effective_turns,
         )
 
-        from_occupied = {
-            nb.compass_direction
-            for nb in actual_from_neighbors
-            if nb.compass_direction is not None
-        }
-        to_occupied = {
-            nb.compass_direction
-            for nb in to_neighbors
-            if nb.compass_direction is not None
-        }
-        assigned_dir = pick_available_compass_direction(target_dir, from_occupied)
+        has_explicit_dir = "compass_direction" in spec.model_fields_set and bool(spec.compass_direction)
+        if has_explicit_dir:
+            assigned_dir = target_dir
+        else:
+            from_occupied = {
+                nb.compass_direction
+                for nb in actual_from_neighbors
+                if nb.compass_direction is not None
+            }
+            assigned_dir = pick_available_compass_direction(target_dir, from_occupied)
+
         desired_rev_dir = OPPOSITE_COMPASS[assigned_dir]
-        rev_dir = pick_available_compass_direction(desired_rev_dir, to_occupied)
+        if has_explicit_dir:
+            rev_dir = desired_rev_dir
+        else:
+            to_occupied = {
+                nb.compass_direction
+                for nb in to_neighbors
+                if nb.compass_direction is not None
+            }
+            rev_dir = pick_available_compass_direction(desired_rev_dir, to_occupied)
 
         fwd_edge_id = f"edge_{uuid.uuid4().hex[:10]}"
         rev_edge_id = f"edge_{uuid.uuid4().hex[:10]}"

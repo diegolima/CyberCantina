@@ -29,7 +29,6 @@ const WORLD: WorldRecord = {
       description: "Neon lights on water.",
       environmental_tags: [],
       is_starting_location: true,
-      is_hub: true,
       starting_message: "Waves lap the piling.",
     },
   ],

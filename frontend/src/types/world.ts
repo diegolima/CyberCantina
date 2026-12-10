@@ -137,7 +137,6 @@ export interface LocationNode {
   environmental_tags: string[];
   is_starting_location: boolean;
   is_character_starting_location?: boolean;
-  is_hub?: boolean;
   starting_message?: string;
   ui_x?: number | null;
   ui_y?: number | null;
@@ -226,7 +225,6 @@ export interface LocationNodeDraft {
   environmental_tags: string[];
   is_starting_location: boolean;
   is_character_starting_location?: boolean;
-  is_hub?: boolean;
   starting_message?: string;
   ui_x?: number | null;
   ui_y?: number | null;

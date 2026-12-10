@@ -102,6 +102,7 @@ export interface SpatialTopologyCanvasProps {
   handleDeleteEdge: (edgeId: string) => void;
   handleDeleteEdgeGroup: (edgeIds: string[]) => void;
   onReassignEdgeSlot?: (edgeId: string, nextSlot: CompassDirection) => boolean | void;
+  onStartTouchPortLink?: (locationId: string, slot: CompassDirection) => void;
   drillIntoContainer: (contId: string | null) => void;
   onJumpToContainer?: (containerId: string | null, focusLocId?: string) => void;
   handleCenter?: () => void;
@@ -151,6 +152,7 @@ export interface ArmedTouchPortState {
   locationId: string;
   edgeId: string;
   slot: CompassDirection;
+  edgeCount?: number;
 }
 
 export type RenderedEdgeSource = Pick<
@@ -607,12 +609,27 @@ export function deriveCanvasLookupState(params: {
       return map;
     })();
 
-  const outgoingEdgeByLocSlot = new Map<string, LocationEdge>();
+  const outgoingEdgeByLocSlot = new Map<string, LocationEdge[]>();
   for (const edge of workingEdges) {
     if (!edge.compass_direction) continue;
     const key = `${edge.from_location_id}:${edge.compass_direction}`;
-    if (!outgoingEdgeByLocSlot.has(key)) {
-      outgoingEdgeByLocSlot.set(key, edge);
+    const bucket = outgoingEdgeByLocSlot.get(key);
+    if (bucket) {
+      bucket.push(edge);
+    } else {
+      outgoingEdgeByLocSlot.set(key, [edge]);
+    }
+  }
+  for (const [key, bucket] of outgoingEdgeByLocSlot.entries()) {
+    if (bucket.length > 1) {
+      outgoingEdgeByLocSlot.set(
+        key,
+        [...bucket].sort((a, b) => {
+          const na = effectiveLocationMap.get(a.to_location_id)?.name ?? a.to_location_id;
+          const nb = effectiveLocationMap.get(b.to_location_id)?.name ?? b.to_location_id;
+          return na.localeCompare(nb) || a.id.localeCompare(b.id);
+        })
+      );
     }
   }
 
@@ -636,7 +653,7 @@ export function deriveCanvasLookupState(params: {
     shapeByNodeId.set(sn.container.id, { kind: "container" });
   }
   for (const loc of projectedTopology.visibleLocations) {
-    shapeByNodeId.set(loc.id, { kind: loc.is_hub ? "hub" : "location" });
+    shapeByNodeId.set(loc.id, { kind: "location" });
   }
 
   const selectedBundleEdgeIds =

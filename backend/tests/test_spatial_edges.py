@@ -46,7 +46,6 @@ def spatial_scenario(empty_repo: CantinaRepository):
                 description="Main bar room.",
                 environmental_tags=["bar"],
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="clinic",

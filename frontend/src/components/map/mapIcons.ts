@@ -148,7 +148,7 @@ export type MapIconCategory =
   | "hazard";
 
 export type MapIconGenreTag = "fantasy" | "scifi" | "modern" | "horror";
-export type MapIconScaleTag = "location" | "hub" | "container";
+export type MapIconScaleTag = "location" | "container";
 
 export interface MapIconOption {
   key: string;
@@ -427,7 +427,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
       "suburb",
     ],
     genres: ["fantasy", "modern", "horror"],
-    scales: ["container", "location", "hub"],
+    scales: ["container", "location"],
     Icon: Houses,
   },
   {
@@ -451,10 +451,10 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
   // Transit & Portals (24)
   {
     key: "git-branch",
-    label: "Passage Hub",
+    label: "Branch / Fork",
     category: "transit",
-    keywords: ["hub", "junction", "fork", "nexus", "interchange", "corridor"],
-    scales: ["hub"],
+    keywords: ["branch", "junction", "fork", "nexus", "interchange", "corridor"],
+    scales: ["location"],
     Icon: GitBranch,
   },
   {
@@ -462,7 +462,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     label: "Portal / Gate",
     category: "transit",
     keywords: ["door", "portal", "gate", "entrance", "exit", "threshold", "archway"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: DoorOpen,
   },
   {
@@ -479,7 +479,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     label: "Alley / Trail",
     category: "transit",
     keywords: ["footprints", "alley", "trail", "path", "walkway", "passage", "lane"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: Footprints,
   },
   {
@@ -487,7 +487,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     label: "Crossroads / Plaza",
     category: "transit",
     keywords: ["compass", "crossroads", "plaza", "square", "waypoint", "rotunda"],
-    scales: ["hub", "location", "container"],
+    scales: ["location", "container"],
     Icon: Compass,
   },
   {
@@ -496,7 +496,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "transit",
     keywords: ["signpost", "trailhead", "crossing", "milepost", "fork"],
     genres: ["fantasy", "modern"],
-    scales: ["hub", "location"],
+    scales: ["location"],
     Icon: Signpost,
   },
   {
@@ -504,7 +504,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     label: "Highway / Trade Route",
     category: "transit",
     keywords: ["route", "highway", "road", "artery", "expressway", "caravan"],
-    scales: ["hub", "container"],
+    scales: ["container"],
     Icon: Route,
   },
   {
@@ -513,7 +513,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "transit",
     keywords: ["navigation", "vector", "beacon", "relay", "heading"],
     genres: ["scifi", "modern"],
-    scales: ["hub", "location"],
+    scales: ["location"],
     Icon: Navigation,
   },
   {
@@ -522,7 +522,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "transit",
     keywords: ["milestone", "border", "toll", "obelisk", "boundary"],
     genres: ["fantasy", "modern"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: Milestone,
   },
   {
@@ -531,7 +531,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "transit",
     keywords: ["train", "rail", "metro", "subway", "tram", "monorail", "station"],
     genres: ["modern", "scifi"],
-    scales: ["location", "hub", "container"],
+    scales: ["location", "container"],
     Icon: TrainFront,
   },
   {
@@ -621,7 +621,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "transit",
     keywords: ["bridge", "viaduct", "overpass", "span", "aqueduct", "crossing"],
     genres: ["fantasy", "modern", "scifi", "horror"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: Bridge,
   },
   {
@@ -639,7 +639,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "transit",
     keywords: ["cable", "gondola", "tram", "skyway", "lift", "ski", "mountain"],
     genres: ["modern", "scifi", "fantasy"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: CableCar,
   },
   {
@@ -937,7 +937,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "scifi",
     keywords: ["wifi", "mesh", "uplink", "hotspot", "network"],
     genres: ["scifi", "modern"],
-    scales: ["hub", "location"],
+    scales: ["location"],
     Icon: Wifi,
   },
   {
@@ -991,7 +991,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "scifi",
     keywords: ["plug", "conduit", "utility", "maintenance", "sublevel"],
     genres: ["scifi", "modern"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: Plug,
   },
   {
@@ -1182,7 +1182,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "arcana",
     keywords: ["sparkles", "ley", "anomaly", "magic", "rift", "astral", "mana"],
     genres: ["fantasy", "scifi"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: Sparkles,
   },
   {
@@ -1235,7 +1235,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     label: "Assembly / Commons",
     category: "arcana",
     keywords: ["users", "assembly", "commons", "conclave", "gathering"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: Users,
   },
 
@@ -1255,7 +1255,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     category: "hazard",
     keywords: ["checkpoint", "restricted", "alert", "dmz", "lockdown"],
     genres: ["scifi", "modern", "horror"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: ShieldAlert,
   },
   {
@@ -1415,7 +1415,7 @@ export const MAP_ICON_OPTIONS: MapIconOption[] = [
     label: "Hazard Zone / Collapse",
     category: "hazard",
     keywords: ["alert", "hazard", "warning", "trap", "unstable", "collapse"],
-    scales: ["location", "hub"],
+    scales: ["location"],
     Icon: AlertTriangle,
   },
 ];
@@ -1440,10 +1440,9 @@ export function getMapIconCategoryLabel(category: MapIconCategory): string {
 }
 
 export function getDefaultMapIconKey(
-  kind: "location" | "hub" | "container",
+  kind: "location" | "container",
   depth?: 1 | 2 | 3 | 4
 ): string {
-  if (kind === "hub") return "git-branch";
   if (kind === "container") {
     if (depth === 1) return "building-2";
     if (depth === 2) return "map";
@@ -1454,7 +1453,7 @@ export function getDefaultMapIconKey(
 
 export function resolveMapIconComponent(
   iconKey: string | null | undefined,
-  kind: "location" | "hub" | "container",
+  kind: "location" | "container",
   depth?: 1 | 2 | 3 | 4
 ): LucideIcon {
   if (iconKey && ICON_BY_KEY.has(iconKey)) {
@@ -1539,7 +1538,7 @@ function hasAnyWord(wordSet: Set<string>, normalizedText: string, candidates: st
  * world genre affinity, and node kind/depth scale fit.
  */
 export function getSuggestedMapIcons(params: {
-  kind: "location" | "hub" | "container";
+  kind: "location" | "container";
   depth?: 1 | 2 | 3 | 4;
   genre?: string;
   name?: string;
@@ -1593,7 +1592,7 @@ export function getSuggestedMapIcons(params: {
  * falling back cleanly to `getDefaultMapIconKey(kind, depth)` when no strong match exists.
  */
 export function inferMapIconKey(params: {
-  kind: "location" | "hub" | "container";
+  kind: "location" | "container";
   depth?: 1 | 2 | 3 | 4;
   name?: string;
   tags?: string[];
@@ -1679,6 +1678,7 @@ export function inferMapIconKey(params: {
     { key: "shovel", match: ["trench", "dig"] },
     { key: "footprints", match: ["alley", "alleyway", "trail", "corridor"] },
     { key: "compass", match: ["crossroads", "town square", "waypoint"] },
+    { key: "git-branch", match: ["branch", "fork", "junction", "interchange"] },
   ];
 
   for (const rule of rules) {

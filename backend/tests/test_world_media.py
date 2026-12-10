@@ -97,9 +97,9 @@ def _seed_world_and_char(
             """
             INSERT INTO location_nodes (
                 id, world_id, created_at_turn_id, container_id, name, summary, description,
-                environmental_tags_json, is_starting_location, is_hub, is_entry_exit, starting_message
+                environmental_tags_json, is_starting_location, is_entry_exit, starting_message
             )
-            VALUES (?, ?, NULL, NULL, 'Pier Gate', 'Start gate.', 'Mist drifts off the pier.', '["pier"]', 1, 0, 1, '')
+            VALUES (?, ?, NULL, NULL, 'Pier Gate', 'Start gate.', 'Mist drifts off the pier.', '["pier"]', 1, 1, '')
             """,
             (f"loc_start_{w_id}", w_id),
         )
@@ -107,9 +107,9 @@ def _seed_world_and_char(
             """
             INSERT INTO location_nodes (
                 id, world_id, created_at_turn_id, container_id, name, summary, description,
-                environmental_tags_json, is_starting_location, is_hub, is_entry_exit, starting_message
+                environmental_tags_json, is_starting_location, is_entry_exit, starting_message
             )
-            VALUES (?, ?, NULL, ?, 'Boiler Room', 'Dim boiler room.', '', '[]', 0, 0, 1, '')
+            VALUES (?, ?, NULL, ?, 'Boiler Room', 'Dim boiler room.', '', '[]', 0, 1, '')
             """,
             (f"loc_dest_{w_id}", w_id, f"cont_{w_id}"),
         )

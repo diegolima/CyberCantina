@@ -232,7 +232,6 @@ export function useTopologyEntityMutations({
           environmental_tags: ["entrance"],
           is_starting_location: false,
           is_character_starting_location: false,
-          is_hub: false,
           is_visited: false,
           props: [],
           icon: inferMapIconKey({
@@ -300,27 +299,23 @@ export function useTopologyEntityMutations({
       }
 
       const locId = makeUniqueId("new_loc");
-      const isHub = kind === "hub";
       const idx = workingLocations.length + 1;
       const newLoc: LocationNode = {
         id: locId,
         world_id: worldId,
         container_id: currentContainerId,
         is_entry_exit: false,
-        name: isHub ? `Junction ${idx}` : `New Location ${idx}`,
-        summary: isHub ? "Connecting passage junction." : "Newly placed area.",
-        description: isHub
-          ? "A connecting thoroughfare branching toward adjoining locations."
-          : "A newly charted area ready for sensory details.",
-        environmental_tags: isHub ? ["corridor"] : [],
+        name: `New Location ${idx}`,
+        summary: "Newly placed area.",
+        description: "A newly charted area ready for sensory details.",
+        environmental_tags: [],
         is_starting_location: false,
         is_character_starting_location: false,
-        is_hub: isHub,
         is_visited: false,
         props: [],
         ui_x: Math.round(x),
         ui_y: Math.round(y),
-        icon: getDefaultMapIconKey(isHub ? "hub" : "location"),
+        icon: getDefaultMapIconKey("location"),
       };
       commitNextGraph({
         containers: workingContainers,

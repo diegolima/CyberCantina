@@ -51,7 +51,6 @@ const LOC_MAIN: LocationNode = {
   description: "Rain and neon over wet synth-stone.",
   environmental_tags: ["hub"],
   is_starting_location: true,
-  is_hub: true,
   starting_message: "Steam rises from the grates.",
 };
 

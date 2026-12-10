@@ -264,7 +264,7 @@ CANONICAL_LOCATION_KEYS: frozenset[str] = frozenset(
         "environmental_tags",
         "is_starting_location",
         "is_character_starting_location",
-        "is_hub",
+        "is_hub",  # Legacy pre-multi-edge key stripped/ignored on import without spurious warnings
         "starting_message",
         "ui_x",
         "ui_y",

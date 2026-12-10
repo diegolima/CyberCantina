@@ -255,7 +255,6 @@ def test_security_ownership_lock_oracle_and_negative_validation_paths(
                 description="Start room.",
                 environmental_tags=["lobby"],
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="hidden",

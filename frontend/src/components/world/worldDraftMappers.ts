@@ -71,14 +71,13 @@ export function mapDraftToNodesAndEdges(
       is_character_starting_location: isStart
         ? false
         : Boolean(loc.is_character_starting_location),
-      is_hub: Boolean(loc.is_hub),
       starting_message: loc.starting_message ?? "",
       ui_x: loc.ui_x ?? null,
       ui_y: loc.ui_y ?? null,
       icon:
         loc.icon ||
         inferMapIconKey({
-          kind: loc.is_hub ? "hub" : "location",
+          kind: "location",
           name: loc.name,
           tags: loc.environmental_tags,
           genre: draft.global_rules?.genre,
@@ -125,7 +124,10 @@ export function mapDraftToNodesAndEdges(
       edge.compass_direction,
       edge.direction_label
     );
-    const fwdDir = pickCompassSlot(preferredDir, fromOcc);
+    const hasExplicitDir = Boolean(edge.compass_direction);
+    const fwdDir = hasExplicitDir
+      ? preferredDir
+      : pickCompassSlot(preferredDir, fromOcc);
 
     if (!hasDirectedPair(fromId, toId)) {
       fromOcc.add(fwdDir);
@@ -151,7 +153,9 @@ export function mapDraftToNodesAndEdges(
         toOcc = new Set<CompassDirection>();
         occupiedFrom.set(toId, toOcc);
       }
-      const revDir = pickCompassSlot(OPPOSITE_COMPASS[fwdDir], toOcc);
+      const revDir = hasExplicitDir
+        ? OPPOSITE_COMPASS[fwdDir]
+        : pickCompassSlot(OPPOSITE_COMPASS[fwdDir], toOcc);
       toOcc.add(revDir);
       const fromLocName =
         locations.find((l) => l.id === fromId)?.name ?? edge.from_key;
@@ -297,7 +301,6 @@ export function worldStateToDraft(state: {
       )
         ? false
         : Boolean(loc.is_character_starting_location),
-      is_hub: Boolean(loc.is_hub),
       starting_message: loc.starting_message ?? "",
       ui_x: loc.ui_x ?? null,
       ui_y: loc.ui_y ?? null,

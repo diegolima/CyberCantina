@@ -63,7 +63,6 @@ function makeSearchFixture(): {
       world_id: "world_1",
       container_id: "cont_harbor",
       is_starting_location: true,
-      is_hub: true,
       name: "Market Square",
       summary: "Open transit plaza.",
       description: "Bustling plaza outside the covered market.",
@@ -181,7 +180,6 @@ describe("mapSearch pure matching & ranking", () => {
     expect(hits[0].breadcrumb).toBe("Valkyrie Reach › Harbor District");
     expect(hits[0].containerDepth).toBe(1);
     expect(hits[1].breadcrumb).toBe("Valkyrie Reach › Harbor District");
-    expect(hits[1].isHub).toBe(true);
     expect(hits[1].isStarting).toBe(true);
   });
 

@@ -39,7 +39,7 @@ export const GhostPortalInspector: React.FC<GhostPortalInspectorProps> = ({
     const dest = selectedGhost.destination;
     const GhostIcon = resolveMapIconComponent(
       dest.icon,
-      dest.is_hub ? "hub" : "location"
+      "location"
     );
     const locLookup = new Map(allLocations.map((l) => [l.id, l]));
     const seenPortalLinks = new Set<string>();

@@ -95,9 +95,9 @@ def _create_hierarchical_world(
             """
             INSERT INTO location_nodes (
                 id, world_id, created_at_turn_id, name, summary, description,
-                environmental_tags_json, is_starting_location, is_hub, is_entry_exit, starting_message
+                environmental_tags_json, is_starting_location, is_entry_exit, starting_message
             )
-            VALUES ('loc_boot', ?, NULL, 'Boot Node', 'Boot summary', 'Boot description.', '["boot"]', 1, 0, 0, 'Booting.')
+            VALUES ('loc_boot', ?, NULL, 'Boot Node', 'Boot summary', 'Boot description.', '["boot"]', 1, 0, 'Booting.')
             """,
             (w_id,),
         )
@@ -869,8 +869,7 @@ def test_improvised_exploration_inheritance_and_dynamic_portals(empty_repo: Cant
     )
     assert climbed.container_id == district.id
 
-    # 3. Fill to 8 neighbors from Main Floor (2 base + Docks Alley + 5 Alcoves = 8),
-    # then 9th neighbor overflow creates a Passage Hub inheriting Afterlife Club
+    # 3. Adding 5 Alcoves on NE + 9th neighbor Outer Pier on W connects directly without spawning a Passage Hub
     for i in range(5):
         empty_repo.add_improvised_location(
             world_id=world.id,
@@ -897,11 +896,11 @@ def test_improvised_exploration_inheritance_and_dynamic_portals(empty_repo: Cant
         ),
     )
     assert overflow_loc.container_id == district.id
-    bundle_after = empty_repo.get_campaign_state_bundle(camp.id)
-    hub_nodes = [loc for loc in bundle_after.visible_locations if loc.is_hub]
-    assert len(hub_nodes) >= 1
-    assert hub_nodes[0].container_id == club.id
-    assert hub_nodes[0].is_entry_exit is True
+    foyer_nbs = empty_repo.get_neighbor_locations(world.id, foyer.id)
+    assert len(foyer_nbs) >= 8
+    pier_nb = next(nb for nb in foyer_nbs if nb.destination.id == overflow_loc.id)
+    assert pier_nb.compass_direction == "W"
+    assert not any("Passage" in nb.destination.name for nb in foyer_nbs)
 
     # 4. Campaign connections and base cross-container edges must NOT dynamically synthesize portal flags
     empty_repo.connect_campaign_locations(
@@ -1428,7 +1427,6 @@ def test_world_wizard_commit_preserves_contained_starting_hub_and_containers(
                 "description": "scuffed brass bulkhead overlooking the concourse.",
                 "environmental_tags": ["airlock", "brass"],
                 "is_starting_location": True,
-                "is_hub": True,
                 "starting_message": "Steam hisses as the outer seal disengages.",
                 "ui_x": 120.0,
                 "ui_y": -80.0,
@@ -1444,7 +1442,6 @@ def test_world_wizard_commit_preserves_contained_starting_hub_and_containers(
                 "description": "Open vacuum-domed tram plaza.",
                 "environmental_tags": ["tram"],
                 "is_starting_location": False,
-                "is_hub": False,
                 "ui_x": -110.0,
                 "ui_y": 90.0,
                 "icon": "compass",
@@ -1546,7 +1543,6 @@ def test_world_wizard_commit_preserves_contained_starting_hub_and_containers(
                 "description": "A solitary metal dome.",
                 "environmental_tags": ["dust"],
                 "is_starting_location": True,
-                "is_hub": True,
                 "starting_message": "Dust swirls across the landing pad.",
                 "lore_nodes": [],
             }

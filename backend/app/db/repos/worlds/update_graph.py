@@ -234,7 +234,7 @@ class WorldsUpdateGraphMixin:
         )
 
         has_start = any(loc.is_starting_location for loc in base_locations)
-        remapped_locs_for_anchors: list[tuple[LocationNode, str | None, int, int, int, int, str]] = []
+        remapped_locs_for_anchors: list[tuple[LocationNode, str | None, int, int, int, str]] = []
         sanitized_loc_models: list[LocationNode] = []
         for idx, loc in enumerate(base_locations):
             new_loc_id = loc_id_map[loc.id]
@@ -242,7 +242,6 @@ class WorldsUpdateGraphMixin:
             is_char_start = (
                 0 if is_start else (1 if getattr(loc, "is_character_starting_location", False) else 0)
             )
-            is_hub = 1 if getattr(loc, "is_hub", False) else 0
             is_portal = 1 if getattr(loc, "is_entry_exit", False) else 0
             starting_msg = getattr(loc, "starting_message", "") or ""
             mapped_loc_cont = cont_id_map.get(loc.container_id) if loc.container_id else None
@@ -260,25 +259,25 @@ class WorldsUpdateGraphMixin:
             )
             sanitized_loc_models.append(sanitized_loc)
             remapped_locs_for_anchors.append(
-                (sanitized_loc, loc_media_id, is_start, is_char_start, is_hub, is_portal, starting_msg)
+                (sanitized_loc, loc_media_id, is_start, is_char_start, is_portal, starting_msg)
             )
 
         sanitize_location_anchors(remapped_conts_for_anchors, sanitized_loc_models)
 
-        for sanitized_loc, loc_media_id, is_start, is_char_start, is_hub, is_portal, starting_msg in remapped_locs_for_anchors:
+        for sanitized_loc, loc_media_id, is_start, is_char_start, is_portal, starting_msg in remapped_locs_for_anchors:
             conn.execute(
                 """
                 INSERT INTO location_nodes (
                     id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, name, summary,
-                    description, environmental_tags_json, is_starting_location, is_character_starting_location, is_hub,
+                    description, environmental_tags_json, is_starting_location, is_character_starting_location,
                     is_entry_exit, starting_message, ui_x, ui_y, icon, image_media_id, anchor_location_id
                 )
-                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sanitized_loc.id, target_world_id, sanitized_loc.container_id, sanitized_loc.name,
                     sanitized_loc.summary, sanitized_loc.description, json.dumps(sanitized_loc.environmental_tags),
-                    is_start, is_char_start, is_hub, is_portal, starting_msg,
+                    is_start, is_char_start, is_portal, starting_msg,
                     sanitized_loc.ui_x, sanitized_loc.ui_y, sanitized_loc.icon,
                     loc_media_id, sanitized_loc.anchor_location_id,
                 ),
@@ -313,9 +312,11 @@ class WorldsUpdateGraphMixin:
             new_edge_id = edge.id if can_reuse_edge else f"edge_{uuid.uuid4().hex[:10]}"
             existing_taken_edge_ids.add(new_edge_id)
             occ = occupied_from.setdefault(from_id, set())
-            cdir = pick_available_compass_direction(
-                normalize_compass_direction(edge.compass_direction, edge.direction_label),
-                occ,
+            preferred_dir = normalize_compass_direction(edge.compass_direction, edge.direction_label)
+            cdir = (
+                preferred_dir
+                if getattr(edge, "compass_direction", None)
+                else pick_available_compass_direction(preferred_dir, occ)
             )
             occ.add(cdir)
             conn.execute(

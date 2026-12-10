@@ -1,4 +1,4 @@
-import React, { useId, useRef } from "react";
+import React, { useId, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -21,8 +21,15 @@ import type {
   NeighborLocationView,
 } from "../../types";
 import { LocationOverrideButton } from "./LocationOverrideButton";
+import { MiniMapClusterPreview } from "./MiniMapClusterPreview";
 import { MiniMapPresenceLayer } from "./MiniMapPresenceLayer";
 import { MiniMapSelectedOccupants } from "./MiniMapSelectedOccupants";
+import {
+  buildMiniMapSlotGroups,
+  formatSlotDistanceSummary,
+  type MiniMapSlotGroup,
+} from "./miniMapClusters";
+import { COMPASS_ANGLES } from "../map/topologyProjection";
 import type {
   MinimapHoverHighlight,
   VisibleMapPresenceModel,
@@ -38,12 +45,10 @@ import {
   completeMiniMapTouchTap,
   computeBoundaryMarkerTicks,
   createMiniMapTouchGestureState,
-  doesEdgeCrossContainer,
   ENVELOPE_ARM_RADIUS,
   ENVELOPE_BORDER_WIDTH,
   ENVELOPE_HUB_RADIUS,
   ENVELOPE_TIP_RADIUS,
-  isSameContainerLocation,
   MINI_MAP_HEIGHT,
   MINI_MAP_RX,
   MINI_MAP_RY,
@@ -73,6 +78,9 @@ export interface InspectorLocationCardProps {
     | (NeighborLocationView & { slot: CompassDirection })
     | undefined;
   immediateNeighbors: Array<NeighborLocationView & { slot: CompassDirection }>;
+  miniMapSlots?: MiniMapSlotGroup[];
+  selectedClusterSlot?: CompassDirection | null;
+  onSelectClusterSlot?: (slot: CompassDirection | null) => void;
   miniMapCenter: { x: number; y: number };
   miniMapCoords: Record<
     string,
@@ -104,12 +112,42 @@ export interface InspectorLocationCardProps {
 
 export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
   bundle, activeLoc, pendingLocationOverrideId, selectedLocId, setSelectedLocId,
-  selectedLocation, selectedNeighbor, immediateNeighbors, miniMapCenter, miniMapCoords,
+  selectedLocation, selectedNeighbor, immediateNeighbors, miniMapSlots,
+  selectedClusterSlot, onSelectClusterSlot, miniMapCenter, miniMapCoords,
   miniDynamicPortalIds, containerMap, activeBreadcrumbChain, showExits, setShowExits,
   isOverriding, coLocatedPartyNpcs = [], onOverrideLocation, handleOverrideClick,
   handleOpenFullMap, onOpenWorldSheet, panelId, mode = "expanded", onClose,
   mapPresence, hoverHighlight = null,
 }) => {
+  const [internalClusterSlot, setInternalClusterSlot] = useState<CompassDirection | null>(null);
+  const activeClusterSlot =
+    selectedClusterSlot !== undefined ? selectedClusterSlot : internalClusterSlot;
+  const selectClusterSlot = (slot: CompassDirection | null) => {
+    if (onSelectClusterSlot) onSelectClusterSlot(slot);
+    else setInternalClusterSlot(slot);
+  };
+  const selectLocationId: React.Dispatch<React.SetStateAction<string>> = (action) => {
+    if (onSelectClusterSlot) onSelectClusterSlot(null);
+    else setInternalClusterSlot(null);
+    setSelectedLocId(action);
+  };
+  const resolvedSlotGroups =
+    miniMapSlots ?? buildMiniMapSlotGroups({ activeLoc, neighbors: immediateNeighbors, containerMap });
+  const selectedClusterGroup = activeClusterSlot
+    ? resolvedSlotGroups.find((g) => g.kind === "cluster" && g.slot === activeClusterSlot) ?? null
+    : null;
+  const getSlotCoord = (group: MiniMapSlotGroup) => {
+    for (const nb of group.neighbors) {
+      const pt = miniMapCoords[nb.destination.id];
+      if (pt) return pt;
+    }
+    const angle = COMPASS_ANGLES[group.slot];
+    return {
+      x: Math.round(miniMapCenter.x + Math.cos(angle) * MINI_MAP_RX),
+      y: Math.round(miniMapCenter.y + Math.sin(angle) * MINI_MAP_RY),
+      slot: group.slot,
+    };
+  };
   const maskUid = useId().replace(/:/g, "");
   const fillMaskId = `minimap-env-fill-${maskUid}`;
   const borderMaskId = `minimap-env-border-${maskUid}`;
@@ -185,18 +223,10 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
     : null;
 
   const sameContainerPts = activeCont
-    ? immediateNeighbors.flatMap((nb) => {
-        if (
-          !isSameContainerLocation(
-            nb.destination.container_id,
-            activeCont.id,
-            containerMap
-          )
-        ) {
-          return [];
-        }
-        const pt = miniMapCoords[nb.destination.id];
-        return pt ? [{ id: nb.destination.id, ...pt }] : [];
+    ? resolvedSlotGroups.flatMap((group) => {
+        if (!group.allSameContainer) return [];
+        const pt = getSlotCoord(group);
+        return [{ id: `${group.slot}:${group.neighbors[0]?.destination.id ?? ""}`, ...pt }];
       })
     : [];
 
@@ -235,7 +265,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
         <div className="sidebar-label inspector-map-header">
           <span
             className="inspector-map-title"
-            title={`Adjacent Map (${immediateNeighbors.length}/8 exits)`}
+            title={`Adjacent Map (${immediateNeighbors.length} ${immediateNeighbors.length === 1 ? "exit" : "exits"})`}
           >
             <Compass size={13} color="var(--accent-cyan)" />
             <span>Map</span>
@@ -373,68 +403,35 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
             </text>
           </g>
 
-          {/* 1-Hop Edges from Active Location */}
-          {immediateNeighbors.map((nb) => {
-            const p2 = miniMapCoords[nb.destination.id];
-            if (!p2) return null;
+          {/* 1-Hop Rays (Grouped by Compass Slot) */}
+          {resolvedSlotGroups.map((group) => {
+            const p2 = getSlotCoord(group);
             const midX = (miniMapCenter.x + p2.x) / 2;
             const midY = (miniMapCenter.y + p2.y) / 2;
-            const crossesContainer = doesEdgeCrossContainer(
-              nb.destination.container_id,
-              activeLoc.container_id,
-              containerMap
-            );
-            const ticks = crossesContainer
-              ? computeBoundaryMarkerTicks(miniMapCenter, p2, nb.slot)
+            const ticks = group.anyCrossesContainer
+              ? computeBoundaryMarkerTicks(miniMapCenter, p2, group.slot)
               : null;
-            const isVerticalSlot = nb.slot === "N" || nb.slot === "S";
+            const isVerticalSlot = group.slot === "N" || group.slot === "S";
             const labelX = isVerticalSlot ? midX + 8 : midX;
             const labelY =
-              nb.slot === "N"
-                ? midY + 7
-                : nb.slot === "S"
-                ? midY - 6
-                : midY - 4;
+              group.slot === "N" ? midY + 7 : group.slot === "S" ? midY - 6 : midY - 4;
             const markerColor = activeCont ? "#fbbf24" : "#22d3ee";
             return (
-              <g key={nb.edge_id} pointerEvents="none">
+              <g key={`ray-${group.slot}`} pointerEvents="none">
                 <line
                   x1={miniMapCenter.x}
                   y1={miniMapCenter.y}
                   x2={p2.x}
                   y2={p2.y}
-                  stroke={nb.is_blocked ? "#fb7185" : crossesContainer ? "#22d3ee" : "#06b6d4"}
-                  strokeWidth={2}
-                  strokeDasharray={nb.is_blocked ? "4 3" : undefined}
+                  stroke={group.allBlocked ? "#fb7185" : group.anyCrossesContainer ? "#22d3ee" : "#06b6d4"}
+                  strokeWidth={group.kind === "cluster" ? 2.4 : 2}
+                  strokeDasharray={group.allBlocked ? "4 3" : group.someBlocked ? "4 2" : undefined}
                 />
                 {ticks && (
                   <g>
-                    <line
-                      x1={ticks.gap.x1}
-                      y1={ticks.gap.y1}
-                      x2={ticks.gap.x2}
-                      y2={ticks.gap.y2}
-                      stroke="#0b0e14"
-                      strokeWidth={4}
-                    />
-                    <line
-                      x1={ticks.bar1.x1}
-                      y1={ticks.bar1.y1}
-                      x2={ticks.bar1.x2}
-                      y2={ticks.bar1.y2}
-                      stroke={markerColor}
-                      strokeWidth={1.75}
-                      strokeLinecap="round"
-                    />
-                    <line
-                      x1={ticks.bar2.x1}
-                      y1={ticks.bar2.y1}
-                      x2={ticks.bar2.x2}
-                      y2={ticks.bar2.y2}
-                      stroke={markerColor}
-                      strokeWidth={1.75}
-                      strokeLinecap="round"
-                    />
+                    <line x1={ticks.gap.x1} y1={ticks.gap.y1} x2={ticks.gap.x2} y2={ticks.gap.y2} stroke="#0b0e14" strokeWidth={4} />
+                    <line x1={ticks.bar1.x1} y1={ticks.bar1.y1} x2={ticks.bar1.x2} y2={ticks.bar1.y2} stroke={markerColor} strokeWidth={1.75} strokeLinecap="round" />
+                    <line x1={ticks.bar2.x1} y1={ticks.bar2.y1} x2={ticks.bar2.x2} y2={ticks.bar2.y2} stroke={markerColor} strokeWidth={1.75} strokeLinecap="round" />
                   </g>
                 )}
                 <text
@@ -446,7 +443,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                   fontWeight="700"
                   style={HALO_TEXT_STYLE}
                 >
-                  {nb.slot} · {formatDistanceCompact(nb.distance_meters)}
+                  {formatSlotDistanceSummary(group)}
                 </text>
               </g>
             );
@@ -503,185 +500,122 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
             );
           })()}
 
-          {/* Centered Active Node + Immediate Adjacent Nodes Only */}
-          {[activeLoc, ...immediateNeighbors.map((n) => n.destination)].map(
-            (loc) => {
-              const pt = miniMapCoords[loc.id];
-              if (!pt) return null;
-              const isCurrent = loc.id === activeLoc.id;
-              const isSelected = loc.id === selectedLocId;
-              const isPortal = miniDynamicPortalIds.has(loc.id);
-              const isUnvisited = loc.is_visited === false;
-              const isSameCont =
-                !isCurrent &&
-                Boolean(activeCont) &&
-                isSameContainerLocation(
-                  loc.container_id,
-                  activeCont?.id,
-                  containerMap
-                );
-              const externalLabel = !isCurrent
-                ? resolveExternalContainerLabel(
-                    loc,
-                    activeLoc.container_id,
-                    containerMap
-                  )
-                : null;
-              const IconComp = resolveMapIconComponent(
-                loc.icon,
-                loc.is_hub ? "hub" : "location"
-              );
-              const strokeCol = isCurrent
-                ? "#f59e0b"
-                : loc.is_hub
-                ? "#a855f7"
-                : isSameCont
-                ? isSelected
-                  ? "#fbbf24"
-                  : "#d97706"
-                : isSelected
-                ? "#22d3ee"
-                : "#0891b2";
-              const fillCol = isCurrent
-                ? "rgba(245, 158, 11, 0.25)"
-                : loc.is_hub
-                ? "rgba(168, 85, 247, 0.24)"
-                : isSameCont
-                ? "rgba(245, 158, 11, 0.11)"
-                : "#0f172a";
-              const iconCol = isCurrent
-                ? "#fbbf24"
-                : loc.is_hub
-                ? "#e9d5ff"
-                : isSameCont
-                ? "#fbbf24"
-                : "#67e8f9";
-              const labelCol = isCurrent
-                ? "#fbbf24"
-                : isSameCont
-                ? isSelected
-                  ? "#fbbf24"
-                  : "#fde68a"
-                : "#cbd5e1";
-              const selectionRingCol =
-                isCurrent || isSameCont ? "#fbbf24" : "#38bdf8";
-              const shortName =
-                loc.name.length > 16 ? loc.name.slice(0, 15) + "…" : loc.name;
-              const hubRadius = isCurrent ? 13 : 11;
-              const hubPoints = Array.from({ length: 8 }, (_, k) => {
-                const a = (k * Math.PI) / 4 + Math.PI / 8;
-                return `${(pt.x + Math.cos(a) * hubRadius).toFixed(1)},${(
-                  pt.y +
-                  Math.sin(a) * hubRadius
-                ).toFixed(1)}`;
-              }).join(" ");
+          {/* Centered Active Node */}
+          {(() => {
+            const pt = miniMapCoords[activeLoc.id] ?? miniMapCenter;
+            const isSelected = !selectedClusterGroup && activeLoc.id === selectedLocId;
+            const IconComp = resolveMapIconComponent(activeLoc.icon, "location");
+            const shortName =
+              activeLoc.name.length > 16 ? `${activeLoc.name.slice(0, 15)}…` : activeLoc.name;
+            return (
+              <g
+                key={activeLoc.id}
+                style={{ cursor: "pointer" }}
+                onClick={() => selectLocationId(activeLoc.id)}
+                onDoubleClick={(e) => handleElementDoubleClick(e, { kind: "location", id: activeLoc.id })}
+                {...makeTouchHandlers(`location:${activeLoc.id}`, { kind: "location", id: activeLoc.id }, true)}
+              >
+                <title>{`${activeLoc.name} — Click to preview, double-click to inspect on full map`}</title>
+                <circle cx={pt.x} cy={pt.y} r={22} fill="transparent" className="minimap-node-hit-target" />
+                {isSelected && (
+                  <circle cx={pt.x} cy={pt.y} r={16} fill="none" stroke="#fbbf24" strokeWidth={1.6} strokeDasharray="2 2" />
+                )}
+                <rect x={pt.x - 12} y={pt.y - 12} width={24} height={24} rx={6} fill="rgba(245, 158, 11, 0.25)" stroke="#f59e0b" strokeWidth={1.7} />
+                <IconComp x={pt.x - 6} y={pt.y - 6} width={12} height={12} stroke="#fbbf24" />
+                <text x={pt.x} y={pt.y + 21} textAnchor="middle" fill="#fbbf24" fontSize="8.8" fontWeight="700" style={HALO_TEXT_STYLE}>
+                  {shortName}
+                </text>
+              </g>
+            );
+          })()}
 
+          {/* Immediate 1-Hop Slot Nodes & "N locations" Clusters */}
+          {resolvedSlotGroups.map((group) => {
+            const pt = getSlotCoord(group);
+            if (group.kind === "cluster") {
+              const isSelected = activeClusterSlot === group.slot;
+              const strokeCol = isSelected ? "#22d3ee" : group.allSameContainer ? "#d97706" : "#0891b2";
+              const fillCol = group.allSameContainer ? "rgba(245, 158, 11, 0.14)" : "rgba(15, 23, 42, 0.72)";
+              const count = group.neighbors.length;
               return (
                 <g
-                  key={loc.id}
-                  style={{
-                    cursor: "pointer",
-                    opacity: isUnvisited && !isSelected ? 0.78 : 1,
-                  }}
-                  onClick={() => setSelectedLocId(loc.id)}
-                  onDoubleClick={(e) =>
-                    handleElementDoubleClick(e, {
-                      kind: "location",
-                      id: loc.id,
-                    })
-                  }
-                  {...makeTouchHandlers(
-                    `location:${loc.id}`,
-                    { kind: "location", id: loc.id },
-                    true
-                  )}
+                  key={`slot-${group.slot}`}
+                  data-minimap-cluster={group.slot}
+                  data-cluster-count={count}
+                  style={{ cursor: "pointer", opacity: group.allUnvisited && !isSelected ? 0.8 : 1 }}
+                  onClick={() => selectClusterSlot(group.slot)}
+                  onDoubleClick={(e) => handleElementDoubleClick(e, { kind: "location", id: activeLoc.id })}
+                  {...makeTouchHandlers(`cluster:${group.slot}`, { kind: "location", id: activeLoc.id }, true)}
                 >
-                  <title>{`${loc.name} — Click to preview, double-click to inspect on full map`}</title>
-                  <circle
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={22}
-                    fill="transparent"
-                    className="minimap-node-hit-target"
-                  />
+                  <title>{`${group.slot}: ${count} locations — Click to list destinations`}</title>
+                  <circle cx={pt.x} cy={pt.y} r={22} fill="transparent" className="minimap-node-hit-target" />
                   {isSelected && (
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={isCurrent ? 16 : 14}
-                      fill="none"
-                      stroke={selectionRingCol}
-                      strokeWidth={1.6}
-                      strokeDasharray="2 2"
-                    />
+                    <circle cx={pt.x} cy={pt.y} r={15} fill="none" stroke="#38bdf8" strokeWidth={1.6} strokeDasharray="2 2" />
                   )}
-                  {loc.is_hub ? (
-                    <polygon
-                      points={hubPoints}
-                      fill={fillCol}
-                      stroke={strokeCol}
-                      strokeWidth={1.7}
-                      strokeDasharray={isUnvisited ? "2 2" : undefined}
-                    />
-                  ) : (
-                    <rect
-                      x={pt.x - (isCurrent ? 12 : 10)}
-                      y={pt.y - (isCurrent ? 12 : 10)}
-                      width={isCurrent ? 24 : 20}
-                      height={isCurrent ? 24 : 20}
-                      rx={6}
-                      fill={fillCol}
-                      stroke={strokeCol}
-                      strokeWidth={1.7}
-                      strokeDasharray={isUnvisited ? "2 2" : undefined}
-                    />
-                  )}
-                  <IconComp
-                    x={pt.x - (isCurrent ? 6 : 5)}
-                    y={pt.y - (isCurrent ? 6 : 5)}
-                    width={isCurrent ? 12 : 10}
-                    height={isCurrent ? 12 : 10}
-                    stroke={iconCol}
-                  />
-                  {isPortal && (
-                    <g>
-                      <polygon
-                        points={`${pt.x + 11},${pt.y - 14} ${pt.x + 15},${pt.y - 10} ${pt.x + 11},${pt.y - 6} ${pt.x + 7},${pt.y - 10}`}
-                        fill="#083344"
-                        stroke="#22d3ee"
-                        strokeWidth={1}
-                      />
-                    </g>
-                  )}
-                  <text
-                    x={pt.x}
-                    y={pt.y + (isCurrent ? 21 : 18)}
-                    textAnchor="middle"
-                    fill={labelCol}
-                    fontSize="8.8"
-                    fontWeight={isCurrent || isSelected ? "700" : "500"}
-                    style={HALO_TEXT_STYLE}
-                  >
-                    {shortName}
+                  <rect x={pt.x - 7} y={pt.y - 13} width={20} height={20} rx={6} fill="rgba(15, 23, 42, 0.55)" stroke={strokeCol} strokeWidth={1.1} strokeDasharray="2.5 2" />
+                  <rect x={pt.x - 10} y={pt.y - 10} width={20} height={20} rx={6} fill={fillCol} stroke={strokeCol} strokeWidth={1.5} strokeDasharray="3 2" />
+                  <text x={pt.x} y={pt.y + 3.5} textAnchor="middle" fill="#a5f3fc" fontSize="9.5" fontWeight="700">
+                    {count}
                   </text>
-                  {externalLabel && (
-                    <text x={pt.x} y={pt.y + 27} textAnchor="middle" fill={isSameCont ? "#fde68a" : "#67e8f9"} fontSize="7" style={HALO_TEXT_STYLE}>
-                      {externalLabel}
-                    </text>
-                  )}
+                  <text x={pt.x} y={pt.y + 18} textAnchor="middle" fill="#cbd5e1" fontSize="8.5" fontWeight={isSelected ? "700" : "500"} style={HALO_TEXT_STYLE}>
+                    {count} locations
+                  </text>
                 </g>
               );
             }
-          )}
+
+            const loc = group.neighbors[0].destination;
+            const isSelected = !selectedClusterGroup && loc.id === selectedLocId;
+            const isPortal = miniDynamicPortalIds.has(loc.id);
+            const isUnvisited = loc.is_visited === false;
+            const isSameCont = group.allSameContainer;
+            const externalLabel = resolveExternalContainerLabel(loc, activeLoc.container_id, containerMap);
+            const IconComp = resolveMapIconComponent(loc.icon, "location");
+            const strokeCol = isSameCont ? (isSelected ? "#fbbf24" : "#d97706") : isSelected ? "#22d3ee" : "#0891b2";
+            const fillCol = isSameCont ? "rgba(245, 158, 11, 0.11)" : "#0f172a";
+            const iconCol = isSameCont ? "#fbbf24" : "#67e8f9";
+            const labelCol = isSameCont ? (isSelected ? "#fbbf24" : "#fde68a") : "#cbd5e1";
+            const shortName = loc.name.length > 16 ? `${loc.name.slice(0, 15)}…` : loc.name;
+            return (
+              <g
+                key={loc.id}
+                style={{ cursor: "pointer", opacity: isUnvisited && !isSelected ? 0.78 : 1 }}
+                onClick={() => selectLocationId(loc.id)}
+                onDoubleClick={(e) => handleElementDoubleClick(e, { kind: "location", id: loc.id })}
+                {...makeTouchHandlers(`location:${loc.id}`, { kind: "location", id: loc.id }, true)}
+              >
+                <title>{`${loc.name} — Click to preview, double-click to inspect on full map`}</title>
+                <circle cx={pt.x} cy={pt.y} r={22} fill="transparent" className="minimap-node-hit-target" />
+                {isSelected && (
+                  <circle cx={pt.x} cy={pt.y} r={14} fill="none" stroke={isSameCont ? "#fbbf24" : "#38bdf8"} strokeWidth={1.6} strokeDasharray="2 2" />
+                )}
+                <rect x={pt.x - 10} y={pt.y - 10} width={20} height={20} rx={6} fill={fillCol} stroke={strokeCol} strokeWidth={1.7} strokeDasharray={isUnvisited ? "2 2" : undefined} />
+                <IconComp x={pt.x - 5} y={pt.y - 5} width={10} height={10} stroke={iconCol} />
+                {isPortal && (
+                  <polygon points={`${pt.x + 11},${pt.y - 14} ${pt.x + 15},${pt.y - 10} ${pt.x + 11},${pt.y - 6} ${pt.x + 7},${pt.y - 10}`} fill="#083344" stroke="#22d3ee" strokeWidth={1} />
+                )}
+                <text x={pt.x} y={pt.y + 18} textAnchor="middle" fill={labelCol} fontSize="8.8" fontWeight={isSelected ? "700" : "500"} style={HALO_TEXT_STYLE}>
+                  {shortName}
+                </text>
+                {externalLabel && (
+                  <text x={pt.x} y={pt.y + 27} textAnchor="middle" fill={isSameCont ? "#fde68a" : "#67e8f9"} fontSize="7" style={HALO_TEXT_STYLE}>
+                    {externalLabel}
+                  </text>
+                )}
+              </g>
+            );
+          })}
 
           <MiniMapPresenceLayer
             activeLoc={activeLoc}
             immediateNeighbors={immediateNeighbors}
+            miniMapSlots={resolvedSlotGroups}
             miniMapCenter={miniMapCenter}
             miniMapCoords={miniMapCoords}
             mapPresence={mapPresence}
             hoverHighlight={hoverHighlight}
-            onSelectLoc={setSelectedLocId}
+            onSelectLoc={selectLocationId}
+            onSelectClusterSlot={selectClusterSlot}
           />
         </svg>
 
@@ -733,143 +667,117 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
             padding: "9px 11px",
             borderRadius: 6,
             border:
-              selectedLocation.id === activeLoc.id
+              !selectedClusterGroup && selectedLocation.id === activeLoc.id
                 ? "1px solid rgba(245, 158, 11, 0.35)"
                 : "1px solid rgba(6, 182, 212, 0.45)",
             marginBottom: 10,
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <div
-              style={{
-                fontSize: "0.82rem",
-                fontWeight: 700,
-                color:
-                  selectedLocation.id === activeLoc.id
-                    ? "var(--accent-amber)"
-                    : "var(--accent-cyan)",
-                display: "flex",
-                alignItems: "center",
-                gap: 5,
-                flexWrap: "wrap",
-              }}
-            >
-              {(() => {
-                const SelectedIcon = resolveMapIconComponent(
-                  selectedLocation.icon,
-                  selectedLocation.is_hub ? "hub" : "location"
-                );
-                return <SelectedIcon size={13} />;
-              })()}
-              <span>{selectedLocation.name}</span>
-              {selectedLocation.is_hub && (
-                <span className="badge" style={{ fontSize: "0.62rem", padding: "1px 5px" }}>
-                  HUB
-                </span>
-              )}
-              {miniDynamicPortalIds.has(selectedLocation.id) && (
-                <span
-                  className="badge"
+          {selectedClusterGroup ? (
+            <MiniMapClusterPreview
+              group={selectedClusterGroup}
+              activeLoc={activeLoc}
+              miniDynamicPortalIds={miniDynamicPortalIds}
+              coLocatedPartyNpcs={coLocatedPartyNpcs}
+              isOverriding={isOverriding}
+              onOverrideLocation={onOverrideLocation}
+              handleOverrideClick={handleOverrideClick}
+              onSelectLocation={(id) => selectLocationId(id)}
+              handleOpenFullMap={handleOpenFullMap}
+              mapPresence={mapPresence}
+            />
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <div
                   style={{
-                    fontSize: "0.6rem",
-                    padding: "1px 5px",
-                    color: "#22d3ee",
-                    borderColor: "rgba(6, 182, 212, 0.4)",
+                    fontSize: "0.82rem",
+                    fontWeight: 700,
+                    color:
+                      selectedLocation.id === activeLoc.id
+                        ? "var(--accent-amber)"
+                        : "var(--accent-cyan)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
+                    flexWrap: "wrap",
                   }}
                 >
-                  <DoorOpen size={9} style={{ marginRight: 2 }} /> Portal
-                </span>
+                  {(() => {
+                    const SelectedIcon = resolveMapIconComponent(selectedLocation.icon, "location");
+                    return <SelectedIcon size={13} />;
+                  })()}
+                  <span>{selectedLocation.name}</span>
+                  {miniDynamicPortalIds.has(selectedLocation.id) && (
+                    <span className="badge" style={{ fontSize: "0.6rem", padding: "1px 5px", color: "#22d3ee", borderColor: "rgba(6, 182, 212, 0.4)" }}>
+                      <DoorOpen size={9} style={{ marginRight: 2 }} /> Portal
+                    </span>
+                  )}
+                  {selectedLocation.is_visited === false && (
+                    <span className="badge" style={{ fontSize: "0.6rem", padding: "1px 5px", color: "#94a3b8" }}>
+                      Unvisited
+                    </span>
+                  )}
+                </div>
+                <div className="inspector-preview-actions">
+                  {selectedLocation.id === activeLoc.id ? (
+                    <span className="badge" style={{ fontSize: "0.64rem", padding: "1px 6px", borderColor: "rgba(245, 158, 11, 0.4)", color: "var(--accent-amber)" }}>
+                      Current
+                    </span>
+                  ) : (
+                    onOverrideLocation && (
+                      <LocationOverrideButton
+                        targetLocationId={selectedLocation.id}
+                        targetLocationName={selectedLocation.name}
+                        coLocatedPartyNpcs={coLocatedPartyNpcs}
+                        disabled={isOverriding}
+                        isPending={isOverriding}
+                        compact
+                        onOverride={handleOverrideClick}
+                      />
+                    )
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost inspector-preview-focus-btn"
+                    onClick={() => handleOpenFullMap({ kind: "location", id: selectedLocation.id })}
+                    title={`Inspect ${selectedLocation.name} on full map`}
+                    aria-label={`Inspect ${selectedLocation.name} on full map`}
+                  >
+                    <Maximize2 size={11} />
+                  </button>
+                </div>
+              </div>
+              <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)", marginTop: 4, lineHeight: 1.45 }}>
+                {selectedLocation.description}
+              </div>
+              <MiniMapSelectedOccupants occupants={mapPresence?.stationaryByLocationId[selectedLocation.id] ?? []} />
+              {selectedNeighbor && (
+                <div className="selected-exit-meta">
+                  <span>[{selectedNeighbor.slot}]</span>
+                  <span>
+                    {formatDistanceCompact(selectedNeighbor.distance_meters)} (
+                    {formatExitTravelPhrase(
+                      selectedNeighbor.distance_meters,
+                      selectedNeighbor.speed_modifier,
+                      selectedNeighbor.travel_mode
+                    )}
+                    )
+                  </span>
+                  <span>via {selectedNeighbor.direction_label}</span>
+                  {selectedNeighbor.is_blocked && (
+                    <span style={{ color: "var(--accent-rose)" }}>
+                      <Lock size={10} style={{ display: "inline" }} /> Blocked
+                    </span>
+                  )}
+                  {(selectedNeighbor.obstacles?.length ?? 0) > 0 && (
+                    <span style={{ color: "var(--accent-amber)" }}>
+                      · Obstacles: {selectedNeighbor.obstacles.join(", ")}
+                    </span>
+                  )}
+                </div>
               )}
-              {selectedLocation.is_visited === false && (
-                <span
-                  className="badge"
-                  style={{
-                    fontSize: "0.6rem",
-                    padding: "1px 5px",
-                    color: "#94a3b8",
-                  }}
-                >
-                  Unvisited
-                </span>
-              )}
-            </div>
-            <div className="inspector-preview-actions">
-              {selectedLocation.id === activeLoc.id ? (
-                <span
-                  className="badge"
-                  style={{
-                    fontSize: "0.64rem",
-                    padding: "1px 6px",
-                    borderColor: "rgba(245, 158, 11, 0.4)",
-                    color: "var(--accent-amber)",
-                  }}
-                >
-                  Current
-                </span>
-              ) : (
-                onOverrideLocation && (
-                  <LocationOverrideButton
-                    targetLocationId={selectedLocation.id}
-                    targetLocationName={selectedLocation.name}
-                    coLocatedPartyNpcs={coLocatedPartyNpcs}
-                    disabled={isOverriding}
-                    isPending={isOverriding}
-                    compact
-                    onOverride={handleOverrideClick}
-                  />
-                )
-              )}
-              <button
-                type="button"
-                className="btn btn-ghost inspector-preview-focus-btn"
-                onClick={() =>
-                  handleOpenFullMap({
-                    kind: "location",
-                    id: selectedLocation.id,
-                  })
-                }
-                title={`Inspect ${selectedLocation.name} on full map`}
-                aria-label={`Inspect ${selectedLocation.name} on full map`}
-              >
-                <Maximize2 size={11} />
-              </button>
-            </div>
-          </div>
-          <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)", marginTop: 4, lineHeight: 1.45 }}>
-            {selectedLocation.description}
-          </div>
-          <MiniMapSelectedOccupants occupants={mapPresence?.stationaryByLocationId[selectedLocation.id] ?? []} />
-          {selectedNeighbor && (
-            <div className="selected-exit-meta">
-              <span>[{selectedNeighbor.slot}]</span>
-              <span>
-                {formatDistanceCompact(selectedNeighbor.distance_meters)} (
-                {formatExitTravelPhrase(
-                  selectedNeighbor.distance_meters,
-                  selectedNeighbor.speed_modifier,
-                  selectedNeighbor.travel_mode
-                )}
-                )
-              </span>
-              <span>via {selectedNeighbor.direction_label}</span>
-              {selectedNeighbor.is_blocked && (
-                <span style={{ color: "var(--accent-rose)" }}>
-                  <Lock size={10} style={{ display: "inline" }} /> Blocked
-                </span>
-              )}
-              {(selectedNeighbor.obstacles?.length ?? 0) > 0 && (
-                <span style={{ color: "var(--accent-amber)" }}>
-                  · Obstacles: {selectedNeighbor.obstacles.join(", ")}
-                </span>
-              )}
-            </div>
+            </>
           )}
         </div>
 
@@ -891,11 +799,11 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                 style={{
                   cursor: "pointer",
                   borderColor:
-                    selectedLocId === nb.destination.id
+                    !selectedClusterGroup && selectedLocId === nb.destination.id
                       ? "var(--accent-cyan)"
                       : undefined,
                 }}
-                onClick={() => setSelectedLocId(nb.destination.id)}
+                onClick={() => selectLocationId(nb.destination.id)}
               >
                 <div
                   style={{

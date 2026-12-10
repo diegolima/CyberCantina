@@ -588,7 +588,6 @@ def test_spoiler_safe_preview_and_validation_scrubbing(
                 description="Bright lobby.",
                 environmental_tags=["lobby"],
                 is_starting_location=True,
-                is_hub=True,
                 lore_nodes=[
                     LocationLoreNodeDraft(
                         title="Hidden Safe",

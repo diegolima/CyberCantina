@@ -217,8 +217,6 @@ class CampaignSpatialHydrationMixin:
                     loc.environmental_tags = [
                         str(t) for t in meta["environmental_tags"] if str(t).strip()
                     ]
-                if "is_hub" in meta:
-                    loc.is_hub = bool(meta["is_hub"])
                 if "starting_message" in meta and isinstance(meta["starting_message"], str):
                     loc.starting_message = meta["starting_message"]
                 if "anchor_location_id" in meta:
@@ -397,7 +395,6 @@ class CampaignSpatialHydrationMixin:
                     else False
                 )
             ),
-            is_hub=bool(r["is_hub"]) if "is_hub" in keys else False,
             is_entry_exit=bool(r["is_entry_exit"]) if "is_entry_exit" in keys else False,
             starting_message=r["starting_message"] if "starting_message" in keys and r["starting_message"] else "",
             ui_x=r["ui_x"] if "ui_x" in keys else None,

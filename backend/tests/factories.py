@@ -99,7 +99,6 @@ def seed_world(
             description="Flickering overhead lamps illuminate a reinforced steel table.",
             environmental_tags=["steel table", "overhead lamp"],
             is_starting_location=True,
-            is_hub=True,
         )
     ]
     draft = WorldWizardDraft(
@@ -153,7 +152,6 @@ def seed_linear_world(
                 description=f"Detailed interior of {loc_name}.",
                 environmental_tags=[loc_name.lower(), "sector"],
                 is_starting_location=(idx == 0),
-                is_hub=(idx == 0),
             )
         )
 

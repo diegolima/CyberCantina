@@ -91,19 +91,6 @@ export function reassignEdgeCompassSlot(
   if (target.compass_direction === nextSlot) {
     return { edges, changed: false };
   }
-  const conflict = edges.find(
-    (e) =>
-      e.id !== edgeId &&
-      e.from_location_id === target.from_location_id &&
-      e.compass_direction === nextSlot
-  );
-  if (conflict) {
-    return {
-      edges,
-      changed: false,
-      reason: `Port ${nextSlot} is already occupied — choose an empty port.`,
-    };
-  }
   return {
     changed: true,
     edges: edges.map((e) =>
@@ -269,9 +256,7 @@ export function resolveDefaultNewEdgeDistance(params: {
       ? DEFAULT_INTERIOR_DISTANCE_METERS
       : fromLoc.container_id !== toLoc.container_id ||
         sourceKind === "container" ||
-        targetKind === "container" ||
-        fromLoc.is_hub ||
-        toLoc.is_hub
+        targetKind === "container"
       ? DEFAULT_EXTERIOR_DISTANCE_METERS
       : DEFAULT_FALLBACK_DISTANCE_METERS;
   if (explicitDistanceMeters !== undefined) {
@@ -345,7 +330,7 @@ export function applyEdgePairPatchToEdges(
       : undefined;
 
   let changed = false;
-  let conflictNotice: string | null = null;
+  const conflictNotice: string | null = null;
   const nextEdges = workingEdges.map((e) => {
     const isPrimary = e.id === edgeId;
     const isRev = !isPrimary && isReciprocal(e);
@@ -411,18 +396,8 @@ export function applyEdgePairPatchToEdges(
       ? patch.reciprocal_compass_direction
       : undefined;
     if (desiredSlot !== undefined && updated.compass_direction !== desiredSlot) {
-      const slotConflict = workingEdges.some(
-        (other) =>
-          other.id !== updated.id &&
-          other.from_location_id === updated.from_location_id &&
-          other.compass_direction === desiredSlot
-      );
-      if (!slotConflict) {
-        updated.compass_direction = desiredSlot;
-        itemChanged = true;
-      } else {
-        conflictNotice = `Port ${desiredSlot} is already occupied — choose an empty port.`;
-      }
+      updated.compass_direction = desiredSlot;
+      itemChanged = true;
     }
     if (itemChanged) {
       changed = true;

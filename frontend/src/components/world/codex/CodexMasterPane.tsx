@@ -288,9 +288,6 @@ export const CodexMasterPane: React.FC<CodexMasterPaneProps> = ({
                   !node.location?.is_starting_location && (
                     <span className="badge codex-badge--location">Character Spawn</span>
                   )}
-                {node.location?.is_hub && (
-                  <span className="badge codex-badge--violet">Hub</span>
-                )}
               </>
             )}
           </div>

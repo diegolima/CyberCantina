@@ -418,6 +418,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0004_workspace_gm_messages.py` | Create workspace_gm_messages table for out-of-campaign Workspace Neuromancer. |
 | `backend/app/db/migrations/versions/m0005_character_default_starting_location.py` | Add default_starting_location_id column to characters. |
 | `backend/app/db/migrations/versions/m0006_character_default_routine.py` | Add default_routine_json column to characters. |
+| `backend/app/db/migrations/versions/m0007_remove_location_is_hub.py` | Drop legacy is_hub column from location_nodes and scrub override metadata. |
 
 #### `app.db.repos`
 
@@ -1179,12 +1180,14 @@ erDiagram
 | `frontend/src/components/inspector/InspectorPrimitives.tsx` |
 | `frontend/src/components/inspector/LocationOverrideButton.tsx` |
 | `frontend/src/components/inspector/LoreIndexModal.tsx` |
+| `frontend/src/components/inspector/MiniMapClusterPreview.tsx` |
 | `frontend/src/components/inspector/MiniMapPresenceLayer.tsx` |
 | `frontend/src/components/inspector/MiniMapSelectedOccupants.tsx` |
 | `frontend/src/components/inspector/agentChanges/CharacterChangesModalView.tsx` |
 | `frontend/src/components/inspector/agentChanges/CharacterInventoryAndMemoryCards.tsx` |
 | `frontend/src/components/inspector/agentChanges/ClerkChangesModalView.tsx` |
 | `frontend/src/components/inspector/agentChanges/agentChangesShared.tsx` |
+| `frontend/src/components/inspector/miniMapClusters.ts` |
 | `frontend/src/components/inspector/miniMapGeometry.ts` |
 
 #### `components/map`
@@ -1223,7 +1226,6 @@ erDiagram
 | `frontend/src/components/map/dialogs/GroupIntoContainerModal.tsx` |
 | `frontend/src/components/map/dialogs/MapContextMenu.tsx` |
 | `frontend/src/components/map/dialogs/MapIconBrowserModal.tsx` |
-| `frontend/src/components/map/dialogs/PassageHubCollisionModal.tsx` |
 | `frontend/src/components/map/dialogs/StandaloneContainerCreateModal.tsx` |
 | `frontend/src/components/map/drawer/ContainerInspectorForm.tsx` |
 | `frontend/src/components/map/drawer/GhostPortalInspector.tsx` |
@@ -1239,11 +1241,13 @@ erDiagram
 | `frontend/src/components/map/mapIcons.ts` |
 | `frontend/src/components/map/mapSearch.ts` |
 | `frontend/src/components/map/mapValidation.ts` |
+| `frontend/src/components/map/multiEdgeSlots.ts` |
 | `frontend/src/components/map/mutations/edgeSnapshotOps.ts` |
 | `frontend/src/components/map/mutations/useTopologyConnectionMutations.ts` |
 | `frontend/src/components/map/mutations/useTopologyEdgeMutations.ts` |
 | `frontend/src/components/map/mutations/useTopologyEntityMutations.ts` |
 | `frontend/src/components/map/spatialConsistency.ts` |
+| `frontend/src/components/map/topologyHitTest.ts` |
 | `frontend/src/components/map/topologyProjection.ts` |
 | `frontend/src/components/map/topologySnapshotOps.ts` |
 | `frontend/src/components/map/useTopologyMutations.ts` |

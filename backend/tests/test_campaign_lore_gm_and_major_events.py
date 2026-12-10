@@ -73,7 +73,6 @@ def _seed_gm_scenario(repo: CantinaRepository, owner_id: str = "user_gm_tester")
                     description="An empty cobblestone plaza framed by white marble arcades.",
                     environmental_tags=["cobblestone", "open", "swamp"],
                     is_starting_location=True,
-                    is_hub=True,
                     ui_x=120.0,
                     ui_y=240.0,
                     icon="castle",

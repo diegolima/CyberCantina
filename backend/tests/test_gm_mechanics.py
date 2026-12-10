@@ -76,7 +76,6 @@ def _seed_mechanics_campaign(repo: CantinaRepository, owner_id: str) -> dict[str
                 description="Neon tubes buzz above steel tables.",
                 environmental_tags=["orbital"],
                 is_starting_location=True,
-                is_hub=True,
             ),
         ],
         lore_nodes=[

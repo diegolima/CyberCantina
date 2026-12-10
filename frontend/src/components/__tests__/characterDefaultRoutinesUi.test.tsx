@@ -39,7 +39,6 @@ const HUB: LocationNode = {
   environmental_tags: [],
   is_starting_location: true,
   is_character_starting_location: false,
-  is_hub: true,
 };
 
 const CAFE: LocationNode = {

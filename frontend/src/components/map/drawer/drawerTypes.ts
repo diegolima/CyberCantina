@@ -136,7 +136,7 @@ export interface MapDetailsDrawerProps {
   onOpenIconBrowser?: (req: {
     targetKind: "location" | "container";
     targetId: string;
-    kind: "location" | "hub" | "container";
+    kind: "location" | "container";
     depth?: 1 | 2 | 3 | 4;
     currentIconKey?: string | null;
     name?: string;

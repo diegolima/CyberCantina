@@ -1,10 +1,8 @@
 import type {
-  CompassDirection,
   LocationContainer,
   LocationEdge,
   LocationNode,
 } from "../../types";
-import type { PassageHubCollisionState } from "./MapDialogs";
 import { getDefaultMapIconKey, inferMapIconKey } from "./mapIcons";
 import {
   containerHasVisitedDescendants,
@@ -13,11 +11,7 @@ import {
 } from "./mapValidation";
 import { isValidSpatialAnchor } from "./spatialConsistency";
 import {
-  compassFromVector,
-  DEFAULT_INTERIOR_DISTANCE_METERS,
   makeUniqueId,
-  OPPOSITE_COMPASS,
-  pickCompassSlot,
   syncEdgeLabelsForLocationRename,
   type GraphSnapshot,
 } from "./topologyProjection";
@@ -192,243 +186,6 @@ export function canMoveOutToParentPure(params: {
   return { allowed: check.valid, parentLabel, reason: check.reason };
 }
 
-/** Pure snapshot builder for inserting a Passage Hub on a colliding compass port. */
-export function computeHubCollisionSnapshot(params: {
-  worldId: string;
-  st: PassageHubCollisionState;
-  hubName: string;
-  distanceMeters: number;
-  srcLoc: LocationNode;
-  tgtLoc: LocationNode;
-  workingContainers: LocationContainer[];
-  workingLocations: LocationNode[];
-  workingEdges: LocationEdge[];
-  locationMap: Map<string, LocationNode>;
-  fullMapCoords: Record<string, { x: number; y: number }>;
-  occupiedSlotsByLocId: Map<string, Set<CompassDirection>>;
-}): { snapshot: GraphSnapshot; hubId: string } {
-  const {
-    worldId,
-    st,
-    hubName,
-    distanceMeters,
-    srcLoc,
-    tgtLoc,
-    workingContainers,
-    workingLocations,
-    workingEdges,
-    locationMap,
-    fullMapCoords,
-    occupiedSlotsByLocId,
-  } = params;
-  const hubAnchorContainerId =
-    st.collidingSide === "target"
-      ? tgtLoc.container_id ?? null
-      : srcLoc.container_id ?? null;
-
-  const hubId = makeUniqueId("new_hub");
-  const hubNode: LocationNode = {
-    id: hubId,
-    world_id: worldId,
-    container_id: hubAnchorContainerId,
-    is_entry_exit: false,
-    name: hubName,
-    summary: "Connecting corridor junction.",
-    description: "A multi-way transit junction linking adjoining locations and wings.",
-    environmental_tags: ["corridor", "junction"],
-    is_starting_location: false,
-    is_character_starting_location: false,
-    is_hub: true,
-    is_visited: false,
-    props: [],
-    ui_x: st.x,
-    ui_y: st.y,
-    icon: getDefaultMapIconKey("hub"),
-  };
-
-  const anchorNode = st.collidingSide === "target" ? tgtLoc : srcLoc;
-  const anchorSlot = st.collidingSide === "target" ? st.targetSlot : st.sourceSlot;
-  const peerNode = st.collidingSide === "target" ? srcLoc : tgtLoc;
-  const existingFwd = workingEdges.find(
-    (e) => e.from_location_id === anchorNode.id && e.compass_direction === anchorSlot
-  );
-
-  let nextEdges = [...workingEdges];
-  const hubOccupied = new Set<CompassDirection>();
-  const backToAnchorSlot = OPPOSITE_COMPASS[anchorSlot];
-  hubOccupied.add(backToAnchorSlot);
-
-  if (existingFwd) {
-    const oldDestId = existingFwd.to_location_id;
-    const oldDest = locationMap.get(oldDestId);
-    nextEdges = nextEdges.filter(
-      (e) =>
-        e.id !== existingFwd.id &&
-        !(e.from_location_id === oldDestId && e.to_location_id === anchorNode.id)
-    );
-    nextEdges.push(
-      {
-        id: makeUniqueId("edge_hub_in"),
-        world_id: worldId,
-        from_location_id: anchorNode.id,
-        to_location_id: hubId,
-        direction_label: `To ${hubName}`,
-        compass_direction: anchorSlot,
-        distance_meters: DEFAULT_INTERIOR_DISTANCE_METERS,
-        speed_modifier: 1,
-        travel_mode: null,
-        obstacles: [],
-        is_blocked: false,
-        is_secret: false,
-      },
-      {
-        id: makeUniqueId("edge_hub_out"),
-        world_id: worldId,
-        from_location_id: hubId,
-        to_location_id: anchorNode.id,
-        direction_label: `Return to ${anchorNode.name}`,
-        compass_direction: backToAnchorSlot,
-        distance_meters: DEFAULT_INTERIOR_DISTANCE_METERS,
-        speed_modifier: 1,
-        travel_mode: null,
-        obstacles: [],
-        is_blocked: false,
-        is_secret: false,
-      }
-    );
-
-    const slotToOldDest = pickCompassSlot(anchorSlot, hubOccupied);
-    hubOccupied.add(slotToOldDest);
-    const origRevSlot = OPPOSITE_COMPASS[slotToOldDest];
-    nextEdges.push(
-      {
-        id: makeUniqueId("edge_old_fwd"),
-        world_id: worldId,
-        from_location_id: hubId,
-        to_location_id: oldDestId,
-        direction_label:
-          existingFwd.direction_label || `To ${oldDest?.name ?? "Wing"}`,
-        compass_direction: slotToOldDest,
-        distance_meters: existingFwd.distance_meters,
-        speed_modifier: existingFwd.speed_modifier ?? 1,
-        travel_mode: existingFwd.travel_mode ?? null,
-        obstacles: [...(existingFwd.obstacles ?? [])],
-        is_blocked: Boolean(existingFwd.is_blocked),
-        is_secret: Boolean(existingFwd.is_secret),
-      },
-      {
-        id: makeUniqueId("edge_old_rev"),
-        world_id: worldId,
-        from_location_id: oldDestId,
-        to_location_id: hubId,
-        direction_label: `Return to ${hubName}`,
-        compass_direction: origRevSlot,
-        distance_meters: existingFwd.distance_meters,
-        speed_modifier: existingFwd.speed_modifier ?? 1,
-        travel_mode: existingFwd.travel_mode ?? null,
-        obstacles: [...(existingFwd.obstacles ?? [])],
-        is_blocked: Boolean(existingFwd.is_blocked),
-        is_secret: Boolean(existingFwd.is_secret),
-      }
-    );
-  } else {
-    nextEdges.push(
-      {
-        id: makeUniqueId("edge_ah"),
-        world_id: worldId,
-        from_location_id: anchorNode.id,
-        to_location_id: hubId,
-        direction_label: `To ${hubName}`,
-        compass_direction: anchorSlot,
-        distance_meters: DEFAULT_INTERIOR_DISTANCE_METERS,
-        speed_modifier: 1,
-        travel_mode: null,
-        obstacles: [],
-        is_blocked: false,
-        is_secret: false,
-      },
-      {
-        id: makeUniqueId("edge_ha"),
-        world_id: worldId,
-        from_location_id: hubId,
-        to_location_id: anchorNode.id,
-        direction_label: `Return to ${anchorNode.name}`,
-        compass_direction: backToAnchorSlot,
-        distance_meters: DEFAULT_INTERIOR_DISTANCE_METERS,
-        speed_modifier: 1,
-        travel_mode: null,
-        obstacles: [],
-        is_blocked: false,
-        is_secret: false,
-      }
-    );
-  }
-
-  const pPeer = fullMapCoords[peerNode.id] ?? { x: 0, y: 0 };
-  const rawPeerDir = compassFromVector(pPeer.x - st.x, pPeer.y - st.y);
-  const slotToPeer = pickCompassSlot(rawPeerDir, hubOccupied);
-  hubOccupied.add(slotToPeer);
-  const peerUsed = occupiedSlotsByLocId.get(peerNode.id) ?? new Set();
-  const slotFromPeer = pickCompassSlot(OPPOSITE_COMPASS[slotToPeer], peerUsed);
-  nextEdges.push(
-    {
-      id: makeUniqueId("edge_peer_fwd"),
-      world_id: worldId,
-      from_location_id: hubId,
-      to_location_id: peerNode.id,
-      direction_label: `To ${peerNode.name}`,
-      compass_direction: slotToPeer,
-      distance_meters: distanceMeters,
-      speed_modifier: 1,
-      travel_mode: null,
-      obstacles: [],
-      is_blocked: false,
-      is_secret: false,
-    },
-    {
-      id: makeUniqueId("edge_peer_rev"),
-      world_id: worldId,
-      from_location_id: peerNode.id,
-      to_location_id: hubId,
-      direction_label: `To ${hubName}`,
-      compass_direction: slotFromPeer,
-      distance_meters: distanceMeters,
-      speed_modifier: 1,
-      travel_mode: null,
-      obstacles: [],
-      is_blocked: false,
-      is_secret: false,
-    }
-  );
-
-  const promoteSet = new Set(st.promoteIds ?? []);
-  const isHubBoundaryPortal = Boolean(
-    hubAnchorContainerId &&
-      promoteSet.size > 0 &&
-      (st.collidingSide === "target"
-        ? (srcLoc.container_id ?? null) !== hubAnchorContainerId
-        : (tgtLoc.container_id ?? null) !== hubAnchorContainerId)
-  );
-  const baseLocations =
-    promoteSet.size > 0
-      ? workingLocations.map((l) =>
-          promoteSet.has(l.id) ? { ...l, is_entry_exit: true } : l
-        )
-      : workingLocations;
-
-  return {
-    hubId,
-    snapshot: {
-      containers: workingContainers,
-      locations: [
-        ...baseLocations,
-        isHubBoundaryPortal ? { ...hubNode, is_entry_exit: true } : hubNode,
-      ],
-      edges: nextEdges,
-    },
-  };
-}
-
 /** Pure snapshot builder for grouping two L0 locations into a new Level 1 container. */
 export function computeGroupIntoContainerSnapshot(params: {
   worldId: string;
@@ -572,8 +329,7 @@ export function computeLocationToContainerSnapshot(params: {
     ui_x: loc.ui_x ?? null,
     ui_y: loc.ui_y ?? null,
     icon:
-      loc.icon &&
-      loc.icon !== getDefaultMapIconKey(loc.is_hub ? "hub" : "location")
+      loc.icon && loc.icon !== getDefaultMapIconKey("location")
         ? loc.icon
         : inferMapIconKey({
             kind: "container",

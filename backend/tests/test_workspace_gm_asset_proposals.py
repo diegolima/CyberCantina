@@ -223,7 +223,6 @@ async def test_world_topology_lore_scope_and_cow_repointing(tmp_path: Path) -> N
                     summary="Heavy iron doors.",
                     description="Rusting gates hiss.",
                     is_starting_location=True,
-                    is_hub=True,
                 ),
                 LocationNodeCommitDraft(
                     key="yard",

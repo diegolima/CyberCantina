@@ -2,14 +2,13 @@ import React from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  GitBranch,
   Layers,
   LucideIcon,
   MapPin,
   RotateCcw,
 } from "lucide-react";
 
-export type PaletteItemKind = "location" | "hub" | "container";
+export type PaletteItemKind = "location" | "container";
 
 export const PALETTE_DRAG_MIME = "application/x-cybercantina-palette";
 
@@ -42,15 +41,6 @@ const PALETTE_ITEMS: Array<{
     bg: "rgba(6, 182, 212, 0.1)",
     border: "rgba(6, 182, 212, 0.38)",
     Icon: MapPin,
-  },
-  {
-    kind: "hub",
-    label: "+ Passage Hub",
-    title: "Drag onto canvas (or click) to add a corridor junction hub",
-    accent: "#c084fc",
-    bg: "rgba(168, 85, 247, 0.12)",
-    border: "rgba(168, 85, 247, 0.42)",
-    Icon: GitBranch,
   },
   {
     kind: "container",

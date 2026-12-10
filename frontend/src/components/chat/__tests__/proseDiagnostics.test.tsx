@@ -31,7 +31,6 @@ function makeBundle(): CampaignStateBundle {
     description: "Humid air.",
     environmental_tags: [],
     is_starting_location: true,
-    is_hub: true,
   };
   const char: CharacterRecord = {
     id: "c_1",

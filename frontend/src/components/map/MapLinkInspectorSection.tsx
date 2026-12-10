@@ -940,7 +940,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
               {COMPASS_ORDER.map((slot) => {
                 const isSelected = opts.currentSlot === slot;
                 const occupiedBy = opts.otherOccupied.get(slot);
-                const isDisabled = isMutatingLocked || Boolean(occupiedBy);
+                const isDisabled = isMutatingLocked;
                 return (
                   <button
                     key={slot}
@@ -960,7 +960,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
                       isSelected
                         ? `${slot} — current port`
                         : occupiedBy
-                        ? `${slot} — occupied by ${occupiedBy}`
+                        ? `${slot} — also links to ${occupiedBy} (click to share port)`
                         : `${slot} — move port here`
                     }
                     onClick={() => {

@@ -51,7 +51,6 @@ def _seed_solo_test_scenario(empty_repo: CantinaRepository):
                 description="Neon tubes buzz over scuffed booths and a scarred steel counter.",
                 environmental_tags=["neon", "counter"],
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="clinic",

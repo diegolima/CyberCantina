@@ -64,7 +64,7 @@ export interface CanvasNodesLayerProps {
   isPanning: boolean;
   isMutatingLocked: boolean;
   occupiedSlotsByLocId: Map<string, Set<CompassDirection>>;
-  outgoingEdgeByLocSlot: Map<string, LocationEdge>;
+  outgoingEdgeByLocSlot: Map<string, LocationEdge[]>;
   armedTouchPort: ArmedTouchPortState | null;
   setArmedTouchPort: React.Dispatch<React.SetStateAction<ArmedTouchPortState | null>>;
   hoveredPort: HoveredPortState | null;
@@ -88,6 +88,7 @@ export interface CanvasNodesLayerProps {
   drillIntoContainer: (contId: string | null) => void;
   onJumpToContainer?: (containerId: string | null, focusLocId?: string) => void;
   onSelectEdgePair?: (edgeId: string) => void;
+  selectedEdgeId?: string | null;
   onReassignEdgeSlot?: (edgeId: string, nextSlot: CompassDirection) => boolean | void;
   projectedPresence?: ProjectedMapPresenceModel;
   externalFocusHighlight?: ExternalMapFocusHighlight | null;
@@ -137,9 +138,12 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                 const isDropHover =
                   nodeDrag?.hoverTarget?.kind === "container" &&
                   nodeDrag.hoverTarget.id === sn.container.id;
-                const isPortPreviewTarget =
-                  activePortPreview?.targetKind === "container" &&
-                  activePortPreview.targetNodeId === sn.container.id;
+                const isPortPreviewTarget = Boolean(
+                  activePortPreview &&
+                    (activePortPreview.targetNodeIds?.includes(sn.container.id) ||
+                      (activePortPreview.targetKind === "container" &&
+                        activePortPreview.targetNodeId === sn.container.id))
+                );
                 const dropStroke = isDropHover
                   ? nodeDrag!.hoverTarget!.valid
                     ? "#10b981"
@@ -450,6 +454,8 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
         handleSvgContextMenu={handleSvgContextMenu}
         onReassignEdgeSlot={props.onReassignEdgeSlot}
         onSelectEdgePair={onSelectEdgePair}
+        selectedEdgeId={props.selectedEdgeId}
+        setStatusNotice={props.setStatusNotice}
         locationOccupantsById={projectedPresence?.locationOccupantsById}
         externalFocusHighlight={externalFocusHighlight}
         pickerMode={props.pickerMode}
@@ -461,12 +467,15 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                 const pt = ghostCoords[ghost.destination.id];
                 if (!pt) return null;
                 const isSelected = selectedGhostLocId === ghost.destination.id;
-                const isPortPreviewTarget =
-                  activePortPreview?.targetKind === "ghost" &&
-                  activePortPreview.targetNodeId === ghost.destination.id;
+                const isPortPreviewTarget = Boolean(
+                  activePortPreview &&
+                    (activePortPreview.targetNodeIds?.includes(ghost.destination.id) ||
+                      (activePortPreview.targetKind === "ghost" &&
+                        activePortPreview.targetNodeId === ghost.destination.id))
+                );
                 const GhostIcon = resolveMapIconComponent(
                   ghost.destination.icon,
-                  ghost.destination.is_hub ? "hub" : "location"
+                  "location"
                 );
                 const truncatedName =
                   ghost.destination.name.length > 16

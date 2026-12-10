@@ -74,7 +74,6 @@ def _seed_multi_spawn_world(repo: CantinaRepository, owner_id: str, name: str = 
                 summary="Central arrival hub.",
                 description="Rainy bar entrance.",
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="clinic",

@@ -59,7 +59,6 @@ function makeBaseWorld(overrides: Partial<WorldRecord> = {}): WorldRecord {
         description: "Busy arrival ring.",
         environmental_tags: ["orbital"],
         is_starting_location: true,
-        is_hub: true,
       },
     ],
     edges: [],

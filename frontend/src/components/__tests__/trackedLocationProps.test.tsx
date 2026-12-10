@@ -183,7 +183,6 @@ function makePropWorld(): {
     description: "A grease-stained desk sits beneath cracked panes.",
     environmental_tags: ["cramped"],
     is_starting_location: true,
-    is_hub: false,
     is_visited: true,
     lore_nodes: [],
     props: [

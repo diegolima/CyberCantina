@@ -365,12 +365,6 @@
   border-color: var(--cyan-border-subtle);
 }
 
-.map-search-badge--hub {
-  background: var(--violet-bg);
-  color: var(--violet-fg);
-  border-color: var(--violet-border);
-}
-
 .map-search-badge--container {
   background: var(--amber-bg);
   color: var(--accent-amber);

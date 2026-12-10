@@ -498,7 +498,6 @@ def test_world_wizard_draft_with_sole_webgpu_provider_and_new_user(env, monkeypa
                                 "description": "Humid air and dim amber grow lamps.",
                                 "environmental_tags": ["hydroponics", "low-g"],
                                 "is_starting_location": True,
-                                "is_hub": True,
                                 "starting_message": "Steam curls past the hydroponic trays.",
                             },
                             {
@@ -508,7 +507,6 @@ def test_world_wizard_draft_with_sole_webgpu_provider_and_new_user(env, monkeypa
                                 "description": "Heavy bulkheads line the ring.",
                                 "environmental_tags": ["airlock"],
                                 "is_starting_location": False,
-                                "is_hub": False,
                             },
                         ],
                         "edges": [

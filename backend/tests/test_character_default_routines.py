@@ -78,7 +78,6 @@ def _seed_clocked_world(repo: CantinaRepository, owner_id: str, name: str = "Clo
                 summary="Main concourse",
                 description="Busy plaza.",
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="cafe",

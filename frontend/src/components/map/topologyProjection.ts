@@ -5,6 +5,13 @@ import type {
   LocationEdge,
   LocationNode,
 } from "../../types";
+import {
+  computeFannedRayOffsets,
+  getMultiEdgeOccupiedPorts,
+  resolveMultiEdgePortPreview,
+  type PortConnectionPreview,
+} from "./multiEdgeSlots";
+export type { PortConnectionPreview };
 export {
   DEFAULT_EDGE_SPEED_MODIFIER,
   DEFAULT_EXTERIOR_DISTANCE_METERS,
@@ -87,20 +94,6 @@ export interface PortReassignDragState {
   hasMoved: boolean;
   hoverSlot: CompassDirection | null;
   hoverSlotBlocked: boolean;
-}
-
-export interface PortConnectionPreview {
-  edgeId: string;
-  fromLocationId: string;
-  fromSlot: CompassDirection;
-  toLocationId: string;
-  toLocationName: string;
-  targetKind: "location" | "container" | "ghost";
-  targetNodeId: string;
-  targetSlot: CompassDirection | null;
-  targetContainerName?: string;
-  edgePairKey: string | null;
-  tooltipText: string;
 }
 
 export const COMPASS_ORDER: CompassDirection[] = [
@@ -212,23 +205,14 @@ export interface TargetCompassResolution {
  */
 export function resolveAutoTargetSlot(
   sourceSlot: CompassDirection,
-  targetOccupied: Set<CompassDirection>,
+  _targetOccupied: Set<CompassDirection>,
   explicitTargetSlot?: CompassDirection
 ): TargetCompassResolution {
-  if (explicitTargetSlot) {
-    return {
-      slot: explicitTargetSlot,
-      collides: targetOccupied.has(explicitTargetSlot),
-      isFallback: false,
-    };
-  }
-  const preferred = OPPOSITE_COMPASS[sourceSlot];
-  const chosen = pickCompassSlot(preferred, targetOccupied);
-  const collides = targetOccupied.has(chosen);
+  const slot = explicitTargetSlot ?? OPPOSITE_COMPASS[sourceSlot];
   return {
-    slot: chosen,
-    collides,
-    isFallback: !collides && chosen !== preferred,
+    slot,
+    collides: false,
+    isFallback: false,
   };
 }
 
@@ -239,26 +223,12 @@ export function getLocationOccupiedPorts(
   locationMap: Map<string, LocationNode>,
   excludeEdgeId?: string
 ): Map<CompassDirection, string> {
-  const occupied = new Map<CompassDirection, string>();
-  for (const edge of edges) {
-    if (edge.from_location_id !== locationId) continue;
-    if (excludeEdgeId && edge.id === excludeEdgeId) continue;
-    const dir = edge.compass_direction;
-    if (!dir || !COMPASS_ORDER.includes(dir)) continue;
-    if (!occupied.has(dir)) {
-      occupied.set(
-        dir,
-        locationMap.get(edge.to_location_id)?.name ?? edge.to_location_id
-      );
-    }
-  }
-  return occupied;
+  return getMultiEdgeOccupiedPorts(locationId, edges, locationMap, excludeEdgeId);
 }
 
 /**
- * Resolve the opposite-end visual target for an occupied outgoing compass port on a location.
- * Supports direct visible locations (including reciprocal port dot), cross-boundary container
- * supernodes (aggregated or single passage), and shared external ghost nodes.
+ * Resolve the opposite-end visual target(s) for an occupied outgoing compass port on a location.
+ * Supports multi-edge ports, direct visible locations, container supernodes, and ghost nodes.
  */
 export function resolvePortConnectionPreview(params: {
   locationId: string;
@@ -274,113 +244,7 @@ export function resolvePortConnectionPreview(params: {
   >;
   locationMap: Map<string, LocationNode>;
 }): PortConnectionPreview | null {
-  const { locationId, slot, edges, projectedTopology, locationMap } = params;
-  const outgoing = edges.find(
-    (e) => e.from_location_id === locationId && e.compass_direction === slot
-  );
-  if (!outgoing) return null;
-
-  const toLocationId = outgoing.to_location_id;
-  const toLocationName = locationMap.get(toLocationId)?.name ?? toLocationId;
-  const reciprocal = edges.find(
-    (e) => e.from_location_id === toLocationId && e.to_location_id === locationId
-  );
-  const reciprocalSlot =
-    reciprocal?.compass_direction &&
-    COMPASS_ORDER.includes(reciprocal.compass_direction)
-      ? reciprocal.compass_direction
-      : null;
-
-  // 1. Direct visible location in the current view
-  if (projectedTopology.visibleLocations.some((l) => l.id === toLocationId)) {
-    const edgePairKey = [locationId, toLocationId].sort().join("<->");
-    const tooltipText = reciprocalSlot
-      ? `${slot} → ${toLocationName} (${reciprocalSlot})`
-      : `${slot} → ${toLocationName}`;
-    return {
-      edgeId: outgoing.id,
-      fromLocationId: locationId,
-      fromSlot: slot,
-      toLocationId,
-      toLocationName,
-      targetKind: "location",
-      targetNodeId: toLocationId,
-      targetSlot: reciprocalSlot,
-      edgePairKey,
-      tooltipText,
-    };
-  }
-
-  // 2. Shared external ghost node in the current view
-  if (
-    projectedTopology.ghostExternalNodes.some(
-      (g) => g.destination.id === toLocationId
-    )
-  ) {
-    const edgePairKey = `ghost:${[locationId, toLocationId].sort().join("<->")}`;
-    const tooltipText = reciprocalSlot
-      ? `${slot} → ${toLocationName} (${reciprocalSlot} · external)`
-      : `${slot} → ${toLocationName} (external)`;
-    return {
-      edgeId: outgoing.id,
-      fromLocationId: locationId,
-      fromSlot: slot,
-      toLocationId,
-      toLocationName,
-      targetKind: "ghost",
-      targetNodeId: toLocationId,
-      targetSlot: null,
-      edgePairKey,
-      tooltipText,
-    };
-  }
-
-  // 3. Cross-boundary link terminating inside a visible container supernode
-  const matchedProjected = projectedTopology.projectedEdges.find((pe) => {
-    const involvesLocation =
-      pe.sourceNodeId === locationId || pe.targetNodeId === locationId;
-    if (!involvesLocation) return false;
-    return (
-      pe.rawEdge.id === outgoing.id ||
-      Boolean(pe.groupedEdges?.some((ge) => ge.id === outgoing.id))
-    );
-  });
-  if (matchedProjected) {
-    const otherNodeId =
-      matchedProjected.sourceNodeId === locationId
-        ? matchedProjected.targetNodeId
-        : matchedProjected.sourceNodeId;
-    const matchedSupernode = projectedTopology.visibleSupernodes.find(
-      (sn) => sn.container.id === otherNodeId
-    );
-    if (matchedSupernode) {
-      const containerName = matchedSupernode.container.name;
-      const edgePairKey = [
-        matchedProjected.sourceNodeId,
-        matchedProjected.targetNodeId,
-      ]
-        .sort()
-        .join("<->");
-      const tooltipText = reciprocalSlot
-        ? `${slot} → ${toLocationName} (${reciprocalSlot}, inside ${containerName})`
-        : `${slot} → ${toLocationName} (inside ${containerName})`;
-      return {
-        edgeId: outgoing.id,
-        fromLocationId: locationId,
-        fromSlot: slot,
-        toLocationId,
-        toLocationName,
-        targetKind: "container",
-        targetNodeId: otherNodeId,
-        targetSlot: null,
-        targetContainerName: containerName,
-        edgePairKey,
-        tooltipText,
-      };
-    }
-  }
-
-  return null;
+  return resolveMultiEdgePortPreview(params);
 }
 
 /** Build a human-readable ancestor breadcrumb (e.g., "Region › District") for a container. */
@@ -969,19 +833,30 @@ export function computeFullMapCoords(
     const curr = seedQueue.shift()!;
     const currPt = coords[curr];
     const outgoing = adj.get(curr) ?? [];
-    const usedSlots = new Set<CompassDirection>();
-
+    const byDir = new Map<CompassDirection, Array<{ to: string; dir: CompassDirection }>>();
     for (const item of outgoing) {
       if (placed.has(item.to)) continue;
       placed.add(item.to);
-      const slot = pickCompassSlot(item.dir, usedSlots);
-      usedSlots.add(slot);
-      const angle = COMPASS_ANGLES[slot];
-      coords[item.to] = {
-        x: currPt.x + Math.cos(angle) * stepDist,
-        y: currPt.y + Math.sin(angle) * stepDist,
-      };
-      seedQueue.push(item.to);
+      const bucket = byDir.get(item.dir);
+      if (bucket) bucket.push(item);
+      else byDir.set(item.dir, [item]);
+    }
+    for (const [dir, items] of byDir.entries()) {
+      items.sort((a, b) => a.to.localeCompare(b.to));
+      const offsets = computeFannedRayOffsets({
+        count: items.length,
+        baseAngle: COMPASS_ANGLES[dir],
+        baseLengths: items.map(() => stepDist),
+        minChordPx: 118,
+      });
+      items.forEach((item, idx) => {
+        const off = offsets[idx];
+        coords[item.to] = {
+          x: currPt.x + Math.cos(off.angle) * off.targetLength,
+          y: currPt.y + Math.sin(off.angle) * off.targetLength,
+        };
+        seedQueue.push(item.to);
+      });
     }
   }
 
@@ -1212,7 +1087,6 @@ export function areGraphSnapshotsEqual(a: GraphSnapshot, b: GraphSnapshot): bool
       Boolean(x.is_starting_location) !== Boolean(y.is_starting_location) ||
       Boolean(x.is_character_starting_location) !==
         Boolean(y.is_character_starting_location) ||
-      Boolean(x.is_hub) !== Boolean(y.is_hub) ||
       x.name !== y.name ||
       x.summary !== y.summary ||
       x.description !== y.description ||
@@ -1745,14 +1619,18 @@ export function computeGhostNodeCoords(
   }
   candidateOffsets.sort((a, b) => a.score - b.score);
 
-  for (const { ghost, index: gIdx } of unpinned) {
+  interface UnpinnedGhostAnchor {
+    ghost: ProjectedGhostExternalNode;
+    anchorX: number;
+    anchorY: number;
+    baseAngle: number;
+    preferredRadius: number;
+  }
+  const ghostAnchors: UnpinnedGhostAnchor[] = unpinned.map(({ ghost, index: gIdx }) => {
     const extId = ghost.destination.id;
-    const attachedEdges = ghostEdges.filter(
-      (ge) => ge.externalLocationId === extId
-    );
+    const attachedEdges = ghostEdges.filter((ge) => ge.externalLocationId === extId);
     const portalAnchors: Array<{ x: number; y: number; vx: number; vy: number }> = [];
     const seenPortal = new Set<string>();
-
     for (const ge of attachedEdges) {
       if (seenPortal.has(ge.portalLocationId)) continue;
       const pPt = visibleCoords[ge.portalLocationId];
@@ -1763,18 +1641,10 @@ export function computeGhostNodeCoords(
           ? ge.compass_direction
           : inferCompassDirection(null, ge.direction_label);
       const outwardDir =
-        ge.sourceNodeId === ge.portalLocationId
-          ? rawDir
-          : OPPOSITE_COMPASS[rawDir];
+        ge.sourceNodeId === ge.portalLocationId ? rawDir : OPPOSITE_COMPASS[rawDir];
       const angle = COMPASS_ANGLES[outwardDir];
-      portalAnchors.push({
-        x: pPt.x,
-        y: pPt.y,
-        vx: Math.cos(angle),
-        vy: Math.sin(angle),
-      });
+      portalAnchors.push({ x: pPt.x, y: pPt.y, vx: Math.cos(angle), vy: Math.sin(angle) });
     }
-
     let anchorX = 0;
     let anchorY = 0;
     let baseAngle = -Math.PI / 4 + gIdx * (Math.PI / 3);
@@ -1793,16 +1663,45 @@ export function computeGhostNodeCoords(
         baseAngle = Math.atan2(sumVy, sumVx);
       }
     }
+    return { ghost, anchorX, anchorY, baseAngle, preferredRadius: preferredOffsetDist };
+  });
 
-    let gx = anchorX + Math.cos(baseAngle) * preferredOffsetDist;
-    let gy = anchorY + Math.sin(baseAngle) * preferredOffsetDist;
+  // Fan out auto-placed ghosts that share the same anchor point & compass sector.
+  const ghostFanGroups = new Map<string, UnpinnedGhostAnchor[]>();
+  for (const ga of ghostAnchors) {
+    const sector = ((Math.round(ga.baseAngle / (Math.PI / 4)) % 8) + 8) % 8;
+    const key = `${Math.round(ga.anchorX)}:${Math.round(ga.anchorY)}:${sector}`;
+    const list = ghostFanGroups.get(key);
+    if (list) list.push(ga);
+    else ghostFanGroups.set(key, [ga]);
+  }
+  for (const group of ghostFanGroups.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => a.ghost.destination.id.localeCompare(b.ghost.destination.id));
+    const offsets = computeFannedRayOffsets({
+      count: group.length,
+      baseAngle: group[0].baseAngle,
+      baseLengths: group.map(() => preferredOffsetDist),
+      minChordPx: 140,
+    });
+    group.forEach((ga, idx) => {
+      ga.baseAngle = offsets[idx].angle;
+      ga.preferredRadius = offsets[idx].targetLength;
+    });
+  }
+
+  for (const { ghost, anchorX, anchorY, baseAngle, preferredRadius } of ghostAnchors) {
+    const extId = ghost.destination.id;
+    let gx = anchorX + Math.cos(baseAngle) * preferredRadius;
+    let gy = anchorY + Math.sin(baseAngle) * preferredRadius;
     let bestOverlap = Infinity;
     let foundClean = false;
 
     for (const cand of candidateOffsets) {
+      const radius = cand.radius === preferredOffsetDist ? preferredRadius : cand.radius;
       const angle = baseAngle + (cand.deg * Math.PI) / 180;
-      const cx = anchorX + Math.cos(angle) * cand.radius;
-      const cy = anchorY + Math.sin(angle) * cand.radius;
+      const cx = anchorX + Math.cos(angle) * radius;
+      const cy = anchorY + Math.sin(angle) * radius;
       let overlapSum = 0;
       for (const box of occupiedBoxes) {
         overlapSum += computeBoxOverlapArea(

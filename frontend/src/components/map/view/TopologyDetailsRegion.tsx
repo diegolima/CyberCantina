@@ -414,8 +414,6 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
               ? mode === "campaign"
                 ? "Current"
                 : "Start"
-              : selectedLocation?.is_hub
-              ? "Hub"
               : "Location";
             const PeekIcon = selectedContainer
               ? resolveMapIconComponent(
@@ -426,11 +424,11 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
               : selectedGhost
               ? resolveMapIconComponent(
                   selectedGhost.destination.icon,
-                  selectedGhost.destination.is_hub ? "hub" : "location"
+                  "location"
                 )
               : resolveMapIconComponent(
                   selectedLocation?.icon,
-                  selectedLocation?.is_hub ? "hub" : "location"
+                  "location"
                 );
 
             return (

@@ -6,7 +6,6 @@ import type {
 } from "../../../types";
 import {
   OPPOSITE_COMPASS,
-  pickCompassSlot,
   resolveAutoTargetSlot,
 } from "../topologyProjection";
 import {
@@ -249,17 +248,15 @@ export function suggestExistingLinkGeometry(params: {
   });
   if (!implied) return null;
 
-  const srcOcc = new Set(sourceOccupiedPorts);
-  const tgtOcc = new Set(targetOccupiedPorts);
   const sourceCompass = implied.compassDirection;
   const targetCompass = OPPOSITE_COMPASS[sourceCompass];
-  const sourceWasOccupied = srcOcc.has(sourceCompass);
-  const resolvedSourceSlot = !sourceWasOccupied
-    ? sourceCompass
-    : !srcOcc.has(draggedSourceSlot)
-    ? draggedSourceSlot
-    : pickCompassSlot(sourceCompass, srcOcc);
-  const targetRes = resolveAutoTargetSlot(resolvedSourceSlot, tgtOcc);
+  const sourceWasOccupied = new Set(sourceOccupiedPorts).has(sourceCompass);
+  const resolvedSourceSlot = sourceCompass || draggedSourceSlot;
+  const targetOccSet = new Set(targetOccupiedPorts);
+  const targetRes = resolveAutoTargetSlot(
+    resolvedSourceSlot,
+    targetOccSet
+  );
 
   return {
     distanceMeters: implied.distanceMeters,
@@ -269,7 +266,7 @@ export function suggestExistingLinkGeometry(params: {
     sourceWasOccupied,
     sourceChangedFromDragged: resolvedSourceSlot !== draggedSourceSlot,
     resolvedTargetSlot: targetRes.slot,
-    targetWasOccupied: targetRes.isFallback || targetRes.collides,
+    targetWasOccupied: targetOccSet.has(targetRes.slot),
     fromGeometry: true,
   };
 }

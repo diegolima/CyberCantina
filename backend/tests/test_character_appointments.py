@@ -737,7 +737,6 @@ async def test_missed_appointment_records_branch_safe_memory_preserving_offscree
                 summary="Main hub",
                 description="Hub.",
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="plaza",
@@ -1242,7 +1241,6 @@ async def test_api_masking_secret_preservation_party_inherit_gm_tools_and_zcc(
                 summary="Main hub",
                 description="Hub.",
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="plaza",

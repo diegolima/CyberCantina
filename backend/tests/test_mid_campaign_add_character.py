@@ -72,7 +72,6 @@ def _setup_world_and_chars(
                 description="Crowded zinc bar counter.",
                 environmental_tags=["bar", "neon"],
                 is_starting_location=True,
-                is_hub=True,
             ),
             LocationNodeDraft(
                 key="alley",

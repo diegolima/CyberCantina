@@ -87,7 +87,6 @@ _WORLD_MEDIA_FK_REBUILDS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             environmental_tags_json TEXT NOT NULL DEFAULT '[]',
             is_starting_location INTEGER NOT NULL DEFAULT 0,
             is_character_starting_location INTEGER NOT NULL DEFAULT 0,
-            is_hub INTEGER NOT NULL DEFAULT 0,
             starting_message TEXT NOT NULL DEFAULT '',
             ui_x REAL NULL,
             ui_y REAL NULL,
@@ -98,7 +97,7 @@ _WORLD_MEDIA_FK_REBUILDS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         """,
         "id, world_id, created_at_turn_id, superseded_at_turn_id, container_id, is_entry_exit, "
         "name, summary, description, environmental_tags_json, is_starting_location, "
-        "is_character_starting_location, is_hub, starting_message, ui_x, ui_y, icon, "
+        "is_character_starting_location, starting_message, ui_x, ui_y, icon, "
         "image_media_id, anchor_location_id",
         (
             "CREATE INDEX IF NOT EXISTS idx_location_nodes_world ON location_nodes(world_id)",

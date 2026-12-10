@@ -29,9 +29,7 @@ export const TargetEdgeSelector: React.FC<TargetEdgeSelectorProps> = ({
     occupiedSet,
     selectedSlot
   );
-  const collidingDest = activeResolution.collides
-    ? occupiedPorts.get(activeResolution.slot) ?? "another location"
-    : null;
+  const sharedDest = occupiedPorts.get(activeResolution.slot) ?? null;
 
   return (
     <div
@@ -111,7 +109,7 @@ export const TargetEdgeSelector: React.FC<TargetEdgeSelectorProps> = ({
               aria-pressed={isSelected}
               title={
                 occupiedBy
-                  ? `${slot} — occupied by ${occupiedBy}`
+                  ? `${slot} — shares port with ${occupiedBy}`
                   : `${slot} — available`
               }
               style={{
@@ -120,25 +118,19 @@ export const TargetEdgeSelector: React.FC<TargetEdgeSelectorProps> = ({
                 fontSize: "0.69rem",
                 fontWeight: isSelected ? 700 : 500,
                 borderColor: isSelected
-                  ? occupiedBy
-                    ? "#c084fc"
-                    : "#22d3ee"
+                  ? "#22d3ee"
                   : occupiedBy
-                  ? "rgba(245, 158, 11, 0.35)"
+                  ? "rgba(6, 182, 212, 0.35)"
                   : "var(--border-subtle)",
                 background: isSelected
-                  ? occupiedBy
-                    ? "rgba(168, 85, 247, 0.2)"
-                    : "rgba(6, 182, 212, 0.2)"
+                  ? "rgba(6, 182, 212, 0.2)"
                   : occupiedBy
-                  ? "rgba(245, 158, 11, 0.08)"
+                  ? "rgba(6, 182, 212, 0.08)"
                   : "var(--bg-panel)",
                 color: isSelected
-                  ? occupiedBy
-                    ? "#e9d5ff"
-                    : "#67e8f9"
+                  ? "#67e8f9"
                   : occupiedBy
-                  ? "#fbbf24"
+                  ? "#67e8f9"
                   : "var(--text-secondary)",
               }}
             >
@@ -152,15 +144,14 @@ export const TargetEdgeSelector: React.FC<TargetEdgeSelectorProps> = ({
       <div
         style={{
           fontSize: "0.68rem",
-          color: collidingDest ? "#e9d5ff" : "var(--text-muted)",
+          color: sharedDest ? "#67e8f9" : "var(--text-muted)",
           lineHeight: 1.35,
         }}
       >
-        {collidingDest ? (
+        {sharedDest ? (
           <>
-            Port <strong>[{activeResolution.slot}]</strong> is currently connected
-            to <strong>{collidingDest}</strong> — confirming will offer a Passage
-            Hub.
+            Shares port <strong>[{activeResolution.slot}]</strong> with{" "}
+            <strong>{sharedDest}</strong>.
           </>
         ) : selectedSlot === undefined ? (
           <>

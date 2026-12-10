@@ -2,22 +2,34 @@ import React, { useCallback, useEffect } from "react";
 import type {
   CompassDirection,
   LocationContainer,
+  LocationEdge,
   LocationNode,
 } from "../../types";
 import {
-  CONTAINER_HIT_HALF_H,
-  CONTAINER_HIT_HALF_W,
   LOCATION_PORT_RADIUS,
   PORT_HIT_RADIUS,
   PORT_TOUCH_HIT_RADIUS,
   TAP_MOVE_THRESHOLD_PX,
-  getContainerPortPoint,
 } from "./mapGeometry";
 import type { EmptyCanvasLinkState, GroupIntoContainerState } from "./MapDialogs";
 import { isValidContainerDrop } from "./mapValidation";
 import {
-  COMPASS_ANGLES,
-  COMPASS_ORDER,
+  advanceCycleSlotEdge,
+  getSortedOutgoingEdgesOnSlot,
+} from "./multiEdgeSlots";
+import {
+  hitTestSameLocationPortAt,
+  hitTestTopologyNodeAt,
+  hitTestTopologyPortAt,
+  commitCanvasDropCoordinates,
+} from "./topologyHitTest";
+export {
+  hitTestSameLocationPortAt,
+  hitTestTopologyNodeAt,
+  hitTestTopologyPortAt,
+  commitCanvasDropCoordinates,
+};
+import {
   DEFAULT_EXTERIOR_DISTANCE_METERS,
   DEFAULT_FALLBACK_DISTANCE_METERS,
   DEFAULT_INTERIOR_DISTANCE_METERS,
@@ -27,165 +39,6 @@ import {
   type PortReassignDragState,
   type ProjectedDepthTopology,
 } from "./topologyProjection";
-
-/** Pure world-space hit-test for visible container cards and location/hub nodes. */
-export function hitTestTopologyNodeAt(
-  wx: number,
-  wy: number,
-  projectedTopology: Pick<ProjectedDepthTopology, "visibleSupernodes" | "visibleLocations">,
-  fullMapCoords: Record<string, { x: number; y: number }>,
-  excludeKey?: { kind: "location" | "container"; id: string }
-): { kind: "location" | "container"; id: string } | null {
-  for (const sn of projectedTopology.visibleSupernodes) {
-    if (
-      excludeKey?.kind === "container" &&
-      excludeKey.id === sn.container.id
-    ) {
-      continue;
-    }
-    const pt = fullMapCoords[sn.container.id];
-    if (!pt) continue;
-    if (
-      Math.abs(wx - pt.x) <= CONTAINER_HIT_HALF_W &&
-      Math.abs(wy - pt.y) <= CONTAINER_HIT_HALF_H
-    ) {
-      return { kind: "container", id: sn.container.id };
-    }
-  }
-  for (const loc of projectedTopology.visibleLocations) {
-    if (excludeKey?.kind === "location" && excludeKey.id === loc.id) {
-      continue;
-    }
-    const pt = fullMapCoords[loc.id];
-    if (!pt) continue;
-    const radius = loc.is_hub ? 20 : 23;
-    if (Math.hypot(wx - pt.x, wy - pt.y) <= radius) {
-      return { kind: "location", id: loc.id };
-    }
-  }
-  return null;
-}
-
-/**
- * Hit-test compass port dots (on both location nodes and container supernode perimeters)
- * before falling back to card/node body hits (which carry no explicit slot).
- */
-export function hitTestTopologyPortAt(
-  wx: number,
-  wy: number,
-  projectedTopology: Pick<ProjectedDepthTopology, "visibleSupernodes" | "visibleLocations">,
-  fullMapCoords: Record<string, { x: number; y: number }>,
-  excludeKind: "location" | "container",
-  excludeId: string,
-  portHitRadius: number = PORT_HIT_RADIUS
-): { kind: "location" | "container"; id: string; slot?: CompassDirection } | null {
-  const hitRadius = portHitRadius + 1;
-  for (const loc of projectedTopology.visibleLocations) {
-    if (excludeKind === "location" && loc.id === excludeId) continue;
-    const pt = fullMapCoords[loc.id];
-    if (!pt) continue;
-    for (const slot of COMPASS_ORDER) {
-      const a = COMPASS_ANGLES[slot];
-      const px = pt.x + Math.cos(a) * LOCATION_PORT_RADIUS;
-      const py = pt.y + Math.sin(a) * LOCATION_PORT_RADIUS;
-      if (Math.hypot(wx - px, wy - py) <= hitRadius) {
-        return { kind: "location", id: loc.id, slot };
-      }
-    }
-  }
-  for (const sn of projectedTopology.visibleSupernodes) {
-    if (excludeKind === "container" && sn.container.id === excludeId) continue;
-    const pt = fullMapCoords[sn.container.id];
-    if (!pt) continue;
-    for (const slot of COMPASS_ORDER) {
-      const portPt = getContainerPortPoint(pt, COMPASS_ANGLES[slot]);
-      if (Math.hypot(wx - portPt.x, wy - portPt.y) <= hitRadius) {
-        return { kind: "container", id: sn.container.id, slot };
-      }
-    }
-  }
-  const bodyHit = hitTestTopologyNodeAt(wx, wy, projectedTopology, fullMapCoords, {
-    kind: excludeKind,
-    id: excludeId,
-  });
-  return bodyHit ? { kind: bodyHit.kind, id: bodyHit.id } : null;
-}
-
-/**
- * Hit-test the 8 compass ports on a single location node during slot reassignment.
- * Picks the closest matching port within `portHitRadius + 1` and flags whether it is
- * already occupied by another outgoing link.
- */
-export function hitTestSameLocationPortAt(
-  wx: number,
-  wy: number,
-  center: { x: number; y: number } | undefined,
-  occupiedSlots: Set<CompassDirection>,
-  fromSlot: CompassDirection,
-  portHitRadius: number = PORT_HIT_RADIUS
-): { slot: CompassDirection; blocked: boolean } | null {
-  if (!center) return null;
-  const hitRadius = portHitRadius + 1;
-  let bestSlot: CompassDirection | null = null;
-  let bestDist = Infinity;
-  for (const slot of COMPASS_ORDER) {
-    const a = COMPASS_ANGLES[slot];
-    const px = center.x + Math.cos(a) * LOCATION_PORT_RADIUS;
-    const py = center.y + Math.sin(a) * LOCATION_PORT_RADIUS;
-    const d = Math.hypot(wx - px, wy - py);
-    if (d <= hitRadius && d < bestDist) {
-      bestDist = d;
-      bestSlot = slot;
-    }
-  }
-  if (!bestSlot) return null;
-  return {
-    slot: bestSlot,
-    blocked: bestSlot !== fromSlot && occupiedSlots.has(bestSlot),
-  };
-}
-
-/** Persist a discrete open-canvas node drop with undo support when coordinates changed. */
-export function commitCanvasDropCoordinates(params: {
-  kind: "location" | "container";
-  id: string;
-  x: number;
-  y: number;
-  locationMap: Map<string, LocationNode>;
-  containerMap: Map<string, LocationContainer>;
-  patchLocation: (
-    locId: string,
-    patch: Partial<LocationNode>,
-    pushUndo?: boolean
-  ) => void;
-  patchContainer: (
-    contId: string,
-    patch: Partial<LocationContainer>,
-    pushUndo?: boolean
-  ) => void;
-}): boolean {
-  const {
-    kind,
-    id,
-    x,
-    y,
-    locationMap,
-    containerMap,
-    patchLocation,
-    patchContainer,
-  } = params;
-  const prev =
-    kind === "location" ? locationMap.get(id) : containerMap.get(id);
-  if (prev && prev.ui_x === x && prev.ui_y === y) {
-    return false;
-  }
-  if (kind === "location") {
-    patchLocation(id, { ui_x: x, ui_y: y }, true);
-  } else {
-    patchContainer(id, { ui_x: x, ui_y: y }, true);
-  }
-  return true;
-}
 
 export interface UseTopologyPointerDragParams {
   nodeDrag: NodeDragState | null;
@@ -208,6 +61,8 @@ export interface UseTopologyPointerDragParams {
   currentContainerId: string | null;
   workingContainers: LocationContainer[];
   workingLocations: LocationNode[];
+  workingEdges?: LocationEdge[];
+  selectedEdgeId?: string | null;
   mode: "editor" | "campaign";
   propContainers: LocationContainer[];
   propLocations: LocationNode[];
@@ -266,6 +121,8 @@ export function useTopologyPointerDrag({
   currentContainerId,
   workingContainers,
   workingLocations,
+  workingEdges = [],
+  selectedEdgeId = null,
   mode,
   propContainers,
   propLocations,
@@ -418,6 +275,34 @@ export function useTopologyPointerDrag({
           portReassignDrag.pointerType === "touch"
             ? PORT_TOUCH_HIT_RADIUS
             : PORT_HIT_RADIUS;
+        const locCenter = fullMapCoords[portReassignDrag.locationId];
+        if (
+          locCenter &&
+          Math.hypot(wpt.x - locCenter.x, wpt.y - locCenter.y) >
+            LOCATION_PORT_RADIUS + 18
+        ) {
+          const portHit = hitTestPortAt(
+            wpt.x,
+            wpt.y,
+            "location",
+            portReassignDrag.locationId,
+            hitRadius
+          );
+          setPortReassignDrag(null);
+          setLinkDrag({
+            sourceKind: "location",
+            sourceId: portReassignDrag.locationId,
+            sourceSlot: portReassignDrag.fromSlot,
+            pointerId: portReassignDrag.pointerId,
+            pointerType: portReassignDrag.pointerType,
+            startX: portReassignDrag.startX,
+            startY: portReassignDrag.startY,
+            currX: wpt.x,
+            currY: wpt.y,
+            hoverTarget: portHit,
+          });
+          return;
+        }
         const occupied =
           occupiedSlotsByLocId?.get(portReassignDrag.locationId) ??
           new Set<CompassDirection>();
@@ -589,9 +474,31 @@ export function useTopologyPointerDrag({
             explicitTargetSlot: dropTarget.slot,
           });
         } else if (
-          Math.hypot(linkDrag.currX - linkDrag.startX, linkDrag.currY - linkDrag.startY) >
+          Math.hypot(linkDrag.currX - linkDrag.startX, linkDrag.currY - linkDrag.startY) <=
           14
         ) {
+          if (linkDrag.sourceKind === "location") {
+            const sortedSlotEdges = getSortedOutgoingEdgesOnSlot(
+              linkDrag.sourceId,
+              linkDrag.sourceSlot,
+              workingEdges,
+              locationMap
+            );
+            if (sortedSlotEdges.length >= 2) {
+              const next = advanceCycleSlotEdge(
+                sortedSlotEdges,
+                selectedEdgeId,
+                locationMap
+              );
+              if (next) {
+                onSelectEdgePair?.(next.edge.id);
+                setStatusNotice(
+                  `Selected link ${next.index + 1}/${sortedSlotEdges.length} on ${linkDrag.sourceSlot} (${next.destName}).`
+                );
+              }
+            }
+          }
+        } else {
           const srcLoc =
             linkDrag.sourceKind === "location"
               ? locationMap.get(linkDrag.sourceId)
@@ -644,6 +551,34 @@ export function useTopologyPointerDrag({
           portReassignDrag.pointerType === "touch"
             ? PORT_TOUCH_HIT_RADIUS
             : PORT_HIT_RADIUS;
+        const locCenter = fullMapCoords[portReassignDrag.locationId];
+        if (
+          locCenter &&
+          Math.hypot(wpt.x - locCenter.x, wpt.y - locCenter.y) >
+            LOCATION_PORT_RADIUS + 18
+        ) {
+          const portHit = hitTestPortAt(
+            wpt.x,
+            wpt.y,
+            "location",
+            portReassignDrag.locationId,
+            hitRadius
+          );
+          setPortReassignDrag(null);
+          setLinkDrag({
+            sourceKind: "location",
+            sourceId: portReassignDrag.locationId,
+            sourceSlot: portReassignDrag.fromSlot,
+            pointerId: portReassignDrag.pointerId,
+            pointerType: portReassignDrag.pointerType,
+            startX: portReassignDrag.startX,
+            startY: portReassignDrag.startY,
+            currX: wpt.x,
+            currY: wpt.y,
+            hoverTarget: portHit,
+          });
+          return;
+        }
         const occupied =
           occupiedSlotsByLocId?.get(portReassignDrag.locationId) ??
           new Set<CompassDirection>();
@@ -655,14 +590,8 @@ export function useTopologyPointerDrag({
           portReassignDrag.fromSlot,
           hitRadius
         );
-        if (hit) {
-          if (hit.blocked) {
-            setStatusNotice(
-              `Port ${hit.slot} is already occupied — drop on an empty port.`
-            );
-          } else if (hit.slot !== portReassignDrag.fromSlot) {
-            onReassignEdgeSlot?.(portReassignDrag.edgeId, hit.slot);
-          }
+        if (hit && hit.slot !== portReassignDrag.fromSlot) {
+          onReassignEdgeSlot?.(portReassignDrag.edgeId, hit.slot);
         }
         setPortReassignDrag(null);
       }
@@ -720,6 +649,8 @@ export function useTopologyPointerDrag({
     currentContainerId,
     workingContainers,
     workingLocations,
+    workingEdges,
+    selectedEdgeId,
     mode,
     propContainers,
     propLocations,

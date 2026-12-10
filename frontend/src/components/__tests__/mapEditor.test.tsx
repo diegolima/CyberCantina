@@ -35,12 +35,10 @@ import {
   GroupIntoContainerModal,
   MapContextMenu,
   MapIconBrowserModal,
-  PassageHubCollisionModal,
   StandaloneContainerCreateModal,
 } from "../map/MapDialogs";
 import {
   CONTAINER_CARD_HALF_W,
-  HUB_RADIUS,
   LOCATION_TILE_HALF,
   clampZoom,
   computeDistanceBadgeWidth,
@@ -148,7 +146,6 @@ function makeRichWorldFixture() {
       description: "Sub-bass thumps across neon booths.",
       environmental_tags: ["neon", "crowd"],
       is_starting_location: true,
-      is_hub: false,
       is_visited: true,
       icon: "beer",
       ui_x: 0,
@@ -164,7 +161,6 @@ function makeRichWorldFixture() {
       description: "Wet concrete crossroads under highway pylons.",
       environmental_tags: ["rain"],
       is_starting_location: false,
-      is_hub: true,
       is_visited: false,
       icon: "git-branch",
       ui_x: 200,
@@ -180,7 +176,6 @@ function makeRichWorldFixture() {
       description: "Sodium lamps glow over rusting cargo barges.",
       environmental_tags: ["fog"],
       is_starting_location: false,
-      is_hub: false,
       is_visited: false,
       icon: "anchor",
     },
@@ -401,7 +396,6 @@ describe("Interactive Map Editor & Mini-Map", () => {
 
   it("resolves map icon defaults and overrides cleanly", () => {
     expect(getDefaultMapIconKey("location")).toBe("map-pin");
-    expect(getDefaultMapIconKey("hub")).toBe("git-branch");
     expect(getDefaultMapIconKey("container", 1)).toBe("building-2");
     expect(getDefaultMapIconKey("container", 2)).toBe("map");
     expect(getDefaultMapIconKey("container", 4)).toBe("globe-2");
@@ -550,36 +544,13 @@ describe("Interactive Map Editor & Mini-Map", () => {
       />
     );
     expect(viewHtml).toContain("+ Location");
-    expect(viewHtml).toContain("+ Passage Hub");
+    expect(viewHtml).not.toContain("+ Passage Hub");
     expect(viewHtml).toContain("+ Container");
     expect(viewHtml).toContain("1 Unlinked Node");
     expect(viewHtml).toContain("Save Map");
     expect(viewHtml).toContain("disabled=\"\"");
 
     // Dialogs SSR verification
-    const hubDlgHtml = renderToStaticMarkup(
-      <PassageHubCollisionModal
-        state={{
-          sourceNodeId: "loc_foyer",
-          sourceName: "Main Floor",
-          sourceSlot: "E",
-          targetNodeId: "loc_street",
-          targetName: "Harbor Pier",
-          targetSlot: "W",
-          collidingSide: "source",
-          occupiedByName: "Canal Junction",
-          suggestedHubName: "Main Floor — Junction",
-          distanceMeters: 100,
-          x: 50,
-          y: 0,
-        }}
-        onCancel={() => {}}
-        onConfirm={() => {}}
-      />
-    );
-    expect(hubDlgHtml).toContain("Create Passage Hub to Share Exit?");
-    expect(hubDlgHtml).toContain("Decline (Cancel Link)");
-
     const emptyDlgHtml = renderToStaticMarkup(
       <EmptyCanvasCreateModal
         state={{
@@ -596,7 +567,8 @@ describe("Interactive Map Editor & Mini-Map", () => {
         onCreate={() => {}}
       />
     );
-    expect(emptyDlgHtml).toContain("Passage Hub");
+    expect(emptyDlgHtml).not.toContain("Passage Hub");
+    expect(emptyDlgHtml).toContain("Location");
     expect(emptyDlgHtml).toContain("Container");
 
     const groupDlgHtml = renderToStaticMarkup(
@@ -718,7 +690,8 @@ describe("Interactive Map Editor & Mini-Map", () => {
     );
     expect(inspectorHtml).toContain("L1 · Afterlife C");
     expect(inspectorHtml).toContain("[Watson Distr");
-    expect(inspectorHtml).toContain("<polygon");
+    expect(inspectorHtml).toContain("Canal Junction");
+    expect(inspectorHtml).not.toContain(">HUB<");
     expect(inspectorHtml).toContain("Portal");
     expect(inspectorHtml).toContain('viewBox="0 0 330 236"');
     expect(inspectorHtml).toContain('maskUnits="userSpaceOnUse"');
@@ -822,7 +795,6 @@ describe("Interactive Map Editor & Mini-Map", () => {
         world_id: "world_1",
         container_id: "cont_club",
         is_entry_exit: false,
-        is_hub: true,
         name: "Dance Floor",
         summary: "Central hub",
         description: "Pulsing neon.",
@@ -904,7 +876,7 @@ describe("Interactive Map Editor & Mini-Map", () => {
     );
     expect(mixedHtml).toContain('stroke="#d97706"');
     expect(mixedHtml).toContain('stroke="#0891b2"');
-    expect(mixedHtml).toContain('stroke="#a855f7"');
+    expect(mixedHtml).not.toContain('stroke="#a855f7"');
     expect(mixedHtml).toContain("[Outside]");
     expect(mixedHtml).toContain('stroke="#fbbf24" stroke-width="1.75"');
     expect(mixedHtml).toContain('stroke-width="28" stroke-linecap="round"');
@@ -1114,12 +1086,6 @@ describe("Interactive Map Editor & Mini-Map", () => {
     const diagLoc = computeRayShapeExitDistance(100, 100, { kind: "location" });
     expect(diagLoc).toBeGreaterThan(LOCATION_TILE_HALF);
     expect(diagLoc).toBeLessThan(LOCATION_TILE_HALF * Math.SQRT2);
-
-    // Hub octagon apothem vs vertex
-    expect(computeRayShapeExitDistance(100, 0, { kind: "hub" })).toBeCloseTo(
-      HUB_RADIUS * Math.cos(Math.PI / 8),
-      4
-    );
 
     // Container card horizontal exit
     expect(computeRayShapeExitDistance(100, 0, { kind: "container" })).toBeCloseTo(
@@ -1670,7 +1636,7 @@ describe("Interactive Map Editor & Mini-Map", () => {
     expect(inferMapIconKey({ kind: "location", name: "New Location 4" })).toBe(
       "map-pin"
     );
-    expect(inferMapIconKey({ kind: "hub", name: "Junction 2" })).toBe(
+    expect(inferMapIconKey({ kind: "location", name: "North Branch Junction" })).toBe(
       "git-branch"
     );
 
@@ -1798,21 +1764,19 @@ describe("Interactive Map Editor & Mini-Map", () => {
       "tombstone"
     );
 
-    // 2. Nearest-free Auto target slot resolution + explicit override & collision check
+    // 2. Opposite Auto target slot resolution with direct multi-edge port sharing
     const freeRes = resolveAutoTargetSlot("E", new Set());
     expect(freeRes).toEqual({ slot: "W", collides: false, isFallback: false });
 
-    const fallbackRes = resolveAutoTargetSlot("E", new Set(["W"]));
-    expect(fallbackRes.collides).toBe(false);
-    expect(fallbackRes.isFallback).toBe(true);
-    expect(["NW", "SW"]).toContain(fallbackRes.slot);
+    const sharedRes = resolveAutoTargetSlot("E", new Set(["W"]));
+    expect(sharedRes).toEqual({ slot: "W", collides: false, isFallback: false });
 
     const fullOccupied = new Set(COMPASS_ORDER);
     const fullAutoRes = resolveAutoTargetSlot("E", fullOccupied);
-    expect(fullAutoRes).toEqual({ slot: "W", collides: true, isFallback: false });
+    expect(fullAutoRes).toEqual({ slot: "W", collides: false, isFallback: false });
 
-    const explicitColliding = resolveAutoTargetSlot("E", new Set(["N"]), "N");
-    expect(explicitColliding).toEqual({ slot: "N", collides: true, isFallback: false });
+    const explicitShared = resolveAutoTargetSlot("E", new Set(["N"]), "N");
+    expect(explicitShared).toEqual({ slot: "N", collides: false, isFallback: false });
 
     // 3. Reverse edge honors explicit/resolved targetDirection instead of hardcoding OPPOSITE_COMPASS
     const builtPair = buildBidirectionalEdgePair({
@@ -1900,8 +1864,9 @@ describe("Interactive Map Editor & Mini-Map", () => {
       />
     );
     expect(edgeSelectorHtml).toContain("Target Edge on");
-    expect(edgeSelectorHtml).toContain("Auto (");
-    expect(edgeSelectorHtml).toContain("nearest free compass port");
+    expect(edgeSelectorHtml).toContain("Auto (W)");
+    expect(edgeSelectorHtml).toContain("Shares port");
+    expect(edgeSelectorHtml).toContain("Old Dock");
 
     const portalModalHtml = renderToStaticMarkup(
       <PortalPromotionModal

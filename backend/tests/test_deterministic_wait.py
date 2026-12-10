@@ -359,7 +359,6 @@ async def test_target_world_timestamp_validation_errors(
                     summary="Stone hall.",
                     description="Echoing hall.",
                     is_starting_location=True,
-                    is_hub=True,
                 )
             ],
             global_rules=WorldGlobalRules(
@@ -478,7 +477,6 @@ async def test_custom_calendar_wait_locks_elapsed_without_stacking_suffix(
                 summary="Stone hall.",
                 description="Echoing hall.",
                 is_starting_location=True,
-                is_hub=True,
             )
         ],
         global_rules=WorldGlobalRules(

@@ -129,7 +129,6 @@ def _world_payload_differs(
                     list(loc.environmental_tags or []),
                     bool(loc.is_starting_location),
                     bool(getattr(loc, "is_character_starting_location", False)) and not bool(loc.is_starting_location),
-                    bool(loc.is_hub),
                     loc.starting_message or "",
                     loc.ui_x,
                     loc.ui_y,

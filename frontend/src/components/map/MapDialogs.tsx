@@ -1,10 +1,4 @@
 export {
-  PassageHubCollisionModal,
-  type PassageHubCollisionModalProps,
-  type PassageHubCollisionState,
-} from "./dialogs/PassageHubCollisionModal";
-
-export {
   EmptyCanvasCreateModal,
   type EmptyCanvasCreateModalProps,
   type EmptyCanvasLinkState,

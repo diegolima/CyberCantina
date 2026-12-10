@@ -82,7 +82,11 @@ def _normalize_topology(draft: Any) -> Any:
         preferred = normalize_compass_direction(
             edge.compass_direction, edge.direction_label
         )
-        cdir = pick_available_compass_direction(preferred, occ)
+        cdir = (
+            preferred
+            if getattr(edge, "compass_direction", None)
+            else pick_available_compass_direction(preferred, occ)
+        )
         occ.add(cdir)
         edge.compass_direction = cdir
     return draft
@@ -149,7 +153,6 @@ def _fallback_world_expansion(seed: WorldWizardSeed) -> WorldWizardDraft:
                 ),
                 environmental_tags=["ambient lighting", "central counter", "vantage point"],
                 is_starting_location=True,
-                is_hub=False,
                 starting_message=(
                     f"The heavy threshold of {hub_name} gives way to the ambient warmth and low chatter of {seed.name}. "
                     f"{seed.core_premise} Outside, the elements press against the reinforced glass, while the steady rhythm "
@@ -314,7 +317,6 @@ def _fallback_map_reimagine(req: WorldMapReimagineRequest) -> WorldMapDraft:
             ),
             environmental_tags=["central", "re-imagined", "arrival"],
             is_starting_location=True,
-            is_hub=True,
         ),
         LocationNodeDraft(
             key="reimagined_sector_alpha",

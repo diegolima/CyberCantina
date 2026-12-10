@@ -94,8 +94,9 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                     isGhost,
                   }) => {
                   const isPortPreviewed = Boolean(
-                    activePortPreview?.edgePairKey &&
-                      activePortPreview.edgePairKey === pairKey
+                    activePortPreview &&
+                      (activePortPreview.edgePairKeys?.includes(pairKey) ||
+                        activePortPreview.edgePairKey === pairKey)
                   );
                   const lineStroke = isPortPreviewed
                     ? "#fbbf24"
@@ -305,8 +306,9 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                       return null;
                     }
                     const isPortPreviewed = Boolean(
-                      activePortPreview?.edgePairKey &&
-                        activePortPreview.edgePairKey === pairKey
+                      activePortPreview &&
+                        (activePortPreview.edgePairKeys?.includes(pairKey) ||
+                          activePortPreview.edgePairKey === pairKey)
                     );
                     const badgeStroke = isPortPreviewed
                       ? "#fbbf24"

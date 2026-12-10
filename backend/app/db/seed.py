@@ -612,10 +612,10 @@ def _populate_green_lie_world_rows(
             INSERT INTO location_nodes (
                 id, world_id, created_at_turn_id, superseded_at_turn_id, container_id,
                 is_entry_exit, name, summary, description, environmental_tags_json,
-                is_starting_location, is_character_starting_location, is_hub, starting_message, ui_x, ui_y, icon,
+                is_starting_location, is_character_starting_location, starting_message, ui_x, ui_y, icon,
                 anchor_location_id, image_media_id
             )
-            VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_loc_id,
@@ -632,7 +632,6 @@ def _populate_green_lie_world_rows(
                     if loc.get("is_starting_location")
                     else (1 if loc.get("is_character_starting_location") else 0)
                 ),
-                1 if loc.get("is_hub") else 0,
                 str(loc.get("starting_message") or ""),
                 loc.get("ui_x"),
                 loc.get("ui_y"),

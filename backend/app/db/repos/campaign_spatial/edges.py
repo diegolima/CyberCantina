@@ -206,7 +206,7 @@ class CampaignEdgesMixin:
         if distance_meters is None:
             if from_loc.container_id and from_loc.container_id == to_loc.container_id:
                 resolved_meters = DEFAULT_INTERIOR_DISTANCE_METERS
-            elif from_loc.container_id != to_loc.container_id or from_loc.is_hub or to_loc.is_hub:
+            elif from_loc.container_id != to_loc.container_id:
                 resolved_meters = DEFAULT_EXTERIOR_DISTANCE_METERS
             else:
                 resolved_meters = DEFAULT_FALLBACK_DISTANCE_METERS

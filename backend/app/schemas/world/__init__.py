@@ -59,7 +59,6 @@ from app.schemas.world.edges_and_directions import (
     normalize_and_validate_entity_tags,
     COMPASS_DIRECTIONS,
     OPPOSITE_COMPASS,
-    COMPASS_PASSAGE_NAMES,
     normalize_compass_direction,
     pick_available_compass_direction,
 )
@@ -190,7 +189,6 @@ __all__ = [
     "normalize_and_validate_entity_tags",
     "COMPASS_DIRECTIONS",
     "OPPOSITE_COMPASS",
-    "COMPASS_PASSAGE_NAMES",
     "normalize_compass_direction",
     "pick_available_compass_direction",
     "WorldGlobalRules",

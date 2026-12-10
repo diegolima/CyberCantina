@@ -318,7 +318,6 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
                 environmental_tags: ["hub", "central", "open"],
                 is_starting_location: true,
                 is_character_starting_location: false,
-                is_hub: false,
               })
             }
           >

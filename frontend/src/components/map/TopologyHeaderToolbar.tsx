@@ -331,22 +331,16 @@ export const TopologyHeaderToolbar: React.FC<TopologyHeaderToolbarProps> = ({
                           className={`map-search-badge map-search-badge--${
                             match.kind === "container"
                               ? "container"
-                              : match.isHub
-                              ? "hub"
                               : "location"
                           }`}
                           title={
                             match.kind === "container"
                               ? match.depthLabel
-                              : match.isHub
-                              ? "Transit Hub"
                               : "Location"
                           }
                         >
                           {match.kind === "container"
                             ? `L${match.containerDepth}`
-                            : match.isHub
-                            ? "Hub"
                             : "Location"}
                         </span>
                       </span>

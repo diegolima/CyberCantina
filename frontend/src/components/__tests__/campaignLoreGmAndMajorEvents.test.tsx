@@ -75,7 +75,6 @@ function makeFixture() {
     description: "Cobblestones ringed by arcades.",
     environmental_tags: ["cobblestone"],
     is_starting_location: true,
-    is_hub: true,
     is_visited: true,
     lore_nodes: [publicLore, secretLore],
   };
@@ -395,7 +394,7 @@ describe("Campaign Lore GM Mode, Secret Discovery & Major Events (v0.31.0)", () 
     expect(codexRevealedHtml).toContain("Discovered");
   });
 
-  it("unlocks visited location narrative fields in MapDetailsDrawer when GM Mode is ON while keeping Passage Hub locked", () => {
+  it("unlocks visited location narrative fields in MapDetailsDrawer when GM Mode is ON", () => {
     const { loc, container } = makeFixture();
     const lockedHtml = ReactDOMServer.renderToStaticMarkup(
       <MapDetailsDrawer

@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Anchor,
   DoorOpen,
-  GitBranch,
   Lock,
   RotateCcw,
   UserCheck,
@@ -66,7 +65,7 @@ export interface LocationInspectorFormProps {
   onOpenIconBrowser?: (req: {
     targetKind: "location" | "container";
     targetId: string;
-    kind: "location" | "hub" | "container";
+    kind: "location" | "container";
     depth?: 1 | 2 | 3 | 4;
     currentIconKey?: string | null;
     name?: string;
@@ -129,7 +128,7 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
     selectedLocation.ui_x != null && selectedLocation.ui_y != null;
   const LocIcon = resolveMapIconComponent(
     selectedLocation.icon,
-    selectedLocation.is_hub ? "hub" : "location"
+    "location"
   );
 
   return (
@@ -178,19 +177,6 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
               ? "Starting Hub"
               : "Location (L0)"}
           </span>
-
-          {selectedLocation.is_hub && (
-            <span
-              className="badge"
-              style={{
-                fontSize: "0.62rem",
-                color: "#c084fc",
-                borderColor: "rgba(168, 85, 247, 0.45)",
-              }}
-            >
-              <GitBranch size={10} style={{ marginRight: 3 }} /> Passage Hub
-            </span>
-          )}
 
           {(mode === "editor" || unlockLore) &&
             Boolean(selectedLocation.is_character_starting_location) &&
@@ -285,7 +271,7 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
         <label style={{ fontSize: "0.71rem" }}>Location Icon (Cosmetic)</label>
         <MapIconPicker
           currentIconKey={selectedLocation.icon}
-          kind={selectedLocation.is_hub ? "hub" : "location"}
+          kind="location"
           genre={worldContext?.genre}
           elementName={selectedLocation.name}
           elementTags={selectedLocation.environmental_tags}
@@ -300,7 +286,7 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
                   onOpenIconBrowser({
                     targetKind: "location",
                     targetId: selectedLocation.id,
-                    kind: selectedLocation.is_hub ? "hub" : "location",
+                    kind: "location",
                     currentIconKey: selectedLocation.icon,
                     name: selectedLocation.name,
                     tags: selectedLocation.environmental_tags,
@@ -501,27 +487,6 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
 
       {/* Role toggles */}
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <label
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 5,
-            fontSize: "0.72rem",
-            cursor: isLocStructuralLocked ? "not-allowed" : "pointer",
-            color: selectedLocation.is_hub ? "#c084fc" : "var(--text-secondary)",
-          }}
-        >
-          <input
-            type="checkbox"
-            disabled={isLocStructuralLocked}
-            checked={Boolean(selectedLocation.is_hub)}
-            onChange={(e) =>
-              onPatchLocation(selectedLocation.id, { is_hub: e.target.checked })
-            }
-          />
-          Passage Hub
-        </label>
-
         {selectedLocation.container_id && (
           <label
             style={{

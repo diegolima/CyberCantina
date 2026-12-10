@@ -56,7 +56,6 @@ function makeLinksFixture() {
       description: "High glass roof.",
       environmental_tags: [],
       is_starting_location: true,
-      is_hub: true,
     },
     {
       id: "loc_bog",
@@ -450,7 +449,7 @@ describe("v0.37.0 First-Class Map Links", () => {
     expect(gmRevealedHtml).toContain("Re-hide Secret Link");
   });
 
-  it("reassigns a single edge's compass slot to an empty port without touching reciprocal or allowing collisions", () => {
+  it("reassigns a single edge's compass slot onto empty or shared ports without touching reciprocal", () => {
     const { edges } = makeLinksFixture();
     // Move e_bog_fwd (loc_atrium -> loc_bog) from E to NE
     const moved = reassignEdgeCompassSlot(edges, "e_bog_fwd", "NE");
@@ -461,10 +460,11 @@ describe("v0.37.0 First-Class Map Links", () => {
     // Reciprocal end on loc_bog stays local/untouched
     expect(untouchedRev?.compass_direction).toBe("W");
 
-    // Attempting to move e_bog_fwd onto S (occupied by e_sec_fwd on loc_atrium) is blocked
-    const blocked = reassignEdgeCompassSlot(edges, "e_bog_fwd", "S");
-    expect(blocked.changed).toBe(false);
-    expect(blocked.reason).toContain("Port S is already occupied");
+    // Moving e_bog_fwd onto S (already used by e_sec_fwd on loc_atrium) is allowed (multi-edge port sharing)
+    const shared = reassignEdgeCompassSlot(edges, "e_bog_fwd", "S");
+    expect(shared.changed).toBe(true);
+    expect(shared.edges.find((e) => e.id === "e_bog_fwd")?.compass_direction).toBe("S");
+    expect(shared.reason).toBeUndefined();
 
     // Moving to its own slot is a no-op
     const same = reassignEdgeCompassSlot(edges, "e_bog_fwd", "E");
@@ -472,7 +472,7 @@ describe("v0.37.0 First-Class Map Links", () => {
     expect(same.reason).toBeUndefined();
   });
 
-  it("hit-tests same-location compass ports accurately for empty, occupied, and origin slots", () => {
+  it("hit-tests same-location compass ports without blocking occupied slots", () => {
     const center = { x: 100, y: 100 };
     const occupied = new Set<CompassDirection>(["E", "S"]);
 
@@ -487,7 +487,7 @@ describe("v0.37.0 First-Class Map Links", () => {
     const sY = center.y + Math.sin(COMPASS_ANGLES.S) * LOCATION_PORT_RADIUS;
     expect(hitTestSameLocationPortAt(sX, sY, center, occupied, "E")).toEqual({
       slot: "S",
-      blocked: true,
+      blocked: false,
     });
 
     const eX = center.x + Math.cos(COMPASS_ANGLES.E) * LOCATION_PORT_RADIUS;
@@ -501,7 +501,7 @@ describe("v0.37.0 First-Class Map Links", () => {
     expect(hitTestSameLocationPortAt(250, 250, center, occupied, "E")).toBeNull();
   });
 
-  it("resolves opposite-end port connection previews across direct locations, container supernodes, and ghost nodes", () => {
+  it("resolves opposite-end port connection previews across direct locations, container supernodes, ghost nodes, and multi-edge ports", () => {
     const { containers, locations, edges } = makeLinksFixture();
     const locationMap = new Map(locations.map((l) => [l.id, l]));
 
@@ -528,6 +528,19 @@ describe("v0.37.0 First-Class Map Links", () => {
     expect(directPreview?.targetSlot).toBe("W");
     expect(directPreview?.edgePairKey).toBe("loc_atrium<->loc_bog");
     expect(directPreview?.tooltipText).toBe("E → Mire Boardwalk (W)");
+
+    // Multi-edge preview: sharing slot E on loc_atrium with another location returns all edgePairKeys & tooltip
+    const sharedEdges = reassignEdgeCompassSlot(edges, "e_sec_fwd", "E").edges;
+    const multiPreview = resolvePortConnectionPreview({
+      locationId: "loc_atrium",
+      slot: "E",
+      edges: sharedEdges,
+      projectedTopology: rootProj,
+      locationMap,
+    });
+    expect(multiPreview?.edgeIds?.length).toBe(2);
+    expect(multiPreview?.edgePairKeys?.length).toBe(2);
+    expect(multiPreview?.tooltipText).toContain("E (2) →");
 
     // 2. Root view: loc_atrium (S) -> loc_platform (inside cont_station supernode)
     const supernodePreview = resolvePortConnectionPreview({
@@ -715,8 +728,8 @@ describe("v0.37.0 First-Class Map Links", () => {
     expect(html).toContain('data-testid="link-compass-reciprocal"');
     expect(html).toContain('aria-label="Exit on Grand Atrium: E"');
     expect(html).toContain('aria-label="Exit on Mire Boardwalk: W"');
-    expect(html).toContain('title="N — occupied by Hidden Archive"');
-    expect(html).toContain('title="S — occupied by Mag-Lev Platform"');
+    expect(html).toContain('title="N — also links to Hidden Archive (click to share port)"');
+    expect(html).toContain('title="S — also links to Mag-Lev Platform (click to share port)"');
     expect(html).toContain('title="NE — move port here"');
   });
 });

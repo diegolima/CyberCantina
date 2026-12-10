@@ -482,7 +482,6 @@ def test_campaign_map_editing_invariants_and_branch_safety(
         name="Sector Crossing",
         summary="Passage hub.",
         description="Covered intersection.",
-        is_hub=True,
         icon="git-branch",
         ui_x=400.0,
         ui_y=200.0,
@@ -534,7 +533,7 @@ def test_campaign_map_editing_invariants_and_branch_safety(
     assert by_id1[start_loc.id]["is_visited"] is True
     assert by_id1[alley_loc.id]["name"] == "Quiet Back Alley"
     assert by_id1[alley_loc.id]["is_visited"] is False
-    hub_saved = next(l for l in bundle1["visible_locations"] if l["is_hub"])
+    hub_saved = next(l for l in bundle1["visible_locations"] if l["id"] != start_loc.id and l["id"] != alley_loc.id and l["name"] == "Sector Crossing")
     assert hub_saved["is_visited"] is False
 
     # Base world must remain completely untouched

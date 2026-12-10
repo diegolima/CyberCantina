@@ -159,7 +159,7 @@ def _seed_hub_plaza_vault_world(repo: CantinaRepository, owner_id: str) -> tuple
             starting_timestamp="2084-06-15 08:00",
         ),
         locations=[
-            LocationNodeDraft(key="hub", name="Neon Hub", summary="Hub", description="Hub.", is_starting_location=True, is_hub=True),
+            LocationNodeDraft(key="hub", name="Neon Hub", summary="Hub", description="Hub.", is_starting_location=True),
             LocationNodeDraft(key="plaza", name="Market Plaza", summary="Plaza", description="Plaza.", is_character_starting_location=True),
             LocationNodeDraft(key="vault", name="Secret Vault", summary="Vault", description="Vault.", is_character_starting_location=False),
         ],

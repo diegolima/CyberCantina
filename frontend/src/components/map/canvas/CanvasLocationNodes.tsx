@@ -14,8 +14,8 @@ import {
 import { CanvasPresenceBadge } from "./CanvasPresenceBadge";
 import type { MapContextMenuState } from "../MapDialogs";
 import { resolveMapIconComponent } from "../mapIcons";
+import { advanceCycleSlotEdge } from "../multiEdgeSlots";
 import {
-  HUB_RADIUS,
   LOCATION_HOVER_RADIUS,
   LOCATION_PORT_RADIUS,
   LOCATION_TILE_HALF,
@@ -60,7 +60,7 @@ export interface CanvasLocationNodesProps {
   isPanning: boolean;
   isMutatingLocked: boolean;
   occupiedSlotsByLocId: Map<string, Set<CompassDirection>>;
-  outgoingEdgeByLocSlot: Map<string, LocationEdge>;
+  outgoingEdgeByLocSlot: Map<string, LocationEdge[]>;
   armedTouchPort: ArmedTouchPortState | null;
   setArmedTouchPort: React.Dispatch<React.SetStateAction<ArmedTouchPortState | null>>;
   hoveredPort: HoveredPortState | null;
@@ -82,6 +82,8 @@ export interface CanvasLocationNodesProps {
   ) => void;
   onReassignEdgeSlot?: (edgeId: string, nextSlot: CompassDirection) => boolean | void;
   onSelectEdgePair?: (edgeId: string) => void;
+  selectedEdgeId?: string | null;
+  setStatusNotice?: React.Dispatch<React.SetStateAction<string | null>>;
   locationOccupantsById?: Record<string, MapOccupantItem[]>;
   externalFocusHighlight?: ExternalMapFocusHighlight | null;
   pickerMode?: boolean;
@@ -96,7 +98,8 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
   armedTouchPort, setArmedTouchPort, hoveredPort, setHoveredPort, isMobileViewport,
   portHitCircleRadius, pendingTapTargetRef, setNodeDrag, setLinkDrag, setPortReassignDrag,
   svgRef, viewportGroupRef, pan, zoom, viewBox, handleSvgContextMenu,
-  onReassignEdgeSlot, onSelectEdgePair, locationOccupantsById, externalFocusHighlight,
+  onReassignEdgeSlot, onSelectEdgePair, selectedEdgeId, setStatusNotice,
+  locationOccupantsById, externalFocusHighlight,
   pickerMode = false, onPickerLocationDoubleClick,
 }) => (
   <>
@@ -114,17 +117,19 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                 const isDropHover =
                   nodeDrag?.hoverTarget?.kind === "location" &&
                   nodeDrag.hoverTarget.id === loc.id;
-                const isPortPreviewTarget =
-                  activePortPreview?.targetKind === "location" &&
-                  activePortPreview.targetNodeId === loc.id;
-                const previewTargetSlot = isPortPreviewTarget
-                  ? activePortPreview.targetSlot
-                  : null;
-
-                const IconComp = resolveMapIconComponent(
-                  loc.icon,
-                  loc.is_hub ? "hub" : "location"
+                const isPortPreviewTarget = Boolean(
+                  activePortPreview &&
+                    (activePortPreview.targetNodeIds?.includes(loc.id) ||
+                      (activePortPreview.targetKind === "location" &&
+                        activePortPreview.targetNodeId === loc.id))
                 );
+                const previewTargetSlot =
+                  activePortPreview?.targetKind === "location" &&
+                  activePortPreview.targetNodeId === loc.id
+                    ? activePortPreview.targetSlot
+                    : null;
+
+                const IconComp = resolveMapIconComponent(loc.icon, "location");
 
                 const borderColor = isDropHover
                   ? nodeDrag!.hoverTarget!.valid
@@ -134,8 +139,6 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                   ? "#fbbf24"
                   : isAnchorOrStart
                   ? "#f59e0b"
-                  : loc.is_hub
-                  ? "#a855f7"
                   : isUnreachable
                   ? "#f59e0b"
                   : isSelected
@@ -146,16 +149,12 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
 
                 const fillColor = isAnchorOrStart
                   ? "rgba(245, 158, 11, 0.22)"
-                  : loc.is_hub
-                  ? "rgba(168, 85, 247, 0.22)"
                   : isNeighbor
                   ? "rgba(6, 182, 212, 0.16)"
                   : "#111827";
 
                 const iconStroke = isAnchorOrStart
                   ? "#fbbf24"
-                  : loc.is_hub
-                  ? "#e9d5ff"
                   : isSelected || isNeighbor
                   ? "#67e8f9"
                   : "#cbd5e1";
@@ -180,15 +179,6 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                 const isFocusHighlighted =
                   externalFocusHighlight?.kind === "location" &&
                   externalFocusHighlight.id === loc.id;
-
-                // Regular octagon points for Passage Hub
-                const hubPoints = Array.from({ length: 8 }, (_, k) => {
-                  const angle = (k * Math.PI) / 4 + Math.PI / 8;
-                  return `${(pt.x + Math.cos(angle) * HUB_RADIUS).toFixed(1)},${(
-                    pt.y +
-                    Math.sin(angle) * HUB_RADIUS
-                  ).toFixed(1)}`;
-                }).join(" ");
 
                 return (
                   <g
@@ -279,7 +269,7 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={loc.is_hub ? 25 : 27}
+                          r={27}
                           fill="none"
                           stroke="var(--accent-emerald)"
                           strokeWidth={2.2}
@@ -292,7 +282,7 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                         <circle
                           cx={pt.x}
                           cy={pt.y}
-                          r={loc.is_hub ? 22 : 24}
+                          r={24}
                           fill="none"
                           stroke={
                             isPortPreviewTarget
@@ -307,45 +297,31 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                         />
                       )}
 
-                      {/* Node Body: Opaque backing + Octagon Passage Hub OR Rounded Tile Location */}
-                      {loc.is_hub ? (
-                        <>
-                          <polygon points={hubPoints} fill="#0b0e14" />
-                          <polygon
-                            points={hubPoints}
-                            fill={fillColor}
-                            stroke={borderColor}
-                            strokeWidth={2}
-                          />
-                        </>
-                      ) : (
-                        <>
-                          <rect
-                            x={pt.x - LOCATION_TILE_HALF}
-                            y={pt.y - LOCATION_TILE_HALF}
-                            width={LOCATION_TILE_SIZE}
-                            height={LOCATION_TILE_SIZE}
-                            rx={LOCATION_TILE_RX}
-                            fill="#0b0e14"
-                          />
-                          <rect
-                            x={pt.x - LOCATION_TILE_HALF}
-                            y={pt.y - LOCATION_TILE_HALF}
-                            width={LOCATION_TILE_SIZE}
-                            height={LOCATION_TILE_SIZE}
-                            rx={LOCATION_TILE_RX}
-                            fill={fillColor}
-                            stroke={borderColor}
-                            strokeWidth={isAnchorOrStart || isSelected ? 2.2 : 1.7}
-                          />
-                        </>
-                      )}
+                      {/* Node Body: Opaque backing + Rounded Tile Location */}
+                      <rect
+                        x={pt.x - LOCATION_TILE_HALF}
+                        y={pt.y - LOCATION_TILE_HALF}
+                        width={LOCATION_TILE_SIZE}
+                        height={LOCATION_TILE_SIZE}
+                        rx={LOCATION_TILE_RX}
+                        fill="#0b0e14"
+                      />
+                      <rect
+                        x={pt.x - LOCATION_TILE_HALF}
+                        y={pt.y - LOCATION_TILE_HALF}
+                        width={LOCATION_TILE_SIZE}
+                        height={LOCATION_TILE_SIZE}
+                        rx={LOCATION_TILE_RX}
+                        fill={fillColor}
+                        stroke={borderColor}
+                        strokeWidth={isAnchorOrStart || isSelected ? 2.2 : 1.7}
+                      />
 
                       <IconComp
-                        x={pt.x - (loc.is_hub ? 7.5 : 8.5)}
-                        y={pt.y - (loc.is_hub ? 7.5 : 8.5)}
-                        width={loc.is_hub ? 15 : 17}
-                        height={loc.is_hub ? 15 : 17}
+                        x={pt.x - 8.5}
+                        y={pt.y - 8.5}
+                        width={17}
+                        height={17}
                         stroke={iconStroke}
                       />
 
@@ -515,9 +491,10 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                         const a = COMPASS_ANGLES[slot];
                         const px = pt.x + Math.cos(a) * LOCATION_PORT_RADIUS;
                         const py = pt.y + Math.sin(a) * LOCATION_PORT_RADIUS;
-                        const outgoingEdge = outgoingEdgeByLocSlot.get(
-                          `${loc.id}:${slot}`
-                        );
+                        const outgoingEdges =
+                          outgoingEdgeByLocSlot.get(`${loc.id}:${slot}`) ?? [];
+                        const outgoingEdge = outgoingEdges[0];
+                        const edgeCount = outgoingEdges.length;
                         const isOccupied = occupiedSet.has(slot);
                         const isTargetHovered =
                           linkDrag?.hoverTarget?.kind === "location" &&
@@ -528,19 +505,15 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                             portReassignDrag.fromSlot === slot) ||
                           (armedTouchPort?.locationId === loc.id &&
                             armedTouchPort.slot === slot);
-                        const isReassignHoverEmpty =
+                        const isReassignHoverTarget =
                           portReassignDrag?.locationId === loc.id &&
                           portReassignDrag.hasMoved &&
                           portReassignDrag.hoverSlot === slot &&
-                          !portReassignDrag.hoverSlotBlocked &&
                           slot !== portReassignDrag.fromSlot;
-                        const isReassignHoverBlocked =
-                          portReassignDrag?.locationId === loc.id &&
-                          portReassignDrag.hasMoved &&
-                          portReassignDrag.hoverSlot === slot &&
-                          portReassignDrag.hoverSlotBlocked;
-                        const isReassignCandidateEmpty =
-                          isReassignSourceHere && !isOccupied;
+                        const isReassignCandidate =
+                          isReassignSourceHere &&
+                          armedTouchPort?.slot !== slot &&
+                          portReassignDrag?.fromSlot !== slot;
                         const isOppositePreviewSlot =
                           previewTargetSlot === slot;
                         const isSelfHoveredOccupied =
@@ -558,41 +531,48 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                                 activePortPreview.fromSlot === slot;
                               const summary = isPreviewMatch
                                 ? activePortPreview.tooltipText
+                                : edgeCount > 1
+                                ? `${slot} (${edgeCount}) → ${destName} + ${edgeCount - 1} more`
                                 : `${slot} → ${destName}`;
                               return isMobileViewport
-                                ? `${summary} — tap to move or inspect`
-                                : `${summary} — drag to empty port to move, click to inspect`;
+                                ? edgeCount > 1
+                                  ? `${summary} — tap to cycle or add link`
+                                  : `${summary} — tap to move, add link, or inspect`
+                                : edgeCount > 1
+                                ? `${summary} — drag to add link, click to cycle`
+                                : `${summary} — drag around ring to move, drag outward to add link, click to inspect`;
                             })()
-                          : isReassignCandidateEmpty
-                          ? `${slot} — empty port (release or tap to move link here)`
+                          : isReassignCandidate
+                          ? `${slot} — release or tap to move link here`
                           : `${slot} — drag to create a link`;
 
-                        const portCursor = isReassignHoverBlocked
-                          ? "not-allowed"
-                          : isOccupied
-                          ? portReassignDrag?.locationId === loc.id
-                            ? "grabbing"
-                            : "grab"
-                          : isReassignCandidateEmpty
-                          ? "pointer"
-                          : "crosshair";
+                        const portCursor =
+                          isOccupied
+                            ? portReassignDrag?.locationId === loc.id
+                              ? "grabbing"
+                              : edgeCount > 1
+                              ? "crosshair"
+                              : "grab"
+                            : isReassignCandidate
+                            ? "pointer"
+                            : "crosshair";
 
                         const dotRadius =
-                          isOppositePreviewSlot || isReassignHoverEmpty
+                          isOppositePreviewSlot || isReassignHoverTarget
                             ? 5.4
                             : isTargetHovered ||
                               isReassignOrigin ||
                               isSelfHoveredOccupied
                             ? 5.0
-                            : isReassignCandidateEmpty
+                            : isReassignCandidate
                             ? 4.2
+                            : edgeCount > 1
+                            ? 4.6
                             : isOccupied
                             ? 4
                             : 3.4;
 
-                        const dotFill = isReassignHoverBlocked
-                          ? "#f43f5e"
-                          : isReassignHoverEmpty
+                        const dotFill = isReassignHoverTarget
                           ? "#10b981"
                           : isOppositePreviewSlot ||
                             isReassignOrigin ||
@@ -604,15 +584,13 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                           ? "#06b6d4"
                           : "#0f172a";
 
-                        const dotStroke = isReassignHoverBlocked
-                          ? "#fecdd3"
-                          : isReassignHoverEmpty
+                        const dotStroke = isReassignHoverTarget
                           ? "#a7f3d0"
                           : isOppositePreviewSlot ||
                             isReassignOrigin ||
                             isSelfHoveredOccupied
                           ? "#fef3c7"
-                          : isReassignCandidateEmpty
+                          : isReassignCandidate
                           ? "#22d3ee"
                           : isOccupied
                           ? "#a5f3fc"
@@ -646,60 +624,47 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                               const isTouch =
                                 ev.pointerType === "touch" || isMobileViewport;
 
-                              // Mobile two-tap: if a port on this node is armed, tapping any empty port moves it there
-                              if (
-                                armedTouchPort &&
-                                armedTouchPort.locationId === loc.id
-                              ) {
-                                if (!isOccupied) {
-                                  onReassignEdgeSlot?.(
-                                    armedTouchPort.edgeId,
-                                    slot
-                                  );
+                              const cycleTouchSlot = (currentId: string | null | undefined) => {
+                                const next = advanceCycleSlotEdge(outgoingEdges, currentId, effectiveLocationMap);
+                                if (!next) return;
+                                onSelectEdgePair?.(next.edge.id);
+                                setArmedTouchPort({ locationId: loc.id, edgeId: next.edge.id, slot, edgeCount });
+                                setStatusNotice?.(`Selected link ${next.index + 1}/${edgeCount} on ${slot} (${next.destName}).`);
+                              };
+
+                              // Mobile two-tap: tap another port to move single link, or same port to cycle/inspect
+                              if (armedTouchPort && armedTouchPort.locationId === loc.id) {
+                                if (armedTouchPort.slot !== slot) {
+                                  onReassignEdgeSlot?.(armedTouchPort.edgeId, slot);
                                   setArmedTouchPort(null);
                                   return;
                                 }
-                                if (armedTouchPort.slot === slot) {
-                                  const edgeIdToInspect = armedTouchPort.edgeId;
-                                  setArmedTouchPort(null);
-                                  onSelectEdgePair?.(edgeIdToInspect);
+                                if (edgeCount >= 2) {
+                                  cycleTouchSlot(selectedEdgeId ?? armedTouchPort.edgeId);
                                   return;
                                 }
-                                if (outgoingEdge) {
-                                  setArmedTouchPort({
-                                    locationId: loc.id,
-                                    edgeId: outgoingEdge.id,
-                                    slot,
-                                  });
-                                  return;
-                                }
+                                const edgeIdToInspect = armedTouchPort.edgeId;
+                                setArmedTouchPort(null);
+                                onSelectEdgePair?.(edgeIdToInspect);
+                                return;
                               }
 
                               if (isOccupied && outgoingEdge) {
                                 if (isTouch) {
-                                  setArmedTouchPort({
-                                    locationId: loc.id,
-                                    edgeId: outgoingEdge.id,
-                                    slot,
-                                  });
+                                  if (edgeCount >= 2) {
+                                    cycleTouchSlot(selectedEdgeId);
+                                  } else {
+                                    setArmedTouchPort({ locationId: loc.id, edgeId: outgoingEdge.id, slot, edgeCount: 1 });
+                                  }
                                   return;
                                 }
-                                if (setPortReassignDrag) {
+                                if (edgeCount === 1 && setPortReassignDrag) {
                                   setPortReassignDrag({
-                                    locationId: loc.id,
-                                    edgeId: outgoingEdge.id,
-                                    fromSlot: slot,
-                                    pointerId: ev.pointerId,
-                                    pointerType: ev.pointerType,
-                                    startClientX: ev.clientX,
-                                    startClientY: ev.clientY,
-                                    startX: px,
-                                    startY: py,
-                                    currX: px,
-                                    currY: py,
-                                    hasMoved: false,
-                                    hoverSlot: slot,
-                                    hoverSlotBlocked: false,
+                                    locationId: loc.id, edgeId: outgoingEdge.id, fromSlot: slot,
+                                    pointerId: ev.pointerId, pointerType: ev.pointerType,
+                                    startClientX: ev.clientX, startClientY: ev.clientY,
+                                    startX: px, startY: py, currX: px, currY: py,
+                                    hasMoved: false, hoverSlot: slot, hoverSlotBlocked: false,
                                   });
                                   return;
                                 }
@@ -738,7 +703,7 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                                 pointerEvents="none"
                               />
                             )}
-                            {isReassignCandidateEmpty && !isReassignHoverEmpty && (
+                            {isReassignCandidate && !isReassignHoverTarget && (
                               <circle
                                 cx={px}
                                 cy={py}
@@ -747,6 +712,17 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                                 stroke="#22d3ee"
                                 strokeWidth={1}
                                 strokeDasharray="2 2"
+                                pointerEvents="none"
+                              />
+                            )}
+                            {edgeCount > 1 && (
+                              <circle
+                                cx={px}
+                                cy={py}
+                                r={dotRadius + 2.4}
+                                fill="none"
+                                stroke="#22d3ee"
+                                strokeWidth={1.1}
                                 pointerEvents="none"
                               />
                             )}
@@ -759,6 +735,28 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                               strokeWidth={1.3}
                               pointerEvents="none"
                             />
+                            {edgeCount > 1 && (
+                              <g pointerEvents="none">
+                                <circle
+                                  cx={px + 5.8}
+                                  cy={py - 5.8}
+                                  r={4.8}
+                                  fill="#083344"
+                                  stroke="#22d3ee"
+                                  strokeWidth={0.9}
+                                />
+                                <text
+                                  x={px + 5.8}
+                                  y={py - 3.6}
+                                  textAnchor="middle"
+                                  fontSize={6.5}
+                                  fontWeight={700}
+                                  fill="#a5f3fc"
+                                >
+                                  {edgeCount}
+                                </text>
+                              </g>
+                            )}
                           </g>
                         );
                       })}

@@ -73,7 +73,6 @@ def test_campaign_creation_narrative_voice_defaults_and_immutability(
                 summary="Quiet hub.",
                 description="Reinforced steel table.",
                 is_starting_location=True,
-                is_hub=True,
                 starting_message="Rain taps the glass.",
             )
         ],
@@ -170,7 +169,6 @@ def test_legacy_campaign_narrative_voice_inference(tmp_path: Path) -> None:
                 summary="Quiet hub.",
                 description="Reinforced steel table.",
                 is_starting_location=True,
-                is_hub=True,
                 starting_message="Rain taps the glass.",
             )
         ],
