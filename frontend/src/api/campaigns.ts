@@ -6,7 +6,7 @@ import type {
   CampaignSaveWorldRequest,
   CampaignSaveWorldResponse,
   CampaignStateBundle,
-  CampaignWorldSettings,
+  CampaignWorldSettingsPatch,
   CharacterChoiceSet,
   CharacterObjectiveOverridePayload,
   ChoicePreviewResponse,
@@ -209,7 +209,7 @@ export const campaignsApi = {
 
   updateWorldSettings: (
     campaignId: string,
-    worldSettings: Partial<CampaignWorldSettings>
+    worldSettings: CampaignWorldSettingsPatch
   ) =>
     fetchJson<CampaignStateBundle>(
       `${API_BASE}/campaigns/${campaignId}/world-settings`,

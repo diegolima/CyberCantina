@@ -25,6 +25,7 @@ import { useChatStageEffects } from "./chat/hooks/useChatStageEffects";
 import { useComposerSlashAndMentions } from "./chat/hooks/useComposerSlashAndMentions";
 import { useDirectorChoicesState } from "./chat/hooks/useDirectorChoicesState";
 import { useProseGuidanceState } from "./chat/hooks/useProseGuidanceState";
+import { useProseVarietyAutoState } from "./chat/hooks/useProseVarietyAutoState";
 import { useTurnEditAndActions } from "./chat/hooks/useTurnEditAndActions";
 import { useTurnSubmission } from "./chat/hooks/useTurnSubmission";
 import { isNonPrimaryRoutingDecision } from "./chat/routingHelpers";
@@ -83,6 +84,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   memoryConfig,
   routingConfig = null,
   onUpdateCampaignRoutingMode,
+  onPatchCampaignWorldSettings,
 }) => {
   const isBusy = isStreaming || isPhase4Running;
   const [nextTurnRouteOverride, setNextTurnRouteOverride] = useState<string | null>(null);
@@ -234,11 +236,30 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     diceOverride,
   });
 
+  const proseVarietyAuto = useProseVarietyAutoState({
+    bundle,
+    onPatchCampaignWorldSettings,
+  });
+
+  const handleOpenProseVarietyModal = () => {
+    setInspectedTelemetryTurnId(null);
+    setContextHealthInitialTab("prose_variety");
+    setIsContextHealthOpen(true);
+  };
+
   const proseGuidanceState = useProseGuidanceState({
     activeTray,
     setActiveTray,
     inputTextRef,
     textareaRef,
+    autoEntries: proseVarietyAuto.autoEntries,
+    autoModeEnabled: proseVarietyAuto.autoModeEnabled,
+    onToggleAutoMode: (enabled) => {
+      void proseVarietyAuto.toggleAutoMode(enabled);
+    },
+    onOpenProseVariety: handleOpenProseVarietyModal,
+    onSnoozeAutoHint: proseVarietyAuto.snoozeAutoHint,
+    onSnoozeAutoHints: proseVarietyAuto.snoozeAutoHints,
   });
 
   const slashMentions = useComposerSlashAndMentions({
@@ -447,6 +468,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     clearStagedProseGuidance: proseGuidanceState.clearAll,
     restoreStagedProseGuidance: proseGuidanceState.restoreEntries,
     getMergedProseGuidanceForSend: proseGuidanceState.getMergedForSend,
+    getAppliedProseHintsForSend: proseGuidanceState.getAppliedProseHintsForSend,
   });
 
   const {
@@ -476,6 +498,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           setContextHealthInitialTab("telemetry");
           setIsContextHealthOpen(true);
         }}
+        proseVarietySummary={proseVarietyAuto.summary}
+        onOpenProseVariety={handleOpenProseVarietyModal}
         showSidebarToggle={showSidebarToggle}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={onToggleSidebar}
@@ -721,6 +745,22 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onFocusComposer={() => {
           setIsContextHealthOpen(false);
           requestAnimationFrame(() => textareaRef.current?.focus());
+        }}
+        proseVarietyAuto={{
+          autoModeEnabled: proseVarietyAuto.autoModeEnabled,
+          autoSensitivity: proseVarietyAuto.autoSensitivity,
+          activeAutoHintIds: proseVarietyAuto.activeAutoHintIds,
+          isUpdatingSettings: proseVarietyAuto.isUpdatingSettings,
+          diagnosticsRefreshNonce: proseVarietyAuto.diagnosticsRefreshNonce,
+          onToggleAutoMode: (enabled) => {
+            void proseVarietyAuto.toggleAutoMode(enabled);
+          },
+          onChangeSensitivity: (sensitivity) => {
+            void proseVarietyAuto.setSensitivity(sensitivity);
+          },
+          onUnmuteSnooze: (hintId) => {
+            void proseVarietyAuto.unmuteAutoHint(hintId);
+          },
         }}
       />
     </main>

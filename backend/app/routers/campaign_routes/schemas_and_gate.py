@@ -7,6 +7,10 @@ import logging
 
 from app.schemas.character import CharacterJoinEntryMode, ItemFlag
 from app.schemas.gm import GmCodexProposal
+from app.schemas.prose_diagnostics import (
+    ProseAutoSensitivity,
+    ProseAutoSnoozeRecord,
+)
 from app.schemas.routing import CampaignRoutingMode
 from app.schemas.turn import CampaignStateBundle, NarrativeVoice
 from app.schemas.world import (
@@ -299,6 +303,11 @@ class CampaignWorldSettingsPatchRequest(BaseModel):
     auto_extract_appointments: bool | None = None
     routing_mode: CampaignRoutingMode | None = None
     pinned_routing_rule_id: str | None = Field(default=None, max_length=64)
+    prose_auto_guidance_enabled: bool | None = None
+    prose_auto_sensitivity: ProseAutoSensitivity | None = None
+    prose_auto_snoozes: list[ProseAutoSnoozeRecord] | None = Field(default=None, max_length=30)
+    add_prose_auto_snooze: ProseAutoSnoozeRecord | None = None
+    remove_prose_auto_snooze_hint_id: str | None = Field(default=None, max_length=128)
 
 
 class CampaignPropRevealRequest(BaseModel):

@@ -18,7 +18,6 @@ import type {
   CharacterRecord,
   MechanicsTopicId,
   ModelRoutingConfig,
-  Phase4BudgetReport,
   ProseDiagnosticsResponse,
   RecalledMemoryItem,
   TelemetryPhaseKey,
@@ -27,9 +26,14 @@ import type {
   WorldRecord,
 } from "../../types";
 import type { AppendNarratorHintStatus } from "../../utils/mentions";
+import type { DiagnosticHintMeta } from "../../utils/proseGuidance";
 import { LoreIndexPanel, buildLoreIndexEntries } from "../inspector/LoreIndexModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
+import {
+  ZoneBreakdownBar,
+  type ProseVarietyAutoModalConfig,
+} from "./ContextHealthZoneBar";
 import {
   PHASE_DISPLAY_META,
   TELEMETRY_PHASE_ORDER,
@@ -91,64 +95,23 @@ interface ContextHealthModalProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   initialExpandedPhases?: Partial<Record<TelemetryPhaseKey, boolean>>;
   composerInputText?: string;
-  onInsertNarratorHint?: (hintText: string) => AppendNarratorHintStatus;
-  onApplyTopNarratorHints?: (hints: readonly string[]) => {
+  onInsertNarratorHint?: (
+    hintText: string,
+    meta?: DiagnosticHintMeta
+  ) => AppendNarratorHintStatus;
+  onApplyTopNarratorHints?: (
+    hints: readonly string[],
+    metas?: readonly (DiagnosticHintMeta | undefined)[]
+  ) => {
     addedCount: number;
     duplicateCount: number;
     limitReached: boolean;
   };
   onFocusComposer?: () => void;
+  proseVarietyAuto?: ProseVarietyAutoModalConfig;
   initialDiagnostics?: ProseDiagnosticsResponse | null;
   initialDiagnosticsError?: string | null;
 }
-
-const ZoneBreakdownBar: React.FC<{
-  report: Phase4BudgetReport;
-  completionTokens: number;
-}> = ({ report, completionTokens }) => {
-  const segments = [
-    { key: "z1", label: "Zone 1 Static", tokens: report.zone1_tokens, color: "#38bdf8" },
-    { key: "z2", label: "Zone 2 Episodic", tokens: report.zone2_tokens, color: "#a78bfa" },
-    { key: "z3", label: "Zone 3 Working Mem", tokens: report.zone3_tokens, color: "#10b981" },
-    { key: "z4", label: "Zone 4 Ephemeral/RAG", tokens: report.zone4_tokens, color: "#f59e0b" },
-    { key: "out", label: "Output", tokens: completionTokens, color: "#94a3b8" },
-  ];
-  const total = segments.reduce((acc, s) => acc + s.tokens, 0);
-  if (total <= 0) return null;
-
-  return (
-    <div className="context-health-zones">
-      <div className="context-health-zones-bar" aria-label="Phase 4 4-zone token distribution">
-        {segments.map((seg) =>
-          seg.tokens > 0 ? (
-            <div
-              key={seg.key}
-              className="context-health-zone-seg"
-              style={{
-                width: `${(seg.tokens / total) * 100}%`,
-                background: seg.color,
-              }}
-              title={`${seg.label}: ~${formatTokenCount(seg.tokens)} tok (${Math.round((seg.tokens / total) * 100)}%)`}
-            />
-          ) : null
-        )}
-      </div>
-      <div className="context-health-zones-legend">
-        {segments.map((seg) => (
-          <span key={seg.key} className="context-health-zone-item">
-            <span
-              className="context-health-zone-swatch"
-              style={{ background: seg.color }}
-              aria-hidden="true"
-            />
-            <span>{seg.label}:</span>
-            <strong>{formatTokenCount(seg.tokens)}</strong>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-};
 
 export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   isOpen,
@@ -169,6 +132,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   onInsertNarratorHint,
   onApplyTopNarratorHints,
   onFocusComposer,
+  proseVarietyAuto,
   initialDiagnostics,
   initialDiagnosticsError = null,
 }) => {
@@ -982,6 +946,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                   : undefined
               }
               onOpenHelp={handleOpenHelpFromModal}
+              proseVarietyAuto={proseVarietyAuto}
               initialDiagnostics={initialDiagnostics}
               initialDiagnosticsError={initialDiagnosticsError}
             />

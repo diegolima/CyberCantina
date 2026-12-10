@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -17,7 +17,13 @@ import {
   type AppendNarratorHintStatus,
   hasNarratorGuidanceHint,
 } from "../../utils/mentions";
+import type { DiagnosticHintMeta } from "../../utils/proseGuidance";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
+import type { ProseVarietyAutoModalConfig } from "./ContextHealthZoneBar";
+import { ProseAutoModeBar } from "./proseDiagnostics/ProseAutoModeBar";
+import { ProseGuidanceImpactPanel } from "./proseDiagnostics/ProseGuidanceImpactPanel";
+import { ProseTrendSparkline } from "./proseDiagnostics/ProseTrendSparkline";
+import { ProseTurnPresenceStrip } from "./proseDiagnostics/ProseTurnPresenceStrip";
 import {
   PROSE_DIAGNOSTICS_WINDOWS,
   formatTurnDepthSummary,
@@ -30,8 +36,14 @@ export interface ContextHealthProseTabProps {
   campaignId: string | null;
   leafTurnId?: string | null;
   composerInputText?: string;
-  onInsertNarratorHint?: (hintText: string) => AppendNarratorHintStatus;
-  onApplyTopNarratorHints?: (hints: readonly string[]) => {
+  onInsertNarratorHint?: (
+    hintText: string,
+    meta?: DiagnosticHintMeta
+  ) => AppendNarratorHintStatus;
+  onApplyTopNarratorHints?: (
+    hints: readonly string[],
+    metas?: readonly (DiagnosticHintMeta | undefined)[]
+  ) => {
     addedCount: number;
     duplicateCount: number;
     limitReached: boolean;
@@ -39,6 +51,7 @@ export interface ContextHealthProseTabProps {
   onFocusComposer?: () => void;
   onOpenSettings?: () => void;
   onOpenHelp?: (topicId: MechanicsTopicId) => void;
+  proseVarietyAuto?: ProseVarietyAutoModalConfig;
   initialDiagnostics?: ProseDiagnosticsResponse | null;
   initialDiagnosticsError?: string | null;
 }
@@ -52,6 +65,7 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   onFocusComposer,
   onOpenSettings,
   onOpenHelp,
+  proseVarietyAuto,
   initialDiagnostics,
   initialDiagnosticsError = null,
 }) => {
@@ -69,6 +83,7 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const [batchAddedAny, setBatchAddedAny] = useState(false);
   const reqSeqRef = useRef(0);
+  const autoRefreshNonce = proseVarietyAuto?.diagnosticsRefreshNonce ?? 0;
 
   useEffect(() => {
     if (initialDiagnostics !== undefined || initialDiagnosticsError != null) {
@@ -119,13 +134,25 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
     leafTurnId,
     windowSize,
     refreshSeq,
+    autoRefreshNonce,
     initialDiagnostics,
     initialDiagnosticsError,
   ]);
 
-  const handleInsertSingle = (hintText: string) => {
+  const activeAutoIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const hint of diagnostics?.active_auto_hints ?? []) {
+      ids.add(hint.hint_id);
+    }
+    for (const id of proseVarietyAuto?.activeAutoHintIds ?? []) {
+      ids.add(id);
+    }
+    return ids;
+  }, [diagnostics?.active_auto_hints, proseVarietyAuto?.activeAutoHintIds]);
+
+  const handleInsertSingle = (hintText: string, meta?: DiagnosticHintMeta) => {
     if (!onInsertNarratorHint) return;
-    const status = onInsertNarratorHint(hintText);
+    const status = onInsertNarratorHint(hintText, meta);
     if (status === "limit_reached") {
       setLimitNotice(
         `Staged Prose Guidance is capped at ${PROSE_GUIDANCE_MAX_CHARS} characters. Remove or shorten an entry before adding another.`
@@ -140,8 +167,17 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
 
   const handleInsertTop = () => {
     if (!diagnostics || !onApplyTopNarratorHints) return;
-    const hintTexts = diagnostics.corrective_hints.map((h) => h.hint_text);
-    const res = onApplyTopNarratorHints(hintTexts);
+    const eligible = diagnostics.corrective_hints.filter(
+      (h) => !activeAutoIdSet.has(h.id)
+    );
+    const hintTexts = eligible.map((h) => h.hint_text);
+    const metas: DiagnosticHintMeta[] = eligible.map((h) => ({
+      hintId: h.id,
+      category: h.category,
+      targetTerm: h.target_term,
+      label: h.label,
+    }));
+    const res = onApplyTopNarratorHints(hintTexts, metas);
     if (res.addedCount > 0) {
       setBatchAddedAny(true);
     }
@@ -156,14 +192,28 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
     }
   };
 
-  const renderHintButton = (hintText: string) => {
+  const renderHintButton = (hintText: string, meta?: DiagnosticHintMeta) => {
+    const isAutoActive = Boolean(meta?.hintId && activeAutoIdSet.has(meta.hintId));
+    if (isAutoActive) {
+      return (
+        <button
+          type="button"
+          className="prose-diag-hint-btn is-auto-active"
+          disabled
+          title="Currently staged automatically by Auto Mode"
+        >
+          <Sparkles size={11} />
+          <span>Auto-active</span>
+        </button>
+      );
+    }
     const added = hasNarratorGuidanceHint(composerInputText, hintText);
     return (
       <button
         type="button"
         className={`prose-diag-hint-btn${added ? " is-added" : ""}`}
         disabled={added || !onInsertNarratorHint}
-        onClick={() => handleInsertSingle(hintText)}
+        onClick={() => handleInsertSingle(hintText, meta)}
       >
         {added ? <Check size={11} /> : <Plus size={11} />}
         <span>{added ? "Added" : "@narrator:"}</span>
@@ -177,6 +227,19 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   const mattrPct = diagnostics
     ? `${Math.round(diagnostics.lexical_diversity_mattr * 100)}%`
     : "—";
+  const effectiveAutoEnabled =
+    proseVarietyAuto?.autoModeEnabled ?? diagnostics?.auto_mode_enabled ?? false;
+  const effectiveSensitivity =
+    proseVarietyAuto?.autoSensitivity ??
+    diagnostics?.auto_sensitivity ??
+    "balanced";
+  const windowTurnDepths = diagnostics?.window_turn_depths ?? [];
+  const activeDepth =
+    windowTurnDepths.length > 0
+      ? windowTurnDepths[windowTurnDepths.length - 1]
+      : 0;
+  const turnTrend = diagnostics?.turn_trend ?? [];
+  const guidanceImpacts = diagnostics?.guidance_impacts ?? [];
   const hasAnyAddedHint = Boolean(
     diagnostics &&
       (diagnostics.corrective_hints.some((h) =>
@@ -297,6 +360,18 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
             </div>
           </div>
 
+          <ProseAutoModeBar
+            autoModeEnabled={effectiveAutoEnabled}
+            autoSensitivity={effectiveSensitivity}
+            activeAutoCount={activeAutoIdSet.size}
+            snoozedHints={diagnostics.snoozed_hints ?? []}
+            activeDepth={activeDepth}
+            isUpdating={proseVarietyAuto?.isUpdatingSettings}
+            onToggleAutoMode={proseVarietyAuto?.onToggleAutoMode}
+            onChangeSensitivity={proseVarietyAuto?.onChangeSensitivity}
+            onUnmuteSnooze={proseVarietyAuto?.onUnmuteSnooze}
+          />
+
           {limitNotice && (
             <div className="prose-diag-limit-note" role="status">
               {limitNotice}
@@ -319,173 +394,230 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
                 mannerisms, and sentence openers.
               </p>
             </div>
-          ) : diagnostics.overall_status === "clean" &&
-            diagnostics.corrective_hints.length === 0 ? (
-            <div className="ui-empty-state ui-empty-state--dashed">
-              <p style={{ margin: 0, fontWeight: 600 }}>
-                No notable repetition detected across the last{" "}
-                {diagnostics.analyzed_turn_count} generated turns.
-              </p>
-              <p
-                style={{
-                  margin: "6px 0 0",
-                  color: "var(--text-muted)",
-                  fontSize: "0.84rem",
-                }}
-              >
-                Lexical diversity (MATTR {mattrPct}) and sentence openers look healthy.
-              </p>
-            </div>
           ) : (
             <>
-              {diagnostics.corrective_hints.length > 0 && (
-                <div className="prose-diag-hints-panel">
-                  <div className="prose-diag-hints-head">
-                    <span className="prose-diag-hints-title">
-                      <Sparkles size={13} />
-                      Ephemeral @narrator Corrective Hints (Next Turn Only)
-                    </span>
-                    <div className="prose-diag-hints-actions">
-                      {onApplyTopNarratorHints && (
-                        <button
-                          type="button"
-                          className="prose-diag-primary-hint-btn"
-                          onClick={handleInsertTop}
-                        >
-                          <Plus size={12} />
-                          <span>Add Top Hints to @narrator:</span>
-                        </button>
-                      )}
-                      {(batchAddedAny || hasAnyAddedHint) && onFocusComposer && (
-                        <button
-                          type="button"
-                          className="prose-diag-return-btn"
-                          onClick={onFocusComposer}
-                        >
-                          <span>Return to Composer</span>
-                          <ArrowRight size={12} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {diagnostics.corrective_hints.map((hint) => (
-                    <div key={hint.id} className="prose-diag-card">
-                      <div className="prose-diag-card-top">
-                        <div className="prose-diag-term">
-                          <span
-                            className={`prose-diag-sev-badge ${getSeverityBadgeClass(hint.severity)}`}
-                          >
-                            {getSeverityBadgeLabel(hint.severity)}
-                          </span>
-                          <span>{hint.label}</span>
-                        </div>
-                        {renderHintButton(hint.hint_text)}
-                      </div>
-                      <div className="prose-diag-meta">{hint.hint_text}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <ProseTrendSparkline turnTrend={turnTrend} />
+              <ProseGuidanceImpactPanel
+                impacts={guidanceImpacts}
+                onOpenSettings={onOpenSettings}
+              />
 
-              {diagnostics.mannerism_hits.length > 0 && (
-                <div className="prose-diag-section">
-                  <div className="prose-diag-section-title">
-                    Mannerisms &amp; Body Tics ({diagnostics.mannerism_hits.length})
-                  </div>
-                  {diagnostics.mannerism_hits.map((hit) => (
-                    <div key={hit.family_id} className="prose-diag-card">
-                      <div className="prose-diag-card-top">
-                        <div className="prose-diag-term">
-                          <span
-                            className={`prose-diag-sev-badge ${getSeverityBadgeClass(hit.severity)}`}
-                          >
-                            {getSeverityBadgeLabel(hit.severity)}
-                          </span>
-                          <span>{hit.family_label}</span>
-                        </div>
-                        {renderHintButton(hit.hint_text)}
-                      </div>
-                      <div className="prose-diag-meta">
-                        <span>
-                          {hit.count}x across {hit.turn_count} turns
-                        </span>
-                        <span>{formatTurnDepthSummary(hit.turn_depths)}</span>
-                        {hit.speaker_names.length > 0 && (
-                          <span>Speakers: {hit.speaker_names.join(", ")}</span>
-                        )}
-                      </div>
-                      {hit.matched_variants.length > 0 && (
-                        <div className="prose-diag-snippet">
-                          Forms: {hit.matched_variants.join(", ")}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+              {diagnostics.overall_status === "clean" &&
+              diagnostics.corrective_hints.length === 0 ? (
+                <div className="ui-empty-state ui-empty-state--dashed">
+                  <p style={{ margin: 0, fontWeight: 600 }}>
+                    No notable repetition detected across the last{" "}
+                    {diagnostics.analyzed_turn_count} generated turns.
+                  </p>
+                  <p
+                    style={{
+                      margin: "6px 0 0",
+                      color: "var(--text-muted)",
+                      fontSize: "0.84rem",
+                    }}
+                  >
+                    Lexical diversity (MATTR {mattrPct}) and sentence openers look healthy.
+                  </p>
                 </div>
-              )}
+              ) : (
+                <>
+                  {diagnostics.corrective_hints.length > 0 && (
+                    <div className="prose-diag-hints-panel">
+                      <div className="prose-diag-hints-head">
+                        <span className="prose-diag-hints-title">
+                          <Sparkles size={13} />
+                          Ephemeral @narrator Corrective Hints (Next Turn Only)
+                        </span>
+                        <div className="prose-diag-hints-actions">
+                          {onApplyTopNarratorHints && (
+                            <button
+                              type="button"
+                              className="prose-diag-primary-hint-btn"
+                              onClick={handleInsertTop}
+                            >
+                              <Plus size={12} />
+                              <span>Add Top Hints to @narrator:</span>
+                            </button>
+                          )}
+                          {(batchAddedAny || hasAnyAddedHint) && onFocusComposer && (
+                            <button
+                              type="button"
+                              className="prose-diag-return-btn"
+                              onClick={onFocusComposer}
+                            >
+                              <span>Return to Composer</span>
+                              <ArrowRight size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {diagnostics.corrective_hints.map((hint) => (
+                        <div key={hint.id} className="prose-diag-card">
+                          <div className="prose-diag-card-top">
+                            <div className="prose-diag-term">
+                              <span
+                                className={`prose-diag-sev-badge ${getSeverityBadgeClass(hint.severity)}`}
+                              >
+                                {getSeverityBadgeLabel(hint.severity)}
+                              </span>
+                              <span>{hint.label}</span>
+                            </div>
+                            {renderHintButton(hint.hint_text, {
+                              hintId: hint.id,
+                              category: hint.category,
+                              targetTerm: hint.target_term,
+                              label: hint.label,
+                            })}
+                          </div>
+                          <div className="prose-diag-meta">{hint.hint_text}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-              {diagnostics.repeated_phrases.length > 0 && (
-                <div className="prose-diag-section">
-                  <div className="prose-diag-section-title">
-                    Repeated Phrases ({diagnostics.repeated_phrases.length})
-                  </div>
-                  {diagnostics.repeated_phrases.map((item) => (
-                    <div key={item.phrase} className="prose-diag-card">
-                      <div className="prose-diag-card-top">
-                        <div className="prose-diag-term">
-                          <span
-                            className={`prose-diag-sev-badge ${getSeverityBadgeClass(item.severity)}`}
-                          >
-                            {getSeverityBadgeLabel(item.severity)}
-                          </span>
-                          <span>&ldquo;{item.phrase}&rdquo;</span>
-                        </div>
-                        {renderHintButton(item.hint_text)}
+                  {diagnostics.mannerism_hits.length > 0 && (
+                    <div className="prose-diag-section">
+                      <div className="prose-diag-section-title">
+                        Mannerisms &amp; Body Tics ({diagnostics.mannerism_hits.length})
                       </div>
-                      <div className="prose-diag-meta">
-                        <span>
-                          {item.count}x across {item.turn_count} turns
-                        </span>
-                        <span>{formatTurnDepthSummary(item.turn_depths)}</span>
-                      </div>
-                      {item.sample_snippet && (
-                        <div className="prose-diag-snippet">
-                          &ldquo;{item.sample_snippet}&rdquo;
-                        </div>
-                      )}
+                      {diagnostics.mannerism_hits.map((hit) => {
+                        const hintId = `mannerism:${hit.family_id}`;
+                        return (
+                          <div key={hit.family_id} className="prose-diag-card">
+                            <div className="prose-diag-card-top">
+                              <div className="prose-diag-term">
+                                <span
+                                  className={`prose-diag-sev-badge ${getSeverityBadgeClass(hit.severity)}`}
+                                >
+                                  {getSeverityBadgeLabel(hit.severity)}
+                                </span>
+                                <span>{hit.family_label}</span>
+                              </div>
+                              {renderHintButton(hit.hint_text, {
+                                hintId,
+                                category: "mannerism",
+                                targetTerm: hit.family_label,
+                                label: `${hit.family_label} (${hit.count}x)`,
+                              })}
+                            </div>
+                            <div className="prose-diag-meta">
+                              <span>
+                                {hit.count}x across {hit.turn_count} turns
+                              </span>
+                              <span>{formatTurnDepthSummary(hit.turn_depths)}</span>
+                              {hit.speaker_names.length > 0 && (
+                                <span>Speakers: {hit.speaker_names.join(", ")}</span>
+                              )}
+                            </div>
+                            <ProseTurnPresenceStrip
+                              windowTurnDepths={windowTurnDepths}
+                              hitTurnDepths={hit.turn_depths}
+                              turnTrend={turnTrend}
+                              hintId={hintId}
+                            />
+                            {hit.matched_variants.length > 0 && (
+                              <div className="prose-diag-snippet">
+                                Forms: {hit.matched_variants.join(", ")}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
-              )}
+                  )}
 
-              {diagnostics.sentence_openers.length > 0 && (
-                <div className="prose-diag-section">
-                  <div className="prose-diag-section-title">
-                    Sentence Openers ({diagnostics.sentence_openers.length})
-                  </div>
-                  {diagnostics.sentence_openers.map((item) => (
-                    <div key={item.opener} className="prose-diag-card">
-                      <div className="prose-diag-card-top">
-                        <div className="prose-diag-term">
-                          <span
-                            className={`prose-diag-sev-badge ${getSeverityBadgeClass(item.severity)}`}
-                          >
-                            {getSeverityBadgeLabel(item.severity)}
-                          </span>
-                          <span>&ldquo;{item.opener}...&rdquo;</span>
-                        </div>
-                        {renderHintButton(item.hint_text)}
+                  {diagnostics.repeated_phrases.length > 0 && (
+                    <div className="prose-diag-section">
+                      <div className="prose-diag-section-title">
+                        Repeated Phrases ({diagnostics.repeated_phrases.length})
                       </div>
-                      <div className="prose-diag-meta">
-                        <span>
-                          {item.count}x ({item.share_pct.toFixed(1)}% of narrative
-                          sentences)
-                        </span>
-                        <span>{formatTurnDepthSummary(item.turn_depths)}</span>
-                      </div>
+                      {diagnostics.repeated_phrases.map((item) => {
+                        const hintId = `phrase:${item.phrase.replace(/ /g, "_")}`;
+                        return (
+                          <div key={item.phrase} className="prose-diag-card">
+                            <div className="prose-diag-card-top">
+                              <div className="prose-diag-term">
+                                <span
+                                  className={`prose-diag-sev-badge ${getSeverityBadgeClass(item.severity)}`}
+                                >
+                                  {getSeverityBadgeLabel(item.severity)}
+                                </span>
+                                <span>&ldquo;{item.phrase}&rdquo;</span>
+                              </div>
+                              {renderHintButton(item.hint_text, {
+                                hintId,
+                                category: "phrase",
+                                targetTerm: item.phrase,
+                                label: `'${item.phrase}' (${item.count}x)`,
+                              })}
+                            </div>
+                            <div className="prose-diag-meta">
+                              <span>
+                                {item.count}x across {item.turn_count} turns
+                              </span>
+                              <span>{formatTurnDepthSummary(item.turn_depths)}</span>
+                            </div>
+                            <ProseTurnPresenceStrip
+                              windowTurnDepths={windowTurnDepths}
+                              hitTurnDepths={item.turn_depths}
+                              turnTrend={turnTrend}
+                              hintId={hintId}
+                            />
+                            {item.sample_snippet && (
+                              <div className="prose-diag-snippet">
+                                &ldquo;{item.sample_snippet}&rdquo;
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
+                  )}
+
+                  {diagnostics.sentence_openers.length > 0 && (
+                    <div className="prose-diag-section">
+                      <div className="prose-diag-section-title">
+                        Sentence Openers ({diagnostics.sentence_openers.length})
+                      </div>
+                      {diagnostics.sentence_openers.map((item) => {
+                        const hintId = `opener:${item.opener.replace(/ /g, "_")}`;
+                        return (
+                          <div key={item.opener} className="prose-diag-card">
+                            <div className="prose-diag-card-top">
+                              <div className="prose-diag-term">
+                                <span
+                                  className={`prose-diag-sev-badge ${getSeverityBadgeClass(item.severity)}`}
+                                >
+                                  {getSeverityBadgeLabel(item.severity)}
+                                </span>
+                                <span>&ldquo;{item.opener}...&rdquo;</span>
+                              </div>
+                              {renderHintButton(item.hint_text, {
+                                hintId,
+                                category: "opener",
+                                targetTerm: item.opener,
+                                label: `Opener '${item.opener}' (${item.share_pct.toFixed(1)}%)`,
+                              })}
+                            </div>
+                            <div className="prose-diag-meta">
+                              <span>
+                                {item.count}x ({item.share_pct.toFixed(1)}% of narrative
+                                sentences)
+                              </span>
+                              <span>{formatTurnDepthSummary(item.turn_depths)}</span>
+                            </div>
+                            <ProseTurnPresenceStrip
+                              windowTurnDepths={windowTurnDepths}
+                              hitTurnDepths={item.turn_depths}
+                              turnTrend={turnTrend}
+                              hintId={hintId}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}

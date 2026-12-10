@@ -212,6 +212,9 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "narrative_voice": "first_person",
         "routing_mode": "auto",
         "pinned_routing_rule_id": None,
+        "prose_auto_guidance_enabled": False,
+        "prose_auto_sensitivity": "balanced",
+        "prose_auto_snoozes": [],
     }
 
     res2 = client.patch(
@@ -228,6 +231,9 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "narrative_voice": "first_person",
         "routing_mode": "auto",
         "pinned_routing_rule_id": None,
+        "prose_auto_guidance_enabled": False,
+        "prose_auto_sensitivity": "balanced",
+        "prose_auto_snoozes": [],
     }
 
 

@@ -1,4 +1,9 @@
-import type { ProseGuidanceEntry } from "../types";
+import type {
+  AppliedProseHintRecord,
+  AutoStagedProseHint,
+  DiagnosticCategory,
+  ProseGuidanceEntry,
+} from "../types";
 import {
   PROSE_GUIDANCE_MAX_CHARS,
   extractClientNarratorGuidance,
@@ -8,16 +13,27 @@ import {
   type AppendNarratorHintStatus,
 } from "./mentions";
 
+export interface DiagnosticHintMeta {
+  hintId: string;
+  category: DiagnosticCategory;
+  targetTerm: string;
+  label?: string;
+}
+
 const NARRATOR_LINE_MATCH_RE = /^[ \t]*@narrator[ \t]*:(.*)$/i;
 
 let nextGuidanceEntrySeq = 0;
 
 /** Create a new ProseGuidanceEntry with a unique client-side id. */
-export function createProseGuidanceEntry(text = ""): ProseGuidanceEntry {
+export function createProseGuidanceEntry(
+  text = "",
+  meta?: Partial<Omit<ProseGuidanceEntry, "id" | "text">>
+): ProseGuidanceEntry {
   nextGuidanceEntrySeq += 1;
   return {
     id: `pg_${Date.now()}_${nextGuidanceEntrySeq}`,
     text,
+    ...(meta ?? {}),
   };
 }
 
@@ -147,13 +163,18 @@ export function hasStagedProseGuidanceHint(
 export function appendStagedProseGuidanceHint(
   entries: readonly ProseGuidanceEntry[],
   hintText: string,
-  inlineInputText = ""
+  inlineInputText = "",
+  meta?: DiagnosticHintMeta
 ): { nextEntries: ProseGuidanceEntry[]; status: AppendNarratorHintStatus } {
   const normalizedHint = normalizeNarratorHintText(hintText);
   if (!normalizedHint) {
     return { nextEntries: cloneProseGuidanceEntries(entries), status: "duplicate" };
   }
-  if (hasStagedProseGuidanceHint(entries, normalizedHint, inlineInputText)) {
+  if (
+    (meta?.hintId &&
+      entries.some((entry) => entry.diagnosticHintId === meta.hintId)) ||
+    hasStagedProseGuidanceHint(entries, normalizedHint, inlineInputText)
+  ) {
     return { nextEntries: cloneProseGuidanceEntries(entries), status: "duplicate" };
   }
 
@@ -171,7 +192,20 @@ export function appendStagedProseGuidanceHint(
   }
 
   return {
-    nextEntries: [...cloneProseGuidanceEntries(entries), createProseGuidanceEntry(normalizedHint)],
+    nextEntries: [
+      ...cloneProseGuidanceEntries(entries),
+      createProseGuidanceEntry(normalizedHint, {
+        source: "manual",
+        ...(meta
+          ? {
+              diagnosticHintId: meta.hintId,
+              category: meta.category,
+              targetTerm: meta.targetTerm,
+              label: meta.label,
+            }
+          : {}),
+      }),
+    ],
     status: "added",
   };
 }
@@ -181,7 +215,8 @@ export function applyTopStagedProseGuidanceHints(
   entries: readonly ProseGuidanceEntry[],
   hints: readonly string[],
   inlineInputText = "",
-  maxBatch = 3
+  maxBatch = 3,
+  metas?: readonly (DiagnosticHintMeta | undefined)[]
 ): {
   nextEntries: ProseGuidanceEntry[];
   addedCount: number;
@@ -201,7 +236,8 @@ export function applyTopStagedProseGuidanceHints(
     const res = appendStagedProseGuidanceHint(
       cursorEntries,
       hint,
-      inlineInputText
+      inlineInputText,
+      metas?.[idx]
     );
     cursorEntries = res.nextEntries;
     if (res.status === "added") {
@@ -222,6 +258,100 @@ export function applyTopStagedProseGuidanceHints(
     limitReached,
     unfittedLines,
   };
+}
+
+/** Build staged `source: "auto"` entries from active Auto Mode hints, excluding promoted/snoozed IDs. */
+export function buildAutoProseGuidanceEntries(
+  activeAutoHints: readonly AutoStagedProseHint[],
+  excludedHintIds?: ReadonlySet<string>
+): ProseGuidanceEntry[] {
+  const result: ProseGuidanceEntry[] = [];
+  for (const hint of activeAutoHints) {
+    if (excludedHintIds?.has(hint.hint_id)) continue;
+    result.push({
+      id: `auto_${hint.hint_id}`,
+      text: hint.hint_text,
+      source: "auto",
+      diagnosticHintId: hint.hint_id,
+      category: hint.category,
+      targetTerm: hint.target_term,
+      label: hint.label,
+      triggerReason: hint.trigger_reason,
+    });
+  }
+  return result;
+}
+
+/** Combine active auto rows and manual rows cleanly without duplicate diagnosticHintId entries. */
+export function combineProseGuidanceEntries(
+  autoEntries: readonly ProseGuidanceEntry[],
+  manualEntries: readonly ProseGuidanceEntry[]
+): ProseGuidanceEntry[] {
+  const manualHintIds = new Set(
+    manualEntries
+      .map((entry) => entry.diagnosticHintId)
+      .filter((id): id is string => Boolean(id))
+  );
+  const manualTexts = new Set(
+    manualEntries
+      .map((entry) => normalizeNarratorHintText(entry.text).toLowerCase())
+      .filter(Boolean)
+  );
+  const filteredAuto = autoEntries.filter((entry) => {
+    if (entry.diagnosticHintId && manualHintIds.has(entry.diagnosticHintId)) {
+      return false;
+    }
+    const norm = normalizeNarratorHintText(entry.text).toLowerCase();
+    return !norm || !manualTexts.has(norm);
+  });
+  return [...cloneProseGuidanceEntries(filteredAuto), ...cloneProseGuidanceEntries(manualEntries)];
+}
+
+/** Extract structured AppliedProseHintRecord items from staged guidance entries for turn submission. */
+export function extractAppliedProseHintsForSend(
+  entries: readonly ProseGuidanceEntry[]
+): AppliedProseHintRecord[] {
+  const seen = new Set<string>();
+  const records: AppliedProseHintRecord[] = [];
+  for (const entry of entries) {
+    const trimmed = entry.text.trim();
+    if (!trimmed || !entry.diagnosticHintId || !entry.category) continue;
+    if (seen.has(entry.diagnosticHintId)) continue;
+    seen.add(entry.diagnosticHintId);
+    records.push({
+      hint_id: entry.diagnosticHintId,
+      category: entry.category,
+      target_term: entry.targetTerm ?? "",
+      label: entry.label ?? entry.targetTerm ?? entry.diagnosticHintId,
+      hint_text: trimmed.slice(0, 200),
+      source: entry.source ?? "manual",
+      avoided_on_turn: null,
+    });
+    if (records.length >= 12) break;
+  }
+  return records;
+}
+
+/** Strip Auto-staged hint lines from saved guidance text when hydrating Edit Last Turn. */
+export function stripAutoGuidanceLinesForEdit(
+  guidance: string | null | undefined,
+  appliedHints: readonly AppliedProseHintRecord[] | null | undefined
+): string | null {
+  if (!guidance) return null;
+  const autoLines = new Set(
+    (appliedHints ?? [])
+      .filter((h) => h.source === "auto" && h.hint_text.trim())
+      .map((h) => normalizeNarratorHintText(h.hint_text).toLowerCase())
+  );
+  if (autoLines.size === 0) return guidance;
+  const remaining = guidance
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false;
+      return !autoLines.has(normalizeNarratorHintText(line).toLowerCase());
+    });
+  return remaining.join("\n").trim() || null;
 }
 
 function findLineBounds(

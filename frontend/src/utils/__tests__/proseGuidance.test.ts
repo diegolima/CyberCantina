@@ -3,9 +3,12 @@ import { PROSE_GUIDANCE_MAX_CHARS } from "../mentions";
 import {
   appendStagedProseGuidanceHint,
   applyTopStagedProseGuidanceHints,
+  buildAutoProseGuidanceEntries,
   canAddProseGuidanceEntry,
   cloneProseGuidanceEntries,
+  combineProseGuidanceEntries,
   createProseGuidanceEntry,
+  extractAppliedProseHintsForSend,
   extractInlineNarratorLineAtCursor,
   getMaxLengthForProseGuidanceRow,
   getProseGuidanceTotalChars,
@@ -14,6 +17,7 @@ import {
   mergeProseGuidanceForSend,
   proseGuidanceEntriesFromText,
   pruneEmptyProseGuidanceEntries,
+  stripAutoGuidanceLinesForEdit,
   stripMentionTriggerLine,
 } from "../proseGuidance";
 
@@ -213,5 +217,67 @@ describe("proseGuidance pure helpers", () => {
       "b".repeat(50)
     );
     expect(oversized?.length).toBe(PROSE_GUIDANCE_MAX_CHARS);
+  });
+
+  it("reconciles Auto Mode rows with manual rows, extracts send attribution, and strips auto lines on edit", () => {
+    const autoEntries = buildAutoProseGuidanceEntries(
+      [
+        {
+          hint_id: "mannerism:breath_exhale",
+          category: "mannerism",
+          label: "Breath & Sigh Tics (4x)",
+          target_term: "Breath & Sigh Tics",
+          hint_text: "Vary physical beats instead of breath cues.",
+          severity: "high",
+          trigger_reason: "3 of last 5 turns",
+          guided_streak: 1,
+        },
+      ],
+      new Set()
+    );
+    expect(autoEntries).toHaveLength(1);
+    expect(autoEntries[0].source).toBe("auto");
+
+    const manualRes = appendStagedProseGuidanceHint(
+      [],
+      "Vary imagery instead of reusing 'static hummed'.",
+      "",
+      {
+        hintId: "phrase:static_hummed",
+        category: "phrase",
+        targetTerm: "static hummed",
+        label: "'static hummed' (4x)",
+      }
+    );
+    expect(manualRes.status).toBe("added");
+
+    const promoted = createProseGuidanceEntry("Custom edited breath cue", {
+      source: "manual",
+      diagnosticHintId: "mannerism:breath_exhale",
+      category: "mannerism",
+      targetTerm: "Breath & Sigh Tics",
+      label: "Breath & Sigh Tics",
+    });
+    const combined = combineProseGuidanceEntries(autoEntries, [
+      ...manualRes.nextEntries,
+      promoted,
+    ]);
+    expect(combined).toHaveLength(2);
+    expect(combined.every((e) => e.source === "manual")).toBe(true);
+
+    const applied = extractAppliedProseHintsForSend(
+      combineProseGuidanceEntries(autoEntries, manualRes.nextEntries)
+    );
+    expect(applied.map((a) => `${a.source}:${a.hint_id}`)).toEqual([
+      "auto:mannerism:breath_exhale",
+      "manual:phrase:static_hummed",
+    ]);
+    expect(applied.every((a) => a.avoided_on_turn === null)).toBe(true);
+
+    const stripped = stripAutoGuidanceLinesForEdit(
+      "Vary physical beats instead of breath cues.\nKeep dialogue terse.",
+      applied
+    );
+    expect(stripped).toBe("Keep dialogue terse.");
   });
 });

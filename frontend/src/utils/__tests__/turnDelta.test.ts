@@ -121,8 +121,23 @@ describe("Batch 4 turnDelta & streamCampaignTurn", () => {
       episodic_chunks: [],
     };
 
-    const next = applyPhase5TurnDelta(prev, delta);
+    const next = applyPhase5TurnDelta(prev, {
+      ...delta,
+      prose_variety_summary: {
+        overall_status: "mild",
+        finding_count: 1,
+        analyzed_turn_count: 4,
+        lexical_diversity_mattr: 0.62,
+        auto_mode_enabled: true,
+        auto_sensitivity: "balanced",
+        active_auto_hints: [],
+        cooldown_hint_ids: [],
+        snoozed_hint_ids: [],
+      },
+    });
     expect(next).not.toBeNull();
+    expect(next!.prose_variety_summary?.overall_status).toBe("mild");
+    expect(next!.prose_variety_summary?.auto_mode_enabled).toBe(true);
     expect(next!.active_branch_turns).toHaveLength(2);
     expect(next!.all_turn_nodes).toHaveLength(2);
     expect(next!.active_branch_turns[1].world_snapshot.world_timestamp).toBe("Day 1, 10:10");

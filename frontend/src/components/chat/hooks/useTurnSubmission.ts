@@ -1,6 +1,7 @@
 import type React from "react";
 import type {
   ActiveSlashCommand,
+  AppliedProseHintRecord,
   CampaignTurnSendOptions,
   CharacterChoiceSet,
   CharacterRecord,
@@ -91,6 +92,7 @@ export interface UseTurnSubmissionParams {
   getMergedProseGuidanceForSend: (
     inlineGuidance: string | null | undefined
   ) => string | null;
+  getAppliedProseHintsForSend?: () => AppliedProseHintRecord[];
 }
 
 export function useTurnSubmission({
@@ -144,7 +146,20 @@ export function useTurnSubmission({
   clearStagedProseGuidance,
   restoreStagedProseGuidance,
   getMergedProseGuidanceForSend,
+  getAppliedProseHintsForSend,
 }: UseTurnSubmissionParams) {
+  const buildGuidanceFields = (inlineGuidance: string | null | undefined) => {
+    const effectiveGuidance = getMergedProseGuidanceForSend(inlineGuidance);
+    const appliedHints =
+      effectiveGuidance && getAppliedProseHintsForSend
+        ? getAppliedProseHintsForSend()
+        : [];
+    return {
+      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+      ...(appliedHints.length > 0 ? { appliedProseHints: appliedHints } : {}),
+    };
+  };
+
   const sendTurnWithRouting = (opts: CampaignTurnSendOptions) => {
     const routeOverrideRuleId =
       opts.routeOverrideRuleId ?? nextTurnRouteOverride ?? undefined;
@@ -187,7 +202,7 @@ export function useTurnSubmission({
       return;
     }
 
-    const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+    const guidanceFields = buildGuidanceFields(proseGuidance);
     clearStagedProseGuidance();
 
     if (mode === "describe") {
@@ -196,7 +211,7 @@ export function useTurnSubmission({
         userMessage: "[Describe the current scene]",
         diceMode: "disabled",
         narrativeMode: "describe",
-        ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+        ...guidanceFields,
       });
     } else if (mode === "advance") {
       resetMagicWand();
@@ -215,7 +230,7 @@ export function useTurnSubmission({
           : directive || undefined,
         durationMinutes: targetWorldTimestamp ? null : (durationMinutes ?? null),
         targetWorldTimestamp: targetWorldTimestamp ?? null,
-        ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+        ...guidanceFields,
       });
     } else if (mode === "complication") {
       resetMagicWand();
@@ -226,7 +241,7 @@ export function useTurnSubmission({
         diceMode: "disabled",
         narrativeMode: "complication",
         narratorDirective: directive || "An unexpected complication occurs",
-        ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+        ...guidanceFields,
       });
     }
   };
@@ -242,7 +257,7 @@ export function useTurnSubmission({
       parsedDice = val;
     }
     const cleanFocus = focus?.trim() || "";
-    const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+    const guidanceFields = buildGuidanceFields(proseGuidance);
     clearStagedProseGuidance();
     setActivePopover("none");
     setActiveTray("none");
@@ -256,7 +271,7 @@ export function useTurnSubmission({
       manualDiceOverride: diceMode === "forced" ? parsedDice : null,
       searchAction: true,
       searchFocus: cleanFocus || null,
-      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+      ...guidanceFields,
     });
   };
 
@@ -265,7 +280,7 @@ export function useTurnSubmission({
     const inlineGuidance = extractClientNarratorGuidance(
       inputTextRef.current
     ).proseGuidance;
-    const effectiveGuidance = getMergedProseGuidanceForSend(inlineGuidance);
+    const guidanceFields = buildGuidanceFields(inlineGuidance);
     clearStagedProseGuidance();
     setActivePopover("none");
     setActiveTray("none");
@@ -289,14 +304,14 @@ export function useTurnSubmission({
         diceMode === "forced" && forcedVal && !isNaN(forcedVal)
           ? forcedVal
           : null,
-      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+      ...guidanceFields,
     });
   };
 
   const handleSendCustomDirective = () => {
     const trimmed = customDirectiveText.trim();
     if (!trimmed || isBusy) return;
-    const effectiveGuidance = getMergedProseGuidanceForSend(null);
+    const guidanceFields = buildGuidanceFields(null);
     clearStagedProseGuidance();
     resetMagicWand();
     sendTurnWithRouting({
@@ -304,7 +319,7 @@ export function useTurnSubmission({
       diceMode: "disabled",
       narrativeMode: "custom",
       narratorDirective: trimmed,
-      ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+      ...guidanceFields,
     });
     setCustomDirectiveText("");
     setActiveTray("none");
@@ -438,7 +453,7 @@ export function useTurnSubmission({
           const targetParentId = editingTurn
             ? editingTurn.parent_turn_id
             : undefined;
-          const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+          const guidanceFields = buildGuidanceFields(proseGuidance);
           clearStagedProseGuidance();
           sendTurnWithRouting({
             userMessage: arg,
@@ -446,7 +461,7 @@ export function useTurnSubmission({
             diceMode: "disabled",
             narrativeMode: "custom",
             narratorDirective: arg,
-            ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+            ...guidanceFields,
           });
           stashedDraftRef.current = null;
           setEditingTurn(null);
@@ -510,7 +525,7 @@ export function useTurnSubmission({
       }
     };
 
-    const effectiveGuidance = getMergedProseGuidanceForSend(proseGuidance);
+    const guidanceFields = buildGuidanceFields(proseGuidance);
 
     const sendPromise = narratorOpts.isNarrator
       ? sendTurnWithRouting({
@@ -520,7 +535,7 @@ export function useTurnSubmission({
           narrativeMode: narratorOpts.narrativeMode,
           narratorDirective: narratorOpts.narratorDirective || cleanRaw,
           durationMinutes: narratorOpts.durationMinutes,
-          ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+          ...guidanceFields,
         })
       : sendTurnWithRouting({
           userMessage: cleanRaw,
@@ -531,7 +546,7 @@ export function useTurnSubmission({
           partyAction:
             partyCommandState.action ??
             (isEditMode ? editingTurn?.pre_turn?.party_action ?? null : null),
-          ...(effectiveGuidance ? { proseGuidance: effectiveGuidance } : {}),
+          ...guidanceFields,
         });
 
     void Promise.resolve(sendPromise).then((outcome) => {

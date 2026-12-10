@@ -12,6 +12,11 @@ from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
 from app.schemas.character import CanonicalOutcomeTier
 from app.schemas.json_schema import require_schema_keys, require_schema_properties
 from app.schemas.party import PartyActionSpec, PartyRecord
+from app.schemas.prose_diagnostics import (
+    AppliedProseHintRecord,
+    ProseAutoSensitivity,
+    ProseAutoSnoozeRecord,
+)
 from app.schemas.routing import CampaignRoutingMode, RuleClassificationScore
 from app.schemas.world import LocationProp
 
@@ -347,6 +352,10 @@ class PreTurnAnalysis(PreTurnLLMOutput):
         default=None,
         description="Ephemeral single-turn Phase 4 prose guidance stripped from user_message (never persisted into LLM context).",
     )
+    applied_prose_hints: list[AppliedProseHintRecord] = Field(
+        default_factory=list,
+        description="Structured attribution metadata for diagnostic prose hints applied on this turn.",
+    )
     locked_elapsed_minutes: int | None = Field(
         default=None,
         ge=1,
@@ -458,6 +467,12 @@ class CampaignWorldSettings(BaseModel):
     narrative_voice: NarrativeVoice = "first_person"
     routing_mode: CampaignRoutingMode = "auto"
     pinned_routing_rule_id: str | None = None
+    prose_auto_guidance_enabled: bool = False
+    prose_auto_sensitivity: ProseAutoSensitivity = "balanced"
+    prose_auto_snoozes: list[ProseAutoSnoozeRecord] = Field(
+        default_factory=list,
+        max_length=30,
+    )
 
 
 class FirstVisitDescriptionCard(BaseModel):

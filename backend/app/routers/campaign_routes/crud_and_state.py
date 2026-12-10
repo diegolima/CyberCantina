@@ -50,7 +50,6 @@ from app.schemas.turn import (
     CampaignCharacterMemoriesUpdateRequest,
     CampaignRecord,
     CampaignStateBundle,
-    CampaignWorldSettings,
     TurnNodeRecord,
 )
 from app.schemas.world import resolve_revealed_edge_pairs
@@ -67,6 +66,10 @@ from fastapi import (
 from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
     owned_campaign_turn_lock,
+)
+from app.routers.campaign_routes.prose_diagnostics_routes import (
+    apply_campaign_world_settings_patch,
+    attach_prose_variety_summary,
 )
 from app.routers.campaign_routes.schemas_and_gate import (
     BranchCheckoutRequest,
@@ -437,9 +440,10 @@ def get_campaign_state(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     with campaign_error_boundary(not_found_detail="Campaign not found."):
-        return _resolve_facade_attr("get_repo", get_repo)().get_campaign_state_bundle(
+        bundle = _resolve_facade_attr("get_repo", get_repo)().get_campaign_state_bundle(
             campaign_id, owner_id=current_user.id
         )
+        return attach_prose_variety_summary(bundle)
 
 
 @router.post("/api/campaigns/{campaign_id}/checkout", response_model=CampaignStateBundle)
@@ -453,12 +457,13 @@ async def checkout_campaign_branch(
             not_found_detail="Campaign or turn not found.",
             bad_request_detail="Invalid branch checkout turn.",
         ):
-            return await asyncio.to_thread(
+            bundle = await asyncio.to_thread(
                 repo.checkout_turn_branch,
                 campaign_id,
                 req.turn_id,
                 owner_id=current_user.id,
             )
+            return attach_prose_variety_summary(bundle)
 
 
 @router.post("/api/campaigns/{campaign_id}/location-override", response_model=CampaignStateBundle)
@@ -729,52 +734,13 @@ def update_campaign_world_settings(
     ):
         repo = _resolve_facade_attr("get_repo", get_repo)()
         existing = repo.get_campaign(campaign_id, owner_id=current_user.id).world_settings
-        next_routing_mode = (
-            req.routing_mode
-            if req.routing_mode is not None
-            else existing.routing_mode
-        )
-        if next_routing_mode in ("auto", "off"):
-            next_pinned_rule_id = None
-        elif req.pinned_routing_rule_id is not None:
-            next_pinned_rule_id = req.pinned_routing_rule_id.strip() or None
-        else:
-            next_pinned_rule_id = existing.pinned_routing_rule_id
-        next_settings = CampaignWorldSettings(
-            describe_on_first_visit=(
-                req.describe_on_first_visit
-                if req.describe_on_first_visit is not None
-                else existing.describe_on_first_visit
-            ),
-            unlock_lore=(
-                req.unlock_lore
-                if req.unlock_lore is not None
-                else existing.unlock_lore
-            ),
-            auto_spawn_props_on_search_crit=(
-                req.auto_spawn_props_on_search_crit
-                if req.auto_spawn_props_on_search_crit is not None
-                else existing.auto_spawn_props_on_search_crit
-            ),
-            auto_extract_party_routines=(
-                req.auto_extract_party_routines
-                if req.auto_extract_party_routines is not None
-                else existing.auto_extract_party_routines
-            ),
-            auto_extract_appointments=(
-                req.auto_extract_appointments
-                if req.auto_extract_appointments is not None
-                else existing.auto_extract_appointments
-            ),
-            narrative_voice=existing.narrative_voice,
-            routing_mode=next_routing_mode,
-            pinned_routing_rule_id=next_pinned_rule_id,
-        )
-        return repo.update_campaign_world_settings(
+        next_settings = apply_campaign_world_settings_patch(existing, req)
+        bundle = repo.update_campaign_world_settings(
             campaign_id,
             next_settings,
             owner_id=current_user.id,
         )
+        return attach_prose_variety_summary(bundle)
 
 
 @router.post(
@@ -1021,11 +987,12 @@ async def delete_campaign_last_turn(
             not_found_detail="Campaign or turn not found.",
             bad_request_detail="Cannot delete the requested turn.",
         ):
-            return await asyncio.to_thread(
+            bundle = await asyncio.to_thread(
                 repo.delete_last_turn,
                 campaign_id,
                 owner_id=current_user.id,
             )
+            return attach_prose_variety_summary(bundle)
 
 
 @router.delete("/api/campaigns/{campaign_id}/turns/{turn_id}", response_model=CampaignStateBundle)
@@ -1044,12 +1011,13 @@ async def delete_campaign_turn(
             not_found_detail="Campaign or turn not found.",
             bad_request_detail="Cannot delete the requested turn.",
         ):
-            return await asyncio.to_thread(
+            bundle = await asyncio.to_thread(
                 repo.delete_last_turn,
                 campaign_id,
                 turn_id=turn_id,
                 owner_id=current_user.id,
             )
+            return attach_prose_variety_summary(bundle)
 
 
 @router.patch(

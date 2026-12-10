@@ -418,6 +418,8 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
 
     if ctx.effective_prose_guidance:
         ctx.pre_turn.prose_guidance = ctx.effective_prose_guidance
+    if ctx.effective_applied_prose_hints:
+        ctx.pre_turn.applied_prose_hints = list(ctx.effective_applied_prose_hints)
 
     if ctx.route_exec is None:
         ctx.route_exec = finalize_classification_or_sticky(

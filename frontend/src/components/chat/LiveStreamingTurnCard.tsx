@@ -92,7 +92,10 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
               )
             ) : null}
             {liveStream.proseGuidance && (
-              <ProseGuidancePill guidance={liveStream.proseGuidance} />
+              <ProseGuidancePill
+                guidance={liveStream.proseGuidance}
+                appliedHints={liveStream.appliedProseHints}
+              />
             )}
             <div className="meta-strip">
               <span className="badge badge-dice">{liveStream.phaseStatus}</span>

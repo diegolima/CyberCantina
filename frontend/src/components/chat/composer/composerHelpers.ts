@@ -16,6 +16,8 @@ import type { ActiveSlashHint } from "../../../utils/slashCommands";
 export interface ChatComposerProseGuidanceProps {
   entries: ProseGuidanceEntry[];
   nonEmptyCount: number;
+  autoCount?: number;
+  autoModeEnabled?: boolean;
   firstEntryPreview: string | null;
   totalChars: number;
   isPulsing: boolean;
@@ -27,6 +29,8 @@ export interface ChatComposerProseGuidanceProps {
   onUpdateEntry: (id: string, text: string) => void;
   onRemoveEntry: (id: string) => void;
   onClearAll: () => void;
+  onToggleAutoMode?: (enabled: boolean) => void;
+  onOpenProseVariety?: () => void;
   onStageInlineLine: (lineText: string) => AppendNarratorHintStatus;
   onDismissNotice: () => void;
   registerRowInputRef?: (id: string, el: HTMLInputElement | null) => void;

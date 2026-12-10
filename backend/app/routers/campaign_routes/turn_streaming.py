@@ -36,6 +36,9 @@ from app.engine.phase4_prose import stream_phase4_prose
 from app.engine.phase5_clerk import run_phase5_post_turn_clerk
 from app.engine.telemetry import TurnTelemetryCollector, active_turn_telemetry
 from app.engine.world_clock import WaitValidationError
+from app.routers.campaign_routes.prose_diagnostics_routes import (
+    attach_prose_variety_summary,
+)
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger, router
 from app.routers.sse_keepalive import (
     DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
@@ -239,9 +242,10 @@ async def submit_campaign_turn_sync(
             campaign_id, req, owner_id=current_user.id
         ):
             pass
-        return resolve_turn_attr("get_repo", _DEFAULT_GET_REPO)().get_campaign_state_bundle(
+        bundle = resolve_turn_attr("get_repo", _DEFAULT_GET_REPO)().get_campaign_state_bundle(
             campaign_id, owner_id=current_user.id
         )
+        return attach_prose_variety_summary(bundle)
     except StrictRoutingUnavailableError as exc:
         logger.warning(
             "Sync turn strict routing unavailable for campaign '%s' rule '%s' (%s)",

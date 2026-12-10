@@ -1166,9 +1166,12 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "openers",
       "mattr",
       "@narrator",
+      "auto mode",
+      "snooze",
+      "effectiveness",
     ],
     inOneLine:
-      "Zero-LLM statistical diagnostics inside Context Health analyze recent branch turns for repeated phrases, body-language tics, and sentence openers across any provider, with one-click @narrator hints.",
+      "Zero-LLM statistical diagnostics surface a conditional header indicator, optional Auto Mode steering, and before/after effectiveness tracking inside Context Health → Prose Variety.",
     scales: [
       {
         label: "Clean",
@@ -1190,24 +1193,25 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      `Open Context Health → Prose Variety and switch lookback windows (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}) to inspect generated turns (excluding Turn #0 author seed text).`,
-      `Click + @narrator: on any finding—or Add Top Hints—to stage concise positive variation cues straight into the collapsed Prose Guidance bar above your composer (up to ${PROSE_GUIDANCE_MAX_CHARS} characters) without cluttering your action prompt or mutating Zone 1.`,
+      `When Mild or Elevated repetition is detected (or Auto Mode is active), a compact Prose Variety pill appears beside Context Health in the header—click it to jump straight to Context Health → Prose Variety (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}).`,
+      `Toggle Auto Mode (Gentle / Balanced / Strict) in Prose Variety or the Prose Guidance drawer to automatically stage up to 3 top offenders (≤ 400 chars out of ${PROSE_GUIDANCE_MAX_CHARS}) and release them once clean; click × to snooze a pattern for 10 turns or edit an Auto row to customize it.`,
+      `Inspect the Branch Trend chart, per-finding Turn Presence dots, Guidance Impact Ledger (Effective / Improving / Low Effect / Evaluating), and TurnCard pill outcomes (✓ avoided / ↻ still appeared) to see whether hints worked.`,
     ],
     effectOnPlay: [
-      "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers.",
-      "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically so normal story names are never flagged.",
+      "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers—and keeps Zone 1–3 KV-cache prefixes untouched.",
+      "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically; a 4-turn circuit breaker cools down stubborn patterns for 5 turns and nudges you toward Actor Samplers.",
     ],
     underTheHood: {
       summary:
-        "Runs pure-Python sentence-bounded 2–4 n-gram subsumption, contiguous token-sequence tic matching, narrative opener ratios, and 50-word MATTR on your active branch ancestor chain with zero LLM calls.",
+        "Runs pure-Python sentence-bounded 2–4 n-gram subsumption, contiguous token-sequence tic matching, narrative opener ratios, 50-word MATTR, recency-gated Auto Mode hysteresis, and deterministic avoided_on_turn scoring on your active branch with zero LLM calls.",
       items: [
         {
           label: "Window Sizes",
           value: PROSE_DIAGNOSTICS_WINDOWS.map((w) => `${w} turns`).join(" / "),
         },
         {
-          label: "Minimum Data",
-          value: "At least 3 generated turns (depth > 0)",
+          label: "Auto Cap & Breaker",
+          value: "Max 3 hints (≤ 400 chars) · 5-turn cooldown after 4 stubborn turns",
         },
       ],
     },

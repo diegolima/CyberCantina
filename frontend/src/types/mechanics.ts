@@ -1,4 +1,5 @@
 import type { PartyActionSpec } from "./party";
+import type { AppliedProseHintRecord } from "./proseDiagnostics";
 
 export type CanonicalOutcomeTier =
   | "Critical Failure"
@@ -133,6 +134,7 @@ export interface PreTurnAnalysis {
   search_focus?: string | null;
   roll_was_pinned?: boolean;
   prose_guidance?: string | null;
+  applied_prose_hints?: AppliedProseHintRecord[];
   locked_elapsed_minutes?: number | null;
 }
 

@@ -12,6 +12,9 @@ from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
     owned_campaign_turn_lock,
 )
+from app.routers.campaign_routes.prose_diagnostics_routes import (
+    attach_prose_variety_summary,
+)
 from app.routers.campaign_routes.schemas_and_gate import (
     _resolve_facade_attr,
     router,
@@ -71,7 +74,7 @@ async def delete_campaign_turn_subtree(
             not_found_detail="Campaign or turn not found.",
             bad_request_detail="Cannot delete the root opening scene turn.",
         ):
-            return await asyncio.to_thread(
+            bundle = await asyncio.to_thread(
                 repo.delete_turn_subtree,
                 campaign_id,
                 turn_id,
@@ -79,3 +82,4 @@ async def delete_campaign_turn_subtree(
                 include_anchored_swipes=payload.include_anchored_swipes,
                 owner_id=current_user.id,
             )
+            return attach_prose_variety_summary(bundle)

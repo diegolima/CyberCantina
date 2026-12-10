@@ -83,5 +83,9 @@ export function applyPhase5TurnDelta(
     episodic_chunks: delta.episodic_chunks,
     all_episodic_chunks: delta.all_episodic_chunks,
     chapters: delta.chapters,
+    prose_variety_summary:
+      delta.prose_variety_summary !== undefined
+        ? delta.prose_variety_summary
+        : prev.prose_variety_summary,
   };
 }

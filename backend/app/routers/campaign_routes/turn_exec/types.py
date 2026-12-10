@@ -33,6 +33,7 @@ from app.schemas.character import (
 )
 from app.schemas.party import PartyActionSpec, PartyRecord
 from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.prose_diagnostics import AppliedProseHintRecord
 from app.schemas.turn import (
     PreTurnAnalysis,
     SpawnedLocationProp,
@@ -265,6 +266,7 @@ class TurnExecutionContext:
     # User message, modes, slash commands
     effective_user_message: str = ""
     effective_prose_guidance: str | None = None
+    effective_applied_prose_hints: list[AppliedProseHintRecord] = field(default_factory=list)
     effective_narrator_directive: str | None = None
     locked_wait_minutes: int | None = None
     locked_wait_target_timestamp: str | None = None

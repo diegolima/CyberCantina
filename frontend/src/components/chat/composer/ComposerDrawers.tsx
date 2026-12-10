@@ -212,11 +212,14 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
           entries={proseGuidance.entries}
           totalChars={proseGuidance.totalChars}
           notice={proseGuidance.notice}
+          autoModeEnabled={proseGuidance.autoModeEnabled}
           onAddEntry={proseGuidance.onAddEntry}
           onUpdateEntry={proseGuidance.onUpdateEntry}
           onRemoveEntry={proseGuidance.onRemoveEntry}
           onClearAll={proseGuidance.onClearAll}
           onCollapse={proseGuidance.onCollapse}
+          onToggleAutoMode={proseGuidance.onToggleAutoMode}
+          onOpenProseVariety={proseGuidance.onOpenProseVariety}
           onOpenMechanicsHelp={onOpenMechanicsHelp}
           registerRowInputRef={proseGuidance.registerRowInputRef}
         />
@@ -237,6 +240,7 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
         proseGuidance.nonEmptyCount > 0 && (
           <ProseGuidanceCollapsedBar
             nonEmptyCount={proseGuidance.nonEmptyCount}
+            autoCount={proseGuidance.autoCount}
             firstEntryPreview={proseGuidance.firstEntryPreview}
             totalChars={proseGuidance.totalChars}
             isPulsing={proseGuidance.isPulsing}

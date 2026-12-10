@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComposerTrayId, ProseGuidanceEntry } from "../../../types";
+import type {
+  AppliedProseHintRecord,
+  ComposerTrayId,
+  ProseGuidanceEntry,
+} from "../../../types";
 import {
   PROSE_GUIDANCE_MAX_CHARS,
   type AppendNarratorHintStatus,
@@ -9,7 +13,10 @@ import {
   applyTopStagedProseGuidanceHints,
   canAddProseGuidanceEntry,
   cloneProseGuidanceEntries,
+  combineProseGuidanceEntries,
   createProseGuidanceEntry,
+  type DiagnosticHintMeta,
+  extractAppliedProseHintsForSend,
   getMaxLengthForProseGuidanceRow,
   joinProseGuidanceEntries,
   mergeProseGuidanceForSend,
@@ -23,6 +30,14 @@ export interface UseProseGuidanceStateParams {
   setActiveTray: React.Dispatch<React.SetStateAction<ComposerTrayId>>;
   inputTextRef: React.MutableRefObject<string>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  autoEntries?: ProseGuidanceEntry[];
+  autoModeEnabled?: boolean;
+  onToggleAutoMode?: (enabled: boolean) => void;
+  onOpenProseVariety?: () => void;
+  onSnoozeAutoHint?: (hintId: string, label?: string) => void;
+  onSnoozeAutoHints?: (
+    items: ReadonlyArray<{ hintId: string; label?: string }>
+  ) => void;
 }
 
 const CAP_NOTICE_TEXT = `Prose guidance is capped at ${PROSE_GUIDANCE_MAX_CHARS} characters. Shorten or remove an entry first.`;
@@ -32,9 +47,17 @@ export function useProseGuidanceState({
   setActiveTray,
   inputTextRef,
   textareaRef,
+  autoEntries = [],
+  autoModeEnabled = false,
+  onToggleAutoMode,
+  onOpenProseVariety,
+  onSnoozeAutoHint,
+  onSnoozeAutoHints,
 }: UseProseGuidanceStateParams) {
-  const [stagedEntries, setStagedEntries] = useState<ProseGuidanceEntry[]>([]);
-  const stagedEntriesRef = useRef<ProseGuidanceEntry[]>(stagedEntries);
+  const [manualEntries, setManualEntries] = useState<ProseGuidanceEntry[]>([]);
+  const [promotedAutoIds, setPromotedAutoIds] = useState<string[]>([]);
+  const manualEntriesRef = useRef<ProseGuidanceEntry[]>(manualEntries);
+  const promotedAutoIdsRef = useRef<string[]>(promotedAutoIds);
   const [pulseNonce, setPulseNonce] = useState(0);
   const [isPulsing, setIsPulsing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -42,26 +65,46 @@ export function useProseGuidanceState({
   const pendingFocusIdRef = useRef<string | null>(null);
   const prevTrayRef = useRef<ComposerTrayId>(activeTray);
 
-  const commitEntries = useCallback(
-    (next: ProseGuidanceEntry[]) => {
-      stagedEntriesRef.current = next;
-      setStagedEntries(next);
-    },
-    []
-  );
+  const visibleAutoEntries = useMemo(() => {
+    if (autoEntries.length === 0) return [];
+    const promotedSet = new Set(promotedAutoIds);
+    return autoEntries.filter(
+      (entry) =>
+        !entry.diagnosticHintId || !promotedSet.has(entry.diagnosticHintId)
+    );
+  }, [autoEntries, promotedAutoIds]);
 
-  // Prune empty rows whenever the tray closes or switches to another tray
+  const stagedEntries = useMemo(
+    () => combineProseGuidanceEntries(visibleAutoEntries, manualEntries),
+    [visibleAutoEntries, manualEntries]
+  );
+  const stagedEntriesRef = useRef<ProseGuidanceEntry[]>(stagedEntries);
+  stagedEntriesRef.current = stagedEntries;
+  const visibleAutoEntriesRef = useRef<ProseGuidanceEntry[]>(visibleAutoEntries);
+  visibleAutoEntriesRef.current = visibleAutoEntries;
+
+  const commitManualEntries = useCallback((next: ProseGuidanceEntry[]) => {
+    manualEntriesRef.current = next;
+    setManualEntries(next);
+  }, []);
+
+  const commitPromotedAutoIds = useCallback((next: string[]) => {
+    promotedAutoIdsRef.current = next;
+    setPromotedAutoIds(next);
+  }, []);
+
+  // Prune empty manual rows whenever the tray closes or switches to another tray
   useEffect(() => {
     const prevTray = prevTrayRef.current;
     prevTrayRef.current = activeTray;
     if (prevTray === "prose_guidance" && activeTray !== "prose_guidance") {
-      const pruned = pruneEmptyProseGuidanceEntries(stagedEntriesRef.current);
-      if (pruned.length !== stagedEntriesRef.current.length) {
-        commitEntries(pruned);
+      const pruned = pruneEmptyProseGuidanceEntries(manualEntriesRef.current);
+      if (pruned.length !== manualEntriesRef.current.length) {
+        commitManualEntries(pruned);
       }
       setNotice(null);
     }
-  }, [activeTray, commitEntries]);
+  }, [activeTray, commitManualEntries]);
 
   // Brief highlight pulse when inline @narrator: lines stage into the collapsed bar
   useEffect(() => {
@@ -103,10 +146,11 @@ export function useProseGuidanceState({
   }, [setActiveTray]);
 
   const openPanelForNewEntry = useCallback(() => {
-    const curr = stagedEntriesRef.current;
-    if (!canAddProseGuidanceEntry(curr)) {
+    const currCombined = stagedEntriesRef.current;
+    const currManual = manualEntriesRef.current;
+    if (!canAddProseGuidanceEntry(currCombined)) {
       setNotice(CAP_NOTICE_TEXT);
-      const last = curr[curr.length - 1];
+      const last = currCombined[currCombined.length - 1];
       if (last) {
         pendingFocusIdRef.current = last.id;
       }
@@ -114,127 +158,204 @@ export function useProseGuidanceState({
       return;
     }
 
-    const last = curr[curr.length - 1];
-    if (last && last.text.trim() === "") {
-      pendingFocusIdRef.current = last.id;
+    const lastManual = currManual[currManual.length - 1];
+    if (lastManual && lastManual.text.trim() === "") {
+      pendingFocusIdRef.current = lastManual.id;
       setNotice(null);
       setActiveTray("prose_guidance");
       return;
     }
 
-    const newEntry = createProseGuidanceEntry("");
+    const newEntry = createProseGuidanceEntry("", { source: "manual" });
     pendingFocusIdRef.current = newEntry.id;
-    commitEntries([...curr, newEntry]);
+    commitManualEntries([...currManual, newEntry]);
     setNotice(null);
     setActiveTray("prose_guidance");
-  }, [commitEntries, setActiveTray]);
+  }, [commitManualEntries, setActiveTray]);
 
   const collapsePanel = useCallback(() => {
-    const pruned = pruneEmptyProseGuidanceEntries(stagedEntriesRef.current);
-    commitEntries(pruned);
+    const pruned = pruneEmptyProseGuidanceEntries(manualEntriesRef.current);
+    commitManualEntries(pruned);
     setNotice(null);
     setActiveTray("none");
     if (typeof window !== "undefined") {
       window.requestAnimationFrame(() => textareaRef.current?.focus());
     }
-  }, [commitEntries, setActiveTray, textareaRef]);
+  }, [commitManualEntries, setActiveTray, textareaRef]);
 
   const addEntry = useCallback(() => {
-    const curr = stagedEntriesRef.current;
-    if (!canAddProseGuidanceEntry(curr)) {
+    const currCombined = stagedEntriesRef.current;
+    const currManual = manualEntriesRef.current;
+    if (!canAddProseGuidanceEntry(currCombined)) {
       setNotice(CAP_NOTICE_TEXT);
       return;
     }
-    const last = curr[curr.length - 1];
-    if (last && last.text.trim() === "") {
-      rowInputRefs.current.get(last.id)?.focus();
+    const lastManual = currManual[currManual.length - 1];
+    if (lastManual && lastManual.text.trim() === "") {
+      rowInputRefs.current.get(lastManual.id)?.focus();
       setNotice(null);
       return;
     }
-    const newEntry = createProseGuidanceEntry("");
+    const newEntry = createProseGuidanceEntry("", { source: "manual" });
     pendingFocusIdRef.current = newEntry.id;
-    commitEntries([...curr, newEntry]);
+    commitManualEntries([...currManual, newEntry]);
     setNotice(null);
-  }, [commitEntries]);
+  }, [commitManualEntries]);
 
   const updateEntry = useCallback(
     (id: string, nextText: string) => {
-      const curr = stagedEntriesRef.current;
-      const maxLen = getMaxLengthForProseGuidanceRow(curr, id);
+      const currCombined = stagedEntriesRef.current;
+      const target = currCombined.find((entry) => entry.id === id);
+      if (!target) return;
+
+      const maxLen = getMaxLengthForProseGuidanceRow(currCombined, id);
       const sanitized = nextText.replace(/[\r\n]+/g, " ");
       const clamped = sanitized.slice(0, maxLen);
-      const next = curr.map((entry) =>
+
+      if (target.source === "auto") {
+        if (
+          target.diagnosticHintId &&
+          !promotedAutoIdsRef.current.includes(target.diagnosticHintId)
+        ) {
+          commitPromotedAutoIds([
+            ...promotedAutoIdsRef.current,
+            target.diagnosticHintId,
+          ]);
+        }
+        const promoted: ProseGuidanceEntry = {
+          ...target,
+          text: clamped,
+          source: "manual",
+        };
+        commitManualEntries([...manualEntriesRef.current, promoted]);
+        setNotice(null);
+        return;
+      }
+
+      const next = manualEntriesRef.current.map((entry) =>
         entry.id === id ? { ...entry, text: clamped } : entry
       );
-      commitEntries(next);
+      commitManualEntries(next);
       setNotice(null);
     },
-    [commitEntries]
+    [commitManualEntries, commitPromotedAutoIds]
   );
 
   const removeEntry = useCallback(
     (id: string) => {
-      const next = stagedEntriesRef.current.filter((entry) => entry.id !== id);
-      commitEntries(next);
+      const currCombined = stagedEntriesRef.current;
+      const target = currCombined.find((entry) => entry.id === id);
+      if (target?.source === "auto" && target.diagnosticHintId) {
+        onSnoozeAutoHint?.(
+          target.diagnosticHintId,
+          target.label || target.targetTerm
+        );
+        setNotice(null);
+        if (currCombined.length <= 1) {
+          setActiveTray((prev) => (prev === "prose_guidance" ? "none" : prev));
+        }
+        return;
+      }
+
+      const nextManual = manualEntriesRef.current.filter(
+        (entry) => entry.id !== id
+      );
+      commitManualEntries(nextManual);
       setNotice(null);
-      if (next.length === 0) {
+      if (nextManual.length === 0 && visibleAutoEntriesRef.current.length === 0) {
         setActiveTray((prev) => (prev === "prose_guidance" ? "none" : prev));
       }
     },
-    [commitEntries, setActiveTray]
+    [commitManualEntries, onSnoozeAutoHint, setActiveTray]
   );
 
+  // Non-snoozing reset for turn submission and campaign/branch switches
   const clearAll = useCallback(() => {
-    commitEntries([]);
+    commitManualEntries([]);
+    commitPromotedAutoIds([]);
     setNotice(null);
     setActiveTray((prev) => (prev === "prose_guidance" ? "none" : prev));
-  }, [commitEntries, setActiveTray]);
+  }, [commitManualEntries, commitPromotedAutoIds, setActiveTray]);
+
+  // Explicit user clear (Drawer "Clear All" & Collapsed Bar "×"): clears manual rows + snoozes active Auto rows
+  const clearAllByUser = useCallback(() => {
+    const activeAutos = visibleAutoEntriesRef.current
+      .filter((entry) => Boolean(entry.diagnosticHintId))
+      .map((entry) => ({
+        hintId: entry.diagnosticHintId!,
+        label: entry.label || entry.targetTerm,
+      }));
+    commitManualEntries([]);
+    commitPromotedAutoIds([]);
+    setNotice(null);
+    setActiveTray((prev) => (prev === "prose_guidance" ? "none" : prev));
+    if (activeAutos.length > 0) {
+      onSnoozeAutoHints?.(activeAutos);
+    }
+  }, [commitManualEntries, commitPromotedAutoIds, onSnoozeAutoHints, setActiveTray]);
 
   const hydrateFromGuidance = useCallback(
     (guidance: string | null | undefined) => {
-      commitEntries(proseGuidanceEntriesFromText(guidance));
+      commitPromotedAutoIds([]);
+      commitManualEntries(
+        proseGuidanceEntriesFromText(guidance).map((entry) => ({
+          ...entry,
+          source: "manual",
+        }))
+      );
       setNotice(null);
     },
-    [commitEntries]
+    [commitManualEntries, commitPromotedAutoIds]
   );
 
   const restoreEntries = useCallback(
     (entries: readonly ProseGuidanceEntry[]) => {
-      commitEntries(cloneProseGuidanceEntries(entries));
+      const restoredManual = cloneProseGuidanceEntries(
+        entries.filter((entry) => entry.source !== "auto")
+      );
+      const restoredPromoted = restoredManual
+        .map((entry) => entry.diagnosticHintId)
+        .filter((id): id is string => Boolean(id));
+      commitPromotedAutoIds(restoredPromoted);
+      commitManualEntries(restoredManual);
       setNotice(null);
     },
-    [commitEntries]
+    [commitManualEntries, commitPromotedAutoIds]
   );
 
   const stageInlineLine = useCallback(
     (lineText: string): AppendNarratorHintStatus => {
-      const res = appendStagedProseGuidanceHint(
-        stagedEntriesRef.current,
-        lineText,
-        ""
-      );
+      const currCombined = stagedEntriesRef.current;
+      const res = appendStagedProseGuidanceHint(currCombined, lineText, "");
       if (res.status === "limit_reached") {
         setNotice(CAP_NOTICE_TEXT);
         return "limit_reached";
       }
-      commitEntries(res.nextEntries);
+      if (res.status === "added") {
+        const addedRow = res.nextEntries[res.nextEntries.length - 1];
+        if (addedRow) {
+          commitManualEntries([...manualEntriesRef.current, addedRow]);
+        }
+      }
       setNotice(null);
       setPulseNonce((n) => n + 1);
       return res.status;
     },
-    [commitEntries]
+    [commitManualEntries]
   );
 
   const stageInlineLines = useCallback(
     (lines: readonly string[]) => {
+      const currCombined = stagedEntriesRef.current;
       const res = applyTopStagedProseGuidanceHints(
-        stagedEntriesRef.current,
+        currCombined,
         lines,
         "",
         lines.length
       );
       if (res.addedCount > 0) {
-        commitEntries(res.nextEntries);
+        const addedRows = res.nextEntries.slice(currCombined.length);
+        commitManualEntries([...manualEntriesRef.current, ...addedRows]);
         setPulseNonce((n) => n + 1);
       } else if (res.duplicateCount > 0 && !res.limitReached) {
         setPulseNonce((n) => n + 1);
@@ -246,35 +367,47 @@ export function useProseGuidanceState({
       }
       return res;
     },
-    [commitEntries]
+    [commitManualEntries]
   );
 
   const insertDiagnosticHint = useCallback(
-    (hintText: string): AppendNarratorHintStatus => {
+    (hintText: string, meta?: DiagnosticHintMeta): AppendNarratorHintStatus => {
+      const currCombined = stagedEntriesRef.current;
       const res = appendStagedProseGuidanceHint(
-        stagedEntriesRef.current,
+        currCombined,
         hintText,
-        inputTextRef.current
+        inputTextRef.current,
+        meta
       );
       if (res.status === "added") {
-        commitEntries(res.nextEntries);
+        const addedRow = res.nextEntries[res.nextEntries.length - 1];
+        if (addedRow) {
+          commitManualEntries([...manualEntriesRef.current, addedRow]);
+        }
         setNotice(null);
         setPulseNonce((n) => n + 1);
       }
       return res.status;
     },
-    [commitEntries, inputTextRef]
+    [commitManualEntries, inputTextRef]
   );
 
   const applyTopDiagnosticHints = useCallback(
-    (hints: readonly string[]) => {
+    (
+      hints: readonly string[],
+      metas?: readonly (DiagnosticHintMeta | undefined)[]
+    ) => {
+      const currCombined = stagedEntriesRef.current;
       const res = applyTopStagedProseGuidanceHints(
-        stagedEntriesRef.current,
+        currCombined,
         hints,
-        inputTextRef.current
+        inputTextRef.current,
+        3,
+        metas
       );
       if (res.addedCount > 0) {
-        commitEntries(res.nextEntries);
+        const addedRows = res.nextEntries.slice(currCombined.length);
+        commitManualEntries([...manualEntriesRef.current, ...addedRows]);
         setNotice(null);
         setPulseNonce((n) => n + 1);
       }
@@ -284,12 +417,18 @@ export function useProseGuidanceState({
         limitReached: res.limitReached,
       };
     },
-    [commitEntries, inputTextRef]
+    [commitManualEntries, inputTextRef]
   );
 
   const getMergedForSend = useCallback(
     (inlineGuidance: string | null | undefined): string | null =>
       mergeProseGuidanceForSend(stagedEntriesRef.current, inlineGuidance),
+    []
+  );
+
+  const getAppliedProseHintsForSend = useCallback(
+    (): AppliedProseHintRecord[] =>
+      extractAppliedProseHintsForSend(stagedEntriesRef.current),
     []
   );
 
@@ -300,6 +439,10 @@ export function useProseGuidanceState({
     [stagedEntries]
   );
   const nonEmptyCount = nonEmptyEntries.length;
+  const autoCount = useMemo(
+    () => nonEmptyEntries.filter((entry) => entry.source === "auto").length,
+    [nonEmptyEntries]
+  );
   const firstEntryPreview =
     nonEmptyCount === 1 ? nonEmptyEntries[0].text.trim() : null;
   const joinedGuidance = useMemo(
@@ -312,6 +455,8 @@ export function useProseGuidanceState({
     () => ({
       entries: stagedEntries,
       nonEmptyCount,
+      autoCount,
+      autoModeEnabled,
       firstEntryPreview,
       totalChars,
       isPulsing,
@@ -322,7 +467,9 @@ export function useProseGuidanceState({
       onAddEntry: addEntry,
       onUpdateEntry: updateEntry,
       onRemoveEntry: removeEntry,
-      onClearAll: clearAll,
+      onClearAll: clearAllByUser,
+      onToggleAutoMode,
+      onOpenProseVariety,
       onStageInlineLine: stageInlineLine,
       onDismissNotice: dismissNotice,
       registerRowInputRef,
@@ -330,6 +477,8 @@ export function useProseGuidanceState({
     [
       stagedEntries,
       nonEmptyCount,
+      autoCount,
+      autoModeEnabled,
       firstEntryPreview,
       totalChars,
       isPulsing,
@@ -340,7 +489,9 @@ export function useProseGuidanceState({
       addEntry,
       updateEntry,
       removeEntry,
-      clearAll,
+      clearAllByUser,
+      onToggleAutoMode,
+      onOpenProseVariety,
       stageInlineLine,
       dismissNotice,
       registerRowInputRef,
@@ -351,6 +502,7 @@ export function useProseGuidanceState({
     stagedEntries,
     stagedEntriesRef,
     nonEmptyCount,
+    autoCount,
     joinedGuidance,
     totalChars,
     composerProseGuidanceProps,
@@ -358,6 +510,7 @@ export function useProseGuidanceState({
     openPanelForNewEntry,
     collapsePanel,
     clearAll,
+    clearAllByUser,
     hydrateFromGuidance,
     restoreEntries,
     stageInlineLine,
@@ -365,5 +518,6 @@ export function useProseGuidanceState({
     insertDiagnosticHint,
     applyTopDiagnosticHints,
     getMergedForSend,
+    getAppliedProseHintsForSend,
   };
 }

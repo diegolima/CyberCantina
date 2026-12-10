@@ -24,6 +24,7 @@ from app.routers.campaign_routes.turn_exec.types import (
 )
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.turn import WorldStateSnapshot
+from app.services.prose_diagnostics_impact import evaluate_applied_hints_against_prose
 
 
 def _assemble_p4_messages(
@@ -283,6 +284,11 @@ def _persist_provisional_turn_node(
         else None
     )
     assert ctx.route_exec is not None
+    if ctx.pre_turn.applied_prose_hints:
+        ctx.pre_turn.applied_prose_hints = evaluate_applied_hints_against_prose(
+            ctx.pre_turn.applied_prose_hints,
+            final_prose,
+        )
     saved_turn = ctx.repo.save_turn_node(
         turn_id=new_turn_id,
         campaign_id=ctx.campaign.id,

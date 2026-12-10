@@ -27,6 +27,10 @@ from app.engine.model_router import (
 from app.engine.movement import get_in_transit_character_ids
 from app.engine.phase5_clerk import run_phase5_post_turn_clerk
 from app.engine.telemetry import TurnTelemetryCollector, active_turn_telemetry
+from app.routers.campaign_routes.prose_diagnostics_routes import (
+    attach_delta_prose_variety_summary,
+    attach_prose_variety_summary,
+)
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
@@ -162,6 +166,10 @@ async def run_phase5_and_shield_worker(
                 ctx.repo.update_turn_telemetry(ctx.saved_turn.id, final_telemetry)
                 updated_turn = updated_turn.model_copy(update={"telemetry": final_telemetry})
             state_delta = ctx.repo.get_campaign_turn_delta(ctx.campaign.id)
+            state_delta = attach_delta_prose_variety_summary(
+                state_delta,
+                branch_turns=[*ctx.branch_turns, state_delta.turn],
+            )
             complete_payload = {
                 "turn": state_delta.turn.model_dump(),
                 "state_delta": state_delta.model_dump(),
@@ -418,7 +426,8 @@ async def execute_retry_turn_phase5(
 
             is_pending = bool(saved_turn.telemetry and saved_turn.telemetry.phase5_pending)
             if saved_turn.post_turn is not None and not is_pending:
-                return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+                bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+                return attach_prose_variety_summary(bundle)
 
             branch_turns = repo.get_branch_turn_chain(saved_turn.id, campaign_id=campaign.id)
             if not branch_turns:
@@ -499,6 +508,7 @@ async def execute_retry_turn_phase5(
                 )
                 repo.update_turn_telemetry(saved_turn.id, final_telemetry)
 
-            return repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+            bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
+            return attach_prose_variety_summary(bundle)
     finally:
         active_turn_telemetry.reset(telemetry_tok)

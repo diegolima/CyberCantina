@@ -1,6 +1,10 @@
 import type {
   ProseDiagnosticSeverity,
   ProseDiagnosticsStatus,
+  ProseFindingImpactItem,
+  ProseImpactStatus,
+  ProseImpactVerdict,
+  ProseTurnTrendPoint,
 } from "../../types";
 import { appendNarratorGuidanceHint } from "../../utils/mentions";
 
@@ -53,6 +57,92 @@ export function formatTurnDepthSummary(depths: readonly number[]): string {
   const shown = depths.slice(-6).map((d) => `#${d}`);
   const prefix = depths.length > 6 ? "…" : "";
   return `Turns ${prefix}${shown.join(", ")}`;
+}
+
+export type TurnPresenceState =
+  | "hit"
+  | "hit_guided"
+  | "clean_guided"
+  | "clean";
+
+export interface ProseTurnPresenceCell {
+  depth: number;
+  state: TurnPresenceState;
+}
+
+export function buildTurnPresenceCells(
+  windowTurnDepths: readonly number[],
+  hitTurnDepths: readonly number[],
+  turnTrend: readonly ProseTurnTrendPoint[] | undefined,
+  hintId: string
+): ProseTurnPresenceCell[] {
+  const hitSet = new Set(hitTurnDepths);
+  const guidedSet = new Set<number>();
+  for (const pt of turnTrend ?? []) {
+    if (pt.applied_hint_ids.includes(hintId)) {
+      guidedSet.add(pt.depth_index);
+    }
+  }
+  const depths =
+    windowTurnDepths.length > 0
+      ? windowTurnDepths
+      : hitTurnDepths;
+  return depths.map((depth) => {
+    const isHit = hitSet.has(depth);
+    const isGuided = guidedSet.has(depth);
+    if (isHit && isGuided) return { depth, state: "hit_guided" };
+    if (isHit) return { depth, state: "hit" };
+    if (isGuided) return { depth, state: "clean_guided" };
+    return { depth, state: "clean" };
+  });
+}
+
+export function getImpactVerdictMeta(verdict: ProseImpactVerdict): {
+  label: string;
+  className: string;
+} {
+  switch (verdict) {
+    case "effective":
+      return { label: "Effective", className: "is-effective" };
+    case "improving":
+      return { label: "Improving", className: "is-improving" };
+    case "low_effect":
+      return { label: "Low Effect", className: "is-low-effect" };
+    case "evaluating":
+    default:
+      return { label: "Evaluating…", className: "is-evaluating" };
+  }
+}
+
+export function getImpactStatusLabel(
+  status: ProseImpactStatus,
+  cooldownRemaining: number
+): string {
+  switch (status) {
+    case "cooldown":
+      return cooldownRemaining > 0
+        ? `Cooldown (${cooldownRemaining}t)`
+        : "Cooldown";
+    case "snoozed":
+      return "Snoozed";
+    case "resolved":
+      return "Resolved";
+    case "active":
+    default:
+      return "Active";
+  }
+}
+
+export function formatBeforeAfterRate(item: ProseFindingImpactItem): string {
+  const beforeStr =
+    item.before_turns > 0
+      ? `${item.before_hits}/${item.before_turns} before`
+      : "No baseline";
+  const afterStr =
+    item.after_turns > 0
+      ? `${item.after_hits}/${item.after_turns} after`
+      : "0 turns after";
+  return `${beforeStr} → ${afterStr}`;
 }
 
 export function applyTopNarratorHints(

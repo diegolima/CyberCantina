@@ -397,5 +397,34 @@ describe("ProseGuidanceCollapsedBar & ProseGuidanceDrawer SSR", () => {
     expect(useChatStageEffectsSource).not.toMatch(
       /\[[^\]]*clearProseGuidance[^\]]*\]/
     );
+    // Ensure non-snoozing clearAll stays distinct from user-initiated clearAllByUser
+    expect(useProseGuidanceStateSource).toContain("onClearAll: clearAllByUser");
+
+    const autoDrawerHtml = renderToStaticMarkup(
+      <ProseGuidanceDrawer
+        entries={[
+          {
+            id: "auto_mannerism:breath_exhale",
+            text: "Vary physical beats.",
+            source: "auto",
+            diagnosticHintId: "mannerism:breath_exhale",
+            triggerReason: "3 of last 5 turns",
+          },
+        ]}
+        totalChars={20}
+        autoModeEnabled={true}
+        onAddEntry={vi.fn()}
+        onUpdateEntry={vi.fn()}
+        onRemoveEntry={vi.fn()}
+        onClearAll={vi.fn()}
+        onCollapse={vi.fn()}
+        onToggleAutoMode={vi.fn()}
+        onOpenProseVariety={vi.fn()}
+      />
+    );
+    expect(autoDrawerHtml).toContain("Auto: On");
+    expect(autoDrawerHtml).toContain("Prose Variety");
+    expect(autoDrawerHtml).toContain("prose-guidance-auto-badge");
+    expect(autoDrawerHtml).toContain("Snooze this pattern for 10 turns");
   });
 });

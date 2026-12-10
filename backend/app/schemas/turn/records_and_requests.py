@@ -16,6 +16,10 @@ from app.schemas.character import (
 )
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.prose_diagnostics import (
+    AppliedProseHintRecord,
+    ProseVarietySummary,
+)
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.turn.post_turn_deltas import PostTurnStateDelta
@@ -115,6 +119,7 @@ class CampaignStateBundle(BaseModel):
     episodic_chunks: list[EpisodicChunkRecord]
     all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
     chapters: list[CampaignChapterRecord] = Field(default_factory=list)
+    prose_variety_summary: ProseVarietySummary | None = None
 
 
 class CampaignTurnDelta(BaseModel):
@@ -137,6 +142,7 @@ class CampaignTurnDelta(BaseModel):
     episodic_chunks: list[EpisodicChunkRecord]
     all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
     chapters: list[CampaignChapterRecord] = Field(default_factory=list)
+    prose_variety_summary: ProseVarietySummary | None = None
 
 
 class CampaignMapUpdatePayload(BaseModel):
@@ -246,6 +252,11 @@ class TurnSubmitRequest(BaseModel):
         default=None,
         max_length=1000,
         description="Optional single-turn ephemeral guidance for Phase 4 prose generation.",
+    )
+    applied_prose_hints: list[AppliedProseHintRecord] = Field(
+        default_factory=list,
+        max_length=12,
+        description="Optional structured attribution metadata for diagnostic hints active on this turn.",
     )
 
     @field_validator("prose_guidance", mode="before")

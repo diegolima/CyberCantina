@@ -6,8 +6,9 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from "lucide-react";
-import type { TurnNodeRecord } from "../../../types";
+import type { ProseVarietySummary, TurnNodeRecord } from "../../../types";
 import { ContextHealthPill } from "../ContextHealthPill";
+import { ProseVarietyPill } from "../ProseVarietyPill";
 import type { SplitWorldClock } from "../worldClockDisplay";
 
 export interface ChatStageHeaderProps {
@@ -17,6 +18,8 @@ export interface ChatStageHeaderProps {
   presentCharactersCount: number;
   activeTurnTelemetry: TurnNodeRecord["telemetry"] | null;
   onOpenTelemetry: () => void;
+  proseVarietySummary?: ProseVarietySummary | null;
+  onOpenProseVariety?: () => void;
   showSidebarToggle: boolean;
   isSidebarOpen: boolean;
   onToggleSidebar?: () => void;
@@ -38,6 +41,8 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
   presentCharactersCount,
   activeTurnTelemetry,
   onOpenTelemetry,
+  proseVarietySummary,
+  onOpenProseVariety,
   showSidebarToggle,
   isSidebarOpen,
   onToggleSidebar,
@@ -80,6 +85,12 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
               telemetry={activeTurnTelemetry ?? null}
               onClick={onOpenTelemetry}
             />
+            {onOpenProseVariety && (
+              <ProseVarietyPill
+                summary={proseVarietySummary}
+                onClick={onOpenProseVariety}
+              />
+            )}
           </div>
           {!isInspectorOpen &&
             (onToggleInspector ? (

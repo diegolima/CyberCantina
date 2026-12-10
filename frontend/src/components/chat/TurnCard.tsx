@@ -431,7 +431,10 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                 )
               )}
               {turn.pre_turn?.prose_guidance && (
-                <ProseGuidancePill guidance={turn.pre_turn.prose_guidance} />
+                <ProseGuidancePill
+                  guidance={turn.pre_turn.prose_guidance}
+                  appliedHints={turn.pre_turn.applied_prose_hints}
+                />
               )}
             </div>
           </div>

@@ -7,6 +7,7 @@ import type {
   CampaignStreamError,
   CampaignTurnSendOptions,
   CampaignTurnSendOutcome,
+  CampaignWorldSettingsPatch,
   CharacterRecord,
   CharacterWhisper,
   LiveStreamState,
@@ -91,6 +92,9 @@ export interface ChatStageProps {
   onUpdateCampaignRoutingMode?: (
     mode: CampaignRoutingMode,
     pinnedRuleId?: string | null
+  ) => Promise<void> | void;
+  onPatchCampaignWorldSettings?: (
+    patch: CampaignWorldSettingsPatch
   ) => Promise<void> | void;
 }
 

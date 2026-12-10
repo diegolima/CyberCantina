@@ -865,7 +865,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/guards.py` | Facade-safe campaign ownership checks, concurrency turn locks, and error curation. |
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
-| `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop and repetition diagnostics endpoint. |
+| `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop diagnostics endpoint and router-layer summary/snooze helpers. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
@@ -948,7 +948,10 @@ erDiagram
 | :--- | :--- |
 | `backend/app/services/__init__.py` | Application-layer services orchestrating domain workflows (`import_export_service`). |
 | `backend/app/services/import_export_service.py` | Facade for packaging, inspecting, and ingesting CyberCantina archives (.zcc). |
-| `backend/app/services/prose_diagnostics.py` | Clean-room statistical analyzer for campaign prose repetition, clichés, openers, and MATTR. |
+| `backend/app/services/prose_auto_guidance.py` | Deterministic recency-gated Auto Mode selection, snooze/cooldown logic, and summary builder. |
+| `backend/app/services/prose_diagnostics.py` | Clean-room statistical analyzer for campaign prose repetition, clichés, openers, Auto Mode, and impact. |
+| `backend/app/services/prose_diagnostics_core.py` | Shared linear tokenization, branch resolution, and core extraction for prose diagnostics. |
+| `backend/app/services/prose_diagnostics_impact.py` | Deterministic per-turn attribution, branch trends, and before/after effectiveness scoring. |
 | `backend/app/services/prose_diagnostics_lexicon.py` | Clean-room static stopwords, abbreviations, and roleplay tic-family lexicons for prose diagnostics. |
 | `backend/app/services/video_processor.py` | Streaming upload staging, ffprobe container/codec validation, and ffmpeg first-frame extraction. |
 | `backend/app/services/zcc/__init__.py` | Modular CyberCantina (.zcc) import, export, staging, and campaign I/O subpackage. |
@@ -1110,6 +1113,7 @@ erDiagram
 | `frontend/src/components/chat/ContextHealthPill.tsx` |
 | `frontend/src/components/chat/ContextHealthProseTab.tsx` |
 | `frontend/src/components/chat/ContextHealthRoutingTab.tsx` |
+| `frontend/src/components/chat/ContextHealthZoneBar.tsx` |
 | `frontend/src/components/chat/DirectorChoicesDrawer.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
 | `frontend/src/components/chat/GmMarkdown.tsx` |
@@ -1120,6 +1124,7 @@ erDiagram
 | `frontend/src/components/chat/LiveStreamingTurnCard.tsx` |
 | `frontend/src/components/chat/ProseGuidanceDrawer.tsx` |
 | `frontend/src/components/chat/ProseGuidancePill.tsx` |
+| `frontend/src/components/chat/ProseVarietyPill.tsx` |
 | `frontend/src/components/chat/SlashCommandPicker.tsx` |
 | `frontend/src/components/chat/SlashHelpTray.tsx` |
 | `frontend/src/components/chat/StandaloneArrivalCard.tsx` |
@@ -1142,8 +1147,13 @@ erDiagram
 | `frontend/src/components/chat/hooks/useComposerSlashAndMentions.ts` |
 | `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
 | `frontend/src/components/chat/hooks/useProseGuidanceState.ts` |
+| `frontend/src/components/chat/hooks/useProseVarietyAutoState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
 | `frontend/src/components/chat/hooks/useTurnSubmission.ts` |
+| `frontend/src/components/chat/proseDiagnostics/ProseAutoModeBar.tsx` |
+| `frontend/src/components/chat/proseDiagnostics/ProseGuidanceImpactPanel.tsx` |
+| `frontend/src/components/chat/proseDiagnostics/ProseTrendSparkline.tsx` |
+| `frontend/src/components/chat/proseDiagnostics/ProseTurnPresenceStrip.tsx` |
 | `frontend/src/components/chat/proseDiagnosticsHelpers.ts` |
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
 | `frontend/src/components/chat/routingHelpers.ts` |
@@ -1512,6 +1522,7 @@ erDiagram
 | `frontend/src/types/gm.ts` |
 | `frontend/src/types/importExport.ts` |
 | `frontend/src/types/index.ts` |
+| `frontend/src/types/magicWand.ts` |
 | `frontend/src/types/mechanics.ts` |
 | `frontend/src/types/navigation.ts` |
 | `frontend/src/types/notes.ts` |
@@ -1571,6 +1582,7 @@ erDiagram
 | `frontend/src/utils/themeContrast.ts` |
 | `frontend/src/utils/themeRuntime.ts` |
 | `frontend/src/utils/turnDelta.ts` |
+| `frontend/src/utils/turnSubmitPayload.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
 | `frontend/src/utils/visualViewport.ts` |
 | `frontend/src/utils/webgpuProfileSwitch.ts` |

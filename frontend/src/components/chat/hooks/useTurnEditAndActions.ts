@@ -11,6 +11,7 @@ import type {
 import {
   cloneProseGuidanceEntries,
   pruneEmptyProseGuidanceEntries,
+  stripAutoGuidanceLinesForEdit,
 } from "../../../utils/proseGuidance";
 import {
   inferNarratorTurnOptions,
@@ -93,8 +94,9 @@ export function useTurnEditAndActions({
     setOpenTurnPopover(null);
     if (isBusy || isDeletingTurn || !turn.parent_turn_id) return;
 
-    const hasStagedGuidance =
-      pruneEmptyProseGuidanceEntries(stagedProseGuidanceRef.current).length > 0;
+    const hasStagedGuidance = pruneEmptyProseGuidanceEntries(
+      stagedProseGuidanceRef.current
+    ).some((entry) => entry.source !== "auto");
 
     if (
       !editingTurn &&
@@ -115,7 +117,10 @@ export function useTurnEditAndActions({
       };
     }
 
-    const savedGuidance = turn.pre_turn?.prose_guidance?.trim() || null;
+    const savedGuidance = stripAutoGuidanceLinesForEdit(
+      turn.pre_turn?.prose_guidance?.trim() || null,
+      turn.pre_turn?.applied_prose_hints
+    );
     hydrateProseGuidance(savedGuidance);
 
     setEditingTurn(turn);
@@ -221,6 +226,9 @@ export function useTurnEditAndActions({
     routeOverrideRuleId?: string
   ): CampaignTurnSendOptions => {
     const savedGuidance = turn.pre_turn?.prose_guidance ?? null;
+    const savedAppliedHints = (turn.pre_turn?.applied_prose_hints ?? []).map(
+      (hint) => ({ ...hint, avoided_on_turn: null })
+    );
     const narratorOpts = inferNarratorTurnOptions(turn);
     if (narratorOpts.isNarrator) {
       return {
@@ -235,6 +243,9 @@ export function useTurnEditAndActions({
             : narratorOpts.durationMinutes,
         ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
         proseGuidance: savedGuidance,
+        ...(savedAppliedHints.length > 0
+          ? { appliedProseHints: savedAppliedHints }
+          : {}),
       };
     }
 
@@ -254,6 +265,9 @@ export function useTurnEditAndActions({
       partyAction: turn.pre_turn?.party_action ?? null,
       ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
       proseGuidance: savedGuidance,
+      ...(savedAppliedHints.length > 0
+        ? { appliedProseHints: savedAppliedHints }
+        : {}),
       ...(turn.pre_turn?.is_search_action
         ? {
             searchAction: true,

@@ -362,6 +362,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           memoryConfig={auth.appSettings?.memory_config}
           routingConfig={auth.profileModels?.effective_model_routing ?? null}
           onUpdateCampaignRoutingMode={turnActions.handleUpdateCampaignRoutingMode}
+          onPatchCampaignWorldSettings={turnActions.handleUpdateCampaignWorldSettings}
         />
       ) : (
         <HomeScreen

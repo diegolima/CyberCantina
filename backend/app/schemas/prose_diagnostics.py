@@ -9,6 +9,10 @@ from pydantic import BaseModel, Field
 ProseDiagnosticSeverity = Literal["low", "medium", "high"]
 ProseDiagnosticsStatus = Literal["insufficient_data", "clean", "mild", "elevated"]
 DiagnosticCategory = Literal["phrase", "mannerism", "opener", "diversity"]
+ProseAutoSensitivity = Literal["gentle", "balanced", "strict"]
+ProseHintSource = Literal["manual", "auto"]
+ProseImpactVerdict = Literal["effective", "improving", "low_effect", "evaluating"]
+ProseImpactStatus = Literal["active", "resolved", "cooldown", "snoozed"]
 
 
 class RepeatedPhraseItem(BaseModel):
@@ -61,6 +65,86 @@ class CorrectiveHintItem(BaseModel):
     target_term: str
 
 
+class ProseAutoSnoozeRecord(BaseModel):
+    """Per-campaign branch-anchored snooze silencing an Auto Mode pattern for N turns."""
+
+    hint_id: str = Field(..., min_length=1, max_length=128)
+    label: str = Field(default="", max_length=160)
+    snoozed_at_depth: int = Field(..., ge=0)
+    snooze_turns: int = Field(default=10, ge=1, le=50)
+
+
+class AppliedProseHintRecord(BaseModel):
+    """Structured attribution metadata for a diagnostic prose hint applied on a turn."""
+
+    hint_id: str = Field(..., min_length=1, max_length=128)
+    category: DiagnosticCategory
+    target_term: str = Field(default="", max_length=160)
+    label: str = Field(default="", max_length=160)
+    hint_text: str = Field(default="", max_length=200)
+    source: ProseHintSource = "manual"
+    avoided_on_turn: bool | None = None
+
+
+class AutoStagedProseHint(BaseModel):
+    """Auto Mode corrective hint currently active for the next turn."""
+
+    hint_id: str
+    category: Literal["mannerism", "phrase", "opener"]
+    label: str
+    target_term: str
+    hint_text: str
+    severity: ProseDiagnosticSeverity
+    trigger_reason: str
+    guided_streak: int = Field(default=0, ge=0)
+
+
+class ProseTurnTrendPoint(BaseModel):
+    """Per-turn repetition & guidance point across the diagnostic window."""
+
+    turn_id: str
+    depth_index: int = Field(..., ge=0)
+    hit_count: int = Field(..., ge=0)
+    rolling_mattr: float = Field(..., ge=0.0, le=1.0)
+    has_manual_guidance: bool = False
+    has_auto_guidance: bool = False
+    applied_hint_ids: list[str] = Field(default_factory=list)
+    avoided_hint_ids: list[str] = Field(default_factory=list)
+
+
+class ProseFindingImpactItem(BaseModel):
+    """Before/after effectiveness summary for an applied or monitored diagnostic hint."""
+
+    hint_id: str
+    category: DiagnosticCategory
+    label: str
+    target_term: str
+    source: ProseHintSource
+    status: ProseImpactStatus
+    verdict: ProseImpactVerdict
+    before_hits: int = Field(..., ge=0)
+    before_turns: int = Field(..., ge=0)
+    after_hits: int = Field(..., ge=0)
+    after_turns: int = Field(..., ge=0)
+    guided_turn_depths: list[int] = Field(default_factory=list)
+    hit_while_guided_depths: list[int] = Field(default_factory=list)
+    cooldown_remaining_turns: int = Field(default=0, ge=0)
+
+
+class ProseVarietySummary(BaseModel):
+    """Lightweight prose variety & Auto Mode summary attached to campaign bundles/deltas."""
+
+    overall_status: ProseDiagnosticsStatus
+    finding_count: int = Field(default=0, ge=0)
+    analyzed_turn_count: int = Field(default=0, ge=0)
+    lexical_diversity_mattr: float = Field(default=0.0, ge=0.0, le=1.0)
+    auto_mode_enabled: bool = False
+    auto_sensitivity: ProseAutoSensitivity = "balanced"
+    active_auto_hints: list[AutoStagedProseHint] = Field(default_factory=list)
+    cooldown_hint_ids: list[str] = Field(default_factory=list)
+    snoozed_hint_ids: list[str] = Field(default_factory=list)
+
+
 class ProseDiagnosticsResponse(BaseModel):
     """Clean-room repetition & variety report for a campaign branch window."""
 
@@ -76,3 +160,11 @@ class ProseDiagnosticsResponse(BaseModel):
     mannerism_hits: list[MannerismHitItem] = Field(default_factory=list)
     sentence_openers: list[SentenceOpenerItem] = Field(default_factory=list)
     corrective_hints: list[CorrectiveHintItem] = Field(default_factory=list)
+    window_turn_depths: list[int] = Field(default_factory=list)
+    auto_mode_enabled: bool = False
+    auto_sensitivity: ProseAutoSensitivity = "balanced"
+    active_auto_hints: list[AutoStagedProseHint] = Field(default_factory=list)
+    snoozed_hints: list[ProseAutoSnoozeRecord] = Field(default_factory=list)
+    cooldown_hint_ids: list[str] = Field(default_factory=list)
+    turn_trend: list[ProseTurnTrendPoint] = Field(default_factory=list)
+    guidance_impacts: list[ProseFindingImpactItem] = Field(default_factory=list)

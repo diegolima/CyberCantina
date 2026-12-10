@@ -53,6 +53,7 @@ from app.routers.campaign_routes.turn_exec.types import (
     resolve_turn_attr,
 )
 from app.schemas.character import CharacterRecord, format_item_names
+from app.schemas.prose_diagnostics import AppliedProseHintRecord
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.turn import SEARCH_COOLDOWN_TURNS
@@ -377,6 +378,10 @@ def _detect_auto_narrator_and_search(ctx: TurnExecutionContext) -> bool:
     ctx.effective_prose_guidance = merge_prose_guidance(
         extracted_prose_guidance, ctx.req.prose_guidance
     )
+    ctx.effective_applied_prose_hints = _sanitize_applied_prose_hints(
+        ctx.req.applied_prose_hints,
+        ctx.effective_prose_guidance,
+    )
     saw_narrator_line = len(narrator_guidance_lines) > 0
 
     is_search_action = bool(ctx.req.search_action)
@@ -566,6 +571,25 @@ def _validate_and_finalize_user_message(
     ctx.effective_user_message = effective_user_message
     ctx.message_is_synthetic = message_is_synthetic
     ctx.effective_party_action = effective_party_action
+
+
+def _sanitize_applied_prose_hints(
+    raw_hints: list[AppliedProseHintRecord],
+    effective_prose_guidance: str | None,
+) -> list[AppliedProseHintRecord]:
+    if not effective_prose_guidance or not raw_hints:
+        return []
+    seen_ids: set[str] = set()
+    cleaned: list[AppliedProseHintRecord] = []
+    for hint in raw_hints:
+        hid = hint.hint_id.strip()
+        if not hid or hid in seen_ids:
+            continue
+        seen_ids.add(hid)
+        cleaned.append(hint.model_copy(update={"hint_id": hid, "avoided_on_turn": None}))
+        if len(cleaned) >= 12:
+            break
+    return cleaned
 
 
 def _extract_advance_directive_candidate(ctx: TurnExecutionContext) -> str:

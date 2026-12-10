@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Activity,
   ChevronDown,
   ChevronUp,
   Plus,
@@ -17,6 +18,7 @@ import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 
 export interface ProseGuidanceCollapsedBarProps {
   nonEmptyCount: number;
+  autoCount?: number;
   firstEntryPreview: string | null;
   totalChars: number;
   isPulsing?: boolean;
@@ -28,6 +30,7 @@ export const ProseGuidanceCollapsedBar: React.FC<
   ProseGuidanceCollapsedBarProps
 > = ({
   nonEmptyCount,
+  autoCount = 0,
   firstEntryPreview,
   totalChars,
   isPulsing = false,
@@ -52,6 +55,11 @@ export const ProseGuidanceCollapsedBar: React.FC<
         <Sparkles size={12} className="prose-guidance-sparkle" />
         <span className="prose-guidance-collapsed-title">Prose Guidance</span>
         <span className="prose-guidance-count-badge">{nonEmptyCount}</span>
+        {autoCount > 0 && (
+          <span className="prose-guidance-auto-badge">
+            {autoCount === nonEmptyCount ? "Auto" : `${autoCount} Auto`}
+          </span>
+        )}
         {nonEmptyCount === 1 && firstEntryPreview && (
           <span className="prose-guidance-collapsed-preview">
             {firstEntryPreview}
@@ -71,8 +79,16 @@ export const ProseGuidanceCollapsedBar: React.FC<
       <button
         type="button"
         className="prose-guidance-collapsed-clear"
-        aria-label="Clear all prose guidance"
-        title="Clear all prose guidance"
+        aria-label={
+          autoCount > 0
+            ? "Clear guidance and snooze active Auto hints"
+            : "Clear all prose guidance"
+        }
+        title={
+          autoCount > 0
+            ? "Clear manual hints & snooze Auto hints for 10 turns"
+            : "Clear all prose guidance"
+        }
         onClick={onClearAll}
       >
         <X size={12} />
@@ -85,11 +101,14 @@ export interface ProseGuidanceDrawerProps {
   entries: ProseGuidanceEntry[];
   totalChars: number;
   notice?: string | null;
+  autoModeEnabled?: boolean;
   onAddEntry: () => void;
   onUpdateEntry: (id: string, text: string) => void;
   onRemoveEntry: (id: string) => void;
   onClearAll: () => void;
   onCollapse: () => void;
+  onToggleAutoMode?: (enabled: boolean) => void;
+  onOpenProseVariety?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   registerRowInputRef?: (id: string, el: HTMLInputElement | null) => void;
 }
@@ -98,11 +117,14 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
   entries,
   totalChars,
   notice = null,
+  autoModeEnabled = false,
   onAddEntry,
   onUpdateEntry,
   onRemoveEntry,
   onClearAll,
   onCollapse,
+  onToggleAutoMode,
+  onOpenProseVariety,
   onOpenMechanicsHelp,
   registerRowInputRef,
 }) => {
@@ -136,6 +158,30 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
         </div>
 
         <div className="prose-guidance-drawer-actions">
+          {onToggleAutoMode && (
+            <button
+              type="button"
+              className={`btn prose-guidance-auto-toggle${
+                autoModeEnabled ? " is-enabled" : ""
+              }`}
+              aria-pressed={autoModeEnabled}
+              onClick={() => onToggleAutoMode(!autoModeEnabled)}
+              title="Toggle automatic Prose Variety steering hints"
+            >
+              <span>Auto: {autoModeEnabled ? "On" : "Off"}</span>
+            </button>
+          )}
+          {onOpenProseVariety && (
+            <button
+              type="button"
+              className="btn prose-guidance-variety-link"
+              onClick={onOpenProseVariety}
+              title="Open Context Health → Prose Variety diagnostics"
+            >
+              <Activity size={12} />
+              <span>Prose Variety</span>
+            </button>
+          )}
           <span
             className={`prose-guidance-budget-pill${
               atCap ? " prose-guidance-budget-pill--limit" : ""
@@ -175,9 +221,25 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
         <div className="prose-guidance-rows">
           {entries.map((entry, idx) => {
             const rowMaxLen = getMaxLengthForProseGuidanceRow(entries, entry.id);
+            const isAuto = entry.source === "auto";
             return (
-              <div key={entry.id} className="prose-guidance-row">
+              <div
+                key={entry.id}
+                className={`prose-guidance-row${isAuto ? " is-auto" : ""}`}
+              >
                 <span className="prose-guidance-row-idx">{idx + 1}.</span>
+                {isAuto && (
+                  <span
+                    className="prose-guidance-auto-badge"
+                    title={
+                      entry.triggerReason
+                        ? `Auto-staged (${entry.triggerReason}) — edit to customize`
+                        : "Auto-staged by Prose Variety"
+                    }
+                  >
+                    Auto
+                  </span>
+                )}
                 <input
                   ref={(el) => registerRowInputRef?.(entry.id, el)}
                   type="text"
@@ -202,8 +264,16 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
                 <button
                   type="button"
                   className="btn prose-guidance-row-remove"
-                  aria-label={`Remove guidance entry ${idx + 1}`}
-                  title="Remove guidance entry"
+                  aria-label={
+                    isAuto
+                      ? `Snooze auto guidance entry ${idx + 1}`
+                      : `Remove guidance entry ${idx + 1}`
+                  }
+                  title={
+                    isAuto
+                      ? "Snooze this pattern for 10 turns"
+                      : "Remove guidance entry"
+                  }
                   onClick={() => onRemoveEntry(entry.id)}
                 >
                   <Trash2 size={12} />
@@ -230,7 +300,7 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
           <span>Add guidance</span>
         </button>
         <span className="prose-guidance-ephemeral-note">
-          Applies to next turn only — not kept in future LLM context.
+          Applies to next turn only — Auto hints re-evaluate after each turn.
         </span>
       </div>
     </div>

@@ -10,6 +10,9 @@ import type {
 } from "../../../types";
 import { ContextHealthModal } from "../ContextHealthModal";
 import { ContextHealthProseTab } from "../ContextHealthProseTab";
+import { LiveStreamingTurnCard } from "../LiveStreamingTurnCard";
+import { ProseGuidancePill } from "../ProseGuidancePill";
+import { ProseVarietyPill } from "../ProseVarietyPill";
 import {
   applyTopNarratorHints,
   formatTurnDepthSummary,
@@ -314,5 +317,272 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
     );
     expect(withoutBundle).not.toContain('id="context-health-tab-prose-variety"');
     expect(withoutBundle).toContain("No turn telemetry recorded yet.");
+  });
+
+  it("renders ProseVarietyPill conditional states, Auto Mode bar, sparkline, impact ledger, and ProseGuidancePill outcomes", () => {
+    expect(
+      ReactDOMServer.renderToStaticMarkup(
+        <ProseVarietyPill
+          summary={{
+            overall_status: "clean",
+            finding_count: 0,
+            analyzed_turn_count: 5,
+            lexical_diversity_mattr: 0.72,
+            auto_mode_enabled: false,
+            auto_sensitivity: "balanced",
+            active_auto_hints: [],
+            cooldown_hint_ids: [],
+            snoozed_hint_ids: [],
+          }}
+          onClick={vi.fn()}
+        />
+      )
+    ).toBe("");
+
+    const alertPill = ReactDOMServer.renderToStaticMarkup(
+      <ProseVarietyPill
+        summary={{
+          overall_status: "elevated",
+          finding_count: 3,
+          analyzed_turn_count: 8,
+          lexical_diversity_mattr: 0.54,
+          auto_mode_enabled: false,
+          auto_sensitivity: "balanced",
+          active_auto_hints: [],
+          cooldown_hint_ids: [],
+          snoozed_hint_ids: [],
+        }}
+        onClick={vi.fn()}
+      />
+    );
+    expect(alertPill).toContain("3 tics");
+
+    const autoActivePill = ReactDOMServer.renderToStaticMarkup(
+      <ProseVarietyPill
+        summary={{
+          overall_status: "mild",
+          finding_count: 2,
+          analyzed_turn_count: 8,
+          lexical_diversity_mattr: 0.61,
+          auto_mode_enabled: true,
+          auto_sensitivity: "strict",
+          active_auto_hints: [
+            {
+              hint_id: "mannerism:breath_exhale",
+              category: "mannerism",
+              label: "Breath & Sigh Tics (4x)",
+              target_term: "Breath & Sigh Tics",
+              hint_text: "Vary physical beats.",
+              severity: "high",
+              trigger_reason: "3 of last 5 turns",
+              guided_streak: 1,
+            },
+          ],
+          cooldown_hint_ids: [],
+          snoozed_hint_ids: [],
+        }}
+        onClick={vi.fn()}
+      />
+    );
+    expect(autoActivePill).toContain("Auto · 1");
+
+    const quietAutoPill = ReactDOMServer.renderToStaticMarkup(
+      <ProseVarietyPill
+        summary={{
+          overall_status: "clean",
+          finding_count: 0,
+          analyzed_turn_count: 8,
+          lexical_diversity_mattr: 0.75,
+          auto_mode_enabled: true,
+          auto_sensitivity: "balanced",
+          active_auto_hints: [],
+          cooldown_hint_ids: [],
+          snoozed_hint_ids: [],
+        }}
+        onClick={vi.fn()}
+      />
+    );
+    expect(quietAutoPill).toContain("Auto");
+
+    const richReportHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        onOpenSettings={vi.fn()}
+        proseVarietyAuto={{
+          autoModeEnabled: true,
+          autoSensitivity: "balanced",
+          activeAutoHintIds: new Set(["mannerism:breath_exhale"]),
+          onToggleAutoMode: vi.fn(),
+          onChangeSensitivity: vi.fn(),
+          onUnmuteSnooze: vi.fn(),
+        }}
+        initialDiagnostics={{
+          ...SAMPLE_ELEVATED_REPORT,
+          window_turn_depths: [1, 2, 3, 4],
+          auto_mode_enabled: true,
+          auto_sensitivity: "balanced",
+          active_auto_hints: [
+            {
+              hint_id: "mannerism:breath_exhale",
+              category: "mannerism",
+              label: "Breath & Sigh Tics (4x)",
+              target_term: "Breath & Sigh Tics",
+              hint_text: "Vary physical beats instead of repeating breath or sigh cues.",
+              severity: "high",
+              trigger_reason: "3 of last 5 turns",
+              guided_streak: 1,
+            },
+          ],
+          snoozed_hints: [
+            {
+              hint_id: "opener:she_felt",
+              label: "Opener 'she felt'",
+              snoozed_at_depth: 3,
+              snooze_turns: 10,
+            },
+          ],
+          turn_trend: [
+            {
+              turn_id: "t1",
+              depth_index: 1,
+              hit_count: 2,
+              rolling_mattr: 0.55,
+              has_manual_guidance: false,
+              has_auto_guidance: false,
+              applied_hint_ids: [],
+              avoided_hint_ids: [],
+            },
+            {
+              turn_id: "t2",
+              depth_index: 2,
+              hit_count: 1,
+              rolling_mattr: 0.62,
+              has_manual_guidance: false,
+              has_auto_guidance: true,
+              applied_hint_ids: ["mannerism:breath_exhale"],
+              avoided_hint_ids: ["mannerism:breath_exhale"],
+            },
+          ],
+          guidance_impacts: [
+            {
+              hint_id: "mannerism:breath_exhale",
+              category: "mannerism",
+              label: "Breath & Sigh Tics",
+              target_term: "Breath & Sigh Tics",
+              source: "auto",
+              status: "active",
+              verdict: "effective",
+              before_hits: 3,
+              before_turns: 4,
+              after_hits: 0,
+              after_turns: 2,
+              guided_turn_depths: [2],
+              hit_while_guided_depths: [],
+              cooldown_remaining_turns: 0,
+            },
+            {
+              hint_id: "phrase:static_hummed",
+              category: "phrase",
+              label: "'static hummed'",
+              target_term: "static hummed",
+              source: "manual",
+              status: "cooldown",
+              verdict: "low_effect",
+              before_hits: 2,
+              before_turns: 3,
+              after_hits: 3,
+              after_turns: 3,
+              guided_turn_depths: [2, 3, 4],
+              hit_while_guided_depths: [2, 3, 4],
+              cooldown_remaining_turns: 4,
+            },
+          ],
+        }}
+      />
+    );
+    expect(richReportHtml).toContain("Auto Mode: On");
+    expect(richReportHtml).toContain("Snoozed (1)");
+    expect(richReportHtml).toContain("Branch Repetition &amp; MATTR Trend");
+    expect(richReportHtml).toContain("Guidance Effectiveness (2)");
+    expect(richReportHtml).toContain("3/4 before → 0/2 after");
+    expect(richReportHtml).toContain("Effective");
+    expect(richReportHtml).toContain("Try Actor Samplers (DRY/XTC)");
+    expect(richReportHtml).toContain("Auto-active");
+    expect(richReportHtml).toContain("prose-presence-strip");
+
+    // TurnCard ProseGuidancePill & LiveStreamingTurnCard attribution labels & outcomes
+    const autoPillHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidancePill
+        guidance="Vary physical beats."
+        defaultExpanded={true}
+        appliedHints={[
+          {
+            hint_id: "mannerism:breath_exhale",
+            category: "mannerism",
+            target_term: "Breath & Sigh Tics",
+            label: "Breath & Sigh Tics",
+            hint_text: "Vary physical beats.",
+            source: "auto",
+            avoided_on_turn: true,
+          },
+        ]}
+      />
+    );
+    expect(autoPillHtml).toContain("Auto prose guidance");
+    expect(autoPillHtml).toContain("✓ avoided");
+
+    const mixedPillHtml = ReactDOMServer.renderToStaticMarkup(
+      <ProseGuidancePill
+        guidance={"Vary physical beats.\nKeep pacing brisk."}
+        defaultExpanded={true}
+        appliedHints={[
+          {
+            hint_id: "mannerism:breath_exhale",
+            category: "mannerism",
+            target_term: "Breath & Sigh Tics",
+            label: "Breath & Sigh Tics",
+            hint_text: "Vary physical beats.",
+            source: "auto",
+            avoided_on_turn: false,
+          },
+        ]}
+      />
+    );
+    expect(mixedPillHtml).toContain("@narrator + Auto");
+    expect(mixedPillHtml).toContain("↻ still appeared");
+    expect(mixedPillHtml).toContain("Keep pacing brisk.");
+
+    const bundle = makeBundle();
+    const liveHtml = ReactDOMServer.renderToStaticMarkup(
+      <LiveStreamingTurnCard
+        liveStream={{
+          userMessage: "I check the latch.",
+          proseGuidance: "Vary physical beats.",
+          appliedProseHints: [
+            {
+              hint_id: "mannerism:breath_exhale",
+              category: "mannerism",
+              target_term: "Breath & Sigh Tics",
+              label: "Breath & Sigh Tics",
+              hint_text: "Vary physical beats.",
+              source: "auto",
+              avoided_on_turn: null,
+            },
+          ],
+          preTurn: null,
+          recalledItems: [],
+          cognitionRaw: "",
+          cognitionParsed: null,
+          proseText: "",
+          phaseStatus: "Streaming...",
+        }}
+        bundle={bundle}
+        character={bundle.character_records!.c_1}
+        allCampaignCharacters={[bundle.character_records!.c_1]}
+        presentCharacterIds={["c_1"]}
+        phase3Progress={null}
+      />
+    );
+    expect(liveHtml).toContain("Auto prose guidance");
   });
 });
