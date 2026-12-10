@@ -82,6 +82,15 @@ export function getMaxLengthForProseGuidanceRow(
   return Math.max(0, PROSE_GUIDANCE_MAX_CHARS - otherChars - separatorCost);
 }
 
+/** Return true if another non-empty guidance entry (requiring a '\\n' + >=1 char) can fit under the cap. */
+export function canAddProseGuidanceEntry(
+  entries: readonly ProseGuidanceEntry[]
+): boolean {
+  const nonEmpty = pruneEmptyProseGuidanceEntries(entries);
+  if (nonEmpty.length === 0) return true;
+  return getProseGuidanceTotalChars(nonEmpty) + 2 <= PROSE_GUIDANCE_MAX_CHARS;
+}
+
 /** Combine staged entries and inline guidance lines, preserving order and deduplicating case-insensitively. */
 export function mergeProseGuidanceForSend(
   entries: readonly ProseGuidanceEntry[],
@@ -178,13 +187,17 @@ export function applyTopStagedProseGuidanceHints(
   addedCount: number;
   duplicateCount: number;
   limitReached: boolean;
+  unfittedLines: string[];
 } {
   let cursorEntries = cloneProseGuidanceEntries(entries);
   let addedCount = 0;
   let duplicateCount = 0;
   let limitReached = false;
+  const unfittedLines: string[] = [];
 
-  for (const hint of hints.slice(0, maxBatch)) {
+  const sliced = hints.slice(0, maxBatch);
+  for (let idx = 0; idx < sliced.length; idx += 1) {
+    const hint = sliced[idx];
     const res = appendStagedProseGuidanceHint(
       cursorEntries,
       hint,
@@ -197,6 +210,7 @@ export function applyTopStagedProseGuidanceHints(
       duplicateCount += 1;
     } else if (res.status === "limit_reached") {
       limitReached = true;
+      unfittedLines.push(...sliced.slice(idx));
       break;
     }
   }
@@ -206,6 +220,7 @@ export function applyTopStagedProseGuidanceHints(
     addedCount,
     duplicateCount,
     limitReached,
+    unfittedLines,
   };
 }
 

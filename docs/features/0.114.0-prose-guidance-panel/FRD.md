@@ -1,15 +1,15 @@
 ---
 feature: prose-guidance-panel
-target_version: TBD
+target_version: 0.114.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Feature Requirements Document (FRD)
 ## Ephemeral Prose Guidance Slide-Up Panel
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.114.0`)  
 **Scope:**
 - **Backend:** *None* — existing `@narrator:` extraction and Phase 4 `<prose_guidance>` plumbing (`backend/app/engine/mentions.py`, `backend/app/engine/context/zone4_ephemeral.py`, `backend/app/routers/campaign_routes/turn_exec/context_setup.py`) remain intact for direct API callers and pasted raw text. (`backend/app/reference/game_mechanics_catalog.json` is regenerated via `npm --prefix frontend run mechanics:export` to reflect updated in-app mechanics copy.)
 - **Frontend:**

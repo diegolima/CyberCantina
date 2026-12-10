@@ -280,8 +280,12 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
         e.preventDefault();
         const status = proseGuidance.onStageInlineLine(extracted.extracted);
         if (status !== "limit_reached") {
-          setInputText(extracted.nextText);
-          onComposerCursorChange?.(extracted.nextCursorPos);
+          if (onComposerInputChange) {
+            onComposerInputChange(extracted.nextText, extracted.nextCursorPos);
+          } else {
+            setInputText(extracted.nextText);
+            checkAndTriggerMention(extracted.nextText, extracted.nextCursorPos);
+          }
           if (typeof window !== "undefined") {
             window.requestAnimationFrame(() => {
               textareaRef.current?.setSelectionRange(
@@ -441,8 +445,12 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
         e.preventDefault();
         const status = proseGuidance.onStageInlineLine(extracted.extracted);
         if (status !== "limit_reached") {
-          setInputText(extracted.nextText);
-          onComposerCursorChange?.(extracted.nextCursorPos);
+          if (onComposerInputChange) {
+            onComposerInputChange(extracted.nextText, extracted.nextCursorPos);
+          } else {
+            setInputText(extracted.nextText);
+            checkAndTriggerMention(extracted.nextText, extracted.nextCursorPos);
+          }
           if (typeof window !== "undefined") {
             window.requestAnimationFrame(() => {
               textareaRef.current?.setSelectionRange(

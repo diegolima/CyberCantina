@@ -7,10 +7,10 @@ import {
 import {
   appendStagedProseGuidanceHint,
   applyTopStagedProseGuidanceHints,
+  canAddProseGuidanceEntry,
   cloneProseGuidanceEntries,
   createProseGuidanceEntry,
   getMaxLengthForProseGuidanceRow,
-  getProseGuidanceTotalChars,
   joinProseGuidanceEntries,
   mergeProseGuidanceForSend,
   proseGuidanceEntriesFromText,
@@ -104,8 +104,7 @@ export function useProseGuidanceState({
 
   const openPanelForNewEntry = useCallback(() => {
     const curr = stagedEntriesRef.current;
-    const currentChars = getProseGuidanceTotalChars(curr);
-    if (currentChars >= PROSE_GUIDANCE_MAX_CHARS) {
+    if (!canAddProseGuidanceEntry(curr)) {
       setNotice(CAP_NOTICE_TEXT);
       const last = curr[curr.length - 1];
       if (last) {
@@ -142,7 +141,7 @@ export function useProseGuidanceState({
 
   const addEntry = useCallback(() => {
     const curr = stagedEntriesRef.current;
-    if (getProseGuidanceTotalChars(curr) >= PROSE_GUIDANCE_MAX_CHARS) {
+    if (!canAddProseGuidanceEntry(curr)) {
       setNotice(CAP_NOTICE_TEXT);
       return;
     }
@@ -162,7 +161,8 @@ export function useProseGuidanceState({
     (id: string, nextText: string) => {
       const curr = stagedEntriesRef.current;
       const maxLen = getMaxLengthForProseGuidanceRow(curr, id);
-      const clamped = nextText.slice(0, maxLen);
+      const sanitized = nextText.replace(/[\r\n]+/g, " ");
+      const clamped = sanitized.slice(0, maxLen);
       const next = curr.map((entry) =>
         entry.id === id ? { ...entry, text: clamped } : entry
       );
@@ -177,20 +177,18 @@ export function useProseGuidanceState({
       const next = stagedEntriesRef.current.filter((entry) => entry.id !== id);
       commitEntries(next);
       setNotice(null);
-      if (next.length === 0 && activeTray === "prose_guidance") {
-        setActiveTray("none");
+      if (next.length === 0) {
+        setActiveTray((prev) => (prev === "prose_guidance" ? "none" : prev));
       }
     },
-    [activeTray, commitEntries, setActiveTray]
+    [commitEntries, setActiveTray]
   );
 
   const clearAll = useCallback(() => {
     commitEntries([]);
     setNotice(null);
-    if (activeTray === "prose_guidance") {
-      setActiveTray("none");
-    }
-  }, [activeTray, commitEntries, setActiveTray]);
+    setActiveTray((prev) => (prev === "prose_guidance" ? "none" : prev));
+  }, [commitEntries, setActiveTray]);
 
   const hydrateFromGuidance = useCallback(
     (guidance: string | null | undefined) => {

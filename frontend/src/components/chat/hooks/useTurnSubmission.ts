@@ -14,7 +14,10 @@ import type {
   TurnNodeRecord,
 } from "../../../types";
 import { parseChoiceSlashCommand } from "../../../utils/choiceCommand";
-import { extractClientNarratorGuidance } from "../../../utils/mentions";
+import {
+  extractClientNarratorGuidance,
+  formatNarratorGuidanceLines,
+} from "../../../utils/mentions";
 import { cloneProseGuidanceEntries } from "../../../utils/proseGuidance";
 import { isPartySlashCommand } from "../../../utils/partyCommand";
 import { formatQuickExitMessage } from "../../../utils/partyHelpers";
@@ -81,6 +84,7 @@ export interface UseTurnSubmissionParams {
     addedCount: number;
     duplicateCount: number;
     limitReached: boolean;
+    unfittedLines: string[];
   };
   clearStagedProseGuidance: () => void;
   restoreStagedProseGuidance: (entries: readonly ProseGuidanceEntry[]) => void;
@@ -328,6 +332,12 @@ export function useTurnSubmission({
           setMentionQuery("");
           setMentionSelectedIndex(0);
           resetSlashUiFields(true);
+        } else if (stageRes.addedCount > 0 && stageRes.unfittedLines.length > 0) {
+          const remainingText = formatNarratorGuidanceLines(
+            stageRes.unfittedLines.join("\n")
+          );
+          setInputText(remainingText);
+          setSlashCursorPos(remainingText.length);
         }
         return;
       }

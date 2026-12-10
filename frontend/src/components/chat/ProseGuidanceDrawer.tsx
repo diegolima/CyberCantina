@@ -9,7 +9,10 @@ import {
 } from "lucide-react";
 import type { MechanicsTopicId, ProseGuidanceEntry } from "../../types";
 import { PROSE_GUIDANCE_MAX_CHARS } from "../../utils/mentions";
-import { getMaxLengthForProseGuidanceRow } from "../../utils/proseGuidance";
+import {
+  canAddProseGuidanceEntry,
+  getMaxLengthForProseGuidanceRow,
+} from "../../utils/proseGuidance";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 
 export interface ProseGuidanceCollapsedBarProps {
@@ -104,6 +107,7 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
   registerRowInputRef,
 }) => {
   const atCap = totalChars >= PROSE_GUIDANCE_MAX_CHARS;
+  const canAdd = canAddProseGuidanceEntry(entries);
 
   const handleDrawerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -214,10 +218,10 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
         <button
           type="button"
           className="btn prose-guidance-add-btn"
-          disabled={atCap}
+          disabled={!canAdd}
           onClick={onAddEntry}
           title={
-            atCap
+            !canAdd
               ? `Character limit (${PROSE_GUIDANCE_MAX_CHARS}) reached`
               : "Add another prose guidance entry"
           }

@@ -1,8 +1,8 @@
 ---
 feature: prose-guidance-panel
-target_version: TBD
+target_version: 0.114.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
@@ -120,7 +120,7 @@ last_updated: 2026-12-10
 
 ## Stage 5: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/prose-guidance-panel` to `main`.)*
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` (Ephemeral Prose Guidance `@narrator:`): Document the conditional collapsed Prose Guidance bar above the composer, click-to-expand inline row editor (`1,000`-char shared budget), hybrid `@narrator` / **Narrator → Prose Guidance (Next Turn)…** / `Shift+Enter` staging, universal next-turn consumption across quick actions, and Edit Last Turn collapsed rehydration.
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md` (Action Composer): Update the composer description to reference the conditional Prose Guidance bar/drawer and Narrator popover entry alongside Director Choices.
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` (Prose Variety Tab): Note that `+ @narrator:` and **Add Top Hints** stage straight into the collapsed Prose Guidance bar above the composer.
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` (Ephemeral Prose Guidance `@narrator:`): Document the conditional collapsed Prose Guidance bar above the composer, click-to-expand inline row editor (`1,000`-char shared budget), hybrid `@narrator` / **Narrator → Prose Guidance (Next Turn)…** / `Shift+Enter` staging, universal next-turn consumption across quick actions, and Edit Last Turn collapsed rehydration.
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md` (Action Composer): Update the composer description to reference the conditional Prose Guidance bar/drawer and Narrator popover entry alongside Director Choices.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` (Prose Variety Tab): Note that `+ @narrator:` and **Add Top Hints** stage straight into the collapsed Prose Guidance bar above the composer.
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.

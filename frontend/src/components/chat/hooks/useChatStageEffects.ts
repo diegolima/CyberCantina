@@ -354,6 +354,8 @@ export function useChatStageEffects({
 
   const resetMagicWandRef = useRef(resetMagicWand);
   resetMagicWandRef.current = resetMagicWand;
+  const clearProseGuidanceRef = useRef(clearProseGuidance);
+  clearProseGuidanceRef.current = clearProseGuidance;
   const branchTurnIdKey = lastBranchTurn?.id ?? null;
 
   useEffect(() => {
@@ -368,13 +370,12 @@ export function useChatStageEffects({
     setActivePopover("none");
     setActiveTray("none");
     setStagedChoices({});
-    clearProseGuidance();
+    clearProseGuidanceRef.current();
     setOpenTurnPopover(null);
     resetMagicWandRef.current();
   }, [
     bundle.campaign.id,
     branchTurnIdKey,
-    clearProseGuidance,
     setActivePopover,
     setActiveSlash,
     setActiveTray,

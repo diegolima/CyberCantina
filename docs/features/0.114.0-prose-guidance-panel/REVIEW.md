@@ -1,15 +1,15 @@
 ---
 feature: prose-guidance-panel
-target_version: TBD
+target_version: 0.114.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Pre-Implementation Architectural Review
 ## Ephemeral Prose Guidance Slide-Up Panel
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.114.0`)
 
 ---
 

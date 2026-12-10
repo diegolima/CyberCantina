@@ -3,6 +3,7 @@ import { PROSE_GUIDANCE_MAX_CHARS } from "../mentions";
 import {
   appendStagedProseGuidanceHint,
   applyTopStagedProseGuidanceHints,
+  canAddProseGuidanceEntry,
   cloneProseGuidanceEntries,
   createProseGuidanceEntry,
   extractInlineNarratorLineAtCursor,
@@ -57,6 +58,17 @@ describe("proseGuidance pure helpers", () => {
     expect(getMaxLengthForProseGuidanceRow([a, b, c], c.id)).toBe(
       PROSE_GUIDANCE_MAX_CHARS - (5 + 1 + 4) - 1
     );
+
+    // canAddProseGuidanceEntry respects the 1-char newline + >=1-char content floor
+    expect(canAddProseGuidanceEntry([])).toBe(true);
+    expect(canAddProseGuidanceEntry([c])).toBe(true);
+    const at998 = createProseGuidanceEntry("x".repeat(PROSE_GUIDANCE_MAX_CHARS - 2));
+    expect(canAddProseGuidanceEntry([at998])).toBe(true);
+    expect(getMaxLengthForProseGuidanceRow([at998, c], c.id)).toBe(1);
+    const at999 = createProseGuidanceEntry("x".repeat(PROSE_GUIDANCE_MAX_CHARS - 1));
+    expect(canAddProseGuidanceEntry([at999])).toBe(false);
+    const at1000 = createProseGuidanceEntry("x".repeat(PROSE_GUIDANCE_MAX_CHARS));
+    expect(canAddProseGuidanceEntry([at1000])).toBe(false);
   });
 
   it("checks duplicates and appends hints across staged entries and inline @narrator: text", () => {
@@ -86,13 +98,28 @@ describe("proseGuidance pure helpers", () => {
     const batch = applyTopStagedProseGuidanceHints(nearCap, [
       "Keep crisp.", // 11 chars + 1 newline = 12 <= 15 -> fits
       "Too long to fit remaining.", // overflows -> limit_reached
+      "Third hint.",
     ]);
     expect(batch.addedCount).toBe(1);
     expect(batch.limitReached).toBe(true);
     expect(batch.nextEntries).toHaveLength(2);
+    expect(batch.unfittedLines).toEqual([
+      "Too long to fit remaining.",
+      "Third hint.",
+    ]);
     expect(getProseGuidanceTotalChars(batch.nextEntries)).toBeLessThanOrEqual(
       PROSE_GUIDANCE_MAX_CHARS
     );
+
+    // Combined staged + inline inputText cap overflow refuses append without mutating entries
+    const combinedInline = `@narrator: ${"b".repeat(12)}`;
+    const overflowCombined = appendStagedProseGuidanceHint(
+      nearCap,
+      "Needs more room",
+      combinedInline
+    );
+    expect(overflowCombined.status).toBe("limit_reached");
+    expect(overflowCombined.nextEntries).toHaveLength(1);
   });
 
   it("strips @... mention triggers cleanly on single and multi-line prompts", () => {
@@ -111,6 +138,12 @@ describe("proseGuidance pure helpers", () => {
     expect(stripMentionTriggerLine(multiMid, "Line one.\n@nar".length)).toEqual({
       nextText: "Line one.\nLine three.",
       nextCursorPos: "Line one.\n".length,
+    });
+
+    const trailingOnLine = "@nar hello";
+    expect(stripMentionTriggerLine(trailingOnLine, 4)).toEqual({
+      nextText: "hello",
+      nextCursorPos: 0,
     });
   });
 
@@ -140,18 +173,45 @@ describe("proseGuidance pure helpers", () => {
       nextCursorPos: 5,
       wasNarratorLine: false,
     });
+
+    const firstLineCase = "  @NARRATOR : Vary “pacing”.\nI step inside.";
+    expect(extractInlineNarratorLineAtCursor(firstLineCase, 0)).toEqual({
+      extracted: 'Vary "pacing".',
+      nextText: "I step inside.",
+      nextCursorPos: 0,
+      wasNarratorLine: true,
+    });
+
+    const middleLine = "First.\n@narrator: Middle cue.\nLast.";
+    expect(
+      extractInlineNarratorLineAtCursor(middleLine, "First.\n@narrator: Mid".length)
+    ).toEqual({
+      extracted: "Middle cue.",
+      nextText: "First.\nLast.",
+      nextCursorPos: "First.\n".length,
+      wasNarratorLine: true,
+    });
   });
 
   it("merges staged entries and inline guidance in order while deduplicating and capping", () => {
     const staged = [
       createProseGuidanceEntry("Keep pacing brisk."),
       createProseGuidanceEntry("   "),
+      createProseGuidanceEntry("Use “tactile” imagery."),
     ];
     const merged = mergeProseGuidanceForSend(
       staged,
-      "keep pacing brisk.\nGround sensory details."
+      'keep pacing brisk.\nUse "tactile" imagery.\nGround sensory details.'
     );
-    expect(merged).toBe("Keep pacing brisk.\nGround sensory details.");
+    expect(merged).toBe(
+      "Keep pacing brisk.\nUse “tactile” imagery.\nGround sensory details."
+    );
     expect(mergeProseGuidanceForSend([], "   ")).toBeNull();
+
+    const oversized = mergeProseGuidanceForSend(
+      [createProseGuidanceEntry("a".repeat(PROSE_GUIDANCE_MAX_CHARS - 5))],
+      "b".repeat(50)
+    );
+    expect(oversized?.length).toBe(PROSE_GUIDANCE_MAX_CHARS);
   });
 });
