@@ -1,15 +1,15 @@
 ---
 feature: llm-transport-capability-cache-and-guards
-target_version: TBD
+target_version: 0.117.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Feature Requirements Document (FRD)
 ## LLM Transport Capability Cache, Fail-Fast Non-Sampler 400s & Ollama Truncation Guard (`W7`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.117.0`)  
 **Scope (Zero DB / API Schema Changes):**
 - **Backend:**
   - `backend/app/providers/capability_cache.py` *(new leaf module)*

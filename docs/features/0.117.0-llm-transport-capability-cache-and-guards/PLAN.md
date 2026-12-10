@@ -1,8 +1,8 @@
 ---
 feature: llm-transport-capability-cache-and-guards
-target_version: TBD
+target_version: 0.117.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 

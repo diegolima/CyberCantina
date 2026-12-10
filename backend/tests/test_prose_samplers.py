@@ -1224,23 +1224,57 @@ async def test_non_sampler_400_fail_fast_and_negative_sampler_retry_cases() -> N
     assert res_proxy == "Recovered proxy"
     assert len(proxy_payloads) == 2
 
-    # Negative check: explicit response_format error still strips response_format first.
+    # Negative check: Trap 5 ordering — explicit response_format error containing a non-sampler
+    # marker still strips response_format first, AND creates zero capability-cache entries.
     rf_payloads: list[dict] = []
 
     def rf_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.read())
         rf_payloads.append(body)
         if "response_format" in body:
-            return httpx.Response(400, json={"error": "response_format unsupported for this model"})
+            return httpx.Response(400, json={"error": "response_format unsupported for context window"})
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok":true}'}, "finish_reason": "stop"}]})
 
+    rf_prof = ModelProfile(
+        provider_id="p-ff",
+        model="gpt-rf-only",
+        samplers=ProseSamplerConfig(preset="balanced"),
+        resolved=endpoint,
+    )
     client._client = httpx.AsyncClient(transport=httpx.MockTransport(rf_handler))
     res_rf = await client.complete_text(
         [{"role": "user", "content": "json"}],
-        profile=prof,
+        profile=rf_prof,
         json_mode=True,
         apply_samplers=True,
     )
     assert res_rf == '{"ok":true}'
     assert len(rf_payloads) == 2
     assert "response_format" not in rf_payloads[1]
+    assert transport_capability_cache.get("p-ff", endpoint.root_url, "gpt-rf-only") is None
+
+    # Negative check: OpenRouter _ReasoningObjectOpenAICompatProvider still steps down reasoning when
+    # error text contains both "reasoning" and a non-sampler marker (e.g., "context window").
+    or_trap_payloads: list[dict] = []
+
+    def or_trap_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.read())
+        or_trap_payloads.append(body)
+        if isinstance(body.get("reasoning"), dict) and body["reasoning"].get("effort") == "none":
+            return httpx.Response(400, json={"error": "reasoning effort invalid for context window"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Reasoning Trap5 ok"}, "finish_reason": "stop"}]})
+
+    or_trap_ep = ResolvedEndpoint(
+        provider_id="p-or-trap5",
+        type="openrouter",
+        root_url="https://openrouter.ai/api/v1",
+        bearer_token="sk-or-trap5",
+    )
+    or_trap_prof = ModelProfile(provider_id="p-or-trap5", model="qwen/trap5-model", resolved=or_trap_ep)
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(or_trap_handler))
+    res_or_trap = await client.complete_text(
+        [{"role": "user", "content": "hi"}], profile=or_trap_prof, disable_reasoning=True
+    )
+    assert res_or_trap == "Reasoning Trap5 ok"
+    assert len(or_trap_payloads) == 2
+    assert or_trap_payloads[1]["reasoning"] == {"effort": "minimal", "exclude": True}

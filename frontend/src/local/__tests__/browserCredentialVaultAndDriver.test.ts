@@ -1020,13 +1020,17 @@ describe("remoteProviderDriver", () => {
       })
     ).toBeNull();
 
-    // response_format-only retry must NOT create a capability cache entry.
+    // Trap 5 ordering: response_format error containing a non-sampler marker ("context window")
+    // still strips response_format first, AND creates zero capability cache entries.
     vi.stubGlobal(
       "fetch",
       vi.fn(async (_url: string, init: RequestInit) => {
         const body = JSON.parse(String(init.body));
         if ("response_format" in body) {
-          return new Response(JSON.stringify({ error: "response_format not supported" }), { status: 400 });
+          return new Response(
+            JSON.stringify({ error: "response_format not supported for context window" }),
+            { status: 400 }
+          );
         }
         return new Response(
           JSON.stringify({ choices: [{ message: { content: "rf ok" }, finish_reason: "stop" }] }),
@@ -1034,7 +1038,7 @@ describe("remoteProviderDriver", () => {
         );
       })
     );
-    await runRemoteProviderChat(
+    const rfTrapRes = await runRemoteProviderChat(
       {
         type: "llm.request",
         request_id: "r-rf-only",
@@ -1049,6 +1053,7 @@ describe("remoteProviderDriver", () => {
       "sk-x",
       () => {}
     );
+    expect(rfTrapRes.content).toBe("rf ok");
     expect(
       getCachedRemoteCapabilities({
         providerScope: "prov_rf",
@@ -1056,6 +1061,77 @@ describe("remoteProviderDriver", () => {
         model: "rf-m",
       })
     ).toBeNull();
+
+    // stream_options-only retry must NOT create a capability cache entry.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        if ("stream_options" in body) {
+          return new Response(JSON.stringify({ error: "unknown parameter stream_options" }), { status: 400 });
+        }
+        return new Response(
+          ['data: {"choices":[{"delta":{"content":"stream opts ok"}}]}', "data: [DONE]"].join("\n"),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        );
+      })
+    );
+    const streamOptsRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-stream-opts-only",
+        driver: "openrouter",
+        provider_id: "prov_stream_opts_only",
+        mode: "stream",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "stream-opts-m",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 64 },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(streamOptsRes.content).toBe("stream opts ok");
+    expect(
+      getCachedRemoteCapabilities({
+        providerScope: "prov_stream_opts_only",
+        rootUrl: "https://openrouter.ai/api/v1",
+        model: "stream-opts-m",
+      })
+    ).toBeNull();
+
+    // Trap 5 ordering: reasoning error containing "context window" still steps down reasoning first.
+    const orTrapFetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (body?.reasoning?.effort === "none") {
+        return new Response(
+          JSON.stringify({ error: "reasoning effort invalid for context window" }),
+          { status: 400 }
+        );
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: "reasoning trap5 ok" }, finish_reason: "stop" }] }),
+        { status: 200 }
+      );
+    });
+    vi.stubGlobal("fetch", orTrapFetch);
+    const orTrapRes = await runRemoteProviderChat(
+      {
+        type: "llm.request",
+        request_id: "r-or-trap5",
+        driver: "openrouter",
+        provider_id: "prov_or_trap5",
+        mode: "complete",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "trap5-m",
+        messages: [{ role: "user", content: "hi" }],
+        options: { temperature: 0.7, max_tokens: 64, disable_reasoning: true },
+      },
+      "sk-or-live",
+      () => {}
+    );
+    expect(orTrapRes.content).toBe("reasoning trap5 ok");
+    expect(orTrapFetch).toHaveBeenCalledTimes(2);
 
     // AI Horde resolveModelFallback after prior 400 retry must NOT poison Model A or Model B cache entries.
     vi.stubGlobal(

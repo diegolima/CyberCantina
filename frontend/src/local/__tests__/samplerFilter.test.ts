@@ -490,6 +490,50 @@ describe("browser drivers sampler integration", () => {
     await runRemoteProviderChat({ ...reqSparse, request_id: "r-sparse-2" }, "sk-test", () => {});
     expect(callCount).toBe(1);
 
+    // 1b. Streaming mode (`mode: "stream"`) caches stripped sampler tiers and skips 400s on Turn 2.
+    const streamCacheFetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if ("dry_multiplier" in body) {
+        return new Response(JSON.stringify({ error: "dry_multiplier unsupported" }), { status: 400 });
+      }
+      return new Response(
+        [
+          'data: {"choices":[{"delta":{"content":"stream cache ok"}}]}\n\n',
+          'data: {"choices":[{"finish_reason":"stop"}]}\n\n',
+          "data: [DONE]\n\n",
+        ].join(""),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } }
+      );
+    });
+    vi.stubGlobal("fetch", streamCacheFetch);
+    const reqStreamCache = {
+      type: "llm.request" as const,
+      request_id: "r-stream-cache-1",
+      driver: "openai_compat" as const,
+      provider_id: "prov_stream_cache",
+      mode: "stream" as const,
+      base_url: "https://api.example.com/v1",
+      model: "stream-cache-model",
+      messages: [{ role: "user", content: "hi" }],
+      options: {
+        temperature: 0.75,
+        max_tokens: 256,
+        samplers: { dry_multiplier: 0.8, top_p: 0.9 },
+      },
+    };
+    const streamRes1 = await runRemoteProviderChat(reqStreamCache, "sk-test", () => {});
+    expect(streamRes1.content).toBe("stream cache ok");
+    expect(streamCacheFetch).toHaveBeenCalledTimes(2);
+
+    streamCacheFetch.mockClear();
+    const streamRes2 = await runRemoteProviderChat(
+      { ...reqStreamCache, request_id: "r-stream-cache-2" },
+      "sk-test",
+      () => {}
+    );
+    expect(streamRes2.content).toBe("stream cache ok");
+    expect(streamCacheFetch).toHaveBeenCalledTimes(1);
+
     // 2. Fatal non-sampler 400 markers terminate in 1 request; "Parameter 'dry_multiplier' does not exist" still retries!
     for (const markerMsg of [
       "context_length_exceeded",

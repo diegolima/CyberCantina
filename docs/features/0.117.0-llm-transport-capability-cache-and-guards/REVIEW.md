@@ -1,15 +1,15 @@
 ---
 feature: llm-transport-capability-cache-and-guards
-target_version: TBD
+target_version: 0.117.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Pre-Implementation Architectural Review
 ## LLM Transport Capability Cache, Fail-Fast Non-Sampler 400s & Ollama Truncation Guard (`W7`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.117.0`)  
 **Related Specs:** [FRD.md](FRD.md), [PLAN.md](PLAN.md)
 
 ---
