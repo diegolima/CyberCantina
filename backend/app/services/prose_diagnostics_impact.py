@@ -140,6 +140,20 @@ def _build_turn_trend(
     return trend, rolling_mattrs
 
 
+def _infer_category_and_term(
+    hint_id: str,
+    term_by_id: dict[str, tuple[DiagnosticCategory, str]],
+) -> tuple[DiagnosticCategory, str]:
+    if hint_id in term_by_id:
+        return term_by_id[hint_id]
+    if ":" in hint_id:
+        prefix, suffix = hint_id.split(":", 1)
+        if prefix in ("mannerism", "phrase", "opener", "diversity"):
+            return cast(DiagnosticCategory, prefix), suffix.replace("_", " ")
+        return "phrase", suffix.replace("_", " ")
+    return "phrase", hint_id.replace("_", " ")
+
+
 def _collect_impact_metadata(
     *,
     turns: list[TurnNodeRecord],
@@ -192,7 +206,7 @@ def _collect_impact_metadata(
 
     for hid in cooldown_remaining_by_hint:
         if hid not in meta:
-            cat, term = term_by_id.get(hid, ("phrase", hid.split(":", 1)[-1].replace("_", " ")))
+            cat, term = _infer_category_and_term(hid, term_by_id)
             meta[hid] = {
                 "category": cat,
                 "label": term or hid,
@@ -205,9 +219,7 @@ def _collect_impact_metadata(
 
     for sn in snoozed_hints:
         if sn.hint_id not in meta:
-            cat, term = term_by_id.get(
-                sn.hint_id, ("phrase", sn.hint_id.split(":", 1)[-1].replace("_", " "))
-            )
+            cat, term = _infer_category_and_term(sn.hint_id, term_by_id)
             meta[sn.hint_id] = {
                 "category": cat,
                 "label": sn.label or term or sn.hint_id,

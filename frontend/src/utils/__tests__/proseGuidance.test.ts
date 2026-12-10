@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROSE_GUIDANCE_MAX_CHARS } from "../mentions";
+import { buildTurnSubmitPayload } from "../turnSubmitPayload";
 import {
   appendStagedProseGuidanceHint,
   applyTopStagedProseGuidanceHints,
@@ -279,5 +280,33 @@ describe("proseGuidance pure helpers", () => {
       applied
     );
     expect(stripped).toBe("Keep dialogue terse.");
+
+    // buildTurnSubmitPayload strips spoofed avoided_on_turn and omits hints when guidance is empty
+    const payload = buildTurnSubmitPayload(
+      {
+        userMessage: "Hello",
+        diceMode: "auto",
+        appliedProseHints: [
+          { ...applied[0], avoided_on_turn: true },
+        ],
+      },
+      "t0",
+      null,
+      "Vary physical beats."
+    );
+    expect(payload.applied_prose_hints).toHaveLength(1);
+    expect(payload.applied_prose_hints![0].avoided_on_turn).toBeNull();
+
+    const emptyGuidancePayload = buildTurnSubmitPayload(
+      {
+        userMessage: "Hello",
+        diceMode: "auto",
+        appliedProseHints: [applied[0]],
+      },
+      "t0",
+      null,
+      null
+    );
+    expect(emptyGuidancePayload.applied_prose_hints).toBeUndefined();
   });
 });

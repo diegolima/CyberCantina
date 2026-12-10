@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   CampaignStateBundle,
   CampaignWorldSettingsPatch,
@@ -110,6 +110,8 @@ export function useProseVarietyAutoState({
           snoozed_at_depth: activeLeafDepth,
           snooze_turns: 10,
         },
+      }).catch(() => {
+        setOptimisticSnoozedIds((prev) => prev.filter((id) => id !== hintId));
       });
     },
     [activeLeafDepth, patchSettings]
@@ -135,13 +137,14 @@ export function useProseVarietyAutoState({
           snooze_turns: 10,
         })),
       ].slice(-30);
-      void patchSettings({ prose_auto_snoozes: merged });
+      void patchSettings({ prose_auto_snoozes: merged }).catch(() => {
+        setOptimisticSnoozedIds((prev) =>
+          prev.filter((id) => !incomingIds.has(id))
+        );
+      });
     },
     [activeLeafDepth, patchSettings, worldSettings?.prose_auto_snoozes]
   );
-
-  const snoozeRef = useRef(snoozeAutoHints);
-  snoozeRef.current = snoozeAutoHints;
 
   const unmuteAutoHint = useCallback(
     async (hintId: string) => {

@@ -139,16 +139,22 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
     initialDiagnosticsError,
   ]);
 
+  const effectiveAutoEnabled =
+    proseVarietyAuto?.autoModeEnabled ?? diagnostics?.auto_mode_enabled ?? false;
+  const effectiveSensitivity =
+    proseVarietyAuto?.autoSensitivity ??
+    diagnostics?.auto_sensitivity ??
+    "balanced";
+
   const activeAutoIdSet = useMemo(() => {
-    const ids = new Set<string>();
-    for (const hint of diagnostics?.active_auto_hints ?? []) {
-      ids.add(hint.hint_id);
+    if (!effectiveAutoEnabled) return new Set<string>();
+    if (proseVarietyAuto) {
+      return new Set(proseVarietyAuto.activeAutoHintIds);
     }
-    for (const id of proseVarietyAuto?.activeAutoHintIds ?? []) {
-      ids.add(id);
-    }
-    return ids;
-  }, [diagnostics?.active_auto_hints, proseVarietyAuto?.activeAutoHintIds]);
+    return new Set(
+      (diagnostics?.active_auto_hints ?? []).map((hint) => hint.hint_id)
+    );
+  }, [effectiveAutoEnabled, proseVarietyAuto, diagnostics?.active_auto_hints]);
 
   const handleInsertSingle = (hintText: string, meta?: DiagnosticHintMeta) => {
     if (!onInsertNarratorHint) return;
@@ -227,12 +233,6 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   const mattrPct = diagnostics
     ? `${Math.round(diagnostics.lexical_diversity_mattr * 100)}%`
     : "—";
-  const effectiveAutoEnabled =
-    proseVarietyAuto?.autoModeEnabled ?? diagnostics?.auto_mode_enabled ?? false;
-  const effectiveSensitivity =
-    proseVarietyAuto?.autoSensitivity ??
-    diagnostics?.auto_sensitivity ??
-    "balanced";
   const windowTurnDepths = diagnostics?.window_turn_depths ?? [];
   const activeDepth =
     windowTurnDepths.length > 0

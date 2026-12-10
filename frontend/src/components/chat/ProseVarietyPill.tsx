@@ -22,9 +22,10 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
   }
 
   let variantClass = "prose-variety-pill--alert";
-  let labelText = `${summary.finding_count} ${
-    summary.finding_count === 1 ? "tic" : "tics"
-  }`;
+  let labelText =
+    summary.finding_count > 0
+      ? `${summary.finding_count} ${summary.finding_count === 1 ? "tic" : "tics"}`
+      : "Low variety";
 
   if (autoEnabled && autoCount > 0) {
     variantClass = "prose-variety-pill--auto-active";
@@ -41,9 +42,11 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
           autoCount === 1 ? "" : "s"
         } staged · MATTR ${mattrPct}%). Click to inspect.`
       : `Prose Variety Auto Mode watching (${summary.auto_sensitivity} · MATTR ${mattrPct}%). Click to inspect.`
-    : `Prose Variety: ${
-        status === "elevated" ? "Elevated repetition" : "Mild repetition"
-      } (${summary.finding_count} findings · MATTR ${mattrPct}%). Click to inspect.`;
+    : summary.finding_count > 0
+      ? `Prose Variety: ${
+          status === "elevated" ? "Elevated repetition" : "Mild repetition"
+        } (${summary.finding_count} findings · MATTR ${mattrPct}%). Click to inspect.`
+      : `Prose Variety: Low lexical variety (MATTR ${mattrPct}%). Click to inspect.`;
 
   return (
     <button

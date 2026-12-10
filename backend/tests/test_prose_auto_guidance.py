@@ -494,3 +494,186 @@ def test_world_settings_patch_snooze_unmute_spoof_guard_and_delta_summary(
     assert res_del.status_code == 200
     assert res_del.json()["prose_variety_summary"]["analyzed_turn_count"] == 2
     assert res_del.json()["prose_variety_summary"]["overall_status"] == "insufficient_data"
+
+
+def test_gentle_recency_gate_breaker_recovery_impacts_and_validation(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from app.schemas.turn import TurnSubmitRequest
+
+    # Gentle needs >=4 in last 6 turns; balanced fails when recency gate (last 2 turns) is clean
+    t0 = _turn("t0", 0, "Seed.")
+    t1 = _turn("t1", 1, "She let out a breath by the door.")
+    t2 = _turn("t2", 2, "He let out a breath near the table.")
+    t3 = _turn("t3", 3, "Kira let out a breath in the hall.")
+    t4 = _turn("t4", 4, "Rain tapped the shutters.")
+    t5 = _turn("t5", 5, "Boots clicked along the steel catwalk.")
+
+    # 3 hits in t1..t3, 2 clean in t4..t5 -> window_hits == 3 in last 5, hit_last_two == False -> Balanced MUST NOT activate
+    recency_blocked = analyze_campaign_prose(_bundle([t0, t1, t2, t3, t4, t5], sensitivity="balanced"))
+    assert recency_blocked.active_auto_hints == []
+
+    # Gentle with 3 hits does not activate; 4th hit in last 6 activates gentle
+    t6 = _turn("t6", 6, "She let out a breath and checked the lock.")
+    gentle_inactive = analyze_campaign_prose(
+        _bundle([t0, t1, t2, t3, t4], sensitivity="gentle")
+    )
+    assert gentle_inactive.active_auto_hints == []
+    gentle_active = analyze_campaign_prose(
+        _bundle([t0, t1, t2, t3, t4, t5, t6], sensitivity="gentle")
+    )
+    assert [h.hint_id for h in gentle_active.active_auto_hints] == ["mannerism:breath_exhale"]
+
+    # Circuit breaker negative & recovery: 2/4 guided hits does NOT trip; after a trip, 5 unguided turns clear cooldown
+    hit_rec = AppliedProseHintRecord(
+        hint_id="mannerism:breath_exhale",
+        category="mannerism",
+        target_term="Breath & Sigh Tics",
+        label="Breath & Sigh Tics",
+        hint_text="Vary physical beats instead of repeating breath or sigh cues.",
+        source="auto",
+        avoided_on_turn=False,
+    )
+    clean_rec = hit_rec.model_copy(update={"avoided_on_turn": True})
+    no_trip_turns = [
+        t0,
+        _turn("nt1", 1, "She let out a breath.", applied_hints=[hit_rec]),
+        _turn("nt2", 2, "Quiet room.", applied_hints=[clean_rec]),
+        _turn("nt3", 3, "He checked the latch.", applied_hints=[clean_rec]),
+        _turn("nt4", 4, "Kira let out a breath.", applied_hints=[hit_rec]),
+    ]
+    no_trip_report = analyze_campaign_prose(_bundle(no_trip_turns, sensitivity="balanced"))
+    assert "mannerism:breath_exhale" not in no_trip_report.cooldown_hint_ids
+
+    tripped_turns = [
+        t0,
+        _turn("cb1", 1, "She let out a breath.", applied_hints=[hit_rec]),
+        _turn("cb2", 2, "He let out a breath.", applied_hints=[hit_rec]),
+        _turn("cb3", 3, "Quiet beat.", applied_hints=[clean_rec]),
+        _turn("cb4", 4, "Kira let out a breath.", applied_hints=[hit_rec]),
+    ]
+    # Add 5 unguided turns after cb4 (cb5..cb9) so 5-turn cooldown expires at active_gen_idx == 8 (8 - 3 >= 5)
+    for idx in range(5, 10):
+        tripped_turns.append(_turn(f"cb{idx}", idx, "She let out a breath in the alley."))
+    recovered = analyze_campaign_prose(_bundle(tripped_turns, sensitivity="balanced"))
+    assert "mannerism:breath_exhale" not in recovered.cooldown_hint_ids
+    assert any(h.hint_id == "mannerism:breath_exhale" for h in recovered.active_auto_hints)
+
+    # Impact verdicts: evaluating (< 2 after turns), improving (15%-49% reduction), zero-baseline (effective & low_effect)
+    eval_turn = _turn("ev4", 4, "Stepped outside.", applied_hints=[clean_rec])
+    eval_rep = analyze_campaign_prose(_bundle([t0, t1, t2, t3, eval_turn], auto_enabled=False))
+    eval_imp = {i.hint_id: i for i in eval_rep.guidance_impacts}["mannerism:breath_exhale"]
+    assert eval_imp.verdict == "evaluating"
+
+    # 3 hits in 3 before turns (1.0/turn) -> 2 hits in 4 after turns (0.50/turn, 50% -> effective) vs 2 hits in 3 after turns (0.67/turn, 33% -> improving)
+    imp_turns = [
+        t0,
+        _turn("im1", 1, "She let out a breath."),
+        _turn("im2", 2, "He let out a breath."),
+        _turn("im3", 3, "Kira let out a breath."),
+        _turn("im4", 4, "She let out a breath.", applied_hints=[hit_rec]),
+        _turn("im5", 5, "Quiet rain."),
+        _turn("im6", 6, "Kira let out a breath."),
+    ]
+    imp_rep = analyze_campaign_prose(_bundle(imp_turns, auto_enabled=False))
+    imp_item = {i.hint_id: i for i in imp_rep.guidance_impacts}["mannerism:breath_exhale"]
+    assert imp_item.verdict == "improving"
+
+    zb_low_turns = [
+        t0,
+        _turn("z1", 1, "She let out a breath.", applied_hints=[hit_rec]),
+        _turn("z2", 2, "He let out a breath.", applied_hints=[hit_rec]),
+        _turn("z3", 3, "Quiet doorway."),
+    ]
+    zb_low_rep = analyze_campaign_prose(_bundle(zb_low_turns, auto_enabled=False))
+    assert {i.hint_id: i for i in zb_low_rep.guidance_impacts}["mannerism:breath_exhale"].verdict == "low_effect"
+
+    zb_eff_turns = [
+        t0,
+        _turn("ze1", 1, "Quiet room.", applied_hints=[clean_rec]),
+        _turn("ze2", 2, "Rain outside.", applied_hints=[clean_rec]),
+        _turn("ze3", 3, "Footsteps faded."),
+    ]
+    zb_eff_rep = analyze_campaign_prose(_bundle(zb_eff_turns, auto_enabled=False))
+    assert {i.hint_id: i for i in zb_eff_rep.guidance_impacts}["mannerism:breath_exhale"].verdict == "effective"
+
+    # Defect 4 regression: snoozed mannerism absent from current patterns keeps category == "mannerism" & counts hits
+    snoozed_man_turns = [
+        t0,
+        _turn("sm1", 1, "Her jaw tightened once."),
+        _turn("sm2", 2, "Quiet glass on the table."),
+        _turn("sm3", 3, "Storm outside."),
+    ]
+    snoozed_man_rep = analyze_campaign_prose(
+        _bundle(
+            snoozed_man_turns,
+            auto_enabled=True,
+            snoozes=[
+                ProseAutoSnoozeRecord(
+                    hint_id="mannerism:jaw_tension",
+                    label="Jaw & Knuckle Tension",
+                    snoozed_at_depth=3,
+                    snooze_turns=10,
+                )
+            ],
+        )
+    )
+    sm_imp = {i.hint_id: i for i in snoozed_man_rep.guidance_impacts}["mannerism:jaw_tension"]
+    assert sm_imp.category == "mannerism"
+    assert sm_imp.before_hits >= 1
+    assert sm_imp.status == "snoozed"
+
+    # Input validation bounds
+    with pytest.raises(ValidationError):
+        TurnSubmitRequest(
+            user_message="Hi",
+            applied_prose_hints=[clean_rec.model_copy(update={"hint_id": f"phrase:p_{i}"}) for i in range(13)],
+        )
+
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("prose_bounds_api")
+    w = seed_world(
+        repo,
+        owner_id=user_id,
+        name="Bounds World",
+        locations=[
+            LocationNodeDraft(
+                key="hub",
+                name="Dock",
+                summary="Dock",
+                description="Bay",
+                is_starting_location=True,
+                is_hub=True,
+            )
+        ],
+    )
+    c = seed_character(repo, owner_id=user_id, world_id=w.id, name="Vex")
+    camp = repo.create_campaign(name="Bounds Camp", world_id=w.id, character_id=c.id, owner_id=user_id)
+    bad_snooze = client.patch(
+        f"/api/campaigns/{camp.id}/world-settings",
+        headers=headers,
+        json={
+            "add_prose_auto_snooze": {
+                "hint_id": "phrase:bad",
+                "label": "Bad",
+                "snoozed_at_depth": 1,
+                "snooze_turns": 51,
+            }
+        },
+    )
+    assert bad_snooze.status_code == 422
+    too_many = client.patch(
+        f"/api/campaigns/{camp.id}/world-settings",
+        headers=headers,
+        json={
+            "prose_auto_snoozes": [
+                {"hint_id": f"phrase:p{i}", "label": "P", "snoozed_at_depth": 1, "snooze_turns": 10}
+                for i in range(31)
+            ]
+        },
+    )
+    assert too_many.status_code == 422

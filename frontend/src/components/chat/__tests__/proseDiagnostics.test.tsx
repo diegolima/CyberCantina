@@ -552,6 +552,73 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
     expect(mixedPillHtml).toContain("↻ still appeared");
     expect(mixedPillHtml).toContain("Keep pacing brisk.");
 
+    const lowMattrOnlyPill = ReactDOMServer.renderToStaticMarkup(
+      <ProseVarietyPill
+        summary={{
+          overall_status: "mild",
+          finding_count: 0,
+          analyzed_turn_count: 5,
+          lexical_diversity_mattr: 0.49,
+          auto_mode_enabled: false,
+          auto_sensitivity: "balanced",
+          active_auto_hints: [],
+          cooldown_hint_ids: [],
+          snoozed_hint_ids: [],
+        }}
+        onClick={vi.fn()}
+      />
+    );
+    expect(lowMattrOnlyPill).toContain("Low variety");
+    expect(lowMattrOnlyPill).not.toContain("0 tics");
+
+    expect(
+      ReactDOMServer.renderToStaticMarkup(
+        <ProseVarietyPill
+          summary={{
+            overall_status: "insufficient_data",
+            finding_count: 0,
+            analyzed_turn_count: 2,
+            lexical_diversity_mattr: 0.7,
+            auto_mode_enabled: false,
+            auto_sensitivity: "balanced",
+            active_auto_hints: [],
+            cooldown_hint_ids: [],
+            snoozed_hint_ids: [],
+          }}
+          onClick={vi.fn()}
+        />
+      )
+    ).toBe("");
+
+    // Turning Auto Mode Off via proseVarietyAuto clears stale Auto-active badges even if initialDiagnostics still held active_auto_hints
+    const toggledOffHtml = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        proseVarietyAuto={{
+          autoModeEnabled: false,
+          autoSensitivity: "balanced",
+          activeAutoHintIds: new Set(),
+        }}
+        initialDiagnostics={{
+          ...SAMPLE_ELEVATED_REPORT,
+          auto_mode_enabled: true,
+          active_auto_hints: [
+            {
+              hint_id: "phrase:amber_neon",
+              category: "phrase",
+              label: "'amber neon' (4x)",
+              target_term: "amber neon",
+              hint_text: "Vary imagery instead of reusing 'amber neon'.",
+              severity: "high",
+              trigger_reason: "3 of last 5 turns",
+              guided_streak: 1,
+            },
+          ],
+        }}
+      />
+    );
+    expect(toggledOffHtml).not.toContain("Auto-active");
+
     const bundle = makeBundle();
     const liveHtml = ReactDOMServer.renderToStaticMarkup(
       <LiveStreamingTurnCard

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamCampaignTurn } from "../api";
 import { extractClientNarratorGuidance, PROSE_GUIDANCE_MAX_CHARS } from "../utils/mentions";
 import { formatTurnStreamError } from "../utils/gmErrorHelpers";
-import { applyPhase5TurnDelta } from "../utils/turnDelta";
+import {
+  applyPhase5TurnDelta,
+  preserveProseVarietySummary,
+} from "../utils/turnDelta";
 import { buildTurnSubmitPayload } from "../utils/turnSubmitPayload";
 import type {
   CampaignMajorEventUpdatePayload,
@@ -64,6 +67,12 @@ export function useCampaignTurnActions({
   const savedTurnIdRef = useRef<string | null>(null);
 
   const activeCampaignId = bundle?.campaign.id ?? null;
+
+  const applyBundle = useCallback(
+    (next: CampaignStateBundle) =>
+      setBundle((prev) => preserveProseVarietySummary(prev, next)),
+    [setBundle]
+  );
 
   useEffect(() => {
     return () => {
@@ -492,7 +501,7 @@ export function useCampaignTurnActions({
               const delta = data.state_delta;
               setBundle((prev) => applyPhase5TurnDelta(prev, delta) ?? prev);
             } else if (data.state_bundle) {
-              setBundle(data.state_bundle);
+              applyBundle(data.state_bundle);
             }
             const worldId =
               data.state_delta?.campaign.world_id ??
@@ -562,7 +571,7 @@ export function useCampaignTurnActions({
       locationId,
       options
     );
-    setBundle(updated);
+    applyBundle(updated);
     setPendingLocationOverrideId(locationId);
   };
 
@@ -572,7 +581,7 @@ export function useCampaignTurnActions({
     if (!bundle || isStreaming || isPhase4Running) return;
     try {
       const updated = await action(bundle.campaign.id);
-      setBundle(updated);
+      applyBundle(updated);
     } catch (err) {
       setStreamError({
         kind: "action",
@@ -642,7 +651,7 @@ export function useCampaignTurnActions({
         partyId,
         payload
       );
-      setBundle(updated);
+      applyBundle(updated);
     } catch (err) {
       setStreamError({
         kind: "action",
@@ -669,7 +678,7 @@ export function useCampaignTurnActions({
         characterId,
         payload
       );
-      setBundle(updated);
+      applyBundle(updated);
     } catch (err) {
       setStreamError({
         kind: "action",
@@ -688,7 +697,7 @@ export function useCampaignTurnActions({
       bundle.campaign.id,
       worldSettings
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleUpdateCampaignRoutingMode = useCallback(
@@ -709,16 +718,16 @@ export function useCampaignTurnActions({
         bundle.campaign.id,
         nextWorldSettings
       );
-      setBundle(updated);
+      applyBundle(updated);
     },
-    [bundle, isPhase4Running, isStreaming, setBundle]
+    [applyBundle, bundle, isPhase4Running, isStreaming]
   );
 
   const handleToggleItemEquip = async (payload: ItemEquipActionPayload) => {
     if (!bundle || isStreaming || isPhase4Running) return;
     try {
       const updated = await api.toggleItemEquip(bundle.campaign.id, payload);
-      setBundle(updated);
+      applyBundle(updated);
     } catch (err) {
       console.error("Failed to manage item equipment/inventory:", err);
       if (payload.action === "update" || payload.action === "add") {
@@ -734,7 +743,7 @@ export function useCampaignTurnActions({
         bundle.campaign.id,
         payload
       );
-      setBundle(updated);
+      applyBundle(updated);
     } catch (err) {
       console.error("Failed to manage persona inventory:", err);
       throw err;
@@ -752,7 +761,7 @@ export function useCampaignTurnActions({
         characterId,
         memoryShards
       );
-      setBundle(updated);
+      applyBundle(updated);
     } catch (err) {
       console.error("Failed to update campaign character memories:", err);
       throw err;
@@ -767,7 +776,7 @@ export function useCampaignTurnActions({
       bundle.campaign.id,
       loreNodes
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleToggleCampaignLoreReveal = async (
@@ -780,7 +789,7 @@ export function useCampaignTurnActions({
       loreId,
       revealed
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleToggleCampaignEdgeReveal = async (
@@ -793,7 +802,7 @@ export function useCampaignTurnActions({
       edgeId,
       revealed
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleUpdateCampaignMajorEvent = async (
@@ -806,7 +815,7 @@ export function useCampaignTurnActions({
       turnId,
       payload
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleDeleteCampaignMajorEvent = async (turnId: string) => {
@@ -815,7 +824,7 @@ export function useCampaignTurnActions({
       bundle.campaign.id,
       turnId
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleSaveCampaignLocationLore = async (
@@ -828,7 +837,7 @@ export function useCampaignTurnActions({
       locationId,
       loreNodes
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleSaveCampaignContainerLore = async (
@@ -841,7 +850,7 @@ export function useCampaignTurnActions({
       containerId,
       loreNodes
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleSaveCampaignLocationProps = async (
@@ -854,7 +863,7 @@ export function useCampaignTurnActions({
       locationId,
       props
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleToggleCampaignPropReveal = async (
@@ -867,7 +876,7 @@ export function useCampaignTurnActions({
       propId,
       revealed
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleTransferCampaignProp = async (
@@ -880,7 +889,7 @@ export function useCampaignTurnActions({
       propId,
       holderId
     );
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleSaveCampaignMap = async (payload: {
@@ -890,14 +899,14 @@ export function useCampaignTurnActions({
   }) => {
     if (!bundle || isStreaming || isPhase4Running) return;
     const updated = await api.updateCampaignMap(bundle.campaign.id, payload);
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleCheckoutTurn = async (turnId: string) => {
     if (!bundle || isStreaming || isPhase4Running) return;
     setPendingLocationOverrideId(null);
     const updated = await api.checkoutBranch(bundle.campaign.id, turnId);
-    setBundle(updated);
+    applyBundle(updated);
   };
 
   const handleDeleteLastTurn = async () => {
@@ -905,7 +914,7 @@ export function useCampaignTurnActions({
     setStreamError(null);
     setPendingLocationOverrideId(null);
     const updated = await api.deleteLastTurn(bundle.campaign.id);
-    setBundle(updated);
+    applyBundle(updated);
     const updatedWorld = await api.getWorld(updated.campaign.world_id);
     setCampaignWorld(updatedWorld);
   };
@@ -915,7 +924,7 @@ export function useCampaignTurnActions({
     setStreamError(null);
     setPendingLocationOverrideId(null);
     const updated = await api.deleteTurnSubtree(bundle.campaign.id, turnId, options);
-    setBundle(updated);
+    applyBundle(updated);
     setCampaignWorld(await api.getWorld(updated.campaign.world_id));
     return updated;
   };
@@ -971,7 +980,7 @@ export function useCampaignTurnActions({
       setStreamError(null);
       try {
         const updated = await api.retryTurnPhase5(bundle.campaign.id, turnId);
-        setBundle(updated);
+        applyBundle(updated);
         const updatedWorld = await api.getWorld(updated.campaign.world_id);
         setCampaignWorld(updatedWorld);
       } catch (err) {
@@ -985,7 +994,7 @@ export function useCampaignTurnActions({
         setIsPhase4Running(false);
       }
     },
-    [bundle, isPhase4Running, isStreaming, setBundle, setCampaignWorld]
+    [applyBundle, bundle, isPhase4Running, isStreaming, setCampaignWorld]
   );
 
   return {

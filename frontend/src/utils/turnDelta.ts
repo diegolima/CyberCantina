@@ -26,6 +26,27 @@ function buildBranchChain(
 }
 
 /**
+ * Preserve an existing `prose_variety_summary` across full-bundle mutations on the
+ * same campaign and leaf turn when the response omits it.
+ */
+export function preserveProseVarietySummary(
+  prev: CampaignStateBundle | null,
+  next: CampaignStateBundle,
+): CampaignStateBundle {
+  if (next.prose_variety_summary != null) {
+    return next;
+  }
+  if (
+    prev?.prose_variety_summary != null &&
+    prev.campaign.id === next.campaign.id &&
+    prev.campaign.active_leaf_turn_id === next.campaign.active_leaf_turn_id
+  ) {
+    return { ...next, prose_variety_summary: prev.prose_variety_summary };
+  }
+  return next;
+}
+
+/**
  * Incrementally patch a loaded `CampaignStateBundle` using the slim Phase 5 `CampaignTurnDelta`.
  * Preserves existing turn history (`active_branch_turns` / `all_turn_nodes`) without O(N) SSE payloads.
  */
@@ -84,8 +105,6 @@ export function applyPhase5TurnDelta(
     all_episodic_chunks: delta.all_episodic_chunks,
     chapters: delta.chapters,
     prose_variety_summary:
-      delta.prose_variety_summary !== undefined
-        ? delta.prose_variety_summary
-        : prev.prose_variety_summary,
+      delta.prose_variety_summary ?? prev.prose_variety_summary,
   };
 }

@@ -1,8 +1,8 @@
 ---
 feature: prose-variety-auto-and-impact
-target_version: TBD
+target_version: 0.115.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
@@ -137,7 +137,7 @@ last_updated: 2026-12-10
 
 ## Stage 8: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/prose-variety-auto-and-impact` to `main`.)*
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document the header **Prose Variety** indicator pill, **Auto Mode** toggle & `Gentle` / `Balanced` / `Strict` presets, 10-turn pattern snoozing, 4-turn circuit-breaker cooldown, **Branch Trend** chart, **Turn Presence** dots, and **Guidance Impact Ledger**.
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document how `Auto` prose guidance appears in the **Prose Guidance** composer drawer (`×` snooze, edit-to-customize, `Auto` quick-toggle) and on `TurnCard` pills (`✓ avoided` / `↻ still appeared`).
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note the conditional **Prose Variety** pill next to **Context Health** in the stage header.
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document the header **Prose Variety** indicator pill, **Auto Mode** toggle & `Gentle` / `Balanced` / `Strict` presets, 10-turn pattern snoozing, 4-turn circuit-breaker cooldown, **Branch Trend** chart, **Turn Presence** dots, and **Guidance Impact Ledger**.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document how `Auto` prose guidance appears in the **Prose Guidance** composer drawer (`×` snooze, edit-to-customize, `Auto` quick-toggle) and on `TurnCard` pills (`✓ avoided` / `↻ still appeared`).
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note the conditional **Prose Variety** pill next to **Context Health** in the stage header.
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.

@@ -5,7 +5,10 @@ import type {
   CampaignTurnDelta,
   TurnNodeRecord,
 } from "../../types";
-import { applyPhase5TurnDelta } from "../turnDelta";
+import {
+  applyPhase5TurnDelta,
+  preserveProseVarietySummary,
+} from "../turnDelta";
 
 function makeTurn(
   id: string,
@@ -154,6 +157,34 @@ describe("Batch 4 turnDelta & streamCampaignTurn", () => {
     });
     expect(swipeNext!.active_branch_turns.map((t) => t.id)).toEqual(["t0", "t1b"]);
     expect(swipeNext!.all_turn_nodes.map((t) => t.id)).toEqual(["t0", "t1", "t1b"]);
+    // Explicit null on delta must not wipe prev.prose_variety_summary
+    const nullDeltaNext = applyPhase5TurnDelta(next, {
+      ...delta,
+      prose_variety_summary: null,
+    });
+    expect(nullDeltaNext!.prose_variety_summary?.overall_status).toBe("mild");
+
+    // preserveProseVarietySummary keeps summary on same campaign + leaf when mutated bundle omits it
+    const preserved = preserveProseVarietySummary(next, {
+      ...next!,
+      prose_variety_summary: null,
+    });
+    expect(preserved.prose_variety_summary?.overall_status).toBe("mild");
+
+    // Do NOT carry summary across campaign or active leaf changes
+    const diffLeaf = preserveProseVarietySummary(next, {
+      ...next!,
+      campaign: { ...next!.campaign, active_leaf_turn_id: "t_other" },
+      prose_variety_summary: null,
+    });
+    expect(diffLeaf.prose_variety_summary).toBeNull();
+    const diffCampaign = preserveProseVarietySummary(next, {
+      ...next!,
+      campaign: { ...next!.campaign, id: "camp_other" },
+      prose_variety_summary: null,
+    });
+    expect(diffCampaign.prose_variety_summary).toBeNull();
+
     expect(applyPhase5TurnDelta(null, delta)).toBeNull();
   });
 
