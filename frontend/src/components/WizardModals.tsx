@@ -525,7 +525,7 @@ export const CharacterWizardModal: React.FC<CharacterWizardModalProps> = ({
               {/* Tab Content */}
               {draftTab === "base" && (
                 <CharacterBaseTab
-                  data={{ ...draft, world_id: worldId || null }}
+                  data={{ ...draft, world_id: importedWorldDraft ? null : worldId || null }}
                   onChange={(upd) => {
                     if (upd.world_id !== undefined) setWorldId(upd.world_id ?? "");
                     setDraft({ ...draft, ...upd, ...(upd.world_id !== undefined ? { default_starting_location_id: null } : {}) });

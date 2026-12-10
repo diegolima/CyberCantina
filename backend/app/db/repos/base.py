@@ -195,10 +195,7 @@ def _validate_world_artifact_lore_id(
 
 def _normalize_optional_location_id(location_id: str | None) -> str | None:
     """Normalize a nullable location ID by stripping whitespace and converting blanks to None."""
-    if location_id is None:
-        return None
-    trimmed = str(location_id).strip()
-    return trimmed or None
+    return (str(location_id).strip() or None) if location_id is not None else None
 
 
 def _validate_world_character_starting_location_id(
@@ -262,17 +259,17 @@ def _resolve_character_update_world_and_default_loc(
     else:
         target_world_id = orig.world_id
 
+    orig_default_loc = _normalize_optional_location_id(getattr(orig, "default_starting_location_id", None))
     if "default_starting_location_id" in fields_set:
-        raw_loc = getattr(payload, "default_starting_location_id", None)
+        raw_loc = _normalize_optional_location_id(getattr(payload, "default_starting_location_id", None))
+        if target_world_id != orig.world_id and raw_loc is not None and raw_loc == orig_default_loc:
+            return target_world_id, _sanitize_world_character_starting_location_id(conn, target_world_id, raw_loc)
     elif target_world_id != orig.world_id:
         raw_loc = None
     else:
-        raw_loc = getattr(orig, "default_starting_location_id", None)
+        raw_loc = orig_default_loc
 
-    validated_loc = _validate_world_character_starting_location_id(
-        conn, target_world_id, raw_loc
-    )
-    return target_world_id, validated_loc
+    return target_world_id, _validate_world_character_starting_location_id(conn, target_world_id, raw_loc)
 
 
 def _build_character_version_snapshot(

@@ -1,14 +1,14 @@
 ---
 feature: character-default-starting-location
-target_version: TBD
+target_version: 0.112.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Pre-Implementation Review — Default Starting Location for Characters
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.112.0`)  
 **Builds On:**
 - [FRD.md](./FRD.md)
 

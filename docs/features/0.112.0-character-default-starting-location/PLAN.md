@@ -1,14 +1,14 @@
 ---
 feature: character-default-starting-location
-target_version: TBD
+target_version: 0.112.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-10
 ---
 
 # Implementation Plan — Default Starting Location for Characters
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.112.0`)
 
 ---
 
@@ -18,7 +18,7 @@ last_updated: 2026-12-10
 - [x] Author `REVIEW.md`
 - [x] Author `PLAN.md`
 - [x] Update `FRD.md`, `REVIEW.md`, and `PLAN.md` after pre-implementation adversarial audit
-- [ ] Obtain explicit user approval before editing production code
+- [x] Obtain explicit user approval before editing production code
 
 ---
 
@@ -128,7 +128,7 @@ last_updated: 2026-12-10
   - `AddCampaignCharacterModal`: `(Character Default)` label shown only when reachable/in `selectableLocations` and matching `bundle.campaign.world_id`, still defaults to current room.
   - `LocationInspectorForm`: inline note rendered when linked characters reference the room.
 - [x] **Architecture Docs:** Regenerate via `backend/.venv/bin/python scripts/generate_arch_docs.py` and verify `--check`.
-- [ ] **Planned `../cybercantina-wiki` updates (deferred to merge time):**
+- [x] **Planned `../cybercantina-wiki` updates (applied at merge time):**
   - `Authoring-Worlds-Characters-and-Personas.md`: document *Default Starting Location* on Characters and how it pairs with World *Character Starting Locations* + World Map Editor reference note.
   - `First-Campaign-and-Interface-Tour.md`: note Step 3 pre-fill, `Default` indicator, manual overrides, and NPC party shared-default behavior.
   - `Live-Inspector-Map-and-Timeline.md`: note `(Character Default)` option label in Mid-Campaign Add Character.

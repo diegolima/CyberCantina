@@ -449,7 +449,7 @@ export const CharacterInspectorModal: React.FC<
         portraits: portraits,
         gallery: gallery,
         world_id: worldId || null,
-        default_starting_location_id: defaultStartingLocationId || null,
+        default_starting_location_id: defaultStartingLocationId && selectedWorldObj?.locations.some((loc) => loc.id === defaultStartingLocationId && Boolean(loc.is_character_starting_location) && !loc.is_starting_location) ? defaultStartingLocationId : null,
         unsupported_fields: remainingUnsupported,
       });
       setLatestCharacter(updated);

@@ -291,6 +291,8 @@ def test_router_rejects_invalid_default_loc_and_campaign_omit_defaults_to_hub(
     char_start = next(l for l in world["locations"] if l["is_character_starting_location"])
     chars = client.get("/api/characters", headers=headers).json()
     char = chars[0]
+    yulia = next(c for c in chars if c["name"] == "Yulia Halim")
+    assert yulia["default_starting_location_id"] is None
 
     # Router rejects setting player hub as default_starting_location_id with HTTP 400
     bad_payload = {
@@ -323,6 +325,68 @@ def test_router_rejects_invalid_default_loc_and_campaign_omit_defaults_to_hub(
     assert camp_res.status_code == 200
     bundle = camp_res.json()
     assert bundle["current_character_state"]["current_location_id"] == hub["id"]
+
+    # Full-payload PUT switching world_id or clearing world_id to None auto-clears old default loc
+    second_world = _seed_multi_spawn_world(repo, owner_id=res.json()["user"]["id"], name="Second Sector")
+    second_clinic = _loc_by_name(second_world, "Back Clinic")
+    saved_char = ok_res.json()
+    sw_res = client.put(
+        f"/api/characters/{saved_char['id']}",
+        headers=headers,
+        json={**saved_char, "world_id": second_world.id},
+    )
+    assert sw_res.status_code == 200
+    assert sw_res.json()["world_id"] == second_world.id
+    assert sw_res.json()["default_starting_location_id"] is None
+
+    # Set default in second world, then switch to standalone with full payload -> 200 & cleared
+    set_b_res = client.put(
+        f"/api/characters/{sw_res.json()['id']}",
+        headers=headers,
+        json={**sw_res.json(), "default_starting_location_id": second_clinic.id},
+    )
+    assert set_b_res.status_code == 200
+    standalone_res = client.put(
+        f"/api/characters/{set_b_res.json()['id']}",
+        headers=headers,
+        json={**set_b_res.json(), "world_id": None},
+    )
+    assert standalone_res.status_code == 200
+    assert standalone_res.json()["world_id"] is None
+    assert standalone_res.json()["default_starting_location_id"] is None
+
+    # Explicitly supplying another location when switching to standalone still returns 400
+    bad_standalone = client.put(
+        f"/api/characters/{set_b_res.json()['id']}",
+        headers=headers,
+        json={**set_b_res.json(), "world_id": None, "default_starting_location_id": char_start["id"]},
+    )
+    assert bad_standalone.status_code == 400
+
+    # Cross-tenant location assignment is rejected with 400
+    user_b = seed_user(repo, username="tenant_b")
+    res_b = client.post(
+        "/api/auth/login",
+        json={"username": "tenant_b", "password": "testpassword123"},
+    )
+    if res_b.status_code != 200:
+        char_b = repo.create_character_from_draft(
+            make_character_draft("TenantBChar"),
+            world_id=_seed_multi_spawn_world(repo, user_b.id, "Tenant B World").id,
+            owner_id=user_b.id,
+        )
+        with pytest.raises(ValueError, match="not a valid character starting location"):
+            repo.update_character(
+                char_b.id,
+                CharacterUpdatePayload(
+                    name=char_b.name,
+                    tagline=char_b.tagline,
+                    core_persona=char_b.core_persona,
+                    baseline_psyche=char_b.baseline_psyche,
+                    default_starting_location_id=char_start["id"],
+                ),
+                owner_id=user_b.id,
+            )
 
 
 def test_world_edits_cow_container_convert_and_version_restore_lifecycle(
@@ -421,20 +485,7 @@ def test_world_edits_cow_container_convert_and_version_restore_lifecycle(
     assert cleared_char.default_starting_location_id is None
 
     # Restore v1 (which still points at old `clinic.id` in old `world.id`)
-    # First test restoring on a world where clinic was unflagged:
-    char_with_hist = empty_repo.create_character_from_draft(
-        make_character_draft(
-            "HistChar",
-            default_starting_location_id=_loc_by_name(final_world, "Main Floor").id
-            if False
-            else None,
-        ),
-        world_id=final_world.id,
-        owner_id=user.id,
-    )
-    assert char_with_hist.world_id == final_world.id
     restored = empty_repo.restore_character_version(writable_char.id, 1, owner_id=user.id)
-    # v1 had clinic.id in world.id (which is still a valid row on old frozen world.id, or if deleted, None)
     assert restored.world_id == world.id
 
     # Now verify restoring a snapshot pointing at a deleted/unflagged room on the SAME world clears to None
@@ -476,6 +527,78 @@ def test_world_edits_cow_container_convert_and_version_restore_lifecycle(
     )
     restored_sanitized = empty_repo.restore_character_version(ch_r.id, 1, owner_id=user.id)
     assert restored_sanitized.default_starting_location_id is None
+
+    # 5. Promoting room to is_starting_location or deleting room on update_world clears default_starting_location_id
+    w_promo = _seed_multi_spawn_world(empty_repo, user.id, "Promote Or Delete")
+    p_clinic = _loc_by_name(w_promo, "Back Clinic")
+    ch_promo = empty_repo.create_character_from_draft(
+        make_character_draft("PromoChar", default_starting_location_id=p_clinic.id),
+        world_id=w_promo.id,
+        owner_id=user.id,
+    )
+    promoted_world = empty_repo.update_world(
+        w_promo.id,
+        WorldUpdatePayload(
+            name=w_promo.name,
+            global_rules=w_promo.global_rules,
+            containers=w_promo.containers,
+            locations=[
+                loc.model_copy(update={"is_starting_location": loc.id == p_clinic.id, "is_character_starting_location": False})
+                for loc in w_promo.locations
+            ],
+            edges=w_promo.edges,
+            lore_nodes=w_promo.lore_nodes,
+        ),
+        owner_id=user.id,
+    )
+    assert empty_repo.get_character(ch_promo.id, owner_id=user.id).default_starting_location_id is None
+
+    # Restore Back Clinic as character starting location, re-assign, then delete the location
+    restored_spawn_world = empty_repo.update_world(
+        promoted_world.id,
+        WorldUpdatePayload(
+            name=promoted_world.name,
+            global_rules=promoted_world.global_rules,
+            containers=promoted_world.containers,
+            locations=[
+                loc.model_copy(
+                    update={
+                        "is_starting_location": loc.name == "Main Floor",
+                        "is_character_starting_location": loc.id == p_clinic.id,
+                    }
+                )
+                for loc in promoted_world.locations
+            ],
+            edges=promoted_world.edges,
+            lore_nodes=promoted_world.lore_nodes,
+        ),
+        owner_id=user.id,
+    )
+    ch_del = empty_repo.update_character(
+        ch_promo.id,
+        CharacterUpdatePayload(
+            name=ch_promo.name,
+            tagline=ch_promo.tagline,
+            core_persona=ch_promo.core_persona,
+            baseline_psyche=ch_promo.baseline_psyche,
+            default_starting_location_id=_loc_by_name(restored_spawn_world, "Back Clinic").id,
+        ),
+        owner_id=user.id,
+    )
+    assert ch_del.default_starting_location_id is not None
+    empty_repo.update_world(
+        restored_spawn_world.id,
+        WorldUpdatePayload(
+            name=restored_spawn_world.name,
+            global_rules=restored_spawn_world.global_rules,
+            containers=restored_spawn_world.containers,
+            locations=[l for l in restored_spawn_world.locations if l.name != "Back Clinic"],
+            edges=[e for e in restored_spawn_world.edges if p_clinic.id not in (e.from_location_id, e.to_location_id)],
+            lore_nodes=restored_spawn_world.lore_nodes,
+        ),
+        owner_id=user.id,
+    )
+    assert empty_repo.get_character(ch_promo.id, owner_id=user.id).default_starting_location_id is None
 
 
 async def test_zcc_export_strip_and_bundle_remap(empty_repo: CantinaRepository) -> None:
@@ -529,6 +652,34 @@ async def test_zcc_export_strip_and_bundle_remap(empty_repo: CantinaRepository) 
     imported_clinic = _loc_by_name(imported_world, "Back Clinic")
     assert imported_char.world_id == imported_world.id
     assert imported_char.default_starting_location_id == imported_clinic.id
+
+    # 3. Stale or invalid default_starting_location_id (e.g. player hub or missing ID) falls back to None cleanly on .zcc import
+    hub = _loc_by_name(world, "Main Floor")
+    for bad_loc_id in (hub.id, "loc_nonexistent"):
+        tampered_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as zin, zipfile.ZipFile(tampered_buf, "w") as zout:
+            for item in zin.infolist():
+                raw = zin.read(item.filename)
+                if item.filename == "characters.json":
+                    chars_payload = json.loads(raw)
+                    chars_payload[0]["default_starting_location_id"] = bad_loc_id
+                    raw = json.dumps(chars_payload).encode("utf-8")
+                zout.writestr(item, raw)
+        user3 = seed_user(empty_repo, username=f"importer_{bad_loc_id}")
+        insp3 = inspect_uploaded_file(
+            empty_repo,
+            file_bytes=tampered_buf.getvalue(),
+            filename="tampered.zcc",
+            user_id=user3.id,
+        )
+        res3 = await commit_staged_import(
+            empty_repo,
+            ImportCommitRequest(staged_token=insp3.staged_token),
+            user_id=user3.id,
+        )
+        assert len(res3.imported_characters) == 1
+        imp3_char = next(c for c in empty_repo.list_characters(owner_id=user3.id))
+        assert imp3_char.default_starting_location_id is None
 
 
 def test_seed_world_update_remaps_default_starting_location_by_name_and_cow_id(
@@ -647,6 +798,41 @@ async def test_workspace_gm_default_starting_location_context_and_proposals(
     assert chg.before is None
     assert chg.after == {"id": clinic.id, "name": "Back Clinic"}
 
+    # Standalone and Player Starting Location proposals are rejected cleanly
+    solo_char = empty_repo.create_character_from_draft(
+        make_character_draft("SoloGM"),
+        world_id=None,
+        owner_id=user.id,
+    )
+    with pytest.raises(ProposalValidationError, match="Home World"):
+        build_asset_proposal(
+            empty_repo,
+            user,
+            kind="character",
+            id_or_name=solo_char.id,
+            summary="Bad solo start",
+            patches=[{"field": "default_starting_location_id", "op": "set", "value": clinic.id, "rationale": "Test"}],
+        )
+    with pytest.raises(ProposalValidationError, match="Use null"):
+        build_asset_proposal(
+            empty_repo,
+            user,
+            kind="character",
+            id_or_name=char.id,
+            summary="Bad hub start",
+            patches=[{"field": "default_starting_location_id", "op": "set", "value": "Main Floor", "rationale": "Test"}],
+        )
+
+    # Inline editing default_starting_location_id change is blocked cleanly
+    with pytest.raises(ProposalValidationError, match="cannot be inline-edited"):
+        await apply_asset_proposal(
+            empty_repo,
+            user,
+            prop,
+            selected_items=[chg],
+            edited_values={chg.change_id: clinic.id},
+        )
+
     await apply_asset_proposal(
         empty_repo,
         user,
@@ -695,6 +881,16 @@ async def test_workspace_gm_default_starting_location_context_and_proposals(
         ],
     )
     assert prop_clear.changes[0].after is None
+
+    # Apply clear proposal cleanly -> sets default_starting_location_id back to None
+    await apply_asset_proposal(
+        empty_repo,
+        user,
+        prop_clear,
+        selected_items=[prop_clear.changes[0]],
+        edited_values={},
+    )
+    assert empty_repo.get_character(char.id, owner_id=user.id).default_starting_location_id is None
 
     # Also test stale validation when a room is unflagged after proposal creation
     empty_repo.update_character(
@@ -750,12 +946,31 @@ async def test_workspace_gm_default_starting_location_context_and_proposals(
             edited_values={},
         )
 
-    # Conflict guard when character changed after proposal was built
+    # Conflict guard when an older proposal targeting stale version runs against modified character
+    stale_hash_prop, _ = build_asset_proposal(
+        empty_repo,
+        user,
+        kind="character",
+        id_or_name=char.id,
+        summary="Version snapshot conflict check",
+        patches=[{"field": "tagline", "op": "set", "value": "Changed", "rationale": "Conflict test"}],
+    )
+    curr_char = empty_repo.get_character(char.id, owner_id=user.id)
+    empty_repo.update_character(
+        char.id,
+        CharacterUpdatePayload(
+            name=curr_char.name,
+            tagline="Intermediate edit",
+            core_persona=curr_char.core_persona,
+            baseline_psyche=curr_char.baseline_psyche,
+        ),
+        owner_id=user.id,
+    )
     with pytest.raises(ProposalConflictError):
         await apply_asset_proposal(
             empty_repo,
             user,
-            prop_clear,
-            selected_items=[prop_clear.changes[0]],
+            stale_hash_prop,
+            selected_items=[stale_hash_prop.changes[0]],
             edited_values={},
         )

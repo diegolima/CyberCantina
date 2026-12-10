@@ -179,7 +179,19 @@ describe("Character Default Starting Location", () => {
       world_id: "world_1",
       default_starting_location_id: "world_1_clinic",
     });
+    const intern = makeCharacter({
+      id: "char_intern",
+      world_id: "world_1",
+      default_starting_location_id: "world_1_clinic",
+    });
+    const noDefault = makeCharacter({
+      id: "char_nodef",
+      world_id: "world_1",
+      default_starting_location_id: null,
+    });
     expect(resolveSharedDefaultLocationId([doc, nurse], worldA)).toBe("world_1_clinic");
+    expect(resolveSharedDefaultLocationId([doc, nurse, intern], worldA)).toBe("world_1_clinic");
+    expect(resolveSharedDefaultLocationId([doc, noDefault], worldA)).toBe("");
     expect(resolveSharedDefaultLocationId([doc, dockWorker], worldA)).toBe("");
     expect(resolveSharedDefaultLocationId([doc], worldA)).toBe("");
   });
@@ -224,7 +236,66 @@ describe("Character Default Starting Location", () => {
     });
     expect(overriddenEff.char_doc).toBe("world_1_hub");
 
-    // Joining Player Party forces hub; payload reflects defaults & overrides
+    // Joining Player Party forces hub; leaving Player Party reverts to default
+    const playerPartyEff = resolveCharacterEffectiveLocations({
+      selectedCharIds: [doc.id],
+      startLocId: "world_1_hub",
+      startInPartyIds: [doc.id],
+      draftNpcParties: [],
+      charLocationMap: {},
+      selectedCharacters: [doc],
+      selectedWorld: world,
+    });
+    expect(playerPartyEff.char_doc).toBe("world_1_hub");
+    const leftPlayerPartyEff = resolveCharacterEffectiveLocations({
+      selectedCharIds: [doc.id],
+      startLocId: "world_1_hub",
+      startInPartyIds: [],
+      draftNpcParties: [],
+      charLocationMap: {},
+      selectedCharacters: [doc],
+      selectedWorld: world,
+    });
+    expect(leftPlayerPartyEff.char_doc).toBe("world_1_clinic");
+
+    // Joining an NPC Party forces party location; deleting party reverts to default
+    const npcPartyEff = resolveCharacterEffectiveLocations({
+      selectedCharIds: [doc.id, courier.id],
+      startLocId: "world_1_hub",
+      startInPartyIds: [],
+      draftNpcParties: [
+        {
+          id: "np_1",
+          member_ids: [doc.id, courier.id],
+          location_id: "world_1_dock",
+          leader_id: doc.id,
+          name: "Dock Crew",
+          shared_goal: "",
+        },
+      ],
+      charLocationMap: {},
+      selectedCharacters: [doc, courier],
+      selectedWorld: world,
+    });
+    expect(npcPartyEff).toEqual({
+      char_doc: "world_1_dock",
+      char_courier: "world_1_dock",
+    });
+    const leftNpcPartyEff = resolveCharacterEffectiveLocations({
+      selectedCharIds: [doc.id, courier.id],
+      startLocId: "world_1_hub",
+      startInPartyIds: [],
+      draftNpcParties: [],
+      charLocationMap: {},
+      selectedCharacters: [doc, courier],
+      selectedWorld: world,
+    });
+    expect(leftNpcPartyEff).toEqual({
+      char_doc: "world_1_clinic",
+      char_courier: "world_1_hub",
+    });
+
+    // Payload reflects defaults & overrides
     const payload = buildCreateCampaignPayload({
       worldId: world.id,
       worldName: world.name,
@@ -353,6 +424,27 @@ describe("Character Default Starting Location", () => {
     );
     expect(modalStep3Html).toContain("Doc Mira");
     expect(modalStep3Html).toContain(">Default<");
+
+    const standaloneChar = makeCharacter({
+      id: "char_solo",
+      name: "Nomad",
+      world_id: null,
+      default_starting_location_id: "world_1_clinic",
+    });
+    const soloStep3Html = renderToStaticMarkup(
+      <NewCampaignModal
+        worlds={[world]}
+        characters={[standaloneChar]}
+        personas={[PERSONA]}
+        initialStep={3}
+        initialWorldId={world.id}
+        initialCharacterId={standaloneChar.id}
+        onClose={() => {}}
+        onCreate={async () => {}}
+      />
+    );
+    expect(soloStep3Html).toContain("Nomad");
+    expect(soloStep3Html).not.toContain(">Default<");
   });
 
   it("renders CharacterBaseTab dropdown, empty-world guidance, and readOnly stale-location fallback", () => {
@@ -407,6 +499,21 @@ describe("Character Default Starting Location", () => {
       />
     );
     expect(staleReadOnlyHtml).toContain("Previous / removed location");
+
+    const staleEditableHtml = renderToStaticMarkup(
+      <CharacterBaseTab
+        readOnly={false}
+        data={{
+          name: "Doc Mira",
+          tagline: "Medic",
+          world_id: "world_1",
+          default_starting_location_id: "deleted_loc_999",
+        }}
+        worlds={[worldWithSpawns]}
+      />
+    );
+    expect(staleEditableHtml).toContain("Previously assigned starting location is no longer available");
+    expect(staleEditableHtml).toContain('value="" selected');
   });
 
   it("labels (Character Default) in AddCampaignCharacterModal only when reachable and world matches", () => {
