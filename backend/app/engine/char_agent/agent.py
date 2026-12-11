@@ -39,15 +39,10 @@ from app.schemas.character import (
     CharacterStateSnapshot,
     ItemInstance,
     MemoryShard,
-    format_item_names,
 )
 from app.schemas.party import USER_PARTY_MEMBER_ID, PartyRecord
 from app.schemas.physical import (
     extract_heuristic_physical_state,
-    format_physical_state_prompt_value,
-    is_physical_state_established,
-    normalize_physical_stance,
-    sanitize_physical_context,
 )
 from app.schemas.turn import (
     CharacterAgentDelta,
@@ -61,12 +56,15 @@ from app.schemas.world import (
 from typing import Literal
 
 from app.engine.char_agent.inventory import resolve_roll_for_character
+from app.engine.char_agent.prompt_helpers import (
+    build_character_post_turn_user_prompt,
+    finalize_character_agent_delta,
+)
 from app.engine.char_agent.matching import (
     _GENERIC_ITEM_ADJECTIVES,
     logger,
     normalize_inventory_item,
     normalize_mood_label,
-    normalize_stance_updates,
 )
 
 def _extract_scoped_heuristic_inventory(
@@ -602,33 +600,8 @@ async def run_character_post_turn_agent(
 ) -> CharacterAgentDelta:
     """Execute a focused Post-Turn Character State Agent for a single present character."""
     clerk_prof = profile or settings.clerk_profile
-    is_speaker = completed_turn.actor_id == character.id
     name_map = {c.id: c.name for c in all_participants}
     name_map[character.id] = character.name
-
-    co_present_lines = [
-        f"- id='{c.id}': {c.name} ({c.tagline})"
-        for c in present_characters
-        if c.id != character.id
-    ]
-    co_present_str = "\n".join(co_present_lines) or "None (only you and the player)"
-
-    neighbor_str = "\n".join(
-        f"- id='{n.destination.id}': {n.destination.name} (via {n.direction_label})"
-        for n in neighbors
-    ) or "None"
-
-    # Omit numeric emotional_weight floats so Phase 5 prompts remain 100% zero-float
-    existing_mem_lines = [
-        f"- [id='{s.id}' | {s.origin}{f'/{s.significance}' if s.significance else ''}] {s.title}: {s.content}"
-        for s in active_shards[-8:]
-    ]
-    existing_mem_str = "\n".join(existing_mem_lines) or "None"
-
-    eq_names = format_item_names(prev_state.equipped)
-    inv_names = format_item_names(prev_state.inventory)
-    equipped_str = ", ".join(eq_names) if eq_names else "None"
-    inventory_str = ", ".join(inv_names) if inv_names else "None"
 
     prior_care = ensure_snapshot_care_state(
         prev_state,
@@ -644,145 +617,35 @@ async def run_character_post_turn_agent(
         active_speaker_id=completed_turn.actor_id,
         co_present_ids=co_present_ids,
     )
-
-    speaker_name = name_map.get(completed_turn.actor_id, character.name)
-    char_cog = (
-        (completed_turn.cognitions or {}).get(character.id)
-        if hasattr(completed_turn, "cognitions") and completed_turn.cognitions
-        else (completed_turn.cognition if is_speaker else None)
-    )
-    cognition_context = ""
-    if char_cog and not char_cog.skipped:
-        show_ti = completed_turn.pre_turn.spatial_intent != "stay" or char_cog.travel_intent == "follow_player"
-        travel_line = f"- Travel Intent (pre-prose hint; Narrative Prose takes precedence): {char_cog.travel_intent}\n" if show_ti else ""
-        invite_line = (
-            f"- Party Invite Decision: {char_cog.party_invite_decision}\n"
-            if char_cog.party_invite_decision
-            else ""
-        )
-        cognition_context = (
-            f"\n{character.name}'s Intra-Turn Cognition Impulse (at start of response):\n"
-            f"- Feeling Impulse: {char_cog.feeling} "
-            f"(tone={char_cog.feeling_tone}, intensity={char_cog.feeling_intensity}, "
-            f"agency={char_cog.feeling_agency}, threat={char_cog.scene_threat}, coping={char_cog.scene_coping})\n"
-            f"- Immediate Want: {char_cog.want}\n"
-            f"- Planned Action: {char_cog.plan}\n"
-            f"{travel_line}{invite_line}"
-            f"*(Note: Anchor post-turn affect_tone and relational_events relative to Pre-Turn Baseline State below.)*\n"
-        )
-
     eff_parties = (
         list(active_parties)
         if active_parties is not None
         else list(completed_turn.world_snapshot.parties or [])
     )
-    char_party = find_member_party(eff_parties, character.id)
-    if char_party is not None and char_party.location_id == active_location.id:
-        if USER_PARTY_MEMBER_ID in char_party.member_ids:
-            party_status_line = "- Party Membership: Currently in the player's traveling party.\n"
-        else:
-            leader_label = name_map.get(char_party.leader_id, char_party.leader_id)
-            party_status_line = f"- Party Membership: Member of NPC party '{char_party.name or char_party.id}' (leader: {leader_label}).\n"
-    else:
-        party_status_line = "- Party Membership: Not in any party.\n"
-
-    char_roll = resolve_roll_for_character(completed_turn.pre_turn, character.id)
-    roll_str = ""
-    if char_roll is not None:
-        roll_str = f"Personal Mechanics Outcome for {character.name}: {char_roll.action_description} -> [{char_roll.outcome_tier}] ({char_roll.narrative_directive})\n"
-    elif completed_turn.pre_turn.resolved_roll is not None and completed_turn.pre_turn.resolved_roll.character_id in (None, character.id):
-        r = completed_turn.pre_turn.resolved_roll
-        roll_str = f"Mechanics Outcome: {r.action_description} -> [{r.outcome_tier}] ({r.narrative_directive})\n"
-
     visible_user_msg = filter_user_message_for_character(
         completed_turn.user_message,
         target_character_id=character.id,
         campaign_characters=all_participants,
     )
-
     system_prompt = render_template(
         prompt_template or get_default_prompt(PROMPT_KEY_CHARACTER_POST_TURN),
         character_name=character.name,
         character_id=character.id,
     )
-    starting_physical_str = (
-        format_physical_state_prompt_value(
-            prev_state.physical_stance, prev_state.physical_context
-        )
-        or "unspecified"
-    )
-    arc_obj_str = (
-        prev_state.arc_objective.format_prompt_text()
-        if prev_state.arc_objective is not None
-        else "None"
-    )
-    world_time_line = (
-        f"- Current In-World Time: {world_time_label}\n"
-        if world_time_label and world_time_label.strip()
-        else ""
-    )
-    disruption_line = (
-        f"- OBJECTIVE DISRUPTION SIGNAL: {disruption_note} — actively evaluate whether "
-        f"{character.name}'s Arc Objective must pivot ('set'), be refined ('refine'), or be abandoned ('abandon').\n"
-        if disruption_note and disruption_note.strip()
-        else ""
-    )
-    persona_line = (
-        f"- Core Persona: {character.core_persona[:400]}\n"
-        if character.core_persona and character.core_persona.strip()
-        else ""
-    )
-    temperament_line = f"- Temperament: {character.baseline_psyche.temperament.archetype}\n"
-    traits_line = (
-        f"- Personality Traits: {', '.join(character.personality_traits)}\n"
-        if character.personality_traits
-        else ""
-    )
-    boundaries_line = (
-        f"- Moral Code / Boundaries: {', '.join(character.moral_code)}\n"
-        if character.moral_code
-        else ""
-    )
-    quirks_line = (
-        f"- Quirks & Flaws: {', '.join(character.quirks_flaws)}\n"
-        if character.quirks_flaws
-        else ""
-    )
-    user_prompt = (
-        f"Character Identity:\n"
-        f"- Name: {character.name} (id='{character.id}')\n"
-        f"- Tagline: {character.tagline}\n"
-        f"{temperament_line}"
-        f"{traits_line}"
-        f"{boundaries_line}"
-        f"{quirks_line}"
-        f"{persona_line}"
-        f"- Core Drive: {character.baseline_psyche.core_drive}\n"
-        f"- Core Fear: {character.baseline_psyche.core_fear}\n"
-        f"- Role This Turn: {'Primary Speaking Character' if is_speaker else 'Co-Present Witness in Scene'}\n\n"
-        f"Pre-Turn Baseline State (Anchor post-turn updates here):\n"
-        f"{world_time_line}"
-        f"{affective_block}\n"
-        f"- Pre-Turn Arc Objective: {arc_obj_str}\n"
-        f"{disruption_line}"
-        f"- Pre-Turn Want: {prev_state.active_want}\n"
-        f"- Pre-Turn Starting Physical State: {starting_physical_str}\n"
-        f"- Equipped / Worn: {equipped_str}\n"
-        f"- Carried Inventory: {inventory_str}\n"
-        f"{cognition_context}\n"
-        f"Scene Roster & Spatial Context:\n"
-        f"- Starting Location: {active_location.name} (id='{active_location.id}')\n"
-        f"- Player Spatial Intent (pre-turn hint; judge actual movement from Narrative Prose): {completed_turn.pre_turn.spatial_intent}"
-        f"{f' ({completed_turn.pre_turn.target_location_hint})' if completed_turn.pre_turn.target_location_hint else ''}\n"
-        f"{party_status_line}"
-        f"- Co-Present Characters:\n{co_present_str}\n"
-        f"- Known Exits:\n{neighbor_str}\n\n"
-        f"Existing Memories for {character.name} (do NOT duplicate; use supersedes_memory_id if refining ephemeral):\n"
-        f"{existing_mem_str}\n\n"
-        f"=== COMPLETED TURN EXCHANGE ===\n"
-        f"{roll_str}"
-        f"User Message:\n{visible_user_msg}\n\n"
-        f"Narrative Prose (spoken/enacted primarily by {speaker_name}):\n{completed_turn.raw_prose}"
+    user_prompt = build_character_post_turn_user_prompt(
+        character=character,
+        prev_state=prev_state,
+        completed_turn=completed_turn,
+        active_location=active_location,
+        neighbors=neighbors,
+        present_characters=present_characters,
+        active_shards=active_shards,
+        name_map=name_map,
+        affective_block=affective_block,
+        eff_parties=eff_parties,
+        visible_user_msg=visible_user_msg,
+        world_time_label=world_time_label,
+        disruption_note=disruption_note,
     )
 
     try:
@@ -818,25 +681,10 @@ async def run_character_post_turn_agent(
             active_parties=eff_parties,
         )
 
-    # Post-process invariants: 2-4 word mood, canonical stance keys, physical carry-forward, and memory ownership
-    delta.mood_label = normalize_mood_label(delta.mood_label, fallback=prev_state.mood_label)
-    delta.physical_stance = normalize_physical_stance(delta.physical_stance)
-    delta.physical_context = sanitize_physical_context(delta.physical_context)
-    if (
-        delta.physical_stance == "unspecified"
-        and not delta.physical_context
-        and is_physical_state_established(prev_state.physical_stance, prev_state.physical_context)
-    ):
-        delta.physical_stance = prev_state.physical_stance
-        delta.physical_context = prev_state.physical_context
-    delta.stance_updates = normalize_stance_updates(
-        delta.stance_updates,
-        self_id=character.id,
-        self_name=character.name,
+    return finalize_character_agent_delta(
+        delta,
+        character=character,
+        prev_state=prev_state,
         persona_name=persona_name,
-        known_characters=all_participants,
+        all_participants=all_participants,
     )
-    for mem in delta.new_memories:
-        mem.character_id = character.id
-
-    return delta

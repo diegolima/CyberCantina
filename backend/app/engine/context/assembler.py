@@ -6,9 +6,7 @@ from collections.abc import Sequence
 from app.config import settings
 from app.engine.mentions import (
     DecomposedUserMessage,
-    build_full_whisper_roster,
     decompose_user_message,
-    filter_user_message_for_character,
 )
 from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
@@ -55,6 +53,15 @@ from app.engine.context.lore_scope import (
     logger,
     was_character_present_on_turn,
 )
+from app.engine.context.prompt_blocks import (
+    format_zone3_working_window_entries,
+    resolve_non_secret_reachable_ids,
+)
+from app.engine.context.remote_comms import (
+    _did_character_witness_turn_physically,
+    elevate_and_recall_remote_context,
+    project_remote_character_states,
+)
 from app.engine.context.zone1_static import (
     build_zone1_ensemble_system_prompt,
     build_zone1_narrator_system_prompt,
@@ -64,7 +71,6 @@ from app.engine.context.zone1_static import (
 )
 from app.engine.context.zone2_episodic import (
     TurnContextBundle,
-    elevate_compacted_episode_turns,
     pack_recalled_items_to_budget,
     render_zone2_lod_episodic_summary,
 )
@@ -188,6 +194,8 @@ async def resolve_phase2_turn_context(
     narrative_voice: NarrativeVoice = "first_person",
     recent_arrivals_cue: str | None = None,
     non_secret_reachable_location_ids: set[str] | None = None,
+    remote_comms_characters: list[CharacterRecord] | None = None,
+    remote_comms_medium: str = "",
 ) -> TurnContextBundle:
     """Phase 2: Scoped RAG & Context Resolution.
     Computes query embeddings once and partitions memory items between shared scene items
@@ -210,7 +218,7 @@ async def resolve_phase2_turn_context(
         c.id: {
             t.id
             for t in branch_turns
-            if did_character_witness_turn(t, c.id, join_metas.get(c.id))
+            if _did_character_witness_turn_physically(t, c.id, join_metas.get(c.id))
         }
         for c in present_characters
     }
@@ -295,6 +303,16 @@ async def resolve_phase2_turn_context(
         )
         for c in present_characters
     }
+    remote_chars = list(remote_comms_characters or [])
+    if remote_chars:
+        all_character_states.update(
+            project_remote_character_states(
+                branch_turns=branch_turns,
+                remote_characters=remote_chars,
+                fallback_location_id=active_location.id,
+                target_elapsed_minutes=target_elapsed,
+            )
+        )
 
     shared_items, per_char_items, per_char_known = (
         resolve_phase2_item_lore_and_known_personas(
@@ -316,49 +334,31 @@ async def resolve_phase2_turn_context(
         )
     )
 
-    # Phase D: Dynamic Turn Elevation for compacted chunks and verbatim turns
-    eff_prose_budget = (
-        recall_budget_prose_tokens
-        if recall_budget_prose_tokens is not None
-        else settings.memory_config.recall_budget_prose_tokens
-    )
-    elevate_user_chars = 300 if eff_prose_budget >= 800 else 160
-    elevate_prose_chars = 800 if eff_prose_budget >= 800 else 340
-
-    shared_items = elevate_compacted_episode_turns(
-        recalled_items=shared_items,
-        episodic_chunks=episodic_chunks,
+    shared_items, per_char_items = await elevate_and_recall_remote_context(
+        repo=repo,
+        world=world,
+        campaign_id=campaign_id,
         branch_turns=branch_turns,
-        queries=effective_queries,
-        mentioned_entities=pre_turn.mentioned_entities,
-        recent_turn_texts=recent_turn_texts,
-        target_character_id=None,
+        episodic_chunks=episodic_chunks,
         present_characters=present_characters,
+        remote_characters=remote_chars,
+        decomposed=decomp,
+        all_character_states=all_character_states,
         character_name_map=character_name_map,
+        pre_turn=pre_turn,
+        valid_branch_turn_ids=valid_branch_turn_ids,
+        episodic_chunk_spans=episodic_chunk_spans,
+        turn_depth_by_id=turn_depth_by_id,
+        join_metas=join_metas,
+        shared_items=shared_items,
+        per_char_items=per_char_items,
+        effective_queries=effective_queries,
+        recent_turn_texts=recent_turn_texts,
         working_memory_turns=working_memory_turns,
+        rag_top_k=rag_top_k,
+        recall_budget_prose_tokens=recall_budget_prose_tokens,
         is_narrator=is_narrator,
-        max_user_chars=elevate_user_chars,
-        max_prose_chars=elevate_prose_chars,
     )
-    per_char_items = {
-        cid: elevate_compacted_episode_turns(
-            recalled_items=items,
-            episodic_chunks=episodic_chunks,
-            branch_turns=branch_turns,
-            queries=effective_queries,
-            mentioned_entities=pre_turn.mentioned_entities,
-            recent_turn_texts=recent_turn_texts,
-            target_character_id=cid,
-            present_characters=present_characters,
-            character_name_map=character_name_map,
-            working_memory_turns=working_memory_turns,
-            is_narrator=is_narrator,
-            max_user_chars=elevate_user_chars,
-            max_prose_chars=elevate_prose_chars,
-            join_meta=join_metas.get(cid),
-        )
-        for cid, items in per_char_items.items()
-    }
 
     eff_arrivals_cue = (
         recent_arrivals_cue
@@ -373,20 +373,11 @@ async def resolve_phase2_turn_context(
 
     eff_reachable_ids = non_secret_reachable_location_ids
     if eff_reachable_ids is None:
-        rev_ids = set(leaf_turn.world_snapshot.revealed_edge_ids or ())
-        rev_pairs = resolve_revealed_edge_pairs(world.edges, rev_ids)
-        start_loc_id = next(
-            (loc.id for loc in world.locations if loc.is_starting_location),
-            world.locations[0].id if world.locations else active_location.id,
-        )
-        eff_reachable_ids = compute_non_secret_reachable_location_ids(
-            world.locations,
-            world.edges,
-            start_location_id=start_loc_id,
-            revealed_edge_ids=rev_ids,
-            revealed_edge_pairs=rev_pairs,
+        eff_reachable_ids = resolve_non_secret_reachable_ids(
+            world,
+            revealed_edge_ids=leaf_turn.world_snapshot.revealed_edge_ids or (),
             visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
-            current_location_id=active_location.id,
+            active_location_id=active_location.id,
         )
 
     return TurnContextBundle(
@@ -417,6 +408,8 @@ async def resolve_phase2_turn_context(
         narrative_voice=narrative_voice,
         recent_arrivals_cue=eff_arrivals_cue,
         non_secret_reachable_location_ids=eff_reachable_ids,
+        remote_comms_characters=remote_chars,
+        remote_comms_medium=remote_comms_medium,
     )
 
 
@@ -464,6 +457,8 @@ def assemble_four_zone_messages(
     recent_arrivals_cue: str | None = None,
     non_secret_reachable_location_ids: set[str] | None = None,
     prose_guidance: str | None = None,
+    remote_comms_characters: list[CharacterRecord] | None = None,
+    remote_comms_medium: str = "",
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -540,61 +535,17 @@ def assemble_four_zone_messages(
 
     # Zone 3: Verbatim recent turns (with old <cognition> stripped to preserve context window)
     name_lookup = dict(character_name_map or {})
-    name_lookup["__narrator__"] = "Narrator"
-    name_lookup["__solo__"] = "Narrator"
-    for c in present_characters or []:
-        name_lookup[c.id] = c.name
-    name_lookup[character.id] = character.name
-    name_lookup[zone_pov_char.id] = zone_pov_char.name
-
-    active_actor_id = (
-        "__narrator__"
-        if is_narrator
-        else ("__solo__" if eff_is_solo else zone_pov_char.id)
+    zone3_turn_entries = format_zone3_working_window_entries(
+        working_window=working_window,
+        present_characters=present_characters,
+        zone_pov_char=zone_pov_char,
+        character=character,
+        character_name_map=name_lookup,
+        narrative_voice=narrative_voice,
+        is_narrator=is_narrator,
+        eff_is_solo=eff_is_solo,
+        was_present_fn=was_character_present_on_turn,
     )
-    full_whisper_roster = build_full_whisper_roster(
-        present_characters or [zone_pov_char],
-        name_lookup,
-    )
-    zone3_turn_entries: list[list[dict[str, str]]] = []
-    for turn in working_window:
-        prose_text = turn.raw_prose
-        is_pov_anchored_turn = (
-            narrative_voice == "first_person"
-            and turn.actor_id not in ("__narrator__", "__solo__", "__arrival__")
-            and was_character_present_on_turn(turn, zone_pov_char.id)
-        )
-        if (
-            turn.actor_id != active_actor_id
-            and turn.actor_id in name_lookup
-            and not is_pov_anchored_turn
-        ):
-            prose_text = f"[{name_lookup[turn.actor_id]}]: {turn.raw_prose}"
-        elif (
-            turn.actor_id in ("__narrator__", "__solo__")
-            and active_actor_id not in ("__narrator__", "__solo__")
-        ):
-            prose_text = f"[Narrator]: {turn.raw_prose}"
-
-        filtered_user_msg = (
-            turn.user_message
-            if (is_narrator or eff_is_solo)
-            else filter_user_message_for_character(
-                turn.user_message,
-                target_character_id=zone_pov_char.id,
-                campaign_characters=full_whisper_roster,
-            )
-        )
-
-        if turn.depth_index == 0 and turn.user_message == "[Scene Start]":
-            zone3_turn_entries.append([{"role": "assistant", "content": prose_text}])
-        else:
-            zone3_turn_entries.append(
-                [
-                    {"role": "user", "content": filtered_user_msg},
-                    {"role": "assistant", "content": prose_text},
-                ]
-            )
 
     # Zone 4: Ephemeral Turn Frame + latest user message at the very tail
     target_elapsed = leaf_turn.world_snapshot.campaign_elapsed_minutes
@@ -615,6 +566,15 @@ def assemble_four_zone_messages(
             for c in (present_characters or [zone_pov_char])
         }
     )
+    if remote_comms_characters and not is_narrator:
+        resolved_all_states.update(
+            project_remote_character_states(
+                branch_turns=branch_turns,
+                remote_characters=remote_comms_characters,
+                fallback_location_id=active_location.id,
+                target_elapsed_minutes=target_elapsed,
+            )
+        )
     eff_recall_prose_budget = (
         recall_budget_prose_tokens
         if recall_budget_prose_tokens is not None
@@ -625,6 +585,7 @@ def assemble_four_zone_messages(
         if recalled_items
         else []
     )
+
     eff_arrivals_cue = (
         recent_arrivals_cue
         if recent_arrivals_cue is not None
@@ -672,6 +633,8 @@ def assemble_four_zone_messages(
         recent_arrivals_cue=eff_arrivals_cue,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
         prose_guidance=prose_guidance,
+        remote_comms_characters=remote_comms_characters,
+        remote_comms_medium=remote_comms_medium,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

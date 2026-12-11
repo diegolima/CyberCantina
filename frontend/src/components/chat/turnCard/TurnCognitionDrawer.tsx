@@ -40,17 +40,22 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
   onSelectCognitionChar,
   onToggleRetained,
 }) => {
-  if (turn.depth_index === 0 || isSoloTurn) {
-    return null;
-  }
-  const isNarratorTurn = isNarratorTurnNode(turn);
   const hasMultiCognition = Boolean(
     turn.cognitions && Object.keys(turn.cognitions).length > 0
   );
+  if (turn.depth_index === 0 || (isSoloTurn && !hasMultiCognition)) {
+    return null;
+  }
+  const isNarratorTurn = isNarratorTurnNode(turn);
+  const remoteIdSet = new Set(turn.pre_turn?.remote_comms_character_ids ?? []);
   const charIds = hasMultiCognition ? Object.keys(turn.cognitions!) : [character.id];
   const selectedCharId =
-    rawSelectedCharId ||
-    (charIds.includes(character.id) ? character.id : charIds[0]);
+    rawSelectedCharId && charIds.includes(rawSelectedCharId)
+      ? rawSelectedCharId
+      : charIds.includes(character.id)
+      ? character.id
+      : charIds[0];
+  const isSelectedRemote = remoteIdSet.has(selectedCharId);
   const activeCognition =
     (turn.cognitions && turn.cognitions[selectedCharId]) || turn.cognition;
   const activeCharName =
@@ -100,8 +105,13 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
           ) : (
             <>
               {activeCharName} Inner Cognition
-              <span className="cognition-header-detail"> (Recall → Feel → Want → Plan)</span>
+              <span className="cognition-header-detail">
+                {isSelectedRemote ? " (Remote Comms)" : " (Recall → Feel → Want → Plan)"}
+              </span>
             </>
+          )}
+          {isSelectedRemote && !isNarratorTurn && (
+            <span className="mention-badge-remote">Remote</span>
           )}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -134,7 +144,8 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
                   bundle.character_records?.[cid]?.name ||
                   (cid === character.id ? character.name : cid);
                 const cBlock = turn.cognitions?.[cid];
-                const isPrimary = cid === character.id;
+                const isRemoteTab = remoteIdSet.has(cid);
+                const isPrimary = cid === character.id && !isRemoteTab;
                 return (
                   <button
                     key={cid}
@@ -144,12 +155,15 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
                       e.stopPropagation();
                       onSelectCognitionChar(turn.id, cid);
                     }}
-                    title={`View cognition for ${cName}${isPrimary ? " (Primary Speaker)" : ""}`}
+                    title={`View cognition for ${cName}${isPrimary ? " (Primary Speaker)" : isRemoteTab ? " (Remote Comms)" : ""}`}
                   >
                     <Brain size={11} />
                     <span>{cName}</span>
                     {isPrimary && (
                       <span style={{ fontSize: "0.62rem", opacity: 0.75 }}>(Speaker)</span>
+                    )}
+                    {isRemoteTab && (
+                      <span className="mention-badge-remote">Remote</span>
                     )}
                     {cBlock && (
                       <span style={{ fontSize: "0.65rem", opacity: 0.65, marginLeft: 2 }}>

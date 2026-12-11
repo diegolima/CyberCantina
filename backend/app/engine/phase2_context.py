@@ -72,6 +72,7 @@ from app.engine.context.lore_scope import (  # noqa: F401
     _ITEM_SIGNAL_ADJECTIVES,
     was_character_present_on_turn,
     did_character_witness_turn,
+    did_character_witness_turn_physically,
     did_character_witness_chunk,
     get_character_working_window,
     is_lore_substantively_in_working_window,
@@ -125,6 +126,15 @@ from app.engine.context.assembler import (  # noqa: F401
     resolve_phase2_turn_context,
     assemble_four_zone_messages,
 )
+from app.engine.context.remote_comms import (  # noqa: F401
+    build_zone4_remote_comms_block,
+    extract_remote_whisper_queries,
+    format_remote_location_label,
+    format_turn_exchange_for_character,
+    project_remote_character_states,
+    recall_memories_for_remote_targets,
+    resolve_remote_comms_targets,
+)
 
 __all__ = [
     "_WORD_TOKEN_RE",
@@ -140,6 +150,7 @@ __all__ = [
     "_ITEM_SIGNAL_ADJECTIVES",
     "was_character_present_on_turn",
     "did_character_witness_turn",
+    "did_character_witness_turn_physically",
     "did_character_witness_chunk",
     "get_character_working_window",
     "is_lore_substantively_in_working_window",
@@ -179,4 +190,11 @@ __all__ = [
     "append_pending_join_arrival_cues",
     "resolve_phase2_turn_context",
     "assemble_four_zone_messages",
+    "build_zone4_remote_comms_block",
+    "extract_remote_whisper_queries",
+    "format_remote_location_label",
+    "format_turn_exchange_for_character",
+    "project_remote_character_states",
+    "recall_memories_for_remote_targets",
+    "resolve_remote_comms_targets",
 ]

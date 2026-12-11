@@ -362,6 +362,14 @@ class PreTurnAnalysis(PreTurnLLMOutput):
         le=MAX_TURN_ELAPSED_MINUTES_SANITY,
         description="Deterministic elapsed minutes locked before Phase 4 (e.g. explicit /wait duration or target time).",
     )
+    remote_comms_character_ids: list[str] = Field(
+        default_factory=list,
+        description="Capped ordered IDs of off-site characters targeted via remote @Character: comms on this turn.",
+    )
+    remote_comms_overflow_names: list[str] = Field(
+        default_factory=list,
+        description="Display names of extra off-site @Character: targets skipped due to the per-turn remote comms cap.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -464,7 +472,16 @@ class CampaignWorldSettings(BaseModel):
     auto_spawn_props_on_search_crit: bool = False
     auto_extract_party_routines: bool = False
     auto_extract_appointments: bool = False
+    remote_comms_enabled: bool = True
+    remote_comms_medium: str = Field(default="", max_length=60)
     narrative_voice: NarrativeVoice = "first_person"
+
+    @field_validator("remote_comms_medium", mode="before")
+    @classmethod
+    def _normalize_remote_comms_medium(cls, v: Any) -> str:
+        if v is None:
+            return ""
+        return " ".join(str(v).replace("\r", " ").replace("\n", " ").split()).strip()[:60]
     routing_mode: CampaignRoutingMode = "auto"
     pinned_routing_rule_id: str | None = None
     prose_auto_guidance_enabled: bool = False

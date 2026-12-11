@@ -1,5 +1,5 @@
 import React from "react";
-import { Activity, Bot, Compass, Heart, RefreshCw, X, Zap } from "lucide-react";
+import { Activity, Bot, Compass, Heart, Radio, RefreshCw, X, Zap } from "lucide-react";
 import type {
   CharacterAgentDelta,
   ExtractedCharacterMemory,
@@ -134,7 +134,18 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
         }
       : null);
 
+  const remoteCommsRecap =
+    turn?.post_turn?.remote_comms_recaps?.[charId] ??
+    delta?.remote_comms_recap ??
+    null;
+  const isRemoteComms = Boolean(
+    remoteCommsRecap ||
+      turn?.pre_turn?.remote_comms_character_ids?.includes(charId) ||
+      progressAgent?.channel === "remote_comms"
+  );
+
   const hasAnyMutations =
+    Boolean(remoteCommsRecap) ||
     Boolean(objectiveTransition) ||
     Boolean(delta?.updated_want) ||
     Boolean(delta?.affect_tone) ||
@@ -189,6 +200,9 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
             >
               Phase 4 Agent
             </span>
+            {isRemoteComms && (
+              <span className="mention-badge-remote">Remote</span>
+            )}
             <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>
               · Turn #{turn?.depth_index ?? 0}
             </span>
@@ -445,6 +459,16 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
               bodyStyle={{ fontSize: "0.82rem", color: "var(--accent-amber)", fontWeight: 500 }}
             >
               "{delta.updated_want}"
+            </AgentModalCard>
+          )}
+
+          {remoteCommsRecap && (
+            <AgentModalCard
+              icon={<Radio size={13} color="var(--accent-cyan)" />}
+              title="Remote Comms Recap"
+              bodyStyle={{ fontSize: "0.82rem", color: "var(--text-primary)", lineHeight: 1.45 }}
+            >
+              {remoteCommsRecap}
             </AgentModalCard>
           )}
 

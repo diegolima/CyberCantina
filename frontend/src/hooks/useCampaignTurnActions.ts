@@ -6,6 +6,14 @@ import {
   applyPhase5TurnDelta,
   preserveProseVarietySummary,
 } from "../utils/turnDelta";
+import {
+  applyPhase3AgentUpdate,
+  applyPhase5AgentUpdate,
+  applyPhase5ArbitrationStart,
+  applyPhase5CompleteProgress,
+  applyPhase5StartProgress,
+  buildPhase3StartProgress,
+} from "../utils/turnStreamProgress";
 import { buildTurnSubmitPayload } from "../utils/turnSubmitPayload";
 import type {
   CampaignMajorEventUpdatePayload,
@@ -28,9 +36,7 @@ import type {
   LocationOverrideOptions,
   MemoryShard,
   PersonaItemActionPayload,
-  Phase3AgentProgressItem,
   Phase3TurnProgress,
-  Phase4AgentProgressItem,
   Phase4TurnProgress,
   PhysicalStateOverridePayload,
   TurnBookmarkUpdatePayload,
@@ -190,23 +196,7 @@ export function useCampaignTurnActions({
             );
           },
           onPhase3Start: (data) => {
-            const rosterAgents: Record<string, Phase3AgentProgressItem> = {};
-            const orderedIds: string[] = [];
-            for (const entry of data.roster || []) {
-              orderedIds.push(entry.character_id);
-              rosterAgents[entry.character_id] = {
-                characterId: entry.character_id,
-                characterName: entry.character_name,
-                role: entry.role,
-                status: "queued",
-              };
-            }
-            setPhase3Progress({
-              dispatchMode: data.dispatch_mode || "sequential",
-              isComplete: false,
-              orderedCharacterIds: orderedIds,
-              agents: rosterAgents,
-            });
+            setPhase3Progress(buildPhase3StartProgress(data));
             setLiveStream((prev) =>
               prev
                 ? {
@@ -217,70 +207,19 @@ export function useCampaignTurnActions({
             );
           },
           onPhase3AgentStart: (data) => {
-            if (!data.character_id) return;
-            setPhase3Progress((prev) => {
-              if (!prev) return prev;
-              const agent = prev.agents[data.character_id!];
-              return {
-                ...prev,
-                agents: {
-                  ...prev.agents,
-                  [data.character_id!]: {
-                    ...(agent || {
-                      characterId: data.character_id!,
-                      characterName: data.character_name || data.character_id!,
-                      role: data.role || "co_present",
-                    }),
-                    status: "thinking",
-                  },
-                },
-              };
-            });
+            setPhase3Progress((prev) =>
+              applyPhase3AgentUpdate(prev, data, "thinking")
+            );
           },
           onPhase3AgentComplete: (data) => {
-            if (!data.character_id) return;
-            setPhase3Progress((prev) => {
-              if (!prev) return prev;
-              const agent = prev.agents[data.character_id!];
-              return {
-                ...prev,
-                agents: {
-                  ...prev.agents,
-                  [data.character_id!]: {
-                    ...(agent || {
-                      characterId: data.character_id!,
-                      characterName: data.character_name || data.character_id!,
-                      role: data.role || "co_present",
-                    }),
-                    status: "completed",
-                    cognition: data.cognition,
-                    usedFallback: data.used_fallback,
-                  },
-                },
-              };
-            });
+            setPhase3Progress((prev) =>
+              applyPhase3AgentUpdate(prev, data, "completed")
+            );
           },
           onPhase3AgentError: (data) => {
-            if (!data.character_id) return;
-            setPhase3Progress((prev) => {
-              if (!prev) return prev;
-              const agent = prev.agents[data.character_id!];
-              return {
-                ...prev,
-                agents: {
-                  ...prev.agents,
-                  [data.character_id!]: {
-                    ...(agent || {
-                      characterId: data.character_id!,
-                      characterName: data.character_name || data.character_id!,
-                      role: data.role || "co_present",
-                    }),
-                    status: "failed",
-                    error: data.error,
-                  },
-                },
-              };
-            });
+            setPhase3Progress((prev) =>
+              applyPhase3AgentUpdate(prev, data, "failed")
+            );
           },
           onPhase3Complete: (_data) => {
             setPhase3Progress((prev) => (prev ? { ...prev, isComplete: true } : null));
@@ -347,155 +286,33 @@ export function useCampaignTurnActions({
           },
           onPhase5Start: (data) => {
             setIsPhase4Running(true);
-            setPhase4ProgressByTurn((prev) => {
-              const rosterAgents: Record<string, Phase4AgentProgressItem> = {};
-              const orderedKeys: string[] = [];
-              for (const entry of data.roster || []) {
-                orderedKeys.push(entry.agent_key);
-                rosterAgents[entry.agent_key] = {
-                  agentKey: entry.agent_key,
-                  kind: entry.kind,
-                  label: entry.label,
-                  status: "queued",
-                  reconciled: false,
-                };
-              }
-              return {
-                ...prev,
-                [data.turn_id]: {
-                  turnId: data.turn_id,
-                  dispatchMode: data.dispatch_mode || "parallel",
-                  isComplete: false,
-                  orderedAgentKeys: orderedKeys,
-                  agents: rosterAgents,
-                },
-              };
-            });
+            setPhase4ProgressByTurn((prev) => applyPhase5StartProgress(prev, data));
           },
           onPhase5AgentStart: (data) => {
-            if (!data.agent_key) return;
-            setPhase4ProgressByTurn((prev) => {
-              const current = prev[data.turn_id];
-              if (!current) return prev;
-              const agent = current.agents[data.agent_key!];
-              return {
-                ...prev,
-                [data.turn_id]: {
-                  ...current,
-                  agents: {
-                    ...current.agents,
-                    [data.agent_key!]: {
-                      ...(agent || {
-                        agentKey: data.agent_key!,
-                        kind: data.kind || "character",
-                        label: data.label || data.agent_key!,
-                        reconciled: false,
-                      }),
-                      status: "running",
-                    },
-                  },
-                },
-              };
-            });
+            setPhase4ProgressByTurn((prev) =>
+              applyPhase5AgentUpdate(prev, data, "running")
+            );
           },
           onPhase5AgentComplete: (data) => {
-            if (!data.agent_key) return;
-            setPhase4ProgressByTurn((prev) => {
-              const current = prev[data.turn_id];
-              if (!current) return prev;
-              const agent = current.agents[data.agent_key!];
-              return {
-                ...prev,
-                [data.turn_id]: {
-                  ...current,
-                  agents: {
-                    ...current.agents,
-                    [data.agent_key!]: {
-                      ...(agent || {
-                        agentKey: data.agent_key!,
-                        kind: data.kind || "character",
-                        label: data.label || data.agent_key!,
-                        reconciled: false,
-                      }),
-                      status: "completed",
-                      reconciled: false,
-                      provisionalWorldDelta: data.world_delta ?? agent?.provisionalWorldDelta,
-                      provisionalCharacterDelta: data.character_delta ?? agent?.provisionalCharacterDelta,
-                    },
-                  },
-                },
-              };
-            });
+            setPhase4ProgressByTurn((prev) =>
+              applyPhase5AgentUpdate(prev, data, "completed")
+            );
           },
           onPhase5AgentError: (data) => {
-            if (!data.agent_key) return;
-            setPhase4ProgressByTurn((prev) => {
-              const current = prev[data.turn_id];
-              if (!current) return prev;
-              const agent = current.agents[data.agent_key!];
-              return {
-                ...prev,
-                [data.turn_id]: {
-                  ...current,
-                  agents: {
-                    ...current.agents,
-                    [data.agent_key!]: {
-                      ...(agent || {
-                        agentKey: data.agent_key!,
-                        kind: data.kind || "character",
-                        label: data.label || data.agent_key!,
-                        reconciled: false,
-                      }),
-                      status: "failed",
-                      error: data.error,
-                    },
-                  },
-                },
-              };
-            });
+            setPhase4ProgressByTurn((prev) =>
+              applyPhase5AgentUpdate(prev, data, "failed")
+            );
           },
           onPhase5ArbitrationStart: (data) => {
-            setPhase4ProgressByTurn((prev) => {
-              const current = prev[data.turn_id];
-              if (!current) return prev;
-              const contested = new Set(data.contested_agent_keys || []);
-              const updatedAgents = { ...current.agents };
-              for (const [key, item] of Object.entries(updatedAgents)) {
-                if (contested.has(key)) {
-                  updatedAgents[key] = { ...item, status: "arbitrating" };
-                }
-              }
-              return {
-                ...prev,
-                [data.turn_id]: {
-                  ...current,
-                  agents: updatedAgents,
-                },
-              };
-            });
+            setPhase4ProgressByTurn((prev) =>
+              applyPhase5ArbitrationStart(prev, data)
+            );
           },
           onPhase5Complete: async (data) => {
             setIsPhase4Running(false);
-            setPhase4ProgressByTurn((prev) => {
-              const current = prev[data.turn.id];
-              if (!current) return prev;
-              const markedAgents: Record<string, Phase4AgentProgressItem> = {};
-              for (const [key, item] of Object.entries(current.agents)) {
-                markedAgents[key] = {
-                  ...item,
-                  status: item.status === "failed" ? "failed" : "completed",
-                  reconciled: true,
-                };
-              }
-              return {
-                ...prev,
-                [data.turn.id]: {
-                  ...current,
-                  isComplete: true,
-                  agents: markedAgents,
-                },
-              };
-            });
+            setPhase4ProgressByTurn((prev) =>
+              applyPhase5CompleteProgress(prev, data.turn.id)
+            );
             setPendingLocationOverrideId(null);
             if (data.state_delta) {
               const delta = data.state_delta;

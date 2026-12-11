@@ -136,6 +136,8 @@ export interface PreTurnAnalysis {
   prose_guidance?: string | null;
   applied_prose_hints?: AppliedProseHintRecord[];
   locked_elapsed_minutes?: number | null;
+  remote_comms_character_ids?: string[];
+  remote_comms_overflow_names?: string[];
 }
 
 export type MechanicsSubcategoryId =

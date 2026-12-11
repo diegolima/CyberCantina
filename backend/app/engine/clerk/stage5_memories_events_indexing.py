@@ -113,14 +113,15 @@ async def _run_and_apply_compaction_jobs(
 async def _process_character_memories_and_compaction(
     ctx: ClerkTurnContext,
 ) -> tuple[list[ExtractedCharacterMemory], set[str], list[str]]:
+    target_chars = [*ctx.scene_characters, *ctx.remote_comms_characters]
     all_extracted_memories = [
         mem
-        for ch in ctx.scene_characters
+        for ch in target_chars
         for mem in (ctx.char_deltas[ch.id].new_memories if ch.id in ctx.char_deltas else [])
     ]
     modified_char_ids = apply_extracted_character_memories(
         extracted_memories=all_extracted_memories,
-        present_characters=ctx.scene_characters,
+        present_characters=target_chars,
         default_character=ctx.character,
         raw_shards_by_char=ctx.raw_shards_by_char,
         valid_turn_ids=ctx.valid_turn_ids,
@@ -133,7 +134,7 @@ async def _process_character_memories_and_compaction(
         else settings.memory_config.ephemeral_memory_lifespan_turns
     )
     compaction_jobs: list[tuple[CharacterRecord, list[int], list[MemoryShard]]] = []
-    for ch in ctx.scene_characters:
+    for ch in target_chars:
         char_shards = ctx.raw_shards_by_char.get(ch.id, [])
         aged_indices: list[int] = []
         aged_shards: list[MemoryShard] = []
@@ -156,7 +157,7 @@ async def _process_character_memories_and_compaction(
     await _run_and_apply_compaction_jobs(ctx, compaction_jobs, modified_char_ids)
 
     recompaction_jobs: list[tuple[CharacterRecord, list[int], list[MemoryShard]]] = []
-    for ch in ctx.scene_characters:
+    for ch in target_chars:
         char_shards = ctx.raw_shards_by_char.get(ch.id, [])
         active_compacted = [
             (idx, s)
@@ -381,6 +382,9 @@ async def _index_turn_vectors_and_chunks(
         raw_prose=ctx.completed_turn.raw_prose,
         participant_names_by_id=participant_name_lookup,
         mentioned_entities=ctx.completed_turn.pre_turn.mentioned_entities,
+        remote_comms_character_ids=[ch.id for ch in ctx.remote_comms_characters],
+        remote_comms_recaps=ctx.remote_comms_recaps,
+        remote_cognitions=ctx.completed_turn.cognitions,
     )
     for tv_spec in verbatim_specs:
         await ctx.repo.vector_store.aupsert_entry(
@@ -496,7 +500,10 @@ async def persist_and_index_turn_post_clerk(
         character_memories=all_extracted_memories,
         character_deltas=ctx.char_deltas,
         arbitration_notes=ctx.arbitration_notes,
-        character_names={ch.id: ch.name for ch in ctx.scene_characters},
+        character_names={
+            ch.id: ch.name for ch in [*ctx.scene_characters, *ctx.remote_comms_characters]
+        },
+        remote_comms_recaps=dict(ctx.remote_comms_recaps),
         arbitration_rulings=ctx.arbitration_rulings,
         compacted_character_ids=compacted_char_ids,
         first_visit_cards=ctx.first_visit_cards,

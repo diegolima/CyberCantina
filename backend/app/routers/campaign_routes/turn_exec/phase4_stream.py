@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -36,7 +37,7 @@ def _assemble_p4_messages(
     assemble_fn = resolve_turn_attr(
         "assemble_four_zone_messages", assemble_four_zone_messages
     )
-    return assemble_fn(
+    kwargs: dict[str, Any] = dict(
         world=ctx.world,
         character=ctx.character,
         branch_turns=ctx.branch_turns,
@@ -81,7 +82,19 @@ def _assemble_p4_messages(
         recent_arrivals_cue=ctx.context_bundle.recent_arrivals_cue,
         non_secret_reachable_location_ids=ctx.reachable_loc_ids,
         prose_guidance=ctx.effective_prose_guidance,
+        remote_comms_characters=ctx.remote_comms_characters,
+        remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
     )
+    try:
+        sig = inspect.signature(assemble_fn)
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            if "remote_comms_characters" not in sig.parameters:
+                kwargs.pop("remote_comms_characters", None)
+            if "remote_comms_medium" not in sig.parameters:
+                kwargs.pop("remote_comms_medium", None)
+    except (TypeError, ValueError):
+        pass
+    return assemble_fn(**kwargs)
 
 
 def _build_extra_participant_snapshots(
@@ -155,16 +168,30 @@ def _build_primary_participant_snapshots(
         ctx.character.baseline_psyche,
         elapsed_minutes=parent_elapsed,
     )
-    if not is_sentinel_scene and not final_cognition.skipped:
+    remote_primary_cog = (
+        ctx.established_cognitions.get(ctx.character.id)
+        if (ctx.is_solo and not ctx.is_narrator and ctx.character.id in ctx.established_cognitions)
+        else None
+    )
+    apply_primary_preview = (
+        not is_sentinel_scene and not final_cognition.skipped
+    ) or (remote_primary_cog is not None and not remote_primary_cog.skipped)
+    preview_cog = (
+        remote_primary_cog if (remote_primary_cog is not None and is_sentinel_scene) else final_cognition
+    )
+    if apply_primary_preview:
         primary_roll = ctx.pre_turn.character_rolls.get(ctx.character.id) or (
             ctx.pre_turn.resolved_roll
-            if ctx.pre_turn.resolved_roll
-            and ctx.pre_turn.resolved_roll.character_id in (None, ctx.character.id)
+            if (
+                not is_sentinel_scene
+                and ctx.pre_turn.resolved_roll
+                and ctx.pre_turn.resolved_roll.character_id in (None, ctx.character.id)
+            )
             else None
         )
         provisional_primary_care = compute_provisional_cognition_preview(
             base_primary_care,
-            final_cognition.to_feeling_impulse(),
+            preview_cog.to_feeling_impulse(),
             roll_outcome=primary_roll.outcome_tier if primary_roll else None,
             composure_resilience=ctx.character.baseline_psyche.temperament.composure_resilience,
         )
@@ -201,28 +228,28 @@ def _build_primary_participant_snapshots(
         current_location_id=initial_char_loc_id,
         mood_label=(
             base_primary_state.mood_label
-            if is_sentinel_scene
-            else (final_cognition.feeling[:80] or provisional_primary_care.short_mood_label)
+            if not apply_primary_preview
+            else (preview_cog.feeling[:80] or provisional_primary_care.short_mood_label)
         ),
         valence=(
             base_primary_state.valence
-            if is_sentinel_scene
+            if not apply_primary_preview
             else provisional_primary_care.valence
         ),
         arousal=(
             base_primary_state.arousal
-            if is_sentinel_scene
+            if not apply_primary_preview
             else provisional_primary_care.arousal
         ),
         active_want=(
             base_primary_state.active_want
-            if is_sentinel_scene
-            else (final_cognition.want or base_primary_state.active_want)
+            if not apply_primary_preview
+            else (preview_cog.want or base_primary_state.active_want)
         ),
         active_plan=(
             base_primary_state.active_plan
-            if is_sentinel_scene
-            else (final_cognition.plan or base_primary_state.active_plan)
+            if not apply_primary_preview
+            else (preview_cog.plan or base_primary_state.active_plan)
         ),
         arc_objective=base_primary_state.arc_objective,
         relationship_notes=dict(base_primary_state.relationship_notes),
@@ -358,28 +385,40 @@ async def stream_phase4_and_persist_turn(
     )
 
     for p4_attempt in range(2):
+        p4_kwargs: dict[str, Any] = dict(
+            messages=messages,
+            user_message=ctx.effective_user_message,
+            character=ctx.character,
+            previous_state=ctx.prev_char_state,
+            active_location=ctx.active_location,
+            neighbors=ctx.neighbors,
+            recalled_items=ctx.recalled_items,
+            pre_turn=ctx.pre_turn,
+            present_characters=ctx.present_characters,
+            all_character_states=ctx.context_bundle.all_character_states,
+            established_cognitions=ctx.established_cognitions,
+            profile=ctx.eff_actor,
+            is_narrator=ctx.is_narrator,
+            is_solo=ctx.is_solo,
+            narrative_mode=ctx.req.narrative_mode if ctx.is_narrator else None,
+            narrator_directive=ctx.effective_narrator_directive if ctx.is_narrator else None,
+            persona_snapshot=ctx.persona_snapshot,
+            current_player_state=ctx.current_player_state,
+            decomposed_message=ctx.decomposed_msg,
+            remote_comms_characters=ctx.remote_comms_characters,
+            remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
+        )
         try:
-            async for item in p4_streamer(
-                messages=messages,
-                user_message=ctx.effective_user_message,
-                character=ctx.character,
-                previous_state=ctx.prev_char_state,
-                active_location=ctx.active_location,
-                neighbors=ctx.neighbors,
-                recalled_items=ctx.recalled_items,
-                pre_turn=ctx.pre_turn,
-                present_characters=ctx.present_characters,
-                all_character_states=ctx.context_bundle.all_character_states,
-                established_cognitions=ctx.established_cognitions,
-                profile=ctx.eff_actor,
-                is_narrator=ctx.is_narrator,
-                is_solo=ctx.is_solo,
-                narrative_mode=ctx.req.narrative_mode if ctx.is_narrator else None,
-                narrator_directive=ctx.effective_narrator_directive if ctx.is_narrator else None,
-                persona_snapshot=ctx.persona_snapshot,
-                current_player_state=ctx.current_player_state,
-                decomposed_message=ctx.decomposed_msg,
-            ):
+            p4_sig = inspect.signature(p4_streamer)
+            if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in p4_sig.parameters.values()):
+                if "remote_comms_characters" not in p4_sig.parameters:
+                    p4_kwargs.pop("remote_comms_characters", None)
+                if "remote_comms_medium" not in p4_sig.parameters:
+                    p4_kwargs.pop("remote_comms_medium", None)
+        except (TypeError, ValueError):
+            pass
+        try:
+            async for item in p4_streamer(**p4_kwargs):
                 if item["event"] == "actor_finished":
                     final_cognition = CognitionBlock.model_validate(item["data"]["cognition"])
                     final_prose = item["data"]["raw_prose"]

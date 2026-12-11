@@ -37,6 +37,11 @@ from app.engine.cognition.runner import (
     run_phase3_multi_cognition,
     generate_clerk_cognition,
 )
+from app.engine.cognition.remote_comms import (
+    build_remote_cognition_user_prompt,
+    heuristic_remote_cognition,
+    run_remote_character_cognition_agent,
+)
 
 __all__ = [
     "logger",

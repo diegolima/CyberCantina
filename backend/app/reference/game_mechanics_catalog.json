@@ -729,8 +729,8 @@
         },
         {
           "label": "Remote Comms (Off-Site)",
-          "range_or_tag": "@Name: (Elsewhere)",
-          "meaning": "Reaches an off-site participant over radio/comms, updating their mood and bond without moving them into the room."
+          "range_or_tag": "@Name: (max 3/turn)",
+          "meaning": "First-class comms channel reaching off-site or in-transit NPCs (even in solo rooms) with full Phase 3 cognition, verbal/social d20 checks, isolated comms-only Phase 4 replies, Phase 5 CARE/memories/recaps, and scheduled appointments—without moving them into the room."
         },
         {
           "label": "Ephemeral Prose Guidance",
@@ -741,12 +741,13 @@
       "how_it_changes": [
         "Type @ and pick @narrator, open Narrator → Prose Guidance (Next Turn)…, or type @narrator: <note> and press Shift+Enter to stage entries into the collapsed Prose Guidance bar above the composer.",
         "Click the collapsed Prose Guidance bar to expand the slide-up drawer, edit or delete individual entries, add rows, or watch your shared 1,000-character budget.",
-        "Characters only retain Zone 3 verbatim turns from scenes where they were physically present (or remote comms directed specifically to them).",
+        "World & Campaign Settings include a Remote Comms toggle (enabled by default; disable for pre-radio/unwired worlds) and an optional Comms Medium label (up to 60 characters). When disabled, off-site targets are hidden from the @ picker and off-site @Name: text flows into normal public room action.",
+        "Characters only retain Zone 3 verbatim turns from scenes where they were physically present, plus isolated remote comms exchanges (using a sanitized [Remote Comms Recap] on mixed-room turns so co-present room prose never leaks across rooms).",
         "Staged Prose Guidance applies and clears on your next turn across actions, /commands, Narrator actions, Search, and Quick Exits; standalone guidance requires an action or choice (use /narrate for Narrator-only turns)."
       ],
       "effect_on_play": [
         "Co-present characters never see private whispers or unquoted cues directed at someone else—preventing accidental omniscient AI leaks.",
-        "When Phase 5 seals an episodic summary chunk, private whisper lines are scrubbed first so secrets aren't leaked through shared Zone 2 summaries.",
+        "On mixed turns (local bystanders + up to 3 remote comms targets), bystanders only hear your spoken quoted words on the call (not remote NPC thoughts or unquoted cues), while remote targets see only their own @Name: transmission and personal memories.",
         "Committed turns remember @narrator guidance in a collapsible pill for Edit and Swipe without injecting it back into future LLM prompts, and Edit Last Turn restores it into the collapsed bar."
       ],
       "under_the_hood": null,
@@ -1101,7 +1102,7 @@
         "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
         "If a party splits across rooms—or an NPC-party leader excuses themselves while a follower picks stay_behind—any 2+ cluster remaining together stays an NPC-only party while isolated singletons resume their personal schedules cleanly (and 2-member NPC parties splitting down to 1 transfer any active group route or routine when the survivor had none).",
         "On static stay turns when an overdue (late by 15+ minutes) solo NPC or NPC-party leader on a Routine or due Appointment (no active Route) is unrestrained, Phase 3 cognition unlocks excuse_self so Phase 4 narrates a grounded farewell and Phase 5 steps them onto their next stop without double-advancing.",
-        "In the Character Schedule tab or NPC Party editor, use the Sparkles Magic Wand ('Suggest') to draft either a weekday-aware Routine or ordered Route, use 'Import' in any category (Appointments, Routine, or Route) to copy another character's or NPC party's configured schedule into your unsaved draft without overwriting unrelated layers or travel settings, check 'Depart next turn' on eligible on-scene Routes to leave immediately on the next turn (showing a 'Departing next turn' status badge and Player-Mode-redacted Turn Card / Clerk departure pills), or ask Neuromancer in GM Talk to propose an interactive confirmable movement plan card; opt-in World Settings toggles can also auto-extract routines when new NPC parties form or auto-extract one-time appointments from co-present dialogue.",
+        "In the Character Schedule tab or NPC Party editor, use the Sparkles Magic Wand ('Suggest') to draft either a weekday-aware Routine or ordered Route, use 'Import' in any category (Appointments, Routine, or Route) to copy another character's or NPC party's configured schedule into your unsaved draft without overwriting unrelated layers or travel settings, check 'Depart next turn' on eligible on-scene Routes to leave immediately on the next turn (showing a 'Departing next turn' status badge and Player-Mode-redacted Turn Card / Clerk departure pills), or ask Neuromancer in GM Talk to propose an interactive confirmable movement plan card; opt-in World Settings toggles can also auto-extract routines when new NPC parties form or auto-extract one-time appointments from co-present or remote comms dialogue.",
         "Spoiler gating keeps secret destinations and unrevealed shortcut overrides locked behind GM Mode (Unlock Lore), while masking secret departure destinations, transit waypoints, Map Location Picker targets, and secret routine stop labels in Player Mode.",
         "Relocating an NPC out of the room (via Current tab or Party modal) removes them from that party automatically, unpausing and re-anchoring personal schedules cleanly.",
         "Off-screen character visibility: emerald map badges mark stationary occupants (User icon for 1, Users icon for 2+ or parties) on visible minimap nodes, full-map locations, container supernodes (with numeric count rollups including intra-container transit), and ghost portals; mid-link emerald pins mark active visible in-transit characters and NPC parties in both Player and GM modes.",
@@ -1458,7 +1459,7 @@
       ],
       "how_it_changes": [
         "Once active history exceeds working_memory_turns (default 12), Phase 5 Clerk compresses the oldest 6-turn slice (starting from Turn 0) into an EpisodicChunkRecord.",
-        "Every committed non-arrival turn is also indexed as a branch-scoped turn_verbatim vector row (with private whisper-only turns strictly isolated to their recipients) and excluded from active Zone 3 working windows.",
+        "Every committed non-arrival turn is also indexed as a branch-scoped turn_verbatim vector row (with private whisper-only turns and mixed-room remote comms recaps under turn_remote_ strictly isolated to their recipients) and excluded from active Zone 3 working windows.",
         "High-salience episodes (salience ≥ 8 from critical d20 rolls, shattered composure, room transitions, or secret reveals) resist LOD synopsis compression longer, and tight Zone 2 token budgets drop lowest-salience old chunks first while protecting high-salience and the newest 2 chunks.",
         "Phase 5 Clerk also extracts transformative personal memories across 6 categories—including 'commitment' shards for concrete deals, contracts, and deadlines—and tracks multi-scene Arc Objectives between core_drive and active_want (guarding refinements for continuity, gating early abandons on disruption/failure, and waking scene characters on parallel Major Events).",
         "After 40 turns, aged clerk_ephemeral shards batch-compact (≥ 3 aged shards or +20 turn buffer) into permanent compacted shards capped at 20 active consolidated entries per character, while Vector Search breaks character_shard ties using stored emotional_weight (up to +0.06 boost)."

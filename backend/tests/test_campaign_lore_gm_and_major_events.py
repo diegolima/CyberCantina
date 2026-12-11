@@ -214,6 +214,8 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "prose_auto_guidance_enabled": True,
         "prose_auto_sensitivity": "gentle",
         "prose_auto_snoozes": [],
+        "remote_comms_enabled": True,
+        "remote_comms_medium": "",
     }
 
     res2 = client.patch(
@@ -233,6 +235,8 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "prose_auto_guidance_enabled": True,
         "prose_auto_sensitivity": "gentle",
         "prose_auto_snoozes": [],
+        "remote_comms_enabled": True,
+        "remote_comms_medium": "",
     }
 
     # Legacy CampaignWorldSettings schema defaults remain False / "balanced" when omitted from persisted JSON

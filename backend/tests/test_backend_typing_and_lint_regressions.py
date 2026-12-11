@@ -52,7 +52,7 @@ def test_constrained_json_schema_required_parity() -> None:
     assert agent_schema["required"] == [
         k
         for k in agent_schema["properties"]
-        if k not in ("valence_delta", "arousal_delta")
+        if k not in ("valence_delta", "arousal_delta", "remote_comms_recap")
     ]
 
     link_schema = ImprovisedLinkSpec.model_json_schema()

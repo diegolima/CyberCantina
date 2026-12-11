@@ -185,6 +185,8 @@ class ClerkTurnContext:
     is_narrator_turn: bool = False
     is_solo_turn: bool = False
     scene_characters: list[CharacterRecord] = field(default_factory=list)
+    remote_comms_characters: list[CharacterRecord] = field(default_factory=list)
+    remote_comms_medium: str = ""
     known_participants: list[CharacterRecord] = field(default_factory=list)
     branch_turns: list[TurnNodeRecord] = field(default_factory=list)
     valid_turn_ids: set[str] = field(default_factory=set)
@@ -259,6 +261,7 @@ class ClerkTurnContext:
 
     # Stage 4 character states, movement & gossip outputs
     updated_states_by_char: dict[str, CharacterStateSnapshot] = field(default_factory=dict)
+    remote_comms_recaps: dict[str, str] = field(default_factory=dict)
     physical_reset_reasons: dict[str, PhysicalStateResetReason] = field(default_factory=dict)
     objective_transitions: dict[str, ObjectiveTransitionRecord] = field(default_factory=dict)
     verified_gossip: list[PersonaGossipEvent] = field(default_factory=list)

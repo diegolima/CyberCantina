@@ -33,6 +33,146 @@ def _clamp(val: float, low: float, high: float) -> float:
     return max(low, min(high, val))
 
 
+def _build_offline_narrator_prose(
+    *,
+    active_location: LocationNode,
+    neighbors: list[NeighborLocationView],
+    recalled_items: list[RecalledMemoryItem],
+    narrative_mode: str | None,
+    narrator_directive: str | None,
+) -> str:
+    env_tags_str = (
+        ", ".join(active_location.environmental_tags)
+        if active_location.environmental_tags
+        else "ambient atmospheric hum"
+    )
+    exit_desc = (
+        f"To the {neighbors[0].direction_label.lower()}, a passage leads toward {neighbors[0].destination.name}."
+        if neighbors
+        else "No open corridors are immediately prominent."
+    )
+    if narrative_mode == "describe":
+        lore_note = (
+            f" Archival records mark: '{recalled_items[0].title}'."
+            if recalled_items
+            else ""
+        )
+        visible_props = [
+            p.name
+            for p in (getattr(active_location, "props", None) or [])
+            if not p.is_hidden
+        ]
+        prop_hint = (
+            f" Nearby, {', '.join(visible_props)} catches the light."
+            if visible_props
+            else ""
+        )
+        return (
+            f"*{active_location.name} rests in quiet stasis beneath muted lighting. {active_location.description} "
+            f"Sensory markers: {env_tags_str}.{prop_hint}{lore_note} {exit_desc}*"
+        )
+    if narrative_mode == "advance":
+        return (
+            f"*Minutes elapse steadily across {active_location.name}. The ambient cooling cycle completes with a soft pneumatic click. "
+            f"Condensation trickles down exposed conduits, and the low drone of distant power conduits rises and falls.*"
+        )
+    if narrative_mode == "complication":
+        comp_detail = narrator_directive or "An electrical relay pops from an overhead conduit housing"
+        return (
+            f"*{active_location.name}: {comp_detail}. A burst of pale blue sparks arcs across the metal framework, "
+            f"tripping an auxiliary breaker. A low warning chime pulses three times through the ventilation.*"
+        )
+    directive_note = narrator_directive or "The environment remains indifferent"
+    return (
+        f"*{active_location.name}: {directive_note}. {active_location.description} "
+        f"Current surroundings: {env_tags_str}.*"
+    )
+
+
+def _build_offline_solo_prose(
+    *,
+    active_location: LocationNode,
+    neighbors: list[NeighborLocationView],
+    recalled_items: list[RecalledMemoryItem],
+    pre_turn: PreTurnAnalysis,
+    remote_comms_characters: list[CharacterRecord] | None = None,
+    remote_comms_medium: str = "",
+) -> str:
+    remote_chars = list(remote_comms_characters or [])
+    medium_lbl = remote_comms_medium.strip() or "comms"
+    remote_suffix = (
+        f"\n\n*Static breaks softly over your {medium_lbl} link as {remote_chars[0].name} responds from off-site.*\n\n"
+        f"\"{remote_chars[0].name}: I copy you from across the district. Keep your head down.\""
+        if remote_chars
+        else ""
+    )
+    target_exit = neighbors[0] if neighbors else None
+    if pre_turn.spatial_intent in ("move_known", "connect_existing") and pre_turn.target_location_hint:
+        return (
+            f"*You move out alone through the passage toward {pre_turn.target_location_hint}, "
+            f"leaving {active_location.name} behind in quiet solitude.*{remote_suffix}"
+        )
+    if pre_turn.spatial_intent == "explore_new":
+        return (
+            f"*You push forward past the far threshold of {active_location.name} alone, "
+            f"your footsteps echoing off the empty structure ahead.*"
+        )
+    if pre_turn.is_search_action and pre_turn.resolved_roll is not None:
+        roll = pre_turn.resolved_roll
+        tier = roll.outcome_tier
+        roll_tag = f"[{tier}: rolled {roll.total} vs DC {roll.difficulty_class}]"
+        if tier in ("Clean Success", "Critical Success"):
+            return (
+                f"*Inside {active_location.name}, you methodically sweep the room {roll_tag}, "
+                f"checking every seam, alcove, and surface.*"
+            )
+        return (
+            f"*Inside {active_location.name}, you comb through the surroundings {roll_tag}, "
+            f"but turn up nothing out of the ordinary.*"
+        )
+    if pre_turn.resolved_roll is not None:
+        roll = pre_turn.resolved_roll
+        tier = roll.outcome_tier
+        roll_tag = f"[{tier}: rolled {roll.total} vs DC {roll.difficulty_class}]"
+        if tier == "Critical Success":
+            return (
+                f"*Inside empty {active_location.name}, your solo attempt succeeds brilliantly {roll_tag}, "
+                f"yielding full clarity and decisive leverage without a soul around to witness it.*"
+            )
+        if tier == "Clean Success":
+            return (
+                f"*Inside empty {active_location.name}, your effort works cleanly as intended {roll_tag}.*"
+            )
+        if tier == "Simple Failure":
+            return (
+                f"*Inside empty {active_location.name}, the attempt falls short {roll_tag}, "
+                f"leaving the mechanism undisturbed and the silence unbroken.*"
+            )
+        if tier == "Failure with Consequences":
+            return (
+                f"*Inside empty {active_location.name}, the attempt misfires with audible friction {roll_tag}, "
+                f"creating fresh complications in the room.*"
+            )
+        return (
+            f"*Inside empty {active_location.name}, the attempt backfires sharply {roll_tag}, "
+            f"setting off immediate hazards across the solitude of the space.*"
+        )
+    exit_note = (
+        f" Ahead, an open route leads toward {target_exit.destination.name}."
+        if target_exit
+        else ""
+    )
+    mem_note = (
+        f" Something here recalls '{recalled_items[0].title}'."
+        if recalled_items
+        else ""
+    )
+    return (
+        f"*Alone inside {active_location.name}, ambient details hold steady in the empty space."
+        f"{exit_note}{mem_note}*{remote_suffix}"
+    )
+
+
 def build_offline_simulated_prose(
     *,
     user_message: str,
@@ -54,118 +194,27 @@ def build_offline_simulated_prose(
     persona_snapshot: PersonaRecord | None = None,
     current_player_state: PersonaTurnStateSnapshot | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
+    remote_comms_characters: list[CharacterRecord] | None = None,
+    remote_comms_medium: str = "",
 ) -> str:
     """Construct offline simulated narrative prose (or legacy cognition+prose)."""
     if is_narrator:
-        env_tags_str = (
-            ", ".join(active_location.environmental_tags)
-            if active_location.environmental_tags
-            else "ambient atmospheric hum"
+        return _build_offline_narrator_prose(
+            active_location=active_location,
+            neighbors=neighbors,
+            recalled_items=recalled_items,
+            narrative_mode=narrative_mode,
+            narrator_directive=narrator_directive,
         )
-        exit_desc = (
-            f"To the {neighbors[0].direction_label.lower()}, a passage leads toward {neighbors[0].destination.name}."
-            if neighbors
-            else "No open corridors are immediately prominent."
-        )
-        if narrative_mode == "describe":
-            lore_note = (
-                f" Archival records mark: '{recalled_items[0].title}'."
-                if recalled_items
-                else ""
-            )
-            visible_props = [p.name for p in (getattr(active_location, "props", None) or []) if not p.is_hidden]
-            prop_hint = (
-                f" Nearby, {', '.join(visible_props)} catches the light."
-                if visible_props
-                else ""
-            )
-            return (
-                f"*{active_location.name} rests in quiet stasis beneath muted lighting. {active_location.description} "
-                f"Sensory markers: {env_tags_str}.{prop_hint}{lore_note} {exit_desc}*"
-            )
-        elif narrative_mode == "advance":
-            return (
-                f"*Minutes elapse steadily across {active_location.name}. The ambient cooling cycle completes with a soft pneumatic click. "
-                f"Condensation trickles down exposed conduits, and the low drone of distant power conduits rises and falls.*"
-            )
-        elif narrative_mode == "complication":
-            comp_detail = narrator_directive or "An electrical relay pops from an overhead conduit housing"
-            return (
-                f"*{active_location.name}: {comp_detail}. A burst of pale blue sparks arcs across the metal framework, "
-                f"tripping an auxiliary breaker. A low warning chime pulses three times through the ventilation.*"
-            )
-        else:
-            directive_note = narrator_directive or "The environment remains indifferent"
-            return (
-                f"*{active_location.name}: {directive_note}. {active_location.description} "
-                f"Current surroundings: {env_tags_str}.*"
-            )
 
     if is_solo:
-        target_exit = neighbors[0] if neighbors else None
-        if pre_turn.spatial_intent in ("move_known", "connect_existing") and pre_turn.target_location_hint:
-            return (
-                f"*You move out alone through the passage toward {pre_turn.target_location_hint}, "
-                f"leaving {active_location.name} behind in quiet solitude.*"
-            )
-        if pre_turn.spatial_intent == "explore_new":
-            return (
-                f"*You push forward past the far threshold of {active_location.name} alone, "
-                f"your footsteps echoing off the empty structure ahead.*"
-            )
-        if pre_turn.is_search_action and pre_turn.resolved_roll is not None:
-            roll = pre_turn.resolved_roll
-            tier = roll.outcome_tier
-            roll_tag = f"[{tier}: rolled {roll.total} vs DC {roll.difficulty_class}]"
-            if tier in ("Clean Success", "Critical Success"):
-                return (
-                    f"*Inside {active_location.name}, you methodically sweep the room {roll_tag}, "
-                    f"checking every seam, alcove, and surface.*"
-                )
-            return (
-                f"*Inside {active_location.name}, you comb through the surroundings {roll_tag}, "
-                f"but turn up nothing out of the ordinary.*"
-            )
-        if pre_turn.resolved_roll is not None:
-            roll = pre_turn.resolved_roll
-            tier = roll.outcome_tier
-            roll_tag = f"[{tier}: rolled {roll.total} vs DC {roll.difficulty_class}]"
-            if tier == "Critical Success":
-                return (
-                    f"*Inside empty {active_location.name}, your solo attempt succeeds brilliantly {roll_tag}, "
-                    f"yielding full clarity and decisive leverage without a soul around to witness it.*"
-                )
-            if tier == "Clean Success":
-                return (
-                    f"*Inside empty {active_location.name}, your effort works cleanly as intended {roll_tag}.*"
-                )
-            if tier == "Simple Failure":
-                return (
-                    f"*Inside empty {active_location.name}, the attempt falls short {roll_tag}, "
-                    f"leaving the mechanism undisturbed and the silence unbroken.*"
-                )
-            if tier == "Failure with Consequences":
-                return (
-                    f"*Inside empty {active_location.name}, the attempt misfires with audible friction {roll_tag}, "
-                    f"creating fresh complications in the room.*"
-                )
-            return (
-                f"*Inside empty {active_location.name}, the attempt backfires sharply {roll_tag}, "
-                f"setting off immediate hazards across the solitude of the space.*"
-            )
-        exit_note = (
-            f" Ahead, an open route leads toward {target_exit.destination.name}."
-            if target_exit
-            else ""
-        )
-        mem_note = (
-            f" Something here recalls '{recalled_items[0].title}'."
-            if recalled_items
-            else ""
-        )
-        return (
-            f"*Alone inside {active_location.name}, ambient details hold steady in the empty space."
-            f"{exit_note}{mem_note}*"
+        return _build_offline_solo_prose(
+            active_location=active_location,
+            neighbors=neighbors,
+            recalled_items=recalled_items,
+            pre_turn=pre_turn,
+            remote_comms_characters=remote_comms_characters,
+            remote_comms_medium=remote_comms_medium,
         )
 
     # Narrative dialogue and action for the active character
@@ -305,6 +354,13 @@ def build_offline_simulated_prose(
             oc = other_chars[0]
             action_prose += f"\n\n*{oc.name} watches silently from near the entryway, arms crossed in quiet vigilance.*"
 
+    if remote_comms_characters:
+        medium_lbl = remote_comms_medium.strip() or "comms"
+        rc_names = ", ".join(c.name for c in remote_comms_characters)
+        action_prose += (
+            f"\n\n*Over the {medium_lbl} channel ({rc_names}), a clipped reply crackles across the line from off-site.*"
+        )
+
     if include_cognition:
         # Legacy compatibility format: wrap with <cognition> using categorical CARE attributes
         eff_cog = (
@@ -360,6 +416,46 @@ def _build_phase4_stream_kwargs(
     return stream_kwargs
 
 
+def _resolve_initial_primary_cognition(
+    *,
+    character: CharacterRecord,
+    previous_state: CharacterStateSnapshot,
+    active_location: LocationNode,
+    established_cognitions: dict[str, CognitionBlock] | None,
+    pregenerated_cognition: CognitionBlock | None,
+    narrator_directive: str | None,
+    is_sentinel_scene: bool,
+) -> tuple[dict[str, CognitionBlock], bool, CognitionBlock]:
+    cogs_map = established_cognitions or (
+        {character.id: pregenerated_cognition}
+        if pregenerated_cognition is not None and not is_sentinel_scene
+        else {}
+    )
+    is_legacy_single_pass = (
+        not is_sentinel_scene
+        and pregenerated_cognition is None
+        and not bool(established_cognitions)
+    )
+    primary_cognition = (
+        cogs_map[character.id]
+        if not is_sentinel_scene and character.id in cogs_map
+        else (
+            pregenerated_cognition
+            if pregenerated_cognition is not None and not is_sentinel_scene
+            else CognitionBlock(
+                recall=f"Observing {active_location.name}",
+                feeling="Objective / Detached" if is_sentinel_scene else previous_state.mood_label,
+                valence=0.0 if is_sentinel_scene else previous_state.valence,
+                arousal=0.0 if is_sentinel_scene else previous_state.arousal,
+                want="Depict environment neutrally" if is_sentinel_scene else previous_state.active_want,
+                plan=narrator_directive or "Describe scene" if is_sentinel_scene else previous_state.active_plan,
+                skipped=is_sentinel_scene or is_legacy_single_pass,
+            )
+        )
+    )
+    return cogs_map, is_legacy_single_pass, primary_cognition
+
+
 async def stream_phase4_prose(
     *,
     messages: list[dict[str, str]],
@@ -382,37 +478,20 @@ async def stream_phase4_prose(
     persona_snapshot: PersonaRecord | None = None,
     current_player_state: PersonaTurnStateSnapshot | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
+    remote_comms_characters: list[CharacterRecord] | None = None,
+    remote_comms_medium: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream Phase 4 Narrative Prose generation with leading-tag guard and fallback."""
     actor_prof = profile or settings.actor_profile
     is_sentinel_scene = is_narrator or is_solo
-    cogs_map = established_cognitions or (
-        {character.id: pregenerated_cognition}
-        if pregenerated_cognition is not None and not is_sentinel_scene
-        else {}
-    )
-    is_legacy_single_pass = (
-        not is_sentinel_scene
-        and pregenerated_cognition is None
-        and not bool(established_cognitions)
-    )
-
-    primary_cognition = (
-        cogs_map.get(character.id)
-        if not is_sentinel_scene and character.id in cogs_map
-        else (
-            pregenerated_cognition
-            if pregenerated_cognition is not None and not is_sentinel_scene
-            else CognitionBlock(
-                recall=f"Observing {active_location.name}",
-                feeling="Objective / Detached" if is_sentinel_scene else previous_state.mood_label,
-                valence=0.0 if is_sentinel_scene else previous_state.valence,
-                arousal=0.0 if is_sentinel_scene else previous_state.arousal,
-                want="Depict environment neutrally" if is_sentinel_scene else previous_state.active_want,
-                plan=narrator_directive or "Describe scene" if is_sentinel_scene else previous_state.active_plan,
-                skipped=is_sentinel_scene or is_legacy_single_pass,
-            )
-        )
+    cogs_map, is_legacy_single_pass, primary_cognition = _resolve_initial_primary_cognition(
+        character=character,
+        previous_state=previous_state,
+        active_location=active_location,
+        established_cognitions=established_cognitions,
+        pregenerated_cognition=pregenerated_cognition,
+        narrator_directive=narrator_directive,
+        is_sentinel_scene=is_sentinel_scene,
     )
 
     if not is_legacy_single_pass:
@@ -461,6 +540,8 @@ async def stream_phase4_prose(
                 persona_snapshot=persona_snapshot,
                 current_player_state=current_player_state,
                 decomposed_message=decomposed_message,
+                remote_comms_characters=remote_comms_characters,
+                remote_comms_medium=remote_comms_medium,
             )
             step = 18
             for i in range(0, len(simulated), step):

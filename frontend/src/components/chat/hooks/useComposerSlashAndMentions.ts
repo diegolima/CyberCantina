@@ -266,8 +266,15 @@ export function useComposerSlashAndMentions({
     [cleanEffectiveRawInput]
   );
 
+  const remoteCommsEnabled =
+    bundle.campaign.world_settings?.remote_comms_enabled ?? true;
+  const whisperPickerCharacters = useMemo(
+    () => (remoteCommsEnabled ? allCampaignCharacters : presentCharacters),
+    [remoteCommsEnabled, allCampaignCharacters, presentCharacters]
+  );
+
   const mentionPool =
-    mentionMode === "whisper" ? allCampaignCharacters : mentionCandidates;
+    mentionMode === "whisper" ? whisperPickerCharacters : mentionCandidates;
 
   const filteredMentionCharacters = useMemo(() => {
     const clean = mentionQuery.trim().toLowerCase();
@@ -304,9 +311,16 @@ export function useComposerSlashAndMentions({
     return decomposeClientUserMessage(
       inputText,
       allCampaignCharacters,
-      presentCharacterIds
+      presentCharacterIds,
+      { allowRemote: remoteCommsEnabled }
     );
-  }, [activeSlash, inputText, allCampaignCharacters, presentCharacterIds]);
+  }, [
+    activeSlash,
+    inputText,
+    allCampaignCharacters,
+    presentCharacterIds,
+    remoteCommsEnabled,
+  ]);
 
   const focusTextareaAt = (pos: number) => {
     setTimeout(() => {
@@ -378,13 +392,13 @@ export function useComposerSlashAndMentions({
     if (lineBeforeCursor.startsWith("@") && !lineBeforeCursor.includes(":")) {
       const query = lineBeforeCursor.slice(1);
       const items = buildMentionPickerItems(
-        allCampaignCharacters,
+        whisperPickerCharacters,
         query,
         "whisper"
       );
       setMentionMode("whisper");
       setMentionTriggerStart(lineStartIdx);
-      setMentionCandidates(allCampaignCharacters);
+      setMentionCandidates(whisperPickerCharacters);
       setMentionQuery(query);
       setMentionPickerOpen(items.length > 0);
     } else {

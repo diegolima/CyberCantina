@@ -219,11 +219,18 @@ def _infer_heuristic_spatial_intent(
     return "stay", None
 
 
+_REMOTE_SOCIAL_INFLUENCE_RE = re.compile(
+    r"\b(bluff|lie|lying|deceive|intimidate|threaten|convince|persuade|bribe|promise|trust|swear|beg|warn|deal)\b",
+    re.I,
+)
+
+
 def _build_heuristic_character_checks(
     msg_lower: str,
     room_chars: list[CharacterRecord],
     party_action: PartyActionSpec | None,
     decomposed_message: DecomposedUserMessage | None,
+    remote_characters: Sequence[CharacterRecord] = (),
 ) -> list[CharacterCheckSpec]:
     char_checks: list[CharacterCheckSpec] = []
     if party_action and party_action.kind == "invite":
@@ -269,6 +276,29 @@ def _build_heuristic_character_checks(
                             relevant_modifier=1,
                         )
                     )
+        remote_by_id = {c.id: c for c in remote_characters}
+        seen_remote_ids: set[str] = set()
+        for w in decomposed_message.whispers:
+            if (
+                w.target_scope == MentionTargetScope.REMOTE
+                and w.character_id in remote_by_id
+                and w.character_id not in seen_remote_ids
+            ):
+                remote_line = " ".join([*w.speech_parts, *w.sensory_parts])
+                if _REMOTE_SOCIAL_INFLUENCE_RE.search(remote_line):
+                    seen_remote_ids.add(w.character_id)
+                    r_name = remote_by_id[w.character_id].name
+                    char_checks.append(
+                        CharacterCheckSpec(
+                            character_id=w.character_id,
+                            requires_roll=True,
+                            check_role="contested_reaction",
+                            action_description=f"Player attempting social influence over comms with {r_name}",
+                            skill_or_approach="Social / Persuasion",
+                            difficulty_class=12,
+                            relevant_modifier=1,
+                        )
+                    )
     return char_checks
 
 
@@ -285,6 +315,7 @@ def _build_heuristic_llm_output(
     decomposed_message: DecomposedUserMessage | None = None,
     party_action: PartyActionSpec | None = None,
     other_known_locations: list[CandidateKnownLocation] | None = None,
+    remote_characters: Sequence[CharacterRecord] = (),
 ) -> PreTurnLLMOutput:
     """Deterministic extractor producing structured PreTurnLLMOutput without invoking RNG."""
     _ = active_location
@@ -332,7 +363,7 @@ def _build_heuristic_llm_output(
     active_speaker_id = speaker_order[0] if speaker_order else None
 
     char_checks = _build_heuristic_character_checks(
-        msg_lower, room_chars, party_action, decomposed_message
+        msg_lower, room_chars, party_action, decomposed_message, remote_characters
     )
 
     revealed_keys: list[str] = []
@@ -409,6 +440,7 @@ def heuristic_pre_turn_analysis(
     current_player_items: list[PersonaItemInstance] | None = None,
     already_unlocked_keys: set[str] | None = None,
     party_action: PartyActionSpec | None = None,
+    remote_characters: Sequence[CharacterRecord] = (),
 ) -> PreTurnAnalysis:
     """Fast deterministic analyzer used as fallback when no auxiliary LLM server is reachable."""
     room_chars = present_characters or []
@@ -423,6 +455,7 @@ def heuristic_pre_turn_analysis(
         current_player_items=current_player_items,
         already_unlocked_keys=already_unlocked_keys,
         party_action=party_action,
+        remote_characters=remote_characters,
     )
 
     character_rolls = resolve_character_dice_checks(
@@ -434,6 +467,7 @@ def heuristic_pre_turn_analysis(
         manual_override=manual_dice_override,
         active_speaker_id=raw_llm.active_speaker_id,
         rng=rng,
+        remote_characters=remote_characters,
     )
     _normalize_party_invite_rolls(
         character_rolls,
@@ -519,3 +553,84 @@ def select_prioritized_known_entities(
     tier4_world = [ent for ent in world_dedup if ent.lower() not in picked_lower]
 
     return [*tier1_query, *tier2_recent, *tier3_scene, *tier4_world]
+
+
+def _build_phase1_mode_and_remote_hints(
+    *,
+    is_solo: bool,
+    dice_mode: DiceMode,
+    remote_characters: Sequence[CharacterRecord],
+    remote_overflow_names: Sequence[str],
+    decomp: DecomposedUserMessage | None,
+) -> tuple[str, str, str]:
+    mode_prompt_hint = ""
+    if is_solo and remote_characters:
+        if dice_mode == "forced":
+            mode_prompt_hint = (
+                "\nNote: Protagonist is physically alone in this room and dice mechanics are forced. "
+                "Assign a room/protagonist check in mechanics_check if relevant, AND you may assign verbal/social "
+                "checks (Persuasion, Deception, Intimidation, Negotiation) in character_checks for listed Remote Comms Targets only."
+            )
+        elif dice_mode == "auto":
+            mode_prompt_hint = (
+                "\nNote: Protagonist is physically alone in this location. Evaluate risky physical/investigative/stealth "
+                "actions in mechanics_check; for listed Remote Comms Targets, ONLY assign verbal/social checks "
+                "(Persuasion, Deception, Intimidation, Negotiation) in character_checks when warranted."
+            )
+        elif dice_mode == "disabled":
+            mode_prompt_hint = "\nNote: Dice mechanics are disabled for this turn. Set character_checks=[] and mechanics_check.requires_roll=false."
+    elif is_solo:
+        if dice_mode == "forced":
+            mode_prompt_hint = (
+                "\nNote: Protagonist is alone and dice mechanics are forced for this turn. "
+                "Assign a protagonist check in mechanics_check and set character_checks=[]."
+            )
+        elif dice_mode == "auto":
+            mode_prompt_hint = (
+                "\nNote: Protagonist is alone in this location. "
+                "Evaluate risky physical/investigative/stealth actions in mechanics_check and set character_checks=[]."
+            )
+        elif dice_mode == "disabled":
+            mode_prompt_hint = "\nNote: Dice mechanics are disabled for this turn. Set character_checks=[] and mechanics_check.requires_roll=false."
+    elif dice_mode == "forced":
+        mode_prompt_hint = "\nNote: Dice mechanics are forced for this turn. Identify characters facing risk/action or assign an active attempt to the primary speaker."
+    elif dice_mode == "disabled":
+        mode_prompt_hint = "\nNote: Dice mechanics are disabled for this turn. Set character_checks=[] and mechanics_check.requires_roll=false."
+
+    remote_hint = ""
+    if remote_characters or remote_overflow_names:
+        r_lines = [f"- id='{rc.id}': {rc.name} ({rc.tagline})" for rc in remote_characters]
+        overflow_line = (
+            f"\nOverflow remote mentions ignored this turn (max 3): {', '.join(remote_overflow_names)}"
+            if remote_overflow_names
+            else ""
+        )
+        remote_block = "\n".join(r_lines) if r_lines else "None"
+        remote_hint = (
+            "\nRemote Comms Targets (Off-site — NEVER add to speaker_order or active_speaker_id; "
+            "eligible ONLY for verbal/social checks in character_checks, never physical/stealth/perception room checks):\n"
+            f"{remote_block}{overflow_line}"
+        )
+
+    mention_hint = ""
+    if decomp and decomp.whispers:
+        m_lines = []
+        for w in decomp.whispers:
+            pts = []
+            if w.speech_parts:
+                pts.append(f"Spoken Dialogue: {w.speech_parts}")
+            if w.sensory_parts:
+                pts.append(f"Sensory/Observation: {w.sensory_parts}")
+            scope_lbl = (
+                "REMOTE COMMS — off-site"
+                if w.target_scope.value == "remote"
+                else w.target_scope.value.upper()
+            )
+            m_lines.append(f"- @{w.character_name} ({scope_lbl}): {'; '.join(pts)}")
+        mention_hint = (
+            "\nTargeted Mentions / Whispers in this Message:\n"
+            + "\n".join(m_lines)
+            + "\nPrioritize mentioned characters who are present in the room for active_speaker_id and speaker_order. "
+            "If sensory danger or observation is whispered to a present character, consider requiring perception/reaction checks for that character."
+        )
+    return mode_prompt_hint, remote_hint, mention_hint

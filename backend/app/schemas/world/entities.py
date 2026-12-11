@@ -72,6 +72,22 @@ class WorldGlobalRules(BaseModel):
         default=False,
         description="Default campaign setting: opt-in Phase 5 Clerk extraction to add, reschedule, or cancel one-time dated appointments agreed in dialogue.",
     )
+    remote_comms_enabled: bool = Field(
+        default=True,
+        description="Default campaign setting: allow @Character: remote comms targeting off-site participants across the world.",
+    )
+    remote_comms_medium: str = Field(
+        default="",
+        max_length=60,
+        description="Optional setting flavor label for remote comms (e.g. 'Commlink', 'Radio', 'Sending Stone').",
+    )
+
+    @field_validator("remote_comms_medium", mode="before")
+    @classmethod
+    def _normalize_remote_comms_medium(cls, v: Any) -> str:
+        if v is None:
+            return ""
+        return " ".join(str(v).replace("\r", " ").replace("\n", " ").split()).strip()[:60]
 
     @model_validator(mode="before")
     @classmethod

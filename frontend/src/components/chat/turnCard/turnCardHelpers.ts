@@ -16,6 +16,7 @@ export type TurnAgentPillStatus = Phase4TurnProgress["agents"][string]["status"]
 export interface AgentPillViewSpec {
   agentKey: string;
   isClerkPill: boolean;
+  channel: "local" | "remote_comms";
   status: TurnAgentPillStatus;
   label: string;
   mutations: number;
@@ -85,9 +86,15 @@ export function computeAgentPillSpecs(
     agentKeys = Object.keys(progress.agents);
   }
 
+  const remoteIdSet = new Set(turn.pre_turn?.remote_comms_character_ids ?? []);
+
   return agentKeys.map((agentKey) => {
     const isClerkPill = agentKey === "clerk";
     const progressItem = progress?.agents[agentKey];
+    const channel: "local" | "remote_comms" = isClerkPill
+      ? "local"
+      : progressItem?.channel ??
+        (remoteIdSet.has(agentKey) ? "remote_comms" : "local");
     const status: TurnAgentPillStatus =
       progressItem?.status ?? (turn.post_turn ? "completed" : "queued");
 
@@ -137,6 +144,9 @@ export function computeAgentPillSpecs(
         if (cd.location_transition && cd.location_transition !== "stay_here") {
           mutations += 1;
         }
+        if (cd.remote_comms_recap || turn.post_turn?.remote_comms_recaps?.[agentKey]) {
+          mutations += 1;
+        }
         mutations += cd.new_memories?.length || 0;
       }
     }
@@ -151,7 +161,16 @@ export function computeAgentPillSpecs(
           turn.post_turn
       );
 
-    return { agentKey, isClerkPill, status, label, mutations, isNoop, canClick };
+    return {
+      agentKey,
+      isClerkPill,
+      channel,
+      status,
+      label,
+      mutations,
+      isNoop,
+      canClick,
+    };
   });
 }
 

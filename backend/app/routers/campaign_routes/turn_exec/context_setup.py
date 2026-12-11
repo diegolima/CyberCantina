@@ -36,7 +36,10 @@ from app.engine.parties import (
     synthesize_party_action_message,
     validate_party_action,
 )
-from app.engine.phase2_context import append_pending_join_arrival_cues
+from app.engine.phase2_context import (
+    append_pending_join_arrival_cues,
+    resolve_remote_comms_targets,
+)
 from app.engine.world_clock import (
     WaitValidationError,
     advance_world_timestamp,
@@ -745,8 +748,19 @@ async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[
         if parent_primary_state.character_id == ctx.primary_character.id
         else ctx.active_location.id
     )
+    remote_enabled = bool(getattr(ctx.campaign.world_settings, "remote_comms_enabled", True))
     ctx.decomposed_msg = decompose_user_message(
         ctx.effective_user_message,
         campaign_characters=ctx.participants,
         present_character_ids=ctx.present_char_ids,
+        allow_remote_mentions=remote_enabled,
     )
+    if not ctx.is_narrator and remote_enabled:
+        ctx.remote_comms_characters, ctx.remote_comms_overflow_names = resolve_remote_comms_targets(
+            ctx.decomposed_msg,
+            ctx.participants,
+            ctx.present_char_ids,
+        )
+    else:
+        ctx.remote_comms_characters = []
+        ctx.remote_comms_overflow_names = []

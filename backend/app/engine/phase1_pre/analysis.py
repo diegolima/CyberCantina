@@ -19,6 +19,7 @@ from app.engine.mentions import DecomposedUserMessage, decompose_user_message
 from app.engine.model_router import format_routing_rules_prompt_block, get_llm_scorable_rules
 from app.engine.phase1_pre.disclosures_and_dice import (
     detect_persona_disclosures,
+    is_verbal_social_skill,
     resolve_character_dice_checks,
     resolve_dice_check,
     select_speaker_order,
@@ -26,6 +27,7 @@ from app.engine.phase1_pre.disclosures_and_dice import (
 from app.engine.phase1_pre.heuristics import (
     PHASE1_KNOWN_ENTITIES_LIMIT,
     _build_heuristic_llm_output,
+    _build_phase1_mode_and_remote_hints,
     _normalize_party_invite_rolls,
 )
 from app.engine.spatial_geometry import (
@@ -112,47 +114,20 @@ def _build_phase1_hints_and_user_prompt(
     recent_turns_excerpt: str,
     scene_flags: Sequence[str],
     scorable_routing_rules: list[ModelRoutingRule],
+    remote_characters: Sequence[CharacterRecord] = (),
+    remote_overflow_names: Sequence[str] = (),
 ) -> str:
     neighbor_desc = (
         ", ".join(f"{n.destination.name} (via {n.direction_label})" for n in neighbors) or "None"
     )
     present_desc = _build_phase1_present_desc(room_chars, character_states)
-
-    mode_prompt_hint = ""
-    if is_solo:
-        if dice_mode == "forced":
-            mode_prompt_hint = (
-                "\nNote: Protagonist is alone and dice mechanics are forced for this turn. "
-                "Assign a protagonist check in mechanics_check and set character_checks=[]."
-            )
-        elif dice_mode == "auto":
-            mode_prompt_hint = (
-                "\nNote: Protagonist is alone in this location. "
-                "Evaluate risky physical/investigative/stealth actions in mechanics_check and set character_checks=[]."
-            )
-        elif dice_mode == "disabled":
-            mode_prompt_hint = "\nNote: Dice mechanics are disabled for this turn. Set character_checks=[] and mechanics_check.requires_roll=false."
-    elif dice_mode == "forced":
-        mode_prompt_hint = "\nNote: Dice mechanics are forced for this turn. Identify characters facing risk/action or assign an active attempt to the primary speaker."
-    elif dice_mode == "disabled":
-        mode_prompt_hint = "\nNote: Dice mechanics are disabled for this turn. Set character_checks=[] and mechanics_check.requires_roll=false."
-
-    mention_hint = ""
-    if decomp and decomp.whispers:
-        m_lines = []
-        for w in decomp.whispers:
-            pts = []
-            if w.speech_parts:
-                pts.append(f"Spoken Dialogue: {w.speech_parts}")
-            if w.sensory_parts:
-                pts.append(f"Sensory/Observation: {w.sensory_parts}")
-            m_lines.append(f"- @{w.character_name} ({w.target_scope.value.upper()}): {'; '.join(pts)}")
-        mention_hint = (
-            "\nTargeted Mentions / Whispers in this Message:\n"
-            + "\n".join(m_lines)
-            + "\nPrioritize mentioned characters who are present in the room for active_speaker_id and speaker_order. "
-            "If sensory danger or observation is whispered, consider requiring perception/reaction checks for that character."
-        )
+    mode_prompt_hint, remote_hint, mention_hint = _build_phase1_mode_and_remote_hints(
+        is_solo=is_solo,
+        dice_mode=dice_mode,
+        remote_characters=remote_characters,
+        remote_overflow_names=remote_overflow_names,
+        decomp=decomp,
+    )
 
     persona_manifest_lines: list[str] = []
     if persona_snapshot:
@@ -227,7 +202,7 @@ def _build_phase1_hints_and_user_prompt(
         f"Current Location: {active_location.name} ({active_location.summary})\n"
         f"Adjacent Exits: {neighbor_desc}{other_known_block}\n"
         f"Known Entities/Lore Keywords: {', '.join(known_entities[:PHASE1_KNOWN_ENTITIES_LIMIT])}\n"
-        f"{mode_prompt_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}{routing_prompt_block}\n\n"
+        f"{mode_prompt_hint}{remote_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}{routing_prompt_block}\n\n"
         f"User Message:\n{user_message}"
     )
 
@@ -243,12 +218,24 @@ def _normalize_phase1_speakers(
     party_action: PartyActionSpec | None,
     message_is_synthetic: bool,
     character_choices: Mapping[str, CharacterChoiceSet] | None,
+    remote_chars: Sequence[CharacterRecord] = (),
 ) -> None:
+    remote_ids = {c.id for c in remote_chars} - room_char_ids
+    validated_remote_checks = [
+        c
+        for c in analysis.character_checks
+        if c.character_id in remote_ids
+        and c.requires_roll
+        and is_verbal_social_skill(c.skill_or_approach, c.action_description)
+    ]
     if is_solo:
         analysis.speaker_order = []
         analysis.active_speaker_id = "__solo__"
-        analysis.character_checks = []
+        analysis.character_checks = validated_remote_checks
         return
+
+    local_checks = [c for c in analysis.character_checks if c.character_id in room_char_ids]
+    analysis.character_checks = [*local_checks, *validated_remote_checks]
 
     valid_order = [cid for cid in analysis.speaker_order if cid in room_char_ids]
     for cid in fallback_order:
@@ -282,6 +269,56 @@ def _normalize_phase1_speakers(
                 ]
 
 
+def _resolve_solo_phase1_dice(
+    analysis: PreTurnAnalysis,
+    *,
+    user_message: str,
+    protagonist_label: str,
+    dice_mode: DiceMode,
+    manual_dice_override: int | None,
+    rng: random.Random | None,
+    remote_chars: Sequence[CharacterRecord],
+) -> None:
+    analysis.character_rolls = {}
+    solo_trigger = analysis.mechanics_check
+    if dice_mode == "forced" and not solo_trigger.requires_roll:
+        solo_trigger = solo_trigger.model_copy(
+            update={
+                "requires_roll": True,
+                "action_description": solo_trigger.action_description
+                or f"Protagonist attempts: {user_message[:70].strip()}",
+            }
+        )
+        analysis.mechanics_check = solo_trigger
+    if dice_mode == "forced" or solo_trigger.requires_roll:
+        analysis.resolved_roll = resolve_dice_check(
+            solo_trigger,
+            manual_override=manual_dice_override if dice_mode == "forced" else None,
+            character_id="__solo__",
+            character_name=protagonist_label,
+            rng=rng,
+        )
+    else:
+        analysis.resolved_roll = None
+    if remote_chars and analysis.character_checks:
+        analysis.character_rolls = resolve_character_dice_checks(
+            [],
+            character_checks=analysis.character_checks,
+            fallback_trigger=MechanicsTrigger(requires_roll=False),
+            user_message=user_message,
+            dice_mode=dice_mode,
+            manual_override=(
+                manual_dice_override
+                if (dice_mode == "forced" and analysis.resolved_roll is None)
+                else None
+            ),
+            active_speaker_id=None,
+            rng=rng,
+            gate_specs=None,
+            remote_characters=remote_chars,
+        )
+
+
 def _resolve_phase1_dice_and_choices(
     analysis: PreTurnAnalysis,
     *,
@@ -300,6 +337,7 @@ def _resolve_phase1_dice_and_choices(
     rng: random.Random | None,
     character_choices: Mapping[str, CharacterChoiceSet] | None,
     party_action: PartyActionSpec | None,
+    remote_chars: Sequence[CharacterRecord] = (),
 ) -> None:
     gate_specs: dict[str, CharacterCheckSpec] = {}
     if character_choices:
@@ -357,27 +395,15 @@ def _resolve_phase1_dice_and_choices(
         for c in analysis.character_checks:
             c.requires_roll = False
     elif is_solo:
-        analysis.character_rolls = {}
-        solo_trigger = analysis.mechanics_check
-        if dice_mode == "forced" and not solo_trigger.requires_roll:
-            solo_trigger = solo_trigger.model_copy(
-                update={
-                    "requires_roll": True,
-                    "action_description": solo_trigger.action_description
-                    or f"Protagonist attempts: {user_message[:70].strip()}",
-                }
-            )
-            analysis.mechanics_check = solo_trigger
-        if dice_mode == "forced" or solo_trigger.requires_roll:
-            analysis.resolved_roll = resolve_dice_check(
-                solo_trigger,
-                manual_override=manual_dice_override if dice_mode == "forced" else None,
-                character_id="__solo__",
-                character_name=protagonist_label,
-                rng=rng,
-            )
-        else:
-            analysis.resolved_roll = None
+        _resolve_solo_phase1_dice(
+            analysis,
+            user_message=user_message,
+            protagonist_label=protagonist_label,
+            dice_mode=dice_mode,
+            manual_dice_override=manual_dice_override,
+            rng=rng,
+            remote_chars=remote_chars,
+        )
     else:
         character_rolls = resolve_character_dice_checks(
             room_chars,
@@ -389,6 +415,7 @@ def _resolve_phase1_dice_and_choices(
             active_speaker_id=analysis.active_speaker_id,
             rng=rng,
             gate_specs=gate_specs,
+            remote_characters=remote_chars,
         )
         _normalize_party_invite_rolls(
             character_rolls,
@@ -396,10 +423,12 @@ def _resolve_phase1_dice_and_choices(
             persona_snapshot=persona_snapshot,
         )
         analysis.character_rolls = character_rolls
+        room_char_id_set = {c.id for c in room_chars}
         if character_rolls:
             analysis.resolved_roll = (
                 character_rolls.get(analysis.active_speaker_id)
-                or (character_rolls.get(character.id) if character.id in character_rolls else None)
+                or (character_rolls.get(character.id) if character.id in room_char_id_set and character.id in character_rolls else None)
+                or next((r for cid, r in character_rolls.items() if cid in room_char_id_set), None)
                 or next(iter(character_rolls.values()))
             )
         else:
@@ -437,6 +466,7 @@ async def _invoke_phase1_llm_or_heuristic(
     decomp: DecomposedUserMessage | None,
     party_action: PartyActionSpec | None,
     other_known_locations: list[CandidateKnownLocation] | None,
+    remote_characters: Sequence[CharacterRecord] = (),
 ) -> tuple[PreTurnLLMOutput, PreTurnAnalysis]:
     facade = sys.modules.get("app.engine.phase1_pre")
     active_llm = getattr(facade, "llm_client", llm_client) if facade is not None else llm_client
@@ -479,8 +509,90 @@ async def _invoke_phase1_llm_or_heuristic(
             decomposed_message=decomp,
             party_action=party_action,
             other_known_locations=other_known_locations,
+            remote_characters=remote_characters,
         )
         return raw_output, PreTurnAnalysis(**raw_output.model_dump())
+
+
+def _finalize_phase1_pre_analysis(
+    analysis: PreTurnAnalysis,
+    *,
+    raw_output: PreTurnLLMOutput,
+    user_message: str,
+    character: CharacterRecord,
+    active_location: LocationNode,
+    room_chars: list[CharacterRecord],
+    room_char_ids: set[str],
+    remote_chars: Sequence[CharacterRecord],
+    remote_overflow_names: Sequence[str],
+    fallback_order: list[str],
+    is_solo: bool,
+    dice_mode: DiceMode,
+    original_dice_mode: DiceMode,
+    dice_mode_promoted: bool,
+    manual_dice_override: int | None,
+    is_search_action: bool,
+    search_focus: str | None,
+    persona_snapshot: PersonaRecord | None,
+    current_player_items: list[PersonaItemInstance] | None,
+    disclosure_detection_mode: DisclosureDetectionMode,
+    already_unlocked_keys: set[str] | None,
+    present_characters_count: int,
+    rng: random.Random | None,
+    character_choices: Mapping[str, CharacterChoiceSet] | None,
+    party_action: PartyActionSpec | None,
+    message_is_synthetic: bool,
+) -> PreTurnAnalysis:
+    analysis.party_action = party_action
+    if party_action is not None:
+        analysis.spatial_intent = "stay"
+        analysis.target_location_hint = None
+
+    analysis.revealed_persona_keys = detect_persona_disclosures(
+        user_message=user_message,
+        persona_snapshot=persona_snapshot,
+        current_player_items=current_player_items,
+        already_unlocked_keys=already_unlocked_keys,
+        present_characters_count=present_characters_count,
+        mode=disclosure_detection_mode,
+        llm_revealed_keys=raw_output.revealed_persona_keys,
+    )
+    _normalize_phase1_speakers(
+        analysis,
+        is_solo=is_solo,
+        character=character,
+        room_chars=room_chars,
+        room_char_ids=room_char_ids,
+        fallback_order=fallback_order,
+        party_action=party_action,
+        message_is_synthetic=message_is_synthetic,
+        character_choices=character_choices,
+        remote_chars=remote_chars,
+    )
+    if not analysis.memory_search_queries:
+        analysis.memory_search_queries = [user_message]
+    _resolve_phase1_dice_and_choices(
+        analysis,
+        user_message=user_message,
+        character=character,
+        active_location=active_location,
+        room_chars=room_chars,
+        is_solo=is_solo,
+        dice_mode=dice_mode,
+        original_dice_mode=original_dice_mode,
+        dice_mode_promoted=dice_mode_promoted,
+        manual_dice_override=manual_dice_override,
+        is_search_action=is_search_action,
+        search_focus=search_focus,
+        persona_snapshot=persona_snapshot,
+        rng=rng,
+        character_choices=character_choices,
+        party_action=party_action,
+        remote_chars=remote_chars,
+    )
+    analysis.remote_comms_character_ids = [c.id for c in remote_chars if c.id not in room_char_ids]
+    analysis.remote_comms_overflow_names = list(remote_overflow_names)
+    return analysis
 
 
 async def run_phase1_pre_analysis(
@@ -512,6 +624,8 @@ async def run_phase1_pre_analysis(
     recent_turns_excerpt: str = "",
     scene_flags: Sequence[str] = (),
     routing_rules: Sequence[ModelRoutingRule] = (),
+    remote_characters: Sequence[CharacterRecord] = (),
+    remote_overflow_names: Sequence[str] = (),
 ) -> PreTurnAnalysis:
     """Execute Phase 1 Pre-Turn Analysis via the Auxiliary Clerk (with offline fallback) and resolve RNG."""
     original_dice_mode = dice_mode
@@ -522,6 +636,7 @@ async def run_phase1_pre_analysis(
         dice_mode_promoted = True
 
     room_chars = list(present_characters) if present_characters is not None else [character]
+    remote_chars = list(remote_characters)
     is_solo = len(room_chars) == 0
     room_char_ids = {c.id for c in room_chars}
     decomp = (
@@ -556,6 +671,8 @@ async def run_phase1_pre_analysis(
         recent_turns_excerpt=recent_turns_excerpt,
         scene_flags=scene_flags,
         scorable_routing_rules=scorable_routing_rules,
+        remote_characters=remote_chars,
+        remote_overflow_names=remote_overflow_names,
     )
 
     raw_output, analysis = await _invoke_phase1_llm_or_heuristic(
@@ -575,44 +692,20 @@ async def run_phase1_pre_analysis(
         decomp=decomp,
         party_action=party_action,
         other_known_locations=other_known_locations,
+        remote_characters=remote_chars,
     )
 
-    analysis.party_action = party_action
-    if party_action is not None:
-        analysis.spatial_intent = "stay"
-        analysis.target_location_hint = None
-
-    analysis.revealed_persona_keys = detect_persona_disclosures(
-        user_message=user_message,
-        persona_snapshot=persona_snapshot,
-        current_player_items=current_player_items,
-        already_unlocked_keys=already_unlocked_keys,
-        present_characters_count=len(present_characters) if present_characters is not None else len(room_chars),
-        mode=disclosure_detection_mode,
-        llm_revealed_keys=raw_output.revealed_persona_keys,
-    )
-
-    _normalize_phase1_speakers(
+    return _finalize_phase1_pre_analysis(
         analysis,
-        is_solo=is_solo,
-        character=character,
-        room_chars=room_chars,
-        room_char_ids=room_char_ids,
-        fallback_order=fallback_order,
-        party_action=party_action,
-        message_is_synthetic=message_is_synthetic,
-        character_choices=character_choices,
-    )
-
-    if not analysis.memory_search_queries:
-        analysis.memory_search_queries = [user_message]
-
-    _resolve_phase1_dice_and_choices(
-        analysis,
+        raw_output=raw_output,
         user_message=user_message,
         character=character,
         active_location=active_location,
         room_chars=room_chars,
+        room_char_ids=room_char_ids,
+        remote_chars=remote_chars,
+        remote_overflow_names=remote_overflow_names,
+        fallback_order=fallback_order,
         is_solo=is_solo,
         dice_mode=dice_mode,
         original_dice_mode=original_dice_mode,
@@ -621,9 +714,12 @@ async def run_phase1_pre_analysis(
         is_search_action=is_search_action,
         search_focus=search_focus,
         persona_snapshot=persona_snapshot,
+        current_player_items=current_player_items,
+        disclosure_detection_mode=disclosure_detection_mode,
+        already_unlocked_keys=already_unlocked_keys,
+        present_characters_count=len(present_characters) if present_characters is not None else len(room_chars),
         rng=rng,
         character_choices=character_choices,
         party_action=party_action,
+        message_is_synthetic=message_is_synthetic,
     )
-
-    return analysis

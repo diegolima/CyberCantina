@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import random
 import re
 import sys
@@ -329,6 +329,111 @@ def _infer_fallback_check_role(
     return "active_attempt"
 
 
+_PHYSICAL_OR_LOCAL_CHECK_STEMS: tuple[str, ...] = (
+    "combat",
+    "attack",
+    "strike",
+    "shoot",
+    "fight",
+    "melee",
+    "stealth",
+    "sneak",
+    "lock",
+    "pickpocket",
+    "sleight",
+    "infiltrat",
+    "athletic",
+    "acrobatic",
+    "climb",
+    "swim",
+    "dodge",
+    "grapple",
+    "intrusion",
+    "breach",
+    "perception",
+    "investigat",
+    "search",
+)
+_VERBAL_SOCIAL_CHECK_STEMS: tuple[str, ...] = (
+    "social",
+    "persua",
+    "decept",
+    "deceiv",
+    "bluff",
+    "intimidat",
+    "negotiat",
+    "diploma",
+    "charisma",
+    "charm",
+    "bargain",
+    "interrogat",
+    "coerc",
+    "convinc",
+    "lying",
+    "rhetoric",
+    "empath",
+    "insight",
+    "bribe",
+    "threat",
+    "reassur",
+    "appeal",
+    "plead",
+    "composure",
+    "manipulat",
+    "flatter",
+    "verbal",
+)
+
+
+def is_verbal_social_skill(
+    skill_or_approach: str | None,
+    action_description: str | None = None,
+) -> bool:
+    """Return True strictly for verbal/social d20 checks eligible over remote comms."""
+    skill = (skill_or_approach or "").strip().lower()
+    desc = (action_description or "").strip().lower()
+    if skill and skill not in {"general", "social"}:
+        if any(stem in skill for stem in _PHYSICAL_OR_LOCAL_CHECK_STEMS):
+            return False
+        if any(stem in skill for stem in _VERBAL_SOCIAL_CHECK_STEMS) or bool(
+            re.search(r"\blie\b", skill)
+        ):
+            return True
+        if skill not in {"check", "reaction", "contested reaction"}:
+            return False
+    combined = f"{skill} {desc}".strip()
+    if not combined:
+        return False
+    if any(stem in combined for stem in _PHYSICAL_OR_LOCAL_CHECK_STEMS):
+        return False
+    return any(stem in combined for stem in _VERBAL_SOCIAL_CHECK_STEMS) or bool(
+        re.search(r"\blie\b", combined)
+    )
+
+
+def _resolve_explicit_remote_checks(
+    remote_characters: Sequence[CharacterRecord],
+    results: dict[str, DiceRollResult],
+    *,
+    spec_by_char: dict[str, CharacterCheckSpec],
+    manual_override: int | None,
+    rng: random.Random | None,
+) -> None:
+    """Resolve explicit requires_roll=True specs for remote comms targets only."""
+    for rc in remote_characters:
+        if rc.id in results:
+            continue
+        spec = spec_by_char.get(rc.id)
+        if spec and spec.requires_roll:
+            results[rc.id] = resolve_dice_check(
+                spec,
+                manual_override=manual_override,
+                character_id=rc.id,
+                character_name=rc.name,
+                rng=rng,
+            )
+
+
 def _resolve_forced_dice_checks(
     present_characters: list[CharacterRecord],
     results: dict[str, DiceRollResult],
@@ -340,6 +445,7 @@ def _resolve_forced_dice_checks(
     effective_speaker_id: str | None,
     manual_override: int | None,
     rng: random.Random | None,
+    remote_characters: Sequence[CharacterRecord] = (),
 ) -> dict[str, DiceRollResult]:
     if manual_override is not None:
         for char in present_characters:
@@ -398,6 +504,13 @@ def _resolve_forced_dice_checks(
                     character_name=char.name,
                     rng=rng,
                 )
+        _resolve_explicit_remote_checks(
+            remote_characters,
+            results,
+            spec_by_char=spec_by_char,
+            manual_override=manual_override if not present_characters else None,
+            rng=rng,
+        )
         return results
 
     for char in present_characters:
@@ -447,6 +560,13 @@ def _resolve_forced_dice_checks(
             rng=rng,
         )
 
+    _resolve_explicit_remote_checks(
+        remote_characters,
+        results,
+        spec_by_char=spec_by_char,
+        manual_override=None,
+        rng=rng,
+    )
     return results
 
 
@@ -461,6 +581,7 @@ def resolve_character_dice_checks(
     active_speaker_id: str | None = None,
     rng: random.Random | None = None,
     gate_specs: Mapping[str, CharacterCheckSpec] | None = None,
+    remote_characters: Sequence[CharacterRecord] = (),
 ) -> dict[str, DiceRollResult]:
     """Resolve individual d20 checks for characters present in active location."""
     if dice_mode == "disabled":
@@ -505,6 +626,7 @@ def resolve_character_dice_checks(
             effective_speaker_id=effective_speaker_id,
             manual_override=manual_override,
             rng=rng,
+            remote_characters=remote_characters,
         )
 
     for char in present_characters:
@@ -544,6 +666,13 @@ def resolve_character_dice_checks(
             rng=rng,
         )
 
+    _resolve_explicit_remote_checks(
+        remote_characters,
+        results,
+        spec_by_char=spec_by_char,
+        manual_override=manual_override if not present_characters else None,
+        rng=rng,
+    )
     return results
 
 

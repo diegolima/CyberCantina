@@ -44,6 +44,10 @@ from app.engine.char_agent.agent import (
     heuristic_character_agent_delta,
     run_character_post_turn_agent,
 )
+from app.engine.char_agent.remote_comms import (
+    heuristic_remote_character_agent_delta,
+    run_remote_character_post_turn_agent,
+)
 
 __all__ = [
     "logger",
@@ -75,5 +79,7 @@ __all__ = [
     "arbitrate_inventory_disputes",
     "_extract_scoped_heuristic_inventory",
     "heuristic_character_agent_delta",
+    "heuristic_remote_character_agent_delta",
     "run_character_post_turn_agent",
+    "run_remote_character_post_turn_agent",
 ]

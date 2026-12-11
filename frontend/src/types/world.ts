@@ -10,6 +10,8 @@ export interface WorldGlobalRules {
   auto_spawn_props_on_search_crit?: boolean;
   auto_extract_party_routines?: boolean;
   auto_extract_appointments?: boolean;
+  remote_comms_enabled?: boolean;
+  remote_comms_medium?: string;
 }
 
 export interface LocationProp {

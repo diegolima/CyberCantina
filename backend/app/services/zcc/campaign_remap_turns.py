@@ -35,6 +35,10 @@ def _remap_pre_turn_json(raw_json: Any, id_remap: dict[str, str]) -> str:
         out["active_speaker_id"] = _remap_id(out["active_speaker_id"], id_remap)
     if isinstance(out.get("speaker_order"), list):
         out["speaker_order"] = [_remap_id(cid, id_remap) for cid in out["speaker_order"]]
+    if isinstance(out.get("remote_comms_character_ids"), list):
+        out["remote_comms_character_ids"] = [
+            _remap_id(cid, id_remap) for cid in out["remote_comms_character_ids"]
+        ]
     if isinstance(out.get("character_checks"), list):
         out["character_checks"] = _remap_list_items_field(
             out["character_checks"], "character_id", id_remap
@@ -168,6 +172,10 @@ def _remap_post_turn_json(raw_json: Any, id_remap: dict[str, str]) -> Any:
     if isinstance(out.get("character_names"), dict):
         out["character_names"] = {
             str(_remap_id(k, id_remap)): v for k, v in out["character_names"].items()
+        }
+    if isinstance(out.get("remote_comms_recaps"), dict):
+        out["remote_comms_recaps"] = {
+            str(_remap_id(k, id_remap)): v for k, v in out["remote_comms_recaps"].items()
         }
     if isinstance(out.get("compacted_character_ids"), list):
         out["compacted_character_ids"] = [

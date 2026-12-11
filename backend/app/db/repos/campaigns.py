@@ -263,15 +263,10 @@ class CampaignsMixin:
                 "Character Greeting requires the focused character to start in the same location as the player."
             )
         effective_narrative_voice = narrative_voice or resolve_default_narrative_voice(len(all_char_ids), effective_start_focus)
-        rules = world.global_rules
-        camp_world_settings = CampaignWorldSettings(
-            describe_on_first_visit=getattr(rules, "describe_on_first_visit", True),
-            auto_spawn_props_on_search_crit=getattr(rules, "auto_spawn_props_on_search_crit", False),
-            auto_extract_party_routines=getattr(rules, "auto_extract_party_routines", False),
-            auto_extract_appointments=getattr(rules, "auto_extract_appointments", False),
-            narrative_voice=effective_narrative_voice,
-            prose_auto_guidance_enabled=True,
-            prose_auto_sensitivity="gentle",
+        from app.db.repos.campaign_defaults import build_initial_campaign_world_settings
+
+        camp_world_settings = build_initial_campaign_world_settings(
+            world.global_rules, effective_narrative_voice
         )
 
         conn = self._connect()

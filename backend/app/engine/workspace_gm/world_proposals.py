@@ -38,6 +38,7 @@ _GLOBAL_RULE_STRING_FIELDS: dict[str, tuple[str, str]] = {
     "global_rules.setting_overview": ("Setting Overview", "multiline"),
     "global_rules.tech_or_magic_rules": ("Tech / Magic Rules", "multiline"),
     "global_rules.starting_timestamp": ("Starting World Timestamp", "string"),
+    "global_rules.remote_comms_medium": ("Remote Comms Medium", "string"),
 }
 
 _GLOBAL_RULE_BOOL_FIELDS: dict[str, str] = {
@@ -45,6 +46,7 @@ _GLOBAL_RULE_BOOL_FIELDS: dict[str, str] = {
     "global_rules.auto_spawn_props_on_search_crit": "Auto-Spawn Props on Search Crit",
     "global_rules.auto_extract_party_routines": "Auto-Extract Party Routines",
     "global_rules.auto_extract_appointments": "Auto-Extract Appointments",
+    "global_rules.remote_comms_enabled": "Remote Comms Enabled",
 }
 
 _LOCATION_SCALAR_FIELDS: dict[str, tuple[str, str]] = {
@@ -413,6 +415,8 @@ def _build_world_scalar_change(
         clean = sanitize_character_markup(str(value or ""), single_line=(vk == "string"))
         if vk == "string":
             clean = clean.strip()
+        if subkey == "remote_comms_medium":
+            clean = clean[:60].strip()
         if subkey in ("genre", "setting_overview") and not clean:
             raise ProposalValidationError(f"'{label}' cannot be empty.")
         if clean == before_val:

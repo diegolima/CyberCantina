@@ -19,11 +19,15 @@ export interface WorldInspectorSettingsTabProps {
   campaignAutoSpawnOnSearchCrit: boolean;
   campaignAutoExtractPartyRoutines: boolean;
   campaignAutoExtractAppointments?: boolean;
+  campaignRemoteCommsEnabled?: boolean;
+  campaignRemoteCommsMedium?: string;
   campaignUnlockLore: boolean;
   onChangeCampaignDescribeFirstVisit: (val: boolean) => void;
   onChangeCampaignAutoSpawnOnSearchCrit: (val: boolean) => void;
   onChangeCampaignAutoExtractPartyRoutines: (val: boolean) => void;
   onChangeCampaignAutoExtractAppointments?: (val: boolean) => void;
+  onChangeCampaignRemoteCommsEnabled?: (val: boolean) => void;
+  onChangeCampaignRemoteCommsMedium?: (val: string) => void;
   onChangeGlobalRules: (rules: WorldGlobalRules) => void;
   onToggleUnlockLore: (val: boolean) => Promise<void>;
   onMarkDirty: () => void;
@@ -46,11 +50,15 @@ export const WorldInspectorSettingsTab: React.FC<
   campaignAutoSpawnOnSearchCrit,
   campaignAutoExtractPartyRoutines,
   campaignAutoExtractAppointments = false,
+  campaignRemoteCommsEnabled = true,
+  campaignRemoteCommsMedium = "",
   campaignUnlockLore,
   onChangeCampaignDescribeFirstVisit,
   onChangeCampaignAutoSpawnOnSearchCrit,
   onChangeCampaignAutoExtractPartyRoutines,
   onChangeCampaignAutoExtractAppointments,
+  onChangeCampaignRemoteCommsEnabled,
+  onChangeCampaignRemoteCommsMedium,
   onChangeGlobalRules,
   onToggleUnlockLore,
   onMarkDirty,
@@ -347,6 +355,112 @@ export const WorldInspectorSettingsTab: React.FC<
         </span>
       </div>
     </label>
+
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
+        background: "var(--bg-card)",
+        border: "1px solid var(--border-subtle)",
+        borderRadius: 8,
+        padding: "12px 14px",
+        opacity: isCampaignMode && isMutatingLocked ? 0.6 : 1,
+      }}
+    >
+      <label
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 10,
+          cursor: isCampaignMode && isMutatingLocked ? "not-allowed" : "pointer",
+        }}
+      >
+        <input
+          type="checkbox"
+          style={{ marginTop: 3 }}
+          disabled={isCampaignMode && isMutatingLocked}
+          checked={
+            isCampaignMode
+              ? campaignRemoteCommsEnabled
+              : (globalRules.remote_comms_enabled ?? true)
+          }
+          onChange={(e) => {
+            const nextVal = e.target.checked;
+            if (isCampaignMode) {
+              onChangeCampaignRemoteCommsEnabled?.(nextVal);
+            } else {
+              onChangeGlobalRules({
+                ...globalRules,
+                remote_comms_enabled: nextVal,
+              });
+            }
+            onMarkDirty();
+          }}
+        />
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span
+            style={{
+              fontWeight: 600,
+              fontSize: "0.85rem",
+              color: "var(--text-primary)",
+            }}
+          >
+            Remote Comms (@Character off-site calls)
+          </span>
+          <span
+            style={{
+              fontSize: "0.76rem",
+              color: "var(--text-secondary)",
+              lineHeight: 1.45,
+            }}
+          >
+            Enabled by default. Allows contacting off-site or traveling characters via @Name: for isolated comms-channel cognition, prose replies, social rolls, memories, and scheduled calls without moving them into the room. Turn off for pre-radio/unwired worlds.
+          </span>
+        </div>
+      </label>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, paddingLeft: 24 }}>
+        <label
+          htmlFor="world-remote-comms-medium"
+          style={{
+            fontSize: "0.78rem",
+            fontWeight: 600,
+            color: "var(--text-secondary)",
+          }}
+        >
+          Comms Medium Label (optional, max 60 chars)
+        </label>
+        <input
+          id="world-remote-comms-medium"
+          type="text"
+          maxLength={60}
+          disabled={
+            (isCampaignMode && isMutatingLocked) ||
+            !(isCampaignMode
+              ? campaignRemoteCommsEnabled
+              : (globalRules.remote_comms_enabled ?? true))
+          }
+          placeholder="e.g. encrypted commlink, brass speaking-tube, sending stone"
+          value={
+            isCampaignMode
+              ? campaignRemoteCommsMedium
+              : (globalRules.remote_comms_medium ?? "")
+          }
+          onChange={(e) => {
+            const nextMedium = e.target.value.slice(0, 60);
+            if (isCampaignMode) {
+              onChangeCampaignRemoteCommsMedium?.(nextMedium);
+            } else {
+              onChangeGlobalRules({
+                ...globalRules,
+                remote_comms_medium: nextMedium,
+              });
+            }
+            onMarkDirty();
+          }}
+        />
+      </div>
+    </div>
 
     <label
       style={{

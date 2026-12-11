@@ -58,6 +58,7 @@ from app.schemas.turn.post_turn_deltas import (
     ArbitrationRulingRecord,
     InventoryArbitrationResult,
     PostTurnStateDelta,
+    build_remote_character_agent_json_schema,
 )
 from app.schemas.turn.progress_and_episodes import (
     CharacterSpotlightRole,
@@ -141,6 +142,7 @@ __all__ = [
     "ArbitrationRulingRecord",
     "InventoryArbitrationResult",
     "PostTurnStateDelta",
+    "build_remote_character_agent_json_schema",
     "CharacterSpotlightRole",
     "Phase3RosterEntry",
     "Phase3ProgressEvent",

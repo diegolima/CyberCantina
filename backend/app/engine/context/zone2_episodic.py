@@ -11,7 +11,6 @@ from app.db.vector_store import (
 from app.engine.mentions import (
     DecomposedUserMessage,
     build_full_whisper_roster,
-    filter_user_message_for_character,
     sanitize_history_for_episodic_summary,
 )
 from app.engine.world_clock import describe_world_timestamp
@@ -48,11 +47,16 @@ from dataclasses import (
     field,
 )
 
+from app.engine.context.prompt_blocks import (
+    format_turn_exchange_for_character,
+    select_best_chunk_turn_match,
+)
 from app.engine.context.lore_scope import (
     did_character_witness_chunk,
     did_character_witness_turn,
     estimate_messages_tokens,
     estimate_text_tokens,
+    was_character_present_on_turn,
 )
 from app.engine.context.zone1_static import DiscoveredPersonaView
 
@@ -87,6 +91,8 @@ class TurnContextBundle:
     narrative_voice: NarrativeVoice = "first_person"
     recent_arrivals_cue: str = ""
     non_secret_reachable_location_ids: set[str] | None = None
+    remote_comms_characters: list[CharacterRecord] = field(default_factory=list)
+    remote_comms_medium: str = ""
 
 
 def _chunk_synopsis_fallback(chunk: EpisodicChunkRecord) -> str:
@@ -581,14 +587,15 @@ def build_cognition_recent_turns_tail(
 
     lines: list[str] = []
     for t in witnessed_recent:
-        vis_user = filter_user_message_for_character(
-            t.user_message,
+        vis_user, raw_body, speaker_label, _is_rem_mixed = format_turn_exchange_for_character(
+            t,
             target_character_id=character_id,
-            campaign_characters=whisper_roster,
+            whisper_roster=whisper_roster,
+            character_name_map=name_lookup,
+            was_present_fn=was_character_present_on_turn,
         )
         u_clean = " ".join(vis_user.replace("\r", " ").replace("\n", " ").split()).strip()[:120]
-        p_clean = " ".join((t.raw_prose or "").replace("\r", " ").replace("\n", " ").split()).strip()[:160]
-        speaker_label = name_lookup.get(t.actor_id, t.actor_id)
+        p_clean = " ".join(raw_body.replace("\r", " ").replace("\n", " ").split()).strip()[:160]
         if t.depth_index == 0 and t.user_message == "[Scene Start]":
             lines.append(f"  - [Turn 0 Opening]: {speaker_label}: \"{p_clean}\"")
         else:
@@ -602,6 +609,9 @@ def build_cognition_recent_turns_tail(
 
 
 _build_full_whisper_roster = build_full_whisper_roster
+
+
+_select_best_chunk_turn_match = select_best_chunk_turn_match
 
 
 def elevate_compacted_episode_turns(
@@ -664,17 +674,31 @@ def elevate_compacted_episode_turns(
             return t.user_message
         if target_character_id is None:
             return sanitize_history_for_episodic_summary(t.user_message, whisper_roster)
-        return filter_user_message_for_character(
-            t.user_message,
+        vis_u, _p, _lbl, _mixed = format_turn_exchange_for_character(
+            t,
             target_character_id=target_character_id,
-            campaign_characters=whisper_roster,
+            whisper_roster=whisper_roster,
+            character_name_map=name_lookup,
+            was_present_fn=was_character_present_on_turn,
         )
+        return vis_u
 
     def _format_clean_exchange(t: TurnNodeRecord) -> tuple[str, str, str]:
-        vis_u = _visible_user_text(t)
+        if is_narrator or target_character_id is None:
+            vis_u = _visible_user_text(t)
+            u_clean = " ".join(vis_u.replace("\r", " ").replace("\n", " ").split()).strip()[:max_user_chars]
+            p_clean = " ".join(t.raw_prose.replace("\r", " ").replace("\n", " ").split()).strip()[:max_prose_chars]
+            speaker_label = name_lookup.get(t.actor_id, t.actor_id)
+            return u_clean, p_clean, speaker_label
+        vis_u, raw_body, speaker_label, _mixed = format_turn_exchange_for_character(
+            t,
+            target_character_id=target_character_id,
+            whisper_roster=whisper_roster,
+            character_name_map=name_lookup,
+            was_present_fn=was_character_present_on_turn,
+        )
         u_clean = " ".join(vis_u.replace("\r", " ").replace("\n", " ").split()).strip()[:max_user_chars]
-        p_clean = " ".join(t.raw_prose.replace("\r", " ").replace("\n", " ").split()).strip()[:max_prose_chars]
-        speaker_label = name_lookup.get(t.actor_id, t.actor_id)
+        p_clean = " ".join(raw_body.replace("\r", " ").replace("\n", " ").split()).strip()[:max_prose_chars]
         return u_clean, p_clean, speaker_label
 
     elevated_list: list[RecalledMemoryItem] = []
@@ -714,41 +738,21 @@ def elevate_compacted_episode_turns(
             continue
 
         chunk = chunks_by_id[item.id]
-        chunk_turns = [
-            t
-            for t in branch_turns
-            if chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
-            and t.id not in active_wm_ids
-            and (
-                is_narrator
-                or target_character_id is None
-                or did_character_witness_turn(t, target_character_id, join_meta)
-            )
-        ]
-        if not chunk_turns:
+        best_turn = _select_best_chunk_turn_match(
+            chunk=chunk,
+            branch_turns=branch_turns,
+            active_wm_ids=active_wm_ids,
+            is_narrator=is_narrator,
+            target_character_id=target_character_id,
+            join_meta=join_meta,
+            visible_user_fn=_visible_user_text,
+            entity_phrases=entity_phrases,
+            token_weights=token_weights,
+            did_witness_fn=did_character_witness_turn,
+        )
+        if best_turn is None:
             elevated_list.append(item)
             continue
-
-        scored_turns: list[tuple[float, TurnNodeRecord]] = []
-        for t in chunk_turns:
-            vis_user = _visible_user_text(t)
-            combined_txt = f"{vis_user} {t.raw_prose}".lower()
-            t_score = 0.0
-            for ent in entity_phrases:
-                if ent and ent in combined_txt:
-                    t_score += 2.0
-            for tok, w in token_weights.items():
-                if tok in combined_txt:
-                    t_score += w
-            if t_score > 0.0:
-                scored_turns.append((t_score, t))
-
-        if not scored_turns:
-            elevated_list.append(item)
-            continue
-
-        scored_turns.sort(key=lambda pair: (pair[0], pair[1].depth_index), reverse=True)
-        best_turn = scored_turns[0][1]
         u_clean, p_clean, speaker_label = _format_clean_exchange(best_turn)
         if not u_clean and not p_clean:
             elevated_list.append(item)

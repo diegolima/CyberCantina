@@ -305,6 +305,8 @@ class CampaignWorldSettingsPatchRequest(BaseModel):
     auto_spawn_props_on_search_crit: bool | None = None
     auto_extract_party_routines: bool | None = None
     auto_extract_appointments: bool | None = None
+    remote_comms_enabled: bool | None = None
+    remote_comms_medium: str | None = Field(default=None, max_length=60)
     routing_mode: CampaignRoutingMode | None = None
     pinned_routing_rule_id: str | None = Field(default=None, max_length=64)
     prose_auto_guidance_enabled: bool | None = None

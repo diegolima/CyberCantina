@@ -77,3 +77,7 @@ from app.engine.char_agent.agent import (  # noqa: F401
     heuristic_character_agent_delta,
     run_character_post_turn_agent,
 )
+from app.engine.char_agent.remote_comms import (  # noqa: F401
+    heuristic_remote_character_agent_delta,
+    run_remote_character_post_turn_agent,
+)

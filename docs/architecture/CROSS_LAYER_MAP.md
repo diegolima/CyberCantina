@@ -432,6 +432,7 @@ erDiagram
 | `backend/app/db/repos/arrival_descriptions.py` | Pure helpers for resolving cosmetic first-visit arrival description cards. |
 | `backend/app/db/repos/auth_users.py` | Users, passkeys, sessions, and per-user model settings persistence. |
 | `backend/app/db/repos/base.py` | Core SQLite connection, media helpers, and vector/provider bindings. |
+| `backend/app/db/repos/campaign_defaults.py` | Initial campaign defaults derived from base WorldGlobalRules. |
 | `backend/app/db/repos/campaign_lore_items/__init__.py` | Campaign item, lore, and location prop repository mixins compatibility facade. |
 | `backend/app/db/repos/campaign_lore_items/items.py` | Campaign character/persona inventory item equip/add/update/remove mixin. |
 | `backend/app/db/repos/campaign_lore_items/lore.py` | Campaign scoped world/location/container lore update mixins. |
@@ -530,6 +531,8 @@ erDiagram
 | `backend/app/engine/char_agent/agent.py` | Heuristic delta extraction and LLM character post-turn state agent. |
 | `backend/app/engine/char_agent/inventory.py` | Permanent item locking, character inventory deltas, and contest arbitration. |
 | `backend/app/engine/char_agent/matching.py` | Item token matching, mood normalization, and relationship stance formatting. |
+| `backend/app/engine/char_agent/prompt_helpers.py` | Extracted Phase 5 character post-turn prompt assembly and invariant helpers. |
+| `backend/app/engine/char_agent/remote_comms.py` | Phase 5 remote_comms post-turn character agent, constrained prompt, and invariant lock. |
 
 #### `app.engine.character_agent`
 
@@ -557,6 +560,7 @@ erDiagram
 | `backend/app/engine/clerk/memories.py` | Heuristic character memory extraction, deduplication, resolution, and compaction. |
 | `backend/app/engine/clerk/objectives.py` | Post-turn character Arc Objective transition guardrails. |
 | `backend/app/engine/clerk/pipeline.py` | Phase 5 async post-turn clerk orchestrator and passive bystander fast-pathing. |
+| `backend/app/engine/clerk/remote_comms.py` | Phase 5 clerk helpers for dispatching and reconciling remote_comms participants. |
 | `backend/app/engine/clerk/spatial_improviser.py` | Phase 5 Stage 0 Step 2: conditional location hydration and mismatch disambiguation. |
 | `backend/app/engine/clerk/stage0_dispatch.py` | Phase 5 clerk Stage 0: turn setup, prompt assembly, and parallel/sequential LLM dispatch. |
 | `backend/app/engine/clerk/stage1_spatial.py` | Phase 5 clerk Stage 1: spatial transition resolution, duplicate-name guard, and geometry clamping. |
@@ -578,6 +582,8 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/cognition/__init__.py` | Phase 3 Character Cognition & Hidden Thought Generation package. |
 | `backend/app/engine/cognition/heuristics.py` | Offline heuristic cognition fallback and episodic memory recall selection. |
+| `backend/app/engine/cognition/prompt_sections.py` | Extracted Phase 3 cognition prompt-section and post-processing helpers. |
+| `backend/app/engine/cognition/remote_comms.py` | Phase 3 remote_comms cognition prompt builder, LLM runner, and heuristic fallback. |
 | `backend/app/engine/cognition/runner.py` | Phase 3 character cognition LLM execution and multi-actor orchestration. |
 | `backend/app/engine/cognition/xml_parser.py` | Cognition XML parsing, feeling attribute extraction, and text sanitization. |
 
@@ -589,6 +595,8 @@ erDiagram
 | `backend/app/engine/context/assembler.py` | Phase 2 turn context resolver and 4-zone prompt message assembler. |
 | `backend/app/engine/context/item_lore.py` | Triggered NPC and player persona item mini-lore and linked World Artifact injection. |
 | `backend/app/engine/context/lore_scope.py` | Token budget estimation, actor context ceilings, working windows, container chains, and lore scoping. |
+| `backend/app/engine/context/prompt_blocks.py` | Extracted Zone 2/3/4 and container-chain prompt formatting helpers. |
+| `backend/app/engine/context/remote_comms.py` | Phase 2 remote_comms resolution, isolated recall, transit grounding, and Zone 4 rendering. |
 | `backend/app/engine/context/zone1_static.py` | Zone 1 KV-cached static system prompt assembly and discovered-persona views. |
 | `backend/app/engine/context/zone2_episodic.py` | Zone 2 LOD episodic memory rendering, vector recall packing, and compacted turn elevation. |
 | `backend/app/engine/context/zone4_ephemeral.py` | Zone 4 ephemeral tail frame and elapsed snapshot state projection. |
@@ -1610,6 +1618,7 @@ erDiagram
 | `frontend/src/utils/themeContrast.ts` |
 | `frontend/src/utils/themeRuntime.ts` |
 | `frontend/src/utils/turnDelta.ts` |
+| `frontend/src/utils/turnStreamProgress.ts` |
 | `frontend/src/utils/turnSubmitPayload.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
 | `frontend/src/utils/visualViewport.ts` |

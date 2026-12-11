@@ -198,10 +198,17 @@ export function parseWhisperContent(content: string): { speech: string[]; sensor
   return { speech: speeches, sensory };
 }
 
+export const MAX_REMOTE_COMMS_TARGETS_PER_TURN = 3;
+
+export interface DecomposeClientUserMessageOptions {
+  allowRemote?: boolean;
+}
+
 export function decomposeClientUserMessage(
   rawText: string,
   characters: CharacterRecord[],
-  presentCharacterIds?: string[]
+  presentCharacterIds?: string[],
+  options?: DecomposeClientUserMessageOptions
 ): DecomposedUserMessage {
   if (!rawText || !rawText.trim()) {
     return {
@@ -252,9 +259,15 @@ export function decomposeClientUserMessage(
       }
       const targetChar = charLookup[candName];
       if (targetChar) {
+        const isLocal = presentSet.has(targetChar.id);
+        const allowRemote = options?.allowRemote ?? true;
+        if (!isLocal && !allowRemote) {
+          publicLines.push(rawLine);
+          continue;
+        }
         const content = match[2];
         const { speech, sensory } = parseWhisperContent(content);
-        const scope: MentionTargetScope = presentSet.has(targetChar.id) ? "local" : "remote";
+        const scope: MentionTargetScope = isLocal ? "local" : "remote";
 
         if (!whispersDict[targetChar.id]) {
           whispersDict[targetChar.id] = {

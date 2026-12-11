@@ -138,6 +138,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                       bundle.character_records?.[cid]?.name ||
                       (cid === character.id ? character.name : null);
                     const label = charName && charName !== "Narrator" ? `${charName}: ` : "";
+                    const isRemoteRoll = Boolean(
+                      liveStream.preTurn?.remote_comms_character_ids?.includes(cid)
+                    );
                     return (
                       <span
                         key={cid}
@@ -148,6 +151,11 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                         {label}{r.skill_or_approach}: d20({r.d20_raw})
                         {r.modifier >= 0 ? `+${r.modifier}` : r.modifier} ={" "}
                         {r.total} vs DC {r.difficulty_class} [{r.outcome_tier}]
+                        {isRemoteRoll && (
+                          <span className="mention-badge-remote" style={{ marginLeft: 4 }}>
+                            Remote
+                          </span>
+                        )}
                       </span>
                     );
                   });
@@ -170,6 +178,19 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                 }
                 return null;
               })()}
+              {(liveStream.preTurn?.remote_comms_overflow_names?.length ?? 0) > 0 && (
+                <span
+                  className="badge"
+                  title="Only up to 3 remote comms targets can be reached per turn."
+                  style={{
+                    borderColor: "rgba(245, 158, 11, 0.4)",
+                    color: "var(--accent-amber)",
+                  }}
+                >
+                  Remote cap (3): skipped{" "}
+                  {liveStream.preTurn?.remote_comms_overflow_names?.join(", ")}
+                </span>
+              )}
             </div>
 
             {phase3Progress &&
@@ -240,6 +261,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                             (Primary)
                           </span>
                         )}
+                        {item.role === "remote_comms" && (
+                          <span className="mention-badge-remote">Remote</span>
+                        )}
                       </button>
                     );
                   })}
@@ -247,7 +271,10 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
               )}
 
             {(() => {
-              if (isSoloStream) {
+              const hasLiveRemoteOrMulti = Boolean(
+                phase3Progress && phase3Progress.orderedCharacterIds.length > 0
+              );
+              if (isSoloStream && !hasLiveRemoteOrMulti) {
                 return null;
               }
               const liveCharIds =
@@ -255,10 +282,12 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                   ? phase3Progress.orderedCharacterIds
                   : [character.id];
               const liveSelectedId =
-                selectedLiveCognitionCharId ??
-                (liveCharIds.includes(character.id)
+                selectedLiveCognitionCharId &&
+                liveCharIds.includes(selectedLiveCognitionCharId)
+                  ? selectedLiveCognitionCharId
+                  : liveCharIds.includes(character.id)
                   ? character.id
-                  : liveCharIds[0]);
+                  : liveCharIds[0];
               const activeLiveAgent = phase3Progress?.agents[liveSelectedId];
               const activeLiveCog =
                 activeLiveAgent?.cognition ??
@@ -305,7 +334,12 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                         ? `${activeLiveName} Inner Cognition (Skipped by Model)`
                         : liveCharIds.length > 1
                         ? `${activeLiveName} Inner Cognition (Recall → Feel → Want → Plan)`
+                        : activeLiveAgent?.role === "remote_comms"
+                        ? `${activeLiveName} Inner Cognition (Remote Comms)`
                         : "Streaming <cognition>..."}
+                      {activeLiveAgent?.role === "remote_comms" && (
+                        <span className="mention-badge-remote">Remote</span>
+                      )}
                     </span>
                     {liveSkipped && (
                       <span className="cognition-skipped-pill">
@@ -346,6 +380,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                               >
                                 (Speaker)
                               </span>
+                            )}
+                            {a?.role === "remote_comms" && (
+                              <span className="mention-badge-remote">Remote</span>
                             )}
                           </button>
                         );

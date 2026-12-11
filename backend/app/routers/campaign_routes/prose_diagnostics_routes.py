@@ -119,6 +119,16 @@ def apply_campaign_world_settings_patch(
             if req.auto_extract_appointments is not None
             else existing.auto_extract_appointments
         ),
+        remote_comms_enabled=(
+            req.remote_comms_enabled
+            if req.remote_comms_enabled is not None
+            else existing.remote_comms_enabled
+        ),
+        remote_comms_medium=(
+            req.remote_comms_medium
+            if req.remote_comms_medium is not None
+            else existing.remote_comms_medium
+        ),
         narrative_voice=existing.narrative_voice,
         routing_mode=next_routing_mode,
         pinned_routing_rule_id=next_pinned_rule_id,

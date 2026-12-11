@@ -345,7 +345,7 @@ async def _extract_auto_appointments_from_dialogue(
     if not (
         ctx.world_rec is not None
         and not ctx.is_narrator_turn
-        and len(ctx.scene_characters) > 0
+        and (len(ctx.scene_characters) > 0 or len(ctx.remote_comms_characters) > 0)
         and is_world_clock_parseable(ctx.new_timestamp)
     ):
         return
@@ -369,7 +369,11 @@ async def _extract_auto_appointments_from_dialogue(
         if st is None or st.current_location_id != ctx.new_location_id:
             continue
         co_present_chars.append(ch)
-    if not co_present_chars and not co_present_npc_parties:
+    co_present_id_set = {c.id for c in co_present_chars}
+    remote_chars = [
+        rc for rc in ctx.remote_comms_characters if rc.id not in co_present_id_set
+    ]
+    if not co_present_chars and not co_present_npc_parties and not remote_chars:
         return
 
     has_co_present_ongoing = any(
@@ -415,6 +419,7 @@ async def _extract_auto_appointments_from_dialogue(
         "end_only": end_only,
         "known_characters": list(ctx.known_participants),
         "all_parties": parties,
+        "remote_comms_characters": remote_chars,
     }
     if ctx.appointment_extractor_prompt_template is not None:
         optional_kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template

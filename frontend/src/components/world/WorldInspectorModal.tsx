@@ -296,6 +296,8 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             campaignAutoSpawnOnSearchCrit={s.campaignAutoSpawnOnSearchCrit}
             campaignAutoExtractPartyRoutines={s.campaignAutoExtractPartyRoutines}
             campaignAutoExtractAppointments={s.campaignAutoExtractAppointments}
+            campaignRemoteCommsEnabled={s.campaignRemoteCommsEnabled}
+            campaignRemoteCommsMedium={s.campaignRemoteCommsMedium}
             campaignUnlockLore={s.campaignUnlockLore}
             onChangeCampaignDescribeFirstVisit={s.setCampaignDescribeFirstVisit}
             onChangeCampaignAutoSpawnOnSearchCrit={s.setCampaignAutoSpawnOnSearchCrit}
@@ -305,6 +307,8 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onChangeCampaignAutoExtractAppointments={
               s.setCampaignAutoExtractAppointments
             }
+            onChangeCampaignRemoteCommsEnabled={s.setCampaignRemoteCommsEnabled}
+            onChangeCampaignRemoteCommsMedium={s.setCampaignRemoteCommsMedium}
             onChangeGlobalRules={s.setGlobalRules}
             onToggleUnlockLore={s.handleToggleUnlockLore}
             onMarkDirty={s.markDirty}

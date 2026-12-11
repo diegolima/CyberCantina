@@ -203,6 +203,14 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
                       {(pill.status === "completed" || pill.status === "failed") &&
                         (pill.isClerkPill ? <Globe size={10} /> : <Bot size={10} />)}
                       <span>{pill.label}</span>
+                      {!pill.isClerkPill && pill.channel === "remote_comms" && (
+                        <span
+                          className="mention-badge-remote"
+                          style={{ padding: "0 5px", fontSize: "0.58rem" }}
+                        >
+                          Remote
+                        </span>
+                      )}
                       {pill.status === "completed" && pill.mutations > 0 && (
                         <span className="agent-pill-count">{pill.mutations}</span>
                       )}

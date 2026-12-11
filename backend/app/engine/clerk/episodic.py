@@ -14,7 +14,7 @@ from app.engine.mentions import (
     build_full_whisper_roster,
     sanitize_history_for_episodic_summary,
 )
-from app.engine.phase2_context import did_character_witness_turn
+from app.engine.phase2_context import did_character_witness_turn_physically
 from app.prompts import (
     get_default_prompt,
     render_template,
@@ -77,7 +77,7 @@ def compute_episodic_chunk_witnesses(
             and chunk_start_depth < jm.witness_from_depth
         ):
             continue
-        if any(did_character_witness_turn(t, cid, jm) for t in turns):
+        if any(did_character_witness_turn_physically(t, cid, jm) for t in turns):
             witnesses.append(cid)
     return witnesses
 

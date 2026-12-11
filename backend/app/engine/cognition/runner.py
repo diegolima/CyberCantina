@@ -18,7 +18,6 @@ from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.engine.telemetry import telemetry_phase_scope
 from app.engine.mentions import (
     CharacterWhisper,
-    decompose_user_message,
 )
 from app.engine.parties import (
     find_member_party,
@@ -49,7 +48,7 @@ from app.schemas.character import (
     CognitionBlock,
     format_item_names,
 )
-from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import PartyRecord
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.physical import format_physical_state_prompt_value
 from app.schemas.turn import (
@@ -72,12 +71,17 @@ from app.schemas.world import (
 
 from app.engine.cognition.heuristics import (
     PriorCognitionCue,
-    compute_heuristic_party_invite_decision,
     heuristic_character_cognition,
     select_cognition_recalled_items,
 )
+from app.engine.cognition.prompt_sections import (
+    post_process_cognition_block,
+)
+from app.engine.cognition.remote_comms import (
+    execute_remote_cognition_entry,
+    prepare_phase3_roster_and_decomp,
+)
 from app.engine.cognition.xml_parser import (
-    _format_cognition_bullets,
     _sanitize_cognition_text,
     logger,
 )
@@ -130,6 +134,7 @@ async def run_character_cognition_agent(
     non_secret_reachable_location_ids: set[str] | None = None,
     leader_excusing_self: bool = False,
     leader_excuse_eligible: bool = False,
+    overheard_remote_speech: str = "",
 ) -> CognitionBlock:
     """Execute a single character subconscious cognition agent turn."""
     template = system_prompt_template or get_default_prompt(
@@ -533,11 +538,17 @@ async def run_character_cognition_agent(
             )
     directed_block = ("\n\n" + "\n\n".join(directed_sections)) if directed_sections else ""
 
+    overheard_block = (
+        f"\n\n{overheard_remote_speech.strip()}"
+        if overheard_remote_speech and overheard_remote_speech.strip()
+        else ""
+    )
     user_prompt += (
         f"{party_ctx_block}"
         f"{arrivals_ctx_block}"
         f"Shared Scene Action (Observed by everyone in the room):\n"
         f"\"{eff_public}\""
+        f"{overheard_block}"
         f"{directed_block}"
     )
 
@@ -576,7 +587,6 @@ async def run_character_cognition_agent(
     from app.engine.choices import (
         build_directed_cognition_schema,
         build_undirected_cognition_schema,
-        coerce_choice_compliance,
     )
     if choice_resolution:
         eff_schema = build_directed_cognition_schema(
@@ -605,74 +615,21 @@ async def run_character_cognition_agent(
         resolved_loc_name = _resolve_location_name(
             previous_state.current_location_id, active_location, world
         )
-        cog.recall = _sanitize_cognition_text(
-            cog.recall,
-            field_type="recall",
-            location_id=active_location.id,
-            location_name=resolved_loc_name,
+        return post_process_cognition_block(
+            cog,
+            character=character,
+            previous_state=previous_state,
+            active_location=active_location,
+            resolved_loc_name=resolved_loc_name,
+            clean_prev_want=clean_prev_want,
+            clean_prev_plan=clean_prev_plan,
+            choice_resolution=choice_resolution,
+            char_roll=char_roll,
+            travel_intent_enum=travel_intent_enum,
+            include_party_invite=include_party_invite,
+            eff_parties=eff_parties,
+            pre_turn=pre_turn,
         )
-        cog.recall = _format_cognition_bullets(cog.recall, max_bullets=3, max_words_per_bullet=12)
-
-        cog.want = _sanitize_cognition_text(
-            cog.want,
-            field_type="want",
-            location_id=active_location.id,
-            location_name=resolved_loc_name,
-        )
-        if not cog.want:
-            cog.want = clean_prev_want
-
-        cog.plan = _sanitize_cognition_text(
-            cog.plan,
-            field_type="plan",
-            location_id=active_location.id,
-            location_name=resolved_loc_name,
-        )
-        if not cog.plan:
-            cog.plan = clean_prev_plan
-        cog.plan = _format_cognition_bullets(cog.plan, max_bullets=3, max_words_per_bullet=25)
-
-        val_match = re.search(r"valence:\s*([+-]?\d+(?:\.\d+)?)", cog.feeling, flags=re.I)
-        ar_match = re.search(r"arousal:\s*([+-]?\d+(?:\.\d+)?)", cog.feeling, flags=re.I)
-        if val_match and cog.valence == 0.0:
-            try:
-                cog.valence = max(-1.0, min(1.0, float(val_match.group(1))))
-            except ValueError:
-                pass
-        if ar_match and cog.arousal == 0.5:
-            try:
-                cog.arousal = max(0.0, min(1.0, float(ar_match.group(1))))
-            except ValueError:
-                pass
-        cog.feeling = re.sub(r"\s*\(Valence:.*?\)", "", cog.feeling, flags=re.I).strip()
-        cog.feeling = re.sub(r"^(?:<feeling[^>]*>|feeling>|\[feeling\])\s*", "", cog.feeling, flags=re.I)
-        cog.feeling = re.sub(r"</feeling>$", "", cog.feeling, flags=re.I).strip()
-
-        if not cog.feeling or cog.feeling.strip().lower() in ("neutral", "calibrating..."):
-            cog.feeling = previous_state.mood_label or "Observant and measured."
-
-        if choice_resolution:
-            cog = coerce_choice_compliance(cog, choice_resolution, previous_state)
-
-        if char_roll and not cog.roll_outcome_tier:
-            cog.roll_outcome_tier = char_roll.outcome_tier
-
-        if not travel_intent_enum or cog.travel_intent not in travel_intent_enum:
-            cog.travel_intent = "default"
-
-        if not include_party_invite:
-            cog.party_invite_decision = None
-        elif cog.party_invite_decision not in ("accept", "refuse"):
-            cog.party_invite_decision = compute_heuristic_party_invite_decision(
-                character=character,
-                previous_state=previous_state,
-                pre_turn=pre_turn,
-                active_parties=eff_parties,
-                active_location_id=active_location.id,
-            )
-
-        cog.skipped = False
-        return cog
     except ContentFilterBlockedError:
         raise
     except Exception as exc:
@@ -713,7 +670,8 @@ async def run_phase3_multi_cognition(
     Dispatches character cognition agents sequentially or in parallel,
     emitting real-time lifecycle SSE events.
     """
-    if context.is_narrator or not context.present_characters:
+    remote_chars = list(getattr(context, "remote_comms_characters", ()) or ())
+    if context.is_narrator or (not context.present_characters and not remote_chars):
         if on_progress:
             await on_progress(
                 Phase3ProgressEvent(
@@ -732,76 +690,9 @@ async def run_phase3_multi_cognition(
             )
         return {}
 
-    primary_id = context.pre_turn.active_speaker_id or context.present_characters[0].id
-    from app.engine.choices import cognition_dispatch_order
-    choice_target_ids = set(context.pre_turn.choice_resolutions.keys())
-    ordered_characters = cognition_dispatch_order(
-        context.present_characters,
-        primary_id=primary_id,
-        choice_target_ids=choice_target_ids,
+    roster, char_lookup, eligible_excuse_party_ids, decomp, overheard_remote_block = (
+        prepare_phase3_roster_and_decomp(context, remote_chars, dispatch_mode)
     )
-    char_lookup = {c.id: c for c in context.present_characters}
-    eligible_excuse_party_ids: set[str] = set()
-    if context.pre_turn.spatial_intent == "stay" and not context.is_narrator:
-        valid_loc_ids = {loc.id for loc in context.world.locations}
-        wt = context.leaf_turn.world_snapshot.world_timestamp
-        for p in context.active_parties or ():
-            if (
-                USER_PARTY_MEMBER_ID in p.member_ids
-                or p.location_id != context.active_location.id
-            ):
-                continue
-            leader_char = char_lookup.get(p.leader_id)
-            if leader_char is None:
-                continue
-            leader_state = context.all_character_states.get(
-                p.leader_id
-            ) or resolve_character_previous_state(
-                context.branch_turns, leader_char, context.active_location.id
-            )
-            leader_allowed = resolve_character_travel_intent_enum(
-                p.leader_id,
-                context.active_parties or (),
-                context.active_location.id,
-                player_moving=False,
-                is_narrator=context.is_narrator,
-                pre_turn=context.pre_turn,
-                choice_resolution=context.pre_turn.choice_resolutions.get(p.leader_id),
-                character_state=leader_state,
-                world_timestamp=wt,
-                world_edges=context.world.edges,
-                valid_location_ids=valid_loc_ids,
-                non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
-            )
-            if leader_allowed and "excuse_self" in leader_allowed:
-                eligible_excuse_party_ids.add(p.id)
-
-    if dispatch_mode != "parallel" and eligible_excuse_party_ids:
-        char_list = list(ordered_characters)
-        for p in context.active_parties or ():
-            if p.id not in eligible_excuse_party_ids:
-                continue
-            lid = p.leader_id
-            leader_idx = next((idx for idx, c in enumerate(char_list) if c.id == lid), None)
-            if leader_idx is None:
-                continue
-            follower_indices = [
-                idx
-                for idx, c in enumerate(char_list)
-                if c.id in p.member_ids and c.id != lid and c.id not in choice_target_ids
-            ]
-            if follower_indices and min(follower_indices) < leader_idx:
-                leader_obj = char_list.pop(leader_idx)
-                char_list.insert(min(follower_indices), leader_obj)
-        ordered_characters = char_list
-    roster = [
-        Phase3RosterEntry(
-            character_id=c.id,
-            character_name=c.name,
-            role="primary_speaker" if c.id == primary_id else "co_present",
-        )
-        for c in ordered_characters
-    ]
 
     if on_progress:
         await on_progress(
@@ -813,11 +704,6 @@ async def run_phase3_multi_cognition(
         )
 
     results: dict[str, CognitionBlock] = {}
-
-    decomp = getattr(context, "decomposed_message", None)
-    if decomp is None:
-        decomp = decompose_user_message(context.user_message, context.present_characters)
-
     semaphore = asyncio.Semaphore(4)
 
     if dispatch_mode == "parallel":
@@ -825,6 +711,18 @@ async def run_phase3_multi_cognition(
             char = char_lookup.get(entry.character_id)
             if not char:
                 return entry.character_id, CognitionBlock(skipped=True)
+            if entry.role == "remote_comms":
+                async with semaphore:
+                    return await execute_remote_cognition_entry(
+                        context=context,
+                        entry=entry,
+                        character=char,
+                        decomp=decomp,
+                        profile=profile,
+                        cognition_system_template=cognition_system_template,
+                        dispatch_mode=dispatch_mode,
+                        on_progress=on_progress,
+                    )
             if on_progress:
                 await on_progress(
                     Phase3ProgressEvent(
@@ -887,6 +785,7 @@ async def run_phase3_multi_cognition(
                         recent_arrivals_cue=context.recent_arrivals_cue,
                         non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
                         leader_excuse_eligible=l_excuse_eligible,
+                        overheard_remote_speech=overheard_remote_block,
                     )
                 used_fallback = False
             except ContentFilterBlockedError:
@@ -940,6 +839,19 @@ async def run_phase3_multi_cognition(
         for entry in roster:
             char = char_lookup.get(entry.character_id)
             if not char:
+                continue
+            if entry.role == "remote_comms":
+                rcid, rcog = await execute_remote_cognition_entry(
+                    context=context,
+                    entry=entry,
+                    character=char,
+                    decomp=decomp,
+                    profile=profile,
+                    cognition_system_template=cognition_system_template,
+                    dispatch_mode=dispatch_mode,
+                    on_progress=on_progress,
+                )
+                results[rcid] = rcog
                 continue
             if on_progress:
                 await on_progress(
@@ -1014,6 +926,7 @@ async def run_phase3_multi_cognition(
                     non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
                     leader_excusing_self=l_excusing_self,
                     leader_excuse_eligible=l_excuse_eligible,
+                    overheard_remote_speech=overheard_remote_block,
                 )
                 used_fallback = False
             except ContentFilterBlockedError:
@@ -1102,7 +1015,9 @@ async def run_phase3_multi_cognition(
                 event="phase3_complete",
                 dispatch_mode=dispatch_mode,
                 cognitions=results,
-                character_names={c.id: c.name for c in context.present_characters},
+                character_names={
+                    c.id: c.name for c in [*context.present_characters, *remote_chars]
+                },
             )
         )
 

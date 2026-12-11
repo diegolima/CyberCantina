@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from app.engine.affective_engine import (
     compute_provisional_cognition_preview,
-    describe_edge_stance,
-    describe_trust_tier,
     ensure_snapshot_care_state,
     materialize_snapshot_with_care,
     project_care_to_minute,
@@ -16,7 +14,6 @@ from app.engine.mentions import (
     DecomposedUserMessage,
     sanitize_prose_guidance_for_prompt,
 )
-from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.engine.parties import render_zone4_party_and_movement_blocks
 from app.engine.world_clock import describe_world_timestamp
 from app.schemas.character import (
@@ -42,10 +39,7 @@ from app.schemas.world import (
     LocationProp,
     NeighborLocationView,
     WorldRecord,
-    format_distance_meters,
-    format_exit_travel_phrase,
     format_scoped_lore_prompt_lines,
-    resolve_revealed_edge_pairs,
 )
 
 from app.engine.context.lore_scope import (
@@ -53,6 +47,11 @@ from app.engine.context.lore_scope import (
     compute_lca_transition_cue,
     select_active_container_lore_for_turn,
     select_active_location_lore_for_turn,
+)
+from app.engine.context.prompt_blocks import (
+    format_zone4_co_present_section,
+    format_zone4_exits_and_rng,
+    resolve_non_secret_reachable_ids,
 )
 from app.engine.context.zone2_episodic import format_arc_objective_prompt_line
 
@@ -243,73 +242,21 @@ def build_zone4_ephemeral_tail_frame(
     recent_arrivals_cue: str = "",
     non_secret_reachable_location_ids: set[str] | None = None,
     prose_guidance: str | None = None,
+    remote_comms_characters: list[CharacterRecord] | None = None,
+    remote_comms_medium: str = "",
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
-    discovered_set = newly_discovered_edge_ids or set()
-    has_newly_discovered = False
-    exit_lines: list[str] = []
-    for n in neighbors:
-        is_new_secret = n.edge_id in discovered_set
-        if is_new_secret:
-            has_newly_discovered = True
-        meta_parts = [
-            format_distance_meters(n.distance_meters),
-            format_exit_travel_phrase(n.distance_meters, n.speed_modifier, n.travel_mode),
-        ]
-        if n.obstacles:
-            meta_parts.append(f"obstacles: {', '.join(n.obstacles)}")
-        if n.is_blocked:
-            meta_parts.append("BLOCKED")
-        if is_new_secret:
-            meta_parts.append("NEWLY DISCOVERED SECRET PASSAGE")
-        exit_lines.append(
-            f"  - [{n.compass_direction or 'N'}] {n.direction_label} -> {n.destination.name} "
-            f"({n.destination.summary}) [{'; '.join(meta_parts)}]"
-        )
-    if has_newly_discovered:
-        exit_lines.append(
-            "  *(Note: Any exit tagged NEWLY DISCOVERED SECRET PASSAGE was just uncovered this turn — narrate finding it naturally.)*"
-        )
-    exits_text = "\n".join(exit_lines) or "  - None visible"
-
-    memories_text = "\n".join(
-        f"  - [{m.source_type.upper()}] {m.title}: {m.short_content if (m.render_form == 'short' and m.short_content) else m.content}"
-        for m in recalled_items
-    ) or "  - No specific background lore triggered this turn."
-
     name_lookup_local = dict(character_name_map or {})
     for pc in present_characters or []:
         name_lookup_local.setdefault(pc.id, pc.name)
 
-    rng_section = ""
-    if pre_turn.character_rolls:
-        roll_lines = []
-        for cid, r in pre_turn.character_rolls.items():
-            name_label = r.character_name or name_lookup_local.get(cid, cid)
-            roll_lines.append(
-                f"    <character_roll character=\"{name_label}\" character_id=\"{cid}\">\n"
-                f"      Action: {r.action_description} ({r.skill_or_approach}, role: {r.check_role})\n"
-                f"      Roll: d20({r.d20_raw}) + {r.modifier} = {r.total} vs DC {r.difficulty_class} -> [{r.outcome_tier}]\n"
-                f"      Directive: {r.narrative_directive}\n"
-                f"    </character_roll>"
-            )
-        rng_section = (
-            "\n  <mechanics_outcome>\n"
-            + "\n".join(roll_lines)
-            + "\n    <mechanics_guidance>\n"
-            "      Enforce each character's outcome tier strictly in dialogue and action. If co-present characters rolled opposing outcomes, higher tiers take precedence over contested objectives (Critical Success > Clean Success > Simple Failure > Failure with Consequences > Critical Failure).\n"
-            "    </mechanics_guidance>\n"
-            "  </mechanics_outcome>"
-        )
-    elif pre_turn.resolved_roll is not None:
-        r = pre_turn.resolved_roll
-        rng_section = (
-            f"\n  <mechanics_outcome>\n"
-            f"    Action: {r.action_description} ({r.skill_or_approach})\n"
-            f"    Roll: d20({r.d20_raw}) + {r.modifier} = {r.total} vs DC {r.difficulty_class} -> [{r.outcome_tier}]\n"
-            f"    Directive: {r.narrative_directive}\n"
-            f"  </mechanics_outcome>"
-        )
+    exits_text, memories_text, rng_section = format_zone4_exits_and_rng(
+        neighbors=neighbors,
+        newly_discovered_edge_ids=newly_discovered_edge_ids,
+        recalled_items=recalled_items,
+        pre_turn=pre_turn,
+        name_lookup_local=name_lookup_local,
+    )
 
     env_tags = ", ".join(active_location.environmental_tags) if active_location.environmental_tags else "None"
     scene_flags_text = (
@@ -322,82 +269,17 @@ def build_zone4_ephemeral_tail_frame(
     equipped_text = ", ".join(eq_names) if eq_names else "None"
     inventory_text = ", ".join(inv_names) if inv_names else "None"
 
-    co_present_section = ""
-    if is_solo:
-        co_present_section = (
-            "\n  <other_characters_in_room>\n"
-            "    - None (you are alone in this location)\n"
-            "  </other_characters_in_room>"
-        )
-    elif present_characters:
-        others = [c for c in present_characters if c.id != character.id]
-        if others:
-            other_lines: list[str] = []
-            for oc in others:
-                oc_state = (all_character_states or {}).get(oc.id)
-                demeanor_info = ""
-                player_stance = ""
-                speaker_stance = ""
-                if oc_state is not None:
-                    oc_care = ensure_snapshot_care_state(
-                        oc_state,
-                        oc.baseline_psyche,
-                        elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
-                    )
-                    oc_cog = (established_cognitions or {}).get(oc.id)
-                    if oc_cog is not None and not oc_cog.skipped:
-                        oc_roll = pre_turn.character_rolls.get(oc.id)
-                        oc_care = compute_provisional_cognition_preview(
-                            oc_care,
-                            oc_cog.to_feeling_impulse(),
-                            roll_outcome=oc_roll.outcome_tier if oc_roll else None,
-                            composure_resilience=oc.baseline_psyche.temperament.composure_resilience,
-                        )
-                    demeanor_info = f" [Demeanor: {oc_care.outward_demeanor}]"
-                    player_edge = oc_care.relations.get("user")
-                    if player_edge:
-                        p_name = persona_snapshot.name.strip() if persona_snapshot and persona_snapshot.name.strip() else "Player"
-                        player_stance = f" [Stance toward {p_name}: {describe_edge_stance(player_edge)} (Trust: {describe_trust_tier(player_edge.trust)})]"
-                    if character.id != "user":
-                        speaker_edge = oc_care.relations.get(character.id)
-                        if speaker_edge:
-                            speaker_desc = describe_edge_stance(speaker_edge)
-                            if speaker_desc != "Measured & Neutral":
-                                speaker_stance = f" [Stance toward {character.name}: {speaker_desc}]"
-                app_info = (
-                    f" | Appearance: {oc.physical_appearance}"
-                    if oc.physical_appearance.strip()
-                    else ""
-                )
-                oc_eq_names = format_item_names(
-                    oc_state.equipped if oc_state is not None else oc.equipped
-                )
-                oc_inv_names = format_item_names(
-                    oc_state.inventory if oc_state is not None else oc.inventory
-                )
-                oc_phys = (
-                    format_physical_state_prompt_value(
-                        oc_state.physical_stance, oc_state.physical_context
-                    )
-                    if oc_state is not None
-                    else ""
-                )
-                phys_info = f" | Starting Physical State: {oc_phys}" if oc_phys else ""
-                eq_info = f" | Equipped: {', '.join(oc_eq_names)}" if oc_eq_names else ""
-                inv_info = f" | Carried: {', '.join(oc_inv_names)}" if oc_inv_names else ""
-                obj_info = (
-                    f" | Arc Objective: {oc_state.arc_objective.format_prompt_text()}"
-                    if (narrative_voice == "storyteller" and oc_state is not None and oc_state.arc_objective is not None)
-                    else ""
-                )
-                other_lines.append(
-                    f"    - {oc.name} ({oc.tagline}){demeanor_info}{player_stance}{speaker_stance}{app_info}{phys_info}{eq_info}{inv_info}{obj_info}"
-                )
-            co_present_section = (
-                "\n  <other_characters_in_room>\n"
-                + "\n".join(other_lines)
-                + "\n  </other_characters_in_room>"
-            )
+    co_present_section = format_zone4_co_present_section(
+        is_solo=is_solo,
+        character=character,
+        present_characters=present_characters,
+        all_character_states=all_character_states,
+        established_cognitions=established_cognitions,
+        pre_turn=pre_turn,
+        persona_snapshot=persona_snapshot,
+        campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
+        narrative_voice=narrative_voice,
+    )
 
     if is_narrator:
         if narrative_mode == "describe":
@@ -438,13 +320,19 @@ def build_zone4_ephemeral_tail_frame(
         )
         user_tail = f"Director / Narrator Request:\n{user_message}"
     elif is_solo:
+        remote_solo_note = (
+            "\n    - Remote comms exception: You MAY depict off-site characters listed in <remote_comms_participants> replying strictly over the comms channel without moving them into the room."
+            if remote_comms_characters
+            else ""
+        )
         mind_state_section = (
             "  <solo_scene_directive>\n"
             "    The protagonist is acting alone in this empty location.\n"
             "    - Depict concrete environmental, sensory, and spatial outcomes of the user's action.\n"
             "    - Treat any Starting Physical State below as where the protagonist begins this turn (not a frozen pose)—depict stance, orientation, and spatial transitions explicitly in prose rather than skipping or leaving them ambiguous.\n"
             "    - Honor any <mechanics_outcome> roll tier strictly without narrating absent NPC reactions.\n"
-            "    - Keep absent campaign characters strictly off-screen unless triggered via remote comms.\n"
+            "    - Keep absent campaign characters strictly off-screen unless triggered via remote comms."
+            f"{remote_solo_note}\n"
             "  </solo_scene_directive>"
         )
         user_tail = f"User Action / Dialogue:\n{user_message}"
@@ -725,23 +613,31 @@ def build_zone4_ephemeral_tail_frame(
             "  </directed_character_cues>"
         )
 
+    from app.engine.context.remote_comms import build_zone4_remote_comms_block
+
     eff_parties = list(active_parties) if active_parties is not None else list(world_snapshot.parties or [])
+    remote_comms_section = (
+        build_zone4_remote_comms_block(
+            remote_characters=remote_comms_characters,
+            remote_comms_medium=remote_comms_medium,
+            all_character_states=all_character_states,
+            established_cognitions=established_cognitions,
+            pre_turn=pre_turn,
+            persona_snapshot=persona_snapshot,
+            active_parties=eff_parties,
+            world=world,
+            campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
+        )
+        if not is_narrator and remote_comms_characters
+        else ""
+    )
     eff_reachable_ids = non_secret_reachable_location_ids
     if eff_reachable_ids is None and world is not None:
-        z4_rev_ids = set(world_snapshot.revealed_edge_ids or ())
-        z4_rev_pairs = resolve_revealed_edge_pairs(world.edges, z4_rev_ids)
-        z4_start_id = next(
-            (loc.id for loc in world.locations if loc.is_starting_location),
-            world.locations[0].id if world.locations else active_location.id,
-        )
-        eff_reachable_ids = compute_non_secret_reachable_location_ids(
-            world.locations,
-            world.edges,
-            start_location_id=z4_start_id,
-            revealed_edge_ids=z4_rev_ids,
-            revealed_edge_pairs=z4_rev_pairs,
+        eff_reachable_ids = resolve_non_secret_reachable_ids(
+            world,
+            revealed_edge_ids=world_snapshot.revealed_edge_ids or (),
             visited_location_ids=world_snapshot.visited_location_ids or (),
-            current_location_id=active_location.id,
+            active_location_id=active_location.id,
         )
     z4_states = all_character_states if all_character_states is not None else {character.id: character_state}
     eff_cognitions = established_cognitions if established_cognitions else ({character.id: established_cognition} if established_cognition is not None else None)
@@ -889,6 +785,7 @@ def build_zone4_ephemeral_tail_frame(
         f"{player_phys_section}"
         f"{narrator_continuity_section}"
         f"{directed_cues_section}"
+        f"{remote_comms_section}"
         f"{routing_directive_block}"
         f"{prose_guidance_block}\n"
         "</scene_context>\n\n"

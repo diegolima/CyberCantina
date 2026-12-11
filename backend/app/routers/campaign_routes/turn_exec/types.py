@@ -245,6 +245,8 @@ class TurnExecutionContext:
     episodic_chunks: list[Any] = field(default_factory=list)
     present_characters: list[CharacterRecord] = field(default_factory=list)
     present_char_ids: set[str] = field(default_factory=set)
+    remote_comms_characters: list[CharacterRecord] = field(default_factory=list)
+    remote_comms_overflow_names: list[str] = field(default_factory=list)
     reachable_loc_ids: set[str] = field(default_factory=set)
     recent_arrivals_cue: str | None = None
     active_scene_entities: list[str] = field(default_factory=list)

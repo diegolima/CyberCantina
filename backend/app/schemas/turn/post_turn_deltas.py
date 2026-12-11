@@ -64,7 +64,7 @@ class CharacterAgentDelta(BaseModel):
 
     model_config = ConfigDict(
         json_schema_extra=require_schema_properties(
-            exclude=("valence_delta", "arousal_delta")
+            exclude=("valence_delta", "arousal_delta", "remote_comms_recap")
         )
     )
 
@@ -198,6 +198,13 @@ class CharacterAgentDelta(BaseModel):
         description=(
             "Concise <=15-word anchor for orientation (on stomach/back/side), micro-location, and hands/contact "
             "at the end of this turn. Carry forward verbatim when unchanged; empty string if none."
+        ),
+    )
+    remote_comms_recap: str | None = Field(
+        default=None,
+        description=(
+            "For remote_comms turns only: 1-2 sentence anti-leak recap of ONLY what this character heard and "
+            "replied over comms (never referencing physical actions in the player's room)."
         ),
     )
 
@@ -350,6 +357,14 @@ class CharacterAgentDelta(BaseModel):
     @classmethod
     def _coerce_physical_context(cls, v: Any) -> str:
         return sanitize_physical_context(v)
+
+    @field_validator("remote_comms_recap", mode="before")
+    @classmethod
+    def _sanitize_remote_comms_recap(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        cleaned = " ".join(str(v).replace("\r", " ").replace("\n", " ").split()).strip()
+        return cleaned[:600] if cleaned else None
 
 
 class PersonaGossipEvent(BaseModel):
@@ -513,3 +528,33 @@ class PostTurnStateDelta(BaseModel):
         default_factory=dict,
         description="Per-character arc objective transition audit log keyed by character_id.",
     )
+    remote_comms_recaps: dict[str, str] = Field(
+        default_factory=dict,
+        description="Per-character 1-2 sentence remote comms recaps keyed by character_id for anti-leak cross-turn memory.",
+    )
+
+
+_REMOTE_AGENT_EXCLUDED_FIELDS: tuple[str, ...] = (
+    "valence_delta",
+    "arousal_delta",
+    "items_equipped",
+    "items_unequipped",
+    "items_obtained",
+    "items_removed",
+    "location_transition",
+    "target_location_id",
+    "persona_secrets_disclosed_to",
+    "physical_stance",
+    "physical_context",
+)
+
+
+def build_remote_character_agent_json_schema() -> dict[str, Any]:
+    """Return CharacterAgentDelta JSON Schema scoped strictly to remote_comms updates."""
+    schema = CharacterAgentDelta.model_json_schema()
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for key in _REMOTE_AGENT_EXCLUDED_FIELDS:
+            props.pop(key, None)
+        schema["required"] = list(props.keys())
+    return schema

@@ -17,6 +17,11 @@ from app.engine.clerk.context import (
 )
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.clerk.memories import _extract_heuristic_character_memories
+from app.engine.clerk.remote_comms import (
+    hydrate_remote_comms_context,
+    resolve_clerk_remote_comms_characters,
+    run_remote_char_agent_entry,
+)
 from app.engine.clerk.spatial_improviser import resolve_spatial_improvisation_step2
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
@@ -315,11 +320,29 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
             if ae_ov is not None:
                 ctx.appointment_extractor_prompt_template = ae_ov.template
     _resolve_scene_and_participants(ctx)
+    resolve_clerk_remote_comms_characters(ctx)
 
     roster = [Phase4RosterEntry(agent_key="clerk", kind="world_clerk", label="clerk")]
-    if not ctx.is_narrator_turn and not ctx.is_solo_turn:
-        for ch in ctx.scene_characters:
-            roster.append(Phase4RosterEntry(agent_key=ch.id, kind="character", label=ch.name))
+    if not ctx.is_narrator_turn:
+        if not ctx.is_solo_turn:
+            for ch in ctx.scene_characters:
+                roster.append(
+                    Phase4RosterEntry(
+                        agent_key=ch.id,
+                        kind="character",
+                        label=ch.name,
+                        channel="local",
+                    )
+                )
+        for rc in ctx.remote_comms_characters:
+            roster.append(
+                Phase4RosterEntry(
+                    agent_key=rc.id,
+                    kind="character",
+                    label=rc.name,
+                    channel="remote_comms",
+                )
+            )
     await ctx.emit_progress(
         Phase4ProgressEvent(
             event="phase4_start",
@@ -343,24 +366,28 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         prior_turns[-1].world_snapshot.campaign_elapsed_minutes if prior_turns else 0
     )
 
+    remote_enabled = True
+    ctx.remote_comms_medium = ""
     eff_persona_name: str | None = (
         ctx.persona_snapshot.name.strip()
         if (ctx.persona_snapshot is not None and ctx.persona_snapshot.name and ctx.persona_snapshot.name.strip())
         else None
     )
-    if eff_persona_name is None:
-        try:
-            camp_rec = ctx.repo.get_campaign(ctx.campaign_id)
-            if camp_rec.persona_snapshot and camp_rec.persona_snapshot.name:
-                eff_persona_name = camp_rec.persona_snapshot.name.strip()
-        except Exception:
-            eff_persona_name = None
+    try:
+        camp_rec = ctx.repo.get_campaign(ctx.campaign_id)
+        remote_enabled = bool(getattr(camp_rec.world_settings, "remote_comms_enabled", True))
+        ctx.remote_comms_medium = getattr(camp_rec.world_settings, "remote_comms_medium", "") or ""
+        if eff_persona_name is None and camp_rec.persona_snapshot and camp_rec.persona_snapshot.name:
+            eff_persona_name = camp_rec.persona_snapshot.name.strip()
+    except Exception:
+        pass
     ctx.eff_persona_name = eff_persona_name
 
     ctx.decomposed_msg = decompose_user_message(
         ctx.completed_turn.user_message,
         campaign_characters=ctx.known_participants,
         present_character_ids={c.id for c in ctx.scene_characters},
+        allow_remote_mentions=remote_enabled,
     )
     ctx.player_moved_intent = ctx.completed_turn.pre_turn.spatial_intent != "stay"
     ctx.prev_states_by_char = {
@@ -373,6 +400,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         ctx.active_shards_by_char[ch.id] = [
             s for s in raw_shards if ctx.repo._is_shard_active_on_branch(s, valid_turn_ids)
         ]
+    hydrate_remote_comms_context(ctx, prior_turns, valid_turn_ids)
 
     ctx.current_timestamp = ctx.completed_turn.world_snapshot.world_timestamp
     ctx.current_time_str = describe_world_timestamp(ctx.current_timestamp)
@@ -601,7 +629,10 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
         return
 
     if ctx.eff_dispatch == "parallel":
-        char_tasks = [_run_single_char_agent(ctx, ch) for ch in ctx.scene_characters]
+        char_tasks = [
+            *[_run_single_char_agent(ctx, ch) for ch in ctx.scene_characters],
+            *[run_remote_char_agent_entry(ctx, rc) for rc in ctx.remote_comms_characters],
+        ]
         if ctx.needs_chunk_summary:
             gathered = await asyncio.gather(
                 _compute_world_delta(ctx),
@@ -646,5 +677,8 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
     for ch in ctx.scene_characters:
         cid, c_delta = await _run_single_char_agent(ctx, ch, disruption_note=seq_disruption)
         ctx.char_deltas[cid] = c_delta
+    for rc in ctx.remote_comms_characters:
+        rcid, rc_delta = await run_remote_char_agent_entry(ctx, rc)
+        ctx.char_deltas[rcid] = rc_delta
     if ctx.needs_chunk_summary:
         ctx.summary_output = await _summarize_coro()

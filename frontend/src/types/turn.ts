@@ -103,6 +103,8 @@ export interface CampaignWorldSettings {
   auto_spawn_props_on_search_crit?: boolean;
   auto_extract_party_routines?: boolean;
   auto_extract_appointments?: boolean;
+  remote_comms_enabled?: boolean;
+  remote_comms_medium?: string;
   narrative_voice?: NarrativeVoice;
   routing_mode?: CampaignRoutingMode;
   pinned_routing_rule_id?: string | null;
@@ -216,6 +218,7 @@ export interface CharacterAgentDelta {
   new_memories: ExtractedCharacterMemory[];
   physical_stance?: PhysicalStance;
   physical_context?: string;
+  remote_comms_recap?: string | null;
 }
 
 export interface ImprovisedLocationSpec {
@@ -305,10 +308,12 @@ export interface PostTurnStateDelta {
   previous_player_physical_context?: string | null;
   physical_state_reset_reasons?: Record<string, PhysicalStateResetReason>;
   objective_transitions?: Record<string, ObjectiveTransitionRecord>;
+  remote_comms_recaps?: Record<string, string>;
 }
 
 export type Phase5AgentKind = "world_clerk" | "character";
 export type Phase4AgentKind = Phase5AgentKind;
+export type Phase5AgentChannel = "local" | "remote_comms";
 
 export type Phase4PillStatus =
   | "queued"
@@ -322,6 +327,7 @@ export interface Phase5RosterEntry {
   agent_key: string;
   kind: Phase5AgentKind;
   label: string;
+  channel?: Phase5AgentChannel;
 }
 export type Phase4RosterEntry = Phase5RosterEntry;
 
@@ -345,6 +351,7 @@ export interface Phase5ProgressEventPayload {
   agent_key?: string;
   kind?: Phase5AgentKind;
   label?: string;
+  channel?: Phase5AgentChannel;
   world_delta?: WorldPostTurnDelta | null;
   character_delta?: CharacterAgentDelta | null;
   contested_agent_keys?: string[];
@@ -352,7 +359,10 @@ export interface Phase5ProgressEventPayload {
 }
 export type Phase4ProgressEventPayload = Phase5ProgressEventPayload;
 
-export type CharacterSpotlightRole = "primary_speaker" | "co_present";
+export type CharacterSpotlightRole =
+  | "primary_speaker"
+  | "co_present"
+  | "remote_comms";
 
 export interface Phase3RosterEntry {
   character_id: string;
@@ -405,6 +415,7 @@ export interface Phase4AgentProgressItem {
   agentKey: string; // "clerk" | character_id
   kind: Phase4AgentKind;
   label: string; // "clerk" | character_name
+  channel?: Phase5AgentChannel;
   status: Phase4PillStatus;
   reconciled: boolean;
   provisionalWorldDelta?: WorldPostTurnDelta | null;

@@ -95,6 +95,18 @@ export function useWorldInspectorState({
         world.global_rules.auto_extract_appointments ??
         false
     );
+  const [campaignRemoteCommsEnabled, setCampaignRemoteCommsEnabled] =
+    useState<boolean>(
+      campaignWorldSettings?.remote_comms_enabled ??
+        world.global_rules.remote_comms_enabled ??
+        true
+    );
+  const [campaignRemoteCommsMedium, setCampaignRemoteCommsMedium] =
+    useState<string>(
+      campaignWorldSettings?.remote_comms_medium ??
+        world.global_rules.remote_comms_medium ??
+        ""
+    );
   const [campaignUnlockLore, setCampaignUnlockLore] = useState<boolean>(
     Boolean(campaignWorldSettings?.unlock_lore)
   );
@@ -160,6 +172,16 @@ export function useWorldInspectorState({
           world.global_rules.auto_extract_appointments ??
           false
       );
+      setCampaignRemoteCommsEnabled(
+        campaignWorldSettings?.remote_comms_enabled ??
+          world.global_rules.remote_comms_enabled ??
+          true
+      );
+      setCampaignRemoteCommsMedium(
+        campaignWorldSettings?.remote_comms_medium ??
+          world.global_rules.remote_comms_medium ??
+          ""
+      );
     }
   }, [
     isCampaignMode,
@@ -168,10 +190,14 @@ export function useWorldInspectorState({
     campaignWorldSettings?.auto_spawn_props_on_search_crit,
     campaignWorldSettings?.auto_extract_party_routines,
     campaignWorldSettings?.auto_extract_appointments,
+    campaignWorldSettings?.remote_comms_enabled,
+    campaignWorldSettings?.remote_comms_medium,
     world.global_rules.describe_on_first_visit,
     world.global_rules.auto_spawn_props_on_search_crit,
     world.global_rules.auto_extract_party_routines,
     world.global_rules.auto_extract_appointments,
+    world.global_rules.remote_comms_enabled,
+    world.global_rules.remote_comms_medium,
   ]);
 
   useEffect(() => {
@@ -559,6 +585,8 @@ export function useWorldInspectorState({
       campaignAutoSpawnOnSearchCrit,
       campaignAutoExtractPartyRoutines,
       campaignAutoExtractAppointments,
+      campaignRemoteCommsEnabled,
+      campaignRemoteCommsMedium,
       focusNonceRef,
       onSaveCampaignWorldSettings,
       onSaveCampaignWorldLore,
@@ -597,6 +625,8 @@ export function useWorldInspectorState({
           auto_spawn_props_on_search_crit: campaignAutoSpawnOnSearchCrit,
           auto_extract_party_routines: campaignAutoExtractPartyRoutines,
           auto_extract_appointments: campaignAutoExtractAppointments,
+          remote_comms_enabled: campaignRemoteCommsEnabled,
+          remote_comms_medium: campaignRemoteCommsMedium.trim().slice(0, 60),
         });
       } catch (err) {
         setCampaignUnlockLore(!nextVal);
@@ -627,6 +657,10 @@ export function useWorldInspectorState({
     setCampaignAutoExtractPartyRoutines,
     campaignAutoExtractAppointments,
     setCampaignAutoExtractAppointments,
+    campaignRemoteCommsEnabled,
+    setCampaignRemoteCommsEnabled,
+    campaignRemoteCommsMedium,
+    setCampaignRemoteCommsMedium,
     campaignUnlockLore,
     savingGmToggle,
     dirtyRegistry,

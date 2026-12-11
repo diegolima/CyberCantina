@@ -120,6 +120,9 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
         {rollsToRender.map(({ id, roll: r }) => {
           const charName = resolveTurnRollCharacterName(turn, bundle, character, id, r);
           const label = charName && charName !== "Narrator" ? `${charName}: ` : "";
+          const isRemoteRoll = Boolean(
+            turn.pre_turn.remote_comms_character_ids?.includes(id)
+          );
           return (
             <span
               key={id}
@@ -131,9 +134,28 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
               {r.skill_or_approach}: d20({r.d20_raw})
               {r.modifier >= 0 ? `+${r.modifier}` : r.modifier} = {r.total} vs DC{" "}
               {r.difficulty_class} [{r.outcome_tier}]
+              {isRemoteRoll && (
+                <span className="mention-badge-remote" style={{ marginLeft: 4 }}>
+                  Remote
+                </span>
+              )}
             </span>
           );
         })}
+
+        {(turn.pre_turn.remote_comms_overflow_names?.length ?? 0) > 0 && (
+          <span
+            className="badge"
+            title="Only up to 3 remote comms targets can be reached per turn."
+            style={{
+              borderColor: "rgba(245, 158, 11, 0.4)",
+              color: "var(--accent-amber)",
+            }}
+          >
+            Remote cap (3): skipped{" "}
+            {turn.pre_turn.remote_comms_overflow_names?.join(", ")}
+          </span>
+        )}
 
         {turn.recalled_items.length > 0 && (
           <button

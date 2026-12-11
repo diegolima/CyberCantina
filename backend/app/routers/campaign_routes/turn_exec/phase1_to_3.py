@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -325,6 +326,8 @@ def _build_phase1_kwargs(
         recent_turns_excerpt=ctx.recent_turns_excerpt,
         scene_flags=ctx.active_scene_flags,
         routing_rules=ctx.phase1_routing_rules,
+        remote_characters=ctx.remote_comms_characters,
+        remote_overflow_names=ctx.remote_comms_overflow_names,
     )
 
 
@@ -350,8 +353,19 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
 
     async def _run_phase1_with_fallback(p1_kwargs: dict[str, Any]) -> PreTurnAnalysis:
         p1_runner = resolve_turn_attr("run_phase1_pre_analysis", run_phase1_pre_analysis)
+        call_kwargs = dict(p1_kwargs)
         try:
-            return await p1_runner(**p1_kwargs)
+            sig = inspect.signature(p1_runner)
+            accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if not accepts_var_kw:
+                if "remote_characters" not in sig.parameters:
+                    call_kwargs.pop("remote_characters", None)
+                if "remote_overflow_names" not in sig.parameters:
+                    call_kwargs.pop("remote_overflow_names", None)
+        except (TypeError, ValueError):
+            pass
+        try:
+            return await p1_runner(**call_kwargs)
         except ContentFilterBlockedError:
             fb_exec = resolve_fallback_rule(
                 ctx.routing_config,
@@ -363,9 +377,9 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
             if fb_exec is None or profiles_match(fb_exec.clerk_profile, phase1_clerk_profile):
                 raise
             ctx.route_exec = fb_exec
-            p1_kwargs["profile"] = fb_exec.clerk_profile
-            p1_kwargs["routing_rules"] = []
-            return await p1_runner(**p1_kwargs)
+            call_kwargs["profile"] = fb_exec.clerk_profile
+            call_kwargs["routing_rules"] = []
+            return await p1_runner(**call_kwargs)
 
     p1_elapsed_ms: int | None = None
     if ctx.is_narrator:
@@ -588,6 +602,8 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         narrative_voice=ctx.effective_narrative_voice,
         recent_arrivals_cue=ctx.recent_arrivals_cue,
         non_secret_reachable_location_ids=ctx.reachable_loc_ids,
+        remote_comms_characters=ctx.remote_comms_characters,
+        remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
     )
 
 

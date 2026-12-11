@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import json
 import re
 import sqlite3
+from typing import Any
 
 _SMART_DOUBLE_QUOTES = ("“", "”", "„", "‟", "«", "»")
 _SMART_SINGLE_QUOTES = ("‘", "’", "‚", "‛")
@@ -86,36 +87,80 @@ def _truncate_excerpt(user_text: str, prose_text: str, *, speaker_label: str, is
     return f"{prefix}{clean_user[:user_cap].rstrip()}{sep}{clean_prose[:prose_cap].rstrip()}"
 
 
-def build_turn_verbatim_index_specs(
+def _extract_remote_plan_fallback(raw_cog: Any) -> str:
+    if raw_cog is None:
+        return ""
+    if isinstance(raw_cog, Mapping):
+        if raw_cog.get("skipped"):
+            return ""
+        raw_plan = str(raw_cog.get("plan") or "")
+    else:
+        if getattr(raw_cog, "skipped", False):
+            return ""
+        raw_plan = str(getattr(raw_cog, "plan", "") or "")
+    for line in raw_plan.splitlines():
+        clean = line.lstrip("-*• ").strip()
+        if clean:
+            return clean
+    return ""
+
+
+def _build_remote_verbatim_specs(
     *,
     turn_id: str,
-    depth_index: int,
-    actor_id: str,
+    title: str,
     speaker_label: str,
-    user_message: str,
-    raw_prose: str,
+    whispers_by_char: Mapping[str, list[str]],
     participant_names_by_id: Mapping[str, str],
-    mentioned_entities: Sequence[str] = (),
-    max_chars: int = 1500,
+    clean_keywords: list[str],
+    remote_comms_character_ids: Sequence[str],
+    remote_comms_recaps: Mapping[str, str] | None,
+    remote_cognitions: Mapping[str, Any] | None,
+    max_chars: int,
 ) -> list[TurnVerbatimIndexSpec]:
-    """Build whisper-safe TurnVerbatimIndexSpec row(s) for a committed turn.
+    specs: list[TurnVerbatimIndexSpec] = []
+    seen_remote: set[str] = set()
+    recaps_map = remote_comms_recaps or {}
+    cogs_map = remote_cognitions or {}
+    for cid in remote_comms_character_ids:
+        if not cid or cid in seen_remote:
+            continue
+        seen_remote.add(cid)
+        priv_user = "\n".join(whispers_by_char.get(cid, ())).strip()
+        recap = str(recaps_map.get(cid) or "").strip()
+        if not recap:
+            recap = _extract_remote_plan_fallback(cogs_map.get(cid))
+        if not recap:
+            recap = "Exchanged brief remote comms with the player."
+        remote_body = f"[Remote Comms Recap] {recap}"
+        excerpt = _truncate_excerpt(
+            priv_user,
+            remote_body,
+            speaker_label=participant_names_by_id.get(cid, speaker_label),
+            is_scene_start=False,
+            max_chars=max_chars,
+        )
+        if not excerpt:
+            continue
+        specs.append(
+            TurnVerbatimIndexSpec(
+                entry_id=f"turn_remote_{turn_id}::{cid}",
+                character_id=cid,
+                anchor_turn_id=turn_id,
+                title=title,
+                content=excerpt,
+                keywords=clean_keywords,
+            )
+        )
+    return specs
 
-    - Skips synthetic ``__arrival__`` turns.
-    - For public or mixed turns, scrubs private sensory whispers while retaining public text and
-      spoken mention dialogue under shared ``turn_{turn_id}`` (``character_id=None``).
-    - For 100% private whisper-only turns (empty public text), emits strictly character-scoped
-      ``turn_priv_{turn_id}`` (or ``turn_priv_{turn_id}_{cid}``) rows so co-present peers can never
-      retrieve or score private whispers.
-    """
-    if actor_id == "__arrival__":
-        return []
 
-    raw_user = user_message or ""
-    raw_body = raw_prose or ""
-    is_scene_start = depth_index == 0 and raw_user.strip() == "[Scene Start]"
-    if (not raw_user.strip() or is_scene_start) and not raw_body.strip():
-        return []
-
+def _partition_user_mentions(
+    raw_user: str,
+    *,
+    is_scene_start: bool,
+    participant_names_by_id: Mapping[str, str],
+) -> tuple[str, dict[str, list[str]], list[str], list[str]]:
     name_to_id: dict[str, tuple[str, str]] = {}
     for cid, cname in participant_names_by_id.items():
         clean_name = (cname or "").strip()
@@ -126,7 +171,6 @@ def build_turn_verbatim_index_specs(
     whispers_by_char: dict[str, list[str]] = {}
     whisper_order: list[str] = []
     spoken_lines: list[str] = []
-
     if not is_scene_start:
         for raw_line in raw_user.splitlines():
             norm_line = _normalize_quotes(raw_line).lstrip()
@@ -148,17 +192,64 @@ def build_turn_verbatim_index_specs(
                         spoken_lines.append(f"[{cname}]: {speech_str}")
                     continue
             public_lines.append(raw_line)
+    return "\n".join(public_lines).strip(), whispers_by_char, whisper_order, spoken_lines
 
-    public_text = "\n".join(public_lines).strip()
+
+def build_turn_verbatim_index_specs(
+    *,
+    turn_id: str,
+    depth_index: int,
+    actor_id: str,
+    speaker_label: str,
+    user_message: str,
+    raw_prose: str,
+    participant_names_by_id: Mapping[str, str],
+    mentioned_entities: Sequence[str] = (),
+    max_chars: int = 1500,
+    remote_comms_character_ids: Sequence[str] = (),
+    remote_comms_recaps: Mapping[str, str] | None = None,
+    remote_cognitions: Mapping[str, Any] | None = None,
+) -> list[TurnVerbatimIndexSpec]:
+    """Build whisper-safe TurnVerbatimIndexSpec row(s) for a committed turn.
+
+    - Skips synthetic ``__arrival__`` turns.
+    - For public or mixed turns, scrubs private sensory whispers while retaining public text and
+      spoken mention dialogue under shared ``turn_{turn_id}`` (``character_id=None``).
+    - For 100% private whisper-only turns (empty public text), emits strictly character-scoped
+      ``turn_priv_{turn_id}`` (or ``turn_priv_{turn_id}_{cid}``) rows so co-present peers can never
+      retrieve or score private whispers.
+    """
+    if actor_id == "__arrival__":
+        return []
+
+    raw_user = user_message or ""
+    raw_body = raw_prose or ""
+    is_scene_start = depth_index == 0 and raw_user.strip() == "[Scene Start]"
+    if (not raw_user.strip() or is_scene_start) and not raw_body.strip():
+        return []
+
+    public_text, whispers_by_char, whisper_order, spoken_lines = _partition_user_mentions(
+        raw_user,
+        is_scene_start=is_scene_start,
+        participant_names_by_id=participant_names_by_id,
+    )
     clean_keywords = list(
         dict.fromkeys(str(k).strip() for k in mentioned_entities if isinstance(k, str) and k.strip())
     )[:12]
     title = f"Turn {depth_index} ({speaker_label})"
+    remote_id_set = {cid for cid in remote_comms_character_ids if cid}
 
     if not is_scene_start and not public_text and whisper_order:
+        has_mixed_remote = bool(remote_id_set) and (
+            actor_id not in ("__solo__", "__narrator__", "__arrival__")
+            or any(cid not in remote_id_set for cid in whisper_order)
+            or any(cid in (remote_comms_recaps or {}) for cid in remote_id_set)
+        )
         specs: list[TurnVerbatimIndexSpec] = []
         multi = len(whisper_order) > 1
         for cid in whisper_order:
+            if has_mixed_remote and cid in remote_id_set:
+                continue
             priv_user = "\n".join(whispers_by_char[cid]).strip()
             excerpt = _truncate_excerpt(
                 priv_user,
@@ -180,8 +271,24 @@ def build_turn_verbatim_index_specs(
                     keywords=clean_keywords,
                 )
             )
+        if has_mixed_remote:
+            specs.extend(
+                _build_remote_verbatim_specs(
+                    turn_id=turn_id,
+                    title=title,
+                    speaker_label=speaker_label,
+                    whispers_by_char=whispers_by_char,
+                    participant_names_by_id=participant_names_by_id,
+                    clean_keywords=clean_keywords,
+                    remote_comms_character_ids=remote_comms_character_ids,
+                    remote_comms_recaps=remote_comms_recaps,
+                    remote_cognitions=remote_cognitions,
+                    max_chars=max_chars,
+                )
+            )
         return specs
 
+    specs_out: list[TurnVerbatimIndexSpec] = []
     sanitized_user = "\n".join([*([public_text] if public_text else []), *spoken_lines]).strip()
     excerpt = _truncate_excerpt(
         sanitized_user,
@@ -190,35 +297,99 @@ def build_turn_verbatim_index_specs(
         is_scene_start=is_scene_start,
         max_chars=max_chars,
     )
-    if not excerpt:
-        return []
-    return [
-        TurnVerbatimIndexSpec(
-            entry_id=f"turn_{turn_id}",
-            character_id=None,
-            anchor_turn_id=turn_id,
-            title=title,
-            content=excerpt,
-            keywords=clean_keywords,
+    if excerpt:
+        specs_out.append(
+            TurnVerbatimIndexSpec(
+                entry_id=f"turn_{turn_id}",
+                character_id=None,
+                anchor_turn_id=turn_id,
+                title=title,
+                content=excerpt,
+                keywords=clean_keywords,
+            )
         )
-    ]
+    if remote_id_set and not is_scene_start:
+        specs_out.extend(
+            _build_remote_verbatim_specs(
+                turn_id=turn_id,
+                title=title,
+                speaker_label=speaker_label,
+                whispers_by_char=whispers_by_char,
+                participant_names_by_id=participant_names_by_id,
+                clean_keywords=clean_keywords,
+                remote_comms_character_ids=remote_comms_character_ids,
+                remote_comms_recaps=remote_comms_recaps,
+                remote_cognitions=remote_cognitions,
+                max_chars=max_chars,
+            )
+        )
+    return specs_out
 
 
 def extract_turn_id_from_vector_entry_id(entry_id: str, source_type: str | None = None) -> str | None:
-    """Extract the underlying turn_id from event_{turn_id} or turn_[priv_]{turn_id} vector IDs."""
+    """Extract the underlying turn_id from event_{turn_id} or turn_[priv_|remote_]{turn_id} IDs."""
     if not entry_id:
         return None
     if entry_id.startswith("event_"):
         return entry_id[len("event_") :] or None
-    if source_type == "turn_verbatim" or entry_id.startswith(("turn_", "turn_priv_")):
-        if entry_id.startswith("turn_priv_"):
-            rest = entry_id[len("turn_priv_") :]
-            if "::" in rest:
-                return rest.split("::", 1)[0] or None
-            return rest or None
+    if source_type == "turn_verbatim" or entry_id.startswith(("turn_", "turn_priv_", "turn_remote_")):
+        for prefix in ("turn_priv_", "turn_remote_"):
+            if entry_id.startswith(prefix):
+                rest = entry_id[len(prefix) :]
+                if "::" in rest:
+                    return rest.split("::", 1)[0] or None
+                return rest or None
         if entry_id.startswith("turn_"):
             return entry_id[len("turn_") :] or None
     return None
+
+
+def _parse_verbatim_turn_metadata(
+    row: Any,
+) -> tuple[list[str], list[str], dict[str, str], dict[str, Any]]:
+    mentioned: list[str] = []
+    remote_ids: list[str] = []
+    raw_pre = row["pre_turn_json"]
+    if isinstance(raw_pre, str) and raw_pre.strip():
+        try:
+            parsed_pre = json.loads(raw_pre)
+            if isinstance(parsed_pre, dict):
+                if isinstance(parsed_pre.get("mentioned_entities"), list):
+                    mentioned = [str(e) for e in parsed_pre["mentioned_entities"] if isinstance(e, str)]
+                if isinstance(parsed_pre.get("remote_comms_character_ids"), list):
+                    remote_ids = [
+                        str(e)
+                        for e in parsed_pre["remote_comms_character_ids"]
+                        if isinstance(e, str) and e
+                    ]
+        except Exception:
+            mentioned = []
+            remote_ids = []
+
+    remote_recaps: dict[str, str] = {}
+    raw_post = row["post_turn_json"]
+    if isinstance(raw_post, str) and raw_post.strip():
+        try:
+            parsed_post = json.loads(raw_post)
+            if isinstance(parsed_post, dict) and isinstance(parsed_post.get("remote_comms_recaps"), dict):
+                remote_recaps = {
+                    str(k): str(v)
+                    for k, v in parsed_post["remote_comms_recaps"].items()
+                    if isinstance(k, str) and isinstance(v, str)
+                }
+        except Exception:
+            remote_recaps = {}
+
+    remote_cogs: dict[str, Any] = {}
+    raw_cogs = row["cognitions_json"]
+    if isinstance(raw_cogs, str) and raw_cogs.strip():
+        try:
+            parsed_cogs = json.loads(raw_cogs)
+            if isinstance(parsed_cogs, dict):
+                remote_cogs = parsed_cogs
+        except Exception:
+            remote_cogs = {}
+    return mentioned, remote_ids, remote_recaps, remote_cogs
 
 
 def collect_missing_turn_verbatim_rows(
@@ -231,7 +402,8 @@ def collect_missing_turn_verbatim_rows(
         turn_rows = conn.execute(
             """
             SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
-                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
+                   t.post_turn_json, t.cognitions_json
             FROM turn_nodes t
             JOIN campaigns c ON c.id = t.campaign_id
             WHERE t.campaign_id = ?
@@ -250,7 +422,8 @@ def collect_missing_turn_verbatim_rows(
         turn_rows = conn.execute(
             """
             SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
-                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
+                   t.post_turn_json, t.cognitions_json
             FROM turn_nodes t
             JOIN campaigns c ON c.id = t.campaign_id
             WHERE t.actor_id != '__arrival__'
@@ -311,15 +484,7 @@ def collect_missing_turn_verbatim_rows(
         else:
             speaker_label = pmap.get(actor_id, actor_id)
 
-        mentioned: list[str] = []
-        raw_pre = row["pre_turn_json"]
-        if isinstance(raw_pre, str) and raw_pre.strip():
-            try:
-                parsed_pre = json.loads(raw_pre)
-                if isinstance(parsed_pre, dict) and isinstance(parsed_pre.get("mentioned_entities"), list):
-                    mentioned = [str(e) for e in parsed_pre["mentioned_entities"] if isinstance(e, str)]
-            except Exception:
-                mentioned = []
+        mentioned, remote_ids, remote_recaps, remote_cogs = _parse_verbatim_turn_metadata(row)
 
         specs = build_turn_verbatim_index_specs(
             turn_id=str(row["id"]),
@@ -330,6 +495,9 @@ def collect_missing_turn_verbatim_rows(
             raw_prose=str(row["raw_prose"] or ""),
             participant_names_by_id=pmap,
             mentioned_entities=mentioned,
+            remote_comms_character_ids=remote_ids,
+            remote_comms_recaps=remote_recaps,
+            remote_cognitions=remote_cogs,
         )
         for spec in specs:
             results.append((cid, wid, spec))

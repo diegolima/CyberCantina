@@ -14,7 +14,6 @@ from app.engine.affective_engine import (
 from app.engine.character_agent import (
     apply_character_inventory_delta,
     collect_relinquished_item_instances,
-    heuristic_character_agent_delta,
     resolve_roll_for_character,
 )
 from app.engine.clerk.context import ClerkTurnContext
@@ -22,8 +21,8 @@ from app.engine.clerk.objectives import (
     is_character_objective_disrupted,
     resolve_post_turn_arc_objective,
 )
+from app.engine.clerk.remote_comms import reconcile_remote_comms_characters
 from app.engine.mentions import MentionTargetScope
-from app.engine.phase2_context import resolve_character_previous_state
 from app.schemas.affective import AffectiveCareState, VisibilityScope
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, normalize_item_key
 from app.schemas.physical import resolve_post_turn_physical_state
@@ -300,75 +299,8 @@ def _reconcile_single_scene_character(
     return base_snap, post_care, char_loc_id, witness_evs
 
 
-def _apply_remote_whisper_care_updates(ctx: ClerkTurnContext) -> None:
-    if not ctx.decomposed_msg.remote_whispers:
-        return
-    participants_by_id = {p.id: p for p in ctx.known_participants}
-    for rw in ctx.decomposed_msg.remote_whispers:
-        rem_char = participants_by_id.get(rw.character_id)
-        if rem_char is None or rem_char.id in ctx.updated_states_by_char:
-            continue
-        rem_prev = resolve_character_previous_state(
-            ctx.prior_branch_turns, rem_char, ctx.active_location.id
-        )
-        rem_visible_msg = "\n".join(rw.raw_lines)
-        rem_delta = heuristic_character_agent_delta(
-            character=rem_char,
-            prev_state=rem_prev,
-            completed_turn=ctx.completed_turn.model_copy(update={"raw_prose": ""}),
-            active_location=ctx.active_location,
-            neighbors=[],
-            present_characters=[rem_char],
-            user_message_override=rem_visible_msg,
-        )
-        rem_delta = rem_delta.model_copy(
-            update={
-                "items_equipped": [],
-                "items_unequipped": [],
-                "items_obtained": [],
-                "items_removed": [],
-                "location_transition": "stay_here",
-                "target_location_id": None,
-            }
-        )
-        rem_allowed = _allowed_rel_targets(ctx, rem_char.id)
-        rem_prior_care = ensure_snapshot_care_state(
-            rem_prev,
-            rem_char.baseline_psyche,
-            elapsed_minutes=ctx.prior_elapsed,
-            allowed_target_ids=rem_allowed,
-        )
-        rem_post_care, _ = resolve_post_turn_care_state(
-            rem_prior_care,
-            psyche=rem_char.baseline_psyche,
-            delta=rem_delta,
-            cognition_impulse=None,
-            signals=MechanicalTurnSignals(visibility_ceiling_by_target={"user": "remote_comm"}),
-            turn_elapsed_minutes=ctx.turn_elapsed,
-            target_elapsed_minutes=ctx.new_campaign_elapsed,
-            self_id=rem_char.id,
-            self_name=rem_char.name,
-            persona_name=ctx.eff_persona_name,
-            allowed_target_ids={"user"},
-            character_name_map=ctx.char_name_map,
-        )
-        rem_snap = rem_prev.model_copy(
-            update={
-                "turn_id": ctx.completed_turn.id,
-                "relationship_notes": {
-                    k: v
-                    for k, v in rem_prev.relationship_notes.items()
-                    if k in rem_allowed
-                },
-            }
-        )
-        ctx.updated_states_by_char[rem_char.id] = materialize_snapshot_with_care(
-            rem_snap, rem_post_care
-        )
-
-
 def reconcile_character_states_with_care(ctx: ClerkTurnContext) -> None:
-    """Reconcile per-character snapshots via CARE solver, witness coupling, and remote whispers."""
+    """Reconcile per-character snapshots via CARE solver, witness coupling, and remote comms."""
     ctx.updated_states_by_char = {}
     ctx.physical_reset_reasons = {}
     ctx.objective_transitions = {}
@@ -413,4 +345,4 @@ def reconcile_character_states_with_care(ctx: ClerkTurnContext) -> None:
             coupled_care_by_char[ch.id],
         )
 
-    _apply_remote_whisper_care_updates(ctx)
+    reconcile_remote_comms_characters(ctx)

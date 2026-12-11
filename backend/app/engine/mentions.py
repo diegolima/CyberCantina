@@ -27,6 +27,7 @@ _XML_BOUNDARY_TAG_RE = re.compile(
     r"<(/?[a-zA-Z][a-zA-Z0-9_:-]*)\b"
 )
 PROSE_GUIDANCE_MAX_CHARS = 1000
+MAX_REMOTE_COMMS_TARGETS_PER_TURN = 3
 
 
 class DecomposedUserMessage(BaseModel):
@@ -236,6 +237,8 @@ def decompose_user_message(
     raw_text: str,
     campaign_characters: list[CharacterRecord],
     present_character_ids: set[str] | None = None,
+    *,
+    allow_remote_mentions: bool = True,
 ) -> DecomposedUserMessage:
     """Decompose raw user message into public text and character-directed whispers.
 
@@ -243,6 +246,7 @@ def decompose_user_message(
     character named 'Narrator') and `@Character Name: <content>` against campaign roster.
     Merges multiple mention lines for the same character.
     Categorizes targets as LOCAL vs REMOTE based on present_character_ids.
+    When allow_remote_mentions is False, off-site @Name: lines stay in public_text.
     """
     if not raw_text or not raw_text.strip():
         return DecomposedUserMessage(raw_message=raw_text or "", public_text="")
@@ -287,11 +291,15 @@ def decompose_user_message(
                 continue
             target_char = char_lookup.get(candidate_name)
             if target_char:
+                is_local = target_char.id in present_ids
+                if not is_local and not allow_remote_mentions:
+                    public_lines.append(raw_line)
+                    continue
                 content = match.group("content").lstrip()
                 speech, sensory = parse_whisper_content(content)
                 scope = (
                     MentionTargetScope.LOCAL
-                    if target_char.id in present_ids
+                    if is_local
                     else MentionTargetScope.REMOTE
                 )
 
@@ -334,27 +342,79 @@ def decompose_user_message(
     )
 
 
+def format_overheard_remote_speech(
+    decomposed: DecomposedUserMessage | None,
+    *,
+    remote_character_ids: set[str] | None = None,
+) -> str:
+    """Format quoted speech spoken aloud by the player to off-site remote comms targets.
+
+    Local bystanders hear only the player's spoken words (never unquoted sensory cues).
+    """
+    if decomposed is None or not decomposed.remote_whispers:
+        return ""
+    lines: list[str] = []
+    for rw in decomposed.remote_whispers:
+        if remote_character_ids is not None and rw.character_id not in remote_character_ids:
+            continue
+        if not rw.speech_parts:
+            continue
+        speech_str = " ".join(f'"{s}"' for s in rw.speech_parts)
+        lines.append(f"[Player on comms to {rw.character_name}]: {speech_str}")
+    return "\n".join(lines).strip()
+
+
 def filter_user_message_for_character(
     user_message: str,
     target_character_id: str,
     campaign_characters: list[CharacterRecord],
+    *,
+    present_character_ids: set[str] | None = None,
+    remote_character_ids: set[str] | None = None,
 ) -> str:
     """Filter a user message for a specific character's working memory or prompt.
 
-    Retains public lines and whispers addressed to target_character_id.
-    Strips private whispers addressed to other characters.
+    - Remote-only targets receive strictly their own directed lines (never room public_text).
+    - Locally present characters receive public_text, their own directed lines, and quoted
+      spoken dialogue directed to remote comms targets (never unquoted remote sensory cues
+      or local whispers addressed to other co-present characters).
     """
     decomposed = decompose_user_message(
         user_message,
         campaign_characters=campaign_characters,
+        present_character_ids=present_character_ids,
     )
+    target_whisper = decomposed.whispers_by_character_id.get(target_character_id)
+    is_remote_target = bool(
+        (remote_character_ids is not None and target_character_id in remote_character_ids)
+        or (
+            present_character_ids is not None
+            and target_character_id not in present_character_ids
+        )
+    )
+    if is_remote_target:
+        return "\n".join(target_whisper.raw_lines).strip() if target_whisper else ""
+
     retained_parts: list[str] = []
     if decomposed.public_text:
         retained_parts.append(decomposed.public_text)
 
-    target_whisper = decomposed.whispers_by_character_id.get(target_character_id)
     if target_whisper:
         retained_parts.extend(target_whisper.raw_lines)
+
+    eff_remote_ids = remote_character_ids
+    if eff_remote_ids is None and present_character_ids is not None:
+        eff_remote_ids = {
+            w.character_id
+            for w in decomposed.remote_whispers
+            if w.character_id not in present_character_ids
+        }
+    if eff_remote_ids:
+        overheard = format_overheard_remote_speech(
+            decomposed, remote_character_ids=eff_remote_ids
+        )
+        if overheard:
+            retained_parts.append(overheard)
 
     return "\n".join(retained_parts).strip()
 

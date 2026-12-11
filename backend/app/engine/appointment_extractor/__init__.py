@@ -274,8 +274,10 @@ def _build_extraction_user_prompt(
     co_present_npc_parties: Sequence[PartyRecord],
     party_plans: dict[str, MovementPlan | None],
     end_only: bool = False,
+    remote_char_ids: set[str] | None = None,
 ) -> str:
     loc_lines = [f"- {loc.id}: {loc.name}" for loc in allowed_locations[:40]]
+    remote_ids = remote_char_ids or set()
     unit_lines: list[str] = []
     ongoing_lines: list[str] = []
     for kind_lbl, uid, uname, plan in [
@@ -288,7 +290,10 @@ def _build_extraction_user_prompt(
             for a in appts
             if a.status == "pending"
         )
-        unit_lines.append(f"- {kind_lbl} id={uid} name={uname} | pending_appointments=[{pending or 'none'}]")
+        remote_tag = " [Remote Comms — Off-site]" if (kind_lbl == "character" and uid in remote_ids) else ""
+        unit_lines.append(
+            f"- {kind_lbl} id={uid} name={uname}{remote_tag} | pending_appointments=[{pending or 'none'}]"
+        )
         for a in appts:
             if a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None:
                 att_str = ", ".join(att.key for att in a.meeting_with) or "solo"
@@ -335,7 +340,10 @@ def _apply_ops_to_units(
     end_only: bool = False,
     known_characters: Sequence[CharacterRecord] = (),
     all_parties: Sequence[PartyRecord] = (),
+    remote_char_ids: set[str] | None = None,
 ) -> AppointmentExtractionApplyResult:
+    remote_ids = remote_char_ids or set()
+    physical_co_present = [ch for ch in co_present_characters if ch.id not in remote_ids]
     char_by_id = {ch.id: ch for ch in co_present_characters}
     party_by_id = {p.id: p for p in co_present_npc_parties if USER_PARTY_MEMBER_ID not in p.member_ids}
     loc_name_map = {loc.id: loc.name for loc in allowed_locations}
@@ -349,6 +357,8 @@ def _apply_ops_to_units(
         is_char = op.unit_kind == "character" and raw_uid in char_by_id
         is_party = op.unit_kind == "party" and raw_uid in party_by_id
         if not is_char and not is_party:
+            continue
+        if end_only and is_char and raw_uid in remote_ids:
             continue
         cur_plan = (
             result.updated_char_plans.get(raw_uid, char_plans.get(raw_uid))
@@ -370,14 +380,15 @@ def _apply_ops_to_units(
         )
         if next_appts is None or loc_id is None or verb is None:
             continue
-        if op.op == "add" and affected is not None and affected.meeting_with:
+        is_remote_target = is_char and raw_uid in remote_ids
+        if op.op == "add" and affected is not None and affected.meeting_with and not is_remote_target:
             mirrored_entry = mirror_copresent_added_entry(
                 source_kind="character" if is_char else "party",
                 source_id=raw_uid,
                 created=affected,
                 updated_char_plans=result.updated_char_plans,
                 updated_party_plans=result.updated_party_plans,
-                co_present_characters=co_present_characters,
+                co_present_characters=physical_co_present,
                 character_states=character_states,
                 char_plans=char_plans,
                 co_present_npc_parties=co_present_npc_parties,
@@ -447,17 +458,23 @@ async def extract_and_apply_dialogue_appointments(
     end_only: bool = False,
     known_characters: Sequence[CharacterRecord] = (),
     all_parties: Sequence[PartyRecord] = (),
+    remote_comms_characters: Sequence[CharacterRecord] = (),
 ) -> AppointmentExtractionApplyResult:
     """Opt-in Clerk dialogue extraction adding, rescheduling, cancelling, or ending appointments."""
     now_dt = parse_routine_world_timestamp(world_timestamp)
     if now_dt is None or not is_world_clock_parseable(world_timestamp) or not allowed_locations:
         return AppointmentExtractionApplyResult(source="skipped_prefilter")
-    if not co_present_characters and not co_present_npc_parties:
+    physical_ids = {ch.id for ch in co_present_characters}
+    remote_only_chars = [rc for rc in remote_comms_characters if rc.id not in physical_ids]
+    remote_char_ids = {rc.id for rc in remote_only_chars}
+    has_local_units = bool(co_present_characters or co_present_npc_parties)
+    if not has_local_units and not (remote_only_chars and not end_only):
         return AppointmentExtractionApplyResult(source="skipped_prefilter")
 
+    combined_characters = [*co_present_characters, *remote_only_chars]
     char_plans: dict[str, MovementPlan | None] = {
         ch.id: (character_states[ch.id].movement_plan if ch.id in character_states else None)
-        for ch in co_present_characters
+        for ch in combined_characters
     }
     party_plans: dict[str, MovementPlan | None] = {
         p.id: p.movement_plan
@@ -465,18 +482,22 @@ async def extract_and_apply_dialogue_appointments(
         if USER_PARTY_MEMBER_ID not in p.member_ids
     }
     all_plans = [*char_plans.values(), *party_plans.values()]
+    local_plans = [
+        *[char_plans[ch.id] for ch in co_present_characters],
+        *party_plans.values(),
+    ]
     has_pending = any(p and any(a.status == "pending" for a in p.appointments) for p in all_plans)
     has_ongoing = any(
         p
         and any(a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None for a in p.appointments)
-        for p in all_plans
+        for p in local_plans
     )
     if end_only:
-        if not should_run_appointment_end_check(user_message, turn_prose, has_ongoing):
+        if not has_local_units or not should_run_appointment_end_check(user_message, turn_prose, has_ongoing):
             return AppointmentExtractionApplyResult(source="skipped_prefilter")
     elif not (
         should_run_appointment_extractor(user_message, turn_prose, has_pending)
-        or should_run_appointment_end_check(user_message, turn_prose, has_ongoing)
+        or (has_local_units and should_run_appointment_end_check(user_message, turn_prose, has_ongoing))
     ):
         return AppointmentExtractionApplyResult(source="skipped_prefilter")
 
@@ -488,11 +509,12 @@ async def extract_and_apply_dialogue_appointments(
         user_message=user_message,
         turn_prose=turn_prose,
         allowed_locations=allowed_locations,
-        co_present_characters=co_present_characters,
+        co_present_characters=combined_characters,
         char_plans=char_plans,
         co_present_npc_parties=co_present_npc_parties,
         party_plans=party_plans,
         end_only=end_only,
+        remote_char_ids=remote_char_ids,
     )
 
     try:
@@ -523,7 +545,7 @@ async def extract_and_apply_dialogue_appointments(
         llm_res.operations or [],
         allowed_locations=allowed_locations,
         edges=edges,
-        co_present_characters=co_present_characters,
+        co_present_characters=combined_characters,
         character_states=character_states,
         char_plans=char_plans,
         co_present_npc_parties=co_present_npc_parties,
@@ -536,4 +558,5 @@ async def extract_and_apply_dialogue_appointments(
         end_only=end_only,
         known_characters=known_characters,
         all_parties=all_parties,
+        remote_char_ids=remote_char_ids,
     )

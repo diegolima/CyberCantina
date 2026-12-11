@@ -304,19 +304,56 @@ def was_character_present_on_turn(turn: TurnNodeRecord, character_id: str) -> bo
     return False
 
 
+def _did_character_witness_remotely(turn: TurnNodeRecord, character_id: str) -> bool:
+    pre = getattr(turn, "pre_turn", None)
+    remote_ids = getattr(pre, "remote_comms_character_ids", None) or ()
+    return character_id in remote_ids
+
+
 def did_character_witness_turn(
     turn: TurnNodeRecord,
     character_id: str,
     join_meta: CharacterJoinMetadata | None = None,
 ) -> bool:
-    """Return True if character_id witnessed turn, honoring mid-campaign join cutoffs."""
+    """Return True if character_id witnessed turn physically or via remote comms, honoring join cutoffs."""
+    is_phys_or_remote = was_character_present_on_turn(turn, character_id) or (
+        turn.actor_id != "__arrival__" and _did_character_witness_remotely(turn, character_id)
+    )
+    if join_meta is None:
+        return is_phys_or_remote
+    if join_meta.entry_mode == "arrived":
+        if turn.depth_index <= join_meta.joined_at_depth:
+            return False
+        return is_phys_or_remote
+    # entry_mode == "present_for_stay"
+    if turn.depth_index > join_meta.joined_at_depth:
+        return is_phys_or_remote
+    if (
+        join_meta.witness_from_depth is not None
+        and join_meta.witness_from_depth <= turn.depth_index <= join_meta.joined_at_depth
+    ):
+        return (
+            (
+                turn.actor_id != "__arrival__"
+                and turn.world_snapshot.active_location_id == join_meta.join_location_id
+            )
+            or (turn.actor_id != "__arrival__" and _did_character_witness_remotely(turn, character_id))
+        )
+    return False
+
+
+def did_character_witness_turn_physically(
+    turn: TurnNodeRecord,
+    character_id: str,
+    join_meta: CharacterJoinMetadata | None = None,
+) -> bool:
+    """Return True iff character_id physically witnessed turn (never remote-only)."""
     if join_meta is None:
         return was_character_present_on_turn(turn, character_id)
     if join_meta.entry_mode == "arrived":
         if turn.depth_index <= join_meta.joined_at_depth:
             return False
         return was_character_present_on_turn(turn, character_id)
-    # entry_mode == "present_for_stay"
     if turn.depth_index > join_meta.joined_at_depth:
         return was_character_present_on_turn(turn, character_id)
     if (
@@ -353,7 +390,7 @@ def did_character_witness_chunk(
             return character_id in wids
         return any(
             chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
-            and did_character_witness_turn(t, character_id, join_meta)
+            and did_character_witness_turn_physically(t, character_id, join_meta)
             for t in branch_turns
         )
     # entry_mode == "present_for_stay"
@@ -371,7 +408,7 @@ def did_character_witness_chunk(
         return character_id in wids
     return any(
         chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
-        and did_character_witness_turn(t, character_id, join_meta)
+        and did_character_witness_turn_physically(t, character_id, join_meta)
         for t in branch_turns
     )
 
@@ -737,44 +774,27 @@ def build_container_chain(
     location: LocationNode,
     containers: Sequence[LocationContainer],
 ) -> list[LocationContainer]:
-    """Resolve root-to-leaf ancestor chain [OuterRealm (L4), ..., ImmediateParent] for a location."""
-    if not location.container_id or not containers:
-        return []
-    by_id = {c.id: c for c in containers}
-    chain_rev: list[LocationContainer] = []
-    seen: set[str] = set()
-    curr_id: str | None = location.container_id
-    while curr_id and curr_id in by_id and curr_id not in seen:
-        seen.add(curr_id)
-        cont = by_id[curr_id]
-        chain_rev.append(cont)
-        curr_id = cont.parent_container_id
-    chain_rev.reverse()
-    return chain_rev
+    """Compatibility forwarder to ``app.engine.context.prompt_blocks.build_container_chain``."""
+    from app.engine.context.prompt_blocks import build_container_chain as _impl
+
+    return _impl(location, containers)
 
 
 def get_immediate_level1_container(
     location: LocationNode,
     world: WorldRecord | None,
 ) -> LocationContainer | None:
-    """Return the location's immediate parent container iff it is a Level 1 container."""
-    if world is None or not location.container_id:
-        return None
-    for cont in world.containers:
-        if cont.id == location.container_id:
-            return cont if cont.depth == 1 else None
-    return None
+    """Compatibility forwarder to ``app.engine.context.prompt_blocks.get_immediate_level1_container``."""
+    from app.engine.context.prompt_blocks import get_immediate_level1_container as _impl
+
+    return _impl(location, world)
 
 
 def _truncate_cue_text(text: str, limit: int = 200) -> str:
-    """Clamp narrative threshold cues strictly within the 200-char prompt budget."""
-    clean = " ".join(text.split()).strip()
-    if len(clean) <= limit:
-        return clean
-    clipped = clean[: max(1, limit - 1)].rsplit(" ", 1)[0].rstrip(" ,;:")
-    if len(clipped) < max(1, limit // 2):
-        clipped = clean[: max(1, limit - 1)].rstrip()
-    return f"{clipped}…"
+    """Compatibility forwarder to ``app.engine.context.prompt_blocks._truncate_cue_text``."""
+    from app.engine.context.prompt_blocks import _truncate_cue_text as _impl
+
+    return _impl(text, limit)
 
 
 def compute_lca_transition_cue(
@@ -782,41 +802,10 @@ def compute_lca_transition_cue(
     target_location: LocationNode,
     containers: Sequence[LocationContainer],
 ) -> str:
-    """Compute Zone 4 threshold cue via Lowest Common Ancestor with Entry Precedence & Turn 0/1 suppression."""
-    if origin_location is None or origin_location.id == target_location.id:
-        return ""
+    """Compatibility forwarder to ``app.engine.context.prompt_blocks.compute_lca_transition_cue``."""
+    from app.engine.context.prompt_blocks import compute_lca_transition_cue as _impl
 
-    origin_chain = build_container_chain(origin_location, containers)
-    target_chain = build_container_chain(target_location, containers)
-
-    lca_len = 0
-    while (
-        lca_len < len(origin_chain)
-        and lca_len < len(target_chain)
-        and origin_chain[lca_len].id == target_chain[lca_len].id
-    ):
-        lca_len += 1
-
-    departed = origin_chain[lca_len:]
-    entered = target_chain[lca_len:]
-
-    # Entry Precedence: whenever Entered is non-empty, suppress <narrative_exit_cue> completely
-    if entered:
-        leaf = entered[-1]
-        summary_note = f" — {leaf.description}" if leaf.description else ""
-        if len(entered) == 1:
-            raw = f"You cross into {leaf.name}{summary_note}"
-        else:
-            path_str = " > ".join(c.name for c in entered)
-            raw = f"You enter {path_str}{summary_note}"
-        return f"\n  <narrative_entry_cue>{_truncate_cue_text(raw, 200)}</narrative_entry_cue>"
-
-    if departed:
-        names = ", ".join(c.name for c in reversed(departed))
-        raw = f"You step out of {names} into {target_location.name}."
-        return f"\n  <narrative_exit_cue>{_truncate_cue_text(raw, 200)}</narrative_exit_cue>"
-
-    return ""
+    return _impl(origin_location, target_location, containers)
 
 
 def _item_matches_turn_signal(*args: Any, **kwargs: Any) -> bool:
