@@ -42,17 +42,27 @@ def _extract_stemmed_tokens(text: str) -> list[str]:
 
 
 def _extract_grams_and_content(
-    texts: Iterable[str],
+    *,
+    name_texts: Iterable[str],
+    prose_texts: Iterable[str],
 ) -> tuple[frozenset[tuple[str, ...]], tuple[frozenset[str], ...]]:
     grams: set[tuple[str, ...]] = set()
     content_sets: list[frozenset[str]] = []
-    for text in texts:
+    for text in name_texts:
         stemmed = _extract_stemmed_tokens(text)
         if not stemmed:
             continue
         content = frozenset(t for t in stemmed if t not in _STOPWORDS)
-        if content:
+        if content and len(content) <= 6:
             content_sets.append(content)
+        t_len = len(stemmed)
+        for n_len in (2, 3, 4):
+            if t_len < n_len:
+                continue
+            for idx in range(t_len - n_len + 1):
+                grams.add(tuple(stemmed[idx : idx + n_len]))
+    for text in prose_texts:
+        stemmed = _extract_stemmed_tokens(text)
         t_len = len(stemmed)
         for n_len in (2, 3, 4):
             if t_len < n_len:
@@ -126,20 +136,26 @@ def build_location_prop_ngrams(
     if active_location is not None and active_location.id:
         loc_by_id.setdefault(active_location.id, active_location)
 
-    texts: list[str] = []
+    name_texts: list[str] = []
+    prose_texts: list[str] = []
     for loc_id in sorted(visited_loc_ids):
         loc = loc_by_id.get(loc_id)
         if loc is None:
             continue
-        texts.extend(x for x in (loc.name, loc.summary, loc.description) if x)
-        texts.extend(tag for tag in (loc.environmental_tags or []) if tag)
+        if loc.name:
+            name_texts.append(loc.name)
+        if loc.summary:
+            prose_texts.append(loc.summary)
+        if loc.description:
+            prose_texts.append(loc.description)
+        name_texts.extend(tag for tag in (loc.environmental_tags or []) if tag)
         for prop in loc.props or []:
             if prop.is_hidden and prop.id not in revealed_prop_ids:
                 continue
             if prop.name:
-                texts.append(prop.name)
+                name_texts.append(prop.name)
             if prop.note:
-                texts.append(prop.note)
+                prose_texts.append(prop.note)
 
     for turn in turns:
         snap = turn.world_snapshot
@@ -147,11 +163,14 @@ def build_location_prop_ngrams(
             continue
         for prop in snap.spawned_props or []:
             if prop.name:
-                texts.append(prop.name)
+                name_texts.append(prop.name)
             if prop.note:
-                texts.append(prop.note)
+                prose_texts.append(prop.note)
 
-    grams, content_sets = _extract_grams_and_content(texts)
+    grams, content_sets = _extract_grams_and_content(
+        name_texts=name_texts,
+        prose_texts=prose_texts,
+    )
     return LocationPropIndex(contiguous_grams=grams, entry_content_sets=content_sets)
 
 
@@ -184,20 +203,24 @@ def build_character_card_ngrams(
         char = character_records.get(cid)
         if char is None:
             continue
-        texts: list[str] = []
-        texts.extend(x for x in (char.distinctive_features or []) if x)
-        texts.extend(x for x in (char.quirks_flaws or []) if x)
+        name_texts: list[str] = []
+        prose_texts: list[str] = []
+        prose_texts.extend(x for x in (char.distinctive_features or []) if x)
+        prose_texts.extend(x for x in (char.quirks_flaws or []) if x)
         for item in char.equipped or []:
             if item.name:
-                texts.append(item.name)
+                name_texts.append(item.name)
             if item.note:
-                texts.append(item.note)
+                prose_texts.append(item.note)
         for item in char.inventory or []:
             if item.name:
-                texts.append(item.name)
+                name_texts.append(item.name)
             if item.note:
-                texts.append(item.note)
-        grams, content_sets = _extract_grams_and_content(texts)
+                prose_texts.append(item.note)
+        grams, content_sets = _extract_grams_and_content(
+            name_texts=name_texts,
+            prose_texts=prose_texts,
+        )
         grams_by_actor[cid] = grams
         sets_by_actor[cid] = content_sets
 

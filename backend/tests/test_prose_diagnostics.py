@@ -655,11 +655,13 @@ def test_stemming_canonical_phrase_ids_numeric_opener_and_rate_normalization() -
     for d in range(1, 7):
         sleeve_phrase = "cardigan sleeve" if d == 1 else "cardigan sleeves"
         filler_sents = " ".join(f"Sent{d}_{i} alpha beta gamma delta epsilon zeta eta theta." for i in range(50))
+        low_density_bigram = "velvet curtain" if d <= 3 else "brass doorknob"
         prose = (
             f"At 09:0{d}, the bell chimed across the courtyard. "
             f"The room stayed quiet for a second. "
             f"She tugged her {sleeve_phrase} twice near the desk. "
             f"She kept tugging the {sleeve_phrase} while reading. "
+            f"She passed the {low_density_bigram} without speaking. "
             f"{filler_sents}"
         )
         turns.append(
@@ -685,6 +687,9 @@ def test_stemming_canonical_phrase_ids_numeric_opener_and_rate_normalization() -
     assert phrase_map["cardigan sleeves"].count == 12
     assert phrase_map["cardigan sleeves"].turn_count == 6
     assert phrase_map["cardigan sleeves"].severity == "high"
+    # Low-density bigram (3 hits across 3 turns in >2500-word window -> rate < 0.65/1k and turns < 5) is excluded
+    assert "velvet curtain" not in phrase_map
+    assert "brass doorknob" not in phrase_map
     # Corrective hint uses stable canonical ID regardless of plural surface label
     phrase_hints = [h for h in report.corrective_hints if h.category == "phrase"]
     assert any(h.id == canonical_phrase_hint_id("cardigan sleeve") for h in phrase_hints)

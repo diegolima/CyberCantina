@@ -29,6 +29,7 @@ from app.services.prose_auto_guidance import (
     build_prose_variety_summary_from_turns,
 )
 from app.services.prose_diagnostics import analyze_campaign_prose
+from app.services.prose_diagnostics_core import normalize_prose_hint_id
 
 
 def attach_prose_variety_summary(bundle: CampaignStateBundle) -> CampaignStateBundle:
@@ -69,11 +70,12 @@ def merge_prose_auto_snoozes(
         else list(existing)
     )
     if req.remove_prose_auto_snooze_hint_id:
-        target_id = req.remove_prose_auto_snooze_hint_id.strip()
-        snoozes = [s for s in snoozes if s.hint_id != target_id]
+        target_id = normalize_prose_hint_id(req.remove_prose_auto_snooze_hint_id.strip())
+        snoozes = [s for s in snoozes if normalize_prose_hint_id(s.hint_id) != target_id]
     if req.add_prose_auto_snooze is not None:
         added = req.add_prose_auto_snooze
-        snoozes = [s for s in snoozes if s.hint_id != added.hint_id]
+        added_norm = normalize_prose_hint_id(added.hint_id)
+        snoozes = [s for s in snoozes if normalize_prose_hint_id(s.hint_id) != added_norm]
         snoozes.append(added)
     return snoozes[-30:]
 

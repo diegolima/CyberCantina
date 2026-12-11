@@ -15,11 +15,12 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
 
   const autoEnabled = Boolean(summary.auto_mode_enabled);
   const autoCount = summary.active_auto_hints?.length ?? 0;
+  const effectiveAutoCount = autoEnabled ? autoCount : 0;
   const status = summary.overall_status;
 
   if (
     (status === "clean" || status === "insufficient_data") &&
-    autoCount === 0
+    effectiveAutoCount === 0
   ) {
     return null;
   }
@@ -30,9 +31,9 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
       ? `${summary.finding_count} ${summary.finding_count === 1 ? "tic" : "tics"}`
       : "Low variety";
 
-  if (autoEnabled && autoCount > 0) {
+  if (effectiveAutoCount > 0) {
     variantClass = "prose-variety-pill--auto-active";
-    labelText = `Auto · ${autoCount}`;
+    labelText = `Auto · ${effectiveAutoCount}`;
   }
 
   const mattrPct = Math.round((summary.lexical_diversity_mattr ?? 0) * 100);
@@ -40,9 +41,9 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
     ? ` (Auto · ${summary.auto_sensitivity} watching)`
     : "";
   const tooltip =
-    autoEnabled && autoCount > 0
-      ? `Prose Variety Auto Mode active (${autoCount} steering hint${
-          autoCount === 1 ? "" : "s"
+    effectiveAutoCount > 0
+      ? `Prose Variety Auto Mode active (${effectiveAutoCount} steering hint${
+          effectiveAutoCount === 1 ? "" : "s"
         } staged · MATTR ${mattrPct}%). Click to inspect.`
       : summary.finding_count > 0
         ? `Prose Variety: ${

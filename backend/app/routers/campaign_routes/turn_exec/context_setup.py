@@ -589,7 +589,7 @@ def _sanitize_applied_prose_hints(
         scoped_actors: list[str] = []
         seen_actors: set[str] = set()
         for aid in hint.scoped_actor_ids or []:
-            clean_aid = aid.strip()
+            clean_aid = aid.strip()[:128]
             if clean_aid and clean_aid not in seen_actors:
                 seen_actors.add(clean_aid)
                 scoped_actors.append(clean_aid)

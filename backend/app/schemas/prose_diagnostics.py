@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -84,7 +84,10 @@ class AppliedProseHintRecord(BaseModel):
     hint_text: str = Field(default="", max_length=200)
     source: ProseHintSource = "manual"
     avoided_on_turn: bool | None = None
-    scoped_actor_ids: list[str] = Field(default_factory=list, max_length=12)
+    scoped_actor_ids: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=list,
+        max_length=12,
+    )
 
 
 class AutoStagedProseHint(BaseModel):

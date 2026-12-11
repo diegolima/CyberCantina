@@ -425,6 +425,35 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
     expect(mildAutoZeroHintsPill).toContain("2 tics");
     expect(mildAutoZeroHintsPill).not.toContain(">Auto<");
 
+    const cleanAutoOffStaleHintsPill = ReactDOMServer.renderToStaticMarkup(
+      <ProseVarietyPill
+        summary={{
+          overall_status: "clean",
+          finding_count: 0,
+          analyzed_turn_count: 8,
+          lexical_diversity_mattr: 0.75,
+          auto_mode_enabled: false,
+          auto_sensitivity: "gentle",
+          active_auto_hints: [
+            {
+              hint_id: "mannerism:breath_exhale",
+              category: "mannerism",
+              label: "Breath & Sigh Tics",
+              target_term: "Breath & Sigh Tics",
+              hint_text: "Vary physical beats.",
+              severity: "low",
+              trigger_reason: "stale",
+              guided_streak: 0,
+            },
+          ],
+          cooldown_hint_ids: [],
+          snoozed_hint_ids: [],
+        }}
+        onClick={vi.fn()}
+      />
+    );
+    expect(cleanAutoOffStaleHintsPill).toBe("");
+
     const richReportHtml = ReactDOMServer.renderToStaticMarkup(
       <ContextHealthProseTab
         campaignId="camp_1"

@@ -523,3 +523,33 @@ async def test_phase1_to_phase4_gate_filters_actor_mismatched_auto_hints_only(
     )
     assert solo_guidance is None
     assert solo_hints == []
+
+    # 4) Pipeline end-to-end when ONLY mismatched auto hints are sent on narrator turn -> no <prose_guidance> block
+    events_only_auto = []
+    async for packet in _execute_turn_stream_events(
+        campaign_id=camp_id,
+        req=TurnSubmitRequest(
+            user_message="Describe the courtyard.",
+            narrative_mode="describe",
+            prose_guidance=matching_auto.hint_text,
+            applied_prose_hints=[matching_auto],
+        ),
+        owner_id=scenario.user.id,
+    ):
+        events_only_auto.append(packet)
+
+    saved_only_auto = next(e for e in events_only_auto if e["event"] == "turn_saved")["data"]
+    assert "<prose_guidance>" not in captured_p4_msgs[-1]
+    assert saved_only_auto["pre_turn"]["prose_guidance"] is None
+    assert saved_only_auto["pre_turn"]["applied_prose_hints"] == []
+
+    # 5) Negative schema validation: oversized scoped_actor_ids element (>128 chars) is rejected
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        AppliedProseHintRecord(
+            hint_id="phrase:test",
+            category="phrase",
+            target_term="test",
+            scoped_actor_ids=["x" * 129],
+        )

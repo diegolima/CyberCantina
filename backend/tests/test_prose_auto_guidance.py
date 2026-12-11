@@ -819,7 +819,7 @@ def test_location_prop_exemption_and_character_card_stricter_bar() -> None:
         world_id="w_1",
         name="Afterlife Lounge",
         summary="A room with a brass grandfather clock.",
-        description="Afternoon light falls over a glass bulletin board.",
+        description="Afternoon light falls over a wooden table. Rain streaks the glass bulletin board.",
         props=[
             LocationProp(id="p_vis", name="velvet ledger", note="Pinned beside the door", is_hidden=False),
             LocationProp(id="p_hid", name="secret dagger", note="Hidden", is_hidden=True),
@@ -852,14 +852,16 @@ def test_location_prop_exemption_and_character_card_stricter_bar() -> None:
     )
 
     # 3 hits each in balanced (window=5, min_hits=3):
-    # - "bulletin board" (visited loc) -> exempt from Auto, still visible in manual repeated_phrases
+    # - "bulletin board" (visited loc contiguous phrase) -> exempt from Auto, still visible in manual repeated_phrases
     # - "crystal chandelier" (unvisited loc) -> NOT exempt!
+    # - "secret dagger" (hidden unrevealed prop) -> NOT exempt!
+    # - "afternoon glass" (two unrelated words from different sentences of loc.description) -> NOT falsely exempted!
     # - "cardigan sleeve" (character card) -> NOT triggered at 3 hits in balanced (needs 4 in 6)
     turns = [
         _turn("t0", 0, "Seed."),
-        _turn("t1", 1, "She checked the bulletin board, crystal chandelier, and cardigan sleeve."),
-        _turn("t2", 2, "The bulletin board sat beneath the crystal chandelier near her cardigan sleeve."),
-        _turn("t3", 3, "Past the bulletin board and crystal chandelier, she adjusted her cardigan sleeve."),
+        _turn("t1", 1, "She checked the bulletin board, crystal chandelier, secret dagger, afternoon glass, and cardigan sleeve."),
+        _turn("t2", 2, "The bulletin board sat beneath the crystal chandelier with a secret dagger and afternoon glass near her cardigan sleeve."),
+        _turn("t3", 3, "Past the bulletin board and crystal chandelier, the secret dagger glinted through afternoon glass beside her cardigan sleeve."),
         _turn("t4", 4, "Quiet rain tapped outside the lounge."),
     ]
     bundle = CampaignStateBundle(
@@ -891,11 +893,15 @@ def test_location_prop_exemption_and_character_card_stricter_bar() -> None:
     manual_phrases = {p.phrase for p in rep_3.repeated_phrases}
     assert "bulletin board" in manual_phrases
     assert "crystal chandelier" in manual_phrases
+    assert "secret dagger" in manual_phrases
+    assert "afternoon glass" in manual_phrases
     assert "cardigan sleeve" in manual_phrases
 
     auto_ids_3 = {h.hint_id for h in rep_3.active_auto_hints}
     assert "phrase:bulletin_board" not in auto_ids_3
     assert "phrase:crystal_chandelier" in auto_ids_3
+    assert "phrase:secret_dagger" in auto_ids_3
+    assert "phrase:afternoon_glass" in auto_ids_3
     assert "phrase:cardigan_sleev" not in auto_ids_3
 
     # 4th hit of "cardigan sleeves" (plural!) triggers character-card stricter bar (4/6) with soft framing
@@ -908,5 +914,21 @@ def test_location_prop_exemption_and_character_card_stricter_bar() -> None:
     assert card_hint.is_character_card_term is True
     assert card_hint.hint_text.startswith("Give '")
     assert "rest on this beat" in card_hint.hint_text
+
+    # Legacy unstemmed phrase snooze ("phrase:cardigan_sleeves") unmutes cleanly via canonical ID ("phrase:cardigan_sleev")
+    from app.routers.campaign_routes.prose_diagnostics_routes import merge_prose_auto_snoozes
+    from app.routers.campaign_routes.schemas_and_gate import CampaignWorldSettingsPatchRequest
+
+    legacy_snooze = ProseAutoSnoozeRecord(
+        hint_id="phrase:cardigan_sleeves",
+        label="'cardigan sleeves'",
+        snoozed_at_depth=2,
+        snooze_turns=10,
+    )
+    after_unmute = merge_prose_auto_snoozes(
+        [legacy_snooze],
+        CampaignWorldSettingsPatchRequest(remove_prose_auto_snooze_hint_id="phrase:cardigan_sleev"),
+    )
+    assert after_unmute == []
 
 
