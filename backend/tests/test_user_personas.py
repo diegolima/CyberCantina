@@ -1513,6 +1513,43 @@ def test_persona_knowledge_provenance_display_label_and_dict_gossip_inheritance(
     dumped = _dump_provenance_json(prov_b)
     assert '"display_label": "Item: Burned Passcard"' in dumped
 
+    # Negative-case coverage for _extract_provenance_display_label & null snapshot/player_state
+    from app.engine.clerk.gossip import _extract_provenance_display_label
+
+    assert _extract_provenance_display_label(None) is None
+    assert _extract_provenance_display_label({}) is None
+    assert _extract_provenance_display_label({"display_label": "   "}) is None
+    assert _extract_provenance_display_label({"display_label": 123}) is None
+    assert len(_extract_provenance_display_label({"display_label": "X" * 260}) or "") == 200
+    assert (
+        _extract_provenance_display_label(
+            PersonaKnowledgeProvenance(unlocked_at_turn_id="t0", learned_from="player", display_label=None)
+        )
+        is None
+    )
+
+    st_clean = CharacterStateSnapshot(
+        turn_id="turn_0",
+        character_id="char_a",
+        current_location_id="loc_1",
+        mood_label="Alert",
+        valence=0.0,
+        arousal=0.4,
+        active_want="Watch",
+        active_plan="Wait",
+    )
+    updated_null, _ = apply_turn_persona_state_and_gossip(
+        turn_id="turn_2",
+        present_characters=[char_a],
+        character_states={"char_a": st_clean},
+        current_player_state=None,
+        player_revealed_keys=["item_missing"],
+        verified_gossip_events=[],
+        persona_snapshot=None,
+    )
+    assert updated_null["char_a"].persona_knowledge_provenance["item_missing"].display_label is None
+
+
 
 
 

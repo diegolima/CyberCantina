@@ -945,3 +945,27 @@ def test_format_dropped_summary_kept_counts_and_guards() -> None:
         == "2 working-memory turns dropped · 1 episodic chunk dropped"
     )
 
+    # Negative-case: dropped > total > 0 omits negative kept counts
+    rep_inconsistent = Phase4BudgetReport(
+        total_zone3_turns_available=1,
+        dropped_zone3_turns=3,
+        total_zone2_chunks_available=1,
+        dropped_zone2_chunks=2,
+    )
+    assert (
+        _format_dropped_summary(rep_inconsistent)
+        == "3 working-memory turns dropped · 2 episodic chunks dropped"
+    )
+
+    # Singular unit formatting
+    rep_singular = Phase4BudgetReport(
+        total_zone3_turns_available=2,
+        dropped_zone3_turns=1,
+        total_zone2_chunks_available=2,
+        dropped_zone2_chunks=1,
+    )
+    assert (
+        _format_dropped_summary(rep_singular)
+        == "1 working-memory turn dropped (1 kept) · 1 episodic chunk dropped (1 kept)"
+    )
+

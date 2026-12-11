@@ -22,8 +22,9 @@ export function resolvePersonaKnowledgeLabel({
   personaTurnState = null,
   provenance = null,
 }: ResolvePersonaKnowledgeLabelParams): string {
-  if (key === "age" && personaSnapshot?.age) {
-    return `Age: ${personaSnapshot.age}`;
+  const cleanAge = typeof personaSnapshot?.age === "string" ? personaSnapshot.age.trim() : "";
+  if (key === "age" && cleanAge) {
+    return `Age: ${cleanAge}`;
   }
 
   if (personaTurnState) {
@@ -31,8 +32,8 @@ export function resolvePersonaKnowledgeLabel({
       ...(personaTurnState.equipped ?? []),
       ...(personaTurnState.inventory ?? []),
     ].find((it) => it.id === key);
-    if (liveItem) {
-      return `Item: ${liveItem.name}`;
+    if (liveItem && liveItem.name.trim()) {
+      return `Item: ${liveItem.name.trim()}`;
     }
   }
 
@@ -41,16 +42,19 @@ export function resolvePersonaKnowledgeLabel({
       ...(personaSnapshot.equipped ?? []),
       ...(personaSnapshot.inventory ?? []),
     ].find((it) => it.id === key);
-    if (snapItem) {
-      return `Item: ${snapItem.name}`;
+    if (snapItem && snapItem.name.trim()) {
+      return `Item: ${snapItem.name.trim()}`;
     }
     const lore = (personaSnapshot.lore_entries ?? []).find((l) => l.id === key);
-    if (lore) {
-      return `Lore: ${lore.title}`;
+    if (lore && lore.title.trim()) {
+      return `Lore: ${lore.title.trim()}`;
     }
   }
 
-  const provLabel = provenance?.display_label?.trim();
+  const provLabel =
+    typeof provenance?.display_label === "string"
+      ? provenance.display_label.trim()
+      : "";
   if (provLabel) {
     return provLabel;
   }

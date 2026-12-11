@@ -7,6 +7,7 @@ import type {
   TurnNodeRecord,
 } from "../../types";
 import { AgentChangesModal } from "../inspector/AgentChangesModal";
+import { AgentModalCard } from "../inspector/agentChanges/agentChangesShared";
 
 function makeBundleAndTurn(): { bundle: CampaignStateBundle; turn1: TurnNodeRecord } {
   const char: CharacterRecord = {
@@ -223,6 +224,24 @@ describe("AgentChangesModal scroll & collapsible card contract", () => {
     expect(charHtml).toContain("Disruption");
   });
 
+  it("supports collapsed state (defaultOpen=false) while keeping headerMeta visible and omitting body", () => {
+    const collapsedHtml = renderToStaticMarkup(
+      <AgentModalCard
+        icon={<span>*</span>}
+        title="Scene Flags"
+        headerMeta={<span className="badge">2 flags</span>}
+        defaultOpen={false}
+      >
+        <div>SECRET_COLLAPSED_BODY_TEXT</div>
+      </AgentModalCard>
+    );
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain("Scene Flags");
+    expect(collapsedHtml).toContain("2 flags");
+    expect(collapsedHtml).not.toContain("agent-modal-card-body");
+    expect(collapsedHtml).not.toContain("SECRET_COLLAPSED_BODY_TEXT");
+  });
+
   it("enforces Flexbox shrink protection, word-wrap, inset focus ring, and mobile full-screen CSS rules", async () => {
     const fsSpec = "node:fs";
     const fs = (await import(/* @vite-ignore */ fsSpec)) as {
@@ -233,10 +252,12 @@ describe("AgentChangesModal scroll & collapsible card contract", () => {
       new URL("../../styles/04f-agent-pills-and-telemetry.css", import.meta.url),
       "utf8"
     );
+    expect(telemetryCss).toMatch(/\.agent-changes-modal-panel\s*>\s*\.modal-header\s*\{[^}]*flex-shrink:\s*0;/);
     expect(telemetryCss).toMatch(/\.agent-modal-card\s*\{[^}]*flex-shrink:\s*0;/);
     expect(telemetryCss).toMatch(/\.agent-changes-modal-body\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
     expect(telemetryCss).toMatch(/\.agent-modal-card-body\s*\{[^}]*overflow-wrap:\s*anywhere;/);
     expect(telemetryCss).toMatch(/\.agent-modal-card-toggle:focus-visible\s*\{[^}]*outline-offset:\s*-2px;/);
+    expect(telemetryCss).toMatch(/\.agent-modal-card-toggle\[aria-expanded="false"\]\s*\{[^}]*border-bottom-color:\s*transparent;/);
 
     const mobileCss = fs.readFileSync(
       new URL("../../styles/15a-responsive-shell-and-mobile.css", import.meta.url),

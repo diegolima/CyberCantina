@@ -187,6 +187,35 @@ describe("contextHealthHelpers", () => {
       })
     ).toBe("legacy summary");
 
+    // Negative cases: null summary, dropped > total > 0, and singular unit
+    expect(formatContextDroppedSummary(null)).toBeNull();
+    expect(
+      formatContextDroppedSummary({
+        ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!,
+        budget_report: {
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          total_zone3_turns_available: 1,
+          dropped_zone3_turns: 3,
+          total_zone2_chunks_available: 1,
+          dropped_zone2_chunks: 2,
+          downgraded_zone2_chunks: 0,
+        },
+      })
+    ).toBe("3 working-memory turns dropped · 2 episodic chunks dropped");
+    expect(
+      formatContextDroppedSummary({
+        ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!,
+        budget_report: {
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          total_zone3_turns_available: 2,
+          dropped_zone3_turns: 1,
+          total_zone2_chunks_available: 0,
+          dropped_zone2_chunks: 0,
+          downgraded_zone2_chunks: 0,
+        },
+      })
+    ).toBe("1 working-memory turn dropped (1 kept)");
+
     expect(buildActionableRecommendation(null)).toBeNull();
     expect(buildActionableRecommendation(SAMPLE_WARNING_TELEMETRY)).toContain("trimmed");
     expect(buildActionableRecommendation(SAMPLE_CRITICAL_TELEMETRY)).toContain("Zone 1");
@@ -1097,5 +1126,35 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     expect(zeroAvailHtml).not.toContain("0/0");
     expect(zeroAvailHtml).toContain("Zone 3 Working Mem:");
     expect(zeroAvailHtml).toContain("Zone 2 Episodic:");
+
+    // Negative inputs (dropped > total, negative, or missing/undefined in legacy JSON) never produce NaN or negative counts
+    const malformedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ZoneBreakdownBar
+        report={{
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          total_zone3_turns_available: 1,
+          dropped_zone3_turns: 3,
+          total_zone2_chunks_available: 4,
+          dropped_zone2_chunks: undefined as unknown as number,
+        }}
+        completionTokens={200}
+      />
+    );
+    expect(malformedHtml).not.toContain("NaN");
+    expect(malformedHtml).not.toContain("-2/");
+    expect(malformedHtml).toContain("Zone 3 Working Mem:");
+
+    const negativeDroppedHtml = ReactDOMServer.renderToStaticMarkup(
+      <ZoneBreakdownBar
+        report={{
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          total_zone3_turns_available: 4,
+          dropped_zone3_turns: -1,
+        }}
+        completionTokens={200}
+      />
+    );
+    expect(negativeDroppedHtml).toContain("Zone 3 Working Mem:");
+    expect(negativeDroppedHtml).not.toContain("(5 ");
   });
 });

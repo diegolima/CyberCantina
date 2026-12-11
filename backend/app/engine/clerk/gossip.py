@@ -359,20 +359,21 @@ def _resolve_persona_trait_display_label(
 ) -> str | None:
     """Resolve a human-readable snapshot label ('Age: ...', 'Item: ...', 'Lore: ...') for an unlocked key."""
     if trait_key == "age":
-        if persona_snapshot and persona_snapshot.age:
-            return f"Age: {persona_snapshot.age}"[:200]
+        clean_age = str(persona_snapshot.age).strip() if persona_snapshot and persona_snapshot.age else ""
+        if clean_age:
+            return f"Age: {clean_age}"[:200]
         return None
     if current_player_state is not None:
         for it in [*current_player_state.equipped, *current_player_state.inventory]:
-            if it.id == trait_key:
-                return f"Item: {it.name}"[:200]
+            if it.id == trait_key and it.name.strip():
+                return f"Item: {it.name.strip()}"[:200]
     if persona_snapshot is not None:
         for it in [*persona_snapshot.equipped, *persona_snapshot.inventory]:
-            if it.id == trait_key:
-                return f"Item: {it.name}"[:200]
+            if it.id == trait_key and it.name.strip():
+                return f"Item: {it.name.strip()}"[:200]
         for lore in persona_snapshot.lore_entries:
-            if lore.id == trait_key:
-                return f"Lore: {lore.title}"[:200]
+            if lore.id == trait_key and lore.title.strip():
+                return f"Lore: {lore.title.strip()}"[:200]
     return None
 
 
@@ -423,7 +424,9 @@ def apply_turn_persona_state_and_gossip(
                         persona_snapshot=persona_snapshot,
                     )
                     if label is None:
-                        src_st = character_states.get(ev.source_character_id)
+                        src_st = updated.get(ev.source_character_id) or character_states.get(
+                            ev.source_character_id
+                        )
                         if src_st is not None:
                             label = _extract_provenance_display_label(
                                 (src_st.persona_knowledge_provenance or {}).get(ev.trait_key)

@@ -1311,6 +1311,33 @@ describe("World Codex Helpers & Components (v0.20.0)", () => {
         provenance: { unlocked_at_turn_id: "t0", learned_from: "player", display_label: "Item: Burned Passcard" },
       })
     ).toBe("Item: Burned Passcard");
+    expect(
+      resolvePersonaKnowledgeLabel({
+        key: "age",
+        personaSnapshot: { ...persona, age: "   " },
+        personaTurnState: null,
+      })
+    ).toBe("age");
+    expect(
+      resolvePersonaKnowledgeLabel({
+        key: "item_blank_prov",
+        personaSnapshot: null,
+        personaTurnState: null,
+        provenance: { unlocked_at_turn_id: "t0", learned_from: "player", display_label: "   " },
+      })
+    ).toBe("item_blank_prov");
+    expect(
+      resolvePersonaKnowledgeLabel({
+        key: "item_bad_type",
+        personaSnapshot: null,
+        personaTurnState: null,
+        provenance: {
+          unlocked_at_turn_id: "t0",
+          learned_from: "player",
+          display_label: 42 as unknown as string,
+        },
+      })
+    ).toBe("item_bad_type");
     expect(resolvePersonaKnowledgeLabel({ key: "item_unknown", personaSnapshot: null, personaTurnState: null })).toBe("item_unknown");
 
     const { entries } = makeCharacterFixtures();
@@ -1427,5 +1454,7 @@ describe("World Codex Helpers & Components (v0.20.0)", () => {
     expect(globalSearchHtml).toContain("Item: Encrypted Keycard");
     expect(globalSearchHtml).toContain("Item: Cracked Signet Ring");
     expect(globalSearchHtml).toContain("Item: Burned Passcard");
+    expect(globalSearchHtml).not.toContain(">item_mid<");
+    expect(globalSearchHtml).not.toContain(">item_gone<");
   });
 });

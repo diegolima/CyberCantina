@@ -26,7 +26,15 @@ function formatZoneCountSuffix(
   singular: string,
   plural: string,
 ): string {
-  if (totalAvailable <= 0 || totalAvailable < dropped) return "";
+  if (
+    !Number.isFinite(totalAvailable) ||
+    !Number.isFinite(dropped) ||
+    totalAvailable <= 0 ||
+    dropped < 0 ||
+    totalAvailable < dropped
+  ) {
+    return "";
+  }
   const kept = totalAvailable - dropped;
   if (dropped > 0) {
     const unit = totalAvailable === 1 ? singular : plural;
