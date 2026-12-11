@@ -1,8 +1,8 @@
 ---
 feature: appointment-lifecycle-and-attendees
-target_version: TBD
+target_version: 0.121.0
 document_type: architecture
-status: approved
+status: completed
 last_updated: 2026-12-11
 ---
 

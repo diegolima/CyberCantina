@@ -1,15 +1,15 @@
 ---
 feature: appointment-lifecycle-and-attendees
-target_version: TBD
+target_version: 0.121.0
 document_type: frd
-status: approved
+status: completed
 last_updated: 2026-12-11
 ---
 
 # Feature Requirements Document (FRD)
 ## Appointment Lifecycle & Attendees (`meeting_with`, Ongoing Statuses, Route Suspension & No-Show Consequences)
 
-**Status:** Approved 2026-12-11 (design and decisions D1–D6 settled; see [REVIEW §Settled Decisions](./REVIEW.md)). Implementation not started.
+**Status:** Completed (`v0.121.0`, 2026-12-11; design and decisions D1–D6 settled; see [REVIEW §Settled Decisions](./REVIEW.md)).
 **Builds On:** [Character & Party Appointments](../0.91.0-character-appointments/FRD.md) (`v0.91.0`), [Off-Screen Movement & Routines Epic](../../epics/offscreen-movement-and-routines.md) (completed), [CARE Affective Engine](../../../backend/app/engine/affective/)
 **Companion Docs:** [ARCHITECTURE.md](./ARCHITECTURE.md) · [REVIEW.md](./REVIEW.md) · [PLAN.md](./PLAN.md)
 

@@ -1,8 +1,8 @@
 ---
 feature: appointment-lifecycle-and-attendees
-target_version: TBD
+target_version: 0.121.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-11
 ---
 
@@ -11,8 +11,8 @@ last_updated: 2026-12-11
 **Worktree:** `.worktrees/appointment-lifecycle-and-attendees` · **Branch:** `feat/appointment-lifecycle-and-attendees`
 **Specs:** [FRD](./FRD.md) · [ARCHITECTURE](./ARCHITECTURE.md) · [REVIEW](./REVIEW.md)
 
-> [!IMPORTANT]
-> Package and decisions D1–D6 approved on 2026-12-11. **Phase 0 (headroom refactors) is complete.** Feature implementation (Phase 1+) has not started — wait for an explicit go-ahead.
+> [!NOTE]
+> Implemented and verified in `0.121.0` (decisions D1–D6 settled; Phases 0–9 + adversarial audit complete).
 
 ---
 
@@ -75,10 +75,10 @@ last_updated: 2026-12-11
 - [x] `mechanicsCatalog.ts` (`spatial-parties`, `care-dyadic-bonds`) + `mechanics:export`.
 - [x] Tests (Node-only Vitest): helper unit tests, `renderToStaticMarkup` snapshots (including `meeting_with_hidden`, locked ongoing controls, and `GmTalkDrawer` / `GmMovementProposalCard` attendee names). Clean-room `tsc`.
 
-## Phase 9 — Docs & Verification
+## Phase 9 — Docs & Verification ✅
 - [x] Regenerate `docs/architecture/` (`generate_arch_docs.py` + `--check`).
 - [x] Run the full required checks (below).
-- [ ] Present the review summary and wait for go-ahead.
+- [x] Present the review summary and wait for go-ahead.
 
 ---
 
@@ -110,3 +110,4 @@ backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/pyth
 - 2026-12-11 — Worktree created. Feature package drafted (FRD, ARCHITECTURE, REVIEW, PLAN).
 - 2026-12-11 — Package approved. D1–D6 settled as recommended (D2 lock extended to linger/grace; D3 group deletion semantics specified). Other design choices accepted. Implementation on hold until explicit go-ahead.
 - 2026-12-11 — Pre-implementation adversarial audit completed; 16 codebase/traceability/trap/ordering findings resolved across FRD, ARCHITECTURE, REVIEW, and PLAN (default grace alignment, `DomainBadRequestError` contract, `.zcc` verbatim `party.id` handling, atomic history upsert in `post_clerk.py`, `start_char_locations` trace input, Phase 2 `defer_lifecycle_to_pass2` green-build gate, `plan_builder.py` / `masking.py` / `routine_support.py` / frontend mount wiring, and budget check flag fix). Implementation remains on hold.
+- 2026-12-11 — Phases 0–9 implemented, post-implementation adversarial audit (8 fixes + negative-case test coverage) verified green (1119 backend tests, 842 frontend tests), and feature package finalized as `0.121.0`.
