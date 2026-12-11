@@ -53,9 +53,11 @@ export const AgentChangesModal: React.FC<AgentChangesModalProps> = ({
     onClose,
   };
 
+  const viewKey = `${target.turnId}:${target.agentKey}`;
+
   if (isClerk) {
-    return <ClerkChangesModalView {...commonProps} />;
+    return <ClerkChangesModalView key={viewKey} {...commonProps} />;
   }
 
-  return <CharacterChangesModalView {...commonProps} />;
+  return <CharacterChangesModalView key={viewKey} {...commonProps} />;
 };

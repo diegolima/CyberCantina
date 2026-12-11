@@ -134,6 +134,48 @@ export function getMicroBarHeightPct(phase: PhaseTelemetrySummary | null): numbe
   return 20;
 }
 
+export function formatContextDroppedSummary(
+  summary: PhaseTelemetrySummary | null | undefined,
+): string | null {
+  if (!summary) return null;
+  const rep = summary.budget_report;
+  if (rep) {
+    const parts: string[] = [];
+    if (rep.dropped_zone3_turns > 0) {
+      const unit = rep.dropped_zone3_turns === 1 ? "turn" : "turns";
+      let part = `${rep.dropped_zone3_turns} working-memory ${unit} dropped`;
+      if (
+        rep.total_zone3_turns_available > 0 &&
+        rep.total_zone3_turns_available >= rep.dropped_zone3_turns
+      ) {
+        const keptZ3 = rep.total_zone3_turns_available - rep.dropped_zone3_turns;
+        part = `${part} (${keptZ3} kept)`;
+      }
+      parts.push(part);
+    }
+    if (rep.dropped_zone2_chunks > 0) {
+      const unit = rep.dropped_zone2_chunks === 1 ? "chunk" : "chunks";
+      let part = `${rep.dropped_zone2_chunks} episodic ${unit} dropped`;
+      if (
+        rep.total_zone2_chunks_available > 0 &&
+        rep.total_zone2_chunks_available >= rep.dropped_zone2_chunks
+      ) {
+        const keptZ2 = rep.total_zone2_chunks_available - rep.dropped_zone2_chunks;
+        part = `${part} (${keptZ2} kept)`;
+      }
+      parts.push(part);
+    }
+    if (rep.downgraded_zone2_chunks > 0) {
+      const unit = rep.downgraded_zone2_chunks === 1 ? "chunk" : "chunks";
+      parts.push(`${rep.downgraded_zone2_chunks} episodic ${unit} downgraded`);
+    }
+    if (parts.length > 0) {
+      return parts.join(" · ");
+    }
+  }
+  return summary.dropped_summary ?? null;
+}
+
 export function buildContextHealthTooltip(telemetry: TurnTelemetry | null): string {
   if (!telemetry || telemetry.overall_status === "idle") {
     return "Context Health: No turn telemetry yet. Send a turn to inspect per-phase token usage.";
@@ -149,10 +191,11 @@ export function buildContextHealthTooltip(telemetry: TurnTelemetry | null): stri
     } else if (p4.peak_prompt_tokens > 0) {
       details.push(`Phase 4: ${formatCompactTokens(p4.peak_prompt_tokens)} tok`);
     }
+    const droppedSummary = formatContextDroppedSummary(p4);
     if (p4.cropped_summary) {
       details.push(p4.cropped_summary);
-    } else if (p4.dropped_summary) {
-      details.push(p4.dropped_summary);
+    } else if (droppedSummary) {
+      details.push(droppedSummary);
     }
   }
   if (telemetry.phase5_pending) {

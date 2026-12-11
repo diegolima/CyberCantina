@@ -11,6 +11,7 @@ import type {
 import { ChatStage } from "../ChatStage";
 import { ContextHealthPill } from "../chat/ContextHealthPill";
 import { ContextHealthModal } from "../chat/ContextHealthModal";
+import { ZoneBreakdownBar } from "../chat/ContextHealthZoneBar";
 import { splitWorldClockDisplay } from "../chat/worldClockDisplay";
 import {
   formatClassifierModeLabel,
@@ -22,6 +23,7 @@ import {
   buildContextHealthTooltip,
   buildWitnessNameMap,
   formatCompactTokens,
+  formatContextDroppedSummary,
   getMicroBarHeightPct,
   getScopedEpisodicChunks,
   resolveWitnessNames,
@@ -154,7 +156,36 @@ describe("contextHealthHelpers", () => {
   it("builds tooltips and actionable recommendations for warning and critical states", () => {
     expect(buildContextHealthTooltip(null)).toContain("No turn telemetry yet");
     expect(buildContextHealthTooltip(SAMPLE_WARNING_TELEMETRY)).toContain("Warning");
-    expect(buildContextHealthTooltip(SAMPLE_WARNING_TELEMETRY)).toContain("2 working-memory turns dropped");
+    expect(buildContextHealthTooltip(SAMPLE_WARNING_TELEMETRY)).toContain("2 working-memory turns dropped (6 kept)");
+
+    // Retroactive historical turn (stale dropped_summary without kept count) reconstructs from budget_report
+    expect(
+      formatContextDroppedSummary(SAMPLE_WARNING_TELEMETRY.phases.phase4_prose)
+    ).toBe("2 working-memory turns dropped (6 kept) · 1 episodic chunk downgraded");
+
+    // Zero-available guard omits bogus "(0 kept)" while all-dropped (total == dropped > 0) shows "(0 kept)"
+    expect(
+      formatContextDroppedSummary({
+        ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!,
+        budget_report: {
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          total_zone3_turns_available: 0,
+          dropped_zone3_turns: 2,
+          total_zone2_chunks_available: 1,
+          dropped_zone2_chunks: 1,
+          downgraded_zone2_chunks: 0,
+        },
+      })
+    ).toBe("2 working-memory turns dropped · 1 episodic chunk dropped (0 kept)");
+
+    // Fallback to dropped_summary when budget_report is absent
+    expect(
+      formatContextDroppedSummary({
+        ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!,
+        budget_report: null,
+        dropped_summary: "legacy summary",
+      })
+    ).toBe("legacy summary");
 
     expect(buildActionableRecommendation(null)).toBeNull();
     expect(buildActionableRecommendation(SAMPLE_WARNING_TELEMETRY)).toContain("trimmed");
@@ -199,8 +230,10 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
     expect(warnHtml).toContain("Phase 3 — Cognition");
     expect(warnHtml).toContain("Phase 4 — Prose");
     expect(warnHtml).toContain("Phase 5 — Clerk");
-    expect(warnHtml).toContain("2 working-memory turns dropped");
+    expect(warnHtml).toContain("2 working-memory turns dropped (6 kept)");
     expect(warnHtml).toContain("Zone 1 Static");
+    expect(warnHtml).toContain("Zone 2 Episodic (3 chunks)");
+    expect(warnHtml).toContain("Zone 3 Working Mem (6/8 turns)");
     expect(warnHtml).toContain("Open Model Settings");
     expect(warnHtml).toContain("<th>Time</th>");
     expect(warnHtml).toContain("420ms");
@@ -1030,5 +1063,39 @@ describe("ContextHealthPill & ContextHealthModal SSR rendering", () => {
       />
     );
     expect(legacyHtml).toContain("No per-rule classification scores recorded.");
+  });
+
+  it("renders ZoneBreakdownBar turn/chunk counts including 0/N kept when zone3_tokens is 0 and respects zero-total guard", () => {
+    const zeroTokensHtml = ReactDOMServer.renderToStaticMarkup(
+      <ZoneBreakdownBar
+        report={{
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          zone3_tokens: 0,
+          total_zone3_turns_available: 8,
+          dropped_zone3_turns: 8,
+          total_zone2_chunks_available: 2,
+          dropped_zone2_chunks: 1,
+        }}
+        completionTokens={200}
+      />
+    );
+    expect(zeroTokensHtml).toContain("Zone 3 Working Mem (0/8 turns)");
+    expect(zeroTokensHtml).toContain("Zone 2 Episodic (1/2 chunks)");
+
+    const zeroAvailHtml = ReactDOMServer.renderToStaticMarkup(
+      <ZoneBreakdownBar
+        report={{
+          ...SAMPLE_WARNING_TELEMETRY.phases.phase4_prose!.budget_report!,
+          total_zone3_turns_available: 0,
+          dropped_zone3_turns: 2,
+          total_zone2_chunks_available: 0,
+          dropped_zone2_chunks: 1,
+        }}
+        completionTokens={200}
+      />
+    );
+    expect(zeroAvailHtml).not.toContain("0/0");
+    expect(zeroAvailHtml).toContain("Zone 3 Working Mem:");
+    expect(zeroAvailHtml).toContain("Zone 2 Episodic:");
   });
 });

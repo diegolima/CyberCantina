@@ -1463,6 +1463,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/PersonaInventoryItemCard.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
 | `frontend/src/components/world/codexCharacter/inventoryHelpers.ts` |
+| `frontend/src/components/world/codexCharacter/personaKnowledgeHelpers.ts` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |
 | `frontend/src/components/world/inspector/WorldInspectorBaseAndMapTabs.tsx` |

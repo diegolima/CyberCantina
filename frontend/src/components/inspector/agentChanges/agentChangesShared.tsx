@@ -1,5 +1,5 @@
-import React from "react";
-import { ArrowRight } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import type {
   CampaignStateBundle,
   Phase4TurnProgress,
@@ -29,6 +29,58 @@ export interface AgentChangesViewCommonProps {
   titleId: string;
   onClose: () => void;
 }
+
+export interface AgentModalCardProps {
+  icon: React.ReactNode;
+  title: React.ReactNode;
+  headerMeta?: React.ReactNode;
+  defaultOpen?: boolean;
+  bodyStyle?: React.CSSProperties;
+  children: React.ReactNode;
+}
+
+/**
+ * Collapsible category card used in Clerk and Character state-change modals.
+ * Expanded by default; uses a native toggle button to preserve scroll and accessibility.
+ */
+export const AgentModalCard: React.FC<AgentModalCardProps> = ({
+  icon,
+  title,
+  headerMeta,
+  defaultOpen = true,
+  bodyStyle,
+  children,
+}) => {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+  return (
+    <div className="agent-modal-card">
+      <button
+        type="button"
+        className="agent-modal-card-header agent-modal-card-toggle"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+      >
+        <span className="agent-modal-card-title-group">
+          {icon}
+          <span>{title}</span>
+        </span>
+        <span className="agent-modal-card-header-right">
+          {headerMeta}
+          {isOpen ? (
+            <ChevronDown size={13} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={13} aria-hidden="true" />
+          )}
+        </span>
+      </button>
+      {isOpen && (
+        <div className="agent-modal-card-body" style={bodyStyle}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export function renderPhysicalTransitionContent(
   prevStance: PhysicalStance,

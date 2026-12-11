@@ -175,6 +175,11 @@ class PersonaKnowledgeProvenance(BaseModel):
 
     unlocked_at_turn_id: str
     learned_from: str = Field(description="'player' or character_id of the gossiping NPC.")
+    display_label: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Snapshot display label captured at unlock time (e.g., 'Item: Brass Key') for fallback if the item is later removed.",
+    )
 
 
 class PersonaRecord(BaseModel):

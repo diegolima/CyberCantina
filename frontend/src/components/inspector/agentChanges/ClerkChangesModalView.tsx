@@ -23,6 +23,7 @@ import type {
 import { computeNonSecretReachableLocationIds } from "../../../utils/movementHelpers";
 import { formatDistanceCompact } from "../../../utils/spatialDistance";
 import {
+  AgentModalCard,
   renderPhysicalTransitionContent,
   type AgentChangesViewCommonProps,
 } from "./agentChangesShared";
@@ -132,8 +133,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="modal-panel"
-        style={{ width: "min(720px, 94vw)", maxHeight: "90vh" }}
+        className="modal-panel agent-changes-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -173,10 +173,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
         </div>
 
         {/* Body */}
-        <div
-          className="modal-body"
-          style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}
-        >
+        <div className="modal-body agent-changes-modal-body">
           {/* Status Banner */}
           {!isReconciled && (
             <div
@@ -200,332 +197,308 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
           )}
 
           {/* Time / Clock Advancement */}
-          <div className="agent-modal-card">
-            <div className="agent-modal-card-header">
-              <Clock size={13} color="var(--accent-amber)" />
-              <span>World Clock & Time Elapsed</span>
-            </div>
-            <div className="agent-modal-card-body">
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <div style={{ fontSize: "0.85rem" }}>
-                  <span style={{ color: "var(--text-muted)" }}>Elapsed: </span>
-                  <strong style={{ color: "var(--text-primary)" }}>
-                    +{elapsedMinutes} min
-                  </strong>
-                </div>
-                {previousTimestamp && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem" }}>
-                    <span style={{ color: "var(--text-muted)" }}>{previousTimestamp}</span>
-                    <ArrowRight size={12} color="var(--text-muted)" />
-                    <span style={{ color: "var(--accent-amber)", fontWeight: 600 }}>
-                      {resolvedTimestamp}
-                    </span>
-                  </div>
-                )}
-                {!previousTimestamp && (
-                  <span style={{ color: "var(--accent-amber)", fontSize: "0.82rem", fontWeight: 600 }}>
+          <AgentModalCard
+            icon={<Clock size={13} color="var(--accent-amber)" />}
+            title="World Clock & Time Elapsed"
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <div style={{ fontSize: "0.85rem" }}>
+                <span style={{ color: "var(--text-muted)" }}>Elapsed: </span>
+                <strong style={{ color: "var(--text-primary)" }}>
+                  +{elapsedMinutes} min
+                </strong>
+              </div>
+              {previousTimestamp && (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem" }}>
+                  <span style={{ color: "var(--text-muted)" }}>{previousTimestamp}</span>
+                  <ArrowRight size={12} color="var(--text-muted)" />
+                  <span style={{ color: "var(--accent-amber)", fontWeight: 600 }}>
                     {resolvedTimestamp}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
+              {!previousTimestamp && (
+                <span style={{ color: "var(--accent-amber)", fontSize: "0.82rem", fontWeight: 600 }}>
+                  {resolvedTimestamp}
+                </span>
+              )}
             </div>
-          </div>
+          </AgentModalCard>
 
           {/* Spatial Graph / Location Transition */}
-          <div className="agent-modal-card">
-            <div className="agent-modal-card-header">
-              <Compass size={13} color="var(--accent-cyan)" />
-              <span>Spatial Location & Navigation</span>
-            </div>
-            <div className="agent-modal-card-body">
-              {transitionType === "stay" ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.82rem" }}>
-                  <MapPin size={13} color="var(--text-muted)" />
+          <AgentModalCard
+            icon={<Compass size={13} color="var(--accent-cyan)" />}
+            title="Spatial Location & Navigation"
+          >
+            {transitionType === "stay" ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.82rem" }}>
+                <MapPin size={13} color="var(--text-muted)" />
+                <span>
+                  Remained in current location:{" "}
+                  <strong style={{ color: "var(--text-primary)" }}>
+                    {toLocation?.name || "Current Scene"}
+                  </strong>
+                </span>
+              </div>
+            ) : transitionType === "move_existing" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <MapPin size={13} color="var(--accent-cyan)" />
                   <span>
-                    Remained in current location:{" "}
-                    <strong style={{ color: "var(--text-primary)" }}>
-                      {toLocation?.name || "Current Scene"}
+                    Departed {fromLocationName ? `from ${fromLocationName} ` : ""}to connected exit:{" "}
+                    <strong style={{ color: "var(--accent-cyan)" }}>
+                      {toLocation?.name || targetLocId}
                     </strong>
                   </span>
                 </div>
-              ) : transitionType === "move_existing" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <MapPin size={13} color="var(--accent-cyan)" />
+                {traversedLocationIds.length > 2 && (
+                  <div
+                    style={{
+                      fontSize: "0.74rem",
+                      color: "var(--text-secondary)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span>Path:</span>
                     <span>
-                      Departed {fromLocationName ? `from ${fromLocationName} ` : ""}to connected exit:{" "}
-                      <strong style={{ color: "var(--accent-cyan)" }}>
-                        {toLocation?.name || targetLocId}
-                      </strong>
+                      {traversedLocationIds
+                        .map(
+                          (lid) =>
+                            bundle.visible_locations.find((l) => l.id === lid)
+                              ?.name || lid
+                        )
+                        .join(" → ")}
                     </span>
                   </div>
-                  {traversedLocationIds.length > 2 && (
-                    <div
-                      style={{
-                        fontSize: "0.74rem",
-                        color: "var(--text-secondary)",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                        flexWrap: "wrap",
-                      }}
+                )}
+              </div>
+            ) : transitionType === "connect_existing" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <Link2 size={13} color="var(--accent-cyan)" />
+                  <span>
+                    Linked direct route {fromLocationName ? `from ${fromLocationName} ` : ""}to{" "}
+                    <strong style={{ color: "var(--accent-cyan)" }}>
+                      {toLocation?.name || targetLocId}
+                    </strong>
+                  </span>
+                  {improvisedLink && (
+                    <span className="badge" style={{ fontSize: "0.68rem" }}>
+                      {improvisedLink.compass_direction} ·{" "}
+                      {formatDistanceCompact(improvisedLink.distance_meters)}
+                    </span>
+                  )}
+                  {improvisedLink?.distance_mode === "non_euclidean" && (
+                    <span className="badge" style={{ fontSize: "0.68rem", color: "#d8b4fe" }}>
+                      Non-Euclidean
+                    </span>
+                  )}
+                  {improvisedLink?.is_vertical && (
+                    <span className="badge" style={{ fontSize: "0.68rem", color: "#6ee7b7" }}>
+                      Vertical
+                    </span>
+                  )}
+                  {improvisedLink?.clamped_from_meters != null && (
+                    <span
+                      className="badge"
+                      style={{ fontSize: "0.68rem", color: "var(--accent-amber)" }}
                     >
-                      <span>Path:</span>
-                      <span>
-                        {traversedLocationIds
-                          .map(
-                            (lid) =>
-                              bundle.visible_locations.find((l) => l.id === lid)
-                                ?.name || lid
-                          )
-                          .join(" → ")}
-                      </span>
-                    </div>
+                      Clamped to geometry (from{" "}
+                      {formatDistanceCompact(improvisedLink.clamped_from_meters)})
+                    </span>
                   )}
                 </div>
-              ) : transitionType === "connect_existing" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <Link2 size={13} color="var(--accent-cyan)" />
-                    <span>
-                      Linked direct route {fromLocationName ? `from ${fromLocationName} ` : ""}to{" "}
-                      <strong style={{ color: "var(--accent-cyan)" }}>
-                        {toLocation?.name || targetLocId}
-                      </strong>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <Sparkles size={13} color="var(--accent-amber)" />
+                  <span>
+                    Improvised new adjacent location:{" "}
+                    <strong style={{ color: "var(--accent-amber)" }}>
+                      {improvised?.name || "New Chamber"}
+                    </strong>
+                  </span>
+                  {improvised && (
+                    <span className="badge" style={{ fontSize: "0.68rem" }}>
+                      {improvised.compass_direction} ·{" "}
+                      {formatDistanceCompact(improvised.distance_meters)}
                     </span>
-                    {improvisedLink && (
-                      <span className="badge" style={{ fontSize: "0.68rem" }}>
-                        {improvisedLink.compass_direction} ·{" "}
-                        {formatDistanceCompact(improvisedLink.distance_meters)}
-                      </span>
-                    )}
-                    {improvisedLink?.distance_mode === "non_euclidean" && (
-                      <span className="badge" style={{ fontSize: "0.68rem", color: "#d8b4fe" }}>
-                        Non-Euclidean
-                      </span>
-                    )}
-                    {improvisedLink?.is_vertical && (
-                      <span className="badge" style={{ fontSize: "0.68rem", color: "#6ee7b7" }}>
-                        Vertical
-                      </span>
-                    )}
-                    {improvisedLink?.clamped_from_meters != null && (
-                      <span
-                        className="badge"
-                        style={{ fontSize: "0.68rem", color: "var(--accent-amber)" }}
-                      >
-                        Clamped to geometry (from{" "}
-                        {formatDistanceCompact(improvisedLink.clamped_from_meters)})
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <Sparkles size={13} color="var(--accent-amber)" />
-                    <span>
-                      Improvised new adjacent location:{" "}
-                      <strong style={{ color: "var(--accent-amber)" }}>
-                        {improvised?.name || "New Chamber"}
-                      </strong>
+                  )}
+                  {improvised?.is_vertical && (
+                    <span className="badge" style={{ fontSize: "0.68rem", color: "#6ee7b7" }}>
+                      Vertical
                     </span>
-                    {improvised && (
-                      <span className="badge" style={{ fontSize: "0.68rem" }}>
-                        {improvised.compass_direction} ·{" "}
-                        {formatDistanceCompact(improvised.distance_meters)}
-                      </span>
-                    )}
-                    {improvised?.is_vertical && (
-                      <span className="badge" style={{ fontSize: "0.68rem", color: "#6ee7b7" }}>
-                        Vertical
-                      </span>
-                    )}
-                    {improvised?.distance_mode === "non_euclidean" && (
-                      <span className="badge" style={{ fontSize: "0.68rem", color: "#d8b4fe" }}>
-                        Non-Euclidean
-                      </span>
-                    )}
-                  </div>
-                  {improvised?.description && (
-                    <div
-                      style={{
-                        fontSize: "0.78rem",
-                        color: "var(--text-secondary)",
-                        fontStyle: "italic",
-                        background: "var(--bg-card)",
-                        padding: "6px 10px",
-                        borderRadius: 6,
-                        border: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      "{improvised.description}"
-                    </div>
+                  )}
+                  {improvised?.distance_mode === "non_euclidean" && (
+                    <span className="badge" style={{ fontSize: "0.68rem", color: "#d8b4fe" }}>
+                      Non-Euclidean
+                    </span>
                   )}
                 </div>
-              )}
-            </div>
-          </div>
+                {improvised?.description && (
+                  <div
+                    style={{
+                      fontSize: "0.78rem",
+                      color: "var(--text-secondary)",
+                      fontStyle: "italic",
+                      background: "var(--bg-card)",
+                      padding: "6px 10px",
+                      borderRadius: 6,
+                      border: "1px solid var(--border-subtle)",
+                    }}
+                  >
+                    "{improvised.description}"
+                  </div>
+                )}
+              </div>
+            )}
+          </AgentModalCard>
 
           {/* Player Physical State Transition */}
           {hasPlayerPhysicalChange && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header">
-                <Activity size={13} color="var(--accent-cyan)" />
-                <span>Player Physical State</span>
-              </div>
-              <div className="agent-modal-card-body">
-                {renderPhysicalTransitionContent(
-                  prevPlayerStance,
-                  prevPlayerContext,
-                  nextPlayerStance,
-                  nextPlayerContext,
-                  playerResetReason
-                )}
-              </div>
-            </div>
+            <AgentModalCard
+              icon={<Activity size={13} color="var(--accent-cyan)" />}
+              title="Player Physical State"
+            >
+              {renderPhysicalTransitionContent(
+                prevPlayerStance,
+                prevPlayerContext,
+                nextPlayerStance,
+                nextPlayerContext,
+                playerResetReason
+              )}
+            </AgentModalCard>
           )}
 
           {/* Notable World Event */}
           {notableSummary && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header">
-                <Sparkles size={13} color="var(--accent-amber)" />
-                <span>Macro Plot / World Event</span>
-              </div>
-              <div
-                className="agent-modal-card-body"
-                style={{ color: "var(--accent-amber)", fontSize: "0.84rem", fontWeight: 500 }}
-              >
-                ★ {notableSummary}
-              </div>
-            </div>
+            <AgentModalCard
+              icon={<Sparkles size={13} color="var(--accent-amber)" />}
+              title="Macro Plot / World Event"
+              bodyStyle={{ color: "var(--accent-amber)", fontSize: "0.84rem", fontWeight: 500 }}
+            >
+              ★ {notableSummary}
+            </AgentModalCard>
           )}
 
           {/* Scene Flags Added / Removed */}
-          <div className="agent-modal-card">
-            <div className="agent-modal-card-header">
-              <Flag size={13} color="#a78bfa" />
-              <span>Scene & Environmental Flags</span>
-            </div>
-            <div className="agent-modal-card-body">
-              {flagsAdded.length === 0 && flagsRemoved.length === 0 ? (
-                <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>
-                  No scene flag mutations this turn.
-                </span>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {flagsAdded.length > 0 && (
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <span style={{ fontSize: "0.74rem", color: "#6ee7b7", fontWeight: 600 }}>
-                        ADDED:
-                      </span>
-                      {flagsAdded.map((flag, idx) => (
-                        <span
-                          key={idx}
-                          className="badge"
-                          style={{
-                            fontSize: "0.72rem",
-                            padding: "2px 7px",
-                            borderColor: "rgba(16, 185, 129, 0.4)",
-                            color: "#6ee7b7",
-                          }}
-                        >
-                          + {flag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {flagsRemoved.length > 0 && (
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <span style={{ fontSize: "0.74rem", color: "#f87171", fontWeight: 600 }}>
-                        REMOVED:
-                      </span>
-                      {flagsRemoved.map((flag, idx) => (
-                        <span
-                          key={idx}
-                          className="badge"
-                          style={{
-                            fontSize: "0.72rem",
-                            padding: "2px 7px",
-                            borderColor: "rgba(239, 68, 68, 0.4)",
-                            color: "#f87171",
-                          }}
-                        >
-                          - {flag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Clerk Arbitration Decisions */}
-          {(arbitrationRulings.length > 0 || arbitrationNotes.length > 0) && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header">
-                <Award size={13} color="var(--accent-amber)" />
-                <span>Item Contention Arbitration Rulings</span>
-              </div>
-              <div className="agent-modal-card-body">
-                {arbitrationRulings.length > 0 ? (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {arbitrationRulings.map((ruling, idx) => (
-                      <div
+          <AgentModalCard
+            icon={<Flag size={13} color="#a78bfa" />}
+            title="Scene & Environmental Flags"
+          >
+            {flagsAdded.length === 0 && flagsRemoved.length === 0 ? (
+              <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>
+                No scene flag mutations this turn.
+              </span>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {flagsAdded.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: "0.74rem", color: "#6ee7b7", fontWeight: 600 }}>
+                      ADDED:
+                    </span>
+                    {flagsAdded.map((flag, idx) => (
+                      <span
                         key={idx}
+                        className="badge"
                         style={{
-                          padding: "8px 10px",
-                          borderRadius: 6,
-                          background: "var(--bg-card)",
-                          border: "1px solid rgba(245, 158, 11, 0.3)",
-                          fontSize: "0.8rem",
+                          fontSize: "0.72rem",
+                          padding: "2px 7px",
+                          borderColor: "rgba(16, 185, 129, 0.4)",
+                          color: "#6ee7b7",
                         }}
                       >
-                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
-                          <strong style={{ color: "var(--accent-amber)" }}>
-                            {ruling.item_name}
-                          </strong>
-                          <span style={{ color: "#6ee7b7", fontWeight: 600 }}>
-                            Awarded to: {ruling.winner_label}
-                          </span>
-                        </div>
-                        <div style={{ color: "var(--text-secondary)", fontSize: "0.76rem" }}>
-                          {ruling.rationale || "Resolved by Clerk Arbiter referee."}
-                        </div>
-                      </div>
+                        + {flag}
+                      </span>
                     ))}
                   </div>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {arbitrationNotes.map((note, idx) => (
-                      <div
+                )}
+                {flagsRemoved.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: "0.74rem", color: "#f87171", fontWeight: 600 }}>
+                      REMOVED:
+                    </span>
+                    {flagsRemoved.map((flag, idx) => (
+                      <span
                         key={idx}
+                        className="badge"
                         style={{
-                          fontSize: "0.8rem",
-                          color: "var(--text-secondary)",
+                          fontSize: "0.72rem",
+                          padding: "2px 7px",
+                          borderColor: "rgba(239, 68, 68, 0.4)",
+                          color: "#f87171",
                         }}
                       >
-                        • {note}
-                      </div>
+                        - {flag}
+                      </span>
                     ))}
                   </div>
                 )}
               </div>
-            </div>
+            )}
+          </AgentModalCard>
+
+          {/* Clerk Arbitration Decisions */}
+          {(arbitrationRulings.length > 0 || arbitrationNotes.length > 0) && (
+            <AgentModalCard
+              icon={<Award size={13} color="var(--accent-amber)" />}
+              title="Item Contention Arbitration Rulings"
+            >
+              {arbitrationRulings.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {arbitrationRulings.map((ruling, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: 6,
+                        background: "var(--bg-card)",
+                        border: "1px solid rgba(245, 158, 11, 0.3)",
+                        fontSize: "0.8rem",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
+                        <strong style={{ color: "var(--accent-amber)" }}>
+                          {ruling.item_name}
+                        </strong>
+                        <span style={{ color: "#6ee7b7", fontWeight: 600 }}>
+                          Awarded to: {ruling.winner_label}
+                        </span>
+                      </div>
+                      <div style={{ color: "var(--text-secondary)", fontSize: "0.76rem" }}>
+                        {ruling.rationale || "Resolved by Clerk Arbiter referee."}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  {arbitrationNotes.map((note, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        fontSize: "0.8rem",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      • {note}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </AgentModalCard>
           )}
 
           {hasPartyDelta && partyDelta && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header">
-                <Users size={13} color="var(--accent-teal)" />
-                <span>Party &amp; Co-Location Resolution</span>
-              </div>
-              <div
-                className="agent-modal-card-body"
-                style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.78rem" }}
-              >
+            <AgentModalCard
+              icon={<Users size={13} color="var(--accent-teal)" />}
+              title="Party & Co-Location Resolution"
+              bodyStyle={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.78rem" }}
+            >
                 {partyDelta.invite_outcomes.map((o) => (
                   <div key={o.character_id}>
                     <strong>{o.character_name}</strong>:{" "}
@@ -631,8 +604,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
                     </>
                   );
                 })()}
-              </div>
-            </div>
+            </AgentModalCard>
           )}
 
           {!hasAnyChanges && (

@@ -8,6 +8,7 @@ import type {
   PhysicalStateResetReason,
 } from "../../../types";
 import {
+  AgentModalCard,
   renderPhysicalTransitionContent,
   type AgentChangesViewCommonProps,
 } from "./agentChangesShared";
@@ -155,8 +156,7 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="modal-panel"
-        style={{ width: "min(720px, 94vw)", maxHeight: "90vh" }}
+        className="modal-panel agent-changes-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -204,10 +204,7 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
         </div>
 
         {/* Body */}
-        <div
-          className="modal-body"
-          style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 14 }}
-        >
+        <div className="modal-body agent-changes-modal-body">
           {/* Status Banner */}
           {!isReconciled && (
             <div
@@ -231,12 +228,11 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
           )}
 
           {/* Affect & Emotion */}
-          <div className="agent-modal-card">
-            <div className="agent-modal-card-header">
-              <Heart size={13} color="#f472b6" />
-              <span>Affect, Mood & Emotional Shift</span>
-            </div>
-            <div className="agent-modal-card-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <AgentModalCard
+            icon={<Heart size={13} color="#f472b6" />}
+            title="Affect, Mood & Emotional Shift"
+            bodyStyle={{ display: "flex", flexDirection: "column", gap: 8 }}
+          >
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontSize: "0.85rem", fontWeight: 600, color: "var(--text-primary)" }}>
                   {moodLabel}
@@ -340,37 +336,31 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
                   )}
                 </div>
               </div>
-            </div>
-          </div>
+          </AgentModalCard>
 
           {/* Physical Stance & Context */}
           {hasPhysicalMutation && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header">
-                <Activity size={13} color="var(--accent-cyan)" />
-                <span>Physical Stance & Position</span>
-              </div>
-              <div className="agent-modal-card-body">
-                {renderPhysicalTransitionContent(
-                  prevPhysStance,
-                  prevPhysContext,
-                  nextPhysStance,
-                  nextPhysContext,
-                  charResetReason
-                )}
-              </div>
-            </div>
+            <AgentModalCard
+              icon={<Activity size={13} color="var(--accent-cyan)" />}
+              title="Physical Stance & Position"
+            >
+              {renderPhysicalTransitionContent(
+                prevPhysStance,
+                prevPhysContext,
+                nextPhysStance,
+                nextPhysContext,
+                charResetReason
+              )}
+            </AgentModalCard>
           )}
 
           {/* Multi-Scene Arc Objective Transition */}
           {objectiveTransition && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header" style={{ justifyContent: "space-between" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <Compass size={13} color="var(--accent-amber)" />
-                  <span>Arc Objective</span>
-                </span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <AgentModalCard
+              icon={<Compass size={13} color="var(--accent-amber)" />}
+              title="Arc Objective"
+              headerMeta={
+                <>
                   <span
                     className="badge"
                     style={{
@@ -410,57 +400,52 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
                       Disruption
                     </span>
                   )}
-                </span>
-              </div>
-              <div className="agent-modal-card-body" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {objectiveTransition.previous_objective && (
-                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", textDecoration: "line-through" }}>
-                    {objectiveTransition.previous_objective.summary}
-                    {objectiveTransition.previous_objective.deadline_cue
-                      ? ` (${objectiveTransition.previous_objective.deadline_cue})`
-                      : ""}
-                  </div>
-                )}
-                {objectiveTransition.new_objective ? (
-                  <div style={{ fontSize: "0.82rem", color: "var(--text-primary)", fontWeight: 500 }}>
-                    {objectiveTransition.new_objective.summary}
-                    {objectiveTransition.new_objective.deadline_cue && (
-                      <span
-                        className="badge"
-                        style={{
-                          marginLeft: 8,
-                          fontSize: "0.68rem",
-                          borderColor: "rgba(245, 158, 11, 0.4)",
-                          color: "var(--accent-amber)",
-                        }}
-                      >
-                        {objectiveTransition.new_objective.deadline_cue}
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", fontStyle: "italic" }}>
-                    Cleared (no active arc objective)
-                  </div>
-                )}
-              </div>
-            </div>
+                </>
+              }
+              bodyStyle={{ display: "flex", flexDirection: "column", gap: 6 }}
+            >
+              {objectiveTransition.previous_objective && (
+                <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", textDecoration: "line-through" }}>
+                  {objectiveTransition.previous_objective.summary}
+                  {objectiveTransition.previous_objective.deadline_cue
+                    ? ` (${objectiveTransition.previous_objective.deadline_cue})`
+                    : ""}
+                </div>
+              )}
+              {objectiveTransition.new_objective ? (
+                <div style={{ fontSize: "0.82rem", color: "var(--text-primary)", fontWeight: 500 }}>
+                  {objectiveTransition.new_objective.summary}
+                  {objectiveTransition.new_objective.deadline_cue && (
+                    <span
+                      className="badge"
+                      style={{
+                        marginLeft: 8,
+                        fontSize: "0.68rem",
+                        borderColor: "rgba(245, 158, 11, 0.4)",
+                        color: "var(--accent-amber)",
+                      }}
+                    >
+                      {objectiveTransition.new_objective.deadline_cue}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", fontStyle: "italic" }}>
+                  Cleared (no active arc objective)
+                </div>
+              )}
+            </AgentModalCard>
           )}
 
           {/* Immediate Want / Goal */}
           {delta?.updated_want && (
-            <div className="agent-modal-card">
-              <div className="agent-modal-card-header">
-                <Zap size={13} color="var(--accent-amber)" />
-                <span>Immediate Want / Intention Shift</span>
-              </div>
-              <div
-                className="agent-modal-card-body"
-                style={{ fontSize: "0.82rem", color: "var(--accent-amber)", fontWeight: 500 }}
-              >
-                "{delta.updated_want}"
-              </div>
-            </div>
+            <AgentModalCard
+              icon={<Zap size={13} color="var(--accent-amber)" />}
+              title="Immediate Want / Intention Shift"
+              bodyStyle={{ fontSize: "0.82rem", color: "var(--accent-amber)", fontWeight: 500 }}
+            >
+              "{delta.updated_want}"
+            </AgentModalCard>
           )}
 
           <CharacterInventoryAndMemoryCards

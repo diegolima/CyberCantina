@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from app.schemas.character import (
     CharacterRecord,
@@ -340,6 +341,41 @@ def verify_prose_gossip_exchanges(
     return events
 
 
+def _extract_provenance_display_label(entry: Any) -> str | None:
+    """Safely extract display_label from either a PersonaKnowledgeProvenance or a hydrated dict."""
+    raw = entry.get("display_label") if isinstance(entry, dict) else getattr(entry, "display_label", None)
+    if isinstance(raw, str):
+        cleaned = raw.strip()[:200]
+        if cleaned:
+            return cleaned
+    return None
+
+
+def _resolve_persona_trait_display_label(
+    trait_key: str,
+    *,
+    current_player_state: PersonaTurnStateSnapshot | None,
+    persona_snapshot: PersonaRecord | None,
+) -> str | None:
+    """Resolve a human-readable snapshot label ('Age: ...', 'Item: ...', 'Lore: ...') for an unlocked key."""
+    if trait_key == "age":
+        if persona_snapshot and persona_snapshot.age:
+            return f"Age: {persona_snapshot.age}"[:200]
+        return None
+    if current_player_state is not None:
+        for it in [*current_player_state.equipped, *current_player_state.inventory]:
+            if it.id == trait_key:
+                return f"Item: {it.name}"[:200]
+    if persona_snapshot is not None:
+        for it in [*persona_snapshot.equipped, *persona_snapshot.inventory]:
+            if it.id == trait_key:
+                return f"Item: {it.name}"[:200]
+        for lore in persona_snapshot.lore_entries:
+            if lore.id == trait_key:
+                return f"Lore: {lore.title}"[:200]
+    return None
+
+
 def apply_turn_persona_state_and_gossip(
     *,
     turn_id: str,
@@ -348,6 +384,7 @@ def apply_turn_persona_state_and_gossip(
     current_player_state: PersonaTurnStateSnapshot | None,
     player_revealed_keys: list[str],
     verified_gossip_events: list[PersonaGossipEvent],
+    persona_snapshot: PersonaRecord | None = None,
 ) -> tuple[dict[str, CharacterStateSnapshot], PersonaTurnStateSnapshot | None]:
     """Persist turn state mutations for personas and NPC epistemic unlocks."""
     updated = dict(character_states)
@@ -367,6 +404,11 @@ def apply_turn_persona_state_and_gossip(
                 prov[k] = PersonaKnowledgeProvenance(
                     unlocked_at_turn_id=turn_id,
                     learned_from="player",
+                    display_label=_resolve_persona_trait_display_label(
+                        k,
+                        current_player_state=current_player_state,
+                        persona_snapshot=persona_snapshot,
+                    ),
                 )
                 changed = True
 
@@ -375,9 +417,21 @@ def apply_turn_persona_state_and_gossip(
             if ev.recipient_character_id == ch.id:
                 if ev.trait_key not in keys:
                     keys.append(ev.trait_key)
+                    label = _resolve_persona_trait_display_label(
+                        ev.trait_key,
+                        current_player_state=current_player_state,
+                        persona_snapshot=persona_snapshot,
+                    )
+                    if label is None:
+                        src_st = character_states.get(ev.source_character_id)
+                        if src_st is not None:
+                            label = _extract_provenance_display_label(
+                                (src_st.persona_knowledge_provenance or {}).get(ev.trait_key)
+                            )
                     prov[ev.trait_key] = PersonaKnowledgeProvenance(
                         unlocked_at_turn_id=turn_id,
                         learned_from=ev.source_character_id,
+                        display_label=label,
                     )
                     changed = True
 

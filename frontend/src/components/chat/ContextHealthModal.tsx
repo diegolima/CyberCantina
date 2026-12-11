@@ -39,6 +39,7 @@ import {
   TELEMETRY_PHASE_ORDER,
   buildActionableRecommendation,
   buildWitnessNameMap,
+  formatContextDroppedSummary,
   formatTokenCount,
   getHealthStatusColor,
   getHealthStatusLabel,
@@ -590,6 +591,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                       const phaseCacheTotals = summary?.calls ? computePhaseCacheTotals(summary.calls) : null;
                       const phaseCacheText = phaseCacheTotals ? formatCacheTotalsPair(phaseCacheTotals.readTokens, phaseCacheTotals.creationTokens) : null;
                       const phaseReasoningTok = summary?.total_reasoning_tokens || (summary?.calls ? computePhaseReasoningTotals(summary.calls) : 0);
+                      const droppedSummary = formatContextDroppedSummary(summary);
 
                       return (
                         <div
@@ -668,12 +670,12 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
                             </div>
                           )}
 
-                          {summary?.dropped_summary && (
+                          {droppedSummary && (
                             <div
                               className="context-health-callout"
                               style={{ color: "var(--accent-amber)" }}
                             >
-                              <strong>Context Trimmed:</strong> {summary.dropped_summary}
+                              <strong>Context Trimmed:</strong> {droppedSummary}
                             </div>
                           )}
 

@@ -37,6 +37,7 @@ export interface PersonaLoreEntry {
 export interface PersonaKnowledgeProvenance {
   unlocked_at_turn_id: string;
   learned_from: string;
+  display_label?: string | null;
 }
 
 export interface PersonaRecord {

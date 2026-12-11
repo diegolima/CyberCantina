@@ -20,14 +20,42 @@ export interface ProseVarietyAutoModalConfig {
   onUnmuteSnooze?: (hintId: string) => void;
 }
 
+function formatZoneCountSuffix(
+  totalAvailable: number,
+  dropped: number,
+  singular: string,
+  plural: string,
+): string {
+  if (totalAvailable <= 0 || totalAvailable < dropped) return "";
+  const kept = totalAvailable - dropped;
+  if (dropped > 0) {
+    const unit = totalAvailable === 1 ? singular : plural;
+    return ` (${kept}/${totalAvailable} ${unit})`;
+  }
+  const unit = kept === 1 ? singular : plural;
+  return ` (${kept} ${unit})`;
+}
+
 export const ZoneBreakdownBar: React.FC<{
   report: Phase4BudgetReport;
   completionTokens: number;
 }> = ({ report, completionTokens }) => {
+  const z2Suffix = formatZoneCountSuffix(
+    report.total_zone2_chunks_available,
+    report.dropped_zone2_chunks,
+    "chunk",
+    "chunks",
+  );
+  const z3Suffix = formatZoneCountSuffix(
+    report.total_zone3_turns_available,
+    report.dropped_zone3_turns,
+    "turn",
+    "turns",
+  );
   const segments = [
     { key: "z1", label: "Zone 1 Static", tokens: report.zone1_tokens, color: "#38bdf8" },
-    { key: "z2", label: "Zone 2 Episodic", tokens: report.zone2_tokens, color: "#a78bfa" },
-    { key: "z3", label: "Zone 3 Working Mem", tokens: report.zone3_tokens, color: "#10b981" },
+    { key: "z2", label: `Zone 2 Episodic${z2Suffix}`, tokens: report.zone2_tokens, color: "#a78bfa" },
+    { key: "z3", label: `Zone 3 Working Mem${z3Suffix}`, tokens: report.zone3_tokens, color: "#10b981" },
     { key: "z4", label: "Zone 4 Ephemeral/RAG", tokens: report.zone4_tokens, color: "#f59e0b" },
     { key: "out", label: "Output", tokens: completionTokens, color: "#94a3b8" },
   ];

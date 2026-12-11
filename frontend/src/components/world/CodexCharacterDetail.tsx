@@ -1016,7 +1016,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                   : undefined
               }
               characterNameMap={characterNameMap}
-              personaSnapshot={persona}
+              personaSnapshot={persona} personaTurnState={personaTurnState}
               activeBranchTurns={activeBranchTurns}
               onOpenMechanicsHelp={
                 onOpenMechanicsHelp

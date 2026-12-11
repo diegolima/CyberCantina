@@ -902,3 +902,46 @@ async def test_local_relay_hub_parses_eval_duration_ms_and_cost_usd() -> None:
     res = await fut
     assert res.eval_duration_ms is None
     assert res.cost_usd is None
+
+
+def test_format_dropped_summary_kept_counts_and_guards() -> None:
+    """_format_dropped_summary includes (X kept) for Zone 3/Zone 2 when total >= dropped > 0."""
+    from app.engine.telemetry import _format_dropped_summary
+
+    assert _format_dropped_summary(None) is None
+
+    rep_partial = Phase4BudgetReport(
+        total_zone3_turns_available=8,
+        dropped_zone3_turns=2,
+        total_zone2_chunks_available=4,
+        dropped_zone2_chunks=1,
+        downgraded_zone2_chunks=1,
+    )
+    assert (
+        _format_dropped_summary(rep_partial)
+        == "2 working-memory turns dropped (6 kept) · 1 episodic chunk dropped (3 kept) · 1 episodic chunk downgraded"
+    )
+
+    rep_all_dropped = Phase4BudgetReport(
+        total_zone3_turns_available=2,
+        dropped_zone3_turns=2,
+        total_zone2_chunks_available=1,
+        dropped_zone2_chunks=1,
+    )
+    assert (
+        _format_dropped_summary(rep_all_dropped)
+        == "2 working-memory turns dropped (0 kept) · 1 episodic chunk dropped (0 kept)"
+    )
+
+    # Zero-total synthetic fixture omits bogus "(0 kept)"
+    rep_zero_avail = Phase4BudgetReport(
+        total_zone3_turns_available=0,
+        dropped_zone3_turns=2,
+        total_zone2_chunks_available=0,
+        dropped_zone2_chunks=1,
+    )
+    assert (
+        _format_dropped_summary(rep_zero_avail)
+        == "2 working-memory turns dropped · 1 episodic chunk dropped"
+    )
+

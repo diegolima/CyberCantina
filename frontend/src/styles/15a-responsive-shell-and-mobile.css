@@ -355,6 +355,7 @@
   /* Full-Screen Campaign Modals on Mobile (Story, Context Health, Party) */
   .story-modal-panel,
   .modal-panel.context-health-modal,
+  .modal-panel.agent-changes-modal-panel,
   .modal-panel.add-char-modal,
   .party-modal-card {
     width: 100vw;

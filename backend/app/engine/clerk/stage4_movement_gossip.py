@@ -642,5 +642,6 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
                 current_player_state=ctx.current_player_state,
                 player_revealed_keys=ctx.completed_turn.pre_turn.revealed_persona_keys,
                 verified_gossip_events=ctx.verified_gossip,
+                persona_snapshot=ctx.persona_snapshot,
             )
         )

@@ -83,10 +83,24 @@ def _format_dropped_summary(report: Phase4BudgetReport | None) -> str | None:
     parts: list[str] = []
     if report.dropped_zone3_turns > 0:
         unit = "turn" if report.dropped_zone3_turns == 1 else "turns"
-        parts.append(f"{report.dropped_zone3_turns} working-memory {unit} dropped")
+        z3_part = f"{report.dropped_zone3_turns} working-memory {unit} dropped"
+        if (
+            report.total_zone3_turns_available > 0
+            and report.total_zone3_turns_available >= report.dropped_zone3_turns
+        ):
+            kept_z3 = report.total_zone3_turns_available - report.dropped_zone3_turns
+            z3_part = f"{z3_part} ({kept_z3} kept)"
+        parts.append(z3_part)
     if report.dropped_zone2_chunks > 0:
         unit = "chunk" if report.dropped_zone2_chunks == 1 else "chunks"
-        parts.append(f"{report.dropped_zone2_chunks} episodic {unit} dropped")
+        z2_part = f"{report.dropped_zone2_chunks} episodic {unit} dropped"
+        if (
+            report.total_zone2_chunks_available > 0
+            and report.total_zone2_chunks_available >= report.dropped_zone2_chunks
+        ):
+            kept_z2 = report.total_zone2_chunks_available - report.dropped_zone2_chunks
+            z2_part = f"{z2_part} ({kept_z2} kept)"
+        parts.append(z2_part)
     if report.downgraded_zone2_chunks > 0:
         unit = "chunk" if report.downgraded_zone2_chunks == 1 else "chunks"
         parts.append(f"{report.downgraded_zone2_chunks} episodic {unit} downgraded")

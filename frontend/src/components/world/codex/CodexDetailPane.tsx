@@ -362,6 +362,7 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
             key={`character:${globalCharEntry.record.id}:${scheduleDiscardEpoch}`}
             kind="character"
             persona={activePersona}
+            personaTurnState={effectivePersonaTurnState}
             characterEntry={globalCharEntry}
             loreNodes={loreNodes}
             onJumpToLore={onJumpToLoreId}

@@ -11,6 +11,8 @@ import type {
   WorldRecord,
 } from "../../types";
 import { CodexCharacterDetail } from "../world/CodexCharacterDetail";
+import { CodexDetailPane } from "../world/codex/CodexDetailPane";
+import { resolvePersonaKnowledgeLabel } from "../world/codexCharacter/personaKnowledgeHelpers";
 import { CodexLocationDetail, findHighlightedLoreElement } from "../world/CodexLocationDetail";
 import { CodexLoreEditor } from "../world/CodexLoreEditor";
 import { WorldCodexTab } from "../world/WorldCodexTab";
@@ -1275,5 +1277,155 @@ describe("World Codex Helpers & Components (v0.20.0)", () => {
       "[data-lore-id]",
       "[data-lore-id]",
     ]);
+  });
+
+  it("resolves live, renamed, dropped-with-provenance, and null-snapshot Knowledge of You labels across both Codex paths", () => {
+    const persona: PersonaRecord = {
+      id: "p_live",
+      owner_id: "u1",
+      name: "Kaelen",
+      age: "29",
+      age_is_secret: true,
+      equipped: [{ id: "item_ring", name: "Signet Ring", note: "", flags: [], is_secret: true, trigger_keywords: ["ring"] }],
+      inventory: [{ id: "item_start_dropped", name: "Brass Compass", note: "", flags: [], is_secret: true, trigger_keywords: ["compass"] }],
+      lore_entries: [{ id: "lore_oath", title: "Oath of Cinders", content: "Secret oath.", is_secret: true, trigger_keywords: ["oath"] }],
+      created_at: "2026-12-11T00:00:00Z",
+      updated_at: "2026-12-11T00:00:00Z",
+    };
+    const turnState: PersonaTurnStateSnapshot = {
+      turn_id: "t1",
+      equipped: [{ id: "item_ring", name: "Cracked Signet Ring", note: "", flags: [], is_secret: true, trigger_keywords: ["ring"] }],
+      inventory: [{ id: "item_mid", name: "Encrypted Keycard", note: "", flags: [], is_secret: true, trigger_keywords: ["keycard"] }],
+    };
+
+    expect(resolvePersonaKnowledgeLabel({ key: "age", personaSnapshot: persona, personaTurnState: turnState })).toBe("Age: 29");
+    expect(resolvePersonaKnowledgeLabel({ key: "item_ring", personaSnapshot: persona, personaTurnState: turnState })).toBe("Item: Cracked Signet Ring");
+    expect(resolvePersonaKnowledgeLabel({ key: "item_mid", personaSnapshot: persona, personaTurnState: turnState })).toBe("Item: Encrypted Keycard");
+    expect(resolvePersonaKnowledgeLabel({ key: "item_start_dropped", personaSnapshot: persona, personaTurnState: turnState })).toBe("Item: Brass Compass");
+    expect(resolvePersonaKnowledgeLabel({ key: "lore_oath", personaSnapshot: persona, personaTurnState: turnState })).toBe("Lore: Oath of Cinders");
+    expect(
+      resolvePersonaKnowledgeLabel({
+        key: "item_gone",
+        personaSnapshot: null,
+        personaTurnState: null,
+        provenance: { unlocked_at_turn_id: "t0", learned_from: "player", display_label: "Item: Burned Passcard" },
+      })
+    ).toBe("Item: Burned Passcard");
+    expect(resolvePersonaKnowledgeLabel({ key: "item_unknown", personaSnapshot: null, personaTurnState: null })).toBe("item_unknown");
+
+    const { entries } = makeCharacterFixtures();
+    const char = entries[1].record;
+    const charEntry: CodexCampaignCharacterEntry = {
+      record: char,
+      isPresent: true,
+      isPrimary: true,
+      state: {
+        turn_id: "t1",
+        character_id: char.id,
+        current_location_id: "loc_1",
+        mood_label: "Alert",
+        valence: 0.1,
+        arousal: 0.4,
+        active_want: "Check signal",
+        active_plan: "Inspect keycard",
+        relationship_notes: {},
+        equipped: [],
+        inventory: [],
+        unlocked_persona_keys: ["item_mid", "item_ring", "item_gone"],
+        persona_knowledge_provenance: {
+          item_mid: { unlocked_at_turn_id: "t1", learned_from: "player", display_label: "Item: Encrypted Keycard" },
+          item_ring: { unlocked_at_turn_id: "t1", learned_from: "player" },
+          item_gone: { unlocked_at_turn_id: "t0", learned_from: "char_other", display_label: "Item: Burned Passcard" },
+        },
+      },
+    };
+
+    const charHtml = renderToStaticMarkup(
+      <CodexCharacterDetail
+        kind="character"
+        persona={persona}
+        personaTurnState={turnState}
+        characterEntry={charEntry}
+        loreNodes={[]}
+        onJumpToLore={() => {}}
+        initialSubtab="current"
+      />
+    );
+    expect(charHtml).toContain("Item: Encrypted Keycard");
+    expect(charHtml).toContain("Item: Cracked Signet Ring");
+    expect(charHtml).toContain("Item: Burned Passcard");
+    expect(charHtml).not.toContain(">item_mid<");
+
+    // Global search character render path in CodexDetailPane receives effectivePersonaTurnState
+    const globalSearchHtml = renderToStaticMarkup(
+      <CodexDetailPane
+        worldId="w1"
+        loreNodes={[]}
+        isCampaignMode={true}
+        canEditWorldLore={false}
+        unlockLore={false}
+        revealedLoreIds={[]}
+        isMutatingLocked={false}
+        activeSection="major_characters"
+        activeSectionMeta={null}
+        isGlobalSearchMode={true}
+        globalQuery="Aria"
+        categoryQuery=""
+        globalSearchHits={[
+          {
+            key: `character:${char.id}`,
+            id: char.id,
+            sectionId: "major_characters",
+            kind: "character",
+            title: char.name,
+            subtitle: char.tagline,
+            badgeLabel: "Companion",
+            badgeClass: "codex-badge--cyan",
+            matchTier: 1,
+            characterEntry: charEntry,
+          },
+        ]}
+        globalMechanicsHits={[]}
+        editableLoreItems={[]}
+        visibleLocationFlat={[]}
+        majorCharacterItems={[]}
+        activeMechanicsArticle={undefined}
+        selectedEntryKey={`character:${char.id}`}
+        pendingWorldLoreTagDrafts={{}}
+        containers={[]}
+        locations={[]}
+        visitedContainerIds={[]}
+        activeWorldName="Test"
+        activePersona={persona}
+        effectivePersonaTurnState={turnState}
+        resolvedCharacterNameMap={{ [char.id]: char.name }}
+        activeBranchTurns={[]}
+        resolvedPrimaryCharId={char.id}
+        effectiveLeafTurn={null}
+        charFocusTarget={null}
+        reclassifiedNotice={null}
+        artifactUnlinkNotice={null}
+        mobileTopicsSheetOpen={false}
+        titleInputRef={{ current: null }}
+        onMobileBackToList={() => {}}
+        onOpenMobileTopicsSheet={() => {}}
+        onOpenMechanicsTopic={() => {}}
+        onAddLoreEntry={() => {}}
+        onDismissMoveNotice={() => {}}
+        onCategoryChange={() => {}}
+        onFreezeOrder={() => {}}
+        onClearFreezeOrder={() => {}}
+        onUpdateLore={() => {}}
+        onDraftTagsChange={() => {}}
+        onDuplicateLore={() => {}}
+        onDeleteLore={() => {}}
+        onJumpToLoreId={() => {}}
+        onOpenOnMap={() => {}}
+        onEnlargeImage={() => {}}
+      />
+    );
+    expect(globalSearchHtml).toContain("Item: Encrypted Keycard");
+    expect(globalSearchHtml).toContain("Item: Cracked Signet Ring");
+    expect(globalSearchHtml).toContain("Item: Burned Passcard");
   });
 });

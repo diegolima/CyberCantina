@@ -24,6 +24,7 @@ import {
   MapExternalFocusIntent,
   MechanicsTopicId,
   PersonaRecord,
+  PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
   TurnNodeRecord,
 } from "../../../types";
@@ -31,6 +32,7 @@ import { MechanicsHelpButton } from "../../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../../shared/PhysicalStateControl";
 import { CampaignCharacterRelocateRow } from "./CampaignCharacterRelocateRow";
 import { CharacterLocationPill } from "./CharacterLocationPill";
+import { resolvePersonaKnowledgeLabel } from "./personaKnowledgeHelpers";
 import { RelationalBondChart } from "./RelationalBondChart";
 import { extractBondHistorySeries } from "./relationalHistory";
 
@@ -68,6 +70,7 @@ export interface CampaignCharacterStateTabProps {
   ) => Promise<void> | void;
   characterNameMap: Record<string, string>;
   personaSnapshot?: PersonaRecord | null;
+  personaTurnState?: PersonaTurnStateSnapshot | null;
   activeBranchTurns?: readonly TurnNodeRecord[];
   initialExpandedBondTargets?: readonly string[];
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
@@ -82,7 +85,7 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   containers, edges, revealedEdgeIds, visitedLocationIds, unlockLore = false,
   playerLocationId = null,
   isMutatingLocked = false, onRelocateCharacter, onOverridePhysicalState,
-  onOverrideObjective, characterNameMap, personaSnapshot = null,
+  onOverrideObjective, characterNameMap, personaSnapshot = null, personaTurnState = null,
   activeBranchTurns = [], initialExpandedBondTargets, onOpenMechanicsHelp, isActive,
 }) => {
   const [isEditingObjective, setIsEditingObjective] = useState(false);
@@ -992,19 +995,13 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
         {unlockedPersonaKeys.length > 0 ? (
           <div className="codex-chip-list">
             {unlockedPersonaKeys.map((k) => {
-              let label = k;
-              if (k === "age" && personaSnapshot?.age) {
-                label = `Age: ${personaSnapshot.age}`;
-              } else if (personaSnapshot) {
-                const it = [
-                  ...(personaSnapshot.equipped ?? []),
-                  ...(personaSnapshot.inventory ?? []),
-                ].find((i) => i.id === k);
-                if (it) label = `Item: ${it.name}`;
-                const lore = (personaSnapshot.lore_entries ?? []).find((l) => l.id === k);
-                if (lore) label = `Lore: ${lore.title}`;
-              }
               const prov = state.persona_knowledge_provenance?.[k];
+              const label = resolvePersonaKnowledgeLabel({
+                key: k,
+                personaSnapshot,
+                personaTurnState,
+                provenance: prov,
+              });
               const provText = prov
                 ? prov.learned_from === "player"
                   ? "Learned directly from you"

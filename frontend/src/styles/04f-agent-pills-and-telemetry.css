@@ -291,11 +291,29 @@
   line-height: 1.2;
 }
 
+.agent-changes-modal-panel {
+  width: min(720px, 94vw);
+}
+
+.agent-changes-modal-panel > .modal-header {
+  flex-shrink: 0;
+}
+
+.agent-changes-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 .agent-modal-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .agent-modal-card-header {
@@ -312,8 +330,50 @@
   color: var(--text-secondary);
 }
 
+.agent-modal-card-toggle {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  justify-content: space-between;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.agent-modal-card-toggle:hover {
+  background: var(--surface-glass-2);
+  color: var(--text-primary);
+}
+
+.agent-modal-card-toggle:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
+}
+
+.agent-modal-card-toggle[aria-expanded="false"] {
+  border-bottom-color: transparent;
+}
+
+.agent-modal-card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-modal-card-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .agent-modal-card-body {
   padding: 10px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 @keyframes agent-pill-shimmer {

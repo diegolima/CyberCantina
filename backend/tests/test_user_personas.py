@@ -1389,5 +1389,131 @@ def test_persona_media_lifecycle_snapshot_retention_and_quota(
     assert client.get(q2_url).status_code == 404
 
 
+def test_persona_knowledge_provenance_display_label_and_dict_gossip_inheritance() -> None:
+    """Capture display_label on direct reveals and inherit safely from SQLite-hydrated dicts on gossip."""
+    from app.db.repository import _dump_provenance_json
+    from app.engine.clerk.gossip import apply_turn_persona_state_and_gossip
+    from app.schemas.character import BaselinePsyche, CharacterRecord, CharacterStateSnapshot
+    from app.schemas.persona import (
+        PersonaItemInstance,
+        PersonaKnowledgeProvenance,
+        PersonaLoreEntry,
+        PersonaRecord,
+        PersonaTurnStateSnapshot,
+    )
+    from app.schemas.turn import PersonaGossipEvent
+
+    persona = PersonaRecord(
+        id="p_label_test",
+        owner_id="user_1",
+        name="Deckard",
+        age="34",
+        age_is_secret=True,
+        equipped=[],
+        inventory=[
+            PersonaItemInstance(id="item_start", name="Trenchcoat Key", is_secret=True),
+        ],
+        lore_entries=[
+            PersonaLoreEntry(id="lore_past", title="Blackout Protocol", content="...", is_secret=True),
+        ],
+        created_at="2026-12-11T00:00:00Z",
+        updated_at="2026-12-11T00:00:00Z",
+    )
+    player_state = PersonaTurnStateSnapshot(
+        turn_id="turn_1",
+        equipped=[],
+        inventory=[
+            PersonaItemInstance(id="item_start", name="Renamed Trenchcoat Key", is_secret=True),
+            PersonaItemInstance(id="item_runtime", name="Encrypted Biokey", is_secret=True),
+        ],
+    )
+    psyche = BaselinePsyche(
+        core_drive="Survival",
+        core_fear="Betrayal",
+        default_want="Watch",
+        default_plan="Wait",
+        mood_label="Alert",
+    )
+    char_a = CharacterRecord(
+        id="char_a",
+        name="Soren",
+        tagline="Fixer",
+        core_persona="Calm",
+        baseline_psyche=psyche,
+        created_at="2026-12-11T00:00:00Z",
+    )
+    char_b = CharacterRecord(
+        id="char_b",
+        name="Nyx",
+        tagline="Courier",
+        core_persona="Sharp",
+        baseline_psyche=psyche,
+        created_at="2026-12-11T00:00:00Z",
+    )
+    st_a = CharacterStateSnapshot(
+        turn_id="turn_0",
+        character_id="char_a",
+        current_location_id="loc_1",
+        mood_label="Alert",
+        valence=0.0,
+        arousal=0.4,
+        active_want="Watch",
+        active_plan="Wait",
+        unlocked_persona_keys=["item_dropped_mid"],
+        # Plain dict as hydrated from SQLite json.loads(...)
+        persona_knowledge_provenance={
+            "item_dropped_mid": {
+                "unlocked_at_turn_id": "turn_0",
+                "learned_from": "player",
+                "display_label": "Item: Burned Passcard",
+            }
+        },
+    )
+    st_b = CharacterStateSnapshot(
+        turn_id="turn_0",
+        character_id="char_b",
+        current_location_id="loc_1",
+        mood_label="Alert",
+        valence=0.0,
+        arousal=0.4,
+        active_want="Listen",
+        active_plan="Wait",
+    )
+
+    updated_states, _ = apply_turn_persona_state_and_gossip(
+        turn_id="turn_1",
+        present_characters=[char_a, char_b],
+        character_states={"char_a": st_a, "char_b": st_b},
+        current_player_state=player_state,
+        player_revealed_keys=["age", "item_start", "item_runtime", "lore_past"],
+        verified_gossip_events=[
+            PersonaGossipEvent(
+                source_character_id="char_a",
+                recipient_character_id="char_b",
+                trait_key="item_dropped_mid",
+                verbatim_reference="Burned Passcard",
+            )
+        ],
+        persona_snapshot=persona,
+    )
+
+    prov_a = updated_states["char_a"].persona_knowledge_provenance
+    assert isinstance(prov_a["age"], PersonaKnowledgeProvenance)
+    assert prov_a["age"].display_label == "Age: 34"
+    # Live player_state name wins over baseline snapshot name
+    assert prov_a["item_start"].display_label == "Item: Renamed Trenchcoat Key"
+    assert prov_a["item_runtime"].display_label == "Item: Encrypted Biokey"
+    assert prov_a["lore_past"].display_label == "Lore: Blackout Protocol"
+
+    prov_b = updated_states["char_b"].persona_knowledge_provenance
+    assert prov_b["item_dropped_mid"].learned_from == "char_a"
+    assert prov_b["item_dropped_mid"].display_label == "Item: Burned Passcard"
+
+    # Serializes cleanly via _dump_provenance_json
+    dumped = _dump_provenance_json(prov_b)
+    assert '"display_label": "Item: Burned Passcard"' in dumped
+
+
+
 
 
