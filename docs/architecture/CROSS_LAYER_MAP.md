@@ -670,6 +670,7 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/parties/__init__.py` | Pure deterministic engine helpers for parties, /party slash parsing, co-location, and prompt directives. |
+| `backend/app/engine/parties/appointment_cues.py` | Schedule, routine, and appointment cue-line formatting shared by Phase 3 Cognition and Zone 4. |
 | `backend/app/engine/parties/cognition_prompts.py` | Phase 3 character cognition party, schedule-cue, invite, and travel-intent prompt rendering. |
 | `backend/app/engine/parties/commands.py` | Parsing and validation for `/party` slash commands and PartyActionSpec requests. |
 | `backend/app/engine/parties/intent_signals.py` | Travel intent enums, excused departure eligibility, and escort/mention text signals. |
@@ -1118,6 +1119,7 @@ erDiagram
 | `frontend/src/components/chat/ContextHealthRoutingTab.tsx` |
 | `frontend/src/components/chat/ContextHealthZoneBar.tsx` |
 | `frontend/src/components/chat/DirectorChoicesDrawer.tsx` |
+| `frontend/src/components/chat/GmAppointmentsProposalSection.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
 | `frontend/src/components/chat/GmMarkdown.tsx` |
 | `frontend/src/components/chat/GmMentionPopover.tsx` |

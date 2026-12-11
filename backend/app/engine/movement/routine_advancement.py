@@ -8,9 +8,6 @@ from typing import Literal
 
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
-    appointment_miss_dt,
-    appointment_scheduled_dt,
-    complete_arrived_appointment_if_done,
     reconcile_held_plan_appointments,
     step_appointment_tick,
 )
@@ -20,7 +17,9 @@ from app.engine.movement.routine_support import (
     _emit_routine_event,
     _finalize_routine_plan,
     _make_invalid_clock_routine_plan,
+    _record_routine_leg_appointment_arrival,
     _resolve_active_routine_edge,
+    _resolve_multiday_fast_forward_limit_dt,
     _routine_cycle_touches_player,
     _should_hold_routine_on_scene,
     _sync_routine_hold_plan,
@@ -38,7 +37,6 @@ from app.engine.movement.routines import (
 from app.engine.movement.routing import (
     MAX_TICK_STEPS,
     compute_leg_duration_minutes,
-    compute_shortest_path,
 )
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
@@ -136,17 +134,7 @@ def _complete_routine_leg(
     if new_player_location_id and state.loc == new_player_location_id:
         state.status = "paused_on_scene"
         if is_appt_goal:
-            appt0 = state.appointments[0]
-            if state.loc == goal and appt0.arrived_at is None and state.cur_clock <= appointment_miss_dt(appt0):
-                state.appointments[0] = appt0.model_copy(update={"arrived_at": format_world_timestamp(state.cur_clock)})
-                done_ev = complete_arrived_appointment_if_done(
-                    state.appointments[0], state.cur_clock, _unit_meta(state), location_names
-                )
-                if done_ev is not None:
-                    state.events.append(done_ev)
-                    state.appointments = state.appointments[1:]
-                    state.active_appointment_id = None
-                    state.did_multiday_fast_forward = False
+            _record_routine_leg_appointment_arrival(state, goal, location_names)
         elif state.loc == goal and state.cur_clock >= state.arr_dt and entries:
             state.target_index, state.arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
         room_name = location_names.get(state.loc, state.loc)
@@ -161,19 +149,7 @@ def _complete_routine_leg(
 
     if state.loc == goal:
         if is_appt_goal:
-            appt0 = state.appointments[0]
-            if appt0.arrived_at is None and state.cur_clock <= appointment_miss_dt(appt0):
-                state.appointments[0] = appt0.model_copy(
-                    update={"arrived_at": format_world_timestamp(state.cur_clock)}
-                )
-                done_ev = complete_arrived_appointment_if_done(
-                    state.appointments[0], state.cur_clock, _unit_meta(state), location_names
-                )
-                if done_ev is not None:
-                    state.events.append(done_ev)
-                    state.appointments = state.appointments[1:]
-                    state.active_appointment_id = None
-                    state.did_multiday_fast_forward = False
+            _record_routine_leg_appointment_arrival(state, goal, location_names)
             state.waypoints = [state.loc]
             state.status = "dwelling"
             return True
@@ -273,52 +249,6 @@ def _apply_appt_outcome_and_prepare_goal(
             unit_speed_modifier=plan.unit_speed_modifier,
         )
     return out.action, out.goal_location_id, out.max_dwell_cap_dt
-
-
-def _resolve_multiday_fast_forward_limit_dt(
-    state: _RoutineTickState,
-    plan: MovementPlan,
-    entries: list[RoutineEntry],
-    edges: Sequence[LocationEdge],
-    valid_location_ids: set[str],
-) -> datetime | None:
-    """Return conservative fast-forward end timestamp, stopping ahead of any pending appointment."""
-    if not state.appointments:
-        return state.eff_end_dt
-    if state.active_appointment_id is not None or any(
-        a.arrived_at is not None for a in state.appointments
-    ):
-        return None
-    earliest_appt = min(state.appointments, key=appointment_scheduled_dt)
-    if earliest_appt.location_id not in valid_location_ids:
-        return None
-
-    candidate_origins = {state.loc, *(e.location_id for e in entries)}
-    max_travel_minutes = 0.0
-    for origin in candidate_origins:
-        if origin not in valid_location_ids:
-            continue
-        path_res = compute_shortest_path(
-            origin,
-            earliest_appt.location_id,
-            edges,
-            known_secret_links=plan.known_secret_links,
-            bypass_blocked_links=plan.bypass_blocked_links,
-            unit_speed_modifier=plan.unit_speed_modifier,
-        )
-        if path_res is None:
-            if origin == state.loc:
-                return None
-            continue
-        if path_res[1] > max_travel_minutes:
-            max_travel_minutes = path_res[1]
-
-    appt_guard_dt = (
-        appointment_scheduled_dt(earliest_appt)
-        - timedelta(minutes=max_travel_minutes)
-        - timedelta(days=1)
-    )
-    return min(state.eff_end_dt, appt_guard_dt)
 
 
 def _step_routine_tick(

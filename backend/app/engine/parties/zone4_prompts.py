@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 import html
 
 from app.engine.movement import RoutineCueState
-from app.engine.parties.cognition_prompts import (
+from app.engine.parties.appointment_cues import (
     _format_player_party_appointment_reminder,
     _format_routine_schedule_cue_line,
 )

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
+    appointment_miss_dt,
+    appointment_scheduled_dt,
+    complete_arrived_appointment_if_done,
     evaluate_appointment_departure,
 )
 from app.engine.movement.routines import (
@@ -69,6 +72,74 @@ def _unit_meta(state: _RoutineTickState) -> AppointmentUnitMeta:
         party_id=state.party_id,
         character_id=state.character_id,
     )
+
+
+def _record_routine_leg_appointment_arrival(
+    state: _RoutineTickState,
+    goal: str,
+    location_names: Mapping[str, str],
+) -> None:
+    """Record arrival at the active appointment's venue and complete it if its linger has elapsed."""
+    if not state.appointments or state.loc != goal:
+        return
+    appt0 = state.appointments[0]
+    if appt0.arrived_at is not None or state.cur_clock > appointment_miss_dt(appt0):
+        return
+    state.appointments[0] = appt0.model_copy(update={"arrived_at": format_world_timestamp(state.cur_clock)})
+    done_ev = complete_arrived_appointment_if_done(
+        state.appointments[0], state.cur_clock, _unit_meta(state), location_names
+    )
+    if done_ev is not None:
+        state.events.append(done_ev)
+        state.appointments = state.appointments[1:]
+        state.active_appointment_id = None
+        state.did_multiday_fast_forward = False
+
+
+def _resolve_multiday_fast_forward_limit_dt(
+    state: _RoutineTickState,
+    plan: MovementPlan,
+    entries: list[RoutineEntry],
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+) -> datetime | None:
+    """Return conservative fast-forward end timestamp, stopping ahead of any pending appointment."""
+    if not state.appointments:
+        return state.eff_end_dt
+    if state.active_appointment_id is not None or any(
+        a.arrived_at is not None for a in state.appointments
+    ):
+        return None
+    earliest_appt = min(state.appointments, key=appointment_scheduled_dt)
+    if earliest_appt.location_id not in valid_location_ids:
+        return None
+
+    candidate_origins = {state.loc, *(e.location_id for e in entries)}
+    max_travel_minutes = 0.0
+    for origin in candidate_origins:
+        if origin not in valid_location_ids:
+            continue
+        path_res = compute_shortest_path(
+            origin,
+            earliest_appt.location_id,
+            edges,
+            known_secret_links=plan.known_secret_links,
+            bypass_blocked_links=plan.bypass_blocked_links,
+            unit_speed_modifier=plan.unit_speed_modifier,
+        )
+        if path_res is None:
+            if origin == state.loc:
+                return None
+            continue
+        if path_res[1] > max_travel_minutes:
+            max_travel_minutes = path_res[1]
+
+    appt_guard_dt = (
+        appointment_scheduled_dt(earliest_appt)
+        - timedelta(minutes=max_travel_minutes)
+        - timedelta(days=1)
+    )
+    return min(state.eff_end_dt, appt_guard_dt)
 
 
 def _emit_routine_event(

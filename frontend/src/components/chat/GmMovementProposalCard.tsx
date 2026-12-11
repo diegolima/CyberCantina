@@ -42,8 +42,8 @@ import {
   isGmProposalRouteDepartureEligible,
   sortRoutineEntriesWithDays,
 } from "../../utils/scheduleHelpers";
-import { AppointmentsSection } from "../party/AppointmentsSection";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
+import { GmAppointmentsProposalSection } from "./GmAppointmentsProposalSection";
 import { GmMovementResolvedBanner } from "./GmProposalResolvedDetails";
 
 const EMPTY_LOCATIONS: LocationNode[] = [];
@@ -515,22 +515,16 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
       ) : mode === "routine" ? (
         <div className="gm-movement-clock-sections">
           {(appointments.length > 0 || routineEntries.length === 0) && (
-            <AppointmentsSection
-              compact
+            <GmAppointmentsProposalSection
               unitLabel={proposal.draft.unit_name}
               appointments={appointments}
-              worldTimestamp={worldTimestamp ?? null}
+              worldTimestamp={worldTimestamp}
               clockParseable={clockParseable}
               locations={allowedLocations}
-              isLocked={isBusy}
-              draftMode={worldTimestamp === undefined}
+              isBusy={isBusy}
               hasSecretRedacted={isHiddenRedacted}
               onChangeAppointments={(next) => {
                 setAppointments(next);
-                if (localError) setLocalError(null);
-              }}
-              onClearAppointments={() => {
-                setAppointments([]);
                 if (localError) setLocalError(null);
               }}
             />
