@@ -1,8 +1,8 @@
 ---
 feature: prose-auto-precision-and-default
-target_version: TBD
+target_version: 0.123.0
 document_type: plan
-status: proposed
+status: completed
 last_updated: 2026-12-11
 ---
 
@@ -100,7 +100,7 @@ last_updated: 2026-12-11
 ## Stage 6: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/prose-auto-precision-and-default` to `main`.)*
 
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document that new campaigns default to **Gentle** Auto Mode, the header pill stays hidden while prose is clean/idle, Auto hints scope to the active actor/scene, location descriptions/props are exempt from Auto steering, and character-card traits use gentler rest phrasing.
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document rate-normalized Prose Variety thresholds, singular/plural stem matching, and actor-scoped Impact Ledger tracking & release behavior.
-- [ ] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note the quiet-by-default Prose Variety indicator behavior on new campaigns.
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: Document that new campaigns default to **Gentle** Auto Mode, the header pill stays hidden while prose is clean/idle, Auto hints scope to the active actor/scene, location descriptions/props are exempt from Auto steering, and character-card traits use gentler rest phrasing.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: Document rate-normalized Prose Variety thresholds, singular/plural stem matching, and actor-scoped Impact Ledger tracking & release behavior.
+- [x] `../cybercantina-wiki/First-Campaign-and-Interface-Tour.md`: Note the quiet-by-default Prose Variety indicator behavior on new campaigns.
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.

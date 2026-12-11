@@ -1,15 +1,15 @@
 ---
 feature: prose-auto-precision-and-default
-target_version: TBD
+target_version: 0.123.0
 document_type: frd
-status: proposed
+status: completed
 last_updated: 2026-12-11
 ---
 
 # Feature Requirements Document (FRD)
 ## Prose Variety Auto Mode Precision, Scoping & Default-On (`gentle`)
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.123.0`)  
 **Scope:**
 - **Backend:**
   - `backend/app/schemas/prose_diagnostics.py`

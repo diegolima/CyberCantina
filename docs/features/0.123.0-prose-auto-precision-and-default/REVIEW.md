@@ -1,15 +1,15 @@
 ---
 feature: prose-auto-precision-and-default
-target_version: TBD
+target_version: 0.123.0
 document_type: review
-status: proposed
+status: completed
 last_updated: 2026-12-11
 ---
 
 # Pre-Implementation Architectural Review
 ## Prose Variety Auto Mode Precision, Scoping & Default-On (`gentle`)
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.123.0`)  
 **Related Specs:** [FRD.md](FRD.md), [PLAN.md](PLAN.md)
 
 ---
