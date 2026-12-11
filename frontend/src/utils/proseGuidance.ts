@@ -339,6 +339,8 @@ export function buildAutoProseGuidanceEntries(
       targetTerm: hint.target_term,
       label: hint.label,
       triggerReason: hint.trigger_reason,
+      scopedActorIds: hint.scoped_actor_ids,
+      isCharacterCardTerm: hint.is_character_card_term,
     });
   }
   return result;
@@ -388,6 +390,8 @@ export function extractAppliedProseHintsForSend(
       hint_text: trimmed.slice(0, 200),
       source: entry.source ?? "manual",
       avoided_on_turn: null,
+      scoped_actor_ids:
+        entry.source === "auto" ? (entry.scopedActorIds ?? []) : [],
     });
     if (records.length >= 12) break;
   }

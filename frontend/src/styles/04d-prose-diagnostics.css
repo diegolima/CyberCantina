@@ -333,17 +333,6 @@
   background: var(--violet-bg-hover);
 }
 
-.prose-variety-pill--auto-quiet {
-  border-color: var(--slate-border-muted);
-  background: var(--slate-bg-subtle);
-  color: var(--text-secondary);
-}
-
-.prose-variety-pill--auto-quiet:hover {
-  border-color: var(--violet-border-subtle);
-  color: var(--violet-fg);
-}
-
 /* Composer Prose Guidance Auto badges & header controls */
 .prose-guidance-auto-badge {
   display: inline-flex;

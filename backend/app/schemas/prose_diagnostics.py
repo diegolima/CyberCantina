@@ -84,6 +84,7 @@ class AppliedProseHintRecord(BaseModel):
     hint_text: str = Field(default="", max_length=200)
     source: ProseHintSource = "manual"
     avoided_on_turn: bool | None = None
+    scoped_actor_ids: list[str] = Field(default_factory=list, max_length=12)
 
 
 class AutoStagedProseHint(BaseModel):
@@ -97,6 +98,8 @@ class AutoStagedProseHint(BaseModel):
     severity: ProseDiagnosticSeverity
     trigger_reason: str
     guided_streak: int = Field(default=0, ge=0)
+    scoped_actor_ids: list[str] = Field(default_factory=list)
+    is_character_card_term: bool = False
 
 
 class ProseTurnTrendPoint(BaseModel):

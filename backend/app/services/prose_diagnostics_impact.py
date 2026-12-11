@@ -21,9 +21,11 @@ from app.schemas.prose_diagnostics import (
 from app.schemas.turn import TurnNodeRecord
 from app.services.prose_diagnostics_core import (
     SentenceEntry,
+    canonical_phrase_hint_id,
     compute_mattr,
     count_pattern_hits_in_sentences,
     extract_turn_sentences_and_tokens,
+    normalize_prose_hint_id,
 )
 
 
@@ -133,8 +135,10 @@ def _build_turn_trend(
                 rolling_mattr=rolling_mattr,
                 has_manual_guidance=has_manual,
                 has_auto_guidance=has_auto,
-                applied_hint_ids=[h.hint_id for h in applied],
-                avoided_hint_ids=[h.hint_id for h in applied if h.avoided_on_turn is True],
+                applied_hint_ids=[normalize_prose_hint_id(h.hint_id) for h in applied],
+                avoided_hint_ids=[
+                    normalize_prose_hint_id(h.hint_id) for h in applied if h.avoided_on_turn is True
+                ],
             )
         )
     return trend, rolling_mattrs
@@ -167,16 +171,18 @@ def _collect_impact_metadata(
 
     for idx, turn in enumerate(turns):
         for h in turn.pre_turn.applied_prose_hints or []:
+            norm_hid = normalize_prose_hint_id(h.hint_id)
             entry = meta.setdefault(
-                h.hint_id,
+                norm_hid,
                 {
                     "category": h.category,
-                    "label": h.label or h.target_term or h.hint_id,
+                    "label": h.label or h.target_term or norm_hid,
                     "target_term": h.target_term,
                     "source": h.source,
                     "first_idx": idx,
                     "guided_depths": [],
                     "hit_while_guided_depths": [],
+                    "scoped_actor_ids": [],
                 },
             )
             if h.label:
@@ -184,13 +190,16 @@ def _collect_impact_metadata(
             if h.target_term:
                 entry["target_term"] = h.target_term
             entry["source"] = h.source
+            if h.scoped_actor_ids:
+                entry["scoped_actor_ids"] = list(h.scoped_actor_ids)
             cast(list[int], entry["guided_depths"]).append(turn.depth_index)
             if h.avoided_on_turn is False:
                 cast(list[int], entry["hit_while_guided_depths"]).append(turn.depth_index)
 
     for ah in active_auto_hints:
+        norm_hid = normalize_prose_hint_id(ah.hint_id)
         entry = meta.setdefault(
-            ah.hint_id,
+            norm_hid,
             {
                 "category": ah.category,
                 "label": ah.label,
@@ -199,12 +208,16 @@ def _collect_impact_metadata(
                 "first_idx": None,
                 "guided_depths": [],
                 "hit_while_guided_depths": [],
+                "scoped_actor_ids": list(ah.scoped_actor_ids),
             },
         )
         entry["label"] = ah.label
         entry["target_term"] = ah.target_term
+        if ah.scoped_actor_ids:
+            entry["scoped_actor_ids"] = list(ah.scoped_actor_ids)
 
-    for hid in cooldown_remaining_by_hint:
+    for raw_hid in cooldown_remaining_by_hint:
+        hid = normalize_prose_hint_id(raw_hid)
         if hid not in meta:
             cat, term = _infer_category_and_term(hid, term_by_id)
             meta[hid] = {
@@ -215,19 +228,22 @@ def _collect_impact_metadata(
                 "first_idx": None,
                 "guided_depths": [],
                 "hit_while_guided_depths": [],
+                "scoped_actor_ids": [],
             }
 
     for sn in snoozed_hints:
-        if sn.hint_id not in meta:
-            cat, term = _infer_category_and_term(sn.hint_id, term_by_id)
-            meta[sn.hint_id] = {
+        hid = normalize_prose_hint_id(sn.hint_id)
+        if hid not in meta:
+            cat, term = _infer_category_and_term(hid, term_by_id)
+            meta[hid] = {
                 "category": cat,
-                "label": sn.label or term or sn.hint_id,
+                "label": sn.label or term or hid,
                 "target_term": term,
                 "source": "auto",
                 "first_idx": None,
                 "guided_depths": [],
                 "hit_while_guided_depths": [],
+                "scoped_actor_ids": [],
             }
     return meta
 
@@ -249,7 +265,7 @@ def build_turn_trend_and_impacts(
         ("mannerism", f"mannerism:{m.family_id}", m.family_label) for m in mannerisms
     ]
     patterns.extend(
-        ("phrase", f"phrase:{p.phrase.replace(' ', '_')}", p.phrase) for p in phrases
+        ("phrase", canonical_phrase_hint_id(p.phrase), p.phrase) for p in phrases
     )
     patterns.extend(
         ("opener", f"opener:{o.opener.replace(' ', '_')}", o.opener) for o in openers
@@ -263,27 +279,31 @@ def build_turn_trend_and_impacts(
         for h in turn.pre_turn.applied_prose_hints or []:
             if h.category not in ("mannerism", "phrase", "opener"):
                 continue
-            if h.hint_id in trend_ids:
+            norm_hid = normalize_prose_hint_id(h.hint_id)
+            if norm_hid in trend_ids:
                 continue
             term = h.target_term.strip()
             if not term:
-                _, term = _infer_category_and_term(h.hint_id, {})
-            trend_patterns.append((h.category, h.hint_id, term))
-            trend_ids.add(h.hint_id)
+                _, term = _infer_category_and_term(norm_hid, {})
+            trend_patterns.append((h.category, norm_hid, term))
+            trend_ids.add(norm_hid)
 
     trend, rolling_mattrs = _build_turn_trend(
         turns=turns, sent_map=sent_map, token_map=token_map, patterns=trend_patterns
     )
+    norm_cooldowns = {
+        normalize_prose_hint_id(hid): rem for hid, rem in cooldown_remaining_by_hint.items()
+    }
     meta = _collect_impact_metadata(
         turns=turns,
         active_auto_hints=active_auto_hints,
         snoozed_hints=snoozed_hints,
-        cooldown_remaining_by_hint=cooldown_remaining_by_hint,
+        cooldown_remaining_by_hint=norm_cooldowns,
         patterns=patterns,
     )
 
-    active_auto_ids = {h.hint_id for h in active_auto_hints}
-    snoozed_ids = {s.hint_id for s in snoozed_hints}
+    active_auto_ids = {normalize_prose_hint_id(h.hint_id) for h in active_auto_hints}
+    snoozed_ids = {normalize_prose_hint_id(s.hint_id) for s in snoozed_hints}
 
     def _turn_has_hit(idx: int, cat: DiagnosticCategory, hid: str, term: str) -> bool:
         if cat == "diversity":
@@ -308,7 +328,7 @@ def build_turn_trend_and_impacts(
         guided_depths = cast(list[int], info["guided_depths"])
         hit_guided_depths = cast(list[int], info["hit_while_guided_depths"])
 
-        cooldown_rem = cooldown_remaining_by_hint.get(hid, 0)
+        cooldown_rem = norm_cooldowns.get(hid, 0)
         if hid in snoozed_ids:
             status: ProseImpactStatus = "snoozed"
         elif cooldown_rem > 0:
@@ -318,9 +338,22 @@ def build_turn_trend_and_impacts(
         else:
             status = "resolved"
 
-        if first_idx is None:
+        scoped_actors = set(cast(list[str], info.get("scoped_actor_ids") or []))
+        if scoped_actors:
+            rel_indices = [i for i, t in enumerate(turns) if t.actor_id in scoped_actors]
+            if first_idx is None:
+                before_indices = rel_indices[-5:]
+                after_indices = []
+            else:
+                rel_pos = next(
+                    (pos for pos, r_idx in enumerate(rel_indices) if r_idx >= first_idx),
+                    len(rel_indices),
+                )
+                before_indices = rel_indices[max(0, rel_pos - 5) : rel_pos]
+                after_indices = rel_indices[rel_pos:]
+        elif first_idx is None:
             before_indices = list(range(max(0, len(turns) - 5), len(turns)))
-            after_indices: list[int] = []
+            after_indices = []
         else:
             before_indices = list(range(max(0, first_idx - 5), first_idx))
             after_indices = list(range(first_idx, len(turns)))

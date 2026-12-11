@@ -469,5 +469,8 @@ describe("ProseGuidanceCollapsedBar & ProseGuidanceDrawer SSR", () => {
     expect(useProseGuidanceStateSource).toMatch(
       /const activeAutos = visibleAutoEntriesRef\.current[\s\S]*?if \(activeAutos\.length > 0\) \{\s*onSnoozeAutoHints\?\.\(activeAutos\);\s*\}/
     );
+    expect(useProseGuidanceStateSource).toMatch(
+      /source:\s*"manual"[\s\S]*?scopedActorIds:\s*undefined/
+    );
   });
 });

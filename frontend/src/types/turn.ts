@@ -446,6 +446,8 @@ export interface ProseGuidanceEntry {
   targetTerm?: string;
   label?: string;
   triggerReason?: string;
+  scopedActorIds?: string[];
+  isCharacterCardTerm?: boolean;
 }
 
 export type SlashCommandId =

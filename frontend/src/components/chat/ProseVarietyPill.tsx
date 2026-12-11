@@ -17,7 +17,10 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
   const autoCount = summary.active_auto_hints?.length ?? 0;
   const status = summary.overall_status;
 
-  if (!autoEnabled && (status === "clean" || status === "insufficient_data")) {
+  if (
+    (status === "clean" || status === "insufficient_data") &&
+    autoCount === 0
+  ) {
     return null;
   }
 
@@ -30,23 +33,22 @@ export const ProseVarietyPill: React.FC<ProseVarietyPillProps> = ({
   if (autoEnabled && autoCount > 0) {
     variantClass = "prose-variety-pill--auto-active";
     labelText = `Auto · ${autoCount}`;
-  } else if (autoEnabled) {
-    variantClass = "prose-variety-pill--auto-quiet";
-    labelText = "Auto";
   }
 
   const mattrPct = Math.round((summary.lexical_diversity_mattr ?? 0) * 100);
-  const tooltip = autoEnabled
-    ? autoCount > 0
+  const autoWatchNote = autoEnabled
+    ? ` (Auto · ${summary.auto_sensitivity} watching)`
+    : "";
+  const tooltip =
+    autoEnabled && autoCount > 0
       ? `Prose Variety Auto Mode active (${autoCount} steering hint${
           autoCount === 1 ? "" : "s"
         } staged · MATTR ${mattrPct}%). Click to inspect.`
-      : `Prose Variety Auto Mode watching (${summary.auto_sensitivity} · MATTR ${mattrPct}%). Click to inspect.`
-    : summary.finding_count > 0
-      ? `Prose Variety: ${
-          status === "elevated" ? "Elevated repetition" : "Mild repetition"
-        } (${summary.finding_count} findings · MATTR ${mattrPct}%). Click to inspect.`
-      : `Prose Variety: Low lexical variety (MATTR ${mattrPct}%). Click to inspect.`;
+      : summary.finding_count > 0
+        ? `Prose Variety: ${
+            status === "elevated" ? "Elevated repetition" : "Mild repetition"
+          } (${summary.finding_count} findings · MATTR ${mattrPct}%)${autoWatchNote}. Click to inspect.`
+        : `Prose Variety: Low lexical variety (MATTR ${mattrPct}%)${autoWatchNote}. Click to inspect.`;
 
   return (
     <button

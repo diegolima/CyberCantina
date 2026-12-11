@@ -618,3 +618,97 @@ def test_affective_lexical_emitters_never_collide_with_slop_lexicon() -> None:
                                             f"Lexicon collision {window} in {text!r}"
                                         )
 
+
+def test_stemming_canonical_phrase_ids_numeric_opener_and_rate_normalization() -> None:
+    from app.services.prose_diagnostics_core import (
+        canonical_phrase_hint_id,
+        count_pattern_hits_in_sentences,
+        extract_turn_sentences_and_tokens,
+        normalize_prose_hint_id,
+        stem_token,
+    )
+
+    # Stopwords must stay untouched while regular plurals/verbs/silent-e unify cleanly
+    assert stem_token("his") == "his"
+    assert stem_token("this") == "this"
+    assert stem_token("was") == "was"
+    assert stem_token("has") == "has"
+    assert stem_token("does") == "does"
+    assert stem_token("sleeves") == stem_token("sleeve")
+    assert stem_token("adjusting") == stem_token("adjusts") == stem_token("adjusted")
+    assert stem_token("pausing") == stem_token("pauses") == stem_token("pause")
+    assert stem_token("eye") == "eye"
+    assert stem_token("tote") == "tote"
+
+    # Canonical phrase IDs remain identical even if plural variant dominates
+    assert canonical_phrase_hint_id("cardigan sleeve") == canonical_phrase_hint_id("cardigan sleeves")
+    assert normalize_prose_hint_id("phrase:cardigan_sleeves") == canonical_phrase_hint_id(
+        "cardigan sleeve"
+    )
+    assert normalize_prose_hint_id("mannerism:breath_exhale") == "mannerism:breath_exhale"
+
+    # Build 6 longer turns (>2,500 words, ~330 narrative sentences total) with:
+    # - plural/singular variants of "cardigan sleeve(s)" (plural more frequent)
+    # - numeric timestamp openers ("At 09:15, ...") which must be ignored
+    # - low-share generic opener ("The room ..." at ~1.8% share, 6/~330) which must NOT be flagged
+    turns = [_make_turn(turn_id="t0", depth_index=0, raw_prose="Seed.")]
+    for d in range(1, 7):
+        sleeve_phrase = "cardigan sleeve" if d == 1 else "cardigan sleeves"
+        filler_sents = " ".join(f"Sent{d}_{i} alpha beta gamma delta epsilon zeta eta theta." for i in range(50))
+        prose = (
+            f"At 09:0{d}, the bell chimed across the courtyard. "
+            f"The room stayed quiet for a second. "
+            f"She tugged her {sleeve_phrase} twice near the desk. "
+            f"She kept tugging the {sleeve_phrase} while reading. "
+            f"{filler_sents}"
+        )
+        turns.append(
+            _make_turn(
+                turn_id=f"t{d}",
+                depth_index=d,
+                parent_turn_id=turns[-1].id,
+                raw_prose=prose,
+            )
+        )
+
+    report = analyze_campaign_prose(_make_bundle(turns), window=20)
+    assert report.total_words >= 2500
+
+    # Numeric opener excluded AND low-share (~1.8%) "the room" filtered out
+    openers_map = {o.opener: o for o in report.sentence_openers}
+    assert "at 09" not in openers_map
+    assert "the room" not in openers_map
+
+    # Stemmed "cardigan sleeves" matches both singular & plural turns (12 total across 6 turns)
+    phrase_map = {p.phrase: p for p in report.repeated_phrases}
+    assert "cardigan sleeves" in phrase_map
+    assert phrase_map["cardigan sleeves"].count == 12
+    assert phrase_map["cardigan sleeves"].turn_count == 6
+    assert phrase_map["cardigan sleeves"].severity == "high"
+    # Corrective hint uses stable canonical ID regardless of plural surface label
+    phrase_hints = [h for h in report.corrective_hints if h.category == "phrase"]
+    assert any(h.id == canonical_phrase_hint_id("cardigan sleeve") for h in phrase_hints)
+
+    # count_pattern_hits_in_sentences catches plural variant when checking singular target_term
+    sent_entries, _ = extract_turn_sentences_and_tokens("She tucked her hands into her cardigan sleeves.")
+    assert (
+        count_pattern_hits_in_sentences(
+            category="phrase",
+            hint_id=canonical_phrase_hint_id("cardigan sleeve"),
+            target_term="cardigan sleeve",
+            sent_entries=sent_entries,
+        )
+        == 1
+    )
+    # Numeric opener counts as 0
+    num_entries, _ = extract_turn_sentences_and_tokens("At 09:30, the hall emptied.")
+    assert (
+        count_pattern_hits_in_sentences(
+            category="opener",
+            hint_id="opener:at_09",
+            target_term="at 09",
+            sent_entries=num_entries,
+        )
+        == 0
+    )
+

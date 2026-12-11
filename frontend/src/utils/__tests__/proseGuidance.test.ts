@@ -359,5 +359,37 @@ describe("proseGuidance pure helpers", () => {
     expect(hydratedEdit[2].diagnosticHintId).toBe("mannerism:breath_exhale");
     expect(hydratedEdit[2].category).toBe("mannerism");
     expect(hydratedEdit[3].diagnosticHintId).toBeUndefined();
+
+    // Auto entries preserve scoped_actor_ids while Manual entries emit empty scoped_actor_ids
+    const scopedAutos = buildAutoProseGuidanceEntries([
+      {
+        hint_id: "phrase:tote_bag",
+        category: "phrase",
+        label: "'tote bag' (4x)",
+        target_term: "tote bag",
+        hint_text: "Give 'tote bag' a rest on this beat.",
+        severity: "medium",
+        trigger_reason: "4 of last 6 turns",
+        guided_streak: 0,
+        scoped_actor_ids: ["char_lilly"],
+        is_character_card_term: true,
+      },
+    ]);
+    expect(scopedAutos[0].scopedActorIds).toEqual(["char_lilly"]);
+    expect(scopedAutos[0].isCharacterCardTerm).toBe(true);
+    const extractedScoped = extractAppliedProseHintsForSend([
+      scopedAutos[0],
+      {
+        id: "manual_1",
+        text: "Manual line",
+        source: "manual",
+        diagnosticHintId: "phrase:manual_note",
+        category: "phrase",
+        targetTerm: "manual note",
+        scopedActorIds: ["char_stale_should_ignore"],
+      },
+    ]);
+    expect(extractedScoped[0].scoped_actor_ids).toEqual(["char_lilly"]);
+    expect(extractedScoped[1].scoped_actor_ids).toEqual([]);
   });
 });

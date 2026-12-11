@@ -732,3 +732,181 @@ def test_turn_trend_retains_resolved_tracked_patterns_and_ignores_diversity() ->
     assert trend_by_depth[2].hit_count == 0
     assert trend_by_depth[3].hit_count == 0
 
+
+def test_actor_scoped_hysteresis_breaker_and_impact_across_interleaved_actors() -> None:
+    """Interleaved __solo__/other-character turns must not leak hints, break hysteresis, or reset breaker."""
+    t0 = _turn("t0", 0, "Seed.")
+    auto_kira = AppliedProseHintRecord(
+        hint_id="mannerism:breath_exhale",
+        category="mannerism",
+        target_term="Breath & Sigh Tics",
+        label="Breath & Sigh Tics",
+        hint_text="Vary physical beats.",
+        source="auto",
+        avoided_on_turn=False,
+        scoped_actor_ids=["char_kira"],
+    )
+
+    def _solo(tid: str, depth: int, prose: str, parent_id: str) -> TurnNodeRecord:
+        return _turn(tid, depth, prose, parent_id=parent_id).model_copy(
+            update={"actor_id": "__solo__"}
+        )
+
+    # 3 Kira hits + 2 interleaved solo turns + 1 clean Kira turn -> still active via Kira-scoped hysteresis
+    turns = [
+        t0,
+        _turn("t1", 1, "She let out a breath.", parent_id="t0"),
+        _solo("t2", 2, "You walk across the bay.", parent_id="t1"),
+        _turn("t3", 3, "Quietly, she let out a breath again.", parent_id="t2"),
+        _solo("t4", 4, "Rain patters outside.", parent_id="t3"),
+        _turn(
+            "t5",
+            5,
+            "At the window, she let out a breath once more.",
+            parent_id="t4",
+            applied_hints=[auto_kira],
+        ),
+        _solo("t6", 6, "Footsteps echo down the stairs.", parent_id="t5"),
+        _turn(
+            "t7",
+            7,
+            "She tapped the brass ledger.",
+            parent_id="t6",
+            applied_hints=[auto_kira.model_copy(update={"avoided_on_turn": True})],
+        ),
+    ]
+    bundle = _bundle(turns, sensitivity="balanced")
+    # Even with char_kira present, t6 was __solo__ (not Kira); Kira only has 1 clean turn (t7) -> stays active!
+    report = analyze_campaign_prose(bundle, window=20)
+    assert [h.hint_id for h in report.active_auto_hints] == ["mannerism:breath_exhale"]
+    assert report.active_auto_hints[0].scoped_actor_ids == ["char_kira"]
+
+    # When Kira is NOT present in the active scene, live Composer preview hides Kira-only Auto hint
+    away_bundle = bundle.model_copy(update={"present_character_ids": []})
+    away_summary = build_prose_variety_summary(away_bundle)
+    assert away_summary.active_auto_hints == []
+
+    # Historical leaf inspection omits live present_character_ids pruning
+    hist_report = analyze_campaign_prose(away_bundle, window=20, leaf_turn_id="t5")
+    assert any(h.hint_id == "mannerism:breath_exhale" for h in hist_report.active_auto_hints)
+
+    # Breaker test: 4 guided Kira failures separated by __solo__ turns STILL trip 5-turn cooldown!
+    breaker_turns = [
+        t0,
+        _turn("b1", 1, "She let out a breath.", parent_id="t0", applied_hints=[auto_kira]),
+        _solo("b2", 2, "You check the clock.", parent_id="b1"),
+        _turn("b3", 3, "She let out a breath.", parent_id="b2", applied_hints=[auto_kira]),
+        _solo("b4", 4, "You check the hallway.", parent_id="b3"),
+        _turn("b5", 5, "She let out a breath.", parent_id="b4", applied_hints=[auto_kira]),
+        _solo("b6", 6, "You check the door.", parent_id="b5"),
+        _turn("b7", 7, "She let out a breath.", parent_id="b6", applied_hints=[auto_kira]),
+    ]
+    breaker_report = analyze_campaign_prose(_bundle(breaker_turns, sensitivity="balanced"))
+    assert "mannerism:breath_exhale" in breaker_report.cooldown_hint_ids
+    imp = next(i for i in breaker_report.guidance_impacts if i.hint_id == "mannerism:breath_exhale")
+    # Impact before/after counts scoped to Kira's turns (4 Kira turns), not diluted by 3 __solo__ turns
+    assert imp.after_turns == 4
+    assert imp.after_hits == 4
+
+
+def test_location_prop_exemption_and_character_card_stricter_bar() -> None:
+    """Visited location/prop phrases are exempt from Auto; character-card traits require stricter bar + softer text."""
+    from app.schemas.character import ItemInstance
+    from app.schemas.world import LocationProp
+
+    loc_visited = LocationNode(
+        id="loc_bar",
+        world_id="w_1",
+        name="Afterlife Lounge",
+        summary="A room with a brass grandfather clock.",
+        description="Afternoon light falls over a glass bulletin board.",
+        props=[
+            LocationProp(id="p_vis", name="velvet ledger", note="Pinned beside the door", is_hidden=False),
+            LocationProp(id="p_hid", name="secret dagger", note="Hidden", is_hidden=True),
+        ],
+        is_starting_location=True,
+    )
+    loc_unvisited = LocationNode(
+        id="loc_unvisited",
+        world_id="w_1",
+        name="Far Attic",
+        summary="Dusty attic.",
+        description="Contains a dusty crystal chandelier.",
+    )
+    char = CharacterRecord(
+        id="char_kira",
+        world_id="w_1",
+        name="Kira Vance",
+        tagline="Fixer",
+        core_persona="Sharp.",
+        distinctive_features=["Hazel eyes"],
+        quirks_flaws=["Fidgets with her cardigan sleeve"],
+        equipped=[ItemInstance(id="i1", name="Worn canvas tote bag")],
+        baseline_psyche=BaselinePsyche(
+            core_drive="Survive",
+            core_fear="Exposure",
+            default_want="Watch",
+            default_plan="Stay quiet",
+        ),
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    # 3 hits each in balanced (window=5, min_hits=3):
+    # - "bulletin board" (visited loc) -> exempt from Auto, still visible in manual repeated_phrases
+    # - "crystal chandelier" (unvisited loc) -> NOT exempt!
+    # - "cardigan sleeve" (character card) -> NOT triggered at 3 hits in balanced (needs 4 in 6)
+    turns = [
+        _turn("t0", 0, "Seed."),
+        _turn("t1", 1, "She checked the bulletin board, crystal chandelier, and cardigan sleeve."),
+        _turn("t2", 2, "The bulletin board sat beneath the crystal chandelier near her cardigan sleeve."),
+        _turn("t3", 3, "Past the bulletin board and crystal chandelier, she adjusted her cardigan sleeve."),
+        _turn("t4", 4, "Quiet rain tapped outside the lounge."),
+    ]
+    bundle = CampaignStateBundle(
+        campaign=CampaignRecord(
+            id="camp_auto",
+            name="Auto Test",
+            world_id="w_1",
+            character_id="char_kira",
+            active_leaf_turn_id="t4",
+            world_settings=CampaignWorldSettings(
+                prose_auto_guidance_enabled=True,
+                prose_auto_sensitivity="balanced",
+            ),
+            created_at="2026-01-01T00:00:00Z",
+        ),
+        active_branch_turns=turns,
+        all_turn_nodes=turns,
+        current_world_snapshot=turns[-1].world_snapshot,
+        current_character_state=turns[-1].character_state,
+        character_states={"char_kira": turns[-1].character_state},
+        character_records={"char_kira": char},
+        present_character_ids=["char_kira"],
+        active_location=loc_visited,
+        neighbor_locations=[],
+        visible_locations=[loc_visited, loc_unvisited],
+        episodic_chunks=[],
+    )
+    rep_3 = analyze_campaign_prose(bundle, window=20)
+    manual_phrases = {p.phrase for p in rep_3.repeated_phrases}
+    assert "bulletin board" in manual_phrases
+    assert "crystal chandelier" in manual_phrases
+    assert "cardigan sleeve" in manual_phrases
+
+    auto_ids_3 = {h.hint_id for h in rep_3.active_auto_hints}
+    assert "phrase:bulletin_board" not in auto_ids_3
+    assert "phrase:crystal_chandelier" in auto_ids_3
+    assert "phrase:cardigan_sleev" not in auto_ids_3
+
+    # 4th hit of "cardigan sleeves" (plural!) triggers character-card stricter bar (4/6) with soft framing
+    turns_4 = [*turns, _turn("t5", 5, "She tugged her cardigan sleeves again.")]
+    rep_4 = analyze_campaign_prose(
+        bundle.model_copy(update={"active_branch_turns": turns_4, "all_turn_nodes": turns_4}),
+        window=20,
+    )
+    card_hint = next(h for h in rep_4.active_auto_hints if h.hint_id == "phrase:cardigan_sleev")
+    assert card_hint.is_character_card_term is True
+    assert card_hint.hint_text.startswith("Give '")
+    assert "rest on this beat" in card_hint.hint_text
+
+

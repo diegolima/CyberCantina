@@ -586,7 +586,24 @@ def _sanitize_applied_prose_hints(
         if not hid or hid in seen_ids:
             continue
         seen_ids.add(hid)
-        cleaned.append(hint.model_copy(update={"hint_id": hid, "avoided_on_turn": None}))
+        scoped_actors: list[str] = []
+        seen_actors: set[str] = set()
+        for aid in hint.scoped_actor_ids or []:
+            clean_aid = aid.strip()
+            if clean_aid and clean_aid not in seen_actors:
+                seen_actors.add(clean_aid)
+                scoped_actors.append(clean_aid)
+                if len(scoped_actors) >= 12:
+                    break
+        cleaned.append(
+            hint.model_copy(
+                update={
+                    "hint_id": hid,
+                    "avoided_on_turn": None,
+                    "scoped_actor_ids": scoped_actors,
+                }
+            )
+        )
         if len(cleaned) >= 12:
             break
     return cleaned

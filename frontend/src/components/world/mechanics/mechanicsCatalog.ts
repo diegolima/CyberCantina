@@ -1174,7 +1174,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "effectiveness",
     ],
     inOneLine:
-      "Zero-LLM statistical diagnostics surface a conditional header indicator, optional Auto Mode steering, and before/after effectiveness tracking inside Context Health → Prose Variety.",
+      "Zero-LLM statistical diagnostics surface a quiet-when-idle header indicator, default-on Gentle Auto Mode for new campaigns, actor/scene-scoped steering, and before/after effectiveness tracking inside Context Health → Prose Variety.",
     scales: [
       {
         label: "Clean",
@@ -1196,17 +1196,18 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      `When Mild or Elevated repetition is detected (or Auto Mode is active), a compact Prose Variety pill appears beside Context Health in the header—click it to jump straight to Context Health → Prose Variety (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}), including a 1-click Enable Auto Mode callout whenever repetition reaches Elevated.`,
-      `Toggle Auto Mode (Gentle / Balanced / Strict) in Prose Variety or the Prose Guidance drawer to automatically stage up to 3 top offenders from the trailing 20 turns (≤ 400 chars out of ${PROSE_GUIDANCE_MAX_CHARS}) and release them once clean; click × to snooze a pattern for 10 turns or edit an Auto row to customize it.`,
-      `Inspect the Branch Trend chart (which retains historical hit bars for resolved tracked patterns), per-finding Turn Presence dots, capability-aware Guidance Impact Ledger (Effective / Improving / Low Effect / Evaluating), and TurnCard pill outcomes (✓ avoided / ↻ still appeared) to see whether hints worked.`,
+      `The header Prose Variety pill stays hidden when prose is Clean and no Auto hints are staged; it surfaces as Auto · N when Auto Mode stages hints or as N tics when Mild/Elevated repetition appears—click it to jump straight to Context Health → Prose Variety (${PROSE_DIAGNOSTICS_WINDOWS.map((w) => `Last ${w}`).join(", ")}), including a 1-click Enable Auto Mode callout whenever repetition reaches Elevated.`,
+      `New campaigns start with Auto Mode enabled in Gentle sensitivity (toggle Off or switch Gentle / Balanced / Strict anytime in Prose Variety or the Prose Guidance drawer) to stage up to 3 top offenders from the trailing 20 turns (≤ 400 chars out of ${PROSE_GUIDANCE_MAX_CHARS}) and release them once clean; click × to snooze a pattern for 10 turns or edit an Auto row to customize it.`,
+      `Inspect the Branch Trend chart (which retains historical hit bars for resolved tracked patterns), per-finding Turn Presence dots, capability-aware Guidance Impact Ledger (Effective / Improving / Low Effect / Evaluating, actor-scoped when a tic belongs to one character), and TurnCard pill outcomes (✓ avoided / ↻ still appeared) to see whether hints worked.`,
     ],
     effectOnPlay: [
       "Works identically across every local and cloud provider—including closed models without DRY or XTC samplers—and keeps Zone 1–3 KV-cache prefixes untouched.",
-      "Campaign character, persona, and location names, stopwords, and quoted dialogue starters are filtered automatically; a 4-turn circuit breaker cools down stubborn patterns for 5 turns and offers provider-aware next steps (DRY/XTC samplers where supported, or Auto Mode / prompt adjustments on closed cloud models).",
+      "Auto Mode scopes single-actor tics to the active speaker (filtering out mismatched hints after Phase 1 and keeping hysteresis/breaker streaks intact across interleaved turns), exempts visited location-description and prop nouns, and uses a stricter bar with gentle rest nudges for character-card traits and equipment.",
+      "Campaign character, persona, and location names, stopwords, numeric/timestamp openers, and quoted dialogue starters are filtered automatically; a 4-turn circuit breaker cools down stubborn patterns for 5 turns and offers provider-aware next steps (DRY/XTC samplers where supported, or Auto Mode / prompt adjustments on closed cloud models).",
     ],
     underTheHood: {
       summary:
-        "Runs pure-Python sentence-bounded 2–4 n-gram subsumption, contiguous token-sequence tic matching, narrative opener ratios, 50-word MATTR, recency-gated Auto Mode hysteresis, and deterministic avoided_on_turn scoring on your active branch with zero LLM calls.",
+        "Runs pure-Python sentence-bounded 2–4 stemmed n-gram subsumption with rate-normalized thresholds, contiguous token-sequence tic matching, narrative opener ratios, 50-word MATTR, actor/scene-scoped recency-gated Auto Mode hysteresis, and deterministic avoided_on_turn scoring on your active branch with zero LLM calls.",
       items: [
         {
           label: "Window Sizes",

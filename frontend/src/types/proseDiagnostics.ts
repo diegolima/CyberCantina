@@ -82,6 +82,7 @@ export interface AppliedProseHintRecord {
   hint_text: string;
   source: ProseHintSource;
   avoided_on_turn?: boolean | null;
+  scoped_actor_ids?: string[];
 }
 
 export interface AutoStagedProseHint {
@@ -93,6 +94,8 @@ export interface AutoStagedProseHint {
   severity: ProseDiagnosticSeverity;
   trigger_reason: string;
   guided_streak: number;
+  scoped_actor_ids?: string[];
+  is_character_card_term?: boolean;
 }
 
 export interface ProseTurnTrendPoint {

@@ -211,8 +211,8 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "narrative_voice": "first_person",
         "routing_mode": "auto",
         "pinned_routing_rule_id": None,
-        "prose_auto_guidance_enabled": False,
-        "prose_auto_sensitivity": "balanced",
+        "prose_auto_guidance_enabled": True,
+        "prose_auto_sensitivity": "gentle",
         "prose_auto_snoozes": [],
     }
 
@@ -230,10 +230,17 @@ def test_gm_mode_default_off_partial_settings_and_403_guards(
         "narrative_voice": "first_person",
         "routing_mode": "auto",
         "pinned_routing_rule_id": None,
-        "prose_auto_guidance_enabled": False,
-        "prose_auto_sensitivity": "balanced",
+        "prose_auto_guidance_enabled": True,
+        "prose_auto_sensitivity": "gentle",
         "prose_auto_snoozes": [],
     }
+
+    # Legacy CampaignWorldSettings schema defaults remain False / "balanced" when omitted from persisted JSON
+    from app.schemas.turn import CampaignWorldSettings
+
+    legacy_defaults = CampaignWorldSettings()
+    assert legacy_defaults.prose_auto_guidance_enabled is False
+    assert legacy_defaults.prose_auto_sensitivity == "balanced"
 
 
 def test_branch_safe_world_lore_cow_tombstones_and_rag(

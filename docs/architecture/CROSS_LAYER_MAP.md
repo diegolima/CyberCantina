@@ -968,6 +968,7 @@ erDiagram
 | `backend/app/services/prose_diagnostics_core.py` | Shared linear tokenization, branch resolution, and core extraction for prose diagnostics. |
 | `backend/app/services/prose_diagnostics_impact.py` | Deterministic per-turn attribution, branch trends, and before/after effectiveness scoring. |
 | `backend/app/services/prose_diagnostics_lexicon.py` | Clean-room static stopwords, abbreviations, and roleplay tic-family lexicons for prose diagnostics. |
+| `backend/app/services/prose_diagnostics_scoping.py` | Actor scoping, location-prop exemption, character-card indexing, and Phase 1->4 filtering. |
 | `backend/app/services/video_processor.py` | Streaming upload staging, ffprobe container/codec validation, and ffmpeg first-frame extraction. |
 | `backend/app/services/zcc/__init__.py` | Modular CyberCantina (.zcc) import, export, staging, and campaign I/O subpackage. |
 | `backend/app/services/zcc/campaign_export.py` | Campaign bundle extraction helpers for .zcc v2 archive export. |

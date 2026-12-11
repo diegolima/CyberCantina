@@ -396,7 +396,7 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
           analyzed_turn_count: 8,
           lexical_diversity_mattr: 0.75,
           auto_mode_enabled: true,
-          auto_sensitivity: "balanced",
+          auto_sensitivity: "gentle",
           active_auto_hints: [],
           cooldown_hint_ids: [],
           snoozed_hint_ids: [],
@@ -404,7 +404,26 @@ describe("applyTopNarratorHints & ContextHealthProseTab SSR", () => {
         onClick={vi.fn()}
       />
     );
-    expect(quietAutoPill).toContain("Auto");
+    expect(quietAutoPill).toBe("");
+
+    const mildAutoZeroHintsPill = ReactDOMServer.renderToStaticMarkup(
+      <ProseVarietyPill
+        summary={{
+          overall_status: "mild",
+          finding_count: 2,
+          analyzed_turn_count: 8,
+          lexical_diversity_mattr: 0.65,
+          auto_mode_enabled: true,
+          auto_sensitivity: "gentle",
+          active_auto_hints: [],
+          cooldown_hint_ids: [],
+          snoozed_hint_ids: [],
+        }}
+        onClick={vi.fn()}
+      />
+    );
+    expect(mildAutoZeroHintsPill).toContain("2 tics");
+    expect(mildAutoZeroHintsPill).not.toContain(">Auto<");
 
     const richReportHtml = ReactDOMServer.renderToStaticMarkup(
       <ContextHealthProseTab

@@ -55,6 +55,7 @@ from app.schemas.turn import (
     SpawnedLocationProp,
 )
 from app.schemas.world import LocationProp
+from app.services.prose_diagnostics_scoping import filter_auto_hints_for_resolved_turn
 
 
 async def _resolve_classifier_or_fallback(
@@ -414,6 +415,15 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
             ctx.branch_turns,
             ctx.character,
             ctx.active_location.id,
+        )
+
+    if ctx.effective_applied_prose_hints or ctx.effective_prose_guidance:
+        ctx.effective_prose_guidance, ctx.effective_applied_prose_hints = (
+            filter_auto_hints_for_resolved_turn(
+                resolved_actor_id=ctx.actor_id,
+                prose_guidance=ctx.effective_prose_guidance,
+                applied_hints=ctx.effective_applied_prose_hints,
+            )
         )
 
     if ctx.effective_prose_guidance:

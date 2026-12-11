@@ -110,7 +110,7 @@ def analyze_campaign_prose(
         ),
         turns=turns,
     )
-    phrases = extract_repeated_phrases(sentences_by_turn, proper_nouns)
+    phrases = extract_repeated_phrases(sentences_by_turn, proper_nouns, total_words=total_words)
     mannerisms = extract_mannerism_hits(sentences_by_turn, char_names_by_id)
     openers = extract_sentence_openers(sentences_by_turn)
     hints = build_corrective_hints(
@@ -128,6 +128,17 @@ def analyze_campaign_prose(
         mattr=mattr,
     )
 
+    is_active_leaf = (
+        leaf_turn_id is None or leaf_turn_id == bundle.campaign.active_leaf_turn_id
+    )
+    resolved_active_loc = bundle.active_location
+    if not is_active_leaf and turns:
+        leaf_loc_id = turns[-1].world_snapshot.active_location_id
+        resolved_active_loc = next(
+            (loc for loc in bundle.visible_locations if loc.id == leaf_loc_id),
+            None,
+        )
+
     auto_eval = evaluate_auto_prose_guidance(
         campaign=bundle.campaign,
         turns=turns,
@@ -135,6 +146,10 @@ def analyze_campaign_prose(
         mannerisms=mannerisms,
         phrases=phrases,
         openers=openers,
+        character_records=bundle.character_records,
+        visible_locations=bundle.visible_locations,
+        active_location=resolved_active_loc,
+        present_character_ids=bundle.present_character_ids if is_active_leaf else None,
     )
     window_turn_depths, turn_trend, guidance_impacts = build_turn_trend_and_impacts(
         turns=turns,

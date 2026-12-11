@@ -228,6 +228,8 @@ export function useProseGuidanceState({
           ...target,
           text: clamped,
           source: "manual",
+          scopedActorIds: undefined,
+          isCharacterCardTerm: undefined,
         };
         commitManualEntries([...manualEntriesRef.current, promoted]);
         setNotice(null);

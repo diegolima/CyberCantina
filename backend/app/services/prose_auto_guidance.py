@@ -23,7 +23,9 @@ from app.schemas.world import LocationNode
 from app.services.prose_diagnostics_core import (
     MIN_TURNS_FOR_DIAGNOSTICS,
     SentenceEntry,
+    build_character_card_hint_text,
     build_proper_noun_tokens,
+    canonical_phrase_hint_id,
     compute_mattr,
     compute_overall_status,
     count_pattern_hits_in_sentences,
@@ -32,8 +34,19 @@ from app.services.prose_diagnostics_core import (
     extract_sentence_openers,
     extract_turn_sentences_and_tokens,
     filter_generated_prose_turns,
+    normalize_prose_hint_id,
     resolve_branch_prose_turns,
     severity_rank,
+)
+from app.services.prose_diagnostics_scoping import (
+    CharacterCardIndex,
+    LocationPropIndex,
+    build_character_card_ngrams,
+    build_location_prop_ngrams,
+    filter_turns_for_actor_scope,
+    is_character_card_phrase,
+    is_location_prop_phrase,
+    resolve_candidate_actor_scope,
 )
 
 AUTO_GUIDANCE_MAX_HINTS: Final[int] = 3
@@ -121,7 +134,7 @@ def _evaluate_hint_breaker_and_streak(
             (
                 h
                 for h in (turn.pre_turn.applied_prose_hints or [])
-                if h.hint_id == hint_id and h.source == "auto"
+                if normalize_prose_hint_id(h.hint_id) == hint_id and h.source == "auto"
             ),
             None,
         )
@@ -170,9 +183,14 @@ def _collect_auto_candidates(
     mannerisms: list[MannerismHitItem],
     phrases: list[RepeatedPhraseItem],
     openers: list[SentenceOpenerItem],
-) -> tuple[list[_AutoCandidate], dict[str, tuple[Literal["mannerism", "phrase", "opener"], str]]]:
+) -> tuple[
+    list[_AutoCandidate],
+    dict[str, tuple[Literal["mannerism", "phrase", "opener"], str, list[str]]],
+    dict[str, list[str]],
+]:
     candidates: dict[str, _AutoCandidate] = {}
-    history_meta: dict[str, tuple[Literal["mannerism", "phrase", "opener"], str]] = {}
+    history_meta: dict[str, tuple[Literal["mannerism", "phrase", "opener"], str, list[str]]] = {}
+    persisted_scopes: dict[str, list[str]] = {}
 
     for m in mannerisms:
         hid = f"mannerism:{m.family_id}"
@@ -185,7 +203,7 @@ def _collect_auto_candidates(
             severity=m.severity,
         )
     for p in phrases:
-        hid = f"phrase:{p.phrase.replace(' ', '_')}"
+        hid = canonical_phrase_hint_id(p.phrase)
         candidates[hid] = _AutoCandidate(
             hint_id=hid,
             category="phrase",
@@ -205,31 +223,159 @@ def _collect_auto_candidates(
             severity=o.severity,
         )
 
+    latest_turn_by_actor: dict[str, TurnNodeRecord] = {}
     for turn in turns:
+        if turn.actor_id:
+            latest_turn_by_actor[turn.actor_id] = turn
         for h in turn.pre_turn.applied_prose_hints or []:
             if h.source == "auto" and h.category in ("mannerism", "phrase", "opener"):
                 cat = cast(Literal["mannerism", "phrase", "opener"], h.category)
-                history_meta[h.hint_id] = (cat, h.target_term)
+                norm_hid = normalize_prose_hint_id(h.hint_id)
+                scopes = list(h.scoped_actor_ids or [])
+                history_meta[norm_hid] = (cat, h.target_term, scopes)
+                if scopes:
+                    persisted_scopes[norm_hid] = scopes
 
-    if turns:
-        for h in turns[-1].pre_turn.applied_prose_hints or []:
-            if (
-                h.source == "auto"
-                and h.category in ("mannerism", "phrase", "opener")
-                and h.hint_id not in candidates
-                and h.hint_text.strip()
-            ):
+    for turn in reversed(list(latest_turn_by_actor.values())):
+        for h in turn.pre_turn.applied_prose_hints or []:
+            if h.source != "auto" or h.category not in ("mannerism", "phrase", "opener"):
+                continue
+            norm_hid = normalize_prose_hint_id(h.hint_id)
+            if h.scoped_actor_ids and norm_hid not in persisted_scopes:
+                persisted_scopes[norm_hid] = list(h.scoped_actor_ids)
+            if norm_hid not in candidates and h.hint_text.strip():
                 cat = cast(Literal["mannerism", "phrase", "opener"], h.category)
-                candidates[h.hint_id] = _AutoCandidate(
-                    hint_id=h.hint_id,
+                candidates[norm_hid] = _AutoCandidate(
+                    hint_id=norm_hid,
                     category=cat,
-                    label=h.label or h.target_term or h.hint_id,
+                    label=h.label or h.target_term or norm_hid,
                     target_term=h.target_term,
                     hint_text=h.hint_text.strip(),
                     severity="medium",
                 )
 
-    return list(candidates.values()), history_meta
+    return list(candidates.values()), history_meta, persisted_scopes
+
+
+def _score_auto_candidate(
+    cand: _AutoCandidate,
+    *,
+    turns: list[TurnNodeRecord],
+    sent_map: dict[str, list[SentenceEntry]],
+    spec: _SensitivitySpec,
+    snoozed_set: set[str],
+    persisted_scopes: dict[str, list[str]],
+    loc_index: LocationPropIndex | None,
+    card_index: CharacterCardIndex | None,
+    present_set: set[str] | None,
+    cooldown_remaining_by_hint: dict[str, int],
+) -> tuple[tuple[int, int, int, str], AutoStagedProseHint] | None:
+    if cand.category == "phrase" and loc_index is not None and is_location_prop_phrase(cand.target_term, loc_index):
+        return None
+
+    all_turn_counts = [
+        count_pattern_hits_in_sentences(
+            category=cand.category,
+            hint_id=cand.hint_id,
+            target_term=cand.target_term,
+            sent_entries=sent_map.get(t.id, []),
+        )
+        for t in turns
+    ]
+    scoped_actors = resolve_candidate_actor_scope(turns, all_turn_counts)
+    if not scoped_actors and sum(all_turn_counts) == 0:
+        scoped_actors = list(persisted_scopes.get(cand.hint_id, []))
+    relevant_turns = filter_turns_for_actor_scope(turns, scoped_actors)
+    if not relevant_turns:
+        return None
+
+    cooldown_rem, streak = _evaluate_hint_breaker_and_streak(
+        hint_id=cand.hint_id,
+        category=cand.category,
+        target_term=cand.target_term,
+        turns=relevant_turns,
+        sent_map=sent_map,
+    )
+    if cooldown_rem > 0:
+        cooldown_remaining_by_hint[cand.hint_id] = cooldown_rem
+        return None
+    if cand.hint_id in snoozed_set:
+        return None
+
+    is_char_card = (
+        cand.category == "phrase"
+        and card_index is not None
+        and is_character_card_phrase(cand.target_term, card_index, scoped_actors)
+    )
+    eff_window = spec.window + (1 if is_char_card else 0)
+    eff_min_hits = spec.min_hits + (1 if is_char_card else 0)
+    eff_min_streak = spec.min_streak + (1 if is_char_card else 0)
+
+    turn_hits = [
+        count_pattern_hits_in_sentences(
+            category=cand.category,
+            hint_id=cand.hint_id,
+            target_term=cand.target_term,
+            sent_entries=sent_map.get(t.id, []),
+        )
+        > 0
+        for t in relevant_turns
+    ]
+    recent_slice = turn_hits[-eff_window:]
+    window_hits = sum(1 for h in recent_slice if h)
+    hit_streak = _trailing_streak(turn_hits, True)
+    clean_streak = _trailing_streak(turn_hits, False)
+    hit_last_two = any(turn_hits[-2:])
+
+    was_active_parent = any(
+        normalize_prose_hint_id(h.hint_id) == cand.hint_id and h.source == "auto"
+        for h in (relevant_turns[-1].pre_turn.applied_prose_hints or [])
+    )
+    released = (
+        clean_streak >= spec.release_clean_streak
+        and window_hits <= spec.release_max_window_hits
+    )
+    activated = hit_last_two and (window_hits >= eff_min_hits or hit_streak >= eff_min_streak)
+    if not (activated or (was_active_parent and not released)):
+        return None
+
+    if present_set is not None and scoped_actors:
+        if not (
+            (set(scoped_actors) & present_set)
+            or "__narrator__" in scoped_actors
+            or "__solo__" in scoped_actors
+        ):
+            return None
+
+    if hit_streak >= eff_min_streak:
+        reason = f"{hit_streak} turns in a row"
+    elif activated:
+        reason = f"{window_hits} of last {len(recent_slice)} turns"
+    else:
+        reason = "Monitoring until clean streak"
+
+    hint_text = (
+        build_character_card_hint_text(cand.target_term)
+        if is_char_card
+        else cand.hint_text
+    )
+    recency_score = sum(idx + 1 for idx, hit in enumerate(turn_hits[-6:]) if hit)
+    sort_key = (severity_rank(cand.severity), -recency_score, -window_hits, cand.hint_id)
+    return (
+        sort_key,
+        AutoStagedProseHint(
+            hint_id=cand.hint_id,
+            category=cand.category,
+            label=cand.label,
+            target_term=cand.target_term,
+            hint_text=hint_text,
+            severity=cand.severity,
+            trigger_reason=reason,
+            guided_streak=streak,
+            scoped_actor_ids=scoped_actors,
+            is_character_card_term=is_char_card,
+        ),
+    )
 
 
 def evaluate_auto_prose_guidance(
@@ -240,12 +386,16 @@ def evaluate_auto_prose_guidance(
     mannerisms: list[MannerismHitItem],
     phrases: list[RepeatedPhraseItem],
     openers: list[SentenceOpenerItem],
+    character_records: dict[str, CharacterRecord] | None = None,
+    visible_locations: Sequence[LocationNode] | None = None,
+    active_location: LocationNode | None = None,
+    present_character_ids: Sequence[str] | None = None,
 ) -> AutoEvaluationResult:
-    """Evaluate recency-gated Auto Mode hints, snoozes, and Pink-Elephant cooldowns."""
+    """Evaluate recency- and actor-scoped Auto Mode hints, snoozes, and cooldowns."""
     ws = campaign.world_settings
     active_depth = turns[-1].depth_index if turns else 0
     active_snoozes = get_active_snoozes(ws.prose_auto_snoozes or [], active_depth)
-    snoozed_ids = [s.hint_id for s in active_snoozes]
+    snoozed_ids = [normalize_prose_hint_id(s.hint_id) for s in active_snoozes]
 
     if not ws.prose_auto_guidance_enabled or not turns:
         return AutoEvaluationResult(
@@ -256,102 +406,51 @@ def evaluate_auto_prose_guidance(
         )
 
     spec = _SENSITIVITY_SPECS[ws.prose_auto_sensitivity]
-    candidates, history_meta = _collect_auto_candidates(
+    candidates, history_meta, persisted_scopes = _collect_auto_candidates(
         turns=turns, mannerisms=mannerisms, phrases=phrases, openers=openers
     )
     cand_by_id = {c.hint_id: c for c in candidates}
     snoozed_set = set(snoozed_ids)
 
     cooldown_remaining_by_hint: dict[str, int] = {}
-    for hid, (cat, term) in history_meta.items():
+    for hid, (cat, term, scopes) in history_meta.items():
         if hid in cand_by_id:
             continue
+        rel_turns = filter_turns_for_actor_scope(turns, scopes)
         rem, _ = _evaluate_hint_breaker_and_streak(
-            hint_id=hid, category=cat, target_term=term, turns=turns, sent_map=sent_map
+            hint_id=hid, category=cat, target_term=term, turns=rel_turns, sent_map=sent_map
         )
         if rem > 0:
             cooldown_remaining_by_hint[hid] = rem
 
-    parent_auto_ids = {
-        h.hint_id
-        for h in (turns[-1].pre_turn.applied_prose_hints or [])
-        if h.source == "auto"
-    }
+    loc_index = (
+        build_location_prop_ngrams(visible_locations or [], turns, active_location=active_location)
+        if (visible_locations is not None or active_location is not None)
+        else None
+    )
+    card_index = (
+        build_character_card_ngrams(character_records)
+        if character_records
+        else None
+    )
+    present_set = set(present_character_ids) if present_character_ids is not None else None
 
     scored: list[tuple[tuple[int, int, int, str], AutoStagedProseHint]] = []
     for cand in candidates:
-        cooldown_rem, streak = _evaluate_hint_breaker_and_streak(
-            hint_id=cand.hint_id,
-            category=cand.category,
-            target_term=cand.target_term,
+        res = _score_auto_candidate(
+            cand,
             turns=turns,
             sent_map=sent_map,
+            spec=spec,
+            snoozed_set=snoozed_set,
+            persisted_scopes=persisted_scopes,
+            loc_index=loc_index,
+            card_index=card_index,
+            present_set=present_set,
+            cooldown_remaining_by_hint=cooldown_remaining_by_hint,
         )
-        if cooldown_rem > 0:
-            cooldown_remaining_by_hint[cand.hint_id] = cooldown_rem
-            continue
-        if cand.hint_id in snoozed_set:
-            continue
-
-        turn_hits = [
-            count_pattern_hits_in_sentences(
-                category=cand.category,
-                hint_id=cand.hint_id,
-                target_term=cand.target_term,
-                sent_entries=sent_map.get(t.id, []),
-            )
-            > 0
-            for t in turns
-        ]
-        recent_slice = turn_hits[-spec.window :]
-        window_hits = sum(1 for h in recent_slice if h)
-        hit_streak = _trailing_streak(turn_hits, True)
-        clean_streak = _trailing_streak(turn_hits, False)
-        hit_last_two = any(turn_hits[-2:])
-
-        was_active_parent = cand.hint_id in parent_auto_ids
-        released = (
-            clean_streak >= spec.release_clean_streak
-            and window_hits <= spec.release_max_window_hits
-        )
-        activated = hit_last_two and (
-            window_hits >= spec.min_hits or hit_streak >= spec.min_streak
-        )
-
-        if not (activated or (was_active_parent and not released)):
-            continue
-
-        if hit_streak >= spec.min_streak:
-            reason = f"{hit_streak} turns in a row"
-        elif activated:
-            reason = f"{window_hits} of last {len(recent_slice)} turns"
-        else:
-            reason = "Monitoring until clean streak"
-
-        recency_score = sum(
-            idx + 1 for idx, hit in enumerate(turn_hits[-6:]) if hit
-        )
-        sort_key = (
-            severity_rank(cand.severity),
-            -recency_score,
-            -window_hits,
-            cand.hint_id,
-        )
-        scored.append(
-            (
-                sort_key,
-                AutoStagedProseHint(
-                    hint_id=cand.hint_id,
-                    category=cand.category,
-                    label=cand.label,
-                    target_term=cand.target_term,
-                    hint_text=cand.hint_text,
-                    severity=cand.severity,
-                    trigger_reason=reason,
-                    guided_streak=streak,
-                ),
-            )
-        )
+        if res is not None:
+            scored.append(res)
 
     scored.sort(key=lambda pair: pair[0])
     selected: list[AutoStagedProseHint] = []
@@ -382,6 +481,8 @@ def build_prose_variety_summary_from_turns(
     branch_turns: Sequence[TurnNodeRecord],
     character_records: dict[str, CharacterRecord],
     visible_locations: Sequence[LocationNode],
+    present_character_ids: Sequence[str] | None = None,
+    active_location: LocationNode | None = None,
     window: int = 20,
 ) -> ProseVarietySummary:
     """Compute a lightweight ProseVarietySummary directly from in-memory branch turns."""
@@ -389,7 +490,7 @@ def build_prose_variety_summary_from_turns(
     ws = campaign.world_settings
     active_depth = turns[-1].depth_index if turns else 0
     active_snoozes = get_active_snoozes(ws.prose_auto_snoozes or [], active_depth)
-    snoozed_ids = [s.hint_id for s in active_snoozes]
+    snoozed_ids = [normalize_prose_hint_id(s.hint_id) for s in active_snoozes]
 
     sent_map: dict[str, list[SentenceEntry]] = {}
     all_tokens: list[str] = []
@@ -422,7 +523,7 @@ def build_prose_variety_summary_from_turns(
         turns=turns,
     )
     sentences_by_turn = [(t, sent_map[t.id]) for t in turns]
-    phrases = extract_repeated_phrases(sentences_by_turn, proper_nouns)
+    phrases = extract_repeated_phrases(sentences_by_turn, proper_nouns, total_words=total_words)
     mannerisms = extract_mannerism_hits(sentences_by_turn, char_names_by_id)
     openers = extract_sentence_openers(sentences_by_turn)
     status = compute_overall_status(
@@ -439,6 +540,10 @@ def build_prose_variety_summary_from_turns(
         mannerisms=mannerisms,
         phrases=phrases,
         openers=openers,
+        character_records=character_records,
+        visible_locations=visible_locations,
+        active_location=active_location,
+        present_character_ids=present_character_ids,
     )
     return ProseVarietySummary(
         overall_status=status,
@@ -461,10 +566,15 @@ def build_prose_variety_summary(
 ) -> ProseVarietySummary:
     """Compute a lightweight ProseVarietySummary from a full CampaignStateBundle."""
     _, turns = resolve_branch_prose_turns(bundle, window=window, leaf_turn_id=leaf_turn_id)
+    is_active_leaf = (
+        leaf_turn_id is None or leaf_turn_id == bundle.campaign.active_leaf_turn_id
+    )
     return build_prose_variety_summary_from_turns(
         campaign=bundle.campaign,
         branch_turns=turns,
         character_records=bundle.character_records,
         visible_locations=bundle.visible_locations,
+        present_character_ids=bundle.present_character_ids if is_active_leaf else None,
+        active_location=bundle.active_location if is_active_leaf else None,
         window=window,
     )

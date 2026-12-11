@@ -52,6 +52,8 @@ def attach_delta_prose_variety_summary(
         branch_turns=branch_turns,
         character_records=delta.character_records,
         visible_locations=delta.visible_locations,
+        present_character_ids=delta.present_character_ids,
+        active_location=delta.active_location,
     )
     return delta.model_copy(update={"prose_variety_summary": summary})
 

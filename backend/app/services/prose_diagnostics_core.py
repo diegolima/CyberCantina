@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 import re
 from typing import Final
 
@@ -240,18 +240,126 @@ def severity_rank(sev: ProseDiagnosticSeverity) -> int:
     return {"high": 0, "medium": 1, "low": 2}[sev]
 
 
+def stem_token(token: str) -> str:
+    """Normalize a lowercase token across possessives, plurals, and regular verb suffixes (linear, ReDoS-free)."""
+    tok = normalize_quotes(token).strip().lower()
+    if tok.endswith("'s") and len(tok) > 2:
+        tok = tok[:-2]
+    if not tok or tok in _STOPWORDS:
+        return tok
+
+    if len(tok) >= 5 and tok.endswith("ies"):
+        tok = f"{tok[:-3]}y"
+    elif len(tok) >= 5 and tok.endswith(("ches", "shes", "xes", "zes", "sses")):
+        tok = tok[:-2]
+    elif len(tok) >= 4 and tok.endswith("s") and not tok.endswith(("ss", "us", "is")):
+        tok = tok[:-1]
+
+    if tok in _STOPWORDS:
+        return tok
+
+    if len(tok) >= 6:
+        if tok.endswith("ing") and len(tok) - 3 >= 3:
+            stem = tok[:-3]
+            if len(stem) >= 4 and stem[-1] == stem[-2] and not stem.endswith(("ss", "ll", "ff", "zz")):
+                stem = stem[:-1]
+            tok = stem
+        elif tok.endswith("ed") and len(tok) - 2 >= 3:
+            stem = tok[:-2]
+            if len(stem) >= 4 and stem[-1] == stem[-2] and not stem.endswith(("ss", "ll", "ff", "zz")):
+                stem = stem[:-1]
+            tok = stem
+
+    if len(tok) >= 5 and tok.endswith("e") and not tok.endswith(("ee", "ie", "ye", "oe")):
+        tok = tok[:-1]
+    return tok
+
+
+def canonical_phrase_hint_id(phrase_or_tokens: str | Sequence[str]) -> str:
+    """Return a stem-stable canonical ``phrase:...`` identifier for a phrase or token list."""
+    if isinstance(phrase_or_tokens, str):
+        tokens = WORD_TOKEN_RE.findall(normalize_quotes(phrase_or_tokens).lower())
+    else:
+        tokens = [t.strip().lower() for t in phrase_or_tokens if t.strip()]
+    stemmed = [stem_token(t) for t in tokens if t]
+    return f"phrase:{'_'.join(stemmed)}"
+
+
+def normalize_prose_hint_id(hint_id: str) -> str:
+    """Canonicalize ``phrase:*`` hint identifiers while preserving other categories verbatim."""
+    raw = hint_id.strip()
+    if raw.startswith("phrase:"):
+        suffix = raw[len("phrase:") :].replace("_", " ")
+        tokens = WORD_TOKEN_RE.findall(normalize_quotes(suffix).lower())
+        if tokens:
+            return canonical_phrase_hint_id(tokens)
+    return raw
+
+
+def build_phrase_hint_text(phrase: str) -> str:
+    """Build a concise, positive-first corrective hint for a repeated phrase."""
+    return clip_text(
+        f"Lead with fresh sensory details or varied action instead of repeating '{phrase}'.",
+        MAX_HINT_CHARS,
+    )
+
+
+def build_character_card_hint_text(phrase: str) -> str:
+    """Build a non-contradictory rest nudge for a character-card trait or signature prop."""
+    return clip_text(
+        f"Give '{phrase}' a rest on this beat—convey the moment through dialogue, pacing, or a fresh action.",
+        MAX_HINT_CHARS,
+    )
+
+
+def build_opener_hint_text(opener: str) -> str:
+    """Build a concise, positive-first corrective hint for a repetitive sentence opener."""
+    return clip_text(
+        f"Open lines with dialogue, direct action, or setting shifts instead of starting with '{opener}'.",
+        MAX_HINT_CHARS,
+    )
+
+
+def _phrase_severity(*, total: int, turn_count: int, effective_words: int) -> ProseDiagnosticSeverity:
+    rate_per_1k = (total / max(1, effective_words)) * 1000.0
+    if effective_words < 2500:
+        if turn_count >= 4 or total >= 6:
+            return "high"
+        if turn_count >= 3 or total >= 4:
+            return "medium"
+        return "low"
+    if (turn_count >= 5 and rate_per_1k >= 0.80) or (total >= 8 and rate_per_1k >= 1.0):
+        return "high"
+    if (turn_count >= 3 and rate_per_1k >= 0.50) or (total >= 5 and rate_per_1k >= 0.60):
+        return "medium"
+    return "low"
+
+
+def _select_surface_phrase(surface_counter: Counter[tuple[str, ...]]) -> str:
+    best_gram = min(
+        surface_counter.items(),
+        key=lambda kv: (-kv[1], len(" ".join(kv[0])), " ".join(kv[0])),
+    )[0]
+    return " ".join(best_gram)
+
+
 def extract_repeated_phrases(
     sentences_by_turn: list[tuple[TurnNodeRecord, list[SentenceEntry]]],
     proper_nouns: set[str],
+    *,
+    total_words: int | None = None,
 ) -> list[RepeatedPhraseItem]:
-    """Detect recurring 2-to-4-word narrative n-grams with subsumption deduplication."""
+    """Detect recurring 2-to-4-word stemmed narrative n-grams with subsumption and rate normalization."""
     counts: Counter[tuple[str, ...]] = Counter()
+    surface_counts: dict[tuple[str, ...], Counter[tuple[str, ...]]] = defaultdict(Counter)
     turn_sets: dict[tuple[str, ...], set[int]] = defaultdict(set)
     samples: dict[tuple[str, ...], str] = {}
+    counted_words = 0
 
     for turn, sent_entries in sentences_by_turn:
         for sent_text, tokens in sent_entries:
             t_len = len(tokens)
+            counted_words += t_len
             for n_len in (2, 3, 4):
                 if t_len < n_len:
                     continue
@@ -266,59 +374,60 @@ def extract_repeated_phrases(
                         non_stop = [t for t in gram if t not in _STOPWORDS]
                         if len(non_stop) < 2 or all(is_proper_token(t, proper_nouns) for t in non_stop):
                             continue
-                    counts[gram] += 1
-                    turn_sets[gram].add(turn.depth_index)
-                    samples.setdefault(gram, clip_text(sent_text, MAX_SNIPPET_CHARS))
+                    stem_gram = tuple(stem_token(t) for t in gram)
+                    counts[stem_gram] += 1
+                    surface_counts[stem_gram][gram] += 1
+                    turn_sets[stem_gram].add(turn.depth_index)
+                    samples.setdefault(stem_gram, clip_text(sent_text, MAX_SNIPPET_CHARS))
 
+    effective_words = total_words if total_words is not None else counted_words
     candidates: list[tuple[tuple[str, ...], int, list[int]]] = []
-    for gram, total in counts.items():
-        depths = sorted(turn_sets[gram])
+    for stem_gram, total in counts.items():
+        depths = sorted(turn_sets[stem_gram])
         t_count = len(depths)
-        if len(gram) >= 3:
-            if t_count < 2 or total < 3:
+        rate_per_1k = (total / max(1, effective_words)) * 1000.0
+        if len(stem_gram) >= 3:
+            if t_count < 2 or total < 3 or (effective_words >= 2500 and rate_per_1k < 0.45):
                 continue
-        elif not (t_count >= 3 or (t_count >= 2 and total >= 4)):
-            continue
-        candidates.append((gram, total, depths))
+        else:
+            if not (t_count >= 3 or (t_count >= 2 and total >= 4)):
+                continue
+            if effective_words >= 2500 and rate_per_1k < 0.65 and t_count < 5:
+                continue
+        candidates.append((stem_gram, total, depths))
 
     candidates.sort(key=lambda item: (-len(item[0]), -len(item[2]), -item[1], item[0]))
     kept: list[tuple[tuple[str, ...], int, list[int]]] = []
-    for gram, total, depths in candidates:
+    for stem_gram, total, depths in candidates:
         subsumed = False
-        g_len = len(gram)
+        g_len = len(stem_gram)
         for longer, long_total, _ in kept:
             if len(longer) <= g_len:
                 continue
             for pos in range(len(longer) - g_len + 1):
-                if longer[pos : pos + g_len] == gram and total <= long_total * 1.25:
+                if longer[pos : pos + g_len] == stem_gram and total <= long_total * 1.25:
                     subsumed = True
                     break
             if subsumed:
                 break
         if not subsumed:
-            kept.append((gram, total, depths))
+            kept.append((stem_gram, total, depths))
 
     items: list[RepeatedPhraseItem] = []
-    for gram, total, depths in kept:
+    for stem_gram, total, depths in kept:
         t_count = len(depths)
-        severity: ProseDiagnosticSeverity = (
-            "high" if (t_count >= 4 or total >= 6) else "medium" if (t_count >= 3 or total >= 4) else "low"
-        )
-        phrase = " ".join(gram)
-        hint_text = clip_text(
-            f"Vary imagery instead of reusing '{phrase}'; ground reactions in fresh sensory details.",
-            MAX_HINT_CHARS,
-        )
+        severity = _phrase_severity(total=total, turn_count=t_count, effective_words=effective_words)
+        phrase = _select_surface_phrase(surface_counts[stem_gram])
         items.append(
             RepeatedPhraseItem(
                 phrase=phrase,
-                ngram_size=len(gram),
+                ngram_size=len(stem_gram),
                 count=total,
                 turn_count=t_count,
                 turn_depths=depths,
-                sample_snippet=samples[gram],
+                sample_snippet=samples[stem_gram],
                 severity=severity,
-                hint_text=hint_text,
+                hint_text=build_phrase_hint_text(phrase),
             )
         )
 
@@ -391,7 +500,7 @@ def extract_mannerism_hits(
 def extract_sentence_openers(
     sentences_by_turn: list[tuple[TurnNodeRecord, list[SentenceEntry]]],
 ) -> list[SentenceOpenerItem]:
-    """Detect repetitive 2-word narrative sentence openers (skipping quoted dialogue)."""
+    """Detect repetitive 2-word narrative sentence openers (skipping dialogue and digit openers)."""
     opener_counts: Counter[str] = Counter()
     opener_depths: dict[str, set[int]] = defaultdict(set)
     eligible_sentences = 0
@@ -403,6 +512,8 @@ def extract_sentence_openers(
                 continue
             eligible_sentences += 1
             if len(tokens) < 2:
+                continue
+            if any(ch.isdigit() for ch in tokens[0]) or any(ch.isdigit() for ch in tokens[1]):
                 continue
             opener = f"{tokens[0]} {tokens[1]}"
             opener_counts[opener] += 1
@@ -416,15 +527,16 @@ def extract_sentence_openers(
         depths = sorted(opener_depths[opener])
         t_count = len(depths)
         share = round((total / eligible_sentences) * 100.0, 1)
-        if t_count < 2 or not ((total >= 3 and share >= 8.0) or total >= 5):
+        if t_count < 2 or total < 3:
             continue
-        severity: ProseDiagnosticSeverity = (
-            "high" if (share >= 18.0 or total >= 7) else "medium" if (share >= 12.0 or total >= 5) else "low"
-        )
-        hint_text = clip_text(
-            f"Vary sentence openings instead of starting lines with '{opener}'; mix dialogue, action, and setting leads.",
-            MAX_HINT_CHARS,
-        )
+        if not (share >= 5.0 or (total >= 6 and t_count >= 4 and share >= 2.0)):
+            continue
+        if share >= 12.0 or (share >= 4.0 and total >= 10):
+            severity: ProseDiagnosticSeverity = "high"
+        elif share >= 7.0 or (share >= 2.5 and total >= 6):
+            severity = "medium"
+        else:
+            severity = "low"
         openers.append(
             SentenceOpenerItem(
                 opener=opener,
@@ -433,7 +545,7 @@ def extract_sentence_openers(
                 share_pct=share,
                 turn_depths=depths,
                 severity=severity,
-                hint_text=hint_text,
+                hint_text=build_opener_hint_text(opener),
             )
         )
 
@@ -465,7 +577,7 @@ def build_corrective_hints(
     for p in phrases:
         candidates.append(
             CorrectiveHintItem(
-                id=f"phrase:{p.phrase.replace(' ', '_')}",
+                id=canonical_phrase_hint_id(p.phrase),
                 category="phrase",
                 label=f"'{p.phrase}' ({p.count}x)",
                 hint_text=p.hint_text,
@@ -568,7 +680,7 @@ def count_pattern_hits_in_sentences(
         return hits
 
     if category == "phrase":
-        target_tokens = tuple(_resolve_target_tokens(hint_id, target_term))
+        target_tokens = tuple(stem_token(t) for t in _resolve_target_tokens(hint_id, target_term))
         n_len = len(target_tokens)
         if n_len < 2:
             return 0
@@ -577,14 +689,17 @@ def count_pattern_hits_in_sentences(
             t_len = len(tokens)
             if t_len < n_len:
                 continue
+            stemmed_tokens = [stem_token(t) for t in tokens]
             for idx in range(t_len - n_len + 1):
-                if tuple(tokens[idx : idx + n_len]) == target_tokens:
+                if tuple(stemmed_tokens[idx : idx + n_len]) == target_tokens:
                     hits += 1
         return hits
 
     if category == "opener":
         opener_tokens = _resolve_target_tokens(hint_id, target_term)
         if len(opener_tokens) < 2:
+            return 0
+        if any(ch.isdigit() for ch in opener_tokens[0]) or any(ch.isdigit() for ch in opener_tokens[1]):
             return 0
         hits = 0
         for sent_text, tokens in sent_entries:

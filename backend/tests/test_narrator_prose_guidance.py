@@ -398,3 +398,128 @@ async def test_swipe_and_search_slash_with_prose_guidance(
     saved_swipe = next(e for e in events_swipe if e["event"] == "turn_saved")["data"]
     assert saved_swipe["pre_turn"]["prose_guidance"] == "Swiped guidance note."
     assert "Swiped guidance note." in captured_p4[-1][-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_phase1_to_phase4_gate_filters_actor_mismatched_auto_hints_only(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Server gate drops actor-mismatched auto hints for char_*, __solo__, and __narrator__, leaving manual intact."""
+    import app.routers.campaigns as campaigns_facade
+    from app.schemas.prose_diagnostics import AppliedProseHintRecord
+
+    monkeypatch.setattr(settings, "allow_offline_fallback", True)
+    scenario = seed_minimal_scenario(empty_repo)
+    camp_id = scenario.campaign.id
+    char_id = scenario.character.id
+
+    captured_p4_msgs: list[str] = []
+
+    async def fake_phase4(**kwargs):
+        captured_p4_msgs.append(kwargs["messages"][-1]["content"])
+        cog = CognitionBlock(
+            recall="Watch",
+            feeling="calm",
+            want="Observe",
+            plan="Respond",
+            valence=0.0,
+            arousal=0.1,
+            skipped=True,
+        )
+        yield {"event": "prose_delta", "data": {"delta": "The hall stays quiet."}}
+        yield {
+            "event": "actor_finished",
+            "data": {"cognition": cog.model_dump(), "raw_prose": "The hall stays quiet."},
+        }
+
+    async def fake_phase5(**kwargs):
+        return kwargs["completed_turn"], []
+
+    monkeypatch.setattr(campaigns_facade, "stream_phase4_prose", fake_phase4)
+    monkeypatch.setattr(campaigns_facade, "run_phase5_post_turn_clerk", fake_phase5)
+
+    other_auto = AppliedProseHintRecord(
+        hint_id="phrase:tote_bag",
+        category="phrase",
+        target_term="tote bag",
+        label="'tote bag' (4x)",
+        hint_text="Give 'tote bag' a rest on this beat.",
+        source="auto",
+        scoped_actor_ids=["char_absent_other"],
+    )
+    matching_auto = AppliedProseHintRecord(
+        hint_id="opener:she_pauses",
+        category="opener",
+        target_term="she pauses",
+        label="Opener 'she pauses'",
+        hint_text="Open lines with dialogue instead of 'she pauses'.",
+        source="auto",
+        scoped_actor_ids=[char_id],
+    )
+    manual_note = AppliedProseHintRecord(
+        hint_id="phrase:manual_test",
+        category="phrase",
+        target_term="manual test",
+        label="manual test",
+        hint_text="Manual directive must survive regardless of actor.",
+        source="manual",
+        scoped_actor_ids=[],
+    )
+
+    guidance_text = "\n".join(
+        [other_auto.hint_text, matching_auto.hint_text, manual_note.hint_text]
+    )
+
+    # 1) Character turn (char_id): drops char_absent_other, keeps matching_auto & manual_note
+    events_char = []
+    async for packet in _execute_turn_stream_events(
+        campaign_id=camp_id,
+        req=TurnSubmitRequest(
+            user_message="I look around the room.",
+            prose_guidance=guidance_text,
+            applied_prose_hints=[other_auto, matching_auto, manual_note],
+        ),
+        owner_id=scenario.user.id,
+    ):
+        events_char.append(packet)
+
+    saved_char = next(e for e in events_char if e["event"] == "turn_saved")["data"]
+    assert other_auto.hint_text not in captured_p4_msgs[-1]
+    assert matching_auto.hint_text in captured_p4_msgs[-1]
+    assert manual_note.hint_text in captured_p4_msgs[-1]
+    char_applied_ids = [h["hint_id"] for h in saved_char["pre_turn"]["applied_prose_hints"]]
+    assert char_applied_ids == ["opener:she_pauses", "phrase:manual_test"]
+
+    # 2) Narrator turn (__narrator__): drops char-scoped auto hints, keeps manual_note
+    events_narr = []
+    async for packet in _execute_turn_stream_events(
+        campaign_id=camp_id,
+        req=TurnSubmitRequest(
+            user_message="Describe the hallway.",
+            narrative_mode="describe",
+            prose_guidance=guidance_text,
+            applied_prose_hints=[other_auto, matching_auto, manual_note],
+        ),
+        owner_id=scenario.user.id,
+    ):
+        events_narr.append(packet)
+
+    saved_narr = next(e for e in events_narr if e["event"] == "turn_saved")["data"]
+    assert other_auto.hint_text not in captured_p4_msgs[-1]
+    assert matching_auto.hint_text not in captured_p4_msgs[-1]
+    assert manual_note.hint_text in captured_p4_msgs[-1]
+    assert [h["hint_id"] for h in saved_narr["pre_turn"]["applied_prose_hints"]] == [
+        "phrase:manual_test"
+    ]
+
+    # 3) Unit check for __solo__ with only mismatched auto hints -> effective_prose_guidance becomes None
+    from app.services.prose_diagnostics_scoping import filter_auto_hints_for_resolved_turn
+
+    solo_guidance, solo_hints = filter_auto_hints_for_resolved_turn(
+        resolved_actor_id="__solo__",
+        prose_guidance=matching_auto.hint_text,
+        applied_hints=[matching_auto],
+    )
+    assert solo_guidance is None
+    assert solo_hints == []
