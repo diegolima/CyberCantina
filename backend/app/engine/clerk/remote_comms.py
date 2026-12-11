@@ -115,7 +115,7 @@ async def run_remote_char_agent_entry(
             decomposed_message=ctx.decomposed_msg,
             campaign_elapsed_minutes=ctx.prior_elapsed,
             world_time_label=ctx.current_time_str,
-            is_mixed_room=len(ctx.scene_characters) > 0,
+            is_mixed_room=bool(ctx.scene_characters) or len(ctx.remote_comms_characters) > 1,
             remote_comms_medium=ctx.remote_comms_medium,
         )
         await ctx.emit_progress(
@@ -151,6 +151,10 @@ def _apply_uncovered_remote_whisper_fallback(
 ) -> None:
     """Fallback CARE update when Phase 5 is invoked directly in legacy tests without Phase 1 IDs."""
     if not ctx.decomposed_msg.remote_whispers:
+        return
+    pre = ctx.completed_turn.pre_turn
+    if pre.remote_comms_character_ids or pre.remote_comms_overflow_names:
+        # Phase 1 already resolved the capped remote tier; never touch overflow targets (FR-2).
         return
     participants_by_id = {p.id: p for p in ctx.known_participants}
     for rw in ctx.decomposed_msg.remote_whispers:

@@ -45,6 +45,13 @@ export function getOrderedTurnRolls(
     for (const cid of orderedIds) {
       rollsToRender.push({ id: cid, roll: charRolls[cid] });
     }
+    const soloRoll = turn.pre_turn.resolved_roll;
+    const soloRollId = soloRoll?.character_id || "default";
+    const hasRemote = (turn.pre_turn.remote_comms_character_ids?.length ?? 0) > 0;
+    if (hasRemote && soloRoll && !(soloRollId in charRolls)) {
+      // Solo room + remote comms: keep the player's own roll next to remote social rolls.
+      rollsToRender.unshift({ id: soloRollId, roll: soloRoll });
+    }
   } else if (turn.pre_turn.resolved_roll) {
     rollsToRender.push({
       id: turn.pre_turn.resolved_roll.character_id || "default",
@@ -146,6 +153,16 @@ export function computeAgentPillSpecs(
         }
         if (cd.remote_comms_recap || turn.post_turn?.remote_comms_recaps?.[agentKey]) {
           mutations += 1;
+        }
+        if (channel === "remote_comms") {
+          // Remote deltas carry no inventory/location changes; count CARE tone and arc shifts.
+          if (cd.affect_tone) mutations += 1;
+          if (
+            turn.post_turn?.objective_transitions?.[agentKey] ||
+            (cd.objective_action && cd.objective_action !== "keep")
+          ) {
+            mutations += 1;
+          }
         }
         mutations += cd.new_memories?.length || 0;
       }

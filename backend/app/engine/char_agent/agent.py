@@ -626,6 +626,7 @@ async def run_character_post_turn_agent(
         completed_turn.user_message,
         target_character_id=character.id,
         campaign_characters=all_participants,
+        remote_character_ids=set(completed_turn.pre_turn.remote_comms_character_ids or ()) or None,
     )
     system_prompt = render_template(
         prompt_template or get_default_prompt(PROMPT_KEY_CHARACTER_POST_TURN),

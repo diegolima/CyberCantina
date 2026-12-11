@@ -247,9 +247,15 @@ def is_crit_auto_spawn_eligible(
         return False
     if not pre_turn.is_search_action:
         return False
-    roll = pre_turn.resolved_roll
-    if roll is None and pre_turn.character_rolls:
-        roll = next(iter(pre_turn.character_rolls.values()), None)
+    remote_ids = set(pre_turn.remote_comms_character_ids or ())
+    roll = (
+        pre_turn.resolved_roll
+        if pre_turn.resolved_roll is not None and pre_turn.resolved_roll.character_id not in remote_ids
+        else None
+    )
+    if roll is None:
+        room_rolls = pre_turn.room_mechanics_rolls()
+        roll = room_rolls[0] if room_rolls else None
     if roll is None or roll.outcome_tier != "Critical Success":
         return False
     if pre_turn.roll_was_pinned and not world_settings.unlock_lore:

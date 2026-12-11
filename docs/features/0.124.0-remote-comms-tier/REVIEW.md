@@ -1,8 +1,8 @@
 ---
 feature: remote-comms-tier
-target_version: TBD
+target_version: 0.124.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-11
 ---
 
@@ -107,3 +107,22 @@ last_updated: 2026-12-11
 ### Trap 13 — Prompt Governance (`test_prompt_governance.py`), `.zcc` Remapping & Facade Seams
 - **Trap:** Adding new prompt keys to `backend/app/prompts/defaults.py` breaks exact prompt-count assertions in `backend/tests/test_prompt_governance.py`. Additionally, `.zcc` import remaps `character_id` keys across `pre_turn_json` and `post_turn_json`, and existing tests monkeypatch facade modules (`phase2_context.py`, `phase3_cognition.py`, `phase5_clerk.py`, `character_agent.py`, `routers/campaigns.py`).
 - **Mitigation:** Add **zero** new keys to `prompts/defaults.py` (reuse `character_cognition_system` and `character_post_turn_system` with remote-scoped user-prompt framing); update `backend/app/services/zcc/campaign_remap_turns.py` to remap `pre_turn.remote_comms_character_ids` and `post_turn.remote_comms_recaps` keys; preserve all facade re-exports and sentinel/resolver hooks; and run `npx tsc --typeRoots ./node_modules/@types --noEmit` for clean-room TypeScript safety.
+
+---
+
+## Post-Implementation Adversarial Audit (v0.124.0)
+
+A six-way parallel audit (mentions/Phase 1/schemas, Phase 2, Phases 3–4, Phase 5/memory, frontend, tests) plus manual verification confirmed and fixed the following before merge. Each fix is pinned by tests in `backend/tests/test_remote_comms_audit_regressions.py`, strengthened `test_remote_comms_pipeline.py` / `test_remote_comms_memory_and_zcc.py`, and `frontend/src/components/__tests__/remoteCommsUi.test.tsx` (all verified to fail against the pre-fix code).
+
+| Defect | Fix |
+|---|---|
+| Solo room + remote social roll dropped the player's own `__solo__` roll from every `character_rolls → resolved_roll` consumer (Zone 4 mechanics, discovery gating, UI); remote rolls could become `resolved_roll` (Phase 1 fallback and schema validator on reload) and drive room secret/prop/edge discovery or crit prop spawn | `PreTurnAnalysis.room_mechanics_rolls()`; remote ids excluded from `resolved_roll` selection; Zone 4 + turn-card roll lists append the solo roll on remote turns |
+| Solo turn with ≥2 remote targets leaked one call's prose to the other target (Zone 3, cognition tail, elevation, `turn_verbatim`) | "Other remote targets on the turn" now classifies as mixed (recap-only) everywhere |
+| Remote Phase 5 LLM prompt received full room prose on mixed turns (persisted into memories) and any shared `character_id=None` roll | Room prose withheld on mixed turns; own roll only; shard list capped like the local agent |
+| 3-target cap bypassed in Phase 5 by the legacy heuristic fallback | Fallback runs only for legacy turns without persisted remote data |
+| FR-3 overheard `[Player on comms]` speech never reached bystander history / local Phase 5; remote-target fallbacks could return room `public_text` | `filter_user_message_for_character` derives the present set from `remote_character_ids`; callers wired; remote fallbacks pass an empty present set |
+| `turn_verbatim` treated solo remote turns as mixed (reply text lost) and omitted the shared row on mixed all-remote turns; backfill ignored the `{"cognitions": …}` wrapper | Physical-actor / multi-target classification; `turn_priv_…::cid` rows for solo; shared overheard row; wrapper unwrapped |
+| `persona_secrets_disclosed_to` not reset; unsanitized log values; `remote_comms_medium` injected unescaped into an XML attribute; `is_verbal_social_skill("Social", "…unlock…")` rejected; Zone 3 first-person fallback / missing `[Narrator]` label; offline solo prose dropped replies in some branches | Targeted fixes in `char_agent/remote_comms.py`, `cognition/remote_comms.py`, both medium validators, `disclosures_and_dice.py`, `prompt_blocks.py`, `phase4_prose.py` |
+| Chat bubble ignored `remote_comms_enabled` (bogus "Comms" card / dropped line when disabled); remote Phase 5 pills could show no-op for tone/objective-only updates | `renderUserMessageBubble(..., { allowRemote })`; remote-channel pill counting |
+
+Not changed: remote cognition prompt assembly has no outer try/except (no concrete trigger found), and the disabled-setting history re-decomposition of off-site `@` lines is identical to pre-feature behavior.

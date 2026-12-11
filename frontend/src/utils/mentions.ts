@@ -200,6 +200,15 @@ export function parseWhisperContent(content: string): { speech: string[]; sensor
 
 export const MAX_REMOTE_COMMS_TARGETS_PER_TURN = 3;
 
+/** Whisper `@` picker roster: off-site characters are only offered when remote comms are enabled. */
+export function selectWhisperPickerCharacters(
+  remoteCommsEnabled: boolean,
+  allCampaignCharacters: CharacterRecord[],
+  presentCharacters: CharacterRecord[]
+): CharacterRecord[] {
+  return remoteCommsEnabled ? allCampaignCharacters : presentCharacters;
+}
+
 export interface DecomposeClientUserMessageOptions {
   allowRemote?: boolean;
 }

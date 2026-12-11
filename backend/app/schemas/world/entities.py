@@ -87,7 +87,8 @@ class WorldGlobalRules(BaseModel):
     def _normalize_remote_comms_medium(cls, v: Any) -> str:
         if v is None:
             return ""
-        return " ".join(str(v).replace("\r", " ").replace("\n", " ").split()).strip()[:60]
+        cleaned = str(v).translate({ord(ch): " " for ch in "\r\n<>\"`"})
+        return " ".join(cleaned.split()).strip()[:60]
 
     @model_validator(mode="before")
     @classmethod

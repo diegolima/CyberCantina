@@ -267,6 +267,8 @@ def format_turn_exchange_for_character(
         name_lookup.setdefault(pc.id, pc.name)
     speaker_label = name_lookup.get(turn.actor_id, turn.actor_id)
     pres_fn = was_present_fn or _is_physically_present_fallback
+    remote_ids = getattr(turn.pre_turn, "remote_comms_character_ids", None) or ()
+    remote_id_set = set(remote_ids) or None
 
     if target_character_id is None or pres_fn(turn, target_character_id):
         vis_u = (
@@ -276,16 +278,17 @@ def format_turn_exchange_for_character(
                 turn.user_message,
                 target_character_id=target_character_id,
                 campaign_characters=list(whisper_roster),
+                remote_character_ids=remote_id_set,
             )
         )
         return vis_u, (turn.raw_prose or ""), speaker_label, False
 
-    remote_ids = getattr(turn.pre_turn, "remote_comms_character_ids", None) or ()
     if target_character_id not in remote_ids:
         vis_u = filter_user_message_for_character(
             turn.user_message,
             target_character_id=target_character_id,
             campaign_characters=list(whisper_roster),
+            remote_character_ids=remote_id_set,
         )
         return vis_u, (turn.raw_prose or ""), speaker_label, False
 
@@ -296,37 +299,30 @@ def format_turn_exchange_for_character(
         allow_remote_mentions=True,
     )
     rw = decomp.whispers_by_character_id.get(target_character_id)
-    remote_user = (
-        "\n".join(rw.raw_lines).strip()
-        if rw is not None and rw.raw_lines
-        else filter_user_message_for_character(
-            turn.user_message,
-            target_character_id=target_character_id,
-            campaign_characters=list(whisper_roster),
-        )
-    )
+    remote_user = "\n".join(rw.raw_lines).strip() if rw is not None and rw.raw_lines else ""
     post_turn = getattr(turn, "post_turn", None)
     explicit_recap = (
         (getattr(post_turn, "remote_comms_recaps", None) or {}).get(target_character_id)
         if post_turn is not None
         else None
     )
-    is_mixed_room = _turn_had_physical_cast_presence(turn, pres_fn)
-    if not is_mixed_room and not explicit_recap:
+    # Mixed = a physical cast shared the room OR other remote targets were on the same turn
+    # (raw_prose then narrates exchanges this target never heard; FR-3).
+    is_mixed_room = _turn_had_physical_cast_presence(turn, pres_fn) or any(
+        rid != target_character_id for rid in remote_ids
+    )
+    if not is_mixed_room:
         return remote_user, (turn.raw_prose or ""), speaker_label, False
 
-    if is_mixed_room:
-        recap = (explicit_recap or "").strip()
-        if not recap:
-            cog = (turn.cognitions or {}).get(target_character_id)
-            if cog is not None and not cog.skipped and cog.plan:
-                recap = cog.plan.splitlines()[0].lstrip("-*• ").strip()
-        if not recap:
-            recap = "Exchanged brief remote comms with the player."
-        remote_label = name_lookup.get(target_character_id, target_character_id)
-        return remote_user, f"[Remote Comms Recap] {recap}", remote_label, True
-
-    return remote_user, (turn.raw_prose or ""), speaker_label, False
+    recap = (explicit_recap or "").strip()
+    if not recap:
+        cog = (turn.cognitions or {}).get(target_character_id)
+        if cog is not None and not cog.skipped and cog.plan:
+            recap = cog.plan.splitlines()[0].lstrip("-*• ").strip()
+    if not recap:
+        recap = "Exchanged brief remote comms with the player."
+    remote_label = name_lookup.get(target_character_id, target_character_id)
+    return remote_user, f"[Remote Comms Recap] {recap}", remote_label, True
 
 
 def format_zone3_working_window_entries(
@@ -378,7 +374,7 @@ def format_zone3_working_window_entries(
         if not (is_narrator or eff_is_solo) and not any_cast_physical and remote_ids:
             if zone_pov_char.id in remote_ids:
                 remote_pov_id = zone_pov_char.id
-            else:
+            elif narrative_voice == "storyteller":
                 remote_pov_id = next((c.id for c in present_cast if c.id in remote_ids), None)
 
         if remote_pov_id is not None:
@@ -389,7 +385,15 @@ def format_zone3_working_window_entries(
                 character_name_map=name_lookup,
                 was_present_fn=was_present_fn,
             )
-            prose_text = f"[{speaker_lbl}]: {scoped_prose}" if is_mixed else scoped_prose
+            if is_mixed:
+                prose_text = f"[{speaker_lbl}]: {scoped_prose}"
+            elif (
+                turn.actor_id in ("__narrator__", "__solo__")
+                and active_actor_id not in ("__narrator__", "__solo__")
+            ):
+                prose_text = f"[Narrator]: {scoped_prose}"
+            else:
+                prose_text = scoped_prose
         else:
             is_pov_anchored_turn = (
                 narrative_voice == "first_person"
@@ -415,6 +419,7 @@ def format_zone3_working_window_entries(
                     turn.user_message,
                     target_character_id=zone_pov_char.id,
                     campaign_characters=full_whisper_roster,
+                    remote_character_ids=set(remote_ids) or None,
                 )
             )
 
@@ -473,8 +478,17 @@ def format_zone4_exits_and_rng(
 
     rng_section = ""
     if pre_turn.character_rolls:
+        roll_items = list(pre_turn.character_rolls.items())
+        solo_rr = pre_turn.resolved_roll
+        if (
+            pre_turn.remote_comms_character_ids
+            and solo_rr is not None
+            and (solo_rr.character_id or "") not in pre_turn.character_rolls
+        ):
+            # Solo room + remote comms: keep the player's own roll alongside remote social rolls.
+            roll_items.append((solo_rr.character_id or "__solo__", solo_rr))
         roll_lines = []
-        for cid, r in pre_turn.character_rolls.items():
+        for cid, r in roll_items:
             name_label = r.character_name or name_lookup_local.get(cid, cid)
             roll_lines.append(
                 f"    <character_roll character=\"{name_label}\" character_id=\"{cid}\">\n"

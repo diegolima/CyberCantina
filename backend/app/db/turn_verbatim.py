@@ -238,91 +238,82 @@ def build_turn_verbatim_index_specs(
     )[:12]
     title = f"Turn {depth_index} ({speaker_label})"
     remote_id_set = {cid for cid in remote_comms_character_ids if cid}
+    # Mixed (recap-only for remote targets) when a physical cast shared the room or several
+    # remote targets shared the turn; a lone remote target on a solo turn keeps raw prose (FR-9).
+    remote_mixed = bool(remote_id_set) and (
+        actor_id not in ("__solo__", "__narrator__", "__arrival__") or len(remote_id_set) > 1
+    )
 
+    def _mk(entry_id: str, character_id: str | None, user_text: str) -> TurnVerbatimIndexSpec | None:
+        excerpt = _truncate_excerpt(
+            user_text,
+            raw_body,
+            speaker_label=speaker_label,
+            is_scene_start=is_scene_start,
+            max_chars=max_chars,
+        )
+        if not excerpt:
+            return None
+        return TurnVerbatimIndexSpec(
+            entry_id=entry_id,
+            character_id=character_id,
+            anchor_turn_id=turn_id,
+            title=title,
+            content=excerpt,
+            keywords=clean_keywords,
+        )
+
+    def _remote_recap_specs() -> list[TurnVerbatimIndexSpec]:
+        return _build_remote_verbatim_specs(
+            turn_id=turn_id,
+            title=title,
+            speaker_label=speaker_label,
+            whispers_by_char=whispers_by_char,
+            participant_names_by_id=participant_names_by_id,
+            clean_keywords=clean_keywords,
+            remote_comms_character_ids=remote_comms_character_ids,
+            remote_comms_recaps=remote_comms_recaps,
+            remote_cognitions=remote_cognitions,
+            max_chars=max_chars,
+        )
+
+    is_physical_actor = actor_id not in ("__solo__", "__narrator__", "__arrival__")
     if not is_scene_start and not public_text and whisper_order:
-        has_mixed_remote = bool(remote_id_set) and (
-            actor_id not in ("__solo__", "__narrator__", "__arrival__")
-            or any(cid not in remote_id_set for cid in whisper_order)
-            or any(cid in (remote_comms_recaps or {}) for cid in remote_id_set)
+        has_mixed_remote = remote_mixed or (
+            bool(remote_id_set) and any(cid not in remote_id_set for cid in whisper_order)
         )
         specs: list[TurnVerbatimIndexSpec] = []
         multi = len(whisper_order) > 1
         for cid in whisper_order:
             if has_mixed_remote and cid in remote_id_set:
                 continue
-            priv_user = "\n".join(whispers_by_char[cid]).strip()
-            excerpt = _truncate_excerpt(
-                priv_user,
-                raw_body,
-                speaker_label=speaker_label,
-                is_scene_start=False,
-                max_chars=max_chars,
-            )
-            if not excerpt:
-                continue
             entry_id = f"turn_priv_{turn_id}::{cid}" if multi else f"turn_priv_{turn_id}"
-            specs.append(
-                TurnVerbatimIndexSpec(
-                    entry_id=entry_id,
-                    character_id=cid,
-                    anchor_turn_id=turn_id,
-                    title=title,
-                    content=excerpt,
-                    keywords=clean_keywords,
-                )
-            )
+            priv_spec = _mk(entry_id, cid, "\n".join(whispers_by_char[cid]).strip())
+            if priv_spec is not None:
+                specs.append(priv_spec)
         if has_mixed_remote:
-            specs.extend(
-                _build_remote_verbatim_specs(
-                    turn_id=turn_id,
-                    title=title,
-                    speaker_label=speaker_label,
-                    whispers_by_char=whispers_by_char,
-                    participant_names_by_id=participant_names_by_id,
-                    clean_keywords=clean_keywords,
-                    remote_comms_character_ids=remote_comms_character_ids,
-                    remote_comms_recaps=remote_comms_recaps,
-                    remote_cognitions=remote_cognitions,
-                    max_chars=max_chars,
-                )
-            )
+            if is_physical_actor and spoken_lines and all(cid in remote_id_set for cid in whisper_order):
+                # Co-present witnesses overheard the quoted comms speech and saw the room prose.
+                shared_spec = _mk(f"turn_{turn_id}", None, "\n".join(spoken_lines))
+                if shared_spec is not None:
+                    specs.append(shared_spec)
+            specs.extend(_remote_recap_specs())
         return specs
 
     specs_out: list[TurnVerbatimIndexSpec] = []
     sanitized_user = "\n".join([*([public_text] if public_text else []), *spoken_lines]).strip()
-    excerpt = _truncate_excerpt(
-        sanitized_user,
-        raw_body,
-        speaker_label=speaker_label,
-        is_scene_start=is_scene_start,
-        max_chars=max_chars,
-    )
-    if excerpt:
-        specs_out.append(
-            TurnVerbatimIndexSpec(
-                entry_id=f"turn_{turn_id}",
-                character_id=None,
-                anchor_turn_id=turn_id,
-                title=title,
-                content=excerpt,
-                keywords=clean_keywords,
+    shared = _mk(f"turn_{turn_id}", None, sanitized_user)
+    if shared is not None:
+        specs_out.append(shared)
+    if remote_id_set and not is_scene_start and remote_mixed:
+        specs_out.extend(_remote_recap_specs())
+    elif remote_id_set and not is_scene_start:
+        for cid in sorted(remote_id_set):
+            solo_spec = _mk(
+                f"turn_priv_{turn_id}::{cid}", cid, "\n".join(whispers_by_char.get(cid, ())).strip()
             )
-        )
-    if remote_id_set and not is_scene_start:
-        specs_out.extend(
-            _build_remote_verbatim_specs(
-                turn_id=turn_id,
-                title=title,
-                speaker_label=speaker_label,
-                whispers_by_char=whispers_by_char,
-                participant_names_by_id=participant_names_by_id,
-                clean_keywords=clean_keywords,
-                remote_comms_character_ids=remote_comms_character_ids,
-                remote_comms_recaps=remote_comms_recaps,
-                remote_cognitions=remote_cognitions,
-                max_chars=max_chars,
-            )
-        )
+            if solo_spec is not None:
+                specs_out.append(solo_spec)
     return specs_out
 
 
@@ -386,7 +377,8 @@ def _parse_verbatim_turn_metadata(
         try:
             parsed_cogs = json.loads(raw_cogs)
             if isinstance(parsed_cogs, dict):
-                remote_cogs = parsed_cogs
+                inner = parsed_cogs.get("cognitions")
+                remote_cogs = inner if isinstance(inner, dict) else parsed_cogs
         except Exception:
             remote_cogs = {}
     return mentioned, remote_ids, remote_recaps, remote_cogs

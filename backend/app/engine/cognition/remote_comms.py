@@ -416,9 +416,9 @@ async def run_remote_character_cognition_agent(
     except Exception as exc:
         logger.warning(
             "Remote cognition failed for %s (%s). Falling back to heuristic: %s",
-            character.name,
-            character.id,
-            exc,
+            character.name.replace("\r", " ").replace("\n", " "),
+            character.id.replace("\r", " ").replace("\n", " "),
+            type(exc).__name__,
         )
         return heuristic_remote_cognition(
             character=character,

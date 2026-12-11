@@ -12,7 +12,6 @@ import pytest
 from app.db.repository import CantinaRepository
 from app.engine.appointment_extractor import extract_and_apply_dialogue_appointments
 from app.engine.char_agent.remote_comms import run_remote_character_post_turn_agent
-from app.engine.cognition.remote_comms import build_remote_cognition_user_prompt
 from app.engine.cognition.runner import run_phase3_multi_cognition
 from app.engine.llm_client import llm_client
 from app.engine.mentions import (
@@ -214,29 +213,37 @@ async def test_phase1_verbal_social_remote_rolls_filter_physical_and_keep_choice
             options=[CharacterChoiceOption(option_id="opt1", label="Hold fire", gate="success_plus")],
         )
     }
+    solo_msg = '@Nyx Holloway: "Please send the key."\n@Jax Mercer: "Sneak inside now."'
     solo_decomp = decompose_user_message(
-        '@Nyx Holloway: "Please send the key."',
-        [kira, nyx],
+        solo_msg,
+        [kira, nyx, jax],
         present_character_ids=set(),
         allow_remote_mentions=True,
     )
     solo_res = await run_phase1_pre_analysis(
-        user_message='@Nyx Holloway: "Please send the key."',
+        user_message=solo_msg,
         character=kira,
         active_location=loc_bar,
         neighbors=bundle.neighbor_locations,
-        known_entities=["Nyx Holloway"],
+        known_entities=["Nyx Holloway", "Jax Mercer"],
         dice_mode="forced",
         present_characters=[],
         character_choices=choice_sets,
         decomposed_message=solo_decomp,
-        remote_characters=[nyx],
+        remote_characters=[nyx, jax],
         rng=random.Random(7),
     )
     assert nyx.id in solo_res.character_rolls
+    # Jax IS a remote target here, so his stealth check is dropped by the physical-skill filter.
+    assert jax.id not in solo_res.character_rolls
+    assert solo_res.remote_comms_character_ids == [nyx.id, jax.id]
     assert solo_res.active_speaker_id == "__solo__"
     assert solo_res.speaker_order == []
     assert nyx.id not in solo_res.choice_resolutions
+    # Forced solo roll stays the player's own; remote rolls never hijack resolved_roll.
+    assert solo_res.resolved_roll is not None
+    assert solo_res.resolved_roll.character_id == "__solo__"
+    assert solo_res.room_mechanics_rolls() == [solo_res.resolved_roll]
 
 
 @pytest.mark.asyncio
@@ -293,8 +300,11 @@ async def test_phase2_isolated_recall_kv_zone1_invariance_and_zone4_transit(
         elevate_prose_chars=340,
     )
     assert nyx.id in recalled
-    assert any(cid == nyx.id and "vault override sequence" in q for q, cid in seen_queries)
-    assert not any(cid == nyx.id and "door noise" in q for q, cid in seen_queries)
+    nyx_queries = [q for q, cid in seen_queries if cid == nyx.id]
+    assert nyx_queries
+    assert any("vault override sequence" in q for q in nyx_queries)
+    assert not any("door noise" in q for q in nyx_queries)
+    assert not any("I wait by the door" in q for q in nyx_queries)
 
     transit_state = bundle.character_states[nyx.id].model_copy(
         update={
@@ -393,13 +403,11 @@ async def test_phase3_solo_and_mixed_remote_cognition_prompt_isolation(
         remote_comms_medium="radio",
     )
 
-    captured_prompts: dict[str, str] = {}
+    captured_prompts: list[str] = []
 
     async def fake_structured(messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
-        user_p = messages[-1]["content"]
         if response_model is CognitionBlock:
-            if nyx.id in user_p or nyx.name in user_p:
-                captured_prompts[nyx.id] = user_p
+            captured_prompts.append(messages[-1]["content"])
             return CognitionBlock(
                 feeling="Alert",
                 feeling_tone="determined",
@@ -423,19 +431,16 @@ async def test_phase3_solo_and_mixed_remote_cognition_prompt_isolation(
         jax.id: "remote_comms",
     }
     assert nyx.id in cogs and not cogs[nyx.id].skipped
-    nyx_prompt, _ = build_remote_cognition_user_prompt(
-        character=nyx,
-        world=scen.world,
-        previous_state=bundle.character_states[nyx.id],
-        character_recalled_items=[],
-        pre_turn=ctx_solo.pre_turn,
-        char_whisper=decomp.whispers_by_character_id[nyx.id],
-        remote_comms_medium="radio",
-    )
-    assert "Public action beside Kira" not in nyx_prompt
-    assert "Hidden Locker Key" not in nyx_prompt
-    assert "Stay silent on channel two" not in nyx_prompt
-    assert "Send the manifest." in nyx_prompt
+    # Assert on the prompts the runner actually sent (one per remote target).
+    assert len(captured_prompts) == 2
+    nyx_prompt = next(p for p in captured_prompts if "Send the manifest." in p)
+    jax_prompt = next(p for p in captured_prompts if "Stay silent on channel two" in p)
+    assert nyx_prompt is not jax_prompt
+    for leaked in ("Public action beside Kira", "Hidden Locker Key", "Stay silent on channel two"):
+        assert leaked not in nyx_prompt
+    for leaked in ("Public action beside Kira", "Hidden Locker Key", "Send the manifest."):
+        assert leaked not in jax_prompt
+    assert "radio" in nyx_prompt
 
     decomp_mix = decompose_user_message(
         'I glance at Kira.\n@Nyx Holloway: "Meet at Pier 9." (quiet beep only Nyx hears)',
@@ -476,6 +481,9 @@ async def test_phase3_solo_and_mixed_remote_cognition_prompt_isolation(
     kira_prompt = next(p for p in captured_local if "Shared Scene Action" in p)
     assert '"Meet at Pier 9."' in kira_prompt
     assert "quiet beep only Nyx hears" not in kira_prompt
+    nyx_mixed_prompt = next(p for p in captured_local if p is not kira_prompt)
+    assert "Meet at Pier 9." in nyx_mixed_prompt
+    assert "I glance at Kira" not in nyx_mixed_prompt
 
 
 def test_phase4_solo_offline_prose_and_provisional_primary_remote_snapshot(
@@ -568,6 +576,7 @@ async def test_phase5_remote_character_agent_locks_and_clerk_solo_reconciliation
                 location_transition="follow_user",
                 target_location_id=loc_bar.id,
                 stance_updates={"player": "hostile", kira.id: "betrayed"},
+                persona_secrets_disclosed_to={"player": ["secret_k"]},
                 relational_events=[
                     RelationalEventSpec(
                         target="user",
@@ -627,10 +636,13 @@ async def test_phase5_remote_character_agent_locks_and_clerk_solo_reconciliation
     assert nyx_locked.location_transition == "stay_here"
     assert nyx_locked.target_location_id is None
     assert kira.id not in nyx_locked.stance_updates
-    assert all(ev.target.lower() in ("user", "player") for ev in nyx_locked.relational_events)
-    remote_schema_props = build_remote_character_agent_json_schema()["properties"]
+    assert [ev.target.lower() for ev in nyx_locked.relational_events] == ["user"]
+    assert nyx_locked.persona_secrets_disclosed_to == {}
+    remote_schema = build_remote_character_agent_json_schema()
+    remote_schema_props = remote_schema["properties"]
     assert "persona_secrets_disclosed_to" not in remote_schema_props
     assert "items_equipped" not in remote_schema_props
+    assert "remote_comms_recap" in remote_schema["required"]
     assert nyx_locked.remote_comms_recap == "Agreed to relay convoy coordinates over encrypted comm."
 
     # Full solo-room clerk run: verifies CARE remote_comm update + recap + names + off-site loc preserved

@@ -190,6 +190,11 @@ export const TurnCard: React.FC<TurnCardProps> = ({
   }, [confirmDelete]);
 
   const personaPortraitUrl = bundle.campaign.persona_snapshot?.portrait_url || null;
+  const bubbleMentionOptions = {
+    allowRemote:
+      (turn.pre_turn?.remote_comms_character_ids?.length ?? 0) > 0 ||
+      (bundle.campaign.world_settings?.remote_comms_enabled ?? true),
+  };
   const showPersonaPortrait = Boolean(
     personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
   );
@@ -412,7 +417,8 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                     turn.user_message,
                     allCampaignCharacters,
                     presentCharacterIds,
-                    turn.whispers
+                    turn.whispers,
+                    bubbleMentionOptions
                   )}
                   <img
                     src={personaPortraitUrl!}
@@ -427,7 +433,8 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                   turn.user_message,
                   allCampaignCharacters,
                   presentCharacterIds,
-                  turn.whispers
+                  turn.whispers,
+                  bubbleMentionOptions
                 )
               )}
               {turn.pre_turn?.prose_guidance && (

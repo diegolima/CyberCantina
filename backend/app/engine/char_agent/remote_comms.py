@@ -105,16 +105,23 @@ def build_remote_character_post_turn_user_prompt(
         co_present_ids=set(),
         max_npc_edges=0,
     )
-    cognition_context, _party_status, roll_str = _format_cognition_and_party_context(
+    cognition_context, _party_status, _shared_roll_str = _format_cognition_and_party_context(
         character=character,
         completed_turn=completed_turn,
         active_location=active_location,
         name_map=name_map,
         eff_parties=eff_parties,
     )
+    own_roll = completed_turn.pre_turn.character_rolls.get(character.id)
+    roll_str = (
+        f"Personal Mechanics Outcome for {character.name}: {own_roll.action_description} "
+        f"-> [{own_roll.outcome_tier}] ({own_roll.narrative_directive})\n"
+        if own_roll is not None
+        else ""
+    )
     existing_mem_str = "\n".join(
-        f"- id='{s.id}' [origin={s.origin}, weight={s.emotional_weight:.2f}]: {s.title} — {s.content}"
-        for s in active_shards
+        f"- [id='{s.id}' | {s.origin}{f'/{s.significance}' if s.significance else ''}] {s.title}: {s.content}"
+        for s in list(active_shards)[-8:]
     ) or "- None recorded yet."
     arc_obj_str = (
         f"{prev_state.arc_objective.summary} (status={prev_state.arc_objective.status})"
@@ -123,6 +130,12 @@ def build_remote_character_post_turn_user_prompt(
     )
     world_time_line = f"- Current In-World Time: {world_time_label}\n" if world_time_label else ""
     medium_suffix = f" via {remote_comms_medium.strip()}" if remote_comms_medium.strip() else " over remote comms"
+    prose_block = (
+        "Turn Narrative Prose: [withheld — the player was in an occupied room you cannot perceive; "
+        "rely only on the transmission above and your own planned reply]"
+        if is_mixed_room
+        else f"Turn Narrative Prose (focus ONLY on what transpired on your comms line):\n{completed_turn.raw_prose}"
+    )
     mixed_instruction = (
         "Extract `remote_comms_recap` as a crisp 1-2 sentence objective summary of ONLY what was "
         "discussed or agreed on this comms exchange (strictly ignore local room actions, props, or bystanders)."
@@ -153,7 +166,7 @@ def build_remote_character_post_turn_user_prompt(
         f"=== COMPLETED COMMS EXCHANGE ===\n"
         f"{roll_str}"
         f"User Comms Transmission To {character.name}:\n{visible_user_msg}\n\n"
-        f"Turn Narrative Prose (focus ONLY on what transpired on your comms line):\n{completed_turn.raw_prose}"
+        f"{prose_block}"
     )
 
 
@@ -202,6 +215,7 @@ def _lock_remote_delta(
             "target_location_id": None,
             "physical_stance": prev_state.physical_stance,
             "physical_context": prev_state.physical_context,
+            "persona_secrets_disclosed_to": {},
             "remote_comms_recap": recap or None,
         }
     )
@@ -289,6 +303,7 @@ async def run_remote_character_post_turn_agent(
             completed_turn.user_message,
             target_character_id=character.id,
             campaign_characters=list(all_participants),
+            present_character_ids=set(),
         )
     )
     system_prompt = render_template(
@@ -342,8 +357,8 @@ async def run_remote_character_post_turn_agent(
             raise
         logger.warning(
             "Remote Character Agent for '%s' failed (%s); falling back to heuristic delta.",
-            character.name,
-            exc,
+            character.name.replace("\r", " ").replace("\n", " "),
+            type(exc).__name__,
         )
         return heuristic_remote_character_agent_delta(
             character=character,

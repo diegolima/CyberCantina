@@ -53,6 +53,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
   const [brokenPersonaPortraitUrl, setBrokenPersonaPortraitUrl] = useState<string | null>(null);
   const isSoloStream = isLiveStreamSolo(liveStream);
   const personaPortraitUrl = bundle.campaign.persona_snapshot?.portrait_url || null;
+  const liveBubbleOptions = {
+    allowRemote: bundle.campaign.world_settings?.remote_comms_enabled ?? true,
+  };
   const showPersonaPortrait = Boolean(
     personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
   );
@@ -73,7 +76,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                   {renderUserMessageBubble(
                     liveStream.userMessage,
                     allCampaignCharacters,
-                    presentCharacterIds
+                    presentCharacterIds,
+                    undefined,
+                    liveBubbleOptions
                   )}
                   <img
                     src={personaPortraitUrl!}
@@ -87,7 +92,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                 renderUserMessageBubble(
                   liveStream.userMessage,
                   allCampaignCharacters,
-                  presentCharacterIds
+                  presentCharacterIds,
+                  undefined,
+                  liveBubbleOptions
                 )
               )
             ) : null}
@@ -132,7 +139,18 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
               {(() => {
                 const charRolls = liveStream.preTurn?.character_rolls;
                 if (charRolls && Object.keys(charRolls).length > 0) {
-                  return Object.entries(charRolls).map(([cid, r]) => {
+                  const liveSoloRoll = liveStream.preTurn?.resolved_roll;
+                  const liveHasRemote =
+                    (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0;
+                  const entries = Object.entries(charRolls);
+                  if (
+                    liveHasRemote &&
+                    liveSoloRoll &&
+                    !((liveSoloRoll.character_id || "default") in charRolls)
+                  ) {
+                    entries.unshift([liveSoloRoll.character_id || "default", liveSoloRoll]);
+                  }
+                  return entries.map(([cid, r]) => {
                     const charName =
                       r.character_name ||
                       bundle.character_records?.[cid]?.name ||

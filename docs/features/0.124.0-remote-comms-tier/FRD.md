@@ -1,15 +1,15 @@
 ---
 feature: remote-comms-tier
-target_version: TBD
+target_version: 0.124.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-11
 ---
 
 # Feature Requirements Document (FRD)
 ## First-Class Remote Comms (`remote_comms` Tier)
 
-**Status:** Draft (pending user approval before production implementation)
+**Status:** Completed — shipped in `v0.124.0`
 **Companion Docs:** [REVIEW.md](./REVIEW.md) · [PLAN.md](./PLAN.md)
 
 ---

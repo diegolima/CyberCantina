@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from typing import Any
 
 import pytest
@@ -48,7 +49,7 @@ from app.services.zcc.campaign_remap_turns import (
     _remap_post_turn_json,
     _remap_pre_turn_json,
 )
-from tests.factories import seed_character, seed_minimal_scenario
+from tests.factories import seed_character, seed_linear_world, seed_minimal_scenario
 
 
 def _seed_two_room_scenario(
@@ -351,21 +352,15 @@ async def test_phase2_assembler_physical_witness_filter_and_verbatim_backfill(
         conn.close()
     assert any(spec.entry_id == f"turn_remote_{t_remote.id}::{nyx.id}" for _c, _w, spec in missing)
 
-    # Now verify assembler passes STRICTLY physical turn IDs in character_present_turn_ids for Nyx if called at turn 2
-    seen_present_ids: dict[str, set[str] | None] = {}
+    # Now verify assembler passes STRICTLY physical turn IDs as witnessed sets for Nyx at turn 2
+    captured_kwargs: dict[str, Any] = {}
+    orig_search = empty_repo.vector_store.search_memories_for_characters
 
-    async def spy_search(
-        *,
-        queries: Any = None,
-        character_id: str | None = None,
-        character_present_turn_ids: set[str] | None = None,
-        **_kwargs: Any,
-    ) -> list[Any]:
-        if character_id:
-            seen_present_ids[character_id] = character_present_turn_ids
-        return []
+    async def spy_search(**kwargs: Any) -> Any:
+        captured_kwargs.update(kwargs)
+        return await orig_search(**kwargs)
 
-    monkeypatch.setattr(empty_repo.vector_store, "search_memories", spy_search)
+    monkeypatch.setattr(empty_repo.vector_store, "search_memories_for_characters", spy_search)
     updated_bundle = empty_repo.get_campaign_state_bundle(camp.id)
     loc_bar = next(l for l in updated_bundle.visible_locations if l.id == loc_bar_id)
     await resolve_phase2_turn_context(
@@ -382,7 +377,40 @@ async def test_phase2_assembler_physical_witness_filter_and_verbatim_backfill(
         episodic_chunks=updated_bundle.episodic_chunks,
         remote_comms_characters=[],
     )
-    assert t_remote.id not in (seen_present_ids.get(nyx.id) or set())
+    assert captured_kwargs, "Phase 2 must run shared per-character vector recall"
+    nyx_witnessed = captured_kwargs["character_witnessed_turn_ids"][nyx.id]
+    assert t_remote.id not in nyx_witnessed
+
+
+def test_world_rules_propagate_remote_comms_settings_to_new_campaigns(
+    empty_repo: CantinaRepository,
+) -> None:
+    """WorldGlobalRules remote_comms_* defaults are copied (and sanitized) into new campaigns."""
+    scen, _camp, _kira, _nyx, _bar, _clinic = _seed_two_room_scenario(empty_repo)
+    world2, locs2 = seed_linear_world(
+        empty_repo,
+        owner_id=scen.user.id,
+        world_name="Unwired Valley",
+        global_rules=WorldGlobalRules(
+            genre="Frontier",
+            setting_overview="Pre-radio frontier.",
+            remote_comms_enabled=False,
+            remote_comms_medium='Sending "Stone" <b>',
+        ),
+    )
+    hero = seed_character(empty_repo, owner_id=scen.user.id, world_id=world2.id, name="Ada Thorn")
+    camp2 = empty_repo.create_campaign(
+        name="Unwired Run",
+        world_id=world2.id,
+        character_id=hero.id,
+        character_ids=[hero.id],
+        character_locations={hero.id: locs2[0].id},
+        owner_id=scen.user.id,
+    )
+    ws = empty_repo.get_campaign_state_bundle(camp2.id).campaign.world_settings
+    assert ws.remote_comms_enabled is False
+    assert ws.remote_comms_medium == "Sending Stone b"
+    assert not any(ch in ws.remote_comms_medium for ch in '<>"')
 
 
 def test_zcc_remapping_and_campaign_export_round_trip(
@@ -390,12 +418,6 @@ def test_zcc_remapping_and_campaign_export_round_trip(
 ) -> None:
     """Verify .zcc remapping preserves remote_comms metadata and world settings end-to-end."""
     scen, camp, kira, nyx, loc_bar_id, loc_clinic_id = _seed_two_room_scenario(empty_repo)
-    updated_rules = WorldGlobalRules(
-        genre="Cyberpunk",
-        setting_overview="Rainy port district.",
-        remote_comms_enabled=False,
-        remote_comms_medium="encrypted burner",
-    )
     empty_repo.update_campaign_world_settings(
         camp.id,
         CampaignWorldSettings(
@@ -403,7 +425,6 @@ def test_zcc_remapping_and_campaign_export_round_trip(
             remote_comms_medium="encrypted burner",
         ),
     )
-    assert updated_rules.remote_comms_medium == "encrypted burner"
 
     bundle = empty_repo.get_campaign_state_bundle(camp.id)
     root = bundle.active_branch_turns[-1]
@@ -479,9 +500,19 @@ def test_zcc_remapping_and_campaign_export_round_trip(
     )
     try:
         assert archive_path.exists()
+        with zipfile.ZipFile(archive_path) as zf:
+            archived_campaigns = json.loads(zf.read("campaigns.json"))
+        assert len(archived_campaigns) == 1
+        archived_turn = next(
+            t for t in archived_campaigns[0]["turns"] if t["id"] == t_rem.id
+        )
+        assert json.loads(archived_turn["pre_turn_json"])["remote_comms_character_ids"] == [nyx.id]
+        assert json.loads(archived_turn["post_turn_json"])["remote_comms_recaps"] == {
+            nyx.id: "Verified archive integrity."
+        }
         remapped_names, errs = zcc_campaign_io.ingest_campaigns_atomic(
             empty_repo,
-            campaigns_data=[extracted.campaign_payload],
+            campaigns_data=archived_campaigns,
             user_id=scen.user.id,
             id_remap={
                 scen.world.id: scen.world.id,

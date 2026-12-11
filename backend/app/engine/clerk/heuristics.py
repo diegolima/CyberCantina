@@ -431,11 +431,7 @@ def heuristic_world_post_turn_delta(
     revealed_ids: list[str] = []
     if candidate_secrets and raw_prose:
         prose_low = raw_prose.lower()
-        all_rolls = []
-        if pre_turn.character_rolls:
-            all_rolls.extend(pre_turn.character_rolls.values())
-        elif pre_turn.resolved_roll is not None:
-            all_rolls.append(pre_turn.resolved_roll)
+        all_rolls = pre_turn.room_mechanics_rolls()
         has_only_failed = bool(all_rolls) and not any(
             r.outcome_tier in ("Clean Success", "Critical Success") for r in all_rolls
         )

@@ -115,7 +115,7 @@ def _build_offline_solo_prose(
     if pre_turn.spatial_intent == "explore_new":
         return (
             f"*You push forward past the far threshold of {active_location.name} alone, "
-            f"your footsteps echoing off the empty structure ahead.*"
+            f"your footsteps echoing off the empty structure ahead.*{remote_suffix}"
         )
     if pre_turn.is_search_action and pre_turn.resolved_roll is not None:
         roll = pre_turn.resolved_roll
@@ -124,11 +124,11 @@ def _build_offline_solo_prose(
         if tier in ("Clean Success", "Critical Success"):
             return (
                 f"*Inside {active_location.name}, you methodically sweep the room {roll_tag}, "
-                f"checking every seam, alcove, and surface.*"
+                f"checking every seam, alcove, and surface.*{remote_suffix}"
             )
         return (
             f"*Inside {active_location.name}, you comb through the surroundings {roll_tag}, "
-            f"but turn up nothing out of the ordinary.*"
+            f"but turn up nothing out of the ordinary.*{remote_suffix}"
         )
     if pre_turn.resolved_roll is not None:
         roll = pre_turn.resolved_roll
@@ -137,25 +137,25 @@ def _build_offline_solo_prose(
         if tier == "Critical Success":
             return (
                 f"*Inside empty {active_location.name}, your solo attempt succeeds brilliantly {roll_tag}, "
-                f"yielding full clarity and decisive leverage without a soul around to witness it.*"
+                f"yielding full clarity and decisive leverage without a soul around to witness it.*{remote_suffix}"
             )
         if tier == "Clean Success":
             return (
-                f"*Inside empty {active_location.name}, your effort works cleanly as intended {roll_tag}.*"
+                f"*Inside empty {active_location.name}, your effort works cleanly as intended {roll_tag}.*{remote_suffix}"
             )
         if tier == "Simple Failure":
             return (
                 f"*Inside empty {active_location.name}, the attempt falls short {roll_tag}, "
-                f"leaving the mechanism undisturbed and the silence unbroken.*"
+                f"leaving the mechanism undisturbed and the silence unbroken.*{remote_suffix}"
             )
         if tier == "Failure with Consequences":
             return (
                 f"*Inside empty {active_location.name}, the attempt misfires with audible friction {roll_tag}, "
-                f"creating fresh complications in the room.*"
+                f"creating fresh complications in the room.*{remote_suffix}"
             )
         return (
             f"*Inside empty {active_location.name}, the attempt backfires sharply {roll_tag}, "
-            f"setting off immediate hazards across the solitude of the space.*"
+            f"setting off immediate hazards across the solitude of the space.*{remote_suffix}"
         )
     exit_note = (
         f" Ahead, an open route leads toward {target_exit.destination.name}."

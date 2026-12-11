@@ -520,13 +520,8 @@ def _select_scoped_lore_for_turn(
     if not secret_entries:
         return selected
 
-    # Evaluate roll outcomes for hard secret gating
-    all_rolls = []
-    if pre_turn is not None:
-        if pre_turn.character_rolls:
-            all_rolls.extend(pre_turn.character_rolls.values())
-        elif pre_turn.resolved_roll is not None:
-            all_rolls.append(pre_turn.resolved_roll)
+    # Evaluate roll outcomes for hard secret gating (room rolls only; never off-site remote_comms rolls)
+    all_rolls = pre_turn.room_mechanics_rolls() if pre_turn is not None else []
 
     succeeding_rolls = [
         r for r in all_rolls if r.outcome_tier in ("Clean Success", "Critical Success")
@@ -630,12 +625,7 @@ def select_newly_discovered_secret_edges(
     if not undiscovered_secret_neighbors:
         return []
 
-    all_rolls = []
-    if pre_turn is not None:
-        if pre_turn.character_rolls:
-            all_rolls.extend(pre_turn.character_rolls.values())
-        elif pre_turn.resolved_roll is not None:
-            all_rolls.append(pre_turn.resolved_roll)
+    all_rolls = pre_turn.room_mechanics_rolls() if pre_turn is not None else []
 
     succeeding_rolls = [
         r for r in all_rolls if r.outcome_tier in ("Clean Success", "Critical Success")
@@ -695,11 +685,7 @@ def select_newly_discovered_hidden_props(
     if not unrevealed_hidden_props or pre_turn is None:
         return []
 
-    all_rolls = []
-    if pre_turn.character_rolls:
-        all_rolls.extend(pre_turn.character_rolls.values())
-    elif pre_turn.resolved_roll is not None:
-        all_rolls.append(pre_turn.resolved_roll)
+    all_rolls = pre_turn.room_mechanics_rolls()
 
     if not all_rolls:
         return []

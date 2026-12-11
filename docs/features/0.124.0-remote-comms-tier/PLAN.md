@@ -1,8 +1,8 @@
 ---
 feature: remote-comms-tier
-target_version: TBD
+target_version: 0.124.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-11
 ---
 
@@ -133,12 +133,12 @@ Every grandfathered file and function below sits at **0 net LOC headroom** in `s
 
 ---
 
-## Planned Wiki Updates (Deferred Until Merge to `main`)
+## Wiki Updates (Applied at Merge)
 
 Per `AGENTS.md`, `../cybercantina-wiki` edits are deferred until merge time to prevent parallel worktree collisions:
 
 1. `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` — Update Section 1 (*Remote Comms (`@Name: ...`)*) to document full Phase 3 cognition, comms-channel Phase 4 replies, verbal/social d20 checks, dialogue appointment scheduling, `in_transit` reachability, 3-target per-turn cap, mixed-turn epistemic privacy & anti-leak memory, and World/Campaign Settings gating (`remote_comms_enabled` / `remote_comms_medium`).
 2. `../cybercantina-wiki/Architecture-Turn-Pipeline.md` — Document the dedicated `remote_comms` participant tier across Phases 1–5 (including solo-room Phase 3 cognition, `build_remote_character_agent_json_schema`, and appointment extractor hook).
 3. `../cybercantina-wiki/Architecture-Context-Memory-and-State.md` — Document Zone 4 `<remote_comms_participants>` KV-cache isolation, `did_character_witness_turn` remote witnessing, solo vs. mixed-room Zone 3 recap filtering, and `turn_remote_{turn_id}::{cid}` vector indexing.
-4. `../cybercantina-wiki/Authoring-Worlds-and-Characters.md` — Document `Remote Comms` toggle and optional `Comms Medium` label in World Global Rules.
+4. `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md` — Document `Remote Comms` toggle and optional `Comms Medium` label in World Global Rules.
 5. `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` — Document the World/Campaign Settings controls and `Remote` badges on Phase 3 cognition, pre-turn rolls, and Phase 5 activity pills.

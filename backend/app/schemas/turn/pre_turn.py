@@ -411,13 +411,32 @@ class PreTurnAnalysis(PreTurnLLMOutput):
             self.manual_dice_value = None
 
         if self.resolved_roll is None and self.character_rolls:
-            if self.active_speaker_id and self.active_speaker_id in self.character_rolls:
-                self.resolved_roll = self.character_rolls[self.active_speaker_id]
-            else:
-                self.resolved_roll = next(iter(self.character_rolls.values()))
+            remote_ids = set(self.remote_comms_character_ids or ())
+            room_rolls = {
+                cid: r for cid, r in self.character_rolls.items() if cid not in remote_ids
+            }
+            if self.active_speaker_id and self.active_speaker_id in room_rolls:
+                self.resolved_roll = room_rolls[self.active_speaker_id]
+            elif room_rolls:
+                self.resolved_roll = next(iter(room_rolls.values()))
         elif not self.character_rolls and self.active_speaker_id != "__solo__" and not self.is_search_action:
             self.resolved_roll = None
         return self
+
+    def room_mechanics_rolls(self) -> list[DiceRollResult]:
+        """Return rolls resolved for the physical room, excluding off-site remote_comms rolls.
+
+        Mirrors the legacy ``character_rolls`` -> ``resolved_roll`` fallback for turns without
+        remote targets, while keeping a solo player's own roll when only remote rolls exist.
+        """
+        remote_ids = set(self.remote_comms_character_ids or ())
+        rolls = [r for cid, r in self.character_rolls.items() if cid not in remote_ids]
+        if rolls:
+            return rolls
+        rr = self.resolved_roll
+        if rr is not None and rr.character_id not in remote_ids:
+            return [rr]
+        return []
 
 
 RecallSourceType = Literal[
@@ -481,7 +500,8 @@ class CampaignWorldSettings(BaseModel):
     def _normalize_remote_comms_medium(cls, v: Any) -> str:
         if v is None:
             return ""
-        return " ".join(str(v).replace("\r", " ").replace("\n", " ").split()).strip()[:60]
+        cleaned = str(v).translate({ord(ch): " " for ch in "\r\n<>\"`"})
+        return " ".join(cleaned.split()).strip()[:60]
     routing_mode: CampaignRoutingMode = "auto"
     pinned_routing_rule_id: str | None = None
     prose_auto_guidance_enabled: bool = False

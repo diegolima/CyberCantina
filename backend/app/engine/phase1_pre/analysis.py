@@ -429,7 +429,6 @@ def _resolve_phase1_dice_and_choices(
                 character_rolls.get(analysis.active_speaker_id)
                 or (character_rolls.get(character.id) if character.id in room_char_id_set and character.id in character_rolls else None)
                 or next((r for cid, r in character_rolls.items() if cid in room_char_id_set), None)
-                or next(iter(character_rolls.values()))
             )
         else:
             analysis.resolved_roll = None

@@ -13,18 +13,18 @@ import {
   MAX_REMOTE_COMMS_TARGETS_PER_TURN,
   buildMentionPickerItems,
   decomposeClientUserMessage,
+  selectWhisperPickerCharacters,
 } from "../../utils/mentions";
 import { ProvidersProvider } from "../providers/ProvidersContext";
 import { LiveStreamingTurnCard } from "../chat/LiveStreamingTurnCard";
-import type { LiveStreamState } from "../chat/chatHelpers";
+import { renderUserMessageBubble, type LiveStreamState } from "../chat/chatHelpers";
 import { TurnCognitionDrawer } from "../chat/turnCard/TurnCognitionDrawer";
 import { TurnPreTurnBadges } from "../chat/turnCard/TurnPreTurnBadges";
 import { TurnFooterBar } from "../chat/turnCard/TurnFooterBar";
-import { computeAgentPillSpecs } from "../chat/turnCard/turnCardHelpers";
+import { computeAgentPillSpecs, getOrderedTurnRolls } from "../chat/turnCard/turnCardHelpers";
 import { CharacterChangesModalView } from "../inspector/agentChanges/CharacterChangesModalView";
 import { WorldInspectorSettingsTab } from "../world/inspector/WorldInspectorSettingsTab";
 import { MECHANICS_ARTICLES } from "../world/mechanics/mechanicsCatalog";
-import useComposerSlashSource from "../chat/hooks/useComposerSlashAndMentions.ts?raw";
 
 const LOC_HUB: LocationNode = {
   id: "loc_hub",
@@ -266,9 +266,52 @@ describe("remote_comms UI, composer mentions & mechanics catalog", () => {
       allowRemote: true,
     });
     expect(enabled.remote_whispers).toHaveLength(4);
-    expect(buildMentionPickerItems([CHAR_LOCAL], "")).toHaveLength(2);
-    expect(useComposerSlashSource).toContain("allowRemote: remoteCommsEnabled");
-    expect(useComposerSlashSource).toContain("remoteCommsEnabled ? allCampaignCharacters : presentCharacters");
+
+    // Whisper picker roster: off-site characters only when remote comms are enabled.
+    const all = [CHAR_LOCAL, CHAR_REMOTE];
+    const offPool = selectWhisperPickerCharacters(false, all, [CHAR_LOCAL]);
+    const onPool = selectWhisperPickerCharacters(true, all, [CHAR_LOCAL]);
+    const offIds = buildMentionPickerItems(offPool, "").map((it) =>
+      it.kind === "character" ? it.character.id : it.kind
+    );
+    const onIds = buildMentionPickerItems(onPool, "").map((it) =>
+      it.kind === "character" ? it.character.id : it.kind
+    );
+    expect(offIds).toContain(CHAR_LOCAL.id);
+    expect(offIds).not.toContain(CHAR_REMOTE.id);
+    expect(onIds).toEqual(expect.arrayContaining([CHAR_LOCAL.id, CHAR_REMOTE.id]));
+  });
+
+  it("renders off-site @lines as public text in the chat bubble when remote comms are disabled", () => {
+    const msg = '@Kira Vance: "Stay close."\n@Nyx Holloway: "Meet me at the docks."';
+    const localOnlyWhispers = [
+      {
+        character_id: CHAR_LOCAL.id,
+        character_name: CHAR_LOCAL.name,
+        target_scope: "local" as const,
+        raw_lines: ['@Kira Vance: "Stay close."'],
+        speech_parts: ["Stay close."],
+        sensory_parts: [],
+      },
+    ];
+    const disabledHtml = renderToStaticMarkup(
+      <>
+        {renderUserMessageBubble(
+          msg,
+          [CHAR_LOCAL, CHAR_REMOTE],
+          [CHAR_LOCAL.id],
+          localOnlyWhispers,
+          { allowRemote: false }
+        )}
+      </>
+    );
+    expect(disabledHtml).toContain("Meet me at the docks.");
+    expect(disabledHtml).not.toContain("mention-badge-remote");
+
+    const enabledHtml = renderToStaticMarkup(
+      <>{renderUserMessageBubble(msg, [CHAR_LOCAL, CHAR_REMOTE], [CHAR_LOCAL.id])}</>
+    );
+    expect(enabledHtml).toContain("mention-badge-remote");
   });
 
   it("renders remote_comms settings controls in WorldInspectorSettingsTab for world & campaign modes", () => {
@@ -477,6 +520,85 @@ describe("remote_comms UI, composer mentions & mechanics catalog", () => {
     expect(modalHtml).toContain("Confirmed clinic perimeter lockdown over encrypted commlink.");
   });
 
+  it("keeps the solo player's own roll next to remote social rolls (live and committed)", () => {
+    const base = makeSoloRemoteTurn();
+    const remoteRoll = base.pre_turn.character_rolls![CHAR_REMOTE.id];
+    const soloRoll = {
+      ...remoteRoll,
+      character_id: "__solo__",
+      character_name: "Alex",
+      skill_or_approach: "Search",
+      action_description: "Search the dock office",
+    };
+    const turn: TurnNodeRecord = {
+      ...base,
+      pre_turn: { ...base.pre_turn, resolved_roll: soloRoll },
+    };
+    const ordered = getOrderedTurnRolls(turn);
+    expect(ordered.map((r) => r.id)).toEqual(["__solo__", CHAR_REMOTE.id]);
+
+    // Legacy/non-remote turns are unchanged: no duplicate when resolved_roll is not remote-paired.
+    const legacyTurn: TurnNodeRecord = {
+      ...turn,
+      pre_turn: { ...turn.pre_turn, remote_comms_character_ids: [] },
+    };
+    expect(getOrderedTurnRolls(legacyTurn).map((r) => r.id)).toEqual([CHAR_REMOTE.id]);
+
+    const liveHtml = renderToStaticMarkup(
+      <LiveStreamingTurnCard
+        liveStream={{
+          userMessage: turn.user_message,
+          recalledItems: [],
+          cognitionRaw: "",
+          cognitionParsed: null,
+          phaseStatus: "Generating prose...",
+          isSolo: true,
+          proseText: "",
+          preTurn: turn.pre_turn,
+        }}
+        bundle={makeBundle()}
+        character={CHAR_LOCAL}
+        allCampaignCharacters={[CHAR_LOCAL, CHAR_REMOTE]}
+        presentCharacterIds={[]}
+        phase3Progress={null}
+      />
+    );
+    expect(liveHtml).toContain("Search: d20(");
+    expect(liveHtml).toContain("Social / Persuasion: d20(");
+  });
+
+  it("counts remote CARE tone shifts as non-noop without changing local pill semantics", () => {
+    const bundle = makeBundle();
+    const base = makeSoloRemoteTurn();
+    const toneOnlyDelta = {
+      ...base.post_turn!.character_deltas![CHAR_REMOTE.id],
+      remote_comms_recap: null,
+      affect_tone: "warm" as const,
+    };
+    const remoteTurn: TurnNodeRecord = {
+      ...base,
+      post_turn: {
+        ...base.post_turn!,
+        remote_comms_recaps: {},
+        character_deltas: { [CHAR_REMOTE.id]: toneOnlyDelta },
+      },
+    };
+    const remotePill = computeAgentPillSpecs(remoteTurn, bundle, {}).find(
+      (s) => s.agentKey === CHAR_REMOTE.id
+    );
+    expect(remotePill?.isNoop).toBe(false);
+
+    const localTurn: TurnNodeRecord = {
+      ...remoteTurn,
+      pre_turn: { ...remoteTurn.pre_turn, remote_comms_character_ids: [] },
+    };
+    const localPill = computeAgentPillSpecs(localTurn, bundle, {}).find(
+      (s) => s.agentKey === CHAR_REMOTE.id
+    );
+    expect(localPill?.channel).toBe("local");
+    expect(localPill?.isNoop).toBe(true);
+  });
+
   it("keeps Game Mechanics articles aligned with shipped remote_comms rules", () => {
     const whispers = MECHANICS_ARTICLES.find((a) => a.id === "directing-whispers-privacy");
     const memory = MECHANICS_ARTICLES.find((a) => a.id === "memory-3-tier");
@@ -484,8 +606,8 @@ describe("remote_comms UI, composer mentions & mechanics catalog", () => {
     expect(whispers).toBeDefined();
     expect(memory).toBeDefined();
     expect(spatial).toBeDefined();
-    expect(JSON.stringify(whispers)).toContain("3");
-    expect(JSON.stringify(whispers).toLowerCase()).toContain("remote");
+    expect(JSON.stringify(whispers)).toContain("up to 3 remote comms targets");
+    expect(JSON.stringify(whispers)).toContain("Comms Medium label");
     expect(JSON.stringify(memory).toLowerCase()).toContain("remote");
     expect(JSON.stringify(spatial).toLowerCase()).toContain("remote");
   });

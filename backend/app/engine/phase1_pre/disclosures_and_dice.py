@@ -382,6 +382,11 @@ _VERBAL_SOCIAL_CHECK_STEMS: tuple[str, ...] = (
     "manipulat",
     "flatter",
     "verbal",
+    "haggl",
+    "seduc",
+)
+_PHYSICAL_OR_LOCAL_WORD_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(s) for s in _PHYSICAL_OR_LOCAL_CHECK_STEMS) + r")"
 )
 
 
@@ -392,6 +397,8 @@ def is_verbal_social_skill(
     """Return True strictly for verbal/social d20 checks eligible over remote comms."""
     skill = (skill_or_approach or "").strip().lower()
     desc = (action_description or "").strip().lower()
+    if skill == "social":
+        return True
     if skill and skill not in {"general", "social"}:
         if any(stem in skill for stem in _PHYSICAL_OR_LOCAL_CHECK_STEMS):
             return False
@@ -404,7 +411,7 @@ def is_verbal_social_skill(
     combined = f"{skill} {desc}".strip()
     if not combined:
         return False
-    if any(stem in combined for stem in _PHYSICAL_OR_LOCAL_CHECK_STEMS):
+    if _PHYSICAL_OR_LOCAL_WORD_RE.search(combined):
         return False
     return any(stem in combined for stem in _VERBAL_SOCIAL_CHECK_STEMS) or bool(
         re.search(r"\blie\b", combined)

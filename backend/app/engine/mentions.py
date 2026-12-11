@@ -378,11 +378,16 @@ def filter_user_message_for_character(
     - Locally present characters receive public_text, their own directed lines, and quoted
       spoken dialogue directed to remote comms targets (never unquoted remote sensory cues
       or local whispers addressed to other co-present characters).
+    - When only ``remote_character_ids`` is known (history rendering), everyone else in
+      ``campaign_characters`` is treated as present so remote lines decompose as comms.
     """
+    eff_present_ids = present_character_ids
+    if eff_present_ids is None and remote_character_ids:
+        eff_present_ids = {c.id for c in campaign_characters} - set(remote_character_ids)
     decomposed = decompose_user_message(
         user_message,
         campaign_characters=campaign_characters,
-        present_character_ids=present_character_ids,
+        present_character_ids=eff_present_ids,
     )
     target_whisper = decomposed.whispers_by_character_id.get(target_character_id)
     is_remote_target = bool(

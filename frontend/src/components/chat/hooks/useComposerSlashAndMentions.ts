@@ -12,6 +12,7 @@ import {
   decomposeClientUserMessage,
   extractClientNarratorGuidance,
   normalizeQuotes,
+  selectWhisperPickerCharacters,
   type MentionPickerMode,
 } from "../../../utils/mentions";
 import { stripMentionTriggerLine } from "../../../utils/proseGuidance";
@@ -269,7 +270,12 @@ export function useComposerSlashAndMentions({
   const remoteCommsEnabled =
     bundle.campaign.world_settings?.remote_comms_enabled ?? true;
   const whisperPickerCharacters = useMemo(
-    () => (remoteCommsEnabled ? allCampaignCharacters : presentCharacters),
+    () =>
+      selectWhisperPickerCharacters(
+        remoteCommsEnabled,
+        allCampaignCharacters,
+        presentCharacters
+      ),
     [remoteCommsEnabled, allCampaignCharacters, presentCharacters]
   );
 
