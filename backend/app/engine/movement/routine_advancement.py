@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Literal
 
+from app.engine.movement.appointment_trace import TraceSink
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
     reconcile_held_plan_appointments,
@@ -16,13 +17,13 @@ from app.engine.movement.routine_support import (
     _RoutineTickState,
     _emit_routine_event,
     _finalize_routine_plan,
+    _handle_routine_hold_or_noop,
     _make_invalid_clock_routine_plan,
     _record_routine_leg_appointment_arrival,
+    _record_routine_trace,
     _resolve_active_routine_edge,
     _resolve_multiday_fast_forward_limit_dt,
     _routine_cycle_touches_player,
-    _should_hold_routine_on_scene,
-    _sync_routine_hold_plan,
     _unit_meta,
 )
 from app.engine.movement.routines import (
@@ -91,13 +92,16 @@ def _prepare_routine_departure_for_step(
         return "break"
     if state.cur_clock < dep_dt:
         wait_until = min(dep_dt, max_dwell_cap_dt) if max_dwell_cap_dt is not None else dep_dt
+        dwell_start = state.cur_clock
         if state.eff_end_dt <= wait_until:
             state.cur_clock = state.eff_end_dt
+            _record_routine_trace(state, state.loc, dwell_start, state.cur_clock)
             state.status = "dwelling"
             state.status_reason = None
             state.waypoints = [state.loc]
             return "break"
         state.cur_clock = wait_until
+        _record_routine_trace(state, state.loc, dwell_start, state.cur_clock)
         if max_dwell_cap_dt is not None and wait_until < dep_dt:
             state.status = "dwelling"
             state.status_reason = None
@@ -119,9 +123,13 @@ def _complete_routine_leg(
     needed: float,
     location_names: Mapping[str, str],
     new_player_location_id: str | None,
+    *,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> bool:
     """Finish edge u -> v and advance clock/target index; return True to keep looping."""
+    leg_start_dt = state.cur_clock
     state.cur_clock = state.cur_clock + timedelta(seconds=needed * 60.0)
+    _record_routine_trace(state, None, leg_start_dt, state.cur_clock)
     state.leg_elapsed = 0.0
     state.in_transit = False
     state.loc = v
@@ -129,12 +137,14 @@ def _complete_routine_leg(
     state.status_reason = None
 
     is_appt_goal = bool(
-        state.active_appointment_id and state.appointments and state.appointments[0].id == state.active_appointment_id
+        state.active_appointment_id and any(a.id == state.active_appointment_id for a in state.appointments)
     )
     if new_player_location_id and state.loc == new_player_location_id:
         state.status = "paused_on_scene"
         if is_appt_goal:
-            _record_routine_leg_appointment_arrival(state, goal, location_names)
+            _record_routine_leg_appointment_arrival(
+                state, goal, location_names, defer_lifecycle_to_pass2=defer_lifecycle_to_pass2
+            )
         elif state.loc == goal and state.cur_clock >= state.arr_dt and entries:
             state.target_index, state.arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
         room_name = location_names.get(state.loc, state.loc)
@@ -145,11 +155,14 @@ def _complete_routine_leg(
             to_loc=state.loc,
             note=f"{state.unit_name} arrived at {room_name}.",
         )
+        _record_routine_trace(state, state.loc, state.cur_clock, state.cur_clock)
         return False
 
     if state.loc == goal:
         if is_appt_goal:
-            _record_routine_leg_appointment_arrival(state, goal, location_names)
+            _record_routine_leg_appointment_arrival(
+                state, goal, location_names, defer_lifecycle_to_pass2=defer_lifecycle_to_pass2
+            )
             state.waypoints = [state.loc]
             state.status = "dwelling"
             return True
@@ -177,6 +190,8 @@ def _apply_appt_outcome_and_prepare_goal(
     edges: Sequence[LocationEdge],
     valid_location_ids: set[str],
     location_names: Mapping[str, str],
+    *,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[Literal["continue", "break", "move_to_goal", "delegate_routine"], str | None, datetime | None]:
     next_r_loc: str | None = None
     next_r_dep_dt: datetime | None = None
@@ -197,6 +212,8 @@ def _apply_appt_outcome_and_prepare_goal(
                 unit_speed_modifier=plan.unit_speed_modifier,
             )
     prev_len = len(state.appointments)
+    prev_clock = state.cur_clock
+    was_in_transit = state.in_transit
     out = step_appointment_tick(
         appointments=state.appointments,
         active_appointment_id=state.active_appointment_id,
@@ -216,11 +233,15 @@ def _apply_appt_outcome_and_prepare_goal(
         location_names=location_names,
         meta=_unit_meta(state),
         events=state.events,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+        deferred_skip_ids=state.deferred_skip_appt_ids,
     )
     if out.appointments is not None:
         state.appointments = out.appointments
     state.active_appointment_id = out.active_appointment_id
     if out.cur_clock is not None:
+        if out.cur_clock > prev_clock:
+            _record_routine_trace(state, None if was_in_transit else state.loc, prev_clock, out.cur_clock)
         state.cur_clock = out.cur_clock
     if out.status is not None:
         state.status = out.status
@@ -259,6 +280,8 @@ def _step_routine_tick(
     valid_location_ids: set[str],
     location_names: Mapping[str, str],
     new_player_location_id: str | None,
+    *,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> bool:
     """Execute one iteration of the Mode 2 tick loop. Return True to continue, False to break."""
     if not state.did_multiday_fast_forward and not state.in_transit and entries:
@@ -292,7 +315,8 @@ def _step_routine_tick(
     cap_dt: datetime | None = None
     if state.appointments:
         appt_act, appt_goal, cap_dt = _apply_appt_outcome_and_prepare_goal(
-            state, plan, entries, edges, valid_location_ids, location_names
+            state, plan, entries, edges, valid_location_ids, location_names,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
         if appt_act == "continue":
             return bool(entries or state.appointments)
@@ -321,13 +345,16 @@ def _step_routine_tick(
         if state.loc == goal and not state.in_transit:
             if state.cur_clock < state.arr_dt:
                 wait_until = min(state.arr_dt, cap_dt) if cap_dt is not None else state.arr_dt
+                dwell_start = state.cur_clock
                 if state.eff_end_dt < wait_until:
                     state.cur_clock = state.eff_end_dt
+                    _record_routine_trace(state, state.loc, dwell_start, state.cur_clock)
                     state.status = "dwelling"
                     state.status_reason = None
                     state.waypoints = [state.loc]
                     return False
                 state.cur_clock = wait_until
+                _record_routine_trace(state, state.loc, dwell_start, state.cur_clock)
                 if cap_dt is not None and wait_until < state.arr_dt:
                     state.status = "dwelling"
                     state.waypoints = [state.loc]
@@ -359,8 +386,10 @@ def _step_routine_tick(
     avail_minutes = max(0.0, (state.eff_end_dt - state.cur_clock).total_seconds() / 60.0)
 
     if avail_minutes + 1e-9 < needed:
+        transit_start = state.cur_clock
         state.leg_elapsed += avail_minutes
         state.cur_clock = state.eff_end_dt
+        _record_routine_trace(state, None, transit_start, state.cur_clock)
         state.in_transit = True
         state.status = "moving"
         state.status_reason = None
@@ -377,7 +406,10 @@ def _step_routine_tick(
         )
         return False
 
-    return _complete_routine_leg(state, entries, u, v, goal, needed, location_names, new_player_location_id)
+    return _complete_routine_leg(
+        state, entries, u, v, goal, needed, location_names, new_player_location_id,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+    )
 
 
 def advance_routine_movement_plan(
@@ -399,6 +431,8 @@ def advance_routine_movement_plan(
     new_world_timestamp: str | None = None,
     co_located_hold: bool = False,
     allow_initial_co_located_departure: bool = False,
+    trace_sink: TraceSink | None = None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
     """Advance one Mode 2 daily clock routine or appointment unit deterministically."""
     if is_plan_paused_in_party(plan):
@@ -420,48 +454,26 @@ def advance_routine_movement_plan(
 
     ref_ts = new_world_timestamp or format_world_timestamp(new_dt)
     meta = AppointmentUnitMeta(unit_kind, unit_id, unit_name, party_id, character_id)
-    if _should_hold_routine_on_scene(
-        current_location_id=current_location_id,
+    early = _handle_routine_hold_or_noop(
         plan=plan,
+        current_location_id=current_location_id,
+        prev_dt=prev_dt,
+        new_dt=new_dt,
+        elapsed_minutes=elapsed_minutes,
+        ref_ts=ref_ts,
+        meta=meta,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
         start_player_location_id=start_player_location_id,
         new_player_location_id=new_player_location_id,
         co_located_hold=co_located_hold,
         allow_initial_co_located_departure=allow_initial_co_located_departure,
-    ):
-        rec_plan, rec_evs = reconcile_held_plan_appointments(
-            plan,
-            current_location_id=current_location_id,
-            world_timestamp=ref_ts,
-            meta=meta,
-            location_names=location_names,
-            valid_location_ids=valid_location_ids,
-        )
-        if rec_plan is None:
-            return current_location_id, None, rec_evs
-        return (
-            current_location_id,
-            _sync_routine_hold_plan(current_location_id, rec_plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
-            rec_evs,
-        )
-
-    if elapsed_minutes <= 0 and new_dt <= prev_dt:
-        if not plan.in_transit and new_player_location_id and current_location_id == new_player_location_id and plan.status != "blocked":
-            rec_plan, rec_evs = reconcile_held_plan_appointments(
-                plan,
-                current_location_id=current_location_id,
-                world_timestamp=ref_ts,
-                meta=meta,
-                location_names=location_names,
-                valid_location_ids=valid_location_ids,
-            )
-            if rec_plan is None:
-                return current_location_id, None, rec_evs
-            return (
-                current_location_id,
-                _sync_routine_hold_plan(current_location_id, rec_plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
-                rec_evs,
-            )
-        return current_location_id, plan, []
+        trace_sink=trace_sink,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+    )
+    if early is not None:
+        return early
 
     if (
         plan.status == "blocked"
@@ -469,6 +481,8 @@ def advance_routine_movement_plan(
         and not appointments
         and entries[plan.target_index if 0 <= plan.target_index < len(entries) else 0].location_id not in valid_location_ids
     ):
+        if trace_sink is not None:
+            trace_sink.record(current_location_id, prev_dt, max(prev_dt, new_dt))
         return current_location_id, plan, []
 
     eff_end_dt = new_dt if new_dt > prev_dt else prev_dt + timedelta(minutes=max(0.0, float(elapsed_minutes)))
@@ -515,13 +529,22 @@ def advance_routine_movement_plan(
         stored_dep_at=plan.scheduled_departure_at,
         appointments=appointments,
         active_appointment_id=plan.active_appointment_id,
+        trace_sink=trace_sink,
     )
 
     steps = 0
     while state.cur_clock < state.eff_end_dt and steps < MAX_TICK_STEPS:
         steps += 1
-        if not _step_routine_tick(state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id):
+        if not _step_routine_tick(
+            state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+        ):
             break
+
+    if state.cur_clock < state.eff_end_dt:
+        _record_routine_trace(state, None if state.in_transit else state.loc, state.cur_clock, state.eff_end_dt)
+    elif state.trace_sink is not None:
+        _record_routine_trace(state, None if state.in_transit else state.loc, state.eff_end_dt, state.eff_end_dt)
 
     return _finalize_routine_plan(state, plan, entries, edges, valid_location_ids, location_names, new_player_location_id)
 
@@ -539,17 +562,22 @@ def _sync_handoff_clock_plan(
     valid_location_ids: set[str],
     location_names: Mapping[str, str],
     meta: AppointmentUnitMeta,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[MovementPlan | None, list[MovementEvent]]:
-    rec_plan, rec_evs = reconcile_held_plan_appointments(
-        handoff_plan,
-        current_location_id=loc,
-        world_timestamp=sync_ts,
-        meta=meta,
-        location_names=location_names,
-        valid_location_ids=valid_location_ids,
-    )
-    if rec_plan is None:
-        return None, rec_evs
+    if defer_lifecycle_to_pass2:
+        rec_plan: MovementPlan | None = handoff_plan
+        rec_evs: list[MovementEvent] = []
+    else:
+        rec_plan, rec_evs = reconcile_held_plan_appointments(
+            handoff_plan,
+            current_location_id=loc,
+            world_timestamp=sync_ts,
+            meta=meta,
+            location_names=location_names,
+            valid_location_ids=valid_location_ids,
+        )
+        if rec_plan is None:
+            return None, rec_evs
     cue = evaluate_routine_schedule_state(
         rec_plan, current_location_id=loc, world_timestamp=sync_ts, edges=edges, valid_location_ids=valid_location_ids
     )
@@ -618,6 +646,8 @@ def handoff_completed_route_to_clock_plan(
     new_player_location_id: str | None,
     prev_world_timestamp: str | None,
     new_world_timestamp: str | None,
+    trace_sink: TraceSink | None = None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[str, MovementPlan | None, list[MovementEvent]] | None:
     """Clear a completed non-looping Route and resume any Appointments/Routine via smart catch-up."""
     if not plan.routine_entries and not plan.appointments:
@@ -693,9 +723,13 @@ def handoff_completed_route_to_clock_plan(
             prev_world_timestamp=handoff_ts,
             new_world_timestamp=end_ts,
             co_located_hold=False,
+            trace_sink=trace_sink,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
         return r_loc, r_plan, [*prior_events, *r_evs]
 
+    if trace_sink is not None:
+        trace_sink.record(loc, handoff_dt, end_dt)
     synced, rec_evs = _sync_handoff_clock_plan(
         handoff_plan=handoff_plan,
         loc=loc,
@@ -708,5 +742,6 @@ def handoff_completed_route_to_clock_plan(
         valid_location_ids=valid_location_ids,
         location_names=location_names,
         meta=meta,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
     )
     return loc, synced, [*prior_events, *rec_evs]

@@ -482,6 +482,8 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           worldTimestamp={bundle.current_world_snapshot?.world_timestamp ?? null}
           parties={bundle.current_world_snapshot?.parties ?? []}
           characterStates={bundle.character_states}
+          participants={allCampaignCharacters}
+          personaName={bundle.campaign.persona_snapshot?.name ?? null}
           onConfirmMovementProposal={(msgId, propId, draft) => {
             void gmTalk.confirmMovementProposal(msgId, propId, draft);
           }}

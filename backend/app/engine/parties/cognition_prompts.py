@@ -8,6 +8,7 @@ import html
 from app.engine.parties.appointment_cues import (
     _format_player_party_appointment_reminder,
     _format_routine_schedule_cue_line,
+    format_active_appointment_cue_line,
 )
 from app.engine.parties.lifecycle import (
     find_member_party,
@@ -127,6 +128,7 @@ def _render_cognition_party_status_and_schedule(
     world_edges: Sequence[LocationEdge],
     location_names: Mapping[str, str] | None,
     non_secret_reachable_location_ids: set[str] | None,
+    party_name_map: Mapping[str, str] | None = None,
 ) -> list[str]:
     sections: list[str] = []
     if char_party is not None and char_party.location_id == active_location_id:
@@ -158,6 +160,7 @@ def _render_cognition_party_status_and_schedule(
     else:
         sections.append(f"Party Status: You are NOT in {player_label}'s party (independent actor here).")
 
+    party_names = party_name_map or ({char_party.id: char_party.name or "Group"} if char_party else {})
     if char_party is not None and char_party.location_id == active_location_id:
         if USER_PARTY_MEMBER_ID in char_party.member_ids:
             if character_state is not None:
@@ -169,6 +172,9 @@ def _render_cognition_party_status_and_schedule(
                     location_names=location_names,
                     non_secret_reachable_location_ids=non_secret_reachable_location_ids,
                     subject_prefix=f"Personal Appointment Reminder (traveling with {player_label}):",
+                    character_name_map=character_name_map,
+                    party_name_map=party_names,
+                    player_label=player_label,
                 )
                 if rem_line:
                     sections.append(
@@ -178,7 +184,18 @@ def _render_cognition_party_status_and_schedule(
                         "</routine_schedule>"
                     )
         else:
-            routine_line = _format_routine_schedule_cue_line(
+            active_line = format_active_appointment_cue_line(
+                char_party.movement_plan,
+                current_location_id=char_party.location_id,
+                world_timestamp=world_timestamp,
+                location_names=location_names,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                character_name_map=character_name_map,
+                party_name_map=party_names,
+                player_label=player_label,
+                subject_prefix=f"Group Schedule ({char_party.name or 'Group'}):",
+            )
+            routine_line = active_line or _format_routine_schedule_cue_line(
                 char_party.movement_plan,
                 current_location_id=char_party.location_id,
                 world_timestamp=world_timestamp,
@@ -188,14 +205,25 @@ def _render_cognition_party_status_and_schedule(
                 subject_prefix=f"Group Schedule ({char_party.name or 'Group'}):",
             )
             if routine_line:
-                sections.append(
-                    "<routine_schedule>\n"
-                    f"- {routine_line}\n"
-                    "- React naturally to your schedule urgency while preserving prior goals.\n"
-                    "</routine_schedule>"
+                tail = (
+                    "- Participate naturally in the active meeting."
+                    if active_line
+                    else "- React naturally to your schedule urgency while preserving prior goals."
                 )
+                sections.append(f"<routine_schedule>\n- {routine_line}\n{tail}\n</routine_schedule>")
     elif character_state is not None and char_party is None:
-        routine_line = _format_routine_schedule_cue_line(
+        active_line = format_active_appointment_cue_line(
+            character_state.movement_plan,
+            current_location_id=character_state.current_location_id,
+            world_timestamp=world_timestamp,
+            location_names=location_names,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            character_name_map=character_name_map,
+            party_name_map=party_names,
+            player_label=player_label,
+            subject_prefix="Personal Schedule:",
+        )
+        routine_line = active_line or _format_routine_schedule_cue_line(
             character_state.movement_plan,
             current_location_id=character_state.current_location_id,
             world_timestamp=world_timestamp,
@@ -205,12 +233,12 @@ def _render_cognition_party_status_and_schedule(
             subject_prefix="Personal Schedule:",
         )
         if routine_line:
-            sections.append(
-                "<routine_schedule>\n"
-                f"- {routine_line}\n"
-                "- React naturally to your personal schedule urgency while preserving prior goals.\n"
-                "</routine_schedule>"
+            tail = (
+                "- Engage in the active meeting or wait naturally."
+                if active_line
+                else "- React naturally to your personal schedule urgency while preserving prior goals."
             )
+            sections.append(f"<routine_schedule>\n- {routine_line}\n{tail}\n</routine_schedule>")
     return sections
 
 
@@ -532,6 +560,7 @@ def render_cognition_party_context(
         world_edges=world_edges,
         location_names=location_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        party_name_map={p.id: p.name or "Group" for p in active_parties},
     )
     is_invited_target = bool(
         pre_turn.party_action is not None

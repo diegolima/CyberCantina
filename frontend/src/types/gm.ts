@@ -98,6 +98,7 @@ export interface GmMovementPlanProposalDraft {
   loop: boolean;
   dwell_minutes: number;
   depart_next_turn?: boolean;
+  mirror_to_attendees?: boolean;
   unit_speed_modifier: number;
   rationale: string;
 }

@@ -385,6 +385,7 @@ def test_edge_states_custom_calendar_and_tier2_bounds() -> None:
             AppointmentEntry(
                 id="a_overdue",
                 scheduled_arrival_at="2094-11-14 13:50",
+                linger_minutes=60,
                 grace_minutes=60,
                 location_id="loc_3",
                 label="Hand-off",

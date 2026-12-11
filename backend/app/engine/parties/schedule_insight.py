@@ -171,15 +171,18 @@ def _classify_appointments(
     lingering: list[tuple[AppointmentEntry, datetime, datetime]] = []
     pending: list[tuple[str, AppointmentEntry, datetime]] = []
     for appt in plan.appointments:
+        if appt.end_requested_at is not None:
+            continue
         sched_dt = parse_canonical_world_timestamp(appt.scheduled_arrival_at)
         if sched_dt is None:
             continue
         miss_dt = sched_dt + timedelta(minutes=int(appt.grace_minutes))
-        if appt.arrived_at:
-            arr_dt = parse_canonical_world_timestamp(appt.arrived_at)
+        if appt.status in ("ongoing", "ongoing_partial") or appt.arrived_at:
+            ref_str = appt.started_at or appt.arrived_at
+            arr_dt = parse_canonical_world_timestamp(ref_str) if ref_str else None
             anchor = max(sched_dt, arr_dt) if arr_dt is not None else sched_dt
             complete_dt = anchor + timedelta(minutes=int(appt.linger_minutes))
-            if now_dt < complete_dt:
+            if now_dt < complete_dt or appt.status in ("ongoing", "ongoing_partial"):
                 lingering.append((appt, sched_dt, complete_dt))
             continue
         if now_dt > miss_dt:
@@ -254,7 +257,8 @@ def _format_tier1_plan(
     elif lingering:
         appt, _, complete_dt = lingering[0]
         place = _format_place(appt.location_id, appt.label, location_names, non_secret_reachable_ids)
-        current_part = f"At appointment: {place} (until {format_routine_hhmm(complete_dt.hour, complete_dt.minute)})"
+        tag = "Ongoing (partial) meeting" if appt.status == "ongoing_partial" else ("Ongoing meeting" if appt.status == "ongoing" else "At appointment")
+        current_part = f"{tag}: {place} (until {format_routine_hhmm(complete_dt.hour, complete_dt.minute)})"
     elif now_dt is not None and plan.routine_entries and not plan.in_transit and not paused_note:
         cur_entry = _find_current_routine_slot(plan.routine_entries, now_dt)
         if cur_entry is not None and cur_entry.location_id == current_location_id:
@@ -323,8 +327,9 @@ def _format_tier2_plan(
     if lingering and now_dt is not None:
         appt, _, complete_dt = lingering[0]
         place = _format_place(appt.location_id, appt.label, location_names, non_secret_reachable_ids)
+        tag = "Ongoing (partial) meeting" if appt.status == "ongoing_partial" else ("Ongoing meeting" if appt.status == "ongoing" else "Current Appointment")
         body.append(
-            f"  * Current Appointment: {place} (until {format_routine_hhmm(complete_dt.hour, complete_dt.minute)})"
+            f"  * {tag}: {place} (until {format_routine_hhmm(complete_dt.hour, complete_dt.minute)})"
         )
     if pending_appts and now_dt is not None:
         appt_parts = [

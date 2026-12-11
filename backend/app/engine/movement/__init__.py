@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from app.engine.movement.advancement import advance_movement_plan
+from app.engine.movement.appointment_lifecycle import (
+    AppointmentOutcome,
+    finalize_requested_appointment_ends,
+    has_live_ongoing_appointment,
+)
 from app.engine.movement.appointments import (
     AppointmentCueData,
     evaluate_appointment_departure,
@@ -14,7 +19,9 @@ from app.engine.movement.masking import (
     mask_movement_plan_for_player,
 )
 from app.engine.movement.orchestration import (
+    OffscreenAdvanceResult,
     advance_all_offscreen_movements,
+    advance_all_offscreen_movements_with_appointments,
     execute_excused_departure_step,
     execute_route_departure_step,
     get_in_transit_character_ids,
@@ -43,11 +50,14 @@ from app.engine.movement.routing import (
 
 __all__ = [
     "AppointmentCueData",
+    "AppointmentOutcome",
     "MAX_TICK_STEPS",
     "MIN_EFFECTIVE_LEG_MINUTES",
+    "OffscreenAdvanceResult",
     "RoutineCueState",
     "UPCOMING_ROUTINE_WINDOW_MINUTES",
     "advance_all_offscreen_movements",
+    "advance_all_offscreen_movements_with_appointments",
     "advance_movement_plan",
     "advance_routine_movement_plan",
     "build_movement_plan",
@@ -60,8 +70,10 @@ __all__ = [
     "evaluate_routine_schedule_state",
     "execute_excused_departure_step",
     "execute_route_departure_step",
+    "finalize_requested_appointment_ends",
     "format_recent_arrivals_cue",
     "get_in_transit_character_ids",
+    "has_live_ongoing_appointment",
     "is_edge_traversable",
     "is_world_clock_parseable",
     "mask_movement_events_for_player",

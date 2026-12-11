@@ -9,6 +9,7 @@ from app.engine.affective_engine import (
     materialize_snapshot_with_care,
     project_care_to_minute,
 )
+from app.engine.clerk.appointment_outcomes import process_appointment_outcomes
 from app.engine.clerk.context import (
     ClerkTurnContext,
     resolve_appointment_extractor_fn,
@@ -19,9 +20,11 @@ from app.engine.clerk.gossip import (
     verify_prose_gossip_exchanges,
 )
 from app.engine.movement import (
-    advance_all_offscreen_movements,
+    AppointmentOutcome,
+    advance_all_offscreen_movements_with_appointments,
     build_movement_plan,
     compute_non_secret_reachable_location_ids,
+    finalize_requested_appointment_ends,
     is_world_clock_parseable,
 )
 from app.engine.parties import find_member_party
@@ -271,8 +274,18 @@ def _sync_touched_character_movement_states(
 def _record_missed_appointment_memories(
     ctx: ClerkTurnContext,
     movement_events: list[MovementEvent],
+    *,
+    skip_keys: set[tuple[str, str, str]] | None = None,
 ) -> None:
-    missed_events = [ev for ev in movement_events if ev.kind == "appointment_missed"]
+    missed_events = [
+        ev
+        for ev in movement_events
+        if ev.kind == "appointment_missed"
+        and (
+            skip_keys is None
+            or (ev.unit_kind, ev.unit_id, ev.to_location_id) not in skip_keys
+        )
+    ]
     if not missed_events:
         return
     loc_name_map = (
@@ -331,15 +344,10 @@ async def _extract_auto_appointments_from_dialogue(
 ) -> None:
     if not (
         ctx.world_rec is not None
-        and ctx.auto_extract_appointments_enabled
         and not ctx.is_narrator_turn
         and len(ctx.scene_characters) > 0
         and is_world_clock_parseable(ctx.new_timestamp)
     ):
-        return
-
-    allowed_locs = _resolve_allowed_routine_locations(ctx)
-    if not allowed_locs:
         return
 
     effective_states: dict[str, CharacterStateSnapshot] = {
@@ -364,6 +372,32 @@ async def _extract_auto_appointments_from_dialogue(
     if not co_present_chars and not co_present_npc_parties:
         return
 
+    has_co_present_ongoing = any(
+        (
+            (st := effective_states.get(ch.id)) is not None
+            and st.movement_plan is not None
+            and any(
+                a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None
+                for a in st.movement_plan.appointments
+            )
+        )
+        for ch in co_present_chars
+    ) or any(
+        p.movement_plan is not None
+        and any(
+            a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None
+            for a in p.movement_plan.appointments
+        )
+        for p in co_present_npc_parties
+    )
+    if not ctx.auto_extract_appointments_enabled and not has_co_present_ongoing:
+        return
+
+    allowed_locs = _resolve_allowed_routine_locations(ctx)
+    if not allowed_locs:
+        return
+
+    end_only = not ctx.auto_extract_appointments_enabled
     extract_fn = resolve_appointment_extractor_fn()
     kwargs: dict[str, object] = dict(
         world_timestamp=ctx.new_timestamp,
@@ -377,17 +411,24 @@ async def _extract_auto_appointments_from_dialogue(
         player_location_id=ctx.new_location_id,
         clerk_profile=ctx.clerk_prof,
     )
+    optional_kwargs: dict[str, object] = {
+        "end_only": end_only,
+        "known_characters": list(ctx.known_participants),
+        "all_parties": parties,
+    }
     if ctx.appointment_extractor_prompt_template is not None:
-        try:
-            sig = inspect.signature(extract_fn)
-            has_varkw = any(
-                param.kind == inspect.Parameter.VAR_KEYWORD
-                for param in sig.parameters.values()
-            )
-            if has_varkw or "prompt_template" in sig.parameters:
-                kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template
-        except (TypeError, ValueError):
-            pass
+        optional_kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template
+    try:
+        sig = inspect.signature(extract_fn)
+        has_varkw = any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in sig.parameters.values()
+        )
+        for k, v in optional_kwargs.items():
+            if has_varkw or k in sig.parameters:
+                kwargs[k] = v
+    except (TypeError, ValueError):
+        pass
 
     ext_res = await extract_fn(**kwargs)
     if ext_res.updated_party_plans:
@@ -417,11 +458,90 @@ async def _extract_auto_appointments_from_dialogue(
         movement_events.extend(ext_res.movement_events)
 
 
+def _finalize_requested_ends_for_turn(
+    ctx: ClerkTurnContext,
+    *,
+    tick_char_plans: dict[str, MovementPlan | None],
+    moved_char_locs: dict[str, str],
+    player_follower_char_ids: set[str],
+    movement_events: list[MovementEvent],
+    all_outcomes: list[AppointmentOutcome],
+) -> None:
+    if ctx.world_rec is None or not is_world_clock_parseable(ctx.new_timestamp):
+        return
+    parties = list(ctx.updated_world_snapshot.parties or [])
+    base_states: dict[str, CharacterStateSnapshot] = {
+        **(ctx.completed_turn.character_states or {}),
+        **ctx.updated_states_by_char,
+    }
+    eff_plans: dict[str, MovementPlan | None] = {}
+    eff_locs: dict[str, str] = {}
+    for cid, st in base_states.items():
+        eff_plans[cid] = (
+            ctx.updated_states_by_char[cid].movement_plan
+            if cid in ctx.updated_states_by_char
+            else tick_char_plans.get(cid, st.movement_plan)
+        )
+        eff_locs[cid] = moved_char_locs.get(
+            cid, ctx.resolved_end_locs.get(cid, st.current_location_id)
+        )
+    has_end_req = any(
+        p.movement_plan is not None
+        and any(a.end_requested_at is not None for a in p.movement_plan.appointments)
+        for p in parties
+        if USER_PARTY_MEMBER_ID not in p.member_ids
+    ) or any(
+        pl is not None and any(a.end_requested_at is not None for a in pl.appointments)
+        for pl in eff_plans.values()
+    )
+    if not has_end_req:
+        return
+
+    end_res = finalize_requested_appointment_ends(
+        parties=parties,
+        char_plans=eff_plans,
+        char_locations=eff_locs,
+        character_names=ctx.char_name_map,
+        player_location_id=ctx.new_location_id,
+        player_follower_char_ids=player_follower_char_ids,
+        active_character_ids=set(base_states.keys()),
+        valid_location_ids={loc.id for loc in ctx.world_rec.locations},
+        location_names={loc.id: loc.name for loc in ctx.world_rec.locations},
+        world_timestamp=ctx.new_timestamp,
+    )
+    ctx.updated_world_snapshot.parties = end_res.parties
+    for cid, next_plan in end_res.char_plans.items():
+        if next_plan == eff_plans.get(cid):
+            continue
+        tick_char_plans[cid] = next_plan
+        existing = ctx.updated_states_by_char.get(cid) or base_states.get(cid)
+        if existing is not None:
+            ctx.updated_states_by_char[cid] = existing.model_copy(
+                update={
+                    "turn_id": ctx.completed_turn.id,
+                    "current_location_id": eff_locs.get(cid, existing.current_location_id),
+                    "movement_plan": next_plan,
+                }
+            )
+    if end_res.events:
+        movement_events.extend(end_res.events)
+    if end_res.outcomes:
+        all_outcomes.extend(end_res.outcomes)
+
+
 async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
     """Advance off-screen movements, extract opt-in routines, and apply prose gossip protocol."""
     tick_char_plans: dict[str, MovementPlan | None] = {}
     moved_char_locs: dict[str, str] = {}
     movement_events: list[MovementEvent] = []
+    all_outcomes: list[AppointmentOutcome] = []
+    player_follower_char_ids = {
+        m
+        for p in (ctx.updated_world_snapshot.parties or [])
+        if USER_PARTY_MEMBER_ID in p.member_ids
+        for m in p.member_ids
+        if m != USER_PARTY_MEMBER_ID
+    }
 
     if ctx.world_rec is not None:
         offscreen_input_states: dict[str, CharacterStateSnapshot] = {
@@ -429,6 +549,11 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
         }
         for cid, st in ctx.updated_states_by_char.items():
             offscreen_input_states[cid] = st
+        # Capture start locations BEFORE overwriting offscreen_input_states with resolved_end_locs
+        start_char_locations = {
+            cid: ctx.all_char_locations.get(cid, st.current_location_id)
+            for cid, st in offscreen_input_states.items()
+        }
         for cid, st in list(offscreen_input_states.items()):
             upd: dict[str, object] = {}
             if cid in ctx.resolved_end_locs and ctx.resolved_end_locs[cid] != st.current_location_id:
@@ -438,12 +563,7 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             if upd:
                 offscreen_input_states[cid] = st.model_copy(update=upd)
 
-        (
-            final_parties,
-            tick_char_plans,
-            moved_char_locs,
-            movement_events,
-        ) = advance_all_offscreen_movements(
+        adv_res = advance_all_offscreen_movements_with_appointments(
             parties=ctx.updated_world_snapshot.parties,
             character_states=offscreen_input_states,
             character_names=ctx.char_name_map,
@@ -456,13 +576,40 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             skip_character_ids=ctx.pre_on_scene_char_ids | ctx.excused_departed_char_ids,
             prev_world_timestamp=ctx.current_timestamp,
             new_world_timestamp=ctx.new_timestamp,
+            start_char_locations=start_char_locations,
+            player_follower_char_ids=player_follower_char_ids,
+            active_character_ids=set(offscreen_input_states.keys()),
         )
-        ctx.updated_world_snapshot.parties = final_parties
+        ctx.updated_world_snapshot.parties = adv_res.parties
+        tick_char_plans = adv_res.char_plans
+        moved_char_locs = adv_res.moved_char_locations
+        movement_events = list(adv_res.events)
+        all_outcomes.extend(adv_res.appointment_outcomes)
         await _extract_auto_routines_for_new_parties(ctx, movement_events)
 
     _sync_touched_character_movement_states(ctx, tick_char_plans, moved_char_locs)
     await _extract_auto_appointments_from_dialogue(ctx, movement_events)
-    _record_missed_appointment_memories(ctx, movement_events)
+    _finalize_requested_ends_for_turn(
+        ctx,
+        tick_char_plans=tick_char_plans,
+        moved_char_locs=moved_char_locs,
+        player_follower_char_ids=player_follower_char_ids,
+        movement_events=movement_events,
+        all_outcomes=all_outcomes,
+    )
+    if all_outcomes and ctx.world_rec is not None:
+        non_secret_ids = {loc.id for loc in _resolve_allowed_routine_locations(ctx)}
+        process_appointment_outcomes(
+            ctx,
+            all_outcomes,
+            non_secret_reachable_ids=non_secret_ids,
+        )
+    stood_up_skip = {
+        (o.unit_kind, o.unit_id, o.appointment.location_id)
+        for o in all_outcomes
+        if o.subtype == "missed_stood_up"
+    }
+    _record_missed_appointment_memories(ctx, movement_events, skip_keys=stood_up_skip)
 
     if movement_events:
         if ctx.party_event_delta is None:

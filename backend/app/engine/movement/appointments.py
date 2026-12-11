@@ -8,6 +8,16 @@ from datetime import datetime, timedelta
 import math
 from typing import Literal
 
+from app.engine.movement.appointment_trace import (
+    AppointmentUnitMeta,
+    appointment_end_dt,
+    appointment_miss_dt,
+    appointment_scheduled_dt,
+    emit_appt_event as _emit_appt_event,
+    emit_missed_appt as _emit_missed_appt,
+    first_provisionally_live_appt,
+    format_appt_desc as _format_appt_desc,
+)
 from app.engine.movement.routing import (
     UPCOMING_ROUTINE_WINDOW_MINUTES,
     _select_best_traversable_edge,
@@ -27,15 +37,6 @@ from app.schemas.party import (
 from app.schemas.world import LocationEdge
 
 AppointmentEventKind = Literal["appointment_completed", "appointment_missed", "blocked"]
-
-
-@dataclass
-class AppointmentUnitMeta:
-    unit_kind: Literal["party", "solo"]
-    unit_id: str
-    unit_name: str
-    party_id: str | None
-    character_id: str | None
 
 
 @dataclass
@@ -76,17 +77,6 @@ class AppointmentStepOutcome:
     stored_dep_at: str | None = None
 
 
-def appointment_scheduled_dt(appt: AppointmentEntry) -> datetime:
-    parsed = parse_world_timestamp(appt.scheduled_arrival_at)
-    if parsed is None:
-        raise ValueError(f"Invalid appointment timestamp '{appt.scheduled_arrival_at}'.")
-    return parsed
-
-
-def appointment_miss_dt(appt: AppointmentEntry) -> datetime:
-    return appointment_scheduled_dt(appt) + timedelta(minutes=int(appt.grace_minutes))
-
-
 def appointment_completion_dt(appt: AppointmentEntry) -> datetime:
     sched_dt = appointment_scheduled_dt(appt)
     arr_dt = parse_world_timestamp(appt.arrived_at) if appt.arrived_at else None
@@ -94,57 +84,36 @@ def appointment_completion_dt(appt: AppointmentEntry) -> datetime:
     return anchor + timedelta(minutes=int(appt.linger_minutes))
 
 
+def _hold_until_dt(
+    appts: list[AppointmentEntry],
+    appt_id: str,
+    loc: str,
+    eff_end_dt: datetime,
+    target_dt: datetime,
+) -> AppointmentStepOutcome:
+    if eff_end_dt <= target_dt:
+        return AppointmentStepOutcome(
+            action="break",
+            appointments=appts,
+            active_appointment_id=appt_id,
+            cur_clock=eff_end_dt,
+            status="dwelling",
+            waypoints=[loc],
+        )
+    return AppointmentStepOutcome(
+        action="continue",
+        appointments=appts,
+        active_appointment_id=None,
+        cur_clock=target_dt,
+        status="dwelling",
+        waypoints=[loc],
+    )
+
+
 def _format_appt_target_time(sched_dt: datetime, now_dt: datetime) -> str:
     if sched_dt.date() == now_dt.date():
         return format_routine_hhmm(sched_dt.hour, sched_dt.minute)
     return format_world_timestamp(sched_dt)
-
-
-def _format_appt_desc(appt: AppointmentEntry, location_names: Mapping[str, str]) -> str:
-    loc_name = location_names.get(appt.location_id, appt.location_id)
-    if appt.label:
-        return f"'{appt.label}' at {loc_name} ({appt.scheduled_arrival_at})"
-    return f"at {loc_name} ({appt.scheduled_arrival_at})"
-
-
-def _emit_appt_event(
-    events: list[MovementEvent],
-    meta: AppointmentUnitMeta,
-    kind: AppointmentEventKind,
-    from_loc: str,
-    to_loc: str,
-    note: str,
-) -> None:
-    events.append(
-        MovementEvent(
-            unit_kind=meta.unit_kind,
-            unit_id=meta.unit_id,
-            unit_name=meta.unit_name,
-            party_id=meta.party_id,
-            character_id=meta.character_id,
-            kind=kind,
-            from_location_id=from_loc,
-            to_location_id=to_loc,
-            note=note,
-        )
-    )
-
-
-def _emit_missed_appt(
-    events: list[MovementEvent],
-    meta: AppointmentUnitMeta,
-    loc: str,
-    appt: AppointmentEntry,
-    location_names: Mapping[str, str],
-    *,
-    missing_location: bool = False,
-) -> None:
-    note = (
-        f"{meta.unit_name} missed appointment ({appt.scheduled_arrival_at}): target location no longer exists."
-        if missing_location
-        else f"{meta.unit_name} missed appointment {_format_appt_desc(appt, location_names)}."
-    )
-    _emit_appt_event(events, meta, "appointment_missed", loc, appt.location_id, note)
 
 
 def _compute_waypoints_travel_minutes(
@@ -279,6 +248,10 @@ def _select_active_cue_appointment(
     now_dt: datetime,
 ) -> AppointmentEntry | None:
     for appt in appointments:
+        if appt.end_requested_at is not None:
+            continue
+        if appt.status in ("ongoing", "ongoing_partial"):
+            return appt
         if appt.arrived_at is None:
             if now_dt <= appointment_miss_dt(appt):
                 return appt
@@ -339,6 +312,9 @@ def evaluate_appointment_schedule_state(
             blocked_reason=blocked_reason,
             suppress_routine_cues=suppress_routine,
         )
+
+    if appt.status in ("ongoing", "ongoing_partial"):
+        return _cue("none", sched_dep=None, intended_dep=None)
 
     if current_location_id == appt.location_id and not plan.in_transit:
         return _cue(
@@ -421,17 +397,21 @@ def _should_expire_mid_transit(
 def _step_at_appointment_room(
     *,
     appts: list[AppointmentEntry],
+    appt_idx: int = 0,
     loc: str,
     cur_clock: datetime,
     eff_end_dt: datetime,
     meta: AppointmentUnitMeta,
     location_names: Mapping[str, str],
     events: list[MovementEvent],
+    defer_lifecycle_to_pass2: bool = False,
 ) -> AppointmentStepOutcome:
-    appt = appts[0]
+    appt = appts[appt_idx]
     if appt.arrived_at is None:
         appt = appt.model_copy(update={"arrived_at": format_world_timestamp(cur_clock)})
-        appts[0] = appt
+        appts[appt_idx] = appt
+    if defer_lifecycle_to_pass2:
+        return _hold_until_dt(appts, appt.id, loc, eff_end_dt, appointment_end_dt(appt))
     complete_dt = appointment_completion_dt(appt)
     if cur_clock < complete_dt:
         if eff_end_dt < complete_dt:
@@ -465,6 +445,7 @@ def _step_at_appointment_room(
 def _step_blocked_appointment(
     *,
     appts: list[AppointmentEntry],
+    appt_idx: int = 0,
     loc: str,
     miss_dt: datetime,
     eff_end_dt: datetime,
@@ -473,15 +454,20 @@ def _step_blocked_appointment(
     meta: AppointmentUnitMeta,
     location_names: Mapping[str, str],
     events: list[MovementEvent],
+    defer_lifecycle_to_pass2: bool = False,
+    deferred_skip_ids: set[str] | None = None,
 ) -> AppointmentStepOutcome:
-    appt = appts[0]
+    appt = appts[appt_idx]
     if status != "blocked":
         _emit_appt_event(events, meta, "blocked", loc, appt.location_id, f"{meta.unit_name} blocked: no passable route.")
     if eff_end_dt > miss_dt:
-        _emit_missed_appt(events, meta, loc, appt, location_names)
+        if not defer_lifecycle_to_pass2:
+            _emit_missed_appt(events, meta, loc, appt, location_names)
+        elif deferred_skip_ids is not None:
+            deferred_skip_ids.add(appt.id)
         return AppointmentStepOutcome(
             action="continue",
-            appointments=appts[1:],
+            appointments=appts if defer_lifecycle_to_pass2 else appts[1:],
             active_appointment_id=None,
             cur_clock=miss_dt,
             status="dwelling",
@@ -518,24 +504,36 @@ def step_appointment_tick(
     location_names: Mapping[str, str],
     meta: AppointmentUnitMeta,
     events: list[MovementEvent],
+    defer_lifecycle_to_pass2: bool = False,
+    deferred_skip_ids: set[str] | None = None,
 ) -> AppointmentStepOutcome:
     """Evaluate earliest pending appointment at cur_clock; drive arrival, linger, miss, or lookahead."""
     appts = list(appointments)
     if not appts:
         return AppointmentStepOutcome(action="delegate_routine")
-    appt = appts[0]
-    if appt.location_id not in valid_location_ids:
-        _emit_missed_appt(events, meta, loc, appt, location_names, missing_location=True)
-        was_active = active_appointment_id == appt.id
-        return AppointmentStepOutcome(
-            action="continue",
-            appointments=appts[1:],
-            active_appointment_id=None if was_active else active_appointment_id,
-            in_transit=False if was_active else in_transit,
-            leg_elapsed=0.0 if was_active else leg_elapsed,
-            waypoints=[loc] if was_active else list(waypoints),
-            status="dwelling" if status == "blocked" else status,
+    if defer_lifecycle_to_pass2:
+        live_idx, maybe_appt = first_provisionally_live_appt(
+            appts, cur_clock, valid_location_ids, exclude_ids=deferred_skip_ids or ()
         )
+        if live_idx is None or maybe_appt is None:
+            return AppointmentStepOutcome(action="delegate_routine", appointments=appts)
+        appt_idx, appt = live_idx, maybe_appt
+        if appt.status in ("ongoing_partial", "ongoing"):
+            return _hold_until_dt(appts, appt.id, loc, eff_end_dt, appointment_end_dt(appt))
+    else:
+        appt_idx, appt = 0, appts[0]
+        if appt.location_id not in valid_location_ids:
+            _emit_missed_appt(events, meta, loc, appt, location_names, missing_location=True)
+            was_active = active_appointment_id == appt.id
+            return AppointmentStepOutcome(
+                action="continue",
+                appointments=appts[1:],
+                active_appointment_id=None if was_active else active_appointment_id,
+                in_transit=False if was_active else in_transit,
+                leg_elapsed=0.0 if was_active else leg_elapsed,
+                waypoints=[loc] if was_active else list(waypoints),
+                status="dwelling" if status == "blocked" else status,
+            )
 
     sched_dt, miss_dt = appointment_scheduled_dt(appt), appointment_miss_dt(appt)
     if in_transit and active_appointment_id == appt.id and appt.arrived_at is None:
@@ -550,10 +548,13 @@ def step_appointment_tick(
             plan=plan,
             edges=edges,
         ):
-            _emit_missed_appt(events, meta, loc, appt, location_names)
+            if not defer_lifecycle_to_pass2:
+                _emit_missed_appt(events, meta, loc, appt, location_names)
+            elif deferred_skip_ids is not None:
+                deferred_skip_ids.add(appt.id)
             return AppointmentStepOutcome(
                 action="continue",
-                appointments=appts[1:],
+                appointments=appts if defer_lifecycle_to_pass2 else appts[1:],
                 active_appointment_id=None,
                 cur_clock=miss_dt,
                 in_transit=False,
@@ -562,7 +563,7 @@ def step_appointment_tick(
                 status="dwelling",
             )
 
-    if not in_transit and appt.arrived_at is None and cur_clock > miss_dt:
+    if not defer_lifecycle_to_pass2 and not in_transit and appt.arrived_at is None and cur_clock > miss_dt:
         _emit_missed_appt(events, meta, loc, appt, location_names)
         return AppointmentStepOutcome(
             action="continue",
@@ -573,13 +574,70 @@ def step_appointment_tick(
 
     if loc == appt.location_id and not in_transit:
         return _step_at_appointment_room(
-            appts=appts, loc=loc, cur_clock=cur_clock, eff_end_dt=eff_end_dt, meta=meta, location_names=location_names, events=events
+            appts=appts,
+            appt_idx=appt_idx,
+            loc=loc,
+            cur_clock=cur_clock,
+            eff_end_dt=eff_end_dt,
+            meta=meta,
+            location_names=location_names,
+            events=events,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
     if in_transit and active_appointment_id == appt.id:
         return AppointmentStepOutcome(
             action="move_to_goal", goal_location_id=appt.location_id, appointments=appts, active_appointment_id=appt.id
         )
 
+    return _evaluate_appointment_travel_or_hold(
+        appts=appts,
+        appt_idx=appt_idx,
+        appt=appt,
+        sched_dt=sched_dt,
+        miss_dt=miss_dt,
+        has_routine_entries=has_routine_entries,
+        next_routine_location_id=next_routine_location_id,
+        next_routine_dep_dt=next_routine_dep_dt,
+        loc=loc,
+        cur_clock=cur_clock,
+        eff_end_dt=eff_end_dt,
+        in_transit=in_transit,
+        status=status,
+        plan=plan,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        meta=meta,
+        events=events,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+        deferred_skip_ids=deferred_skip_ids,
+    )
+
+
+def _evaluate_appointment_travel_or_hold(
+    *,
+    appts: list[AppointmentEntry],
+    appt_idx: int,
+    appt: AppointmentEntry,
+    sched_dt: datetime,
+    miss_dt: datetime,
+    has_routine_entries: bool,
+    next_routine_location_id: str | None,
+    next_routine_dep_dt: datetime | None,
+    loc: str,
+    cur_clock: datetime,
+    eff_end_dt: datetime,
+    in_transit: bool,
+    status: MovementPlanStatus,
+    plan: MovementPlan,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    meta: AppointmentUnitMeta,
+    events: list[MovementEvent],
+    defer_lifecycle_to_pass2: bool,
+    deferred_skip_ids: set[str] | None = None,
+) -> AppointmentStepOutcome:
     dep_dt, ok, wps, err = evaluate_appointment_departure(
         current_location_id=loc,
         appt=appt,
@@ -592,7 +650,18 @@ def step_appointment_tick(
     if not ok or dep_dt is None:
         if cur_clock >= sched_dt or not has_routine_entries or dep_dt is None:
             return _step_blocked_appointment(
-                appts=appts, loc=loc, miss_dt=miss_dt, eff_end_dt=eff_end_dt, err=err, status=status, meta=meta, location_names=location_names, events=events
+                appts=appts,
+                appt_idx=appt_idx,
+                loc=loc,
+                miss_dt=miss_dt,
+                eff_end_dt=eff_end_dt,
+                err=err,
+                status=status,
+                meta=meta,
+                location_names=location_names,
+                events=events,
+                defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+                deferred_skip_ids=deferred_skip_ids,
             )
         return AppointmentStepOutcome(action="delegate_routine", appointments=appts)
 
@@ -669,57 +738,58 @@ def reconcile_held_plan_appointments(
     location_names: Mapping[str, str],
     valid_location_ids: set[str],
 ) -> tuple[MovementPlan | None, list[MovementEvent]]:
-    """Reconcile appointments for on-scene, route-active, or party-paused plans against loc & clock."""
+    """Compatibility wrapper delegating held/route appointment reconciliation to Pass 2."""
     if plan is None or not plan.appointments:
         return plan, []
     now_dt = parse_world_timestamp(world_timestamp)
     if now_dt is None:
         return plan, []
+    from app.engine.movement.appointment_lifecycle import reconcile_appointment_lifecycles
+    from app.engine.movement.appointment_trace import build_constant_trace
+    from app.schemas.party import PartyRecord
 
-    events: list[MovementEvent] = []
-    remaining: list[AppointmentEntry] = []
-    changed = False
-    for appt in plan.appointments:
-        if appt.location_id not in valid_location_ids:
-            changed = True
-            _emit_missed_appt(events, meta, current_location_id, appt, location_names, missing_location=True)
-            continue
-        miss_dt = appointment_miss_dt(appt)
-        if current_location_id == appt.location_id and not plan.in_transit:
-            if appt.arrived_at is None:
-                if now_dt <= miss_dt:
-                    appt = appt.model_copy(update={"arrived_at": format_world_timestamp(now_dt)})
-                    changed = True
-                else:
-                    changed = True
-                    _emit_missed_appt(events, meta, current_location_id, appt, location_names)
-                    continue
-            if now_dt >= appointment_completion_dt(appt):
-                changed = True
-                _emit_appt_event(
-                    events,
-                    meta,
-                    "appointment_completed",
-                    current_location_id,
-                    current_location_id,
-                    f"{meta.unit_name} completed appointment {_format_appt_desc(appt, location_names)}.",
-                )
-                continue
-            remaining.append(appt)
-            continue
-        if appt.arrived_at is None and now_dt > miss_dt:
-            changed = True
-            _emit_missed_appt(events, meta, current_location_id, appt, location_names)
-            continue
-        remaining.append(appt)
-
-    if not changed:
-        return plan, events
-    if not remaining and not plan.route_stops and not plan.routine_entries:
-        return None, events
-    valid_ids = {a.id for a in remaining}
-    next_active = plan.active_appointment_id if plan.active_appointment_id in valid_ids else None
-    return plan.model_copy(update={"appointments": remaining, "active_appointment_id": next_active}), events
+    if meta.unit_kind == "party":
+        party_list = [
+            PartyRecord(
+                id=meta.unit_id,
+                name=meta.unit_name,
+                location_id=current_location_id,
+                member_ids=[meta.character_id] if meta.character_id else [],
+                movement_plan=plan,
+            )
+        ]
+        char_plans: dict[str, MovementPlan | None] = {}
+        char_locs: dict[str, str] = {}
+    else:
+        cid = meta.character_id or meta.unit_id
+        party_list = []
+        char_plans = {cid: plan}
+        char_locs = {cid: current_location_id}
+    trace = build_constant_trace(
+        None if plan.in_transit else current_location_id,
+        now_dt,
+        now_dt,
+        travel_group=f"{meta.unit_kind}:{meta.unit_id}",
+    )
+    res = reconcile_appointment_lifecycles(
+        parties=party_list,
+        char_plans=char_plans,
+        char_locations=char_locs,
+        character_names={meta.character_id or meta.unit_id: meta.unit_name},
+        unit_traces={(meta.unit_kind, meta.unit_id): trace},
+        player_trace=(),
+        active_character_ids=set(char_locs.keys()),
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        prev_dt=now_dt,
+        new_dt=now_dt,
+    )
+    next_plan = (
+        res.parties[0].movement_plan
+        if meta.unit_kind == "party"
+        else res.char_plans.get(meta.character_id or meta.unit_id)
+    )
+    return next_plan, res.events
 
 
 reconcile_route_appointments_after_tick = reconcile_held_plan_appointments

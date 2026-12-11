@@ -658,6 +658,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Symmetric corroboration gates severe shifts in both directions: uncorroborated severe ruptures soften to mild slights, while unearned reconciliation or strong positive leaps under distrust/grievance soften to eased/mild positive unless backed by an item handover, player-favorable d20 Clean/Critical Success (not contested enemy reactions), explicit restitution/sacrifice phrasing, or a target-scoped costly vow memory.",
       "Public room actions trigger Co-Present Witness Coupling: bystanders in the same room adjust their bonds with you based on what they saw and how allied they are with the target.",
       "Local @Character whispers keep relational shifts strictly between you and that character.",
+      "Standing up an appointment owner (or failing to show up to an Ongoing (partial) meeting) logs an ephemeral memory and fires a deterministic no-show relational event scaled by temperament (deduplicated if Phase 5 already scored an in-scene relational event between that pair).",
     ],
     effectOnPlay: [
       "Strong positive or negative bonds change tone, candor, willingness to share secrets, and whether an NPC accepts /party invitations; Phase 1 also surfaces categorical Trust and Grievance tiers so social persuasion checks scale against hostile or aggrieved NPCs.",
@@ -1250,6 +1251,8 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "daily routine",
       "appointments",
       "one-time appointments",
+      "meeting with",
+      "no-show",
       "departure",
       "excuse self",
       "excused departure",
@@ -1283,16 +1286,16 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
       {
         label: "Layered Schedules (Route > Appointment > Routine)",
-        rangeOrTag: "Weekdays · Dated · Waypoints · Linger",
+        rangeOrTag: "Weekdays · Dated · Attendees · Linger",
         meaning:
-          "Characters and NPC parties combine three priority layers: active manual Routes run first, one-time dated Appointments (YYYY-MM-DD HH:MM, per-appointment linger & grace window) interrupt baseline Routines dynamically when due, and weekday-aware Routines resume automatically afterward (suppressing conflicting Routine stops whose return misses an upcoming appointment).",
+          "Characters and NPC parties combine three priority layers: active manual Routes run first, one-time dated Appointments (YYYY-MM-DD HH:MM, optional 'Meeting with' attendees, 15m+ duration, and grace ≤ duration) interrupt baseline Routines dynamically (starting up to 15 minutes early once co-located), and weekday-aware Routines resume automatically afterward (suppressing conflicting Routine stops whose return misses an upcoming appointment).",
         accent: "amber",
       },
       {
-        label: "Overdue Excused & Opt-In Route Departures",
-        rangeOrTag: "Clock · >= 15m Late · Depart next turn",
+        label: "Appointment Lifecycle & Suspension",
+        rangeOrTag: "Waiting · Ongoing · Ongoing (partial) · Ending…",
         meaning:
-          "Timed Routine stops (or overdue Appointments) pause while chatting until overdue, when unrestrained solo NPCs or NPC-party leaders can choose excuse_self during Phase 3 (while player-party companions receive non-departing personal appointment reminders). Separately, Routes default to Paused (on scene) unless you opt in with 'Depart next turn' (in Schedule Editor or GM Talk proposals): unrestrained on-scene units without Stop-0 linger narrate their farewell and step onto their next hop on the very next turn (or immediately if you leave first), while restrained/incapacitated/invited units safely disarm without leaving. Missing an appointment past its grace window expires it, rolls back mid-transit trips safely, and records a branch-scoped episodic MemoryShard.",
+          "At arrival/co-location, appointments become Ongoing (all attendees present, or solo if none) or Ongoing (partial) (at least one listed attendee present); missing attendees can join mid-meeting to promote Ongoing (partial) to Ongoing. While ongoing, Routines and pre-existing Routes suspend without overdue/late pressure; moving together keeps the meeting alive, while 15+ minutes apart, explicit dialogue wrap-ups, End now, or saving a new Route end it cleanly. Timed Routine stops or Waiting/overdue Appointments still allow excuse_self at >= 15m late (or player-party personal reminders), while Completed/Missed rows archive to branch-scoped appointment history (also carried in .zcc exports).",
         accent: "amber",
       },
       {
@@ -1304,9 +1307,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      "Open any character's Dossier -> Schedule tab (Current | Inventory | Memories | Schedule) or expand an NPC Party in the Party Management modal to manage their one-time Appointments (top section), recurring Routine, and temporary/looping Route in a unified editor with Map Location Picker selection and Today/+1d/+2d quick date chips (Appointments require a parseable YYYY-MM-DD HH:MM world clock).",
+      "Open any character's Dossier -> Schedule tab (Current | Inventory | Memories | Schedule) or expand an NPC Party in the Party Management modal to manage their one-time Appointments (top section), recurring Routine, and temporary/looping Route in a unified editor with Map Location Picker selection, Today/+1d/+2d quick date chips, optional Meeting with chips (Player, NPCs, or NPC parties with reciprocal mirroring toggle), Ongoing/Partial/Ending status badges, and amber End now controls (Appointments require a parseable YYYY-MM-DD HH:MM world clock).",
       "Joining a Player Party or NPC Party preserves and pauses that character's personal Routine, Route, and Appointments without erasing them; stale missed appointments reconcile when the character returns solo, and player-party companions with due personal appointments receive non-departing reminder pressure in cognition.",
       "During New Campaign setup, solo characters can start at the player's hub or any Character Starting Location, while 2+ NPCs can be grouped into starting NPC parties with a leader, optional goal, and (on parseable YYYY-MM-DD HH:MM clocks) a Daily Routine drafted manually or via the Sparkles Magic Wand ('Suggest Routine') across reachable non-secret locations when 2+ reachable locations exist. Characters linked to a clocked world can also store a pre-populated Default Daily Routine (including weekday masks and optional travel/link overrides) in Character Creation/Edit: matching-world campaigns prefill it in Step 3 (masking secret-only stops as ???? while preserving them across edits to visible stops) and offer a pre-checked toggle on mid-campaign character join, while launching in a different world clears the template routine.",
+      "Completed or Missed appointments (including Disbanded-party fallback attendee checks and no-show CARE/memory outcomes) are archived to branch-scoped appointment history rather than lingering in the active editor, while in-app/narrative dialogue can still trigger natural appointment wrap-ups or no-show consequences.",
       "Invited NPCs weigh CARE trust/warmth/grievance, active goals, existing NPC-party ties, and any Social/Persuasion d20 check inside Phase 3 cognition.",
       "If a party splits across rooms—or an NPC-party leader excuses themselves while a follower picks stay_behind—any 2+ cluster remaining together stays an NPC-only party while isolated singletons resume their personal schedules cleanly (and 2-member NPC parties splitting down to 1 transfer any active group route or routine when the survivor had none).",
       "On static stay turns when an overdue (late by 15+ minutes) solo NPC or NPC-party leader on a Routine or due Appointment (no active Route) is unrestrained, Phase 3 cognition unlocks excuse_self so Phase 4 narrates a grounded farewell and Phase 5 steps them onto their next stop without double-advancing.",

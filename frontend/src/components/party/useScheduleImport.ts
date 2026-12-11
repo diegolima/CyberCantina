@@ -100,6 +100,8 @@ export function useScheduleImport({
         source,
         existingAppointments: appointments,
         appointmentId,
+        targetUnitKind: unitKind,
+        targetUnitId: unitId,
       });
       if (result.addedCount > 0) {
         setAppointments(result.appointments);
@@ -107,7 +109,7 @@ export function useScheduleImport({
       setImportNotice(result.notice);
       setErrorMsg(null);
     },
-    [isLocked, appointments, setAppointments, setErrorMsg]
+    [isLocked, appointments, unitKind, unitId, setAppointments, setErrorMsg]
   );
 
   const handleImportRoutine = useCallback(

@@ -11,12 +11,10 @@ import {
   type ScheduleCopySourcePlan,
 } from "../types";
 import {
-  DEFAULT_APPOINTMENT_GRACE_MINUTES,
-  DEFAULT_APPOINTMENT_LINGER_MINUTES,
-  MAX_APPOINTMENT_GRACE_MINUTES,
-  MAX_APPOINTMENT_LINGER_MINUTES,
+  sanitizeImportedAppointment,
+} from "./appointmentAttendeeHelpers";
+import {
   MAX_APPOINTMENTS_PER_UNIT,
-  MIN_APPOINTMENT_GRACE_MINUTES,
   sortAppointments,
 } from "./appointmentHelpers";
 import {
@@ -450,7 +448,12 @@ export function getEligibleAppointmentSources(params: {
     let omittedHiddenOrPastCount = 0;
 
     for (const appt of rawAppts) {
-      if (!isVisibleLocation(appt.location_id, allowedLocationIds) || appt.arrived_at) {
+      if (
+        !isVisibleLocation(appt.location_id, allowedLocationIds) ||
+        appt.arrived_at ||
+        appt.status === "ongoing" ||
+        appt.status === "ongoing_partial"
+      ) {
         omittedHiddenOrPastCount += 1;
         continue;
       }
@@ -509,13 +512,24 @@ export function copyAppointmentsFromSource(params: {
   source: EligibleAppointmentSource;
   existingAppointments: readonly AppointmentEntry[];
   appointmentId?: string;
+  targetUnitKind?: "solo" | "party";
+  targetUnitId?: string;
+  targetPartyMemberIds?: readonly string[];
   nowMs?: number;
 }): {
   appointments: AppointmentEntry[];
   addedCount: number;
   notice: string | null;
 } {
-  const { source, existingAppointments, appointmentId, nowMs } = params;
+  const {
+    source,
+    existingAppointments,
+    appointmentId,
+    targetUnitKind = "solo",
+    targetUnitId = "",
+    targetPartyMemberIds = [],
+    nowMs,
+  } = params;
   const remainingSlots = Math.max(0, MAX_APPOINTMENTS_PER_UNIT - existingAppointments.length);
   const existingKeys = new Set(
     existingAppointments
@@ -544,20 +558,15 @@ export function copyAppointmentsFromSource(params: {
     }
     if (key) existingKeys.add(key);
     importIdSeq += 1;
-    const rawLinger = opt.appointment.linger_minutes ?? DEFAULT_APPOINTMENT_LINGER_MINUTES;
-    const rawGrace = opt.appointment.grace_minutes ?? DEFAULT_APPOINTMENT_GRACE_MINUTES;
-    added.push({
-      id: `appt_imp_${stamp}_${added.length + 1}_${importIdSeq}`,
-      scheduled_arrival_at: key || opt.appointment.scheduled_arrival_at,
-      location_id: opt.appointment.location_id,
-      label: opt.appointment.label?.trim() || null,
-      linger_minutes: Math.max(0, Math.min(MAX_APPOINTMENT_LINGER_MINUTES, Math.round(rawLinger))),
-      grace_minutes: Math.max(
-        MIN_APPOINTMENT_GRACE_MINUTES,
-        Math.min(MAX_APPOINTMENT_GRACE_MINUTES, Math.round(rawGrace))
-      ),
-      arrived_at: null,
-    });
+    added.push(
+      sanitizeImportedAppointment(opt.appointment, {
+        targetUnitKind,
+        targetUnitId,
+        targetPartyMemberIds,
+        freshId: `appt_imp_${stamp}_${added.length + 1}_${importIdSeq}`,
+        canonicalTimestamp: key || opt.appointment.scheduled_arrival_at,
+      })
+    );
   }
 
   const reasons: string[] = [];

@@ -530,6 +530,7 @@ async def persist_and_index_turn_post_clerk(
         extra_character_states=extra_char_states,
         updated_persona_turn_state=ctx.current_player_state,
         claimed_player_items=claimed_player_items,
+        appointment_history_rows=ctx.appointment_history_rows or None,
     )
 
     await _index_turn_vectors_and_chunks(

@@ -11,10 +11,8 @@ import type {
   PartyRecord,
   WorldPromptContext,
 } from "../../../types";
-import {
-  buildUnitMovementOverlays,
-  formatTransitStatusLabel,
-} from "../../../utils/movementHelpers";
+import { evaluateClockPlanDisplay, formatAppointmentStatusLabel } from "../../../utils/appointmentHelpers";
+import { buildUnitMovementOverlays } from "../../../utils/movementHelpers";
 import {
   formatDistanceCompact,
   formatTravelDuration,
@@ -291,25 +289,25 @@ export const LocationInspectorFooterSections: React.FC<
                 <div key={`${ov.unitKind}-${ov.unitId}`} style={{ fontSize: "0.72rem", color: "var(--text-secondary)", marginBottom: 4 }}>
                   <div>
                     • <strong>{ov.unitLabel}</strong> ({ov.unitKind}):{" "}
-                    {formatTransitStatusLabel(
-                      ov.plan,
-                      locNameMap,
-                      undefined,
-                      worldTimestamp,
-                      ov.currentLocationId,
-                      allEdges
-                    )}
+                    {evaluateClockPlanDisplay({
+                      plan: ov.plan,
+                      currentLocationId: ov.currentLocationId,
+                      worldTimestamp: worldTimestamp ?? null,
+                      edges: allEdges,
+                      locNameById: locNameMap,
+                    }).statusLabel}
                   </div>
-                  {ov.plan.mode === "routine" && (ov.plan.appointments?.length ?? 0) > 0 && (
+                  {(ov.plan.mode === "routine" || ov.plan.route_suspended_by_appointment_id) && (ov.plan.appointments?.length ?? 0) > 0 && (
                     <div className="routine-stop-chips" style={{ marginTop: 2, paddingLeft: 10 }}>
                       {(ov.plan.appointments ?? []).map((appt, idx) => (
                         <span
                           key={appt.id || `appt-${idx}`}
-                          className={`routine-stop-chip${appt.id === ov.plan.active_appointment_id ? " routine-stop-chip--active" : ""}`}
+                          className={`routine-stop-chip${appt.id === ov.plan.active_appointment_id || appt.status === "ongoing" || appt.status === "ongoing_partial" ? " routine-stop-chip--active" : ""}`}
                         >
                           {appt.scheduled_arrival_at}{" "}
                           {locNameMap[appt.location_id] || appt.location_id}
                           {appt.label ? ` (${appt.label})` : ""}
+                          {appt.status && appt.status !== "pending" ? ` · ${formatAppointmentStatusLabel(appt, worldTimestamp).label}` : ""}
                         </span>
                       ))}
                     </div>

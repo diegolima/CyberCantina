@@ -352,6 +352,10 @@ class TurnsEpisodesRollbackMixin:
                 f"DELETE FROM campaign_lore_tombstones WHERE campaign_id = ? AND turn_id IN ({placeholders})",
                 [campaign_id, *batch],
             )
+            conn.execute(
+                f"DELETE FROM campaign_appointment_history WHERE campaign_id = ? AND created_at_turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
 
         # Phase 2: Delete turn_nodes (ON DELETE CASCADE removes snapshots, states, chunks, gm_chat)
         for batch in batches:

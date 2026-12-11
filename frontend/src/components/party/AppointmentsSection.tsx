@@ -1,6 +1,16 @@
 import React, { useMemo, useState } from "react";
 import { CalendarCheck, Lock, MapPin, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
-import type { AppointmentEntry, LocationNode } from "../../types";
+import type {
+  AppointmentEntry,
+  CharacterRecord,
+  LocationNode,
+  PartyRecord,
+} from "../../types";
+import {
+  findOverlappingAppointmentIndexes,
+  hasAnyNpcOrPartyAttendee,
+  isAppointmentOngoing,
+} from "../../utils/appointmentAttendeeHelpers";
 import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
 import {
   DEFAULT_APPOINTMENT_GRACE_MINUTES,
@@ -26,19 +36,27 @@ import {
 } from "../../utils/appointmentHelpers";
 
 import type { EligibleAppointmentSource } from "../../utils/scheduleImportHelpers";
+import { AppointmentAttendeesPicker } from "./AppointmentAttendeesPicker";
 import { ScheduleImportPopover } from "./ScheduleImportPopover";
 
 export interface AppointmentsSectionProps {
+  unitKind?: "party" | "solo";
+  unitId?: string;
   unitLabel: string;
   appointments: AppointmentEntry[];
   activeAppointmentId?: string | null;
   worldTimestamp?: string | null;
   clockParseable: boolean;
   locations: LocationNode[];
+  participants?: readonly CharacterRecord[];
+  parties?: readonly PartyRecord[];
+  personaName?: string | null;
+  mirrorToAttendees?: boolean;
   isLocked?: boolean;
   draftMode?: boolean;
   compact?: boolean;
   hasSecretRedacted?: boolean;
+  endingAppointmentId?: string | null;
   importSources?: readonly EligibleAppointmentSource[];
   totalImportableCount?: number;
   onImportAppointment?: (
@@ -46,29 +64,41 @@ export interface AppointmentsSectionProps {
     appointmentId?: string
   ) => void;
   onChangeAppointments: (next: AppointmentEntry[]) => void;
+  onToggleMirrorToAttendees?: (next: boolean) => void;
+  onEndAppointmentNow?: (appointmentId: string) => void | Promise<void>;
   onClearAppointments?: () => void;
   onPickLocation?: (initialLocId: string, onSelect: (locId: string) => void) => void;
 }
 
 export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
+  unitKind = "solo",
+  unitId = "",
   unitLabel,
   appointments,
   activeAppointmentId = null,
   worldTimestamp = null,
   clockParseable,
   locations,
+  participants = [],
+  parties = [],
+  personaName = null,
+  mirrorToAttendees = true,
   isLocked = false,
   draftMode = false,
   compact = false,
   hasSecretRedacted = false,
+  endingAppointmentId = null,
   importSources = [],
   totalImportableCount = 0,
   onImportAppointment,
   onChangeAppointments,
+  onToggleMirrorToAttendees,
+  onEndAppointmentNow,
   onClearAppointments,
   onPickLocation,
 }) => {
   const [importOpen, setImportOpen] = useState(false);
+  const [confirmEndRowKey, setConfirmEndRowKey] = useState<string | null>(null);
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
     for (const l of locations) map[l.id] = l.name;
@@ -78,10 +108,13 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
   const [expandedAdvancedIds, setExpandedAdvancedIds] = useState<Record<string, boolean>>({});
   const [graceDrafts, setGraceDrafts] = useState<Record<string, string>>({});
   const duplicateIndexes = findDuplicateAppointmentIndexes(appointments);
+  const overlapIndexes = findOverlappingAppointmentIndexes(appointments);
   const pastIndexes = draftMode
     ? new Set<number>()
     : findPastAppointmentIndexes(appointments, worldTimestamp);
   const validationError = getAppointmentValidationError(appointments, worldTimestamp, draftMode);
+  const showMirrorToggle =
+    Boolean(onToggleMirrorToAttendees) && hasAnyNpcOrPartyAttendee(appointments);
 
   const toggleRowAdvanced = (rowKey: string) => {
     setExpandedAdvancedIds((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
@@ -226,6 +259,12 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                         <Lock size={11} />
                         <span>Secret Venue · {appt.scheduled_arrival_at}</span>
                       </span>
+                      {appt.meeting_with_hidden && (
+                        <span className="appointment-attendees-hidden-badge">
+                          <Lock size={11} aria-hidden="true" />
+                          <span>Attendees hidden in Player Mode</span>
+                        </span>
+                      )}
                       <span className="appointment-status-pill appointment-status-pill--upcoming">
                         Hidden in Player Mode
                       </span>
@@ -234,8 +273,12 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                 }
 
                 const { date, time } = splitAppointmentTimestamp(appt.scheduled_arrival_at);
-                const isDupe = duplicateIndexes.has(idx);
-                const isPast = pastIndexes.has(idx);
+                const isOngoing = isAppointmentOngoing(appt);
+                const isEnded = Boolean(appt.end_requested_at);
+                const rowFieldsLocked = isLocked || isOngoing;
+                const isDupe = !isOngoing && !isEnded && duplicateIndexes.has(idx);
+                const isOverlap = !isOngoing && !isEnded && overlapIndexes.has(idx);
+                const isPast = !isOngoing && !isEnded && pastIndexes.has(idx);
                 const statusInfo = formatAppointmentStatusLabel(
                   appt,
                   worldTimestamp,
@@ -247,11 +290,12 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                 const rowKey = appt.id || `appt-${idx}`;
                 const isAdvOpen = Boolean(expandedAdvancedIds[rowKey]);
                 const { endTime, crossesMidnight } = computeAppointmentEndTime(time, lingerVal);
+                const isConfirmingEnd = confirmEndRowKey === rowKey;
 
                 return (
                   <div
                     key={rowKey}
-                    className={`appointment-row${isDupe || isPast ? " appointment-row--invalid" : ""}`}
+                    className={`appointment-row${isDupe || isOverlap || isPast ? " appointment-row--invalid" : ""}${isOngoing ? " appointment-row--ongoing" : ""}`}
                   >
                     <div className="appointment-row-top">
                       <input
@@ -259,7 +303,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                         aria-label={`Appointment ${idx + 1} date`}
                         className="field-input appointment-date-input"
                         value={date}
-                        disabled={isLocked}
+                        disabled={rowFieldsLocked}
                         onChange={(e) =>
                           updateRow(idx, {
                             scheduled_arrival_at: joinAppointmentTimestamp(e.target.value, time),
@@ -274,7 +318,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                           title="Start time"
                           className="field-input appointment-time-input"
                           value={time}
-                          disabled={isLocked}
+                          disabled={rowFieldsLocked}
                           onChange={(e) =>
                             updateRow(idx, {
                               scheduled_arrival_at: joinAppointmentTimestamp(date, e.target.value),
@@ -290,7 +334,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                           title={is24hLinger ? "24h linger active (disable 24h linger to set custom end time)" : "End time"}
                           className="field-input appointment-time-input"
                           value={endTime}
-                          disabled={isLocked || is24hLinger}
+                          disabled={rowFieldsLocked || is24hLinger}
                           onChange={(e) => {
                             const nextLinger = computeLingerFromTimeRange(time, e.target.value);
                             if (nextLinger !== null) {
@@ -314,7 +358,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                           className="schedule-dest-btn appointment-location-btn"
                           aria-label={`Appointment ${idx + 1} location`}
                           title="Pick destination on map"
-                          disabled={isLocked || locations.length === 0}
+                          disabled={rowFieldsLocked || locations.length === 0}
                           onClick={() =>
                             onPickLocation(appt.location_id || locations[0]?.id || "", (locId) =>
                               updateRow(idx, { location_id: locId })
@@ -329,7 +373,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                           aria-label={`Appointment ${idx + 1} location`}
                           className="field-select appointment-location-select"
                           value={appt.location_id}
-                          disabled={isLocked}
+                          disabled={rowFieldsLocked}
                           onChange={(e) => updateRow(idx, { location_id: e.target.value })}
                         >
                           {!locations.some((l) => l.id === appt.location_id) && appt.location_id && (
@@ -345,13 +389,39 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
 
                       <span
                         className={`appointment-status-pill appointment-status-pill--${
-                          isDupe || isPast ? "overdue" : statusInfo.tone
+                          isDupe || isOverlap || isPast ? "overdue" : statusInfo.tone
                         }`}
                       >
-                        {isDupe ? "Duplicate time" : isPast ? "Past time" : statusInfo.label}
+                        {isDupe
+                          ? "Duplicate time"
+                          : isOverlap
+                          ? "Overlaps"
+                          : isPast
+                          ? "Past time"
+                          : statusInfo.label}
                       </span>
 
                       <div className="appointment-row-actions">
+                        {isOngoing && !isEnded && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-amber appointment-end-now-btn"
+                            disabled={isLocked || endingAppointmentId === appt.id}
+                            title="End this meeting immediately while preserving any underlying Route or Routine"
+                            onClick={() => {
+                              if (onEndAppointmentNow && appt.id) {
+                                void onEndAppointmentNow(appt.id);
+                              } else {
+                                updateRow(idx, {
+                                  end_requested_at: worldTimestamp || "now",
+                                  end_request_reason: "manual_end",
+                                });
+                              }
+                            }}
+                          >
+                            End now
+                          </button>
+                        )}
                         <button
                           type="button"
                           className={`icon-btn-sm appointment-advanced-toggle-btn${
@@ -368,13 +438,65 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                           type="button"
                           className="icon-btn-sm schedule-row-delete-btn appointment-delete-btn"
                           aria-label={`Delete appointment ${idx + 1}`}
+                          title={
+                            isOngoing && !isEnded
+                              ? "End this active meeting"
+                              : appt.group_id
+                              ? "Linked meeting — deleting affects all mirrored schedules"
+                              : "Delete appointment"
+                          }
                           disabled={isLocked}
-                          onClick={() => removeRow(idx)}
+                          onClick={() => {
+                            if (isOngoing && !isEnded) {
+                              setConfirmEndRowKey(rowKey);
+                            } else {
+                              removeRow(idx);
+                            }
+                          }}
                         >
                           <Trash2 size={12} />
                         </button>
                       </div>
                     </div>
+
+                    {isOngoing && (
+                      <div className="appointment-locked-notice">
+                        <Lock size={11} aria-hidden="true" />
+                        <span>Ongoing meeting — time, venue, attendees, duration, and grace are locked (label editable).</span>
+                      </div>
+                    )}
+
+                    {isConfirmingEnd && (
+                      <div className="appointment-end-confirm" role="alertdialog" aria-label="Confirm end ongoing meeting">
+                        <span>End this meeting now?{appt.group_id ? " (Also ends linked attendees' copies.)" : ""}</span>
+                        <div className="appointment-end-confirm-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary"
+                            onClick={() => setConfirmEndRowKey(null)}
+                          >
+                            Keep running
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-amber"
+                            onClick={() => {
+                              setConfirmEndRowKey(null);
+                              if (onEndAppointmentNow && appt.id) {
+                                void onEndAppointmentNow(appt.id);
+                              } else {
+                                updateRow(idx, {
+                                  end_requested_at: worldTimestamp || "now",
+                                  end_request_reason: "manual_end",
+                                });
+                              }
+                            }}
+                          >
+                            End meeting
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {isAdvOpen && (
                       <div className="appointment-row-advanced">
@@ -388,7 +510,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                             max={MAX_APPOINTMENT_GRACE_MINUTES}
                             step={5}
                             value={graceDrafts[rowKey] ?? String(graceVal)}
-                            disabled={isLocked}
+                            disabled={rowFieldsLocked}
                             onChange={(e) => {
                               const { draft, committedMinutes } = resolveGraceDraftChange(
                                 e.target.value
@@ -422,7 +544,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                             type="checkbox"
                             aria-label={`Appointment ${idx + 1} 24h linger`}
                             checked={is24hLinger}
-                            disabled={isLocked}
+                            disabled={rowFieldsLocked}
                             onChange={(e) =>
                               updateRow(idx, {
                                 linger_minutes: e.target.checked
@@ -433,6 +555,25 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                           />
                           <span>24h linger</span>
                         </label>
+                      </div>
+                    )}
+
+                    <AppointmentAttendeesPicker
+                      attendees={appt.meeting_with ?? []}
+                      unitKind={unitKind}
+                      unitId={unitId}
+                      participants={participants}
+                      parties={parties}
+                      personaName={personaName}
+                      disabled={rowFieldsLocked}
+                      hiddenInPlayerMode={Boolean(appt.meeting_with_hidden)}
+                      ariaLabel={`Appointment ${idx + 1}`}
+                      onChange={(nextMw) => updateRow(idx, { meeting_with: nextMw })}
+                    />
+
+                    {appt.group_id && (
+                      <div className="appointment-group-hint">
+                        <span>Linked meeting — deleting affects all mirrored schedules.</span>
                       </div>
                     )}
 
@@ -449,7 +590,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                                 className={`appointment-quick-date-btn${
                                   date === targetDate ? " appointment-quick-date-btn--active" : ""
                                 }`}
-                                disabled={isLocked}
+                                disabled={rowFieldsLocked}
                                 onClick={() =>
                                   updateRow(idx, {
                                     scheduled_arrival_at: joinAppointmentTimestamp(targetDate, time),
@@ -478,6 +619,18 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                 );
               })}
             </div>
+          )}
+
+          {showMirrorToggle && (
+            <label className="appointment-mirror-toggle">
+              <input
+                type="checkbox"
+                checked={mirrorToAttendees}
+                disabled={isLocked}
+                onChange={(e) => onToggleMirrorToAttendees?.(e.target.checked)}
+              />
+              <span>Mirror onto attendees&apos; schedules</span>
+            </label>
           )}
 
           {validationError && (

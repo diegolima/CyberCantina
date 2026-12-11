@@ -591,7 +591,7 @@ class CampaignsMixin:
             if target_loc_id == active_loc_id:
                 raise ValueError("Off-screen movement plans cannot be assigned when placing a character in the current room.")
             built_plan = self._validate_and_build_movement_plan_from_spec(
-                world=world, leaf_turn=leaf_turn, unlock_lore=unlock_lore, unit_location_id=target_loc_id, spec=movement_plan_spec,
+                world=world, leaf_turn=leaf_turn, unlock_lore=unlock_lore, unit_location_id=target_loc_id, spec=movement_plan_spec, owner_id=char.id,
             )
         elif apply_default_routine:
             built_plan = build_joined_character_default_routine_plan(

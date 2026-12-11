@@ -123,10 +123,12 @@ class MovementPlanUpdateRequest(BaseModel):
     known_secret_links: list[MovementLinkOverride] | None = Field(default=None, max_length=64)
     bypass_blocked_links: list[MovementLinkOverride] | None = Field(default=None, max_length=64)
     depart_next_turn: bool | None = None
+    mirror_to_attendees: bool = True
+    end_appointment_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def _validate_routine_mode(self) -> MovementPlanUpdateRequest:
-        if self.clear:
+        if self.clear or self.end_appointment_id:
             return self
         if self.routine_entries:
             self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
@@ -162,6 +164,8 @@ class MovementPlanUpdateRequest(BaseModel):
             "known_secret_links": self.known_secret_links,
             "bypass_blocked_links": self.bypass_blocked_links,
             "depart_next_turn": self.depart_next_turn,
+            "mirror_to_attendees": self.mirror_to_attendees,
+            "end_appointment_id": self.end_appointment_id,
         }
 
 

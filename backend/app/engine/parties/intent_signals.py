@@ -8,6 +8,7 @@ import re
 from app.engine.movement import (
     RoutineCueState,
     evaluate_routine_schedule_state,
+    has_live_ongoing_appointment,
     parse_routine_world_timestamp,
 )
 from app.schemas.character import CharacterStateSnapshot
@@ -76,6 +77,7 @@ def is_unit_eligible_for_excused_departure(
         or plan.mode != "routine"
         or plan.in_transit
         or is_plan_paused_in_party(plan)
+        or has_live_ongoing_appointment(plan)
         or (not plan.routine_entries and not plan.appointments)
         or not world_timestamp
         or parse_routine_world_timestamp(world_timestamp) is None

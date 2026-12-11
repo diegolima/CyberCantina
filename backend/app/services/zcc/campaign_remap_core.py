@@ -87,6 +87,60 @@ def _remap_id(val: Any, id_remap: dict[str, str]) -> Any:
     return id_remap.get(val, val)
 
 
+def _remap_attendance_key_list(raw_keys: Any, id_remap: dict[str, str]) -> list[str]:
+    if not isinstance(raw_keys, list):
+        return []
+    out: list[str] = []
+    for k in raw_keys:
+        if not isinstance(k, str) or not k:
+            continue
+        if k.startswith("character:"):
+            raw_cid = k[len("character:") :]
+            mapped = id_remap.get(raw_cid)
+            if mapped:
+                out.append(f"character:{mapped}")
+        else:
+            out.append(k)
+    return out
+
+
+def _remap_appointment_dict(appt: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any] | None:
+    raw_loc = str(appt.get("location_id") or "").strip()
+    if not raw_loc or raw_loc not in id_remap:
+        return None
+    a_copy = dict(appt)
+    a_copy["location_id"] = id_remap[raw_loc]
+    if isinstance(a_copy.get("meeting_with"), list):
+        remapped_mw: list[dict[str, Any]] = []
+        for att in a_copy["meeting_with"]:
+            if not isinstance(att, dict):
+                continue
+            kind = att.get("kind")
+            att_copy = dict(att)
+            if kind == "player":
+                att_copy["id"] = "user"
+                att_copy["fallback_member_ids"] = []
+                remapped_mw.append(att_copy)
+            elif kind == "party":
+                raw_fbs = att_copy.get("fallback_member_ids")
+                if isinstance(raw_fbs, list):
+                    att_copy["fallback_member_ids"] = [
+                        fb if fb == "user" else id_remap[fb]
+                        for fb in raw_fbs
+                        if isinstance(fb, str) and (fb == "user" or fb in id_remap)
+                    ]
+                remapped_mw.append(att_copy)
+            elif kind == "character":
+                raw_cid = str(att_copy.get("id") or "")
+                if raw_cid in id_remap:
+                    att_copy["id"] = id_remap[raw_cid]
+                    remapped_mw.append(att_copy)
+        a_copy["meeting_with"] = remapped_mw
+    if isinstance(a_copy.get("attended_ids"), list):
+        a_copy["attended_ids"] = _remap_attendance_key_list(a_copy["attended_ids"], id_remap)
+    return a_copy
+
+
 def _remap_movement_plan_dict(
     plan: dict[str, Any], id_remap: dict[str, str]
 ) -> dict[str, Any] | None:
@@ -141,11 +195,9 @@ def _remap_movement_plan_dict(
         for appt in mp_copy["appointments"]:
             if not isinstance(appt, dict):
                 continue
-            raw_loc = str(appt.get("location_id") or "").strip()
-            if not raw_loc or raw_loc not in id_remap:
+            a_copy = _remap_appointment_dict(appt, id_remap)
+            if a_copy is None:
                 continue
-            a_copy = dict(appt)
-            a_copy["location_id"] = id_remap[raw_loc]
             remapped_appointments.append(a_copy)
             if a_copy.get("id"):
                 valid_appointment_ids.add(str(a_copy["id"]))
@@ -162,6 +214,9 @@ def _remap_movement_plan_dict(
             mp_copy["leg_elapsed_minutes"] = 0.0
             mp_copy["dwell_remaining_minutes"] = 0.0
             mp_copy["waypoints"] = []
+    susp_appt_id = mp_copy.get("route_suspended_by_appointment_id")
+    if susp_appt_id and str(susp_appt_id) not in valid_appointment_ids:
+        mp_copy["route_suspended_by_appointment_id"] = None
 
     has_any_route = bool(remapped_stops or mp_copy.get("target_location_ids"))
     if not has_any_route and not remapped_entries and not remapped_appointments:
@@ -424,6 +479,36 @@ def _remap_dict_keys_json(raw_json: Any, id_remap: dict[str, str]) -> str:
     if not isinstance(parsed, dict):
         return json.dumps(parsed)
     remapped = {str(_remap_id(k, id_remap)): v for k, v in parsed.items()}
+    return json.dumps(remapped)
+
+
+def _remap_attendance_keys_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "[]"
+    else:
+        parsed = raw_json
+    return json.dumps(_remap_attendance_key_list(parsed, id_remap))
+
+
+def _remap_appointment_json_str(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "{}"
+    else:
+        parsed = raw_json
+    if not isinstance(parsed, dict):
+        return "{}"
+    remapped = _remap_appointment_dict(parsed, id_remap)
+    if remapped is None:
+        fallback = dict(parsed)
+        if isinstance(fallback.get("location_id"), str) and fallback["location_id"]:
+            fallback["location_id"] = _remap_id(fallback["location_id"], id_remap)
+        return json.dumps(fallback)
     return json.dumps(remapped)
 
 

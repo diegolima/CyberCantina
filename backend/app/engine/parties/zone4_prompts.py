@@ -9,6 +9,7 @@ from app.engine.movement import RoutineCueState
 from app.engine.parties.appointment_cues import (
     _format_player_party_appointment_reminder,
     _format_routine_schedule_cue_line,
+    format_active_appointment_cue_line,
 )
 from app.engine.parties.lifecycle import (
     _is_character_excuse_suppressed_by_turn,
@@ -418,13 +419,26 @@ def _render_zone4_schedule_pressure_block(
     world_edges: Sequence[LocationEdge],
     location_names: Mapping[str, str] | None,
     non_secret_reachable_location_ids: set[str] | None,
+    character_name_map: Mapping[str, str] | None = None,
+    player_label: str = "the player",
 ) -> str | None:
     sched_lines: list[str] = []
     party_member_ids = {m for p in active_parties for m in p.member_ids}
+    party_names = {p.id: p.name or "Group" for p in active_parties}
     for p in co_located_parties:
         if USER_PARTY_MEMBER_ID in p.member_ids or p.id in departing_party_ids:
             continue
-        p_cue = _format_routine_schedule_cue_line(
+        p_cue = format_active_appointment_cue_line(
+            p.movement_plan,
+            current_location_id=p.location_id,
+            world_timestamp=world_timestamp,
+            location_names=location_names,
+            non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            character_name_map=character_name_map,
+            party_name_map=party_names,
+            player_label=player_label,
+            subject_prefix=f"Group '{p.name or 'Group'}' meeting:",
+        ) or _format_routine_schedule_cue_line(
             p.movement_plan,
             current_location_id=p.location_id,
             world_timestamp=world_timestamp,
@@ -456,6 +470,9 @@ def _render_zone4_schedule_pressure_block(
                     location_names=location_names,
                     non_secret_reachable_location_ids=non_secret_reachable_location_ids,
                     subject_prefix=f"{ch.name}'s personal appointment reminder (traveling in party):",
+                    character_name_map=character_name_map,
+                    party_name_map=party_names,
+                    player_label=player_label,
                 )
                 if rem:
                     sched_lines.append(
@@ -466,7 +483,17 @@ def _render_zone4_schedule_pressure_block(
                 continue
             if st.current_location_id != active_location_id:
                 continue
-            s_cue = _format_routine_schedule_cue_line(
+            s_cue = format_active_appointment_cue_line(
+                st.movement_plan,
+                current_location_id=st.current_location_id,
+                world_timestamp=world_timestamp,
+                location_names=location_names,
+                non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+                character_name_map=character_name_map,
+                party_name_map=party_names,
+                player_label=player_label,
+                subject_prefix=f"{ch.name}'s meeting:",
+            ) or _format_routine_schedule_cue_line(
                 st.movement_plan,
                 current_location_id=st.current_location_id,
                 world_timestamp=world_timestamp,
@@ -572,6 +599,8 @@ def render_zone4_party_and_movement_blocks(
         world_edges=world_edges,
         location_names=location_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        character_name_map=names,
+        player_label=player_label,
     )
     if pressure_block:
         blocks.append(pressure_block)

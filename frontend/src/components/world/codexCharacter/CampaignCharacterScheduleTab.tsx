@@ -23,6 +23,8 @@ export interface CodexCharacterScheduleContext {
   revealedEdgeIds: string[];
   visitedLocationIds: string[];
   parties: PartyRecord[];
+  participants?: readonly CharacterRecord[];
+  personaName?: string | null;
   worldTimestamp: string | null;
   activeLocationId?: string;
   copySources?: ScheduleCopySource[];
@@ -169,6 +171,9 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         unlockLore={unlockLore}
         isLocked={isMutatingLocked}
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}
+        participants={scheduleContext?.participants}
+        parties={scheduleContext?.parties}
+        personaName={scheduleContext?.personaName}
         copySources={scheduleContext?.copySources}
         warningBanner={warningBanner}
         saveHandleRef={scheduleSaveRef}

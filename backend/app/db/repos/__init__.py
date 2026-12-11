@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.db.repos.appointment_history import AppointmentHistoryMixin
 from app.db.repos.auth_users import AuthUsersMixin
 from app.db.repos.base import (
     CharacterAlreadyInBranchError,
@@ -63,7 +64,7 @@ from app.db.repos.worlds import (
 )
 
 __all__ = [
-    "AuthUsersMixin", "CampaignEdgesMixin", "CampaignItemsMixin",
+    "AppointmentHistoryMixin", "AuthUsersMixin", "CampaignEdgesMixin", "CampaignItemsMixin",
     "CampaignLoreEntriesMixin", "CampaignLoreItemsMixin", "CampaignLoreMixin",
     "CampaignMapOpsMixin", "CampaignMapUpdateMixin", "CampaignOverridesMixin",
     "CampaignPartiesMixin", "CampaignPersonaItemsMixin", "CampaignPropsMixin", "CampaignSpatialHydrationMixin",

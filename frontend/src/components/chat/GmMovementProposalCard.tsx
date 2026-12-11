@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type {
   AppointmentEntry,
+  CharacterRecord,
   CharacterStateSnapshot,
   GmMovementPlanAction,
   GmMovementPlanProposalDraft,
@@ -63,6 +64,8 @@ export interface GmMovementProposalCardProps {
   worldTimestamp?: string | null;
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
+  participants?: readonly CharacterRecord[];
+  personaName?: string | null;
   defaultExpanded?: boolean;
   isBusy?: boolean;
   error?: string | null;
@@ -82,6 +85,8 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   worldTimestamp,
   parties = EMPTY_PARTIES,
   characterStates = EMPTY_STATES,
+  participants,
+  personaName = null,
   defaultExpanded = false,
   isBusy = false,
   error = null,
@@ -109,6 +114,9 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   const [appointments, setAppointments] = useState<AppointmentEntry[]>(
     () => sortAppointments(proposal.draft.appointments ?? [])
   );
+  const [mirrorToAttendees, setMirrorToAttendees] = useState<boolean>(
+    () => proposal.draft.mirror_to_attendees ?? true
+  );
   const [loop, setLoop] = useState<boolean>(Boolean(proposal.draft.loop));
   const [departNextTurn, setDepartNextTurn] = useState<boolean>(
     Boolean(proposal.draft.depart_next_turn)
@@ -133,6 +141,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
     setRouteStops(hydrateRouteStops(proposal.draft));
     setRoutineEntries(proposal.draft.routine_entries ?? []);
     setAppointments(sortAppointments(proposal.draft.appointments ?? []));
+    setMirrorToAttendees(proposal.draft.mirror_to_attendees ?? true);
     setLoop(Boolean(proposal.draft.loop));
     setDepartNextTurn(Boolean(proposal.draft.depart_next_turn));
     setDwellMinutes(String(proposal.draft.dwell_minutes ?? 0));
@@ -377,6 +386,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
       route_stops: cleanedStops,
       routine_entries: cleanedRoutine,
       appointments: cleanedAppointments,
+      mirror_to_attendees: mirrorToAttendees,
       loop: cleanedStops.length > 0 ? loop : false,
       dwell_minutes: cleanedStops[0]?.linger_minutes ?? clampedDwell,
       depart_next_turn:
@@ -516,11 +526,18 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
         <div className="gm-movement-clock-sections">
           {(appointments.length > 0 || routineEntries.length === 0) && (
             <GmAppointmentsProposalSection
+              unitKind={proposal.draft.unit_kind === "party" ? "party" : "solo"}
+              unitId={proposal.draft.unit_id}
               unitLabel={proposal.draft.unit_name}
               appointments={appointments}
               worldTimestamp={worldTimestamp}
               clockParseable={clockParseable}
               locations={allowedLocations}
+              participants={participants}
+              parties={parties}
+              personaName={personaName}
+              mirrorToAttendees={mirrorToAttendees}
+              onToggleMirrorToAttendees={setMirrorToAttendees}
               isBusy={isBusy}
               hasSecretRedacted={isHiddenRedacted}
               onChangeAppointments={(next) => {

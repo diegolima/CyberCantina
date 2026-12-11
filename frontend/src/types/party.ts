@@ -33,6 +33,10 @@ export type MovementEventKind =
   | "arrived_at_player_location"
   | "excused_departure"
   | "route_departure"
+  | "appointment_started"
+  | "appointment_partial_started"
+  | "appointment_promoted"
+  | "appointment_ended_early"
   | "appointment_completed"
   | "appointment_missed"
   | "auto_extracted_routine"
@@ -53,6 +57,19 @@ export interface RoutineEntry {
   days_of_week?: number[] | null;
 }
 
+export type AppointmentAttendeeKind = "player" | "character" | "party";
+export type AppointmentStatus = "pending" | "ongoing_partial" | "ongoing";
+export type AppointmentEndRequestReason =
+  | "explicit_end"
+  | "manual_end"
+  | "route_override";
+
+export interface AppointmentAttendee {
+  kind: AppointmentAttendeeKind;
+  id: string;
+  fallback_member_ids?: string[];
+}
+
 export interface AppointmentEntry {
   id: string;
   scheduled_arrival_at: string;
@@ -60,7 +77,16 @@ export interface AppointmentEntry {
   label?: string | null;
   linger_minutes?: number;
   grace_minutes?: number;
+  meeting_with?: AppointmentAttendee[];
+  status?: AppointmentStatus;
+  group_id?: string | null;
   arrived_at?: string | null;
+  started_at?: string | null;
+  attended_ids?: string[];
+  separated_since_at?: string | null;
+  end_requested_at?: string | null;
+  end_request_reason?: AppointmentEndRequestReason | null;
+  meeting_with_hidden?: boolean;
 }
 
 export interface RouteStop {
@@ -94,6 +120,7 @@ export interface MovementPlan {
   routine_entries?: RoutineEntry[];
   appointments?: AppointmentEntry[];
   active_appointment_id?: string | null;
+  route_suspended_by_appointment_id?: string | null;
   status: MovementPlanStatus;
   status_reason?: string | null;
   target_index: number;
@@ -141,6 +168,8 @@ export interface MovementPlanUpdatePayload {
   known_secret_links?: MovementLinkOverride[];
   bypass_blocked_links?: MovementLinkOverride[];
   depart_next_turn?: boolean;
+  mirror_to_attendees?: boolean;
+  end_appointment_id?: string | null;
 }
 
 export interface PartyRecord {

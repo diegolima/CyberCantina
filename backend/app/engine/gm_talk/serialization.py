@@ -14,6 +14,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _lore_badge,
     _visible_location_exits_for_gm,
 )
+from app.engine.movement import has_live_ongoing_appointment
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.gm import GmMentionRef, GmSourceRef
 from app.schemas.party import is_plan_paused_in_party
@@ -74,8 +75,8 @@ def _format_movement_plan_summary(
             return f"In transit -> {vis.loc_by_id[nxt_id].name}"
         return "In transit"
 
+    appts = list(getattr(mp, "appointments", ()) or ())
     if mp.mode == "routine":
-        appts = list(getattr(mp, "appointments", ()) or ())
         if vis.unlock_lore:
             stops_str = ", ".join(
                 f"{e.target_time} {vis.loc_by_id[e.location_id].name if e.location_id in vis.loc_by_id else e.location_id}"
@@ -85,24 +86,27 @@ def _format_movement_plan_summary(
             appts_str = ", ".join(
                 f"{a.scheduled_arrival_at} {vis.loc_by_id[a.location_id].name if a.location_id in vis.loc_by_id else a.location_id}"
                 + (f" ({a.label})" if a.label else "")
+                + f" [{a.status}]"
+                + (f" with {len(a.meeting_with)}" if a.meeting_with else "")
                 for a in appts
             )
             late_suffix = (
                 f", late {mp.late_by_minutes}m for due {mp.delayed_target_time}"
-                if mp.late_by_minutes > 0 and mp.delayed_target_time
+                if mp.late_by_minutes > 0 and mp.delayed_target_time and not has_live_ongoing_appointment(mp)
                 else ""
             )
             dep_suffix = f", next depart {mp.scheduled_departure_at}" if mp.scheduled_departure_at else ""
+            route_susp = ", route paused for meeting" if mp.route_suspended_by_appointment_id else ""
             parts: list[str] = []
             if stops_str:
                 parts.append(f"routine: {stops_str}")
             if appts_str:
                 parts.append(f"appointments: {appts_str}")
             body = "; ".join(parts) or "clock schedule"
-            return f"{mp.status} ({body}{dep_suffix}{late_suffix})"
+            return f"{mp.status} ({body}{route_susp}{dep_suffix}{late_suffix})"
         if is_plan_paused_in_party(mp):
             return mp.status.replace("_", " ")
-        if mp.late_by_minutes > 0 and mp.delayed_target_time:
+        if mp.late_by_minutes > 0 and mp.delayed_target_time and not has_live_ongoing_appointment(mp):
             if (
                 mp.delayed_target_location_id
                 and mp.delayed_target_location_id in vis.non_secret_reachable_ids
@@ -112,6 +116,16 @@ def _format_movement_plan_summary(
                 lbl = f"{mp.delayed_label} at {t_name}" if mp.delayed_label else t_name
                 return f"Running {mp.late_by_minutes}m late for {lbl} (due {mp.delayed_target_time})"
             return f"Running {mp.late_by_minutes}m late (due {mp.delayed_target_time})"
+        live_ongoing = next(
+            (a for a in appts if a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None),
+            None,
+        )
+        if live_ongoing is not None:
+            status_lbl = "In ongoing (partial) meeting" if live_ongoing.status == "ongoing_partial" else "In ongoing meeting"
+            if live_ongoing.location_id in vis.non_secret_reachable_ids and live_ongoing.location_id in vis.loc_by_id:
+                t_name = vis.loc_by_id[live_ongoing.location_id].name
+                return f"{status_lbl}: {t_name}"
+            return status_lbl
         active_appt = next(
             (a for a in appts if mp.active_appointment_id and a.id == mp.active_appointment_id),
             appts[0] if appts and not mp.routine_entries else None,
@@ -139,11 +153,22 @@ def _format_movement_plan_summary(
             return f"Scheduled engagement due {active_entry.target_time}"
         return mp.status.replace("_", " ")
 
+    live_ongoing = next(
+        (a for a in appts if a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None),
+        None,
+    )
+    if live_ongoing is not None and not vis.unlock_lore:
+        status_lbl = "In ongoing (partial) meeting" if live_ongoing.status == "ongoing_partial" else "In ongoing meeting"
+        if live_ongoing.location_id in vis.non_secret_reachable_ids and live_ongoing.location_id in vis.loc_by_id:
+            t_name = vis.loc_by_id[live_ongoing.location_id].name
+            return f"{status_lbl}: {t_name}"
+        return status_lbl
     if vis.unlock_lore:
         targets_str = " -> ".join(
             vis.loc_by_id[t].name if t in vis.loc_by_id else t for t in mp.target_location_ids
         )
-        return f"{mp.status} ({targets_str}{', loop' if mp.loop else ''})"
+        susp = ", route paused for meeting" if mp.route_suspended_by_appointment_id else ""
+        return f"{mp.status} ({targets_str}{', loop' if mp.loop else ''}{susp})"
     return mp.status.replace("_", " ")
 
 

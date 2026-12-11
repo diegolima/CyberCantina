@@ -78,6 +78,10 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
   } = props;
 
   const s = useWorldInspectorState(props);
+  const scheduleParticipants = useMemo(
+    () => Object.values(characterRecords),
+    [characterRecords]
+  );
   const scheduleCopySources = useMemo(
     () =>
       s.isCampaignMode
@@ -257,6 +261,8 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
                     revealedEdgeIds: [...revealedEdgeIds],
                     visitedLocationIds: [...visitedLocationIds],
                     parties,
+                    participants: scheduleParticipants,
+                    personaName: activePersona?.name ?? null,
                     worldTimestamp,
                     activeLocationId,
                     copySources: scheduleCopySources,

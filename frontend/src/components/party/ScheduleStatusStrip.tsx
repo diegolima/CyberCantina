@@ -79,9 +79,14 @@ export const ScheduleStatusStrip: React.FC<ScheduleStatusStripProps> = ({
           {routeStops.length > 0 ? <Route size={11} /> : <Clock size={11} />}
           <span>{statusText}</span>
         </span>
-        {existingPlan && routeStops.length > 0 && existingPlan.loop && (
+        {existingPlan && routeStops.length > 0 && existingPlan.loop && !existingPlan.route_suspended_by_appointment_id && (
           <span className="schedule-mini-chip">
             <Repeat size={10} /> Looping
+          </span>
+        )}
+        {existingPlan?.route_suspended_by_appointment_id && (
+          <span className="schedule-mini-chip" title="Route paused until the active meeting finishes">
+            Route paused for meeting
           </span>
         )}
       </div>

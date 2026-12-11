@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CharacterRecord,
   CharacterStateSnapshot,
   GmChatMessage,
   GmMovementPlanProposalDraft,
@@ -79,6 +80,8 @@ export interface GmTalkDrawerProps {
   worldTimestamp?: string | null;
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
+  participants?: readonly CharacterRecord[];
+  personaName?: string | null;
   onConfirmMovementProposal?: (
     messageId: string,
     proposalId: string,
@@ -133,6 +136,8 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   worldTimestamp = null,
   parties = [],
   characterStates = {},
+  participants,
+  personaName = null,
   onConfirmMovementProposal,
   onCancelMovementProposal,
   onOpenCodex,
@@ -466,6 +471,8 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                             worldTimestamp={worldTimestamp}
                             parties={parties}
                             characterStates={characterStates}
+                            participants={participants}
+                            personaName={personaName}
                             isBusy={savingProposalId === prop.id}
                             error={proposalErrors[prop.id] ?? null}
                             onConfirm={(draft) =>

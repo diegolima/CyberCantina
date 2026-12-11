@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Loader2, Save, Sparkles, X } from "lucide-react";
 import type {
   AppointmentEntry,
+  CharacterRecord,
   LocationContainer,
   LocationEdge,
   LocationNode,
@@ -10,6 +11,7 @@ import type {
   MovementPlanMode,
   MovementPlanSuggestResponse,
   MovementPlanUpdatePayload,
+  PartyRecord,
   RouteStop,
   RoutineEntry,
   ScheduleCopySource,
@@ -67,6 +69,9 @@ export interface ScheduleEditorProps {
   isPausedInParty?: boolean;
   warningBanner?: React.ReactNode;
   copySources?: ScheduleCopySource[];
+  participants?: readonly CharacterRecord[];
+  parties?: readonly PartyRecord[];
+  personaName?: string | null;
   saveHandleRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onClickCurrentLocation?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -105,6 +110,9 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   isPausedInParty = false,
   warningBanner,
   copySources = EMPTY_COPY_SOURCES,
+  participants,
+  parties,
+  personaName,
   saveHandleRef,
   onClickCurrentLocation,
   onDirtyChange,
@@ -152,6 +160,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     () => existingPlan?.bypass_blocked_links ?? []
   );
   const [saving, setSaving] = useState(false);
+  const [mirrorToAttendees, setMirrorToAttendees] = useState(true);
+  const [endingAppointmentId, setEndingAppointmentId] = useState<string | null>(null);
   const [suggestingLayer, setSuggestingLayer] = useState<"routine" | "route" | null>(null);
   const [suggestRationale, setSuggestRationale] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -344,10 +354,11 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
       known_secret_links: unlockLore ? knownSecretLinks : [],
       bypass_blocked_links: bypassBlockedLinks,
       depart_next_turn: Boolean(visibleStops.length > 0 && routeDepartureEligible && departNextTurn),
+      mirror_to_attendees: mirrorToAttendees,
     };
   }, [
     appointments, routineEntries, routeStops, loop, parsedSpeed,
-    unlockLore, knownSecretLinks, bypassBlockedLinks, routeDepartureEligible, departNextTurn,
+    unlockLore, knownSecretLinks, bypassBlockedLinks, routeDepartureEligible, departNextTurn, mirrorToAttendees,
   ]);
 
   useEffect(() => {
@@ -527,6 +538,19 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
     }
   };
 
+  const handleEndAppointmentNow = async (appointmentId: string) => {
+    if (!onSave || isLocked) return;
+    setEndingAppointmentId(appointmentId);
+    setErrorMsg(null);
+    try {
+      await onSave({ end_appointment_id: appointmentId });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to end appointment.");
+    } finally {
+      setEndingAppointmentId(null);
+    }
+  };
+
   const hasSecretAppointments = appointments.some((a) => isSecretRoutineLocationId(a.location_id));
   const hasSecretRoutine = routineEntries.some((e) => isSecretRoutineLocationId(e.location_id));
 
@@ -573,27 +597,30 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
 
       {/* Section 0: One-Time Dated Appointments */}
       <AppointmentsSection
+        unitKind={unitKind}
+        unitId={unitId}
         unitLabel={unitLabel}
         appointments={appointments}
         activeAppointmentId={existingPlan?.active_appointment_id}
         worldTimestamp={worldTimestamp}
         clockParseable={clockParseable}
         locations={allowedLocations}
+        participants={participants}
+        parties={parties}
+        personaName={personaName}
+        mirrorToAttendees={mirrorToAttendees}
         isLocked={isLocked}
         draftMode={draftMode}
         hasSecretRedacted={hasSecretAppointments}
+        endingAppointmentId={endingAppointmentId}
         importSources={eligibleAppointments.sources}
         totalImportableCount={eligibleAppointments.totalImportableCount}
         onImportAppointment={handleImportAppointment}
         onChangeAppointments={setAppointments}
-        onClearAppointments={() =>
-          setAppointments((prev) =>
-            unlockLore ? [] : prev.filter((a) => isSecretRoutineLocationId(a.location_id))
-          )
-        }
-        onPickLocation={(initialLocId, onSelect) =>
-          setPickerState({ kind: "appointment", initialLocId, onSelect })
-        }
+        onToggleMirrorToAttendees={setMirrorToAttendees}
+        onEndAppointmentNow={draftMode || !onSave ? undefined : handleEndAppointmentNow}
+        onClearAppointments={() => setAppointments((prev) => (unlockLore ? [] : prev.filter((a) => isSecretRoutineLocationId(a.location_id))))}
+        onPickLocation={(initialLocId, onSelect) => setPickerState({ kind: "appointment", initialLocId, onSelect })}
       />
 
       {/* Section 1: Daily / Recurring Routine */}
@@ -614,9 +641,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         onChangeEntries={setRoutineEntries}
         onChangeSpeed={setSpeedInput}
         onBlurSpeed={() => setSpeedInput(String(parsedSpeed))}
-        onPickLocation={(initialLocId, onSelect) =>
-          setPickerState({ kind: "routine", initialLocId, onSelect })
-        }
+        onPickLocation={(initialLocId, onSelect) => setPickerState({ kind: "routine", initialLocId, onSelect })}
         onSuggestRoutine={onSuggest ? () => handleSuggestLayer("routine") : undefined}
         onImportRoutine={handleImportRoutine}
       />
@@ -645,11 +670,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         onChangeStops={setRouteStops}
         onToggleLoop={setLoop}
         onToggleDepartNextTurn={setDepartNextTurn}
-        onClearRoute={() => {
-          setRouteStops([]);
-          setLoop(false);
-          setDepartNextTurn(false);
-        }}
+        onClearRoute={() => { setRouteStops([]); setLoop(false); setDepartNextTurn(false); }}
         onPickMultiStops={() => setPickerState({ kind: "route_multi" })}
         onPickSingleStop={(stopIdx) => setPickerState({ kind: "route_single", stopIdx })}
         onSuggestRoute={onSuggest ? () => handleSuggestLayer("route") : undefined}
@@ -685,12 +706,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
           </div>
           <div className="schedule-save-actions">
             {(isDirty || onCancel) && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={saving}
-                onClick={handleDiscard}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" disabled={saving} onClick={handleDiscard}>
                 Discard
               </button>
             )}
@@ -698,9 +714,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={isLocked || saving || !isDirty || hasValidationBlockers}
-              onClick={() => {
-                void handleSave();
-              }}
+              onClick={() => void handleSave()}
             >
               {saving ? <Loader2 size={12} className="spin" /> : <Save size={12} />}
               <span>Save Schedule</span>

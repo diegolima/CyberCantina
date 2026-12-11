@@ -6,6 +6,11 @@ import {
   type MovementPlan,
 } from "../types";
 import {
+  findOverlappingAppointmentIndexes,
+  hasLiveOngoingAppointment,
+  isAppointmentOngoing,
+} from "./appointmentAttendeeHelpers";
+import {
   computeShortestPathForPlan,
   evaluateRoutinePlanDisplay,
   formatTransitStatusLabel,
@@ -18,14 +23,16 @@ import {
 } from "./movementHelpers";
 
 export const DEFAULT_APPOINTMENT_LINGER_MINUTES = 30;
+export const MIN_APPOINTMENT_LINGER_MINUTES = 15;
 export const MAX_APPOINTMENT_LINGER_MINUTES = 1440;
-export const DEFAULT_APPOINTMENT_GRACE_MINUTES = 60;
+export const DEFAULT_APPOINTMENT_GRACE_MINUTES = 30;
 export const MIN_APPOINTMENT_GRACE_MINUTES = 15;
 export const MAX_APPOINTMENT_GRACE_MINUTES = 180;
+export const APPOINTMENT_EARLY_START_MINUTES = 15;
+export const APPOINTMENT_SEPARATION_GRACE_MINUTES = 15;
 export const MAX_APPOINTMENTS_PER_UNIT = 24;
 
 export const APPOINTMENT_LINGER_PRESETS: ReadonlyArray<{ label: string; minutes: number }> = [
-  { label: "0m", minutes: 0 },
   { label: "15m", minutes: 15 },
   { label: "30m", minutes: 30 },
   { label: "1h", minutes: 60 },
@@ -146,10 +153,19 @@ export function applyAppointmentRowPatch(
     "scheduled_arrival_at" in patch ||
     "location_id" in patch ||
     "linger_minutes" in patch;
+  if (!resetsArrival) {
+    return { ...row, ...patch };
+  }
   return {
     ...row,
     ...patch,
-    arrived_at: resetsArrival ? null : (row.arrived_at ?? null),
+    status: "pending",
+    arrived_at: null,
+    started_at: null,
+    attended_ids: [],
+    separated_since_at: null,
+    end_requested_at: null,
+    end_request_reason: null,
   };
 }
 
@@ -228,7 +244,14 @@ export function findPastAppointmentIndexes(
   const past = new Set<number>();
   if (!nowDt) return past;
   appointments.forEach((a, idx) => {
-    if (isSecretRoutineLocationId(a.location_id) || a.arrived_at) return;
+    if (
+      isSecretRoutineLocationId(a.location_id) ||
+      a.arrived_at ||
+      isAppointmentOngoing(a) ||
+      Boolean(a.end_requested_at)
+    ) {
+      return;
+    }
     const dt = parseWorldTimestamp(a.scheduled_arrival_at);
     if (dt && dt.getTime() <= nowDt.getTime()) {
       past.add(idx);
@@ -250,6 +273,18 @@ export function getAppointmentValidationError(
   if (findDuplicateAppointmentIndexes(appointments).size > 0) {
     return "Appointments on the same schedule cannot share an exact date & time.";
   }
+  if (findOverlappingAppointmentIndexes(appointments).size > 0) {
+    return "Appointments on the same schedule cannot have overlapping windows.";
+  }
+  if (
+    appointments.some((a) => {
+      const l = a.linger_minutes ?? DEFAULT_APPOINTMENT_LINGER_MINUTES;
+      const g = a.grace_minutes ?? DEFAULT_APPOINTMENT_GRACE_MINUTES;
+      return l >= MIN_APPOINTMENT_LINGER_MINUTES && g > l;
+    })
+  ) {
+    return "Grace period cannot exceed appointment duration.";
+  }
   if (!draftMode && findPastAppointmentIndexes(appointments, worldTimestamp).size > 0) {
     return "New appointments must be scheduled strictly after the current world clock.";
   }
@@ -260,11 +295,26 @@ export function formatAppointmentStatusLabel(
   appt: AppointmentEntry,
   worldTimestamp?: string | null,
   activeAppointmentId?: string | null
-): { label: string; tone: "active" | "arrived" | "overdue" | "upcoming" } {
+): {
+  label: string;
+  tone: "active" | "arrived" | "ongoing" | "partial" | "ending" | "overdue" | "upcoming";
+} {
+  if (appt.end_requested_at) {
+    return { label: "Ending…", tone: "ending" };
+  }
+  if (appt.status === "ongoing") {
+    return { label: "Ongoing", tone: "ongoing" };
+  }
+  if (appt.status === "ongoing_partial") {
+    return { label: "Ongoing (partial)", tone: "partial" };
+  }
   const nowDt = parseWorldTimestamp(worldTimestamp);
   const dueDt = parseWorldTimestamp(appt.scheduled_arrival_at);
   if (appt.arrived_at) {
-    return { label: "At venue", tone: "arrived" };
+    return {
+      label: (appt.meeting_with?.length ?? 0) > 0 ? "Waiting" : "At venue",
+      tone: "arrived",
+    };
   }
   if (nowDt && dueDt && nowDt.getTime() > dueDt.getTime()) {
     return { label: "Overdue", tone: "overdue" };
@@ -295,9 +345,11 @@ export function evaluateAppointmentDisplay(params: {
   const appts = sortAppointments(plan.appointments ?? []);
   if (appts.length === 0) return null;
   const active =
+    appts.find((a) => isAppointmentOngoing(a) && !a.end_requested_at) ??
     (plan.active_appointment_id
       ? appts.find((a) => a.id === plan.active_appointment_id)
-      : undefined) ?? appts[0];
+      : undefined) ??
+    appts[0];
   const isHidden =
     active.location_id === SECRET_ROUTINE_LOCATION_SENTINEL ||
     (allowedLocationIds !== undefined && !allowedLocationIds.has(active.location_id));
@@ -309,7 +361,13 @@ export function evaluateAppointmentDisplay(params: {
   let statusLabel = `Appt ${active.scheduled_arrival_at} · ${locLabel}`;
   let herePill: AppointmentDisplayEvaluation["herePill"] = null;
 
-  if (pausedInParty) {
+  if (active.end_requested_at) {
+    statusLabel = isHidden ? "Ending scheduled meeting…" : `Ending meeting at ${locLabel}…`;
+  } else if (active.status === "ongoing") {
+    statusLabel = isHidden ? "Ongoing meeting" : `Ongoing meeting: ${locLabel}`;
+  } else if (active.status === "ongoing_partial") {
+    statusLabel = isHidden ? "Ongoing (partial) meeting" : `Ongoing (partial) meeting: ${locLabel}`;
+  } else if (pausedInParty) {
     const tag = plan.status === "paused_in_player_party" ? "Paused (player party)" : "Paused (NPC party)";
     statusLabel = `${tag} · next appt ${active.scheduled_arrival_at}`;
     if (nowDt && dueDt) {
@@ -330,7 +388,14 @@ export function evaluateAppointmentDisplay(params: {
     }
   } else if (active.arrived_at && currentLocationId === active.location_id) {
     const linger = active.linger_minutes ?? DEFAULT_APPOINTMENT_LINGER_MINUTES;
-    statusLabel = isHidden ? "At scheduled appointment" : `At appointment: ${locLabel} (${linger}m linger)`;
+    statusLabel =
+      (active.meeting_with?.length ?? 0) > 0
+        ? isHidden
+          ? "Waiting at scheduled meeting"
+          : `Waiting at ${locLabel} for attendees`
+        : isHidden
+        ? "At scheduled appointment"
+        : `At appointment: ${locLabel} (${linger}m linger)`;
   } else if (plan.in_transit && plan.active_appointment_id === active.id) {
     statusLabel = isHidden ? "En route to scheduled appointment" : `En route -> ${locLabel} (appt ${active.scheduled_arrival_at})`;
   } else if (plan.late_by_minutes && plan.late_by_minutes > 0) {
@@ -387,11 +452,14 @@ export function evaluateClockPlanDisplay(params: {
   const { plan, currentLocationId, worldTimestamp, edges, locNameById, allowedLocationIds } = params;
   const hasRoute =
     (plan.route_stops?.length ?? 0) > 0 || (plan.target_location_ids?.length ?? 0) > 0;
-  if (!hasRoute && (plan.appointments?.length ?? 0) > 0) {
+  if ((!hasRoute || hasLiveOngoingAppointment(plan)) && (plan.appointments?.length ?? 0) > 0) {
     const apptEval = evaluateAppointmentDisplay(params);
     if (apptEval) {
       return {
-        statusLabel: apptEval.statusLabel,
+        statusLabel:
+          hasRoute && plan.route_suspended_by_appointment_id
+            ? `${apptEval.statusLabel} (Route paused)`
+            : apptEval.statusLabel,
         codexSummary: apptEval.codexSummary,
         herePill: apptEval.herePill,
       };

@@ -171,7 +171,14 @@ def mask_gm_movement_proposals_for_player(
                 for e in d.routine_entries
             ]
             masked_appts = [
-                a.model_copy(update={"location_id": SECRET_ROUTINE_LOCATION_SENTINEL, "label": None})
+                a.model_copy(
+                    update={
+                        "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
+                        "label": None,
+                        "meeting_with": [],
+                        "meeting_with_hidden": True,
+                    }
+                )
                 if (
                     a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL
                     or a.location_id not in non_secret_reachable_ids

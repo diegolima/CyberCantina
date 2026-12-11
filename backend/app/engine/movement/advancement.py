@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Literal
 
+from app.engine.movement.appointment_trace import (
+    TraceSink,
+    resolve_direct_window_and_suspension,
+)
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
     reconcile_route_appointments_after_tick,
@@ -61,7 +66,23 @@ class _DirectTickState:
     remaining: float
     did_cycle_fast_forward: bool = False
     completed_route: bool = False
+    trace_sink: TraceSink | None = None
+    prev_dt: datetime | None = None
+    elapsed_minutes: float = 0.0
     events: list[MovementEvent] = field(default_factory=list)
+
+
+def _record_direct_span(
+    state: _DirectTickState,
+    location_id: str | None,
+    rem_before: float,
+    rem_after: float,
+) -> None:
+    if state.trace_sink is None or state.prev_dt is None:
+        return
+    t0 = state.prev_dt + timedelta(seconds=round(max(0.0, state.elapsed_minutes - rem_before) * 60.0))
+    t1 = state.prev_dt + timedelta(seconds=round(max(0.0, state.elapsed_minutes - rem_after) * 60.0))
+    state.trace_sink.record(location_id, t0, t1)
 
 
 def _stop_linger_minutes(state: _DirectTickState, idx: int) -> int:
@@ -145,9 +166,11 @@ def _step_direct_dwell(
     goal: str,
     edges: Sequence[LocationEdge],
 ) -> Literal["continue", "break"]:
+    rem_before = state.remaining
     consume = min(state.remaining, state.dwell_remaining)
     state.dwell_remaining = max(0.0, state.dwell_remaining - consume)
     state.remaining = max(0.0, state.remaining - consume)
+    _record_direct_span(state, state.loc, rem_before, state.remaining)
     if state.dwell_remaining > 1e-9:
         return "continue"
     state.dwell_remaining = 0.0
@@ -276,7 +299,9 @@ def _complete_direct_leg(
     new_player_location_id: str | None,
 ) -> bool:
     """Complete edge u -> v for Mode 1 unit; return True to keep stepping."""
+    rem_before = state.remaining
     state.remaining = max(0.0, state.remaining - needed)
+    _record_direct_span(state, None, rem_before, state.remaining)
     state.leg_elapsed = 0.0
     state.in_transit = False
     state.loc = v
@@ -300,6 +325,7 @@ def _complete_direct_leg(
             to_loc=state.loc,
             note=f"{state.unit_name} arrived at {room_name}.",
         )
+        _record_direct_span(state, state.loc, state.remaining, state.remaining)
         return False
 
     if state.loc == goal:
@@ -426,8 +452,10 @@ def _step_direct_tick(
     needed = max(0.0, leg_duration - state.leg_elapsed)
 
     if state.remaining + 1e-9 < needed:
+        rem_before = state.remaining
         state.leg_elapsed += state.remaining
         state.remaining = 0.0
+        _record_direct_span(state, None, rem_before, 0.0)
         state.in_transit = True
         state.status = "moving"
         state.status_reason = None
@@ -460,6 +488,7 @@ def _handoff_completed_route_to_routine(
     new_player_location_id: str | None,
     prev_world_timestamp: str | None,
     new_world_timestamp: str | None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[str, MovementPlan | None, list[MovementEvent]] | None:
     """Clear a completed non-looping Route and resume any Appointments/Routine via smart catch-up."""
     if not state.completed_route or (not plan.routine_entries and not plan.appointments):
@@ -480,6 +509,8 @@ def _handoff_completed_route_to_routine(
         new_player_location_id=new_player_location_id,
         prev_world_timestamp=prev_world_timestamp,
         new_world_timestamp=new_world_timestamp,
+        trace_sink=state.trace_sink,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
     )
 
 
@@ -494,6 +525,7 @@ def _finalize_direct_plan(
     new_player_location_id: str | None,
     prev_world_timestamp: str | None,
     new_world_timestamp: str | None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
     """Synthesize moved event if needed, run Routine handoff when done, and build next plan."""
     if state.loc != state.initial_loc and not any(
@@ -526,9 +558,15 @@ def _finalize_direct_plan(
         new_player_location_id=new_player_location_id,
         prev_world_timestamp=prev_world_timestamp,
         new_world_timestamp=new_world_timestamp,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
     )
     if handoff is not None:
         return handoff
+
+    if state.remaining > 0:
+        _record_direct_span(state, None if state.in_transit else state.loc, state.remaining, 0.0)
+    else:
+        _record_direct_span(state, None if state.in_transit else state.loc, 0.0, 0.0)
 
     next_plan: MovementPlan | None = MovementPlan(
         mode=plan.mode,
@@ -536,6 +574,8 @@ def _finalize_direct_plan(
         route_stops=state.route_stops,
         routine_entries=list(plan.routine_entries),
         appointments=list(plan.appointments),
+        active_appointment_id=plan.active_appointment_id,
+        route_suspended_by_appointment_id=plan.route_suspended_by_appointment_id,
         loop=state.eff_loop,
         dwell_minutes=plan.dwell_minutes,
         unit_speed_modifier=plan.unit_speed_modifier,
@@ -549,7 +589,7 @@ def _finalize_direct_plan(
         dwell_remaining_minutes=round(max(0.0, state.dwell_remaining), 4),
         in_transit=state.in_transit,
     )
-    if next_plan.appointments and new_world_timestamp:
+    if next_plan.appointments and new_world_timestamp and not defer_lifecycle_to_pass2:
         meta = AppointmentUnitMeta(state.unit_kind, state.unit_id, state.unit_name, state.party_id, state.character_id)
         next_plan, appt_evs = reconcile_route_appointments_after_tick(
             next_plan,
@@ -568,10 +608,19 @@ def _reconcile_early_return_appointments(
     *,
     meta: AppointmentUnitMeta,
     current_location_id: str,
+    prev_dt: datetime | None = None,
+    new_dt: datetime | None = None,
     new_world_timestamp: str | None,
     location_names: Mapping[str, str],
     valid_location_ids: set[str],
+    trace_sink: TraceSink | None = None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
+    if trace_sink is not None and prev_dt is not None:
+        end_dt = new_dt if new_dt is not None and new_dt >= prev_dt else prev_dt
+        trace_sink.record(None if plan.in_transit else current_location_id, prev_dt, end_dt)
+    if defer_lifecycle_to_pass2:
+        return current_location_id, plan, []
     if plan.appointments and new_world_timestamp:
         rec_plan, rec_evs = reconcile_route_appointments_after_tick(
             plan,
@@ -604,6 +653,8 @@ def advance_movement_plan(
     new_world_timestamp: str | None = None,
     co_located_hold: bool = False,
     allow_initial_co_located_departure: bool = False,
+    trace_sink: TraceSink | None = None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> tuple[str, MovementPlan | None, list[MovementEvent]]:
     """Advance one unit's MovementPlan deterministically by elapsed_minutes (Route, Appointments, or Routine)."""
     if is_plan_paused_in_party(plan):
@@ -627,63 +678,58 @@ def advance_movement_plan(
             new_world_timestamp=new_world_timestamp,
             co_located_hold=co_located_hold,
             allow_initial_co_located_departure=allow_initial_co_located_departure,
+            trace_sink=trace_sink,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
-    if elapsed_minutes <= 0:
-        return current_location_id, plan, []
+    prev_dt, new_dt, elapsed_minutes, early_ret = resolve_direct_window_and_suspension(
+        plan=plan,
+        current_location_id=current_location_id,
+        elapsed_minutes=elapsed_minutes,
+        prev_world_timestamp=prev_world_timestamp,
+        new_world_timestamp=new_world_timestamp,
+        new_player_location_id=new_player_location_id,
+        trace_sink=trace_sink,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
+    )
+    if early_ret is not None:
+        return early_ret
     unit_meta = AppointmentUnitMeta(unit_kind, unit_id, unit_name, party_id, character_id)
     if plan.status in ("arrived", "blocked"):
         return _reconcile_early_return_appointments(
-            plan,
-            meta=unit_meta,
-            current_location_id=current_location_id,
-            new_world_timestamp=new_world_timestamp,
-            location_names=location_names,
-            valid_location_ids=valid_location_ids,
+            plan, meta=unit_meta, current_location_id=current_location_id, prev_dt=prev_dt, new_dt=new_dt,
+            new_world_timestamp=new_world_timestamp, location_names=location_names,
+            valid_location_ids=valid_location_ids, trace_sink=trace_sink, defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
 
-    targets = list(plan.target_location_ids)
-    route_stops = list(plan.route_stops)
+    targets, route_stops = list(plan.target_location_ids), list(plan.route_stops)
     if not targets:
+        if trace_sink is not None and prev_dt is not None:
+            trace_sink.record(None if plan.in_transit else current_location_id, prev_dt, new_dt or prev_dt)
         return current_location_id, plan, []
 
-    if (
-        not plan.in_transit
-        and start_player_location_id
-        and current_location_id == start_player_location_id
-    ):
-        eff_paused = (
-            plan.model_copy(update={"status": "paused_on_scene"})
-            if plan.status != "paused_on_scene"
-            else plan
-        )
+    if not plan.in_transit and start_player_location_id and current_location_id == start_player_location_id:
+        eff_paused = plan.model_copy(update={"status": "paused_on_scene"}) if plan.status != "paused_on_scene" else plan
         return _reconcile_early_return_appointments(
-            eff_paused,
-            meta=unit_meta,
-            current_location_id=current_location_id,
-            new_world_timestamp=new_world_timestamp,
-            location_names=location_names,
-            valid_location_ids=valid_location_ids,
+            eff_paused, meta=unit_meta, current_location_id=current_location_id, prev_dt=prev_dt, new_dt=new_dt,
+            new_world_timestamp=new_world_timestamp, location_names=location_names,
+            valid_location_ids=valid_location_ids, trace_sink=trace_sink, defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
 
     eff_loop = bool(plan.loop and len(dict.fromkeys(targets)) >= 2)
-    status = plan.status
-    status_reason = plan.status_reason
+    status, status_reason = plan.status, plan.status_reason
     target_index = plan.target_index if 0 <= plan.target_index < len(targets) else 0
-    dwell_remaining = float(plan.dwell_remaining_minutes)
-    in_transit = bool(plan.in_transit)
+    dwell_remaining, in_transit = float(plan.dwell_remaining_minutes), bool(plan.in_transit)
 
     if status == "paused_on_scene":
         if not in_transit and new_player_location_id and current_location_id == new_player_location_id:
             return _reconcile_early_return_appointments(
-                plan,
-                meta=unit_meta,
-                current_location_id=current_location_id,
-                new_world_timestamp=new_world_timestamp,
-                location_names=location_names,
-                valid_location_ids=valid_location_ids,
+                plan, meta=unit_meta, current_location_id=current_location_id, prev_dt=prev_dt, new_dt=new_dt,
+                new_world_timestamp=new_world_timestamp, location_names=location_names,
+                valid_location_ids=valid_location_ids, trace_sink=trace_sink, defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
             )
-        status = "dwelling" if dwell_remaining > 1e-9 else "moving"
-        status_reason = None
+        status, status_reason = ("dwelling" if dwell_remaining > 1e-9 else "moving"), None
+    elif status == "dwelling" and dwell_remaining <= 1e-9 and current_location_id != targets[target_index]:
+        status, status_reason = "moving", None
 
     cycle_duration = _compute_cycle_duration_without_player(
         plan, edges, valid_location_ids, new_player_location_id
@@ -707,6 +753,9 @@ def advance_movement_plan(
         dwell_remaining=dwell_remaining,
         in_transit=in_transit,
         remaining=float(elapsed_minutes),
+        trace_sink=trace_sink,
+        prev_dt=prev_dt,
+        elapsed_minutes=float(elapsed_minutes),
     )
 
     steps = 0
@@ -727,4 +776,5 @@ def advance_movement_plan(
         new_player_location_id=new_player_location_id,
         prev_world_timestamp=prev_world_timestamp,
         new_world_timestamp=new_world_timestamp,
+        defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
     )

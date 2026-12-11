@@ -234,7 +234,7 @@ def test_finalize_direct_plan_handles_routine_handoff_none() -> None:
                 scheduled_arrival_at="2026-01-01 08:00",
                 location_id="loc_b",
                 grace_minutes=15,
-                linger_minutes=0,
+                linger_minutes=15,
             )
         ],
     )

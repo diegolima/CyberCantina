@@ -234,6 +234,7 @@
 
 ```mermaid
 erDiagram
+    campaigns ||--o{ campaign_appointment_history : references
     campaigns ||--o{ campaign_chapters : references
     turn_nodes ||--o{ campaign_chapters : references
     campaigns ||--o{ campaign_character_memories : references
@@ -347,6 +348,7 @@ erDiagram
 | `gm_chat_messages` | `campaigns`, `turn_nodes` |
 | `workspace_gm_messages` | `users` |
 | `campaign_chapters` | `campaigns`, `turn_nodes` |
+| `campaign_appointment_history` | `campaigns` |
 | `schema_migrations` | — |
 
 ## 3. Domain Package File Index
@@ -419,12 +421,14 @@ erDiagram
 | `backend/app/db/migrations/versions/m0005_character_default_starting_location.py` | Add default_starting_location_id column to characters. |
 | `backend/app/db/migrations/versions/m0006_character_default_routine.py` | Add default_routine_json column to characters. |
 | `backend/app/db/migrations/versions/m0007_remove_location_is_hub.py` | Drop legacy is_hub column from location_nodes and scrub override metadata. |
+| `backend/app/db/migrations/versions/m0008_appointment_history.py` | Add campaign_appointment_history table for archived terminal appointments. |
 
 #### `app.db.repos`
 
 | File | Summary |
 | :--- | :--- |
 | `backend/app/db/repos/__init__.py` | Domain repository mixins composed into CantinaRepository. |
+| `backend/app/db/repos/appointment_history.py` | Branch-safe archived appointment history repository mixin. |
 | `backend/app/db/repos/arrival_descriptions.py` | Pure helpers for resolving cosmetic first-visit arrival description cards. |
 | `backend/app/db/repos/auth_users.py` | Users, passkeys, sessions, and per-user model settings persistence. |
 | `backend/app/db/repos/base.py` | Core SQLite connection, media helpers, and vector/provider bindings. |
@@ -437,6 +441,7 @@ erDiagram
 | `backend/app/db/repos/campaign_map_update.py` | Campaign full map bulk update and spatial synchronization. |
 | `backend/app/db/repos/campaign_routine_helpers.py` | Campaign creation and mid-campaign character routine validation/building helpers. |
 | `backend/app/db/repos/campaign_spatial/__init__.py` | Campaign spatial repository mixins compatibility facade. |
+| `backend/app/db/repos/campaign_spatial/appointment_groups.py` | Repository helpers for appointment runtime restoration, D2 locks, D3 group ops, and mirroring. |
 | `backend/app/db/repos/campaign_spatial/edges.py` | Campaign linked-location creation and branch-safe edge CRUD mixin. |
 | `backend/app/db/repos/campaign_spatial/hydration.py` | Campaign spatial overrides, Clerk location mutations, and SQLite row mappers. |
 | `backend/app/db/repos/campaign_spatial/overrides.py` | Campaign location, character relocation, physical state, and objective overrides. |
@@ -502,7 +507,8 @@ erDiagram
 
 | File | Summary |
 | :--- | :--- |
-| `backend/app/engine/appointment_extractor.py` | Opt-in Phase 5 Clerk extraction for explicitly agreed dialogue appointments. |
+| `backend/app/engine/appointment_extractor/__init__.py` | Opt-in Phase 5 Clerk extraction for explicitly agreed dialogue appointments. |
+| `backend/app/engine/appointment_extractor/matching.py` | Pre-filters, attendee token resolution, plan rebuild, and co-present mirroring. |
 
 #### `app.engine.chapter_novelizer`
 
@@ -542,6 +548,7 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/clerk/__init__.py` | Phase 5 async post-turn clerk & character state package. |
+| `backend/app/engine/clerk/appointment_outcomes.py` | Phase 5 Clerk post-lifecycle appointment outcomes: memories, CARE shifts, and history rows. |
 | `backend/app/engine/clerk/context.py` | Shared execution context and resolution helpers for the Phase 5 clerk pipeline. |
 | `backend/app/engine/clerk/episodic.py` | Episodic chunk witnesses, salience scoring, and structured LLM chunk summarization. |
 | `backend/app/engine/clerk/gossip.py` | Scene-flag merging, prose-verified persona gossip exchange, and persona unlock tracking. |
@@ -656,6 +663,9 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/movement/__init__.py` | Deterministic off-screen shortest-path routing, multi-turn movement stepping, and spoiler masking. |
 | `backend/app/engine/movement/advancement.py` | Mode 1 manual/patrol single-unit advancement and Mode 2 dispatch wrapper. |
+| `backend/app/engine/movement/appointment_lifecycle.py` | Pass 2 multi-unit appointment lifecycle reconciliation, traces, and group end finalization. |
+| `backend/app/engine/movement/appointment_replay.py` | Pass-2 trace assembly, bounded RELEASE replay, and post-Pass-2 on-scene unpausing. |
+| `backend/app/engine/movement/appointment_trace.py` | Turn-local spatial trace segments and interval queries for Pass 2 appointment lifecycle. |
 | `backend/app/engine/movement/appointments.py` | One-time dated appointment scheduling, lookahead conflict checks, and chronological tick logic. |
 | `backend/app/engine/movement/masking.py` | Player-mode spoiler masking for movement plans, events, and recent arrivals. |
 | `backend/app/engine/movement/orchestration.py` | Batch off-screen unit movement advancement, excused departures, and in-transit queries. |
@@ -889,6 +899,7 @@ erDiagram
 | `backend/app/schemas/__init__.py` | Pydantic v2 data contracts for CyberCantina. |
 | `backend/app/schemas/admin_messages.py` | Pydantic v2 schemas for Admin Communication Messages. |
 | `backend/app/schemas/affective.py` | Core Pydantic schemas, enums, and archetype presets for the CARE psychology engine. |
+| `backend/app/schemas/appointments.py` | Leaf schemas and write-path validation helpers for dated appointments and attendees. |
 | `backend/app/schemas/auth.py` | Pydantic schemas for Multi-User Authentication, WebAuthn Passkeys, Profile, and Admin. |
 | `backend/app/schemas/chapter.py` | Leaf schemas for user-defined campaign chapters and novelization. |
 | `backend/app/schemas/character/__init__.py` | Character, psyche, memory shard, and cognition schemas. |
@@ -1299,6 +1310,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/party/AppointmentAttendeesPicker.tsx` |
 | `frontend/src/components/party/AppointmentsSection.tsx` |
 | `frontend/src/components/party/MovementPlanEditor.tsx` |
 | `frontend/src/components/party/NpcPartiesSection.tsx` |
@@ -1559,6 +1571,7 @@ erDiagram
 | :--- |
 | `frontend/src/utils/adminMessageState.ts` |
 | `frontend/src/utils/appShellHelpers.ts` |
+| `frontend/src/utils/appointmentAttendeeHelpers.ts` |
 | `frontend/src/utils/appointmentHelpers.ts` |
 | `frontend/src/utils/campaignLayout.ts` |
 | `frontend/src/utils/characterWorldFilter.ts` |

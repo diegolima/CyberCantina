@@ -156,7 +156,7 @@ def test_appointment_schema_validation_sorting_and_party_pause() -> None:
         scheduled_arrival_at="2084-06-15T18:00",
         location_id="plaza",
         label="  Dinner  ",
-        linger_minutes=45,
+        linger_minutes=90,
         grace_minutes=90,
     )
     a1 = AppointmentEntry(
@@ -167,7 +167,7 @@ def test_appointment_schema_validation_sorting_and_party_pause() -> None:
     assert a2.scheduled_arrival_at == "2084-06-15 18:00"
     assert a2.label == "Dinner"
     assert a1.linger_minutes == 30
-    assert a1.grace_minutes == 60
+    assert a1.grace_minutes == 30
 
     sorted_entries = _sort_and_validate_appointments([a2, a1])
     assert [e.id for e in sorted_entries] == ["appt_a", "appt_b"]
@@ -241,7 +241,7 @@ def test_appointment_precedence_route_then_appointment_then_routine() -> None:
                 scheduled_arrival_at="2084-06-15 11:00",
                 location_id="vault",
                 linger_minutes=15,
-                grace_minutes=60,
+                grace_minutes=15,
             )
         ],
         edges=edges,
@@ -467,29 +467,29 @@ def test_appointment_zero_linger_missing_location_excused_and_shorter_grace() ->
         _edge("e4", "far", "hub", distance=1400),
     ]
 
-    # 1. Exact arrival at scheduled_arrival_at with linger_minutes == 0 completes on the same tick!
-    plan_zero = MovementPlan(
+    # 1. Exact arrival at scheduled_arrival_at with minimum linger (15m) completes after 15m!
+    plan_min_linger = MovementPlan(
         mode="routine",
         appointments=[
             AppointmentEntry(
                 id="appt_0",
                 scheduled_arrival_at="2084-06-15 10:10",
                 location_id="plaza",
-                linger_minutes=0,
+                linger_minutes=15,
             )
         ],
     )
     _, plans_z, locs_z, evs_z = advance_all_offscreen_movements(
         parties=[],
-        character_states={"c1": _snap("c1", "hub", plan_zero)},
+        character_states={"c1": _snap("c1", "hub", plan_min_linger)},
         character_names={"c1": "Mira"},
         edges=edges,
         locations=locs,
         start_player_location_id="far",
         new_player_location_id="far",
-        elapsed_minutes=10,
+        elapsed_minutes=25,
         prev_world_timestamp="2084-06-15 10:00",
-        new_world_timestamp="2084-06-15 10:10",
+        new_world_timestamp="2084-06-15 10:25",
     )
     assert locs_z.get("c1") == "plaza"
     assert plans_z["c1"] is None
@@ -563,8 +563,8 @@ def test_appointment_zero_linger_missing_location_excused_and_shorter_grace() ->
                 id="appt_comp",
                 scheduled_arrival_at="2084-06-15 10:00",
                 location_id="plaza",
-                linger_minutes=20,
-                grace_minutes=60,
+                linger_minutes=30,
+                grace_minutes=20,
             )
         ],
     )
@@ -573,15 +573,15 @@ def test_appointment_zero_linger_missing_location_excused_and_shorter_grace() ->
         name="Crew",
         member_ids=[USER_PARTY_MEMBER_ID, "c_comp"],
         leader_id=USER_PARTY_MEMBER_ID,
-        location_id="plaza",
+        location_id="hub",
     )
     _, comp_arrived, _, comp_evs1 = advance_all_offscreen_movements(
         parties=[player_party],
-        character_states={"c_comp": _snap("c_comp", "plaza", comp_plan)},
+        character_states={"c_comp": _snap("c_comp", "hub", comp_plan)},
         character_names={"c_comp": "Vex"},
         edges=edges,
         locations=locs,
-        start_player_location_id="plaza",
+        start_player_location_id="hub",
         new_player_location_id="plaza",
         elapsed_minutes=10,
         prev_world_timestamp="2084-06-15 10:10",
@@ -1349,7 +1349,7 @@ async def test_api_masking_secret_preservation_party_inherit_gm_tools_and_zcc(
             ],
         },
     )
-    assert col_res.status_code == 422
+    assert col_res.status_code == 400
     clear_pub = client.patch(
         f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
         headers=headers,

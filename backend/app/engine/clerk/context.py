@@ -263,6 +263,7 @@ class ClerkTurnContext:
     objective_transitions: dict[str, ObjectiveTransitionRecord] = field(default_factory=dict)
     verified_gossip: list[PersonaGossipEvent] = field(default_factory=list)
     appointment_miss_memory_char_ids: set[str] = field(default_factory=set)
+    appointment_history_rows: list[dict[str, Any]] = field(default_factory=list)
 
     async def emit_progress(self, event: Phase4ProgressEvent) -> None:
         """Emit a Phase 4/5 progress event when an `on_progress` hook is registered."""

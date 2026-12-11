@@ -29,6 +29,8 @@ from app.services.zcc.campaign_ingest_structure import (
     _prepare_campaign_ids,
 )
 from app.services.zcc.campaign_remap_core import (
+    _remap_appointment_json_str,
+    _remap_attendance_keys_json,
     _remap_dict_keys_json,
     _remap_id,
     _remap_id_list_json,
@@ -278,6 +280,57 @@ def _insert_episodic_and_chapters(
         )
 
 
+def _insert_appointment_history(
+    conn: sqlite3.Connection,
+    new_camp_id: str,
+    camp: dict[str, Any],
+    id_remap: dict[str, str],
+    now: str,
+) -> None:
+    for row in camp.get("campaign_appointment_history") or []:
+        if not isinstance(row, dict):
+            continue
+        mapped_tid = id_remap.get(str(row.get("created_at_turn_id") or ""))
+        if not mapped_tid:
+            continue
+        raw_uk = str(row.get("unit_kind") or "solo")
+        u_kind = raw_uk if raw_uk in ("solo", "party") else "solo"
+        raw_uid = str(row.get("unit_id") or "")
+        u_id = _remap_id(raw_uid, id_remap) if u_kind == "solo" else raw_uid
+        raw_out = str(row.get("outcome") or "completed")
+        outcome = raw_out if raw_out in ("completed", "missed") else "completed"
+        conn.execute(
+            """
+            INSERT INTO campaign_appointment_history (
+                id, campaign_id, created_at_turn_id, unit_kind, unit_id,
+                appointment_id, group_id, outcome, outcome_subtype, location_id,
+                scheduled_arrival_at, terminal_at, started_at, appointment_json,
+                attended_keys_json, no_show_keys_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"apphist_{uuid.uuid4().hex[:12]}",
+                new_camp_id,
+                mapped_tid,
+                u_kind,
+                u_id,
+                str(row.get("appointment_id") or ""),
+                row.get("group_id"),
+                outcome,
+                str(row.get("outcome_subtype") or "scheduled_end"),
+                _remap_id(str(row.get("location_id") or ""), id_remap),
+                str(row.get("scheduled_arrival_at") or ""),
+                str(row.get("terminal_at") or ""),
+                row.get("started_at"),
+                _remap_appointment_json_str(row.get("appointment_json"), id_remap),
+                _remap_attendance_keys_json(row.get("attended_keys_json"), id_remap),
+                _remap_attendance_keys_json(row.get("no_show_keys_json"), id_remap),
+                str(row.get("created_at") or now),
+            ),
+        )
+
+
 def _insert_vector_entries_and_turn_verbatim(
     conn: sqlite3.Connection,
     new_camp_id: str,
@@ -500,6 +553,7 @@ def ingest_campaigns_atomic(
             _insert_episodic_and_chapters(
                 conn, new_camp_id, camp, ctx["raw_chunks"], id_remap, now
             )
+            _insert_appointment_history(conn, new_camp_id, camp, id_remap, now)
             _insert_vector_entries_and_turn_verbatim(
                 conn, new_camp_id, camp, id_remap, current_fp
             )

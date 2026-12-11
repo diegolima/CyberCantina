@@ -104,11 +104,17 @@ def mask_movement_plan_for_player(
         has_secret_appts = any(
             appt.location_id not in non_secret_reachable_ids for appt in plan.appointments
         )
+        secret_appt_ids = {
+            appt.id for appt in plan.appointments if appt.location_id not in non_secret_reachable_ids
+        }
         masked_appts = [
             appt.model_copy(
                 update={
                     "location_id": SECRET_ROUTINE_LOCATION_SENTINEL,
                     "label": None,
+                    "meeting_with": [],
+                    "attended_ids": [],
+                    "meeting_with_hidden": bool(appt.meeting_with or appt.meeting_with_hidden),
                 }
             )
             if appt.location_id not in non_secret_reachable_ids
@@ -132,11 +138,10 @@ def mask_movement_plan_for_player(
         update_fields["routine_entries"] = masked_entries
         update_fields["route_stops"] = masked_stops
         update_fields["appointments"] = masked_appts
-        if plan.active_appointment_id and any(
-            a.id == plan.active_appointment_id and a.location_id not in non_secret_reachable_ids
-            for a in plan.appointments
-        ):
+        if plan.active_appointment_id and plan.active_appointment_id in secret_appt_ids:
             update_fields["active_appointment_id"] = None
+        if plan.route_suspended_by_appointment_id and plan.route_suspended_by_appointment_id in secret_appt_ids:
+            update_fields["route_suspended_by_appointment_id"] = None
         update_fields["target_location_ids"] = filtered_targets
         update_fields["target_index"] = min(plan.target_index, active_len - 1) if active_len else 0
         update_fields["bypass_blocked_links"] = filtered_bypass
@@ -217,6 +222,12 @@ def mask_movement_events_for_player(
                 masked_note = f"{ev.unit_name} adopted a scheduled routine."
             elif ev.kind == "auto_extracted_appointment":
                 masked_note = f"{ev.unit_name} updated a scheduled appointment."
+            elif ev.kind in ("appointment_started", "appointment_partial_started"):
+                masked_note = f"{ev.unit_name} started a scheduled appointment."
+            elif ev.kind == "appointment_promoted":
+                masked_note = f"{ev.unit_name}'s scheduled appointment attendees arrived."
+            elif ev.kind == "appointment_ended_early":
+                masked_note = f"{ev.unit_name} ended a scheduled appointment early."
             elif ev.kind == "appointment_completed":
                 masked_note = f"{ev.unit_name} completed a scheduled appointment."
             elif ev.kind == "appointment_missed":

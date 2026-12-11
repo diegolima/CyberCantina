@@ -268,12 +268,25 @@ GM_TOOL_DEFINITIONS: list[LlmToolDefinition] = [
                             },
                             "location_id": {"type": "string", "description": "Permitted destination location ID."},
                             "label": {"type": "string", "description": "Optional short appointment purpose."},
-                            "linger_minutes": {"type": "integer", "minimum": 0, "maximum": 1440, "default": 30},
-                            "grace_minutes": {"type": "integer", "minimum": 15, "maximum": 180, "default": 60},
+                            "linger_minutes": {"type": "integer", "minimum": 15, "maximum": 1440, "default": 30},
+                            "grace_minutes": {"type": "integer", "minimum": 15, "maximum": 180, "default": 30},
+                            "meeting_with": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": (
+                                    "Optional attendee tokens ('player', character ID/name, or NPC party ID/name). "
+                                    "Omitting implies solo arrival is sufficient."
+                                ),
+                            },
                         },
                         "required": ["scheduled_arrival_at", "location_id"],
                     },
                     "description": "One-time dated appointments (interrupt Routine when due; sorted chronologically).",
+                },
+                "mirror_to_attendees": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Mirror newly proposed appointments onto named NPC/NPC-party attendee schedules on confirm.",
                 },
                 "route_stops": {
                     "type": "array",

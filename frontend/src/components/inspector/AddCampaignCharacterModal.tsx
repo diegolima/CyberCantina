@@ -729,6 +729,9 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                             unlockLore={unlockLore}
                             isLocked={disabledAll}
                             worldTimestamp={worldState?.world_timestamp ?? null}
+                            participants={Object.values(bundle.character_records ?? {})}
+                            parties={worldState?.parties ?? []}
+                            personaName={bundle.campaign.persona_snapshot?.name ?? null}
                             copySources={scheduleCopySources}
                             onDraftChange={setDraftMovementPlan}
                             onSuggest={

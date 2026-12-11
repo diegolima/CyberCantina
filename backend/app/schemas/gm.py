@@ -296,6 +296,7 @@ class GmMovementPlanProposalDraft(BaseModel):
         le=MAX_UNIT_SPEED_MODIFIER,
     )
     depart_next_turn: bool = False
+    mirror_to_attendees: bool = True
     rationale: str = Field(default="", max_length=400)
 
     def normalized_for_confirmation(self) -> tuple[GmMovementPlanProposalDraft, dict[str, Any]]:
@@ -360,6 +361,7 @@ class GmMovementPlanProposalDraft(BaseModel):
             "depart_next_turn": (
                 False if (clear_flag or clear_route_flag) else (None if partial_clear else norm.depart_next_turn)
             ),
+            "mirror_to_attendees": self.mirror_to_attendees,
         }
         return norm, repo_kwargs
 

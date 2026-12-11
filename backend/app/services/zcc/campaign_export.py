@@ -192,6 +192,20 @@ def _extract_turn_state_tables(
             (campaign_id, *turn_params, *turn_params),
         ).fetchall()
     ]
+    try:
+        appointment_history = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT * FROM campaign_appointment_history
+                WHERE campaign_id = ? AND created_at_turn_id IN ({placeholders})
+                ORDER BY created_at ASC, rowid ASC
+                """,
+                (campaign_id, *turn_params),
+            ).fetchall()
+        ]
+    except Exception:
+        appointment_history = []
     return {
         "world_snapshots": world_snapshots,
         "char_states": char_states,
@@ -199,6 +213,7 @@ def _extract_turn_state_tables(
         "spatial_overrides": spatial_overrides,
         "episodic_chunks": episodic_chunks,
         "campaign_chapters": campaign_chapters,
+        "appointment_history": appointment_history,
     }
 
 
@@ -309,6 +324,7 @@ def _extract_turn_scoped_states_and_spatial(
             "spatial_overrides": [],
             "episodic_chunks": [],
             "campaign_chapters": [],
+            "appointment_history": [],
             "imp_containers": [],
             "imp_locations": [],
             "imp_edges": [],
@@ -534,6 +550,7 @@ def extract_campaign_export_bundle(
         "lore_deltas": lore_deltas,
         "episodic_chunks": scoped["episodic_chunks"],
         "campaign_chapters": scoped["campaign_chapters"],
+        "campaign_appointment_history": scoped["appointment_history"],
         "vector_entries": exported_vectors,
         "gm_chat_messages": gm_chat_messages,
     }

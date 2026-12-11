@@ -7,12 +7,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
 
+from app.engine.movement.appointment_trace import TraceSink, has_live_ongoing_appointment
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
     appointment_miss_dt,
     appointment_scheduled_dt,
     complete_arrived_appointment_if_done,
     evaluate_appointment_departure,
+    reconcile_held_plan_appointments,
 )
 from app.engine.movement.routines import (
     _evaluate_stop_departure,
@@ -61,6 +63,8 @@ class _RoutineTickState:
     appointments: list[AppointmentEntry] = field(default_factory=list)
     active_appointment_id: str | None = None
     did_multiday_fast_forward: bool = False
+    trace_sink: TraceSink | None = None
+    deferred_skip_appt_ids: set[str] = field(default_factory=set)
     events: list[MovementEvent] = field(default_factory=list)
 
 
@@ -74,24 +78,45 @@ def _unit_meta(state: _RoutineTickState) -> AppointmentUnitMeta:
     )
 
 
+def _record_routine_trace(
+    state: _RoutineTickState,
+    location_id: str | None,
+    from_dt: datetime,
+    to_dt: datetime,
+) -> None:
+    if state.trace_sink is not None:
+        state.trace_sink.record(location_id, from_dt, to_dt)
+
+
 def _record_routine_leg_appointment_arrival(
     state: _RoutineTickState,
     goal: str,
     location_names: Mapping[str, str],
+    *,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> None:
     """Record arrival at the active appointment's venue and complete it if its linger has elapsed."""
     if not state.appointments or state.loc != goal:
         return
-    appt0 = state.appointments[0]
-    if appt0.arrived_at is not None or state.cur_clock > appointment_miss_dt(appt0):
+    appt_idx = next(
+        (i for i, a in enumerate(state.appointments) if state.active_appointment_id and a.id == state.active_appointment_id),
+        0,
+    )
+    appt0 = state.appointments[appt_idx]
+    if appt0.location_id != goal:
         return
-    state.appointments[0] = appt0.model_copy(update={"arrived_at": format_world_timestamp(state.cur_clock)})
+    if appt0.arrived_at is None and state.cur_clock <= appointment_miss_dt(appt0):
+        state.appointments[appt_idx] = appt0.model_copy(
+            update={"arrived_at": format_world_timestamp(state.cur_clock)}
+        )
+    if defer_lifecycle_to_pass2:
+        return
     done_ev = complete_arrived_appointment_if_done(
-        state.appointments[0], state.cur_clock, _unit_meta(state), location_names
+        state.appointments[appt_idx], state.cur_clock, _unit_meta(state), location_names
     )
     if done_ev is not None:
         state.events.append(done_ev)
-        state.appointments = state.appointments[1:]
+        state.appointments.pop(appt_idx)
         state.active_appointment_id = None
         state.did_multiday_fast_forward = False
 
@@ -106,8 +131,13 @@ def _resolve_multiday_fast_forward_limit_dt(
     """Return conservative fast-forward end timestamp, stopping ahead of any pending appointment."""
     if not state.appointments:
         return state.eff_end_dt
-    if state.active_appointment_id is not None or any(
-        a.arrived_at is not None for a in state.appointments
+    if (
+        state.active_appointment_id is not None
+        or any(
+            a.arrived_at is not None
+            or (a.status in ("ongoing", "ongoing_partial") and a.end_requested_at is None)
+            for a in state.appointments
+        )
     ):
         return None
     earliest_appt = min(state.appointments, key=appointment_scheduled_dt)
@@ -262,7 +292,7 @@ def _sync_routine_hold_plan(
                 "late_by_minutes": 0,
             }
         )
-    is_overdue = cue.cue_kind == "overdue"
+    is_overdue = cue.cue_kind == "overdue" and not has_live_ongoing_appointment(base_plan)
     return base_plan.model_copy(
         update={
             "status": "paused_on_scene",
@@ -543,3 +573,87 @@ def _finalize_routine_plan(
         late_by_minutes=0,
     )
     return state.loc, next_plan, state.events
+
+
+def _handle_routine_hold_or_noop(
+    *,
+    plan: MovementPlan,
+    current_location_id: str,
+    prev_dt: datetime,
+    new_dt: datetime,
+    elapsed_minutes: float,
+    ref_ts: str,
+    meta: AppointmentUnitMeta,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    start_player_location_id: str | None,
+    new_player_location_id: str | None,
+    co_located_hold: bool,
+    allow_initial_co_located_departure: bool,
+    trace_sink: TraceSink | None,
+    defer_lifecycle_to_pass2: bool,
+) -> tuple[str, MovementPlan | None, list[MovementEvent]] | None:
+    """Handle on-scene hold and zero-elapsed returns cleanly with optional trace recording."""
+    hold_end = max(prev_dt, new_dt)
+    if _should_hold_routine_on_scene(
+        current_location_id=current_location_id,
+        plan=plan,
+        start_player_location_id=start_player_location_id,
+        new_player_location_id=new_player_location_id,
+        co_located_hold=co_located_hold,
+        allow_initial_co_located_departure=allow_initial_co_located_departure,
+    ):
+        if defer_lifecycle_to_pass2:
+            if trace_sink is not None:
+                trace_sink.record(None if plan.in_transit else current_location_id, prev_dt, hold_end)
+            return (
+                current_location_id,
+                _sync_routine_hold_plan(current_location_id, plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
+                [],
+            )
+        rec_plan, rec_evs = reconcile_held_plan_appointments(
+            plan,
+            current_location_id=current_location_id,
+            world_timestamp=ref_ts,
+            meta=meta,
+            location_names=location_names,
+            valid_location_ids=valid_location_ids,
+        )
+        if rec_plan is None:
+            return current_location_id, None, rec_evs
+        return (
+            current_location_id,
+            _sync_routine_hold_plan(current_location_id, rec_plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
+            rec_evs,
+        )
+
+    if elapsed_minutes <= 0 and new_dt <= prev_dt:
+        if defer_lifecycle_to_pass2:
+            if trace_sink is not None:
+                trace_sink.record(None if plan.in_transit else current_location_id, prev_dt, hold_end)
+            if not plan.in_transit and new_player_location_id and current_location_id == new_player_location_id and plan.status != "blocked":
+                return (
+                    current_location_id,
+                    _sync_routine_hold_plan(current_location_id, plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
+                    [],
+                )
+            return current_location_id, plan, []
+        if not plan.in_transit and new_player_location_id and current_location_id == new_player_location_id and plan.status != "blocked":
+            rec_plan, rec_evs = reconcile_held_plan_appointments(
+                plan,
+                current_location_id=current_location_id,
+                world_timestamp=ref_ts,
+                meta=meta,
+                location_names=location_names,
+                valid_location_ids=valid_location_ids,
+            )
+            if rec_plan is None:
+                return current_location_id, None, rec_evs
+            return (
+                current_location_id,
+                _sync_routine_hold_plan(current_location_id, rec_plan, ref_ts, edges=edges, valid_location_ids=valid_location_ids),
+                rec_evs,
+            )
+        return current_location_id, plan, []
+    return None

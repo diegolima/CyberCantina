@@ -210,14 +210,176 @@
   border-color: var(--cyan-border-subtle);
 }
 
-.appointment-status-pill--arrived {
+.appointment-status-pill--upcoming {
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+.appointment-status-pill--arrived,
+.appointment-status-pill--ongoing {
   color: var(--accent-emerald);
   border-color: var(--emerald-border);
+  background: var(--emerald-bg-subtle);
+}
+
+.appointment-status-pill--partial,
+.appointment-status-pill--ending {
+  color: var(--amber-fg);
+  border-color: var(--amber-border-subtle);
+  background: var(--amber-bg-subtle);
 }
 
 .appointment-status-pill--overdue {
   color: var(--accent-rose);
   border-color: var(--rose-border);
+}
+
+.appointment-row--ongoing {
+  border-color: var(--emerald-border);
+  background: var(--surface-glass-1);
+}
+
+.appointment-end-now-btn {
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.appointment-locked-notice {
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-glass-1);
+  border: 1px dashed var(--border-subtle);
+}
+
+.appointment-end-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
+}
+
+.appointment-end-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.appointment-group-hint {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.appointment-mirror-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.appointment-attendees-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.appointment-attendees-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.appointment-attendees-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1 1 180px;
+}
+
+.appointment-attendee-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-1);
+  color: var(--text-primary);
+}
+
+.appointment-attendee-chip--player {
+  border-color: var(--amber-border-subtle);
+  background: var(--amber-bg-subtle);
+  color: var(--amber-fg);
+}
+
+.appointment-attendee-chip--character {
+  border-color: var(--cyan-border-subtle);
+  background: var(--cyan-bg-subtle);
+  color: var(--cyan-fg);
+}
+
+.appointment-attendee-chip--party {
+  border-color: var(--violet-border);
+  background: var(--violet-bg-subtle);
+  color: var(--violet-fg);
+}
+
+.appointment-attendee-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+}
+
+.appointment-attendee-remove:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.appointment-attendee-select {
+  height: 24px;
+  min-width: 120px;
+  max-width: 190px;
+  font-size: 0.7rem;
+  padding: 2px 6px;
+}
+
+.appointment-attendee-solo-muted {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.appointment-attendees-hidden-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  color: var(--amber-fg);
 }
 
 .appointment-secret-pill,

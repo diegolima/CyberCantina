@@ -72,6 +72,9 @@ export interface NpcPartiesSectionProps {
   ) => void;
   handleDisbandNpcGroup: (partyId: string) => Promise<void>;
   copySources?: ScheduleCopySource[];
+  participants?: readonly CharacterRecord[];
+  allParties?: readonly PartyRecord[];
+  personaName?: string | null;
   onPatchPartyMovementPlan?: (
     partyId: string,
     payload: MovementPlanUpdatePayload
@@ -132,6 +135,9 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
   onPickBuilderLocation,
   handleDisbandNpcGroup,
   copySources,
+  participants,
+  allParties,
+  personaName,
   onPatchPartyMovementPlan,
   onSuggestMovementPlan,
 }) => (
@@ -537,6 +543,9 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                 worldTimestamp={worldTimestamp}
                 isLocked={isLocked}
                 copySources={copySources}
+                participants={participants}
+                parties={allParties ?? npcParties}
+                personaName={personaName}
                 onSuggest={
                   onSuggestMovementPlan
                     ? (preferredMode, preferredLayer) =>

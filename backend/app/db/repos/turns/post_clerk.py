@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import json
 import sqlite3
 from typing import Any
+
+from app.db.repos.appointment_history import AppointmentHistoryMixin
 
 from app.db.repos.base import (
     _dump_arc_objective_json,
@@ -378,15 +381,16 @@ class TurnsPostClerkMixin:
         extra_character_states: list[CharacterStateSnapshot] | None = None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
         claimed_player_items: list[PersonaItemInstance] | None = None,
+        appointment_history_rows: Sequence[Mapping[str, Any]] | None = None,
     ) -> TurnNodeRecord:
         """Commit Phase 4 Post-Turn Clerk mutations (clock advance, spatial move, affect notes)."""
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
-            parent_exists = conn.execute(
-                "SELECT 1 FROM turn_nodes WHERE id = ?", (turn_id,)
+            parent_row = conn.execute(
+                "SELECT campaign_id FROM turn_nodes WHERE id = ?", (turn_id,)
             ).fetchone()
-            if not parent_exists:
+            if not parent_row:
                 conn.rollback()
                 raise KeyError(
                     f"Turn node '{turn_id}' was deleted before Phase 5 Clerk commit"
@@ -406,6 +410,13 @@ class TurnsPostClerkMixin:
                 updated_persona_turn_state=updated_persona_turn_state,
                 claimed_player_items=claimed_player_items,
             )
+            if appointment_history_rows:
+                AppointmentHistoryMixin.upsert_appointment_history_rows_conn(
+                    conn,
+                    campaign_id=str(parent_row["campaign_id"]),
+                    turn_id=turn_id,
+                    rows=appointment_history_rows,
+                )
             conn.commit()
         finally:
             conn.close()

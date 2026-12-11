@@ -8,6 +8,7 @@ import type {
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
   MovementPlanUpdatePayload,
+  PartyRecord,
   ScheduleCopySource,
 } from "../../types";
 import { MovementPlanEditor } from "./MovementPlanEditor";
@@ -34,6 +35,9 @@ export interface SoloCharactersSectionProps {
   isLocked: boolean;
   getCharCurrentLoc: (id: string) => string;
   copySources?: ScheduleCopySource[];
+  participants?: readonly CharacterRecord[];
+  parties?: readonly PartyRecord[];
+  personaName?: string | null;
   onOpenRelocateCharacter: (charId: string) => void;
   onPatchCharacterMovementPlan?: (
     characterId: string,
@@ -66,6 +70,9 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
   isLocked,
   getCharCurrentLoc,
   copySources,
+  participants,
+  parties,
+  personaName,
   onOpenRelocateCharacter,
   onPatchCharacterMovementPlan,
   onSuggestMovementPlan,
@@ -172,6 +179,9 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
                       worldTimestamp={worldTimestamp}
                       isLocked={isLocked}
                       copySources={copySources}
+                      participants={participants}
+                      parties={parties}
+                      personaName={personaName}
                       onSuggest={
                         onSuggestMovementPlan
                           ? (preferredMode) =>

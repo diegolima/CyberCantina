@@ -36,6 +36,17 @@ from app.schemas.party import (
 from app.schemas.world import LocationEdge
 
 
+def _live_ongoing_appointment_id(appointments: Sequence[AppointmentEntry]) -> str | None:
+    return next(
+        (
+            a.id
+            for a in appointments
+            if a.status in ("ongoing_partial", "ongoing") and a.end_requested_at is None
+        ),
+        None,
+    )
+
+
 def _make_static_routed_plan(
     *,
     mode: MovementPlanMode,
@@ -43,6 +54,8 @@ def _make_static_routed_plan(
     route_stops: list[RouteStop] | None = None,
     routine_entries: Sequence[RoutineEntry] = (),
     appointments: Sequence[AppointmentEntry] = (),
+    active_appointment_id: str | None = None,
+    route_suspended_by_appointment_id: str | None = None,
     loop: bool,
     dwell_minutes: int,
     dwell_remaining_minutes: float = 0.0,
@@ -61,6 +74,8 @@ def _make_static_routed_plan(
         route_stops=list(route_stops or []),
         routine_entries=list(routine_entries),
         appointments=list(appointments),
+        active_appointment_id=active_appointment_id,
+        route_suspended_by_appointment_id=route_suspended_by_appointment_id,
         loop=loop,
         dwell_minutes=dwell_minutes,
         unit_speed_modifier=unit_speed_modifier,
@@ -106,6 +121,8 @@ def _routed_plan_at_current_room(
     eff_route_stops: list[RouteStop],
     routine_entries: Sequence[RoutineEntry],
     appointments: Sequence[AppointmentEntry] = (),
+    active_appointment_id: str | None = None,
+    route_suspended_by_appointment_id: str | None = None,
     eff_idx: int,
     dwell_minutes: int,
     unit_speed_modifier: float,
@@ -126,6 +143,8 @@ def _routed_plan_at_current_room(
         route_stops=eff_route_stops,
         routine_entries=routine_entries,
         appointments=appointments,
+        active_appointment_id=active_appointment_id,
+        route_suspended_by_appointment_id=route_suspended_by_appointment_id,
         loop=False,
         dwell_minutes=dwell_minutes,
         dwell_remaining_minutes=float(linger_here) if linger_here > 0 else 0.0,
@@ -146,6 +165,8 @@ def _build_routed_plan_fields(
     route_stops: list[RouteStop] | None = None,
     routine_entries: Sequence[RoutineEntry] = (),
     appointments: Sequence[AppointmentEntry] = (),
+    active_appointment_id: str | None = None,
+    route_suspended_by_appointment_id: str | None = None,
     target_index: int,
     loop: bool,
     dwell_minutes: int,
@@ -166,12 +187,21 @@ def _build_routed_plan_fields(
     )
     eff_idx = target_index % len(target_location_ids)
     goal = target_location_ids[eff_idx]
+    ongoing_id = _live_ongoing_appointment_id(appointments)
+    eff_active_appt = ongoing_id if ongoing_id is not None else active_appointment_id
+    eff_suspended_id = (
+        route_suspended_by_appointment_id
+        if ongoing_id is not None and route_suspended_by_appointment_id == ongoing_id
+        else None
+    )
     base: dict[str, object] = {
         "mode": mode,
         "target_location_ids": target_location_ids,
         "route_stops": eff_route_stops,
         "routine_entries": routine_entries,
         "appointments": appointments,
+        "active_appointment_id": eff_active_appt,
+        "route_suspended_by_appointment_id": eff_suspended_id,
         "loop": loop,
         "dwell_minutes": dwell_minutes,
         "unit_speed_modifier": unit_speed_modifier,
@@ -210,6 +240,8 @@ def _build_routed_plan_fields(
             eff_route_stops=eff_route_stops,
             routine_entries=routine_entries,
             appointments=appointments,
+            active_appointment_id=eff_active_appt,
+            route_suspended_by_appointment_id=eff_suspended_id,
             eff_idx=eff_idx,
             dwell_minutes=dwell_minutes,
             unit_speed_modifier=unit_speed_modifier,
@@ -274,6 +306,45 @@ def _build_routed_plan_fields(
         target_index=eff_idx,
         waypoints=waypoints,
         depart_next_turn=eff_depart_next_turn,
+    )
+
+
+def _make_ongoing_routine_plan(
+    *,
+    current_location_id: str,
+    entries: list[RoutineEntry],
+    appts: list[AppointmentEntry],
+    ongoing_id: str,
+    unit_speed_modifier: float,
+    known_secret_links: list[MovementLinkOverride],
+    bypass_blocked_links: list[MovementLinkOverride],
+    player_location_id: str | None,
+    eff_idx: int,
+    seed_arr_str: str,
+) -> MovementPlan:
+    on_scene = bool(player_location_id and current_location_id == player_location_id)
+    return MovementPlan(
+        mode="routine",
+        routine_entries=entries,
+        appointments=appts,
+        active_appointment_id=ongoing_id,
+        unit_speed_modifier=unit_speed_modifier,
+        known_secret_links=known_secret_links,
+        bypass_blocked_links=bypass_blocked_links,
+        status="paused_on_scene" if on_scene else "dwelling",
+        status_reason=None,
+        target_index=eff_idx,
+        waypoints=[current_location_id],
+        leg_elapsed_minutes=0.0,
+        dwell_remaining_minutes=0.0,
+        in_transit=False,
+        scheduled_arrival_at=seed_arr_str,
+        scheduled_departure_at=None,
+        delayed_target_location_id=None,
+        delayed_target_time=None,
+        delayed_label=None,
+        intended_departure_time=None,
+        late_by_minutes=0,
     )
 
 
@@ -367,6 +438,7 @@ def _build_routine_plan_fields(
         mode="routine",
         routine_entries=entries,
         appointments=appts,
+        active_appointment_id=_live_ongoing_appointment_id(appts),
         unit_speed_modifier=unit_speed_modifier,
         known_secret_links=known_secret_links,
         bypass_blocked_links=bypass_blocked_links,
@@ -375,6 +447,20 @@ def _build_routine_plan_fields(
         waypoints=[current_location_id],
         scheduled_arrival_at=seed_arr_str,
     )
+    ongoing_id = _live_ongoing_appointment_id(appts)
+    if ongoing_id is not None:
+        return _make_ongoing_routine_plan(
+            current_location_id=current_location_id,
+            entries=entries,
+            appts=appts,
+            ongoing_id=ongoing_id,
+            unit_speed_modifier=unit_speed_modifier,
+            known_secret_links=known_secret_links,
+            bypass_blocked_links=bypass_blocked_links,
+            player_location_id=player_location_id,
+            eff_idx=eff_idx,
+            seed_arr_str=seed_arr_str,
+        )
     cue = evaluate_routine_schedule_state(
         seed_plan,
         current_location_id=current_location_id,
@@ -479,6 +565,8 @@ def build_movement_plan(
     mode: MovementPlanMode = "manual",
     routine_entries: Sequence[RoutineEntry] = (),
     appointments: Sequence[AppointmentEntry] = (),
+    active_appointment_id: str | None = None,
+    route_suspended_by_appointment_id: str | None = None,
     world_timestamp: str | None = None,
     depart_next_turn: bool = False,
 ) -> MovementPlan:
@@ -554,6 +642,8 @@ def build_movement_plan(
         route_stops=eff_route_stops,
         routine_entries=validated_routine,
         appointments=validated_appointments,
+        active_appointment_id=active_appointment_id,
+        route_suspended_by_appointment_id=route_suspended_by_appointment_id,
         target_index=start_idx,
         loop=eff_loop,
         dwell_minutes=eff_dwell,
@@ -630,6 +720,23 @@ def reroute_movement_plan_after_relocation(
             world_timestamp=world_timestamp,
             existing_scheduled_arrival_at=plan.scheduled_arrival_at,
             use_strict_forward_anchor=bool(force_resume and not plan.scheduled_arrival_at),
+        )
+    if plan.route_stops and (
+        live_ongoing_id := _live_ongoing_appointment_id(plan.appointments)
+    ) is not None and plan.route_suspended_by_appointment_id == live_ongoing_id:
+        on_scene = bool(player_location_id and new_location_id == player_location_id)
+        return plan.model_copy(
+            update={
+                "status": "paused_on_scene" if on_scene else "dwelling",
+                "status_reason": None,
+                "waypoints": [new_location_id],
+                "leg_elapsed_minutes": 0.0,
+                "dwell_remaining_minutes": 0.0,
+                "in_transit": False,
+                "depart_next_turn": False,
+                "active_appointment_id": live_ongoing_id,
+                "route_suspended_by_appointment_id": live_ongoing_id,
+            }
         )
     if plan.status == "arrived" and not plan.loop and not force_resume:
         return plan.model_copy(

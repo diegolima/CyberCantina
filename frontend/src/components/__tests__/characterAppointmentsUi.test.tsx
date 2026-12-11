@@ -119,16 +119,16 @@ describe("Character Appointments Helpers & UI", () => {
       id: "b",
       scheduled_arrival_at: "2084-06-16 10:00",
       location_id: PLAZA.id,
-      linger_minutes: 30,
-      grace_minutes: 60,
+      linger_minutes: 60,
+      grace_minutes: 30,
     };
     const earlier: AppointmentEntry = {
       id: "a",
       scheduled_arrival_at: "2084-06-15 11:00",
       location_id: PLAZA.id,
       label: "Client Meet",
-      linger_minutes: 30,
-      grace_minutes: 60,
+      linger_minutes: 60,
+      grace_minutes: 30,
     };
     expect(sortAppointments([later, earlier]).map((x) => x.id)).toEqual(["a", "b"]);
     expect(findDuplicateAppointmentIndexes([earlier, { ...later, scheduled_arrival_at: earlier.scheduled_arrival_at }]).size).toBe(2);

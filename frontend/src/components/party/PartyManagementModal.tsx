@@ -46,31 +46,14 @@ export interface PartyManagementModalProps {
   personaName?: string | null;
   isMutatingLocked?: boolean;
   onSubmitPartyTurn: (action: PartyActionSpec) => void | Promise<void>;
-  onOverrideLocation?: (
-    locationId: string,
-    options?: LocationOverrideOptions
-  ) => void | Promise<void>;
-  onOverrideCharacterLocation: (
-    characterId: string,
-    locationId: string
-  ) => void | Promise<void>;
-  onOverridePartyLocation?: (
-    partyId: string,
-    locationId: string
-  ) => void | Promise<void>;
+  onOverrideLocation?: (locationId: string, options?: LocationOverrideOptions) => void | Promise<void>;
+  onOverrideCharacterLocation: (characterId: string, locationId: string) => void | Promise<void>;
+  onOverridePartyLocation?: (partyId: string, locationId: string) => void | Promise<void>;
   onCreateNpcParty: (payload: CreateNpcPartyPayload) => void | Promise<void>;
   onDisbandNpcParty: (partyId: string) => void | Promise<void>;
-  onPatchPartyMovementPlan?: (
-    partyId: string,
-    payload: MovementPlanUpdatePayload
-  ) => void | Promise<void>;
-  onPatchCharacterMovementPlan?: (
-    characterId: string,
-    payload: MovementPlanUpdatePayload
-  ) => void | Promise<void>;
-  onSuggestMovementPlan?: (
-    payload: MovementPlanSuggestPayload
-  ) => Promise<MovementPlanSuggestResponse>;
+  onPatchPartyMovementPlan?: (partyId: string, payload: MovementPlanUpdatePayload) => void | Promise<void>;
+  onPatchCharacterMovementPlan?: (characterId: string, payload: MovementPlanUpdatePayload) => void | Promise<void>;
+  onSuggestMovementPlan?: (payload: MovementPlanSuggestPayload) => Promise<MovementPlanSuggestResponse>;
   initialFocusPartyId?: string | null;
   focusNonce?: number;
   onOpenCharacterSchedule?: (characterId: string) => void;
@@ -136,13 +119,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     onSuggestMovementPlan,
   });
 
+  const scheduleParticipants = useMemo(() => Object.values(characterRecords), [characterRecords]);
   const scheduleCopySources = useMemo(
-    () =>
-      buildCampaignScheduleCopySources({
-        characterRecords,
-        characterStates,
-        parties,
-      }),
+    () => buildCampaignScheduleCopySources({ characterRecords, characterStates, parties }),
     [characterRecords, characterStates, parties]
   );
 
@@ -289,6 +268,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             onPickBuilderLocation={state.openBuilderRoutinePicker}
             handleDisbandNpcGroup={state.handleDisbandNpcGroup}
             copySources={scheduleCopySources}
+            participants={scheduleParticipants}
+            allParties={parties}
+            personaName={personaName}
             onPatchPartyMovementPlan={onPatchPartyMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
           />
@@ -314,6 +296,9 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             isLocked={state.isLocked}
             getCharCurrentLoc={state.getCharCurrentLoc}
             copySources={scheduleCopySources}
+            participants={scheduleParticipants}
+            parties={parties}
+            personaName={personaName}
             onOpenRelocateCharacter={(charId) => state.openRelocateCharacterPicker(charId, null)}
             onPatchCharacterMovementPlan={onPatchCharacterMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}

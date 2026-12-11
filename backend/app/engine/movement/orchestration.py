@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Literal
 
 from app.engine.movement.advancement import advance_movement_plan
-from app.engine.movement.appointments import (
-    AppointmentUnitMeta,
-    reconcile_held_plan_appointments,
+from app.engine.movement.appointment_lifecycle import (
+    AppointmentOutcome,
+    reconcile_appointment_lifecycles,
 )
+from app.engine.movement.appointment_replay import (
+    apply_post_pass2_unpause,
+    build_untouched_unit_traces,
+    replay_released_units,
+)
+from app.engine.movement.appointment_trace import (
+    AppointmentUnitMeta,
+    TraceSink,
+    build_player_trace,
+    collect_appointment_relevant_unit_keys,
+)
+from app.engine.movement.appointments import reconcile_held_plan_appointments
 from app.engine.movement.plan_builder import reroute_movement_plan_after_relocation
 from app.engine.movement.routine_advancement import advance_routine_movement_plan
 from app.engine.movement.routines import evaluate_routine_schedule_state
@@ -29,6 +43,17 @@ from app.schemas.party import (
     pause_plan_in_party,
 )
 from app.schemas.world import LocationEdge, LocationNode
+
+
+@dataclass(frozen=True)
+class OffscreenAdvanceResult:
+    """Full off-screen movement & appointment reconciliation result returned to the Clerk."""
+
+    parties: list[PartyRecord]
+    char_plans: dict[str, MovementPlan | None]
+    moved_char_locations: dict[str, str]
+    events: list[MovementEvent]
+    appointment_outcomes: list[AppointmentOutcome]
 
 
 def execute_excused_departure_step(
@@ -392,6 +417,8 @@ def _advance_party_units(
     new_world_timestamp: str | None,
     moved_char_locations: dict[str, str],
     all_events: list[MovementEvent],
+    trace_sinks: Mapping[tuple[Literal["party", "solo"], str], TraceSink] | None = None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> list[PartyRecord]:
     updated_parties: list[PartyRecord] = []
     for p in parties:
@@ -406,6 +433,9 @@ def _advance_party_units(
             new_player_location_id=new_player_location_id,
         )
         if skip_now:
+            if defer_lifecycle_to_pass2:
+                updated_parties.append(p)
+                continue
             eff_p_plan: MovementPlan | None = p.movement_plan
             if eff_p_plan.appointments and new_world_timestamp:
                 eff_p_plan, appt_evs = reconcile_held_plan_appointments(
@@ -453,6 +483,8 @@ def _advance_party_units(
             prev_world_timestamp=prev_world_timestamp,
             new_world_timestamp=new_world_timestamp,
             co_located_hold=is_delay_hold,
+            trace_sink=trace_sinks.get(("party", p.id)) if trace_sinks else None,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
         updated_parties.append(
             p.model_copy(update={"location_id": new_loc, "movement_plan": new_plan})
@@ -487,6 +519,8 @@ def _advance_solo_units(
     updated_char_plans: dict[str, MovementPlan | None],
     moved_char_locations: dict[str, str],
     all_events: list[MovementEvent],
+    trace_sinks: Mapping[tuple[Literal["party", "solo"], str], TraceSink] | None = None,
+    defer_lifecycle_to_pass2: bool = False,
 ) -> None:
     for cid, snap in character_states.items():
         if cid in npc_party_member_ids or cid in player_party_member_ids:
@@ -501,6 +535,8 @@ def _advance_solo_units(
             new_player_location_id=new_player_location_id,
         )
         if skip_now:
+            if defer_lifecycle_to_pass2:
+                continue
             eff_s_plan: MovementPlan | None = snap.movement_plan
             if eff_s_plan.appointments and new_world_timestamp:
                 eff_s_plan, appt_evs = reconcile_held_plan_appointments(
@@ -551,12 +587,165 @@ def _advance_solo_units(
             prev_world_timestamp=prev_world_timestamp,
             new_world_timestamp=new_world_timestamp,
             co_located_hold=is_delay_hold,
+            trace_sink=trace_sinks.get(("solo", cid)) if trace_sinks else None,
+            defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
         )
         if new_plan != snap.movement_plan:
             updated_char_plans[cid] = new_plan
         if new_loc != snap.current_location_id:
             moved_char_locations[cid] = new_loc
         all_events.extend(evs)
+
+
+def advance_all_offscreen_movements_with_appointments(
+    *,
+    parties: Sequence[PartyRecord],
+    character_states: Mapping[str, CharacterStateSnapshot],
+    character_names: Mapping[str, str],
+    edges: Sequence[LocationEdge],
+    locations: Sequence[LocationNode],
+    start_player_location_id: str | None,
+    new_player_location_id: str | None,
+    elapsed_minutes: float,
+    skip_party_ids: Sequence[str] | set[str] = (),
+    skip_character_ids: Sequence[str] | set[str] = (),
+    prev_world_timestamp: str | None = None,
+    new_world_timestamp: str | None = None,
+    delay_check_party_ids: Sequence[str] | set[str] = (),
+    delay_check_character_ids: Sequence[str] | set[str] = (),
+    start_char_locations: Mapping[str, str] | None = None,
+    player_follower_char_ids: Iterable[str] = (),
+    active_character_ids: Iterable[str] | None = None,
+) -> OffscreenAdvanceResult:
+    """Two-pass off-screen movement & appointment lifecycle reconciliation."""
+    valid_location_ids = {loc.id for loc in locations}
+    location_names = {loc.id: loc.name for loc in locations}
+    npc_party_member_ids: set[str] = set()
+    player_party_member_ids: set[str] = set()
+    for p in parties:
+        target = player_party_member_ids if USER_PARTY_MEMBER_ID in p.member_ids else npc_party_member_ids
+        target.update(m for m in p.member_ids if m != USER_PARTY_MEMBER_ID)
+
+    relevant_keys = collect_appointment_relevant_unit_keys(parties, character_states)
+    trace_sinks: dict[tuple[Literal["party", "solo"], str], TraceSink] = {
+        (uk, uid): TraceSink(travel_group=f"{uk}:{uid}") for uk, uid in relevant_keys
+    }
+    updated_char_plans: dict[str, MovementPlan | None] = {}
+    moved_char_locations: dict[str, str] = {}
+    all_events: list[MovementEvent] = []
+
+    updated_parties = _advance_party_units(
+        parties=parties,
+        character_states=character_states,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        start_player_location_id=start_player_location_id,
+        new_player_location_id=new_player_location_id,
+        elapsed_minutes=elapsed_minutes,
+        skip_p_set=set(skip_party_ids),
+        delay_p_set=set(delay_check_party_ids),
+        prev_world_timestamp=prev_world_timestamp,
+        new_world_timestamp=new_world_timestamp,
+        moved_char_locations=moved_char_locations,
+        all_events=all_events,
+        trace_sinks=trace_sinks,
+        defer_lifecycle_to_pass2=True,
+    )
+    for mid_set, pause_status in (
+        (npc_party_member_ids, "paused_in_npc_party"),
+        (player_party_member_ids, "paused_in_player_party"),
+    ):
+        for mid in mid_set:
+            prev_st = character_states.get(mid)
+            if prev_st is not None and prev_st.movement_plan is not None:
+                paused: MovementPlan | None = pause_plan_in_party(prev_st.movement_plan, pause_status)  # type: ignore[arg-type]
+                if paused != prev_st.movement_plan:
+                    updated_char_plans[mid] = paused
+
+    _advance_solo_units(
+        character_states=character_states,
+        character_names=character_names,
+        npc_party_member_ids=npc_party_member_ids,
+        player_party_member_ids=player_party_member_ids,
+        edges=edges,
+        valid_location_ids=valid_location_ids,
+        location_names=location_names,
+        start_player_location_id=start_player_location_id,
+        new_player_location_id=new_player_location_id,
+        elapsed_minutes=elapsed_minutes,
+        skip_c_set=set(skip_character_ids),
+        delay_c_set=set(delay_check_character_ids),
+        prev_world_timestamp=prev_world_timestamp,
+        new_world_timestamp=new_world_timestamp,
+        updated_char_plans=updated_char_plans,
+        moved_char_locations=moved_char_locations,
+        all_events=all_events,
+        trace_sinks=trace_sinks,
+        defer_lifecycle_to_pass2=True,
+    )
+
+    all_char_plans: dict[str, MovementPlan | None] = {
+        cid: updated_char_plans.get(cid, snap.movement_plan)
+        for cid, snap in character_states.items()
+        if cid in updated_char_plans or snap.movement_plan is not None
+    }
+    post_char_locs = {cid: moved_char_locations.get(cid, s.current_location_id) for cid, s in character_states.items()}
+    outcomes: list[AppointmentOutcome] = []
+    new_dt = parse_world_timestamp(new_world_timestamp)
+    if new_dt is not None:
+        prev_dt = parse_world_timestamp(prev_world_timestamp) or (
+            new_dt - timedelta(minutes=max(0.0, float(elapsed_minutes)))
+        )
+        unit_traces = build_untouched_unit_traces(
+            trace_sinks=trace_sinks,
+            parties=parties,
+            character_states=character_states,
+            start_char_locations=start_char_locations,
+            prev_dt=prev_dt,
+            new_dt=new_dt,
+        )
+        player_trace = build_player_trace(start_player_location_id, new_player_location_id, prev_dt, new_dt)
+        p2 = reconcile_appointment_lifecycles(
+            parties=updated_parties,
+            char_plans=all_char_plans,
+            char_locations=post_char_locs,
+            character_names=character_names,
+            unit_traces=unit_traces,
+            player_trace=player_trace,
+            player_follower_char_ids=set(player_follower_char_ids) | player_party_member_ids,
+            active_character_ids=active_character_ids,
+            valid_location_ids=valid_location_ids,
+            location_names=location_names,
+            prev_dt=prev_dt,
+            new_dt=new_dt,
+        )
+        updated_parties, all_char_plans = p2.parties, p2.char_plans
+        all_events.extend(p2.events)
+        outcomes.extend(p2.outcomes)
+        replay_released_units(
+            requests=p2.release_requests, parties=updated_parties, char_plans=all_char_plans,
+            character_states=character_states, character_names=character_names, edges=edges,
+            valid_location_ids=valid_location_ids, location_names=location_names,
+            new_player_location_id=new_player_location_id, new_dt=new_dt,
+            new_world_timestamp=new_world_timestamp, moved_char_locations=moved_char_locations, all_events=all_events,
+        )
+
+    apply_post_pass2_unpause(
+        parties=updated_parties, char_plans=all_char_plans, character_states=character_states,
+        moved_char_locations=moved_char_locations, edges=edges, valid_location_ids=valid_location_ids,
+        new_player_location_id=new_player_location_id, new_world_timestamp=new_world_timestamp,
+        unpause_fn=_unpause_plan_after_player_exit,
+    )
+    final_updated_plans = {
+        cid: final_pl
+        for cid, final_pl in all_char_plans.items()
+        if final_pl != (character_states[cid].movement_plan if cid in character_states else None)
+    }
+    return OffscreenAdvanceResult(
+        parties=updated_parties, char_plans=final_updated_plans,
+        moved_char_locations=moved_char_locations, events=all_events, appointment_outcomes=outcomes,
+    )
 
 
 def advance_all_offscreen_movements(
@@ -581,85 +770,21 @@ def advance_all_offscreen_movements(
     dict[str, str],
     list[MovementEvent],
 ]:
-    """Advance all off-screen NPC parties and solo NPCs in a unified pass (plus Mode 2 co-located holds)."""
-    valid_location_ids = {loc.id for loc in locations}
-    location_names = {loc.id: loc.name for loc in locations}
-    npc_party_member_ids: set[str] = set()
-    player_party_member_ids: set[str] = set()
-    for p in parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids:
-            player_party_member_ids.update(m for m in p.member_ids if m != USER_PARTY_MEMBER_ID)
-        else:
-            npc_party_member_ids.update(p.member_ids)
-
-    updated_char_plans: dict[str, MovementPlan | None] = {}
-    moved_char_locations: dict[str, str] = {}
-    all_events: list[MovementEvent] = []
-
-    updated_parties = _advance_party_units(
+    """Compatibility 4-tuple facade delegating to two-pass off-screen movement & appointment reconciliation."""
+    res = advance_all_offscreen_movements_with_appointments(
         parties=parties,
         character_states=character_states,
-        edges=edges,
-        valid_location_ids=valid_location_ids,
-        location_names=location_names,
-        start_player_location_id=start_player_location_id,
-        new_player_location_id=new_player_location_id,
-        elapsed_minutes=elapsed_minutes,
-        skip_p_set=set(skip_party_ids),
-        delay_p_set=set(delay_check_party_ids),
-        prev_world_timestamp=prev_world_timestamp,
-        new_world_timestamp=new_world_timestamp,
-        moved_char_locations=moved_char_locations,
-        all_events=all_events,
-    )
-
-    # Preserve and pause personal schedules while members belong to any party (never wipe).
-    for mid_set, pause_status in (
-        (npc_party_member_ids, "paused_in_npc_party"),
-        (player_party_member_ids, "paused_in_player_party"),
-    ):
-        for mid in mid_set:
-            prev_st = character_states.get(mid)
-            if prev_st is None or prev_st.movement_plan is None:
-                continue
-            paused: MovementPlan | None = pause_plan_in_party(
-                prev_st.movement_plan,
-                pause_status,  # type: ignore[arg-type]
-            )
-            if paused is not None and paused.appointments and new_world_timestamp:
-                live_loc = moved_char_locations.get(mid, prev_st.current_location_id)
-                paused, appt_evs = reconcile_held_plan_appointments(
-                    paused,
-                    current_location_id=live_loc,
-                    world_timestamp=new_world_timestamp,
-                    meta=AppointmentUnitMeta(
-                        "solo", mid, character_names.get(mid, mid), None, mid
-                    ),
-                    location_names=location_names,
-                    valid_location_ids=valid_location_ids,
-                )
-                all_events.extend(appt_evs)
-            if paused != prev_st.movement_plan:
-                updated_char_plans[mid] = paused
-
-    _advance_solo_units(
-        character_states=character_states,
         character_names=character_names,
-        npc_party_member_ids=npc_party_member_ids,
-        player_party_member_ids=player_party_member_ids,
         edges=edges,
-        valid_location_ids=valid_location_ids,
-        location_names=location_names,
+        locations=locations,
         start_player_location_id=start_player_location_id,
         new_player_location_id=new_player_location_id,
         elapsed_minutes=elapsed_minutes,
-        skip_c_set=set(skip_character_ids),
-        delay_c_set=set(delay_check_character_ids),
+        skip_party_ids=skip_party_ids,
+        skip_character_ids=skip_character_ids,
         prev_world_timestamp=prev_world_timestamp,
         new_world_timestamp=new_world_timestamp,
-        updated_char_plans=updated_char_plans,
-        moved_char_locations=moved_char_locations,
-        all_events=all_events,
+        delay_check_party_ids=delay_check_party_ids,
+        delay_check_character_ids=delay_check_character_ids,
     )
-
-    return updated_parties, updated_char_plans, moved_char_locations, all_events
+    return res.parties, res.char_plans, res.moved_char_locations, res.events

@@ -25,15 +25,18 @@ from app.schemas.gm import (
     GmSourceRef,
 )
 from app.schemas.party import (
+    AppointmentAttendee,
     AppointmentEntry,
     DEFAULT_APPOINTMENT_GRACE_MINUTES,
     DEFAULT_APPOINTMENT_LINGER_MINUTES,
     DEFAULT_DWELL_MINUTES,
+    MAX_APPOINTMENT_ATTENDEES,
     MAX_APPOINTMENT_GRACE_MINUTES,
     MAX_APPOINTMENT_LINGER_MINUTES,
     MAX_DWELL_MINUTES,
     MAX_UNIT_SPEED_MODIFIER,
     MIN_APPOINTMENT_GRACE_MINUTES,
+    MIN_APPOINTMENT_LINGER_MINUTES,
     MIN_UNIT_SPEED_MODIFIER,
     MovementPlan,
     MovementPlanMode,
@@ -48,6 +51,8 @@ from app.schemas.party import (
     format_routine_hhmm,
     parse_canonical_world_timestamp,
     parse_routine_hhmm,
+    validate_appointment_windows_no_overlap,
+    validate_meeting_with_targets,
 )
 from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import LocationNode
@@ -172,15 +177,79 @@ def _parse_routine_entries_for_proposal(
         return None, {"status": "validation_error", "error": str(exc)}
 
 
+def _parse_meeting_with_for_proposal(
+    raw_mw: Any,
+    *,
+    owner_kind: str,
+    owner_id: str,
+    char_records: dict[str, CharacterRecord],
+    parties: Sequence[PartyRecord],
+) -> tuple[list[AppointmentAttendee], str | None]:
+    if not isinstance(raw_mw, list) or not raw_mw:
+        return [], None
+    parties_by_id = {p.id: p for p in parties}
+    owner_excl = (
+        {owner_id}
+        if owner_kind == "character"
+        else ({m for m in parties_by_id[owner_id].member_ids if m != USER_PARTY_MEMBER_ID} if owner_id in parties_by_id else set())
+    )
+    out: list[AppointmentAttendee] = []
+    seen_keys: set[str] = set()
+    for raw_item in raw_mw[:MAX_APPOINTMENT_ATTENDEES]:
+        kind = ""
+        tok = ""
+        if isinstance(raw_item, dict):
+            kind = str(raw_item.get("kind") or "").strip().lower()
+            tok = str(raw_item.get("id") or "").strip()
+        else:
+            tok = str(raw_item or "").strip()
+        if not tok and kind != "player":
+            continue
+        low = tok.casefold()
+        att: AppointmentAttendee | None = None
+        if kind == "player" or low in ("player", "user", USER_PARTY_MEMBER_ID.casefold()):
+            att = AppointmentAttendee(kind="player", id=USER_PARTY_MEMBER_ID)
+        elif kind == "party" or low.startswith("party:") or tok in parties_by_id:
+            pid = tok[6:].strip() if low.startswith("party:") else tok
+            if pid not in parties_by_id:
+                pm = [p for p in parties if (p.name or "").strip().casefold() == pid.casefold()]
+                pid = pm[0].id if len(pm) == 1 else pid
+            if pid not in parties_by_id:
+                return [], f"Unknown appointment attendee party '{tok}'."
+            if owner_kind == "party" and pid == owner_id:
+                return [], "An appointment cannot list its own party in meeting_with."
+            fb = [m for m in parties_by_id[pid].member_ids if m not in owner_excl and m != USER_PARTY_MEMBER_ID]
+            att = AppointmentAttendee(kind="party", id=pid, fallback_member_ids=fb)
+        else:
+            cid = tok[10:].strip() if low.startswith("character:") else (tok[5:].strip() if low.startswith("char:") else tok)
+            if cid not in char_records:
+                cm = [c for c in char_records.values() if c.name.strip().casefold() == cid.casefold()]
+                cid = cm[0].id if len(cm) == 1 else cid
+            if cid not in char_records:
+                return [], f"Unknown appointment attendee '{tok}'."
+            if owner_kind == "character" and cid == owner_id:
+                return [], "An appointment cannot list its own character in meeting_with."
+            att = AppointmentAttendee(kind="character", id=cid)
+        if att is not None and att.key not in seen_keys:
+            seen_keys.add(att.key)
+            out.append(att)
+    return out, None
+
+
 def _parse_appointments_for_proposal(
     raw_appts: Any,
     *,
     allowed_locs: dict[str, LocationNode],
+    owner_kind: str = "character",
+    owner_id: str = "",
+    char_records: dict[str, CharacterRecord] | None = None,
+    parties: Sequence[PartyRecord] = (),
 ) -> tuple[list[AppointmentEntry] | None, dict[str, Any] | None]:
     if not isinstance(raw_appts, list) or not raw_appts:
         return None, None
     parsed: list[AppointmentEntry] = []
     rejected_locs: list[str] = []
+    chars_map = char_records or {}
     for item in raw_appts[:24]:
         if not isinstance(item, dict):
             continue
@@ -200,7 +269,7 @@ def _parse_appointments_for_proposal(
         try:
             linger_val = item.get("linger_minutes")
             linger = max(
-                0,
+                MIN_APPOINTMENT_LINGER_MINUTES,
                 min(
                     MAX_APPOINTMENT_LINGER_MINUTES,
                     int(round(float(linger_val if linger_val is not None else DEFAULT_APPOINTMENT_LINGER_MINUTES))),
@@ -214,17 +283,27 @@ def _parse_appointments_for_proposal(
                 MIN_APPOINTMENT_GRACE_MINUTES,
                 min(
                     MAX_APPOINTMENT_GRACE_MINUTES,
-                    int(round(float(grace_val if grace_val is not None else DEFAULT_APPOINTMENT_GRACE_MINUTES))),
+                    min(linger, int(round(float(grace_val if grace_val is not None else DEFAULT_APPOINTMENT_GRACE_MINUTES)))),
                 ),
             )
         except (TypeError, ValueError):
-            grace = DEFAULT_APPOINTMENT_GRACE_MINUTES
+            grace = min(linger, DEFAULT_APPOINTMENT_GRACE_MINUTES)
+        mw_list, mw_err = _parse_meeting_with_for_proposal(
+            item.get("meeting_with"),
+            owner_kind=owner_kind,
+            owner_id=owner_id,
+            char_records=chars_map,
+            parties=parties,
+        )
+        if mw_err is not None:
+            return None, {"status": "validation_error", "error": mw_err}
         appt_kwargs: dict[str, Any] = {
             "scheduled_arrival_at": format_canonical_world_timestamp(ts_tuple),
             "location_id": resolved_loc,
             "label": lbl,
             "linger_minutes": linger,
             "grace_minutes": grace,
+            "meeting_with": mw_list,
         }
         if item.get("id"):
             appt_kwargs["id"] = str(item["id"]).strip()
@@ -242,7 +321,16 @@ def _parse_appointments_for_proposal(
     if not parsed:
         return None, {"status": "validation_error", "error": "No valid appointments remained after validation."}
     try:
-        return _sort_and_validate_appointments(parsed), None
+        sorted_appts = _sort_and_validate_appointments(parsed)
+        validate_appointment_windows_no_overlap(sorted_appts)
+        validate_meeting_with_targets(
+            sorted_appts,
+            owner_kind="solo" if owner_kind == "character" else "party",
+            owner_id=owner_id,
+            valid_character_ids=set(chars_map.keys()),
+            valid_party_ids={p.id for p in parties},
+        )
+        return sorted_appts, None
     except ValueError as exc:
         return None, {"status": "validation_error", "error": str(exc)}
 
@@ -322,6 +410,8 @@ def _build_validated_set_draft(
     unit_location_id: str | None,
     is_in_party: bool,
     is_in_transit: bool,
+    char_records: dict[str, CharacterRecord] | None = None,
+    parties: Sequence[PartyRecord] = (),
 ) -> tuple[GmMovementPlanProposalDraft | None, dict[str, Any] | None]:
     has_raw_routine = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
     has_raw_appts = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
@@ -349,7 +439,12 @@ def _build_validated_set_draft(
     appointments: list[AppointmentEntry] = []
     if has_raw_appts and clock_parseable:
         parsed_a, err_a = _parse_appointments_for_proposal(
-            args.get("appointments"), allowed_locs=allowed_locs
+            args.get("appointments"),
+            allowed_locs=allowed_locs,
+            owner_kind=unit_kind,
+            owner_id=unit_id,
+            char_records=char_records,
+            parties=parties,
         )
         if err_a is not None:
             return None, err_a
@@ -415,6 +510,7 @@ def _build_validated_set_draft(
             dwell_minutes=dwell,
             unit_speed_modifier=speed,
             depart_next_turn=eff_depart_next_turn,
+            mirror_to_attendees=bool(args.get("mirror_to_attendees", True)),
             rationale=rationale,
         ),
         None,
@@ -575,6 +671,8 @@ def _tool_propose_movement_plan(
             unit_location_id=unit_location_id,
             is_in_party=is_in_party,
             is_in_transit=bool(existing_raw_plan and existing_raw_plan.in_transit),
+            char_records=bundle.character_records,
+            parties=raw_parties,
         )
         if err_payload is not None or maybe_draft is None:
             return err_payload or {"status": "validation_error", "error": "Invalid movement plan."}, sources, None
