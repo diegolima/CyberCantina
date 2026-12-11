@@ -205,7 +205,7 @@ flowchart TD
 | `components/party` | 17 | `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
-| `components/shared` | 18 | `hooks`, `providers`, `types`, `utils` |
+| `components/shared` | 19 | `hooks`, `providers`, `types`, `utils` |
 | `components/story` | 23 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/workspaceGm` | 6 | `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |

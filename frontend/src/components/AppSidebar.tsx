@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   BookOpen,
   Download,
-  Flame,
   Globe,
   LogOut,
   PanelLeftClose,
@@ -25,6 +24,7 @@ import type { LeftPanelMode } from "../utils/campaignLayout";
 import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { useDrawerSwipeDismiss } from "../hooks/useDrawerSwipeDismiss";
 import { RelaySidebarBadge } from "./RelaySidebarBadge";
+import { CyberCantinaLogo } from "./shared/CyberCantinaLogo";
 import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 
 export interface AppSidebarProps {
@@ -141,7 +141,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             title="Return to Home page"
             aria-label="Return to Home page"
           >
-            <Flame size={19} color="var(--accent-amber)" />
+            <CyberCantinaLogo size={19} color="var(--accent-amber)" />
           </button>
           {onToggleCollapse && (
             <button
@@ -296,7 +296,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           onClick={closeCampaignAction}
           title="Return to Home page"
         >
-          <Flame size={20} color="var(--accent-amber)" />
+          <CyberCantinaLogo size={20} color="var(--accent-amber)" />
           <span>CYBERCANTINA</span>
         </div>
         {collapseAction && (

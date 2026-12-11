@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
-import { Flame, RefreshCw, WifiOff } from "lucide-react";
+import { RefreshCw, WifiOff } from "lucide-react";
+import { CyberCantinaLogo } from "./CyberCantinaLogo";
 
 export interface ServerUnreachableScreenProps {
   retrying: boolean;
@@ -54,7 +55,7 @@ export const ServerUnreachableScreen: React.FC<ServerUnreachableScreenProps> = (
           }}
           aria-hidden="true"
         >
-          <Flame size={24} color="var(--accent-amber)" />
+          <CyberCantinaLogo size={24} color="var(--accent-amber)" />
           <WifiOff
             size={13}
             color="var(--accent-amber)"

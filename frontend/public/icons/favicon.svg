@@ -1,28 +1,88 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="16" y1="16" x2="496" y2="496">
       <stop offset="0%" stop-color="#111621" />
       <stop offset="100%" stop-color="#0b0e14" />
     </linearGradient>
-    <linearGradient id="flame-outer" x1="0.3" y1="0" x2="0.7" y2="1">
+    <linearGradient id="amber-stroke" gradientUnits="userSpaceOnUse" x1="164" y1="88" x2="348" y2="418">
       <stop offset="0%" stop-color="#fbbf24" />
       <stop offset="55%" stop-color="#f59e0b" />
       <stop offset="100%" stop-color="#d97706" />
     </linearGradient>
-    <linearGradient id="flame-inner" x1="0.5" y1="0" x2="0.5" y2="1">
-      <stop offset="0%" stop-color="#fde68a" />
-      <stop offset="65%" stop-color="#fbbf24" />
+    <linearGradient id="cyan-core" gradientUnits="userSpaceOnUse" x1="256" y1="242" x2="256" y2="278">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="55%" stop-color="#22d3ee" />
       <stop offset="100%" stop-color="#06b6d4" />
     </linearGradient>
+    <radialGradient id="spark-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.42" />
+      <stop offset="45%" stop-color="#06b6d4" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="amber-ambient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+    </radialGradient>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)" stroke="#252f42" stroke-width="12" />
-  <circle cx="256" cy="272" r="146" fill="#f59e0b" fill-opacity="0.08" />
+
+  <!-- Rounded-square app badge -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)" stroke="#252f42" stroke-width="10" />
+
+  <!-- Subtle ambient glows -->
+  <circle cx="256" cy="260" r="150" fill="url(#amber-ambient)" />
+  <circle cx="256" cy="260" r="72" fill="url(#spark-glow)" />
+
+  <!-- Cyber Lantern Frame -->
+  <g stroke="url(#amber-stroke)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top Hanging Ring & Cap Lug -->
+    <circle cx="256" cy="110" r="20" />
+    <path d="M 244 136 A 12 12 0 0 1 268 136" />
+
+    <!-- Top Faceted Hood -->
+    <path d="M 244 136 L 204 152 L 164 192 L 348 192 L 308 152 L 268 136 Z" />
+    <line x1="244" y1="136" x2="206" y2="192" />
+    <line x1="268" y1="136" x2="306" y2="192" />
+
+    <!-- Subtle inner ceiling depth edges -->
+    <line x1="164" y1="192" x2="206" y2="212" stroke-width="6.5" stroke-opacity="0.72" />
+    <line x1="348" y1="192" x2="306" y2="212" stroke-width="6.5" stroke-opacity="0.72" />
+
+    <!-- Main Closed 3-Facet Lantern Chamber -->
+    <path d="M 164 192 L 348 192 L 348 328 L 164 328 Z" />
+    <line x1="206" y1="192" x2="206" y2="328" />
+    <line x1="306" y1="192" x2="306" y2="328" />
+
+    <!-- Symmetrical Inward Circuit Traces -->
+    <path d="M 164 256 L 180 256 L 200 282 L 222 282" stroke-width="6.5" />
+    <circle cx="229" cy="282" r="6.5" fill="#0d121b" stroke-width="6" />
+
+    <path d="M 348 256 L 332 256 L 312 282 L 290 282" stroke-width="6.5" />
+    <circle cx="283" cy="282" r="6.5" fill="#0d121b" stroke-width="6" />
+
+    <!-- Lower Tapered Funnel -->
+    <path d="M 164 328 L 214 372 L 298 372 L 348 328" />
+    <line x1="206" y1="328" x2="236" y2="372" />
+    <line x1="306" y1="328" x2="276" y2="372" />
+
+    <!-- Faceted Pedestal Base -->
+    <path d="M 214 372 L 196 390 L 196 406 L 226 416 L 286 416 L 316 406 L 316 390 L 298 372" />
+    <path d="M 196 390 L 226 400 L 286 400 L 316 390" />
+    <line x1="236" y1="372" x2="226" y2="400" />
+    <line x1="276" y1="372" x2="286" y2="400" />
+    <line x1="226" y1="400" x2="226" y2="416" />
+    <line x1="286" y1="400" x2="286" y2="416" />
+  </g>
+
+  <!-- Central Glowing 4-Point Spark -->
   <path
-    d="M270 96c6 46-18 76-48 106-34 34-62 72-62 126 0 64 46 108 108 108 66 0 112-46 112-112 0-46-24-86-54-114-2 26-14 44-32 54 12-48 8-112-24-168z"
-    fill="url(#flame-outer)"
+    d="M 256 218 Q 262 254 296 260 Q 262 266 256 302 Q 250 266 216 260 Q 250 254 256 218 Z"
+    fill="#0c1c28"
+    stroke="#fbbf24"
+    stroke-width="7.5"
+    stroke-linejoin="round"
   />
   <path
-    d="M266 226c4 28-14 46-32 64-18 18-30 38-30 64 0 32 24 56 56 56 34 0 58-24 58-58 0-24-12-46-28-62-2 14-10 24-20 30 6-26 6-60-4-94z"
-    fill="url(#flame-inner)"
+    d="M 256 243 L 271 260 L 256 277 L 241 260 Z"
+    fill="url(#cyan-core)"
   />
 </svg>

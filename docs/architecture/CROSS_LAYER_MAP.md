@@ -1373,6 +1373,7 @@ erDiagram
 | `frontend/src/components/shared/AdminMessageBannerList.tsx` |
 | `frontend/src/components/shared/CharacterWorldBadge.tsx` |
 | `frontend/src/components/shared/ClickToEditField.tsx` |
+| `frontend/src/components/shared/CyberCantinaLogo.tsx` |
 | `frontend/src/components/shared/ImageLightboxModal.tsx` |
 | `frontend/src/components/shared/InfoTooltip.tsx` |
 | `frontend/src/components/shared/MarkdownEditor.tsx` |

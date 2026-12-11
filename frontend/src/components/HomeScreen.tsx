@@ -5,7 +5,6 @@ import {
   Cpu,
   Download,
   FileArchive,
-  Flame,
   FolderKanban,
   Globe,
   LogOut,
@@ -24,6 +23,7 @@ import { LOW_TIER_WEBGPU_MODEL } from "../local/webgpuCapabilities";
 import { clampWebGpuContext, getWebGpuModelSpec } from "../local/webgpuCatalog";
 import { useOptionalLocalRelay } from "../providers/LocalRelayContext";
 import { useTheme } from "../providers/ThemeContext";
+import { CyberCantinaLogo } from "./shared/CyberCantinaLogo";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import {
   CampaignRecord,
@@ -471,7 +471,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* Top Hub Navigation Bar */}
       <header className="home-navbar">
         <div className="home-nav-brand" aria-label="CyberCantina">
-          <Flame size={20} color="var(--accent-amber)" style={{ flexShrink: 0 }} />
+          <CyberCantinaLogo size={20} color="var(--accent-amber)" style={{ flexShrink: 0 }} />
           <span className="home-nav-brand-text">CYBERCANTINA</span>
         </div>
 
