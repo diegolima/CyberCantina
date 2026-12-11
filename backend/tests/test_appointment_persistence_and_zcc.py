@@ -234,7 +234,7 @@ def test_appointment_history_atomic_upsert_branch_filter_rollback_and_subtree_de
                 appt_id="a_branch_1",
                 owner_id=c1.id,
                 location_id=plaza_id,
-                attended_keys=[f"char:{c2.id}"],
+                attended_keys=[f"character:{c2.id}"],
             )
         ],
     )
@@ -254,9 +254,9 @@ def test_appointment_history_atomic_upsert_branch_filter_rollback_and_subtree_de
                 owner_id=c1.id,
                 location_id=plaza_id,
                 outcome="completed",
-                outcome_subtype="completed_partial",
+                outcome_subtype="scheduled_end",
                 attended_keys=[],
-                no_show_keys=[f"char:{c2.id}"],
+                no_show_keys=[f"character:{c2.id}"],
             )
         ],
     )
@@ -275,7 +275,7 @@ def test_appointment_history_atomic_upsert_branch_filter_rollback_and_subtree_de
                 owner_id=c1.id,
                 location_id=plaza_id,
                 outcome="missed",
-                outcome_subtype="missed_owner_absent",
+                outcome_subtype="missed_no_arrival",
             )
         ],
     )
@@ -283,7 +283,7 @@ def test_appointment_history_atomic_upsert_branch_filter_rollback_and_subtree_de
     branch_a = repo.list_campaign_appointment_history(camp.id, branch_turn_ids={t1.id})
     assert len(branch_a) == 1
     assert branch_a[0]["appointment_id"] == "a_branch_1"
-    assert branch_a[0]["outcome_subtype"] == "completed_partial"
+    assert branch_a[0]["outcome_subtype"] == "scheduled_end"
 
     all_rows = repo.list_campaign_appointment_history(camp.id)
     assert {r["appointment_id"] for r in all_rows} == {"a_branch_1", "a_branch_2"}
@@ -622,6 +622,31 @@ def test_d2_d3_mirror_secret_forged_and_standalone_end_endpoints(
         == "Cannot change time, location, duration, grace period, or attendees of an ongoing appointment."
     )
 
+    # Forged meeting_with_hidden=True or location_id="__secret__" on non-secret ongoing appt still hits D2 lock (400)
+    forged_lock_res = client.patch(
+        f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+        headers=headers,
+        json={
+            "mode": "routine",
+            "appointments": [
+                {
+                    "id": "a_live",
+                    "scheduled_arrival_at": "2084-06-15 08:00",
+                    "location_id": "__secret__",
+                    "linger_minutes": 45,
+                    "grace_minutes": 15,
+                    "meeting_with": [],
+                    "meeting_with_hidden": True,
+                }
+            ],
+        },
+    )
+    assert forged_lock_res.status_code == 400
+    assert (
+        forged_lock_res.json()["detail"]
+        == "Cannot change time, location, duration, grace period, or attendees of an ongoing appointment."
+    )
+
     c1_other_loc = hub_id if b_live.character_states[c1.id].current_location_id != hub_id else plaza_id
     route_edit_res = client.patch(
         f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
@@ -854,3 +879,150 @@ def test_zcc_roundtrip_remaps_appointment_attendees_and_history(
         f"party:{party_id}",
     }
     assert json.loads(row["no_show_keys_json"]) == ["player"]
+
+
+def test_pending_arrival_reset_party_member_mirror_pause_and_zcc_gm_proposal_remap(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    """Cover Fix 3 (pending arrived_at reset), Fix 5 (paused solo mirror), and Fix 6 (GM proposal attendee remap)."""
+    from app.schemas.gm import GmMovementPlanProposalDraft, GmMovementProposal
+    from app.schemas.party import AppointmentAttendee, AppointmentEntry
+
+    client, repo, _ = api_env
+    headers_u1, u1_id, _ = api_user_factory("zcc_gm_u1")
+    headers_u2, u2_id, _ = api_user_factory("zcc_gm_u2")
+    ctx = _setup_world_and_campaign(repo, u1_id)
+    camp = ctx["campaign"]
+    c1, c2, c3 = ctx["c1"], ctx["c2"], ctx["c3"]
+    hub_id, plaza_id = ctx["hub_id"], ctx["plaza_id"]
+
+    # Create NPC party [c2, c3] while c2 has no personal movement_plan yet
+    party_res = client.post(
+        f"/api/campaigns/{camp.id}/parties",
+        headers=headers_u1,
+        json={"name": "Dock Pair", "member_ids": [c2.id, c3.id]},
+    )
+    assert party_res.status_code == 200
+    party_id = next(p["id"] for p in party_res.json()["current_world_snapshot"]["parties"] if p["name"] == "Dock Pair")
+
+    # 1. c1 mirrors a pending appointment onto party member c2 -> c2 gets personal plan paused_in_npc_party
+    assert (
+        client.patch(
+            f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+            headers=headers_u1,
+            json={
+                "mode": "routine",
+                "mirror_to_attendees": True,
+                "appointments": [
+                    {
+                        "id": "a_pause_test",
+                        "scheduled_arrival_at": "2084-06-15 11:00",
+                        "location_id": plaza_id,
+                        "meeting_with": [{"kind": "character", "id": c2.id}],
+                    }
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    b1 = repo.get_campaign_state_bundle(camp.id, owner_id=u1_id)
+    assert b1 is not None
+    c2_plan = b1.character_states[c2.id].movement_plan
+    assert c2_plan is not None
+    assert c2_plan.status == "paused_in_npc_party"
+
+    # Stamp arrived_at on both c1 and c2 pending entries, then reschedule time -> both lose stale arrived_at
+    leaf_id = repo.get_campaign(camp.id, owner_id=u1_id).active_leaf_turn_id  # type: ignore[union-attr]
+    assert leaf_id is not None
+    for cid_st in (c1.id, c2.id):
+        st = b1.character_states[cid_st]
+        assert st.movement_plan is not None
+        st.movement_plan = st.movement_plan.model_copy(
+            update={
+                "appointments": [
+                    a.model_copy(update={"arrived_at": "2084-06-15 10:55"})
+                    for a in st.movement_plan.appointments
+                ]
+            }
+        )
+    repo.update_turn_post_clerk(
+        turn_id=leaf_id, post_turn=PostTurnStateDelta(), updated_world_snapshot=b1.current_world_snapshot,
+        updated_character_state=b1.character_states[c1.id], extra_character_states=[b1.character_states[c2.id], b1.character_states[c3.id]],
+    )
+    assert (
+        client.patch(
+            f"/api/campaigns/{camp.id}/characters/{c1.id}/movement-plan",
+            headers=headers_u1,
+            json={
+                "mode": "routine",
+                "mirror_to_attendees": True,
+                "appointments": [
+                    {
+                        "id": "a_pause_test",
+                        "scheduled_arrival_at": "2084-06-15 13:00",
+                        "location_id": plaza_id,
+                        "meeting_with": [{"kind": "character", "id": c2.id}],
+                    }
+                ],
+            },
+        ).status_code
+        == 200
+    )
+    b2 = repo.get_campaign_state_bundle(camp.id, owner_id=u1_id)
+    assert b2 is not None
+    assert b2.character_states[c1.id].movement_plan.appointments[0].arrived_at is None  # type: ignore[union-attr]
+    assert b2.character_states[c2.id].movement_plan.appointments[0].arrived_at is None  # type: ignore[union-attr]
+
+    # 2. Seed GM movement proposal with mixed meeting_with inside gm_chat_messages, export & import .zcc
+    gm_prop = GmMovementProposal(
+        id="mprop_zcc_mw",
+        status="pending",
+        draft=GmMovementPlanProposalDraft(
+            unit_kind="character",
+            unit_id=c1.id,
+            unit_name="Mira",
+            action="set",
+            mode="routine",
+            appointments=[
+                AppointmentEntry(
+                    id="a_gm_zcc",
+                    scheduled_arrival_at="2084-06-15 16:00",
+                    location_id=hub_id,
+                    meeting_with=[
+                        AppointmentAttendee(kind="character", id=c2.id),
+                        AppointmentAttendee(kind="party", id=party_id, fallback_member_ids=[c2.id, c3.id]),
+                        AppointmentAttendee(kind="player"),
+                    ],
+                )
+            ],
+        ),
+    )
+    repo.append_gm_message_pair(
+        camp.id, leaf_id, "Meet squad", [], "Proposal ready.", [], assistant_movement_proposals=[gm_prop]
+    )
+
+    exp_res = client.post(
+        f"/api/export/campaign/{camp.id}", headers=headers_u1, json={"timeline_scope": "full", "strip_bookmark_comments": False, "include_gm_chat": True}
+    )
+    assert exp_res.status_code == 200
+    ins_res = client.post(
+        "/api/import/inspect", headers=headers_u2, files={"file": ("gm_prop.zcc", exp_res.content, "application/octet-stream")}
+    )
+    assert ins_res.status_code == 200
+    commit_res = client.post(
+        "/api/import/commit", headers=headers_u2, json={"staged_token": ins_res.json()["staged_token"], "import_campaign_assets_as_standalone": False}
+    )
+    assert commit_res.status_code == 200
+
+    imp_camp = repo.list_campaigns(owner_id=u2_id)[0]
+    imp_bundle = repo.get_campaign_state_bundle(imp_camp.id, owner_id=u2_id)
+    assert imp_bundle is not None
+    imp_msgs = repo.list_gm_messages_for_branch(imp_camp.id, [t.id for t in imp_bundle.active_branch_turns])
+    imp_gm_prop = next(m.movement_proposals[0] for m in imp_msgs if m.movement_proposals)
+    imp_mw_by_kind = {a.kind: a for a in imp_gm_prop.draft.appointments[0].meeting_with}
+    assert imp_mw_by_kind["character"].id != c2.id
+    assert imp_mw_by_kind["character"].id in imp_bundle.character_states
+    assert imp_mw_by_kind["party"].id == party_id
+    assert imp_mw_by_kind["character"].id in imp_mw_by_kind["party"].fallback_member_ids
+    assert imp_mw_by_kind["player"].id == "user"

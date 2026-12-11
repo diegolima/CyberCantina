@@ -919,3 +919,138 @@ async def test_phase7_gm_proposals_confirm_mirroring_query_masking_and_serializa
     assert q_mp["appointments"][0]["meeting_with_hidden"] is True
     summary_player = _format_movement_plan_summary(secret_live_plan, vis=vis_q)
     assert summary_player == "In ongoing meeting"
+
+    # 4. Negative cases for propose_movement_plan: self-ref, unknown attendee, overlap return curated validation_error
+    for bad_label, bad_appts in (
+        (
+            "self-ref",
+            [{"scheduled_arrival_at": "2084-06-15 11:00", "location_id": plaza_id, "meeting_with": ["Mira"]}],
+        ),
+        (
+            "unknown-att",
+            [{"scheduled_arrival_at": "2084-06-15 11:00", "location_id": plaza_id, "meeting_with": ["NoSuchNPC"]}],
+        ),
+        (
+            "overlap",
+            [
+                {"scheduled_arrival_at": "2084-06-15 11:00", "location_id": plaza_id, "linger_minutes": 60},
+                {"scheduled_arrival_at": "2084-06-15 11:30", "location_id": hub_id, "linger_minutes": 30},
+            ],
+        ),
+    ):
+        bad_res, _, bad_prop = await execute_gm_tool(
+            repo,
+            bundle=b0,
+            vis=vis_player,
+            base_world_ids=set(),
+            call=LlmToolCall(
+                id=f"tc_bad_{bad_label}",
+                name="propose_movement_plan",
+                arguments={
+                    "unit_kind": "character",
+                    "unit_id_or_name": "Mira",
+                    "action": "set",
+                    "appointments": bad_appts,
+                },
+            ),
+            emitted_proposals=[],
+        )
+        assert bad_prop is None, bad_label
+        assert bad_res["status"] == "validation_error", bad_label
+
+
+def test_unmirrored_partial_no_show_observers_and_hard_wallclock_cue_end(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    """FR-6.3 present non-owner attendees receive memories/CARE too; FR-8 cue uses hard wall-clock end."""
+    _, repo, _ = api_env
+    _, user_id, _ = api_user_factory("obs_p5")
+    persona = repo.create_persona(PersonaCreatePayload(name="Alex"), user_id)
+    w = seed_world(
+        repo,
+        owner_id=user_id,
+        locations=[
+            LocationNodeDraft(key="hub", name="Hub", summary="H", description="H", is_starting_location=True),
+            LocationNodeDraft(key="plaza", name="Plaza", summary="P", description="P", is_character_starting_location=True),
+        ],
+        edges=[LocationEdgeDraft(from_key="hub", to_key="plaza", direction_label="E", distance_meters=700)],
+        global_rules=WorldGlobalRules(
+            genre="Cyberpunk", tone="Noir", setting_overview="Rain", tech_or_magic_rules="Tech", starting_timestamp="2084-06-15 10:00"
+        ),
+    )
+    hub_id, plaza_id = w.locations[0].id, w.locations[1].id
+    c1 = seed_character(repo, owner_id=user_id, world_id=w.id, name="Mira")
+    c2 = seed_character(repo, owner_id=user_id, world_id=w.id, name="Rook")
+    c3 = seed_character(repo, owner_id=user_id, world_id=w.id, name="Vex")
+    camp = repo.create_campaign(
+        name="Observer Camp", world_id=w.id, character_id=c1.id, character_ids=[c1.id, c2.id, c3.id], persona_id=persona.id, owner_id=user_id
+    )
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    assert b0 is not None
+    root_tid = camp.active_leaf_turn_id
+    assert root_tid is not None
+    t1 = repo.save_turn_node(
+        turn_id="t_obs_1", campaign_id=camp.id, parent_turn_id=root_tid, depth_index=1,
+        user_message="Wait", actor_id=c1.id, raw_prose="They waited.", cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(), world_snapshot=b0.current_world_snapshot,
+        character_state=b0.character_states[c1.id], recalled_items=[],
+        extra_character_states=[b0.character_states[c2.id], b0.character_states[c3.id]],
+    )
+    ctx = ClerkTurnContext(
+        repo=repo, campaign_id=camp.id, world_id=w.id, character=c1, completed_turn=t1,
+        active_location=w.locations[1], neighbors=[], present_characters=[c1, c2],
+        all_participants=[c1, c2, c3], persona_snapshot=persona,
+    )
+    ctx.world_rec = w
+    ctx.updated_world_snapshot = b0.current_world_snapshot.model_copy(deep=True)
+    ctx.known_participants = [c1, c2, c3]
+    ctx.char_name_map = {c1.id: c1.name, c2.id: c2.name, c3.id: c3.name}
+    ctx.prev_states_by_char = dict(b0.character_states)
+    ctx.updated_states_by_char = {cid: st.model_copy() for cid, st in b0.character_states.items()}
+
+    # Unmirrored ongoing_partial owned by c1 where c2 attended and c3 stood them up
+    partial_appt = AppointmentEntry(
+        id="a_unmirrored", scheduled_arrival_at="2084-06-15 10:00", location_id=plaza_id,
+        linger_minutes=30, grace_minutes=15, status="ongoing_partial", arrived_at="2084-06-15 10:00",
+        started_at="2084-06-15 10:10",
+        attended_ids=[f"character:{c2.id}"],
+        meeting_with=[
+            AppointmentAttendee(kind="character", id=c2.id),
+            AppointmentAttendee(kind="character", id=c3.id),
+        ],
+    )
+    process_appointment_outcomes(
+        ctx,
+        [
+            AppointmentOutcome(
+                unit_kind="solo", unit_id=c1.id, unit_name=c1.name, owner_char_ids=(c1.id,),
+                appointment=partial_appt, outcome="completed", subtype="scheduled_end",
+                terminal_at="2084-06-15 10:30", present_owner_char_ids=(c1.id,),
+                attended_keys=(f"character:{c2.id}",), no_show_keys=(f"character:{c3.id}",),
+            )
+        ],
+        non_secret_reachable_ids={hub_id, plaza_id},
+    )
+    # BOTH c1 (owner) and c2 (present attendee) log memories + CARE shifts against c3 (never against themselves)
+    for obs_id in (c1.id, c2.id):
+        obs_mems = [m for m in ctx.raw_shards_by_char[obs_id] if m.id.startswith("mem_appt_noshow_")]
+        assert len(obs_mems) == 1
+        assert "Vex" in obs_mems[0].title
+        obs_care = ctx.updated_states_by_char[obs_id].care_state
+        assert obs_care is not None
+        assert obs_care.relations[c3.id].warmth < 0.0
+        assert obs_id not in obs_care.relations
+
+    # Hard wall-clock cue end: started_at 10:10 with scheduled 10:00 + 30m linger ends at 10:30, NOT 10:40
+    cue = format_active_appointment_cue_line(
+        MovementPlan(mode="routine", appointments=[partial_appt]),
+        current_location_id=plaza_id,
+        world_timestamp="2084-06-15 10:15",
+        location_names={plaza_id: "Plaza"},
+        non_secret_reachable_location_ids={hub_id, plaza_id},
+        character_name_map={c2.id: "Rook", c3.id: "Vex"},
+    )
+    assert cue is not None
+    assert "until 10:30" in cue
+    assert "10:40" not in cue

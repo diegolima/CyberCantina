@@ -135,13 +135,12 @@ def _merge_single_incoming_entry(
         if prev.status in ("ongoing", "ongoing_partial") and not is_secret:
             inc_keys = [a.key for a in inc.meeting_with]
             prev_keys = [a.key for a in prev.meeting_with]
-            loc_changed = inc.location_id != SECRET_ROUTINE_LOCATION_SENTINEL and inc.location_id != prev.location_id
             if (
                 inc.scheduled_arrival_at != prev.scheduled_arrival_at
-                or loc_changed
+                or inc.location_id != prev.location_id
                 or inc.linger_minutes != prev.linger_minutes
                 or inc.grace_minutes != prev.grace_minutes
-                or (not inc.meeting_with_hidden and inc_keys != prev_keys)
+                or inc_keys != prev_keys
             ):
                 raise DomainBadRequestError(_CURATED_LOCKED_ERR)
             return prev.model_copy(update={"label": inc.label, "meeting_with_hidden": False})
@@ -149,10 +148,16 @@ def _merge_single_incoming_entry(
             if inc.grace_minutes > inc.linger_minutes:
                 raise DomainBadRequestError("Grace period cannot exceed appointment duration.")
             mw = _populate_party_fallbacks(inc.meeting_with, parties=parties, exclude_char_ids=owner_excl)
+            resets_arrival = (
+                inc.scheduled_arrival_at != prev.scheduled_arrival_at
+                or inc.location_id != prev.location_id
+                or inc.linger_minutes != prev.linger_minutes
+            )
             return inc.model_copy(
                 update={
                     "meeting_with": mw, "status": "pending", "group_id": prev.group_id,
-                    "arrived_at": prev.arrived_at, "started_at": None, "attended_ids": [],
+                    "arrived_at": None if resets_arrival else prev.arrived_at,
+                    "started_at": None, "attended_ids": [],
                     "separated_since_at": None, "end_requested_at": prev.end_requested_at,
                     "end_request_reason": prev.end_request_reason, "meeting_with_hidden": False,
                 }
@@ -455,6 +460,11 @@ def _mirror_single_appointment(
         existing_mirror = next((x for x in existing_list if x.group_id == gid), None)
         if existing_mirror is not None:
             if existing_mirror.status == "pending":
+                mirror_resets_arrival = (
+                    a.scheduled_arrival_at != existing_mirror.scheduled_arrival_at
+                    or a.location_id != existing_mirror.location_id
+                    or a.linger_minutes != existing_mirror.linger_minutes
+                )
                 mirrored_entry = existing_mirror.model_copy(
                     update={
                         "scheduled_arrival_at": a.scheduled_arrival_at,
@@ -463,6 +473,7 @@ def _mirror_single_appointment(
                         "linger_minutes": a.linger_minutes,
                         "grace_minutes": a.grace_minutes,
                         "meeting_with": swapped_mw,
+                        "arrived_at": None if mirror_resets_arrival else existing_mirror.arrived_at,
                     }
                 )
                 target_appts[ukey] = [mirrored_entry if x.id == existing_mirror.id else x for x in existing_list]
@@ -580,6 +591,14 @@ def sync_mirror_and_group_updates(
                 existing_plan=st.movement_plan, unit_location_id=st.current_location_id, next_appointments=appts,
                 world=world, valid_ids=valid_ids, active_loc_id=active_loc_id, world_ts=world_ts,
             )
+            target_party = next((p for p in parties if t_id in p.member_ids), None)
+            if next_sp is not None and target_party is not None:
+                p_status: Literal["paused_in_player_party", "paused_in_npc_party"] = (
+                    "paused_in_player_party"
+                    if USER_PARTY_MEMBER_ID in target_party.member_ids
+                    else "paused_in_npc_party"
+                )
+                next_sp = pause_plan_in_party(next_sp, p_status)
             updated_char_plans[t_id] = next_sp
 
     return next_owner_plan, updated_parties_map, updated_char_plans

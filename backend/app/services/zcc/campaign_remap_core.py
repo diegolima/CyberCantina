@@ -104,12 +104,7 @@ def _remap_attendance_key_list(raw_keys: Any, id_remap: dict[str, str]) -> list[
     return out
 
 
-def _remap_appointment_dict(appt: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any] | None:
-    raw_loc = str(appt.get("location_id") or "").strip()
-    if not raw_loc or raw_loc not in id_remap:
-        return None
-    a_copy = dict(appt)
-    a_copy["location_id"] = id_remap[raw_loc]
+def _remap_appointment_attendees_fields(a_copy: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any]:
     if isinstance(a_copy.get("meeting_with"), list):
         remapped_mw: list[dict[str, Any]] = []
         for att in a_copy["meeting_with"]:
@@ -139,6 +134,15 @@ def _remap_appointment_dict(appt: dict[str, Any], id_remap: dict[str, str]) -> d
     if isinstance(a_copy.get("attended_ids"), list):
         a_copy["attended_ids"] = _remap_attendance_key_list(a_copy["attended_ids"], id_remap)
     return a_copy
+
+
+def _remap_appointment_dict(appt: dict[str, Any], id_remap: dict[str, str]) -> dict[str, Any] | None:
+    raw_loc = str(appt.get("location_id") or "").strip()
+    if not raw_loc or raw_loc not in id_remap:
+        return None
+    a_copy = dict(appt)
+    a_copy["location_id"] = id_remap[raw_loc]
+    return _remap_appointment_attendees_fields(a_copy, id_remap)
 
 
 def _remap_movement_plan_dict(

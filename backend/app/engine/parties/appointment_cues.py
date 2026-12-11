@@ -89,9 +89,7 @@ def format_active_appointment_cue_line(
         sched_dt = parse_routine_world_timestamp(appt.scheduled_arrival_at)
         if sched_dt is None:
             continue
-        ref_str = appt.started_at or appt.arrived_at
-        ref_dt = parse_routine_world_timestamp(ref_str) if ref_str else None
-        end_dt = max(sched_dt, ref_dt or sched_dt) + timedelta(minutes=int(appt.linger_minutes))
+        end_dt = sched_dt + timedelta(minutes=int(appt.linger_minutes))
         end_hhmm = f"{end_dt.hour:02d}:{end_dt.minute:02d}"
         is_sec, venue, lbl_clause = _venue_and_label(appt)
         where_clause = f"at {venue}" if current_location_id == appt.location_id else f"relocating together (scheduled at {venue})"

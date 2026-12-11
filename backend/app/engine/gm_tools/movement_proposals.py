@@ -58,6 +58,23 @@ from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import LocationNode
 
 
+def _curate_proposal_validation_msg(exc: ValueError, fallback: str) -> str:
+    lowered = str(exc).lower()
+    if "overlap" in lowered:
+        return "Appointment windows cannot overlap on the same schedule."
+    if "own character" in lowered or "own party" in lowered or "own owner" in lowered:
+        return "An appointment cannot list its own owner in meeting_with."
+    if "unknown" in lowered:
+        return "Selected appointment attendee does not exist in this campaign."
+    if "duplicate" in lowered:
+        return "Schedule entries cannot contain duplicate times."
+    if "grace" in lowered:
+        return "Grace period cannot exceed appointment duration."
+    if "day" in lowered or "weekday" in lowered:
+        return "Routine days_of_week entries must be unique integers 0..6."
+    return fallback
+
+
 def _resolve_allowed_location(token: Any, allowed_locs: dict[str, LocationNode]) -> str | None:
     raw_t = str(token or "").strip()
     if not raw_t:
@@ -161,7 +178,7 @@ def _parse_routine_entries_for_proposal(
                 )
             )
         except ValueError as exc:
-            return None, {"status": "validation_error", "error": str(exc)}
+            return None, {"status": "validation_error", "error": _curate_proposal_validation_msg(exc, "Invalid routine entry.")}
     if rejected_locs:
         return None, {
             "status": "validation_error",
@@ -174,7 +191,7 @@ def _parse_routine_entries_for_proposal(
     try:
         return _sort_and_validate_routine_entries(parsed), None
     except ValueError as exc:
-        return None, {"status": "validation_error", "error": str(exc)}
+        return None, {"status": "validation_error", "error": _curate_proposal_validation_msg(exc, "Invalid routine entries schedule.")}
 
 
 def _parse_meeting_with_for_proposal(
@@ -310,7 +327,7 @@ def _parse_appointments_for_proposal(
         try:
             parsed.append(AppointmentEntry(**appt_kwargs))
         except ValueError as exc:
-            return None, {"status": "validation_error", "error": str(exc)}
+            return None, {"status": "validation_error", "error": _curate_proposal_validation_msg(exc, "Invalid appointment parameters.")}
     if rejected_locs:
         return None, {
             "status": "validation_error",
@@ -332,7 +349,7 @@ def _parse_appointments_for_proposal(
         )
         return sorted_appts, None
     except ValueError as exc:
-        return None, {"status": "validation_error", "error": str(exc)}
+        return None, {"status": "validation_error", "error": _curate_proposal_validation_msg(exc, "Invalid appointment schedule parameters.")}
 
 
 def _parse_route_stops_for_proposal(

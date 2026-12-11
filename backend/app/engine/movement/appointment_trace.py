@@ -438,11 +438,12 @@ def has_live_ongoing_appointment(plan: MovementPlan | None) -> bool:
 def normalize_plan_after_archive(plan: MovementPlan, archived_ids: set[str]) -> MovementPlan | None:
     """Clear stale appointment/suspension pointers and collapse empty plans."""
     remaining = list(plan.appointments)
+    live_ids = {a.id for a in remaining if a.end_requested_at is None}
     active_id = plan.active_appointment_id
-    if active_id and (active_id in archived_ids or not any(a.id == active_id for a in remaining)):
+    if active_id and (active_id in archived_ids or active_id not in live_ids):
         active_id = None
     susp_id = plan.route_suspended_by_appointment_id
-    if susp_id and (susp_id in archived_ids or not any(a.id == susp_id for a in remaining)):
+    if susp_id and (susp_id in archived_ids or susp_id not in live_ids):
         susp_id = None
 
     if not (plan.route_stops or plan.routine_entries or remaining):

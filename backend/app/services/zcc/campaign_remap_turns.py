@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from app.services.zcc.campaign_remap_core import (
+    _remap_appointment_attendees_fields,
     _remap_id,
     _remap_keyed_dict_and_field,
     _remap_list_items_field,
@@ -355,7 +356,7 @@ def _remap_gm_movement_proposals_json(raw_json: Any, id_remap: dict[str, str]) -
                 mapped_loc = "__secret__" if raw_loc == "__secret__" else id_remap.get(raw_loc)
                 if mapped_loc:
                     ap_copy["location_id"] = str(mapped_loc)
-                    new_appts.append(ap_copy)
+                    new_appts.append(_remap_appointment_attendees_fields(ap_copy, id_remap))
             draft_copy["appointments"] = new_appts
         copy_item["draft"] = draft_copy
         remapped.append(copy_item)

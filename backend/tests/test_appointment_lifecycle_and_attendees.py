@@ -761,5 +761,76 @@ def test_phase3_d1_fallback_d4_route_separation_early_window_and_masking() -> No
         elapsed_minutes=5, prev_world_timestamp="2084-06-15 12:00", new_world_timestamp="2084-06-15 12:05",
         skip_character_ids={"c1"},
     )
-    # Ongoing stayed paused_on_scene (not unpaused/rerouted by apply_post_pass2_unpause)
-    assert p2_keep.char_plans.get("c1") is None or p2_keep.char_plans["c1"].status == "paused_on_scene"
+    # Ongoing stayed paused_on_scene with active_appointment_id synced (not unpaused/rerouted by apply_post_pass2_unpause)
+    assert p2_keep.moved_char_locations == {}
+    assert p2_keep.char_plans["c1"] is not None
+    assert p2_keep.char_plans["c1"].status == "paused_on_scene"
+    assert p2_keep.char_plans["c1"].active_appointment_id == "a_mov"
+
+
+def test_phase3_mirrored_pending_member_ended_early_does_not_blame_present_attendees() -> None:
+    """An absent 3rd group member whose still-pending copy ends early must have empty present_owner_char_ids."""
+    a_end = AppointmentEntry(
+        id="ga",
+        scheduled_arrival_at="2084-06-15 10:00",
+        location_id="plaza",
+        linger_minutes=45,
+        status="ongoing_partial",
+        arrived_at="2084-06-15 10:00",
+        started_at="2084-06-15 10:00",
+        group_id="apptgrp_3way",
+        attended_ids=["character:c2"],
+        end_requested_at="2084-06-15 10:05",
+        end_request_reason="manual_end",
+        meeting_with=[
+            AppointmentAttendee(kind="character", id="c2"),
+            AppointmentAttendee(kind="character", id="c3"),
+        ],
+    )
+    b_partial = a_end.model_copy(
+        update={
+            "id": "gb",
+            "end_requested_at": None,
+            "end_request_reason": None,
+            "attended_ids": ["character:c1"],
+            "meeting_with": [
+                AppointmentAttendee(kind="character", id="c1"),
+                AppointmentAttendee(kind="character", id="c3"),
+            ],
+        }
+    )
+    c_pending_absent = AppointmentEntry(
+        id="gc",
+        scheduled_arrival_at="2084-06-15 10:00",
+        location_id="plaza",
+        linger_minutes=45,
+        status="pending",
+        group_id="apptgrp_3way",
+        meeting_with=[
+            AppointmentAttendee(kind="character", id="c1"),
+            AppointmentAttendee(kind="character", id="c2"),
+        ],
+    )
+    p2 = reconcile_appointment_lifecycles(
+        parties=[],
+        char_plans={
+            "c1": MovementPlan(mode="routine", appointments=[a_end]),
+            "c2": MovementPlan(mode="routine", appointments=[b_partial]),
+            "c3": MovementPlan(mode="routine", appointments=[c_pending_absent]),
+        },
+        char_locations={"c1": "plaza", "c2": "plaza", "c3": "hub"},
+        character_names={"c1": "A", "c2": "B", "c3": "C"},
+        unit_traces={},
+        player_trace=(),
+        active_character_ids={"c1", "c2", "c3"},
+        valid_location_ids={"plaza", "hub"},
+        location_names={"plaza": "Plaza", "hub": "Hub"},
+        prev_dt=datetime(2084, 6, 15, 10, 0),
+        new_dt=datetime(2084, 6, 15, 10, 5),
+    )
+    by_unit = {o.unit_id: o for o in p2.outcomes}
+    assert by_unit["c1"].present_owner_char_ids == ("c1",)
+    assert by_unit["c2"].present_owner_char_ids == ("c2",)
+    assert by_unit["c3"].outcome == "completed"
+    assert by_unit["c3"].subtype == "manual_end"
+    assert by_unit["c3"].present_owner_char_ids == ()

@@ -91,6 +91,42 @@ def _resolve_no_show_targets(
     return targets
 
 
+def _resolve_present_observers(
+    outcome: AppointmentOutcome,
+    *,
+    parties_by_id: dict[str, PartyRecord],
+) -> list[str]:
+    """Return present non-player NPC observer character IDs (owner side plus attended participants)."""
+    observers: list[str] = []
+    seen: set[str] = set()
+
+    def _add(cid: str) -> None:
+        if not cid or cid == USER_PARTY_MEMBER_ID or cid in seen:
+            return
+        seen.add(cid)
+        observers.append(cid)
+
+    for oid in outcome.present_owner_char_ids:
+        _add(oid)
+    if outcome.outcome == "completed":
+        att_by_key = {a.key: a for a in outcome.appointment.meeting_with}
+        for key in outcome.attended_keys:
+            if key.startswith("character:"):
+                _add(key[len("character:") :])
+            elif key.startswith("party:"):
+                pid = key[len("party:") :]
+                live_party = parties_by_id.get(pid)
+                if live_party is not None:
+                    for mid in live_party.member_ids:
+                        _add(mid)
+                else:
+                    att_rec = att_by_key.get(key)
+                    if att_rec is not None:
+                        for mid in att_rec.fallback_member_ids:
+                            _add(mid)
+    return observers
+
+
 def _stage4a_already_emitted_rel_event(
     ctx: ClerkTurnContext,
     *,
@@ -238,9 +274,7 @@ def process_appointment_outcomes(
         )
         appt_suffix = f" ({outcome.appointment.label})" if outcome.appointment.label else ""
 
-        for observer_id in outcome.present_owner_char_ids:
-            if not observer_id or observer_id == USER_PARTY_MEMBER_ID:
-                continue
+        for observer_id in _resolve_present_observers(outcome, parties_by_id=parties_by_id):
             observer_char = _hydrate_observer_char_record(ctx, chars_by_id, observer_id)
             if observer_char is None:
                 continue

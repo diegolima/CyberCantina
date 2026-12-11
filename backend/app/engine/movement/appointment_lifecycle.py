@@ -120,7 +120,7 @@ def _build_outcome(
 ) -> AppointmentOutcome:
     present_owners = (
         owner_char_ids
-        if outcome == "completed" or subtype == "missed_stood_up"
+        if (outcome == "completed" and appt.status in ("ongoing", "ongoing_partial")) or subtype == "missed_stood_up"
         else ()
     )
     attended_set = set(appt.attended_ids)
