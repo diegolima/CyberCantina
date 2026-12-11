@@ -1,8 +1,8 @@
 ---
 feature: inspector-telemetry-ux-polish
-target_version: TBD
+target_version: 0.122.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-11
 ---
 
@@ -88,5 +88,5 @@ last_updated: 2026-12-11
 ## Stage 5: Planned Wiki & In-App Mechanics Updates
 *(Defer `../cybercantina-wiki` edits until merge time so parallel worktrees do not collide on `master`; update `mechanicsCatalog.ts` + regenerate `game_mechanics_catalog.json` via `mechanics:export` inside the worktree if needed.)*
 - [x] Check `frontend/src/components/world/mechanics/mechanicsCatalog.ts` (`memory-context-health` and `directing-knowledge-gossip`) for any concise reference updates needed inside the worktree (verified existing reference text already covers Knowledge of You provenance and Context Health trimming accurately; no `mechanics:export` regeneration needed).
-- [ ] At merge time, update `../cybercantina-wiki/Context-Sizing-and-Performance.md` (document kept working-memory turn / episodic chunk counts in Context Trimmed callouts and Zone Breakdown legend).
-- [ ] At merge time, update `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` (document Knowledge of You live/dropped item name display and collapsible, scrollable Clerk/Character state-change inspection cards).
+- [x] At merge time, update `../cybercantina-wiki/Context-Sizing-and-Performance.md` (document kept working-memory turn / episodic chunk counts in Context Trimmed callouts and Zone Breakdown legend).
+- [x] At merge time, update `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` (document Knowledge of You live/dropped item name display and collapsible, scrollable Clerk/Character state-change inspection cards).

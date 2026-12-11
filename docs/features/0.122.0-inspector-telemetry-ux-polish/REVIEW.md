@@ -1,15 +1,15 @@
 ---
 feature: inspector-telemetry-ux-polish
-target_version: TBD
+target_version: 0.122.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-11
 ---
 
 # Pre-Implementation Architectural Review
 ## Inspector, Context Health & Agent Changes UX Polish
 
-**Status:** Under Review (`TBD`)
+**Status:** Completed (`0.122.0`)
 
 ---
 
