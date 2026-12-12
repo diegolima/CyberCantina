@@ -100,6 +100,8 @@ class TurnTelemetry(BaseModel):
     total_prompt_tokens: int = Field(default=0, ge=0)
     total_completion_tokens: int = Field(default=0, ge=0)
     total_reasoning_tokens: int = Field(default=0, ge=0)
+    total_cost_usd: float | None = Field(default=None, ge=0.0)
+    paid_call_count: int | None = Field(default=None, ge=0)
     usage_source: AggregateUsageSource = "none"
     phase5_pending: bool = False
     phases: dict[TelemetryPhaseKey, PhaseTelemetrySummary] = Field(default_factory=dict)

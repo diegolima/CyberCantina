@@ -1,4 +1,9 @@
-import type { ProviderReference } from "../types";
+import {
+  DESKTOP_UNCHAPTERED_LIMIT,
+  MOBILE_UNCHAPTERED_LIMIT,
+  MOBILE_VIEWPORT_MAX_WIDTH,
+  type ProviderReference,
+} from "../types";
 
 export const API_BASE = "/api";
 const TOKEN_STORAGE_KEY = "cantina_session_token";
@@ -67,6 +72,13 @@ export function buildAuthHeaders(
     headers["Authorization"] = `Bearer ${token}`;
   }
   headers["X-Cantina-Tab-Id"] = getRelayTabId();
+  headers["X-Cantina-Bundle-Mode"] = "slim";
+  const unchapteredLimit =
+    typeof window !== "undefined" &&
+    window.innerWidth <= MOBILE_VIEWPORT_MAX_WIDTH
+      ? MOBILE_UNCHAPTERED_LIMIT
+      : DESKTOP_UNCHAPTERED_LIMIT;
+  headers["X-Cantina-Unchaptered-Limit"] = String(unchapteredLimit);
   if (extra) {
     if (extra instanceof Headers) {
       extra.forEach((v, k) => {

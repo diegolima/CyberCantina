@@ -78,6 +78,8 @@ export interface CodexDetailPaneProps {
   effectivePersonaTurnState: PersonaTurnStateSnapshot | null;
   resolvedCharacterNameMap: Record<string, string>;
   activeBranchTurns: readonly TurnNodeRecord[];
+  campaignId?: string;
+  isSlimBundle?: boolean;
   resolvedPrimaryCharId: string;
   effectiveLeafTurn: TurnNodeRecord | null;
   charFocusTarget: {
@@ -172,6 +174,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     effectivePersonaTurnState,
     resolvedCharacterNameMap,
     activeBranchTurns,
+    campaignId,
+    isSlimBundle = false,
     resolvedPrimaryCharId,
     effectiveLeafTurn,
     charFocusTarget,
@@ -361,6 +365,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           <CodexCharacterDetail
             key={`character:${globalCharEntry.record.id}:${scheduleDiscardEpoch}`}
             kind="character"
+            campaignId={campaignId}
+            isSlimBundle={isSlimBundle}
             persona={activePersona}
             personaTurnState={effectivePersonaTurnState}
             characterEntry={globalCharEntry}
@@ -545,6 +551,8 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
         <CodexCharacterDetail
           key={`${selectedChar.key}:${scheduleDiscardEpoch}`}
           kind={selectedChar.kind}
+          campaignId={campaignId}
+          isSlimBundle={isSlimBundle}
           persona={selectedChar.kind === "persona" ? selectedChar.persona : activePersona}
           personaTurnState={effectivePersonaTurnState}
           characterEntry={selectedChar.characterEntry}

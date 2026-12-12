@@ -386,3 +386,61 @@
   color: var(--text-bright);
   white-space: normal;
 }
+
+.chapter-card-loading,
+.chapter-card-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 0.8rem;
+}
+
+.chapter-card-loading {
+  background: var(--surface-glass-2);
+  color: var(--text-secondary);
+}
+
+.chapter-card-error {
+  background: var(--rose-bg-subtle);
+  border: 1px solid var(--rose-border);
+  color: var(--rose-fg);
+  justify-content: space-between;
+}
+
+.chapter-card-retry-btn {
+  padding: 3px 9px;
+  font-size: 0.74rem;
+  flex-shrink: 0;
+}
+
+.chat-load-earlier-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+
+.chat-load-earlier-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-2);
+  color: var(--text-secondary);
+}
+
+.chat-load-earlier-btn:hover:not(:disabled) {
+  border-color: var(--amber-border-subtle);
+  color: var(--text-primary);
+}
+
+.chat-load-earlier-error {
+  font-size: 0.75rem;
+  color: var(--rose-fg);
+}

@@ -29,6 +29,12 @@ import {
 } from "../branchGraphLayout";
 import { formatEpisodeRange, truncateInline } from "./branchGraphTextHelpers";
 import { isDeletableBranchGraphNode } from "./branchGraphDeleteHelpers";
+import {
+  getTurnNotableSummary,
+  getTurnProsePreview,
+  getTurnUserPreview,
+  getTurnWorldTimestamp,
+} from "../../../utils/turnTree";
 
 export interface BranchGraphToolbarProps {
   model: BranchGraphModel;
@@ -371,7 +377,7 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
             {selectedNode.locationName}
           </span>
           <span className="branch-graph-detail-meta">
-            {selectedNode.turn.world_snapshot.world_timestamp}
+            {getTurnWorldTimestamp(selectedNode.turn)}
           </span>
           {selectedNode.episodicChunkLabel && (
             <span className="ui-pill ui-pill--xs ui-pill--amber">
@@ -387,9 +393,9 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
           )}
         </div>
 
-        {selectedNode.turn.post_turn?.notable_event_summary?.trim() && (
+        {getTurnNotableSummary(selectedNode.turn) && (
           <div className="branch-graph-detail-summary">
-            ★ {selectedNode.turn.post_turn.notable_event_summary.trim()}
+            ★ {getTurnNotableSummary(selectedNode.turn)}
           </div>
         )}
 
@@ -411,14 +417,14 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
           ) : (
             <span>
               <strong>Prompt:</strong>{" "}
-              {truncateInline(selectedNode.turn.user_message || "[Narrator Turn]", 180)}
+              {truncateInline(getTurnUserPreview(selectedNode.turn) || "[Narrator Turn]", 180)}
             </span>
           )}
         </div>
 
-        {selectedNode.turn.raw_prose && (
+        {getTurnProsePreview(selectedNode.turn) && (
           <div className="branch-graph-detail-prose">
-            {truncateInline(selectedNode.turn.raw_prose, 210)}
+            {truncateInline(getTurnProsePreview(selectedNode.turn), 210)}
           </div>
         )}
       </div>

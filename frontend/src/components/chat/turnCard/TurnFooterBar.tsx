@@ -16,6 +16,7 @@ import type {
   TurnBookmarkUpdatePayload,
   TurnNodeRecord,
 } from "../../../types";
+import type { TurnTreeNodeLike } from "../../../utils/turnTree";
 import { getPlayerArrivalEventsFromTurn } from "../../../utils/movementHelpers";
 import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
 import type { ContextHealthTab } from "../ContextHealthModal";
@@ -31,7 +32,7 @@ import {
 export interface TurnFooterBarProps {
   turn: TurnNodeRecord;
   bundle: CampaignStateBundle;
-  siblings: TurnNodeRecord[];
+  siblings: TurnTreeNodeLike[];
   isRoot: boolean;
   isLastTurn: boolean;
   isBusy: boolean;

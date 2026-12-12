@@ -208,7 +208,7 @@ function makeBundle(turns: TurnNodeRecord[]): CampaignStateBundle {
     active_branch_turns: turns,
     all_turn_nodes: turns,
     current_world_snapshot: leaf.world_snapshot,
-    current_character_state: leaf.character_state,
+    current_character_state: leaf.character_state!,
     character_states: leaf.character_states,
     character_records: { [CHAR_ACTOR.id]: CHAR_ACTOR },
     present_character_ids: [CHAR_ACTOR.id],

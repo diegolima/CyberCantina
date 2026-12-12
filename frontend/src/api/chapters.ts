@@ -1,11 +1,14 @@
 import type {
+  CampaignChapterRecord,
   CampaignStateBundle,
   ChapterCreatePayload,
   ChapterCreateResponse,
   ChapterEstimatePayload,
   ChapterEstimateResponse,
   ChapterGeneratePayload,
+  ChapterMarkdownExportResponse,
   ChapterMergeDirection,
+  ChapterTurnsResponse,
   ChapterUpdatePayload,
   TurnRoutingDecision,
 } from "../types";
@@ -27,7 +30,11 @@ export interface ChapterStreamCallbacks {
   }) => void;
   onToken?: (delta: string) => void;
   onMetadata?: (meta: { title: string; summary: string }) => void;
-  onDone?: (data: { chapter_id: string; bundle: CampaignStateBundle }) => void;
+  onDone?: (data: {
+    chapter_id: string;
+    bundle: CampaignStateBundle;
+    chapter?: CampaignChapterRecord;
+  }) => void;
   onError?: (detail: string) => void;
 }
 
@@ -132,7 +139,11 @@ export const chaptersApi = {
             break;
           case "done":
             callbacks.onDone?.(
-              parsed as { chapter_id: string; bundle: CampaignStateBundle }
+              parsed as {
+                chapter_id: string;
+                bundle: CampaignStateBundle;
+                chapter?: CampaignChapterRecord;
+              }
             );
             break;
           case "error":
@@ -205,5 +216,34 @@ export const chaptersApi = {
       {
         method: "DELETE",
       }
+    ),
+
+  getChapterTurns: (
+    campaignId: string,
+    chapterId: string,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<ChapterTurnsResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/chapters/${encodeURIComponent(chapterId)}/turns`,
+      { signal }
+    ),
+
+  getCampaignChapter: (
+    campaignId: string,
+    chapterId: string,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<CampaignChapterRecord>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/chapters/${encodeURIComponent(chapterId)}`,
+      { signal }
+    ),
+
+  exportCampaignChaptersMarkdown: (
+    campaignId: string,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<ChapterMarkdownExportResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/chapters/export-markdown`,
+      { signal }
     ),
 };

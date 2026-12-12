@@ -31,6 +31,7 @@ from app.routers.campaign_routes.prose_diagnostics_routes import (
     attach_delta_prose_variety_summary,
     attach_prose_variety_summary,
 )
+from app.routers.campaign_routes.slim_context import project_turn_delta_for_slim
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
@@ -170,6 +171,7 @@ async def run_phase5_and_shield_worker(
                 state_delta,
                 branch_turns=[*ctx.branch_turns, state_delta.turn],
             )
+            state_delta = project_turn_delta_for_slim(state_delta)
             complete_payload = {
                 "turn": state_delta.turn.model_dump(),
                 "state_delta": state_delta.model_dump(),

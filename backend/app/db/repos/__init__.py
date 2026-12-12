@@ -49,6 +49,7 @@ from app.db.repos.turns import (
     TurnsHydrationMixin,
     TurnsPostClerkMixin,
     TurnsSaveMixin,
+    TurnsSlimBundleMixin,
     TurnsSubtreeDeleteMixin,
 )
 from app.db.repos.world_locations import WorldLocationsMixin
@@ -75,7 +76,7 @@ __all__ = [
     "RepositoryBase", "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
     "SaveWorldValidationError", "SchemaInitMixin", "TurnsBranchesMixin", "TurnsBundlesMixin",
     "TurnsEpisodesRollbackMixin", "TurnsHydrationMixin", "TurnsPostClerkMixin",
-    "TurnsSaveMixin", "TurnsSubtreeDeleteMixin", "UNSET", "WEBAUTHN_CHALLENGE_TTL_SECONDS", "WorldLocationsMixin",
+    "TurnsSaveMixin", "TurnsSlimBundleMixin", "TurnsSubtreeDeleteMixin", "UNSET", "WEBAUTHN_CHALLENGE_TTL_SECONDS", "WorldLocationsMixin",
     "WorldsCreateMixin", "WorldsMediaMixin", "WorldsMixin", "WorldsReadMixin",
     "WorldsSaveFromCampaignMixin", "WorldsUpdateGraphMixin", "WorldsUpdateMixin", "_dump_provenance_json",
     "_location_lore_vector_fields", "format_lore_vector_fields", "slugify_tag", "utc_now_iso",

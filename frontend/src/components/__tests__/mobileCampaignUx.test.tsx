@@ -256,7 +256,7 @@ function makeBundle(
     active_branch_turns: activeTurns,
     all_turn_nodes: allTurns,
     current_world_snapshot: leaf.world_snapshot,
-    current_character_state: leaf.character_state,
+    current_character_state: leaf.character_state!,
     character_states: leaf.character_states,
     character_records: { [CHAR_MIRA.id]: CHAR_MIRA },
     present_character_ids: [CHAR_MIRA.id],

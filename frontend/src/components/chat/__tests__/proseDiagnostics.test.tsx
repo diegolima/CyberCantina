@@ -127,7 +127,7 @@ function makeBundle(): CampaignStateBundle {
     active_branch_turns: [turn],
     all_turn_nodes: [turn],
     current_world_snapshot: turn.world_snapshot,
-    current_character_state: turn.character_state,
+    current_character_state: turn.character_state!,
     character_records: { c_1: char },
     active_location: loc,
     neighbor_locations: [],

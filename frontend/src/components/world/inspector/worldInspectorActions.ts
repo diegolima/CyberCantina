@@ -110,6 +110,7 @@ export interface WorldInspectorModalProps {
   activePersona?: PersonaRecord | null;
   activePersonaTurnState?: PersonaTurnStateSnapshot | null;
   campaignId?: string;
+  isSlimBundle?: boolean;
   campaignCharacters?: CodexCampaignCharacterEntry[];
   activeLocationId?: string;
   visitedContainerIds?: string[];

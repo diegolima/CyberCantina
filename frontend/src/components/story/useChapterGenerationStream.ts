@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import type { ChapterStreamCallbacks } from "../../api/chapters";
 import type {
+  CampaignChapterRecord,
   CampaignStateBundle,
   ChapterGeneratePayload,
   PendingChapterStreamRequest,
@@ -30,7 +31,11 @@ export interface ChapterStreamRunnerDeps {
   onRouting: (decision: TurnRoutingDecision) => void;
   onToken: (delta: string) => void;
   onMetadata: (meta: { title: string; summary: string }) => void;
-  onDone: (data: { chapter_id: string; bundle: CampaignStateBundle }) => void;
+  onDone: (data: {
+    chapter_id: string;
+    bundle: CampaignStateBundle;
+    chapter?: CampaignChapterRecord;
+  }) => void;
   onError: (detail: string) => void;
   onBundleRefresh: (bundle: CampaignStateBundle) => void;
   onStreamFinished: () => void;
@@ -164,6 +169,7 @@ export interface UseChapterGenerationStreamParams {
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onClearPendingStreamRequest?: () => void;
   onBeforeStreamStart?: () => void;
+  onChapterGenerated?: (chapter: CampaignChapterRecord) => void;
   onStreamError?: (detail: string) => void;
 }
 
@@ -188,6 +194,7 @@ export function useChapterGenerationStream({
   onCampaignBundleChange,
   onClearPendingStreamRequest,
   onBeforeStreamStart,
+  onChapterGenerated,
   onStreamError,
 }: UseChapterGenerationStreamParams): UseChapterGenerationStreamResult {
   const [streamingChapterId, setStreamingChapterId] = useState<string | null>(
@@ -208,6 +215,7 @@ export function useChapterGenerationStream({
   const onCampaignBundleChangeRef = useRef(onCampaignBundleChange);
   const onClearPendingStreamRequestRef = useRef(onClearPendingStreamRequest);
   const onBeforeStreamStartRef = useRef(onBeforeStreamStart);
+  const onChapterGeneratedRef = useRef(onChapterGenerated);
   const onStreamErrorRef = useRef(onStreamError);
 
   campaignIdRef.current = campaignId;
@@ -215,6 +223,7 @@ export function useChapterGenerationStream({
   onCampaignBundleChangeRef.current = onCampaignBundleChange;
   onClearPendingStreamRequestRef.current = onClearPendingStreamRequest;
   onBeforeStreamStartRef.current = onBeforeStreamStart;
+  onChapterGeneratedRef.current = onChapterGenerated;
   onStreamErrorRef.current = onStreamError;
 
   const prepareStreamingUi = useCallback((chapterId: string) => {
@@ -251,6 +260,9 @@ export function useChapterGenerationStream({
         if (meta.summary) setStreamSummary(meta.summary);
       },
       onDone: (data) => {
+        if (data.chapter) {
+          onChapterGeneratedRef.current?.(data.chapter);
+        }
         onCampaignBundleChangeRef.current?.(data.bundle);
         onSelectChapterIdRef.current(data.chapter_id);
         setStreamingChapterId(null);

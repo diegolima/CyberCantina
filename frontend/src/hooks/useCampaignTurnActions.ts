@@ -4,6 +4,8 @@ import { extractClientNarratorGuidance, PROSE_GUIDANCE_MAX_CHARS } from "../util
 import { formatTurnStreamError } from "../utils/gmErrorHelpers";
 import {
   applyPhase5TurnDelta,
+  applyProvisionalTurnSaved,
+  patchTurnBookmarkInBundle,
   preserveProseVarietySummary,
 } from "../utils/turnDelta";
 import {
@@ -50,12 +52,14 @@ export interface UseCampaignTurnActionsParams {
   bundle: CampaignStateBundle | null;
   setBundle: React.Dispatch<React.SetStateAction<CampaignStateBundle | null>>;
   setCampaignWorld: React.Dispatch<React.SetStateAction<WorldRecord | null>>;
+  onPatchLoadedTurn?: (turn: TurnNodeRecord) => void;
 }
 
 export function useCampaignTurnActions({
   bundle,
   setBundle,
   setCampaignWorld,
+  onPatchLoadedTurn,
 }: UseCampaignTurnActionsParams) {
   const [isStreaming, setIsStreaming] = useState(false);
   const [phase3Progress, setPhase3Progress] = useState<Phase3TurnProgress | null>(null);
@@ -251,34 +255,7 @@ export function useCampaignTurnActions({
             hasTurnSavedRef.current = true;
             savedTurnIdRef.current = savedTurn.id;
             setPendingLocationOverrideId(null);
-            setBundle((prev) => {
-              if (!prev) return prev;
-              const parentIdx = prev.active_branch_turns.findIndex(
-                (t) => t.id === savedTurn.parent_turn_id
-              );
-              const baseBranch =
-                parentIdx !== -1
-                  ? prev.active_branch_turns.slice(0, parentIdx + 1)
-                  : prev.active_branch_turns;
-              const nextAll = prev.all_turn_nodes.some(
-                (t) => t.id === savedTurn.id
-              )
-                ? prev.all_turn_nodes.map((t) =>
-                    t.id === savedTurn.id ? savedTurn : t
-                  )
-                : [...prev.all_turn_nodes, savedTurn];
-              return {
-                ...prev,
-                campaign: {
-                  ...prev.campaign,
-                  active_leaf_turn_id: savedTurn.id,
-                },
-                active_branch_turns: [...baseBranch, savedTurn],
-                all_turn_nodes: nextAll,
-                current_world_snapshot: savedTurn.world_snapshot,
-                current_character_state: savedTurn.character_state,
-              };
-            });
+            setBundle((prev) => applyProvisionalTurnSaved(prev, savedTurn));
             setLiveStream(null);
             setPhase3Progress(null);
             setIsStreaming(false);
@@ -756,22 +733,8 @@ export function useCampaignTurnActions({
       turnId,
       payload
     );
-    setBundle((prev) => {
-      if (!prev || prev.campaign.id !== updated.campaign_id) return prev;
-      const patchTurn = (t: TurnNodeRecord): TurnNodeRecord =>
-        t.id === updated.id
-          ? {
-              ...t,
-              is_bookmarked: updated.is_bookmarked,
-              user_note: updated.user_note,
-            }
-          : t;
-      return {
-        ...prev,
-        active_branch_turns: prev.active_branch_turns.map(patchTurn),
-        all_turn_nodes: prev.all_turn_nodes.map(patchTurn),
-      };
-    });
+    setBundle((prev) => patchTurnBookmarkInBundle(prev, updated));
+    onPatchLoadedTurn?.(updated);
     return updated;
   };
 

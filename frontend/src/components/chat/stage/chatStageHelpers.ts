@@ -1,14 +1,16 @@
-import type {
-  ActiveSlashCommand,
-  CampaignStreamError,
-  CharacterChoiceSet,
-  CharacterRecord,
-  DiceMode,
-  NarrativeMode,
-  ProseGuidanceEntry,
-  TurnNodeRecord,
+import type { TurnTreeNodeLike } from "../../../utils/turnTree";
+import {
+  type ActiveSlashCommand,
+  type CampaignStreamError,
+  type CharacterChoiceSet,
+  type CharacterRecord,
+  type DiceMode,
+  MAX_CHOICE_LABEL_LENGTH,
+  MAX_CHOICE_OPTIONS,
+  type NarrativeMode,
+  type ProseGuidanceEntry,
+  type TurnNodeRecord,
 } from "../../../types";
-import { MAX_CHOICE_LABEL_LENGTH, MAX_CHOICE_OPTIONS } from "../../../types";
 import { isChoiceSlashCommand } from "../../../utils/choiceCommand";
 
 export interface StashedComposerDraft {
@@ -207,14 +209,14 @@ export function resolveReplayWaitDurationMinutes(
 }
 
 export function computeTurnTreeMeta(
-  allTurnNodes: TurnNodeRecord[],
+  allTurnNodes: readonly TurnTreeNodeLike[],
   lastBranchTurnId?: string | null
 ): {
-  siblingsByParent: Record<string, TurnNodeRecord[]>;
+  siblingsByParent: Record<string, TurnTreeNodeLike[]>;
   childCountByParent: Record<string, number>;
   activeLeafContinuationCount: number;
 } {
-  const siblingsByParent: Record<string, TurnNodeRecord[]> = {};
+  const siblingsByParent: Record<string, TurnTreeNodeLike[]> = {};
   const childCountByParent: Record<string, number> = {};
   for (const node of allTurnNodes) {
     const key = node.parent_turn_id ?? "ROOT";

@@ -17,22 +17,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
-  CharacterObjectiveOverridePayload,
-  CodexReturnTarget,
-  GalleryImage,
-  ItemEquipActionPayload,
-  LocationNode,
-  LoreNode,
-  MapExternalFocusIntent,
-  MechanicsTopicId,
-  MemoryShard,
-  PersonaItemActionPayload,
-  PersonaRecord,
-  PersonaTurnStateSnapshot,
-  PhysicalStateOverridePayload,
-  TurnNodeRecord,
-  getTemperamentPresetMeta,
-  splitLegacyWornItems,
+  CharacterObjectiveOverridePayload, CodexReturnTarget, GalleryImage,
+  ItemEquipActionPayload, LocationNode, LoreNode, MapExternalFocusIntent,
+  MechanicsTopicId, MemoryShard, PersonaItemActionPayload, PersonaRecord,
+  PersonaTurnStateSnapshot, PhysicalStateOverridePayload, TurnNodeRecord,
+  getTemperamentPresetMeta, splitLegacyWornItems,
 } from "../../types";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
@@ -89,6 +78,8 @@ interface CodexCharacterDetailProps {
   activeWorldName?: string;
   characterNameMap?: Record<string, string>;
   activeBranchTurns?: readonly TurnNodeRecord[];
+  campaignId?: string;
+  isSlimBundle?: boolean;
   isMutatingLocked?: boolean;
   onItemAction?: (payload: ItemEquipActionPayload) => Promise<void> | void;
   onPersonaItemAction?: (payload: PersonaItemActionPayload) => Promise<void> | void;
@@ -130,6 +121,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   kind, persona, personaTurnState, characterEntry, loreNodes, onJumpToLore,
   initialSubtab, initialPersonaSubtab, focusNonce = 0, locations = [],
   activeWorldName, characterNameMap = {}, activeBranchTurns = [],
+  campaignId, isSlimBundle = false,
   isMutatingLocked = false, onItemAction, onPersonaItemAction, onSaveMemories, onRelocateCharacter,
   onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
   onOverridePlayerPhysicalState, onOpenMechanicsHelp,
@@ -1015,7 +1007,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                   ? (payload) => onOverrideCharacterObjective(record.id, payload)
                   : undefined
               }
-              characterNameMap={characterNameMap}
+              characterNameMap={characterNameMap} campaignId={campaignId} isSlimBundle={isSlimBundle}
               personaSnapshot={persona} personaTurnState={personaTurnState}
               activeBranchTurns={activeBranchTurns}
               onOpenMechanicsHelp={

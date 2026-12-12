@@ -1,6 +1,7 @@
 import React, { useCallback, useRef } from "react";
 import { api } from "../api";
 import type { useAppAuthAndBootstrap } from "../hooks/useAppAuthAndBootstrap";
+import type { UseCampaignLazyTurnsResult } from "../hooks/useCampaignLazyTurns";
 import type { useCampaignShellModals } from "../hooks/useCampaignShellModals";
 import type { useCampaignTurnActions } from "../hooks/useCampaignTurnActions";
 import type { usePwaLifecycle } from "../hooks/usePwaLifecycle";
@@ -43,6 +44,7 @@ export interface AppAuthenticatedWorkspaceProps {
   layout: ReturnType<typeof useResponsiveCampaignLayout>;
   shellModals: ReturnType<typeof useCampaignShellModals>;
   turnActions: ReturnType<typeof useCampaignTurnActions>;
+  lazyTurns?: UseCampaignLazyTurnsResult;
   nav: ReturnType<typeof useNavigationHistory>;
   pwa: ReturnType<typeof usePwaLifecycle>;
   storyMetrics: {
@@ -70,6 +72,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
   layout,
   shellModals,
   turnActions,
+  lazyTurns,
   nav,
   pwa,
   storyMetrics,
@@ -358,6 +361,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           onRequestCloseChapter={(turn) => {
             shellModals.setChapterCreateTargetTurnId(turn.id);
           }}
+          lazyTurns={lazyTurns}
           contextHealthRequest={shellModals.contextHealthRequest}
           memoryConfig={auth.appSettings?.memory_config}
           actorProfile={

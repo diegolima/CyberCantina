@@ -37,14 +37,18 @@
 | `DELETE` | `/api/campaigns/{campaign_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign` | `dict` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters` | `app.routers.campaign_routes.chapter_routes.create_campaign_chapter` | `ChapterCreateResponse` | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters/estimate` | `app.routers.campaign_routes.chapter_routes.estimate_campaign_chapter` | `ChapterEstimateResponse` | `frontend/src/api/chapters.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/chapters/export-markdown` | `app.routers.campaign_routes.lazy_turns_routes.export_campaign_chapters_markdown` | `ChapterMarkdownExportResponse` | `frontend/src/api/chapters.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}` | `app.routers.campaign_routes.chapter_routes.delete_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}` | `app.routers.campaign_routes.lazy_turns_routes.get_campaign_chapter` | `CampaignChapterRecord` | `frontend/src/api/chapters.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}` | `app.routers.campaign_routes.chapter_routes.update_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/boundary` | `app.routers.campaign_routes.chapter_routes.update_campaign_chapter_boundary` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/generate/stream` | `app.routers.campaign_routes.chapter_routes.stream_campaign_chapter_generation` | — | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/merge` | `app.routers.campaign_routes.chapter_routes.merge_campaign_chapters` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/split` | `app.routers.campaign_routes.chapter_routes.split_campaign_chapter` | `CampaignStateBundle` | `frontend/src/api/chapters.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/chapters/{chapter_id}/turns` | `app.routers.campaign_routes.lazy_turns_routes.get_campaign_chapter_turns` | `ChapterTurnsResponse` | `frontend/src/api/chapters.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters` | `app.routers.campaign_routes.crud_and_state.add_campaign_character` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}/characters/{character_id}` | `app.routers.campaign_routes.crud_and_state.remove_campaign_character` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/characters/{character_id}/bond-history` | `app.routers.campaign_routes.lazy_turns_routes.get_campaign_character_bond_history` | `CharacterBondHistoryResponse` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_character_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/characters/{character_id}/memories` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_memories` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/characters/{character_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_character_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -93,11 +97,13 @@
 | `POST` | `/api/campaigns/{campaign_id}/turns` | `app.routers.campaign_routes.turn_streaming.submit_campaign_turn_sync` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `DELETE` | `/api/campaigns/{campaign_id}/turns/last` | `app.routers.campaign_routes.crud_and_state.delete_campaign_last_turn` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/stream` | `app.routers.campaign_routes.turn_streaming.stream_campaign_turn` | — | `frontend/src/api/stream.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/turns/window` | `app.routers.campaign_routes.lazy_turns_routes.get_campaign_unchaptered_turns_window` | `UnchapteredTurnsWindowResponse` | *(backend-only / test / SSE)* |
 | `DELETE` | `/api/campaigns/{campaign_id}/turns/{turn_id}` | `app.routers.campaign_routes.crud_and_state.delete_campaign_turn` | `CampaignStateBundle` | *(backend-only / test / SSE)* |
 | `PATCH` | `/api/campaigns/{campaign_id}/turns/{turn_id}/bookmark` | `app.routers.campaign_routes.crud_and_state.update_campaign_turn_bookmark` | `TurnNodeRecord` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/bookmark-summary` | `app.routers.campaign_routes.crud_and_state.summarize_campaign_turn_for_bookmark` | `TurnBookmarkSummaryResponse` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/turns/{turn_id}/delete-preview` | `app.routers.campaign_routes.turn_delete_routes.preview_campaign_turn_subtree_delete` | `TurnDeletePreviewResponse` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/delete-subtree` | `app.routers.campaign_routes.turn_delete_routes.delete_campaign_turn_subtree` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/turns/{turn_id}/detail` | `app.routers.campaign_routes.lazy_turns_routes.get_campaign_turn_detail` | `TurnInspectionDetailResponse` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/retry-phase5` | `app.routers.campaign_routes.turn_streaming.retry_turn_phase5` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/world-settings` | `app.routers.campaign_routes.crud_and_state.update_campaign_world_settings` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/characters` | `app.routers.characters.list_characters` | `list` | `frontend/src/api/characters.ts` |
@@ -462,6 +468,8 @@ erDiagram
 | `backend/app/db/repos/turns/post_clerk.py` | Phase 5 post-clerk turn snapshot and character-state commit mixin. |
 | `backend/app/db/repos/turns/props_and_hydration.py` | Location prop resolution and turn/character snapshot hydration. |
 | `backend/app/db/repos/turns/save_turn.py` | Turn node and initial snapshot persistence mixin. |
+| `backend/app/db/repos/turns/slim_bundle.py` | Slim bundle projections, lightweight turn-tree queries, and lazy-loading endpoints. |
+| `backend/app/db/repos/turns/slim_projections.py` | Pure projection helpers for slim campaign bundles, turn-tree summaries, and Markdown export. |
 | `backend/app/db/repos/turns/subtree_delete.py` | Branch Graph subtree preview and atomic subtree/branch deletion repository mixin. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
@@ -886,10 +894,12 @@ erDiagram
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/guards.py` | Facade-safe campaign ownership checks, concurrency turn locks, and error curation. |
+| `backend/app/routers/campaign_routes/lazy_turns_routes.py` | Lazy turn loading, windowing, turn inspection detail, bond history, and chapter prose endpoints. |
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
 | `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop diagnostics endpoint and router-layer summary/snooze helpers. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
+| `backend/app/routers/campaign_routes/slim_context.py` | Request-scoped slim bundle projection context and FastAPI APIRoute wrapper. |
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
 | `backend/app/routers/campaign_routes/turn_delete_routes.py` | Campaign Branch Graph turn-subtree preview and deletion REST endpoints. |
 | `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
@@ -941,6 +951,7 @@ erDiagram
 | `backend/app/schemas/turn/pre_turn.py` | Pre-turn analysis, whispers, dice/choice specs, and snapshot preamble schemas. |
 | `backend/app/schemas/turn/progress_and_episodes.py` | Turn pipeline SSE progress events and episodic chunk schemas. |
 | `backend/app/schemas/turn/records_and_requests.py` | Turn node records, campaign bundles, deltas, and turn submit payloads. |
+| `backend/app/schemas/turn/slim_bundle.py` | Leaf schemas for slim campaign bundles, turn-tree summaries, and lazy endpoints. |
 | `backend/app/schemas/unsupported.py` | Shared bounded validation helpers for entity unsupported_fields extension containers. |
 | `backend/app/schemas/workspace_gm.py` | Leaf Pydantic v2 schemas for Global Workspace Neuromancer out-of-campaign assistant. |
 | `backend/app/schemas/world/__init__.py` | World settings, spatial topology graph, and lore schemas. |
@@ -1171,6 +1182,7 @@ erDiagram
 | `frontend/src/components/chat/hooks/useChatStageEffects.ts` |
 | `frontend/src/components/chat/hooks/useComposerSlashAndMentions.ts` |
 | `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
+| `frontend/src/components/chat/hooks/useLazyTurnInspection.ts` |
 | `frontend/src/components/chat/hooks/useProseGuidanceState.ts` |
 | `frontend/src/components/chat/hooks/useProseVarietyAutoState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
@@ -1424,6 +1436,8 @@ erDiagram
 | `frontend/src/components/story/storyBookmarks.ts` |
 | `frontend/src/components/story/storyMajorEvents.ts` |
 | `frontend/src/components/story/useChapterGenerationStream.ts` |
+| `frontend/src/components/story/useLazyChapterProse.ts` |
+| `frontend/src/components/story/useStoryChapterBoundaryActions.ts` |
 | `frontend/src/components/story/useStoryChapterSync.ts` |
 
 #### `components/wizard`
@@ -1475,6 +1489,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/inventoryHelpers.ts` |
 | `frontend/src/components/world/codexCharacter/personaKnowledgeHelpers.ts` |
 | `frontend/src/components/world/codexCharacter/relationalHistory.ts` |
+| `frontend/src/components/world/codexCharacter/useLazyBondHistory.ts` |
 | `frontend/src/components/world/codexHelpers.ts` |
 | `frontend/src/components/world/inspector/WorldInspectorBaseAndMapTabs.tsx` |
 | `frontend/src/components/world/inspector/WorldInspectorChrome.tsx` |
@@ -1495,6 +1510,7 @@ erDiagram
 | File |
 | :--- |
 | `frontend/src/hooks/useAppAuthAndBootstrap.ts` |
+| `frontend/src/hooks/useCampaignLazyTurns.ts` |
 | `frontend/src/hooks/useCampaignShellModals.ts` |
 | `frontend/src/hooks/useCampaignTurnActions.ts` |
 | `frontend/src/hooks/useDrawerSwipeDismiss.ts` |
@@ -1569,6 +1585,7 @@ erDiagram
 | `frontend/src/types/pwa.ts` |
 | `frontend/src/types/routing.ts` |
 | `frontend/src/types/seed.ts` |
+| `frontend/src/types/slimBundle.ts` |
 | `frontend/src/types/telemetry.ts` |
 | `frontend/src/types/theme.ts` |
 | `frontend/src/types/turn.ts` |
@@ -1620,6 +1637,7 @@ erDiagram
 | `frontend/src/utils/turnDelta.ts` |
 | `frontend/src/utils/turnStreamProgress.ts` |
 | `frontend/src/utils/turnSubmitPayload.ts` |
+| `frontend/src/utils/turnTree.ts` |
 | `frontend/src/utils/unsupportedFields.ts` |
 | `frontend/src/utils/visualViewport.ts` |
 | `frontend/src/utils/webgpuProfileSwitch.ts` |

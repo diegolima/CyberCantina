@@ -19,6 +19,10 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
   bundle,
   turn,
   parentTurn,
+  parentCharacterStates,
+  isLoadingDetail = false,
+  detailError = null,
+  onRetryDetail,
   isReconciled,
   progressAgent,
   dialogRef,
@@ -38,7 +42,8 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
     progressAgent?.label ||
     "Agent";
 
-  const prevCharState = parentTurn?.character_states?.[charId];
+  const prevCharState =
+    parentCharacterStates?.[charId] ?? parentTurn?.character_states?.[charId];
 
   // Affective calculations
   const moodLabel = delta?.mood_label || charRecord?.tagline || "Observant and composed";
@@ -219,6 +224,21 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
 
         {/* Body */}
         <div className="modal-body agent-changes-modal-body">
+          {isLoadingDetail && (
+            <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", padding: "4px 2px" }}>
+              Loading full turn snapshot...
+            </div>
+          )}
+          {detailError && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.78rem", color: "var(--rose-fg)" }}>
+              <span>{detailError}</span>
+              {onRetryDetail && (
+                <button type="button" className="btn btn-sm" onClick={onRetryDetail}>
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
           {/* Status Banner */}
           {!isReconciled && (
             <div

@@ -115,6 +115,14 @@ from app.routers.campaign_routes.turn_delete_routes import (
 from app.routers.campaign_routes.prose_diagnostics_routes import (
     get_campaign_prose_diagnostics,
 )
+from app.routers.campaign_routes.lazy_turns_routes import (
+    export_campaign_chapters_markdown,
+    get_campaign_chapter,
+    get_campaign_chapter_turns,
+    get_campaign_unchaptered_turns_window,
+    get_campaign_turn_detail,
+    get_campaign_character_bond_history,
+)
 
 __all__ = [
     "logger",
@@ -201,4 +209,10 @@ __all__ = [
     "preview_campaign_turn_subtree_delete",
     "delete_campaign_turn_subtree",
     "get_campaign_prose_diagnostics",
+    "export_campaign_chapters_markdown",
+    "get_campaign_chapter",
+    "get_campaign_chapter_turns",
+    "get_campaign_unchaptered_turns_window",
+    "get_campaign_turn_detail",
+    "get_campaign_character_bond_history",
 ]

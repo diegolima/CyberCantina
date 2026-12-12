@@ -12,9 +12,11 @@ import type {
   CharacterRecord,
   ModelRoutingConfig,
   Phase4TurnProgress,
+  RecalledMemoryItem,
   TurnBookmarkUpdatePayload,
   TurnNodeRecord,
 } from "../../types";
+import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
 import { isSoloTurnNode } from "../../utils/narratorCognition";
 import type { ActiveAgentModalTarget } from "../inspector/AgentChangesModal";
@@ -33,7 +35,7 @@ export interface TurnCardProps {
   character: CharacterRecord;
   allCampaignCharacters: CharacterRecord[];
   presentCharacterIds: string[];
-  siblings: TurnNodeRecord[];
+  siblings: TurnTreeNodeLike[];
   isBusy: boolean;
   isDeletingTurn: boolean;
   isEditingThisTurn: boolean;
@@ -81,11 +83,15 @@ export interface TurnCardProps {
   isInsideClosedChapter?: boolean;
   isChapterBoundaryLocked?: boolean;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
+  recalledItemsOverride?: RecalledMemoryItem[] | null;
+  isLoadingMemories?: boolean;
+  memoriesLoadError?: string | null;
+  onRetryMemories?: () => void;
 }
 
-export const TurnCard: React.FC<TurnCardProps> = ({
+export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   turn,
-  turnIdx,
+  turnIdx: _turnIdx,
   bundle,
   character,
   allCampaignCharacters,
@@ -129,6 +135,10 @@ export const TurnCard: React.FC<TurnCardProps> = ({
   isInsideClosedChapter = false,
   isChapterBoundaryLocked = false,
   onRequestCloseChapter,
+  recalledItemsOverride,
+  isLoadingMemories = false,
+  memoriesLoadError = null,
+  onRetryMemories,
 }) => {
   const [selectedCognitionCharIdByTurn, setSelectedCognitionCharIdByTurn] =
     useState<Record<string, string>>({});
@@ -199,15 +209,16 @@ export const TurnCard: React.FC<TurnCardProps> = ({
     personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
   );
   const isRoot = turn.depth_index === 0;
-  const isLastTurn = !isRoot && turnIdx === bundle.active_branch_turns.length - 1;
+  const effectiveLastTurnId =
+    lastTurnId ??
+    bundle.campaign.active_leaf_turn_id ??
+    bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id;
+  const isLastTurn = !isRoot && turn.id === effectiveLastTurnId;
   const isArrivalTurn = turn.actor_id === "__arrival__";
   const isNarratorTurn = turn.actor_id === "__narrator__";
   const isSoloTurn = isSoloTurnNode(turn);
   const firstVisitCards = turn.post_turn?.first_visit_cards ?? [];
   const firstVisitMedia = turn.post_turn?.first_visit_media ?? [];
-  const effectiveLastTurnId =
-    lastTurnId ??
-    bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id;
 
   if (isArrivalTurn) {
     return (
@@ -272,7 +283,16 @@ export const TurnCard: React.FC<TurnCardProps> = ({
     const speakerState =
       turn.character_states?.[actorId] ||
       (turn.character_state?.character_id === actorId ? turn.character_state : null);
-    const activeEmotion = speakerState?.care_state?.active_emotion ?? "default";
+    const activeEmotion =
+      speakerState?.care_state?.active_emotion ??
+      turn.speaker_display?.active_emotion ??
+      "default";
+    const speakerSubtitle =
+      speakerState?.care_state?.outward_demeanor ||
+      speakerState?.mood_label ||
+      turn.speaker_display?.outward_demeanor ||
+      turn.speaker_display?.mood_label ||
+      "";
     const speakerPortrait = getCharacterEmotionPortrait(speakerChar, activeEmotion);
     if (!speakerPortrait) return null;
 
@@ -289,6 +309,8 @@ export const TurnCard: React.FC<TurnCardProps> = ({
           src={speakerPortrait}
           alt={`${speakerChar?.name || "Speaker"} (${activeEmotion})`}
           title={`Expression: ${activeEmotion}`}
+          loading="lazy"
+          decoding="async"
           style={{
             width: 36,
             height: 36,
@@ -316,7 +338,7 @@ export const TurnCard: React.FC<TurnCardProps> = ({
               </span>
             )}
           </div>
-          {(speakerState?.care_state?.outward_demeanor || speakerState?.mood_label) && (
+          {speakerSubtitle && (
             <span
               style={{
                 fontSize: "0.72rem",
@@ -326,7 +348,7 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                 whiteSpace: "nowrap",
               }}
             >
-              {speakerState?.care_state?.outward_demeanor || speakerState?.mood_label}
+              {speakerSubtitle}
             </span>
           )}
         </div>
@@ -425,6 +447,8 @@ export const TurnCard: React.FC<TurnCardProps> = ({
                     alt={bundle.campaign.persona_snapshot?.name || "Protagonist"}
                     title={bundle.campaign.persona_snapshot?.name || "Protagonist"}
                     className="user-prompt-avatar"
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setBrokenPersonaPortraitUrl(personaPortraitUrl)}
                   />
                 </div>
@@ -455,6 +479,10 @@ export const TurnCard: React.FC<TurnCardProps> = ({
           isNarratorTurn={isNarratorTurn}
           isSoloTurn={isSoloTurn}
           memOpen={memOpen}
+          recalledItemsOverride={recalledItemsOverride}
+          isLoadingMemories={isLoadingMemories}
+          memoriesLoadError={memoriesLoadError}
+          onRetryMemories={onRetryMemories}
           onToggleMemories={onToggleMemories}
         />
 
@@ -518,4 +546,4 @@ export const TurnCard: React.FC<TurnCardProps> = ({
       {!isRoot && arrivalNode}
     </>
   );
-};
+});

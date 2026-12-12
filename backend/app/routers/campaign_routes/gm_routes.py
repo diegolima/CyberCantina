@@ -48,6 +48,9 @@ from app.routers.campaign_routes.schemas_and_gate import (
     logger,
     router,
 )
+from app.routers.campaign_routes.slim_context import (
+    project_campaign_response_for_slim,
+)
 from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
 from app.routers.sse_keepalive import (
     DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
@@ -729,8 +732,9 @@ async def confirm_campaign_gm_movement_proposal(
             [confirmed_prop],
             owner_id=current_user.id,
         )[0]
+        projected_bundle = project_campaign_response_for_slim(updated_bundle)
         return {
-            "bundle": updated_bundle.model_dump(),
+            "bundle": projected_bundle.model_dump(),
             "proposal": masked_prop.model_dump(),
         }
 

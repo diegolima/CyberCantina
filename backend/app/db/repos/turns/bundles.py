@@ -316,14 +316,16 @@ class TurnsBundlesMixin:
         campaign: CampaignRecord,
         branch_turns: list[TurnNodeRecord],
         turns_to_mask: list[TurnNodeRecord],
+        *,
+        valid_turn_ids: set[str] | None = None,
     ) -> None:
         if campaign.world_settings.unlock_lore or not branch_turns:
             return
         leaf_turn = branch_turns[-1]
-        valid_turn_ids = {t.id for t in branch_turns}
+        eff_valid_turn_ids = valid_turn_ids if valid_turn_ids is not None else {t.id for t in branch_turns}
         world = self.get_world(
             campaign.world_id,
-            valid_turn_ids=valid_turn_ids,
+            valid_turn_ids=eff_valid_turn_ids,
             campaign_id=campaign.id,
         )
         revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(

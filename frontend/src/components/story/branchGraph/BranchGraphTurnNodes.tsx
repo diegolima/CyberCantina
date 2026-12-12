@@ -1,5 +1,6 @@
 import React from "react";
 import type { BranchGraphNode } from "../branchGraphLayout";
+import { getTurnWorldTimestamp } from "../../../utils/turnTree";
 import { clampLines, truncateInline } from "./branchGraphTextHelpers";
 
 export interface BranchGraphTurnNodeProps {
@@ -94,7 +95,7 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
     : node.isExpandedSwipe
     ? "#94a3b8"
     : "#a78bfa";
-  const timeStr = node.turn.world_snapshot?.world_timestamp?.split(" ")[1] ?? "";
+  const timeStr = getTurnWorldTimestamp(node.turn).split(" ")[1] ?? "";
   const turnLabel = `Turn #${node.depth}`;
   const turnLabelX = node.isBookmarked ? 24 : 12;
   const statusBadgeX = turnLabelX + Math.max(54, turnLabel.length * 6.8 + 8);

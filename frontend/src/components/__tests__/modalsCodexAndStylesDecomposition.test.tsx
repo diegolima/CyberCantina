@@ -212,7 +212,7 @@ function makeBundle(): CampaignStateBundle {
     active_branch_turns: [t0, t1],
     all_turn_nodes: [t0, t1],
     current_world_snapshot: t1.world_snapshot,
-    current_character_state: t1.character_state,
+    current_character_state: t1.character_state!,
     character_states: t1.character_states,
     character_records: { [CHAR_KIRA.id]: CHAR_KIRA },
     present_character_ids: [CHAR_KIRA.id],

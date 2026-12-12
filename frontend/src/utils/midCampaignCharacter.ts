@@ -5,6 +5,7 @@ import type {
   TurnNodeRecord,
 } from "../types";
 import { isWorldClockParseable } from "./movementHelpers";
+import { getTurnActiveLocationId, type TurnTreeNodeLike } from "./turnTree";
 
 export interface ContinuousStayInfo {
   startTurnId: string;
@@ -17,17 +18,17 @@ export interface ContinuousStayInfo {
  * unbroken turn where `active_location_id` matched `activeLocationId`.
  */
 export function computeContinuousStayInfo(
-  branchTurns: readonly TurnNodeRecord[],
+  branchTurns: readonly TurnTreeNodeLike[],
   activeLocationId: string
 ): ContinuousStayInfo | null {
   if (branchTurns.length === 0) return null;
-  if (branchTurns[branchTurns.length - 1].world_snapshot.active_location_id !== activeLocationId) {
+  if (getTurnActiveLocationId(branchTurns[branchTurns.length - 1]) !== activeLocationId) {
     return null;
   }
-  const suffix: TurnNodeRecord[] = [];
+  const suffix: TurnTreeNodeLike[] = [];
   for (let i = branchTurns.length - 1; i >= 0; i -= 1) {
     const turn = branchTurns[i];
-    if (turn.world_snapshot.active_location_id !== activeLocationId) {
+    if (getTurnActiveLocationId(turn) !== activeLocationId) {
       break;
     }
     suffix.push(turn);

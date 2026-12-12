@@ -1,4 +1,162 @@
-import type { CampaignStateBundle, CampaignTurnDelta, TurnNodeRecord } from "../types";
+import type {
+  ActiveBranchMajorEventRecord,
+  CampaignStateBundle,
+  CampaignTurnDelta,
+  CampaignTurnWindowMeta,
+  PhaseTelemetrySummary,
+  TelemetryPhaseKey,
+  TurnNodeRecord,
+  TurnSpeakerDisplay,
+  TurnTelemetry,
+  TurnTreeNodeSummary,
+} from "../types";
+import { turnRecordToTreeSummary } from "./turnTree";
+
+const TELEMETRY_PHASE_KEYS: readonly TelemetryPhaseKey[] = [
+  "phase1_pre",
+  "phase3_cognition",
+  "phase4_prose",
+  "phase5_clerk",
+];
+
+function extractSpeakerDisplay(turn: TurnNodeRecord): TurnSpeakerDisplay | undefined {
+  if (turn.speaker_display) return turn.speaker_display;
+  if (
+    turn.actor_id === "__narrator__" ||
+    turn.actor_id === "__arrival__" ||
+    turn.actor_id === "__solo__"
+  ) {
+    return undefined;
+  }
+  const snap =
+    turn.character_states?.[turn.actor_id] ??
+    (turn.character_state?.character_id === turn.actor_id
+      ? turn.character_state
+      : null);
+  if (!snap) return undefined;
+  return {
+    active_emotion: snap.care_state?.active_emotion || "default",
+    outward_demeanor: snap.care_state?.outward_demeanor || "",
+    mood_label: snap.mood_label || "",
+  };
+}
+
+function slimTelemetry(
+  telemetry: TurnTelemetry | null | undefined,
+): TurnTelemetry | null | undefined {
+  if (!telemetry) return telemetry;
+  let totalUsd = telemetry.total_cost_usd ?? null;
+  let paidCount = telemetry.paid_call_count ?? null;
+  if (paidCount == null) {
+    let calcUsd = 0;
+    let calcCount = 0;
+    for (const pk of TELEMETRY_PHASE_KEYS) {
+      const ps = telemetry.phases?.[pk];
+      if (!ps?.calls) continue;
+      for (const call of ps.calls) {
+        if (call.cost_usd != null && Number.isFinite(call.cost_usd) && call.cost_usd >= 0) {
+          calcUsd += call.cost_usd;
+          calcCount += 1;
+        }
+      }
+    }
+    if (calcCount > 0) {
+      totalUsd = calcUsd;
+      paidCount = calcCount;
+    }
+  }
+  const p4 = telemetry.phases?.phase4_prose;
+  const slimPhases: Partial<Record<TelemetryPhaseKey, PhaseTelemetrySummary>> = {};
+  if (p4 && p4.calls && p4.calls.length > 0) {
+    slimPhases.phase4_prose = {
+      ...p4,
+      budget_report: null,
+      calls: [p4.calls[p4.calls.length - 1]],
+    };
+  }
+  return {
+    ...telemetry,
+    total_cost_usd: totalUsd,
+    paid_call_count: paidCount,
+    phases: slimPhases,
+  };
+}
+
+/**
+ * Strip heavy snapshots/recalls/telemetry from an older turn for slim feed storage
+ * while keeping fields needed to render the collapsed TurnCard UI.
+ */
+export function slimTurnForFeed(turn: TurnNodeRecord): TurnNodeRecord {
+  if (turn.is_slim) return turn;
+  return {
+    ...turn,
+    is_slim: true,
+    speaker_display: extractSpeakerDisplay(turn) ?? null,
+    recalled_items_count:
+      turn.recalled_items_count ?? turn.recalled_items.length,
+    character_state: null,
+    character_states: {},
+    recalled_items: [],
+    telemetry: slimTelemetry(turn.telemetry),
+  };
+}
+
+function slimOlderTurnsInWindow(turns: TurnNodeRecord[]): TurnNodeRecord[] {
+  const keepFullFrom = Math.max(0, turns.length - 2);
+  return turns.map((t, idx) => (idx < keepFullFrom ? slimTurnForFeed(t) : t));
+}
+
+function upsertTurnTreeAndActiveIds(
+  prevTree: TurnTreeNodeSummary[] | undefined,
+  turn: TurnNodeRecord,
+): { nextTree: TurnTreeNodeSummary[]; activeIds: Set<string> } {
+  const base = prevTree ?? [];
+  const byId = new Map<string, TurnTreeNodeSummary>();
+  for (const node of base) {
+    byId.set(node.id, node);
+  }
+  const newSummary = turnRecordToTreeSummary(turn, true);
+  byId.set(turn.id, newSummary);
+
+  const activeIds = new Set<string>();
+  let cursorId: string | null | undefined = turn.id;
+  while (cursorId && !activeIds.has(cursorId)) {
+    const node = byId.get(cursorId);
+    if (!node) break;
+    activeIds.add(cursorId);
+    cursorId = node.parent_turn_id;
+  }
+
+  let replaced = false;
+  const nextTree = base.map((node) => {
+    const updated = node.id === turn.id ? newSummary : node;
+    if (node.id === turn.id) replaced = true;
+    const onActive = activeIds.has(updated.id);
+    return updated.is_on_active_branch === onActive
+      ? updated
+      : { ...updated, is_on_active_branch: onActive };
+  });
+  if (!replaced) {
+    nextTree.push({ ...newSummary, is_on_active_branch: true });
+  }
+  return { nextTree, activeIds };
+}
+
+function computeNextTurnWindow(
+  prevWindow: CampaignTurnWindowMeta | null | undefined,
+  nextBranch: TurnNodeRecord[],
+): CampaignTurnWindowMeta | null | undefined {
+  if (!prevWindow) return prevWindow;
+  const hiddenCount = Math.max(0, prevWindow.hidden_unchaptered_count);
+  return {
+    unchaptered_total_count: hiddenCount + nextBranch.length,
+    loaded_unchaptered_count: nextBranch.length,
+    hidden_unchaptered_count: hiddenCount,
+    oldest_loaded_turn_id:
+      nextBranch[0]?.id ?? prevWindow.oldest_loaded_turn_id ?? null,
+    has_more_earlier: hiddenCount > 0,
+  };
+}
 
 /**
  * Reconstruct the active branch turn chain from all known turns ending at `leafTurn`.
@@ -59,9 +217,12 @@ export function applyPhase5TurnDelta(
   }
 
   const finalTurn = delta.turn;
-  const nextAll = prev.all_turn_nodes.some((t) => t.id === finalTurn.id)
-    ? prev.all_turn_nodes.map((t) => (t.id === finalTurn.id ? finalTurn : t))
-    : [...prev.all_turn_nodes, finalTurn];
+  const isSlim = prev.bundle_mode === "slim";
+  const nextAll = isSlim
+    ? []
+    : prev.all_turn_nodes.some((t) => t.id === finalTurn.id)
+      ? prev.all_turn_nodes.map((t) => (t.id === finalTurn.id ? finalTurn : t))
+      : [...prev.all_turn_nodes, finalTurn];
 
   let nextBranch: TurnNodeRecord[];
   const existingIdx = prev.active_branch_turns.findIndex((t) => t.id === finalTurn.id);
@@ -79,9 +240,71 @@ export function applyPhase5TurnDelta(
         ...prev.active_branch_turns.slice(0, parentIdx + 1),
         finalTurn,
       ];
+    } else if (isSlim) {
+      nextBranch = [finalTurn];
     } else {
       nextBranch = buildBranchChain(nextAll, finalTurn);
     }
+  }
+
+  if (isSlim) {
+    nextBranch = slimOlderTurnsInWindow(nextBranch);
+    const { nextTree, activeIds } = upsertTurnTreeAndActiveIds(
+      prev.turn_tree,
+      finalTurn,
+    );
+    const me = finalTurn.post_turn?.major_event;
+    let nextMajorEvents: ActiveBranchMajorEventRecord[] | undefined =
+      prev.active_branch_major_events;
+    if (nextMajorEvents) {
+      const filtered = nextMajorEvents.filter(
+        (item) => item.turn_id !== finalTurn.id && activeIds.has(item.turn_id),
+      );
+      if (me && !me.deleted) {
+        filtered.push({
+          turn_id: finalTurn.id,
+          depth_index: finalTurn.depth_index,
+          major_event: me,
+        });
+        filtered.sort((a, b) => a.depth_index - b.depth_index);
+      }
+      nextMajorEvents = filtered;
+    }
+    const prevSecondLast =
+      nextBranch.length >= 2 ? nextBranch[nextBranch.length - 2] : null;
+    const nextPreviousStates =
+      prevSecondLast?.character_states &&
+      Object.keys(prevSecondLast.character_states).length > 0
+        ? prevSecondLast.character_states
+        : prev.previous_turn_character_states;
+
+    return {
+      ...prev,
+      campaign: delta.campaign,
+      active_branch_turns: nextBranch,
+      all_turn_nodes: [],
+      turn_tree: nextTree,
+      active_branch_major_events: nextMajorEvents,
+      turn_window: computeNextTurnWindow(prev.turn_window, nextBranch),
+      previous_turn_character_states: nextPreviousStates,
+      current_world_snapshot: delta.current_world_snapshot,
+      current_character_state: delta.current_character_state,
+      current_persona_turn_state: delta.current_persona_turn_state,
+      character_states: delta.character_states,
+      character_records: delta.character_records,
+      present_character_ids: delta.present_character_ids,
+      active_location: delta.active_location,
+      neighbor_locations: delta.neighbor_locations,
+      visible_locations: delta.visible_locations,
+      visible_edges: delta.visible_edges,
+      containers: delta.containers,
+      world_lore_nodes: delta.world_lore_nodes,
+      episodic_chunks: delta.episodic_chunks,
+      all_episodic_chunks: delta.all_episodic_chunks,
+      chapters: delta.chapters,
+      prose_variety_summary:
+        delta.prose_variety_summary ?? prev.prose_variety_summary,
+    };
   }
 
   return {
@@ -106,5 +329,93 @@ export function applyPhase5TurnDelta(
     chapters: delta.chapters,
     prose_variety_summary:
       delta.prose_variety_summary ?? prev.prose_variety_summary,
+  };
+}
+
+/**
+ * Apply an optimistic provisional turn save immediately after Phase 4 streaming finishes.
+ */
+export function applyProvisionalTurnSaved(
+  prev: CampaignStateBundle | null,
+  savedTurn: TurnNodeRecord,
+): CampaignStateBundle | null {
+  if (!prev) return prev;
+  const isSlim = prev.bundle_mode === "slim";
+  const parentIdx = prev.active_branch_turns.findIndex(
+    (t) => t.id === savedTurn.parent_turn_id,
+  );
+  const baseBranch =
+    parentIdx !== -1
+      ? prev.active_branch_turns.slice(0, parentIdx + 1)
+      : prev.active_branch_turns;
+  const nextBranchRaw = [...baseBranch, savedTurn];
+
+  if (isSlim) {
+    const nextBranch = slimOlderTurnsInWindow(nextBranchRaw);
+    const { nextTree } = upsertTurnTreeAndActiveIds(prev.turn_tree, savedTurn);
+    return {
+      ...prev,
+      campaign: {
+        ...prev.campaign,
+        active_leaf_turn_id: savedTurn.id,
+      },
+      active_branch_turns: nextBranch,
+      all_turn_nodes: [],
+      turn_tree: nextTree,
+      turn_window: computeNextTurnWindow(prev.turn_window, nextBranch),
+      previous_turn_character_states:
+        prev.character_states ?? prev.previous_turn_character_states,
+      current_world_snapshot: savedTurn.world_snapshot,
+      current_character_state:
+        savedTurn.character_state ?? prev.current_character_state,
+    };
+  }
+
+  const nextAll = prev.all_turn_nodes.some((t) => t.id === savedTurn.id)
+    ? prev.all_turn_nodes.map((t) => (t.id === savedTurn.id ? savedTurn : t))
+    : [...prev.all_turn_nodes, savedTurn];
+  return {
+    ...prev,
+    campaign: {
+      ...prev.campaign,
+      active_leaf_turn_id: savedTurn.id,
+    },
+    active_branch_turns: nextBranchRaw,
+    all_turn_nodes: nextAll,
+    current_world_snapshot: savedTurn.world_snapshot,
+    current_character_state:
+      savedTurn.character_state ?? prev.current_character_state,
+  };
+}
+
+/**
+ * Patch bookmark/note fields for a single turn inside the live campaign bundle.
+ */
+export function patchTurnBookmarkInBundle(
+  prev: CampaignStateBundle | null,
+  updated: Pick<TurnNodeRecord, "id" | "campaign_id" | "is_bookmarked" | "user_note">,
+): CampaignStateBundle | null {
+  if (!prev || prev.campaign.id !== updated.campaign_id) return prev;
+  const patchTurn = (t: TurnNodeRecord): TurnNodeRecord =>
+    t.id === updated.id
+      ? {
+          ...t,
+          is_bookmarked: updated.is_bookmarked,
+          user_note: updated.user_note,
+        }
+      : t;
+  return {
+    ...prev,
+    active_branch_turns: prev.active_branch_turns.map(patchTurn),
+    all_turn_nodes: prev.all_turn_nodes.map(patchTurn),
+    turn_tree: prev.turn_tree?.map((node) =>
+      node.id === updated.id
+        ? {
+            ...node,
+            is_bookmarked: Boolean(updated.is_bookmarked),
+            user_note: updated.user_note,
+          }
+        : node,
+    ),
   };
 }

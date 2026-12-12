@@ -1,50 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  BookOpen,
-  ChevronDown,
-  ChevronRight,
-  Cpu,
-  Flag,
-  GitBranch,
-  ScrollText,
-  Settings,
-  Sparkles,
-  X,
+  Activity, AlertTriangle, BookOpen, ChevronDown, ChevronRight, Cpu, Flag, GitBranch,
+  ScrollText, Settings, Sparkles, X,
 } from "lucide-react";
 import type {
-  CampaignStateBundle,
-  CharacterRecord,
-  MechanicsTopicId,
-  ModelRoutingConfig,
-  ProseDiagnosticsResponse,
-  RecalledMemoryItem,
-  TelemetryPhaseKey,
-  TurnNodeRecord,
-  TurnTelemetry,
-  WorldRecord,
+  CampaignStateBundle, CharacterRecord, MechanicsTopicId, ModelRoutingConfig,
+  ProseDiagnosticsResponse, RecalledMemoryItem, TelemetryPhaseKey, TurnNodeRecord,
+  TurnTelemetry, WorldRecord,
 } from "../../types";
 import type { AppendNarratorHintStatus } from "../../utils/mentions";
 import type { DiagnosticHintMeta } from "../../utils/proseGuidance";
 import { LoreIndexPanel, buildLoreIndexEntries } from "../inspector/LoreIndexModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
+import { getActiveBranchTurnsCount } from "../../utils/turnTree";
+import { ZoneBreakdownBar, type ProseVarietyAutoModalConfig } from "./ContextHealthZoneBar";
 import {
-  ZoneBreakdownBar,
-  type ProseVarietyAutoModalConfig,
-} from "./ContextHealthZoneBar";
-import {
-  PHASE_DISPLAY_META,
-  TELEMETRY_PHASE_ORDER,
-  buildActionableRecommendation,
-  buildWitnessNameMap,
-  formatContextDroppedSummary,
-  formatTokenCount,
-  getHealthStatusColor,
-  getHealthStatusLabel,
-  getPhaseSummary,
-  getScopedEpisodicChunks,
+  PHASE_DISPLAY_META, TELEMETRY_PHASE_ORDER, buildActionableRecommendation,
+  buildWitnessNameMap, formatContextDroppedSummary, formatTokenCount,
+  getHealthStatusColor, getHealthStatusLabel, getPhaseSummary, getScopedEpisodicChunks,
 } from "./contextHealthHelpers";
 import { ContextHealthEpisodicTab } from "./ContextHealthEpisodicTab";
 import {
@@ -92,6 +66,9 @@ interface ContextHealthModalProps {
   world?: WorldRecord | null;
   characters?: CharacterRecord[];
   inspectedTurn?: TurnNodeRecord | null;
+  isLoadingInspectedTurn?: boolean;
+  inspectedTurnError?: string | null;
+  onRetryInspectedTurn?: () => void;
   memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };
   routingConfig?: ModelRoutingConfig | null;
   initialTab?: ContextHealthTab;
@@ -123,10 +100,8 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   telemetry,
   turnDepth,
   bundle = null,
-  world = null,
-  characters = [],
-  inspectedTurn = null,
-  memoryConfig,
+  world = null, characters = [], inspectedTurn = null, memoryConfig,
+  isLoadingInspectedTurn = false, inspectedTurnError = null, onRetryInspectedTurn,
   routingConfig = null,
   initialTab = "telemetry",
   onOpenSettings,
@@ -284,7 +259,7 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
   const statusLabel = getHealthStatusLabel(overallStatus);
   const statusColor = getHealthStatusColor(overallStatus);
   const recommendation = buildActionableRecommendation(telemetry);
-  const turnsCount = bundle?.active_branch_turns.length ?? 0;
+  const turnsCount = getActiveBranchTurnsCount(bundle);
   const episodicChunksCount = scopedEpisodic.chunks.length;
   const inspectedDepth = inspectedTurn?.depth_index ?? turnDepth ?? 0;
   const recallHeading = isHistoricalTurn
@@ -463,6 +438,17 @@ export const ContextHealthModal: React.FC<ContextHealthModalProps> = ({
         </div>
 
         <div className="modal-body context-health-modal-body">
+          {isLoadingInspectedTurn && (
+            <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: 8 }}>
+              Loading full turn telemetry &amp; recalled memory details...
+            </div>
+          )}
+          {inspectedTurnError && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.8rem", color: "var(--rose-fg)", marginBottom: 8 }}>
+              <span>{inspectedTurnError}</span>
+              {onRetryInspectedTurn && <button type="button" className="btn btn-sm" onClick={onRetryInspectedTurn}>Retry</button>}
+            </div>
+          )}
           {activeTab === "telemetry" && (
             <div role="tabpanel" aria-labelledby="context-health-tab-telemetry">
               {!telemetry || overallStatus === "idle" ? (

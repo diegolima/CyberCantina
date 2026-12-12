@@ -40,6 +40,8 @@ class CampaignChapterRecord(BaseModel):
     end_turn_depth: int = 0
     turn_count: int = 0
     is_latest_on_branch: bool = False
+    prose_loaded: bool = True
+    has_prose: bool = False
 
 
 class ChapterMetadataLLMOutput(BaseModel):
@@ -149,3 +151,10 @@ class ChapterMergeRequest(BaseModel):
     """Merge a chapter into its immediate previous or next neighbor on the active branch."""
 
     merge_with: ChapterMergeDirection
+
+
+class ChapterMarkdownExportResponse(BaseModel):
+    """Combined active-branch Markdown novella export payload."""
+
+    filename: str
+    markdown: str

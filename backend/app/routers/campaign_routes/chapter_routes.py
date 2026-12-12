@@ -56,6 +56,10 @@ from app.routers.campaign_routes.schemas_and_gate import (
     logger,
     router,
 )
+from app.routers.campaign_routes.slim_context import (
+    build_chapter_done_sse_payload,
+    slim_bundle_request_context,
+)
 from app.routers.campaign_routes.turn_streaming import _RELAY_ERROR_MESSAGES
 from app.routers.sse_keepalive import (
     DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
@@ -354,6 +358,7 @@ async def stream_campaign_chapter_generation(
     )
     active_llm = _resolve_facade_attr("llm_client", llm_client)
     tab_id = relay_tab_context.get()
+    slim_opts = slim_bundle_request_context.get()
 
     async with campaign_turn_lock(campaign_id):
         await asyncio.to_thread(
@@ -444,13 +449,7 @@ async def stream_campaign_chapter_generation(
                                         owner_id=current_user.id,
                                     )
                                 completed = True
-                                yield _sse_packet(
-                                    "done",
-                                    {
-                                        "chapter_id": chapter_id,
-                                        "bundle": updated_bundle.model_dump(),
-                                    },
-                                )
+                                yield _sse_packet("done", build_chapter_done_sse_payload(updated_bundle, chapter_id, slim_opts))
                     break
                 except ContentFilterBlockedError:
                     if (
@@ -577,7 +576,7 @@ async def stream_campaign_chapter_generation(
                     )
                 yield _sse_packet("token", {"text": fb_prose})
                 yield _sse_packet("metadata", {"title": use_title, "summary": fb_summary})
-                yield _sse_packet("done", {"chapter_id": chapter_id, "bundle": updated_bundle.model_dump()})
+                yield _sse_packet("done", build_chapter_done_sse_payload(updated_bundle, chapter_id, slim_opts))
                 return
             logger.warning(
                 "Chapter generation failed for campaign '%s' chapter '%s': %s",

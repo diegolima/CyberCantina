@@ -16,6 +16,11 @@ import type {
   ModelRoutingConfig,
   TurnSubtreeDeleteOptions,
 } from "../../types";
+import {
+  getActiveBranchTreeNodes,
+  getTurnTreeNodes,
+  getTurnWorldTimestamp,
+} from "../../utils/turnTree";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { BranchGraphCanvas } from "./BranchGraphCanvas";
@@ -165,18 +170,20 @@ export const StoryModal: React.FC<StoryModalProps> = ({
     dialogRef,
   });
 
+  const treeNodes = useMemo(() => getTurnTreeNodes(bundle), [bundle]);
+  const activeBranchTreeNodes = useMemo(
+    () => getActiveBranchTreeNodes(bundle),
+    [bundle]
+  );
+
   const timelineCount = useMemo(
     () =>
       countVisibleTimelines(
-        bundle.all_turn_nodes,
-        bundle.active_branch_turns,
+        treeNodes,
+        activeBranchTreeNodes,
         bundle.campaign.active_leaf_turn_id
       ),
-    [
-      bundle.all_turn_nodes,
-      bundle.active_branch_turns,
-      bundle.campaign.active_leaf_turn_id,
-    ]
+    [treeNodes, activeBranchTreeNodes, bundle.campaign.active_leaf_turn_id]
   );
 
   const locationNamesById = useMemo(() => {
@@ -193,11 +200,11 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   const bookmarkItems = useMemo(
     () =>
       buildStoryBookmarkItems(
-        bundle.all_turn_nodes,
-        bundle.active_branch_turns,
+        treeNodes,
+        activeBranchTreeNodes,
         locationNamesById
       ),
-    [bundle.all_turn_nodes, bundle.active_branch_turns, locationNamesById]
+    [treeNodes, activeBranchTreeNodes, locationNamesById]
   );
 
   const filteredBookmarks = useMemo(
@@ -459,7 +466,7 @@ export const StoryModal: React.FC<StoryModalProps> = ({
 
                       <div className="story-bookmark-card-meta">
                         <span>{item.locationName}</span>
-                        <span>• {item.turn.world_snapshot.world_timestamp}</span>
+                        <span>• {getTurnWorldTimestamp(item.turn)}</span>
                       </div>
 
                       {item.notableSummary && (

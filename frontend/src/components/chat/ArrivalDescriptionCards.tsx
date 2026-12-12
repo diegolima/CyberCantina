@@ -141,6 +141,8 @@ export const ArrivalDescriptionCards: React.FC<ArrivalDescriptionCardsProps> = (
             src={slide.image_url}
             alt={getArrivalMediaDisplayLabel(slide)}
             className="arrival-media-img"
+            loading="lazy"
+            decoding="async"
             onClick={() => setIsLightboxOpen(true)}
             onError={() => handleImageError(slide.image_url)}
           />

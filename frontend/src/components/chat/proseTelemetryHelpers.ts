@@ -132,7 +132,20 @@ export function formatProseSpeed(metric: ProseSpeedMetric | null): string | null
 export function computeTurnTotalCostUsd(
   telemetry: TurnTelemetry | null | undefined,
 ): { totalUsd: number; paidCallCount: number } | null {
-  if (!telemetry?.phases) return null;
+  if (!telemetry) return null;
+  if (
+    telemetry.paid_call_count != null &&
+    telemetry.paid_call_count > 0 &&
+    telemetry.total_cost_usd != null &&
+    Number.isFinite(telemetry.total_cost_usd) &&
+    telemetry.total_cost_usd >= 0
+  ) {
+    return {
+      totalUsd: telemetry.total_cost_usd,
+      paidCallCount: telemetry.paid_call_count,
+    };
+  }
+  if (!telemetry.phases) return null;
   let totalUsd = 0;
   let paidCallCount = 0;
   for (const phaseKey of TELEMETRY_PHASE_ORDER) {

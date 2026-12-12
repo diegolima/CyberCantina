@@ -5,6 +5,7 @@ import { PwaUpdateBanner } from "./components/shared/PwaUpdateBanner";
 import { ServerUnreachableScreen } from "./components/shared/ServerUnreachableScreen";
 import { countVisibleTimelines } from "./components/story/branchGraphLayout";
 import { useAppAuthAndBootstrap } from "./hooks/useAppAuthAndBootstrap";
+import { useCampaignLazyTurns } from "./hooks/useCampaignLazyTurns";
 import { useCampaignShellModals } from "./hooks/useCampaignShellModals";
 import { useCampaignTurnActions } from "./hooks/useCampaignTurnActions";
 import { usePwaLifecycle } from "./hooks/usePwaLifecycle";
@@ -23,6 +24,7 @@ import type {
   WorldRecord,
 } from "./types";
 import { computeCampaignActiveCharacterIds } from "./utils/appShellHelpers";
+import { getActiveBranchTreeNodes, getTurnTreeNodes } from "./utils/turnTree";
 
 const AppShell: React.FC = () => {
   useVisualViewport();
@@ -46,16 +48,27 @@ const AppShell: React.FC = () => {
     onPanelOpened: handlePanelOpened,
   });
 
+  const lazyTurns = useCampaignLazyTurns({
+    bundle,
+    setBundle,
+  });
+
   const turnActions = useCampaignTurnActions({
     bundle,
     setBundle,
     setCampaignWorld,
+    onPatchLoadedTurn: lazyTurns.patchLoadedTurn,
   });
 
   const activeLeafTurn =
-    bundle && bundle.active_branch_turns.length > 0
+    (bundle?.campaign.active_leaf_turn_id
+      ? bundle.active_branch_turns.find(
+          (t) => t.id === bundle.campaign.active_leaf_turn_id
+        )
+      : undefined) ??
+    (bundle && bundle.active_branch_turns.length > 0
       ? bundle.active_branch_turns[bundle.active_branch_turns.length - 1]
-      : null;
+      : null);
   const isLeafPhase5Pending = Boolean(activeLeafTurn?.telemetry?.phase5_pending);
   const isCampaignMutatingLocked =
     turnActions.isStreaming ||
@@ -120,8 +133,8 @@ const AppShell: React.FC = () => {
       lastTurn?.post_turn?.major_event && !lastTurn.post_turn.major_event.deleted
     );
     const timelineCount = countVisibleTimelines(
-      bundle.all_turn_nodes,
-      bundle.active_branch_turns,
+      getTurnTreeNodes(bundle),
+      getActiveBranchTreeNodes(bundle),
       bundle.campaign.active_leaf_turn_id
     );
     const chapterCount = bundle.chapters?.length ?? 0;
@@ -234,6 +247,7 @@ const AppShell: React.FC = () => {
           layout={layout}
           shellModals={shellModals}
           turnActions={turnActions}
+          lazyTurns={lazyTurns}
           nav={nav}
           pwa={pwa}
           storyMetrics={storyMetrics}

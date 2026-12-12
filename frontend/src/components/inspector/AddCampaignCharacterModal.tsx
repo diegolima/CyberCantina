@@ -19,9 +19,9 @@ import type {
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
   MovementPlanUpdatePayload,
-  TurnNodeRecord,
   WorldRecord,
 } from "../../types";
+import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import {
   buildCharacterWorldFilterOptions,
   buildWorldMap,
@@ -48,7 +48,7 @@ export interface AddCampaignCharacterModalProps {
   bundle: CampaignStateBundle;
   allCharacters: CharacterRecord[];
   worlds: WorldRecord[];
-  branchTurns: TurnNodeRecord[];
+  branchTurns: readonly TurnTreeNodeLike[];
   isMutatingLocked?: boolean;
   onSubmit: (payload: AddCampaignCharacterPayload) => Promise<void>;
   onSuggestMovementPlan?: (

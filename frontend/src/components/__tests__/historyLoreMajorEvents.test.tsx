@@ -254,7 +254,7 @@ function makeStoryFixture(): {
     active_branch_turns: [t0, t1, t2],
     all_turn_nodes: [t0, t1, t2],
     current_world_snapshot: t2.world_snapshot,
-    current_character_state: t2.character_state,
+    current_character_state: t2.character_state!,
     active_location: loc,
     neighbor_locations: [],
     visible_locations: [loc],

@@ -165,7 +165,7 @@ describe("CC-F4c persisted phase5_pending recovery banner", () => {
       active_branch_turns: [pendingTurn],
       all_turn_nodes: [pendingTurn],
       current_world_snapshot: pendingTurn.world_snapshot,
-      current_character_state: pendingTurn.character_state,
+      current_character_state: pendingTurn.character_state!,
       active_location: WORLD.locations[0],
       neighbor_locations: [],
       visible_locations: [WORLD.locations[0]],

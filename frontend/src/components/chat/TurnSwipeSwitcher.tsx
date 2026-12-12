@@ -7,6 +7,12 @@ import {
   X,
 } from "lucide-react";
 import type { TurnNodeRecord } from "../../types";
+import {
+  getSwipeGroupKey,
+  getTurnProsePreview,
+  getTurnUserPreview,
+  type TurnTreeNodeLike,
+} from "../../utils/turnTree";
 
 export interface SwipePreviewResult {
   isEditedPrompt: boolean;
@@ -24,15 +30,37 @@ function truncatePreview(text: string, maxLen = 90): string {
  * player prompt itself was edited relative to the first sibling.
  */
 export function buildSwipePreviewText(
-  sibling: Pick<TurnNodeRecord, "user_message" | "raw_prose">,
-  firstSiblingPrompt: string
+  sibling: TurnTreeNodeLike | Pick<TurnNodeRecord, "user_message" | "raw_prose">,
+  firstSiblingOrPrompt: TurnTreeNodeLike | string
 ): SwipePreviewResult {
-  const ownPrompt = (sibling.user_message ?? "").trim();
-  const basePrompt = (firstSiblingPrompt ?? "").trim();
-  const isEditedPrompt = Boolean(ownPrompt && basePrompt && ownPrompt !== basePrompt);
+  const ownPrompt = ("swipe_group_key" in sibling ? sibling.user_message_preview : sibling.user_message) ?? "";
+  const trimmedOwn = ownPrompt.trim();
+  const isNodeComparison =
+    typeof firstSiblingOrPrompt !== "string" &&
+    "id" in sibling &&
+    "id" in firstSiblingOrPrompt;
+  const isEditedPrompt = isNodeComparison
+    ? getSwipeGroupKey(sibling as TurnTreeNodeLike) !==
+      getSwipeGroupKey(firstSiblingOrPrompt as TurnTreeNodeLike)
+    : Boolean(
+        trimmedOwn &&
+          (typeof firstSiblingOrPrompt === "string"
+            ? firstSiblingOrPrompt
+            : getTurnUserPreview(firstSiblingOrPrompt)
+          ).trim() &&
+          trimmedOwn !==
+            (typeof firstSiblingOrPrompt === "string"
+              ? firstSiblingOrPrompt
+              : getTurnUserPreview(firstSiblingOrPrompt)
+            ).trim()
+      );
+  const proseSource =
+    "swipe_group_key" in sibling
+      ? getTurnProsePreview(sibling as TurnTreeNodeLike)
+      : sibling.raw_prose ?? "";
   const rawSource = isEditedPrompt
-    ? ownPrompt
-    : (sibling.raw_prose ?? "").trim() || ownPrompt;
+    ? trimmedOwn
+    : proseSource.trim() || trimmedOwn;
 
   return {
     isEditedPrompt,
@@ -42,7 +70,7 @@ export function buildSwipePreviewText(
 
 export interface TurnSwipeSwitcherProps {
   turn: TurnNodeRecord;
-  siblings: TurnNodeRecord[];
+  siblings: TurnTreeNodeLike[];
   childCountByTurnId?: Record<string, number>;
   isBusy: boolean;
   isOpen: boolean;
@@ -95,7 +123,7 @@ export const TurnSwipeSwitcher: React.FC<TurnSwipeSwitcherProps> = ({
 
   const foundIdx = siblings.findIndex((s) => s.id === turn.id);
   const activeIndex = foundIdx >= 0 ? foundIdx : 0;
-  const firstPrompt = siblings[0]?.user_message ?? "";
+  const firstSibling = siblings[0];
   const popoverId = `turn-swipe-popover-${turn.id}`;
 
   const selectSibling = (targetId: string) => {
@@ -191,7 +219,7 @@ export const TurnSwipeSwitcher: React.FC<TurnSwipeSwitcherProps> = ({
               const descCount = childCountByTurnId?.[sib.id] ?? 0;
               const { isEditedPrompt, preview } = buildSwipePreviewText(
                 sib,
-                firstPrompt
+                firstSibling ?? ""
               );
 
               return (

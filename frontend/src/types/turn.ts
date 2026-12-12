@@ -568,6 +568,13 @@ export interface EpisodicChunkRecord {
   created_at: string;
 }
 
+import type {
+  ActiveBranchMajorEventRecord,
+  CampaignTurnWindowMeta,
+  TurnSpeakerDisplay,
+  TurnTreeNodeSummary,
+} from "./slimBundle";
+
 export interface TurnNodeRecord {
   id: string;
   campaign_id: string;
@@ -582,8 +589,11 @@ export interface TurnNodeRecord {
   pre_turn: PreTurnAnalysis;
   post_turn?: PostTurnStateDelta | null;
   world_snapshot: WorldStateSnapshot;
-  character_state: CharacterStateSnapshot;
+  character_state?: CharacterStateSnapshot | null;
   character_states?: Record<string, CharacterStateSnapshot>;
+  is_slim?: boolean;
+  speaker_display?: TurnSpeakerDisplay | null;
+  recalled_items_count?: number | null;
   whispers?: CharacterWhisper[];
   recalled_items: RecalledMemoryItem[];
   telemetry?: TurnTelemetry | null;
@@ -637,8 +647,13 @@ export interface CreateCampaignPayload {
 
 export interface CampaignStateBundle {
   campaign: CampaignRecord;
+  bundle_mode?: "full" | "slim";
   active_branch_turns: TurnNodeRecord[];
   all_turn_nodes: TurnNodeRecord[];
+  turn_tree?: TurnTreeNodeSummary[];
+  active_branch_major_events?: ActiveBranchMajorEventRecord[];
+  turn_window?: CampaignTurnWindowMeta | null;
+  previous_turn_character_states?: Record<string, CharacterStateSnapshot>;
   current_world_snapshot: WorldStateSnapshot;
   current_character_state: CharacterStateSnapshot;
   current_persona_turn_state?: PersonaTurnStateSnapshot | null;

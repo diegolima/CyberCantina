@@ -35,6 +35,7 @@ from app.schemas.party import (
     _sort_and_validate_appointments,
     _sort_and_validate_routine_entries,
 )
+from app.routers.campaign_routes.slim_context import SlimCampaignBundleRoute
 from fastapi import APIRouter
 from pydantic import (
     BaseModel,
@@ -55,7 +56,7 @@ def _resolve_facade_attr(name: str, default: object):
 logger = logging.getLogger("cybercantina.routers.campaigns")
 
 
-router = APIRouter(tags=["campaigns"])
+router = APIRouter(tags=["campaigns"], route_class=SlimCampaignBundleRoute)
 
 
 class CampaignCreateRequest(BaseModel):

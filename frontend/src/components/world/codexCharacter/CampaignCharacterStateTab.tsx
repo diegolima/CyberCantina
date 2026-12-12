@@ -1,32 +1,13 @@
 import React, { useEffect, useState } from "react";
 import {
-  Activity,
-  Brain,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Compass,
-  Edit3,
-  HeartPulse,
-  MapPin,
-  Trash2,
-  UserCheck,
-  Users,
+  Activity, Brain, ChevronDown, ChevronUp, Clock, Compass, Edit3,
+  HeartPulse, MapPin, Trash2, UserCheck, Users,
 } from "lucide-react";
 import {
-  CharacterMapFocusTarget,
-  CharacterObjectiveOverridePayload,
-  CharacterRecord,
-  CharacterStateSnapshot,
-  LocationContainer,
-  LocationEdge,
-  LocationNode,
-  MapExternalFocusIntent,
-  MechanicsTopicId,
-  PersonaRecord,
-  PersonaTurnStateSnapshot,
-  PhysicalStateOverridePayload,
-  TurnNodeRecord,
+  CharacterMapFocusTarget, CharacterObjectiveOverridePayload, CharacterRecord,
+  CharacterStateSnapshot, LocationContainer, LocationEdge, LocationNode,
+  MapExternalFocusIntent, MechanicsTopicId, PersonaRecord, PersonaTurnStateSnapshot,
+  PhysicalStateOverridePayload, TurnNodeRecord,
 } from "../../../types";
 import { MechanicsHelpButton } from "../../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../../shared/PhysicalStateControl";
@@ -34,7 +15,7 @@ import { CampaignCharacterRelocateRow } from "./CampaignCharacterRelocateRow";
 import { CharacterLocationPill } from "./CharacterLocationPill";
 import { resolvePersonaKnowledgeLabel } from "./personaKnowledgeHelpers";
 import { RelationalBondChart } from "./RelationalBondChart";
-import { extractBondHistorySeries } from "./relationalHistory";
+import { useLazyBondHistory } from "./useLazyBondHistory";
 
 export interface CampaignCharacterStateTabProps {
   character: CharacterRecord;
@@ -69,6 +50,8 @@ export interface CampaignCharacterStateTabProps {
     payload: CharacterObjectiveOverridePayload
   ) => Promise<void> | void;
   characterNameMap: Record<string, string>;
+  campaignId?: string;
+  isSlimBundle?: boolean;
   personaSnapshot?: PersonaRecord | null;
   personaTurnState?: PersonaTurnStateSnapshot | null;
   activeBranchTurns?: readonly TurnNodeRecord[];
@@ -85,7 +68,8 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   containers, edges, revealedEdgeIds, visitedLocationIds, unlockLore = false,
   playerLocationId = null,
   isMutatingLocked = false, onRelocateCharacter, onOverridePhysicalState,
-  onOverrideObjective, characterNameMap, personaSnapshot = null, personaTurnState = null,
+  onOverrideObjective, characterNameMap, campaignId, isSlimBundle = false,
+  personaSnapshot = null, personaTurnState = null,
   activeBranchTurns = [], initialExpandedBondTargets, onOpenMechanicsHelp, isActive,
 }) => {
   const [isEditingObjective, setIsEditingObjective] = useState(false);
@@ -99,6 +83,15 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   const [expandedBondTargets, setExpandedBondTargets] = useState<Set<string>>(
     () => new Set(initialExpandedBondTargets ?? [])
   );
+  const { isLoadingBondHistory, bondHistoryError, retryBondHistory, getPointsForTarget } =
+    useLazyBondHistory({
+      campaignId,
+      characterId: character.id,
+      isSlimBundle,
+      hasExpandedBond: expandedBondTargets.size > 0,
+      activeBranchTurns,
+      currentState: state,
+    });
 
   useEffect(() => {
     setIsEditingObjective(false);
@@ -836,14 +829,7 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
                 );
               };
               const isExpanded = expandedBondTargets.has(target);
-              const bondPoints = isExpanded
-                ? extractBondHistorySeries({
-                    characterId: character.id,
-                    targetId: target,
-                    activeBranchTurns,
-                    currentState: state,
-                  })
-                : [];
+              const bondPoints = isExpanded ? getPointsForTarget(target) : [];
               return (
                 <div key={target} className="codex-bond-card">
                   <button
@@ -917,10 +903,18 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
                   </button>
 
                   {isExpanded && (
-                    <RelationalBondChart
-                      targetLabel={displayTarget}
-                      points={bondPoints}
-                    />
+                    isLoadingBondHistory ? (
+                      <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", padding: "6px 8px" }}>
+                        Loading relational history...
+                      </div>
+                    ) : bondHistoryError ? (
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.74rem", color: "var(--rose-fg)", padding: "6px 8px" }}>
+                        <span>{bondHistoryError}</span>
+                        <button type="button" className="btn btn-sm" onClick={retryBondHistory}>Retry</button>
+                      </div>
+                    ) : (
+                      <RelationalBondChart targetLabel={displayTarget} points={bondPoints} />
+                    )
                   )}
                 </div>
               );

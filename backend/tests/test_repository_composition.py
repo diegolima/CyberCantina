@@ -332,8 +332,8 @@ def test_cantina_repository_mro_parity_and_no_method_collisions() -> None:
     }
     mro = CantinaRepository.__mro__
     assert len(mro) == len(set(mro))
-    assert len(CantinaRepository.__bases__) == 32
-    assert len(mro) == 36
+    assert len(CantinaRepository.__bases__) == 33
+    assert len(mro) == 37
     assert ComposedRepoFacade in CantinaRepository.__bases__
     assert not hasattr(ComposedRepoFacade, "__getattr__")
     assert not hasattr(CantinaRepository, "__getattr__")

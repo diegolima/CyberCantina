@@ -2,6 +2,7 @@ import type {
   CampaignStateBundle,
   TurnDeletePreviewResponse,
 } from "../../../types";
+import { getActiveBranchTreeNodes, getTurnTreeNodes } from "../../../utils/turnTree";
 import {
   buildBranchGraphModel,
   findContainingEpisodeId,
@@ -153,8 +154,8 @@ export function resolvePostDeleteSelectionId(
     null;
 
   const nextModel = buildBranchGraphModel({
-    allTurns: updatedBundle.all_turn_nodes,
-    activeBranchTurns: updatedBundle.active_branch_turns,
+    allTurns: getTurnTreeNodes(updatedBundle),
+    activeBranchTurns: getActiveBranchTreeNodes(updatedBundle),
     activeLeafId,
     episodicChunks: updatedBundle.episodic_chunks,
     allEpisodicChunks: updatedBundle.all_episodic_chunks,
@@ -167,8 +168,8 @@ export function resolvePostDeleteSelectionId(
   if (parentId) {
     const epId = findContainingEpisodeId(
       {
-        allTurns: updatedBundle.all_turn_nodes,
-        activeBranchTurns: updatedBundle.active_branch_turns,
+        allTurns: getTurnTreeNodes(updatedBundle),
+        activeBranchTurns: getActiveBranchTreeNodes(updatedBundle),
         activeLeafId,
         episodicChunks: updatedBundle.episodic_chunks,
         allEpisodicChunks: updatedBundle.all_episodic_chunks,

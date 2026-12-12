@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActiveSlashCommand,
-  ComposerPopoverId,
-  ComposerTrayId,
-  DiceMode,
-  TurnNodeRecord,
+  ActiveSlashCommand, ComposerPopoverId, ComposerTrayId, DiceMode, TurnNodeRecord,
 } from "../types";
 import { useGmTalk } from "../hooks/useGmTalk";
 import { useMagicWand } from "../hooks/useMagicWand";
@@ -13,6 +9,7 @@ import {
   formatNarratorGuidanceLines,
   stripNarratorGuidanceLines,
 } from "../utils/mentions";
+import { getTurnTreeNodes } from "../utils/turnTree";
 import { getLatestBranchTurnId } from "./chat/arrivalHelpers";
 import { type ChatStageProps } from "./chat/chatHelpers";
 import { ChatComposer } from "./chat/ChatComposer";
@@ -22,6 +19,7 @@ import {
 } from "./chat/ContextHealthModal";
 import { getActiveTurnForTelemetry } from "./chat/contextHealthHelpers";
 import { useChatStageEffects } from "./chat/hooks/useChatStageEffects";
+import { useChatTurnInspection } from "./chat/hooks/useLazyTurnInspection";
 import { useComposerSlashAndMentions } from "./chat/hooks/useComposerSlashAndMentions";
 import { useDirectorChoicesState } from "./chat/hooks/useDirectorChoicesState";
 import { useProseGuidanceState } from "./chat/hooks/useProseGuidanceState";
@@ -32,11 +30,8 @@ import { isNonPrimaryRoutingDecision } from "./chat/routingHelpers";
 import { ChatStageHeader } from "./chat/stage/ChatStageHeader";
 import { ChatTurnFeed } from "./chat/stage/ChatTurnFeed";
 import {
-  buildAllCampaignCharacters,
-  buildPresentCharacters,
-  computeTurnTreeMeta,
-  formatCollapsedPresenceLabel,
-  type StashedComposerDraft,
+  buildAllCampaignCharacters, buildPresentCharacters, computeTurnTreeMeta,
+  formatCollapsedPresenceLabel, type StashedComposerDraft,
 } from "./chat/stage/chatStageHelpers";
 import {
   ActiveAgentModalTarget,
@@ -80,6 +75,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onOpenMechanicsHelp,
   onOpenChapterInStory,
   onRequestCloseChapter,
+  lazyTurns,
   contextHealthRequest = null,
   memoryConfig,
   actorProfile = null,
@@ -135,7 +131,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   } | null>(null);
   const [inspectedTelemetryTurnId, setInspectedTelemetryTurnId] = useState<string | null>(null);
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
-  const [expandedChapterIds, setExpandedChapterIds] = useState<Record<string, boolean>>({});
+  const [localExpandedChapterIds, setLocalExpandedChapterIds] = useState<
+    Record<string, boolean>
+  >({});
+  const expandedChapterIds =
+    lazyTurns?.expandedChapterIds ?? localExpandedChapterIds;
+  const setExpandedChapterIds = setLocalExpandedChapterIds;
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [activePopover, setActivePopover] = useState<ComposerPopoverId>("none");
   const [activeTray, setActiveTray] = useState<ComposerTrayId>("none");
@@ -149,18 +150,13 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   const activeTelemetryTurn = useMemo(() => getActiveTurnForTelemetry(bundle), [bundle]);
   const activeTurnTelemetry = activeTelemetryTurn?.telemetry ?? null;
-  const modalTelemetryTurn = useMemo(() => {
-    if (!inspectedTelemetryTurnId) return activeTelemetryTurn;
-    return (
-      bundle.active_branch_turns.find((t) => t.id === inspectedTelemetryTurnId) ??
-      bundle.all_turn_nodes.find((t) => t.id === inspectedTelemetryTurnId) ??
-      activeTelemetryTurn
-    );
-  }, [activeTelemetryTurn, bundle.active_branch_turns, bundle.all_turn_nodes, inspectedTelemetryTurnId]);
 
   const lastBranchTurn =
     bundle.active_branch_turns[bundle.active_branch_turns.length - 1];
-  const lastTurnId = getLatestBranchTurnId(bundle.active_branch_turns);
+  const lastTurnId =
+    getLatestBranchTurnId(bundle.active_branch_turns) ??
+    bundle.campaign.active_leaf_turn_id ??
+    undefined;
   const activeTurnDepth = lastBranchTurn?.depth_index ?? 0;
 
   const presentCharacters = useMemo(
@@ -307,6 +303,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     textareaRef,
     scrollTargetTurn,
     focusComposerNonce,
+    ensureTurnLoaded: lazyTurns?.ensureTurnLoaded,
     setExpandedChapterIds,
     setHighlightedTurnId,
     setShowJumpToLatest,
@@ -326,6 +323,14 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     resetMagicWand: magicWand.reset,
     clearProseGuidance: proseGuidanceState.clearAll,
   });
+
+  const turnInspection = useChatTurnInspection({
+    bundle, loadedChaptersById: lazyTurns?.loadedChaptersById,
+    activeAgentTurnId: activeAgentModal?.turnId ?? null, inspectedTelemetryTurnId,
+    isContextHealthOpen, openMemoryIds: stageEffects.openMemoryIds,
+    toggleMemoriesBase: stageEffects.toggleMemories,
+  });
+  const modalTelemetryTurn = turnInspection.resolveModalTelemetryTurn(activeTelemetryTurn);
 
   // Global escape & outside click listener for popovers/drawers
   const { mentionPickerOpen, slashPickerOpen, setMentionPickerOpen } =
@@ -376,14 +381,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [
-    activePopover,
-    activeTray,
-    editingTurn,
-    mentionPickerOpen,
-    slashPickerOpen,
-    setMentionPickerOpen,
-  ]);
+  }, [activePopover, activeTray, editingTurn, mentionPickerOpen, slashPickerOpen, setMentionPickerOpen]);
 
   const turnEditActions = useTurnEditAndActions({
     isBusy,
@@ -478,8 +476,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     childCountByParent,
     activeLeafContinuationCount,
   } = useMemo(
-    () => computeTurnTreeMeta(bundle.all_turn_nodes, lastBranchTurn?.id),
-    [bundle.all_turn_nodes, lastBranchTurn?.id]
+    () => computeTurnTreeMeta(getTurnTreeNodes(bundle), lastBranchTurn?.id),
+    [bundle, lastBranchTurn?.id]
   );
 
   const collapsedPresenceLabel = formatCollapsedPresenceLabel(
@@ -539,6 +537,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         arrivalManualOverrides={stageEffects.arrivalManualOverrides}
         expandedChapterIds={expandedChapterIds}
         setExpandedChapterIds={setExpandedChapterIds}
+        lazyTurns={lazyTurns}
+        inspectionDetailsByTurnId={turnInspection.detailsByTurnId}
+        inspectionLoadingByTurnId={turnInspection.loadingByTurnId}
+        inspectionErrorsByTurnId={turnInspection.errorsByTurnId}
+        onRetryInspectionTurn={(tid) => void turnInspection.loadDetail(tid)}
         phase3Progress={phase3Progress}
         phase4ProgressByTurn={phase4ProgressByTurn}
         liveStream={liveStream}
@@ -550,7 +553,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         setShowJumpToLatest={setShowJumpToLatest}
         onToggleArrivalCard={stageEffects.handleToggleArrivalCard}
         onToggleCognition={stageEffects.toggleCognition}
-        onToggleMemories={stageEffects.toggleMemories}
+        onToggleMemories={turnInspection.handleToggleMemories}
         onCheckoutTurn={onCheckoutTurn}
         onBranchFromTurn={turnEditActions.handleBranchFromTurn}
         onStartEdit={turnEditActions.handleStartEdit}
@@ -711,6 +714,11 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         <AgentChangesModal
           target={activeAgentModal}
           bundle={bundle}
+          loadedChaptersById={lazyTurns?.loadedChaptersById}
+          turnDetail={turnInspection.detailsByTurnId[activeAgentModal.turnId] ?? null}
+          isLoadingDetail={Boolean(turnInspection.loadingByTurnId[activeAgentModal.turnId])}
+          detailError={turnInspection.errorsByTurnId[activeAgentModal.turnId] ?? null}
+          onRetryDetail={() => void turnInspection.loadDetail(activeAgentModal.turnId)}
           turnProgress={phase4ProgressByTurn[activeAgentModal.turnId]}
           onClose={() => setActiveAgentModal(null)}
         />
@@ -730,6 +738,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         world={world ?? null}
         characters={allCampaignCharacters}
         inspectedTurn={modalTelemetryTurn ?? null}
+        isLoadingInspectedTurn={Boolean(inspectedTelemetryTurnId && turnInspection.loadingByTurnId[inspectedTelemetryTurnId])}
+        inspectedTurnError={inspectedTelemetryTurnId ? (turnInspection.errorsByTurnId[inspectedTelemetryTurnId] ?? null) : null}
+        onRetryInspectedTurn={inspectedTelemetryTurnId ? () => void turnInspection.loadDetail(inspectedTelemetryTurnId) : undefined}
         memoryConfig={memoryConfig}
         routingConfig={routingConfig}
         initialTab={contextHealthInitialTab}

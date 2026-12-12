@@ -179,7 +179,7 @@ function makeTurnBundle(personaSnapshot: PersonaRecord | null): {
       created_at: "2026-01-01T00:00:00Z",
     },
     character_records: { char_1: character },
-    character_states: { char_1: turn.character_state },
+    character_states: { char_1: turn.character_state! },
     present_character_ids: ["char_1"],
     active_branch_turns: [turn],
     all_turn_nodes: [turn],
@@ -188,7 +188,7 @@ function makeTurnBundle(personaSnapshot: PersonaRecord | null): {
     neighbor_locations: [],
     active_location: loc,
     current_world_snapshot: turn.world_snapshot,
-    current_character_state: turn.character_state,
+    current_character_state: turn.character_state!,
     episodic_chunks: [],
   };
 

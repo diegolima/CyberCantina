@@ -1,7 +1,15 @@
-import type { TurnNodeRecord } from "../../types";
+import {
+  getSwipeGroupKey,
+  getTurnActiveLocationId,
+  getTurnFirstVisitLocationTitle,
+  getTurnNotableSummary,
+  getTurnProsePreview,
+  getTurnUserPreview,
+  type TurnTreeNodeLike,
+} from "../../utils/turnTree";
 
 export interface StoryBookmarkItem {
-  turn: TurnNodeRecord;
+  turn: TurnTreeNodeLike;
   /** 1-based swipe ordinal when multiple turns share the same parent + user_message. */
   swipeIndex: number | null;
   swipeTotal: number;
@@ -13,27 +21,23 @@ export interface StoryBookmarkItem {
 }
 
 function resolveBookmarkLocationName(
-  turn: TurnNodeRecord,
+  turn: TurnTreeNodeLike,
   locationNamesById: Record<string, string>
 ): string {
-  const locId = turn.world_snapshot?.active_location_id;
+  const locId = getTurnActiveLocationId(turn);
   if (locId && locationNamesById[locId]) {
     return locationNamesById[locId];
   }
-  const cards = turn.post_turn?.first_visit_cards;
-  if (cards && cards.length > 0) {
-    const locCard =
-      cards.find((c) => c.entity_type === "location") ?? cards[cards.length - 1];
-    if (locCard?.title) {
-      return locCard.title;
-    }
+  const visitTitle = getTurnFirstVisitLocationTitle(turn);
+  if (visitTitle) {
+    return visitTitle;
   }
   return locId || "Unknown Location";
 }
 
-function resolveBookmarkFallbackPreview(turn: TurnNodeRecord): string {
-  const prompt = (turn.user_message || "").replace(/\s+/g, " ").trim();
-  const prose = (turn.raw_prose || "").replace(/\s+/g, " ").trim();
+function resolveBookmarkFallbackPreview(turn: TurnTreeNodeLike): string {
+  const prompt = getTurnUserPreview(turn).replace(/\s+/g, " ").trim();
+  const prose = getTurnProsePreview(turn).replace(/\s+/g, " ").trim();
   const raw = prompt || prose || `Turn #${turn.depth_index}`;
   return raw.length > 160 ? `${raw.slice(0, 159)}…` : raw;
 }
@@ -43,8 +47,8 @@ function resolveBookmarkFallbackPreview(turn: TurnNodeRecord): string {
  * with sibling swipe / creation order as tie-breaker.
  */
 export function buildStoryBookmarkItems(
-  allTurns: TurnNodeRecord[],
-  activeBranchTurns: TurnNodeRecord[],
+  allTurns: readonly TurnTreeNodeLike[],
+  activeBranchTurns: readonly TurnTreeNodeLike[],
   locationNamesById: Record<string, string> = {}
 ): StoryBookmarkItem[] {
   if (!allTurns || allTurns.length === 0) return [];
@@ -53,10 +57,10 @@ export function buildStoryBookmarkItems(
   const orderIndexById = new Map(allTurns.map((t, idx) => [t.id, idx]));
 
   // Group siblings sharing (parent_turn_id, user_message) to derive v1/v2 swipe indices
-  const swipeGroups = new Map<string, TurnNodeRecord[]>();
+  const swipeGroups = new Map<string, TurnTreeNodeLike[]>();
   for (const t of allTurns) {
     if (t.depth_index <= 0 || t.actor_id === "__arrival__") continue;
-    const key = `${t.parent_turn_id ?? "ROOT"}::${t.user_message}`;
+    const key = getSwipeGroupKey(t);
     const list = swipeGroups.get(key) ?? [];
     list.push(t);
     swipeGroups.set(key, list);
@@ -91,7 +95,7 @@ export function buildStoryBookmarkItems(
       isOnActiveTimeline: activeSet.has(turn.id),
       locationName: resolveBookmarkLocationName(turn, locationNamesById),
       noteText: (turn.user_note || "").trim(),
-      notableSummary: (turn.post_turn?.notable_event_summary || "").trim(),
+      notableSummary: getTurnNotableSummary(turn),
       fallbackPreview: resolveBookmarkFallbackPreview(turn),
     });
   }
@@ -101,8 +105,7 @@ export function buildStoryBookmarkItems(
       return a.turn.depth_index - b.turn.depth_index;
     }
     const sameSwipePrompt =
-      (a.turn.parent_turn_id ?? null) === (b.turn.parent_turn_id ?? null) &&
-      a.turn.user_message === b.turn.user_message;
+      getSwipeGroupKey(a.turn) === getSwipeGroupKey(b.turn);
     if (sameSwipePrompt) {
       const swDiff = (a.swipeIndex ?? 0) - (b.swipeIndex ?? 0);
       if (swDiff !== 0) return swDiff;

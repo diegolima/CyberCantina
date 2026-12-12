@@ -335,3 +335,14 @@ export function resolveWitnessNames(
   }
   return resolved;
 }
+
+/** Count active-branch turns across slim turn_tree or full active_branch_turns. */
+export function getActiveBranchTurnsCount(
+  bundle: CampaignStateBundle | null | undefined,
+): number {
+  if (!bundle) return 0;
+  if (bundle.turn_tree && bundle.turn_tree.length > 0) {
+    return bundle.turn_tree.filter((n) => n.is_on_active_branch).length;
+  }
+  return bundle.active_branch_turns.length;
+}

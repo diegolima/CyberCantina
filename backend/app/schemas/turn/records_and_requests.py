@@ -23,6 +23,12 @@ from app.schemas.prose_diagnostics import (
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.turn.post_turn_deltas import PostTurnStateDelta
+from app.schemas.turn.post_turn_world import MajorEventRecord
+from app.schemas.turn.slim_bundle import (
+    CampaignTurnWindowMeta,
+    TurnSpeakerDisplay,
+    TurnTreeNodeSummary,
+)
 from app.schemas.turn.pre_turn import (
     CampaignWorldSettings,
     CharacterChoiceSet,
@@ -65,8 +71,11 @@ class TurnNodeRecord(BaseModel):
     pre_turn: PreTurnAnalysis
     post_turn: PostTurnStateDelta | None = None
     world_snapshot: WorldStateSnapshot
-    character_state: CharacterStateSnapshot
+    character_state: CharacterStateSnapshot | None = None
     character_states: dict[str, CharacterStateSnapshot] = Field(default_factory=dict)
+    is_slim: bool = False
+    speaker_display: TurnSpeakerDisplay | None = None
+    recalled_items_count: int | None = None
     whispers: list[CharacterWhisper] = Field(
         default_factory=list,
         description="Targeted whispers and directed perceptions associated with this turn.",
@@ -98,12 +107,29 @@ class CampaignRecord(BaseModel):
     created_at: str
 
 
+class ActiveBranchMajorEventRecord(BaseModel):
+    """Compact active-branch Major Event reference preserved across closed chapters."""
+
+    turn_id: str
+    depth_index: int
+    major_event: MajorEventRecord
+
+
 class CampaignStateBundle(BaseModel):
-    """Full live state returned to the Frontend Studio & Inspector."""
+    """Full or slim live state returned to the Frontend Studio & Inspector."""
 
     campaign: CampaignRecord
+    bundle_mode: Literal["full", "slim"] = "full"
     active_branch_turns: list[TurnNodeRecord]
     all_turn_nodes: list[TurnNodeRecord]
+    turn_tree: list[TurnTreeNodeSummary] = Field(default_factory=list)
+    active_branch_major_events: list[ActiveBranchMajorEventRecord] = Field(
+        default_factory=list
+    )
+    turn_window: CampaignTurnWindowMeta | None = None
+    previous_turn_character_states: dict[str, CharacterStateSnapshot] = Field(
+        default_factory=dict
+    )
     current_world_snapshot: WorldStateSnapshot
     current_character_state: CharacterStateSnapshot
     current_persona_turn_state: PersonaTurnStateSnapshot | None = None
@@ -120,6 +146,31 @@ class CampaignStateBundle(BaseModel):
     all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
     chapters: list[CampaignChapterRecord] = Field(default_factory=list)
     prose_variety_summary: ProseVarietySummary | None = None
+
+
+class ChapterTurnsResponse(BaseModel):
+    """On-demand turns slice for a single closed chapter."""
+
+    chapter_id: str
+    turns: list[TurnNodeRecord] = Field(default_factory=list)
+
+
+class UnchapteredTurnsWindowResponse(BaseModel):
+    """On-demand earlier unchaptered turns batch and updated window metadata."""
+
+    turns: list[TurnNodeRecord] = Field(default_factory=list)
+    turn_window: CampaignTurnWindowMeta
+
+
+class TurnInspectionDetailResponse(BaseModel):
+    """Full turn and parent snapshot payload for on-demand inspection modals."""
+
+    turn: TurnNodeRecord
+    parent_world_snapshot: WorldStateSnapshot | None = None
+    parent_character_states: dict[str, CharacterStateSnapshot] = Field(
+        default_factory=dict
+    )
+    parent_character_state: CharacterStateSnapshot | None = None
 
 
 class CampaignTurnDelta(BaseModel):

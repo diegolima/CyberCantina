@@ -10,8 +10,12 @@ import type {
   ChapterPovMode,
   ChapterRoutingMode,
   ModelRoutingConfig,
-  TurnNodeRecord,
 } from "../../types";
+import {
+  getTurnProsePreview,
+  getTurnUserPreview,
+  type TurnTreeNodeLike,
+} from "../../utils/turnTree";
 import { isNonPrimaryRoutingDecision } from "../chat/routingHelpers";
 import {
   buildChapterRouteOptions,
@@ -25,7 +29,7 @@ import {
 export interface ChapterCreateModalProps {
   isOpen: boolean;
   campaignId: string;
-  turns: readonly TurnNodeRecord[];
+  turns: readonly TurnTreeNodeLike[];
   chapters: readonly CampaignChapterRecord[];
   initialEndTurnId?: string | null;
   isBusy?: boolean;
@@ -319,7 +323,10 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
                     const snippet =
                       t.actor_id === "__arrival__"
                         ? "Scene arrival"
-                        : (t.user_message || t.raw_prose).replace(/\s+/g, " ").trim().slice(0, 48);
+                        : (getTurnUserPreview(t) || getTurnProsePreview(t))
+                            .replace(/\s+/g, " ")
+                            .trim()
+                            .slice(0, 48);
                     return (
                       <option key={t.id} value={t.id}>
                         Turn #{t.depth_index} — {snippet || "Scene turn"}

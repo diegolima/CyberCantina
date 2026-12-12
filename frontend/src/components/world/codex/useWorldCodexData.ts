@@ -55,6 +55,7 @@ export interface WorldCodexTabProps {
   revealedLoreIds?: readonly string[];
   isMutatingLocked?: boolean;
   campaignId?: string;
+  isSlimBundle?: boolean;
   loreNodes: LoreNode[];
   pendingWorldLoreTagDrafts: Record<string, string>;
   containers: LocationContainer[];

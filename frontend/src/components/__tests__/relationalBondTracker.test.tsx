@@ -348,7 +348,7 @@ describe("Dyadic Relational Bond History & Chart (v0.39.1)", () => {
     const html = renderToStaticMarkup(
       <CampaignCharacterStateTab
         character={CHAR_ARIA}
-        state={t1.character_state}
+        state={t1.character_state!}
         isPresent={true}
         characterNameMap={{ [CHAR_ARIA.id]: CHAR_ARIA.name }}
         activeBranchTurns={[t0, t1]}

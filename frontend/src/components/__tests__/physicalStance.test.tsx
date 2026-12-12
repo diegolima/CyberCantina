@@ -458,7 +458,7 @@ describe("Physical Stance Helpers & UI (v0.41.0)", () => {
 
     const bundle = makeBundle({
       turns: [parentTurn, childTurn],
-      charState: childTurn.character_state,
+      charState: childTurn.character_state!,
     });
 
     const clerkModalHtml = renderToStaticMarkup(

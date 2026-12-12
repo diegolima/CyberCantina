@@ -7,6 +7,7 @@ import type {
   CampaignSaveWorldResponse,
   CampaignStateBundle,
   CampaignWorldSettingsPatch,
+  CharacterBondHistoryResponse,
   CharacterChoiceSet,
   CharacterObjectiveOverridePayload,
   ChoicePreviewResponse,
@@ -27,8 +28,10 @@ import type {
   TurnBookmarkSummaryResponse,
   TurnBookmarkUpdatePayload,
   TurnDeletePreviewResponse,
+  TurnInspectionDetailResponse,
   TurnNodeRecord,
   TurnSubtreeDeleteOptions,
+  UnchapteredTurnsWindowResponse,
   WorldLoreNodeDraft,
 } from "../types";
 import { API_BASE, fetchJson } from "./client";
@@ -598,4 +601,44 @@ export const campaignsApi = {
       { signal: opts?.signal }
     );
   },
+
+  getUnchapteredTurnsWindow: (
+    campaignId: string,
+    opts?: {
+      beforeTurnId?: string | null;
+      limit?: number;
+      throughTurnId?: string | null;
+      signal?: AbortSignal;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.beforeTurnId) params.set("before_turn_id", opts.beforeTurnId);
+    if (opts?.limit != null) params.set("limit", String(opts.limit));
+    if (opts?.throughTurnId) params.set("through_turn_id", opts.throughTurnId);
+    const qs = params.toString();
+    return fetchJson<UnchapteredTurnsWindowResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/turns/window${qs ? `?${qs}` : ""}`,
+      { signal: opts?.signal }
+    );
+  },
+
+  getTurnInspectionDetail: (
+    campaignId: string,
+    turnId: string,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<TurnInspectionDetailResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/turns/${encodeURIComponent(turnId)}/detail`,
+      { signal }
+    ),
+
+  getCharacterBondHistory: (
+    campaignId: string,
+    characterId: string,
+    signal?: AbortSignal
+  ) =>
+    fetchJson<CharacterBondHistoryResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/bond-history`,
+      { signal }
+    ),
 };

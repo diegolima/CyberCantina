@@ -4,8 +4,8 @@ import type {
   CampaignChapterRecord,
   ChapterLengthPreset,
   ChapterPovMode,
-  TurnNodeRecord,
 } from "../../types";
+import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import {
   getEligibleSplitAfterTurns,
   resolveChapterRegenMetadata,
@@ -15,7 +15,7 @@ import {
 
 export interface UseStoryChapterSyncOptions {
   selectedChapter: CampaignChapterRecord | null;
-  activeBranchTurns: readonly TurnNodeRecord[];
+  activeBranchTurns: readonly TurnTreeNodeLike[];
   setIsEditing: React.Dispatch<React.SetStateAction<boolean>>;
   setShowMetaFields: React.Dispatch<React.SetStateAction<boolean>>;
   setSavedJustNow: React.Dispatch<React.SetStateAction<boolean>>;

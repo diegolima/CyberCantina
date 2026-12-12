@@ -153,7 +153,7 @@ function makeBundle(turn: TurnNodeRecord): CampaignStateBundle {
     neighbor_locations: [],
     visible_locations: [LOC_HUB],
     current_world_snapshot: turn.world_snapshot,
-    current_character_state: turn.character_state,
+    current_character_state: turn.character_state!,
     active_branch_turns: [turn],
     all_turn_nodes: [turn],
     character_states: turn.character_states,

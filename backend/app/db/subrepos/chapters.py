@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections.abc import Sequence
 from typing import Literal, Protocol
 
 from app.db.connection import ConnectionManager
@@ -56,12 +57,12 @@ def _row_to_chapter_base(row: sqlite3.Row) -> dict[str, object]:
     }
 
 
-def _project_chapters_for_branch(
+def _project_chapters_for_branch_refs(
     rows: list[sqlite3.Row],
-    branch_turns: list[TurnNodeRecord],
+    turn_refs: Sequence[tuple[str, int]],
 ) -> list[CampaignChapterRecord]:
-    """Filter chapter rows to the active branch and compute dynamic chapter numbers."""
-    idx_by_id = {t.id: idx for idx, t in enumerate(branch_turns)}
+    """Filter chapter rows to the active branch `(turn_id, depth_index)` sequence."""
+    idx_by_id = {tid: idx for idx, (tid, _depth) in enumerate(turn_refs)}
     matched: list[tuple[int, int, dict[str, object]]] = []
     for row in rows:
         base = _row_to_chapter_base(row)
@@ -80,14 +81,24 @@ def _project_chapters_for_branch(
                 {
                     **base,
                     "chapter_number": pos + 1,
-                    "start_turn_depth": branch_turns[start_idx].depth_index,
-                    "end_turn_depth": branch_turns[end_idx].depth_index,
+                    "start_turn_depth": turn_refs[start_idx][1],
+                    "end_turn_depth": turn_refs[end_idx][1],
                     "turn_count": end_idx - start_idx + 1,
                     "is_latest_on_branch": pos == total - 1,
                 }
             )
         )
     return records
+
+
+def _project_chapters_for_branch(
+    rows: list[sqlite3.Row],
+    branch_turns: list[TurnNodeRecord],
+) -> list[CampaignChapterRecord]:
+    """Filter chapter rows to the active branch and compute dynamic chapter numbers."""
+    return _project_chapters_for_branch_refs(
+        rows, [(t.id, t.depth_index) for t in branch_turns]
+    )
 
 
 class ChaptersRepo:
@@ -143,6 +154,18 @@ class ChaptersRepo:
             return []
         rows = self._fetch_campaign_chapter_rows(conn, campaign_id)
         return _project_chapters_for_branch(rows, branch_turns)
+
+    def list_campaign_chapters_for_branch_refs_conn(
+        self,
+        conn: sqlite3.Connection,
+        campaign_id: str,
+        turn_refs: Sequence[tuple[str, int]],
+    ) -> list[CampaignChapterRecord]:
+        """List active-branch chapters from lightweight `(turn_id, depth_index)` tuples."""
+        if not turn_refs:
+            return []
+        rows = self._fetch_campaign_chapter_rows(conn, campaign_id)
+        return _project_chapters_for_branch_refs(rows, turn_refs)
 
     def list_campaign_chapters_for_branch(
         self,

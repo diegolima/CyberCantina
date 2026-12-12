@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
   Square,
 } from "lucide-react";
-import { api, triggerDownload } from "../../api";
+import { api } from "../../api";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import type {
   CampaignChapterRecord,
@@ -26,6 +26,7 @@ import {
   computeProseStats,
   evaluateChapterLeaveGuard,
 } from "../../utils/markdownEditor";
+import { getActiveBranchTreeNodes } from "../../utils/turnTree";
 import { ChapterEditWorkspace } from "./ChapterEditWorkspace";
 import { ChapterMarkdown } from "./ChapterMarkdown";
 import { ChapterBoundaryPanel, ChapterRegenPanel } from "./ChapterSubpanels";
@@ -35,7 +36,6 @@ import {
 } from "../chat/routingHelpers";
 import {
   type ChapterModelDefaults,
-  formatCampaignStoryMarkdown,
   getEligibleBoundaryEndTurns,
   getEligibleNewChapterEndTurns,
   getEligibleSplitAfterTurns,
@@ -43,6 +43,8 @@ import {
   parseChapterRouteSelection,
 } from "./chapterHelpers";
 import { useChapterGenerationStream } from "./useChapterGenerationStream";
+import { useLazyChapterProse } from "./useLazyChapterProse";
+import { useStoryChapterBoundaryActions } from "./useStoryChapterBoundaryActions";
 import { useStoryChapterSync } from "./useStoryChapterSync";
 
 export type { PendingChapterStreamRequest } from "../../types";
@@ -92,13 +94,18 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     return chapters[chapters.length - 1] ?? null;
   }, [chapters, selectedChapterId]);
 
+  const activeBranchNodes = useMemo(
+    () => getActiveBranchTreeNodes(bundle),
+    [bundle]
+  );
+
   const canCreateNew = useMemo(
-    () => getEligibleNewChapterEndTurns(bundle.active_branch_turns, chapters).length > 0,
-    [bundle.active_branch_turns, chapters]
+    () => getEligibleNewChapterEndTurns(activeBranchNodes, chapters).length > 0,
+    [activeBranchNodes, chapters]
   );
   const openTurnSpan = useMemo(
-    () => getOpenChapterTurnSpan(bundle.active_branch_turns, chapters),
-    [bundle.active_branch_turns, chapters]
+    () => getOpenChapterTurnSpan(activeBranchNodes, chapters),
+    [activeBranchNodes, chapters]
   );
   const episodicChunkCount = bundle.episodic_chunks.length;
 
@@ -140,6 +147,24 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   const [busyAction, setBusyAction] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const {
+    resolvedProse,
+    isLoadingProse,
+    isProsePendingLoad,
+    proseLoadError,
+    retryLoadProse,
+    seedChapterProse,
+    isExportingMarkdown,
+    handleExportMarkdown,
+  } = useLazyChapterProse({
+    campaignId: bundle.campaign.id,
+    campaignName: bundle.campaign.name,
+    isSlimBundle: bundle.bundle_mode === "slim",
+    chapters,
+    selectedChapter,
+    onError: setErrorMsg,
+  });
+
   const handleBeforeStreamStart = useCallback(() => {
     setErrorMsg(null);
     setShowRegenPanel(false);
@@ -164,12 +189,13 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     onCampaignBundleChange,
     onClearPendingStreamRequest,
     onBeforeStreamStart: handleBeforeStreamStart,
+    onChapterGenerated: (ch) => seedChapterProse(ch.id, ch.novel_prose),
     onStreamError: setErrorMsg,
   });
 
   useStoryChapterSync({
     selectedChapter,
-    activeBranchTurns: bundle.active_branch_turns,
+    activeBranchTurns: activeBranchNodes,
     setIsEditing,
     setShowMetaFields,
     setSavedJustNow,
@@ -190,7 +216,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
       selectedChapter &&
       (editTitle.trim() !== selectedChapter.title.trim() ||
         editSummary.trim() !== selectedChapter.summary.trim() ||
-        editProse !== selectedChapter.novel_prose)
+        editProse !== resolvedProse)
   );
 
   const isSelectedStreaming =
@@ -199,18 +225,16 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   const readerStats = useMemo(
     () =>
       computeProseStats(
-        isSelectedStreaming
-          ? streamProse
-          : (selectedChapter?.novel_prose ?? "")
+        isSelectedStreaming ? streamProse : resolvedProse
       ),
-    [isSelectedStreaming, streamProse, selectedChapter?.novel_prose]
+    [isSelectedStreaming, streamProse, resolvedProse]
   );
 
   const enterEditMode = useCallback(() => {
     if (!selectedChapter) return;
     setEditTitle(selectedChapter.title);
     setEditSummary(selectedChapter.summary);
-    setEditProse(selectedChapter.novel_prose);
+    setEditProse(resolvedProse);
     setShowMetaFields(!selectedChapter.title.trim());
     setSavedJustNow(false);
     setPendingExitAction(null);
@@ -218,7 +242,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     setShowBoundaryTools(false);
     setErrorMsg(null);
     setIsEditing(true);
-  }, [selectedChapter]);
+  }, [selectedChapter, resolvedProse]);
 
   const performSave = useCallback(
     async (exitAfterSave: boolean): Promise<boolean> => {
@@ -237,6 +261,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
             novel_prose: editProse,
           }
         );
+        seedChapterProse(selectedChapter.id, editProse);
         onCampaignBundleChange?.(updated);
         setEditTitle(trimmedTitle);
         setEditSummary(trimmedSummary);
@@ -261,6 +286,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
       editSummary,
       editProse,
       bundle.campaign.id,
+      seedChapterProse,
       onCampaignBundleChange,
     ]
   );
@@ -324,100 +350,33 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isEditing, isDirty]);
 
-  const handleExportMarkdown = () => {
-    if (!chapters.length) return;
-    const md = formatCampaignStoryMarkdown(bundle.campaign.name, chapters);
-    const slug = (bundle.campaign.name || "campaign")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    triggerDownload(blob, `${slug || "campaign"}-story.md`);
-  };
+  // Markdown export handled by useLazyChapterProse
 
-  const handleApplyBoundary = async () => {
-    if (!selectedChapter || !boundaryEndTurnId || busyAction) return;
-    setBusyAction(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.updateCampaignChapterBoundary(
-        bundle.campaign.id,
-        selectedChapter.id,
-        boundaryEndTurnId
-      );
-      onCampaignBundleChange?.(updated);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleSplitChapter = async () => {
-    if (!selectedChapter || !splitAfterTurnId || busyAction) return;
-    setBusyAction(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.splitCampaignChapter(
-        bundle.campaign.id,
-        selectedChapter.id,
-        splitAfterTurnId
-      );
-      onCampaignBundleChange?.(updated);
-      setShowBoundaryTools(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleMergeChapter = async (dir: "prev" | "next") => {
-    if (!selectedChapter || busyAction) return;
-    setBusyAction(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.mergeCampaignChapters(
-        bundle.campaign.id,
-        selectedChapter.id,
-        dir
-      );
-      onCampaignBundleChange?.(updated);
-      setShowBoundaryTools(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(false);
-    }
-  };
-
-  const handleReopenChapter = async () => {
-    if (!selectedChapter || !selectedChapter.is_latest_on_branch || busyAction) return;
-    setBusyAction(true);
-    setErrorMsg(null);
-    try {
-      const updated = await api.deleteCampaignChapter(
-        bundle.campaign.id,
-        selectedChapter.id
-      );
-      onCampaignBundleChange?.(updated);
-      setConfirmReopen(false);
-      onSelectChapterId(
-        updated.chapters?.[updated.chapters.length - 1]?.id ?? null
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyAction(false);
-    }
-  };
+  const {
+    handleApplyBoundary,
+    handleSplitChapter,
+    handleMergeChapter,
+    handleReopenChapter,
+  } = useStoryChapterBoundaryActions({
+    campaignId: bundle.campaign.id,
+    selectedChapter,
+    boundaryEndTurnId,
+    splitAfterTurnId,
+    busyAction,
+    setBusyAction,
+    setErrorMsg,
+    setShowBoundaryTools,
+    setConfirmReopen,
+    onSelectChapterId,
+    onCampaignBundleChange,
+  });
 
   const splitEligibleTurns = selectedChapter
-    ? getEligibleSplitAfterTurns(bundle.active_branch_turns, selectedChapter)
+    ? getEligibleSplitAfterTurns(activeBranchNodes, selectedChapter)
     : [];
   const boundaryEligibleTurns = selectedChapter
     ? getEligibleBoundaryEndTurns(
-        bundle.active_branch_turns,
+        activeBranchNodes,
         chapters,
         selectedChapter
       )
@@ -449,8 +408,8 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
             <button
               type="button"
               className="btn"
-              onClick={handleExportMarkdown}
-              disabled={isEditing || Boolean(streamingChapterId)}
+              onClick={() => void handleExportMarkdown()}
+              disabled={isEditing || isExportingMarkdown || Boolean(streamingChapterId)}
               title={
                 isEditing
                   ? "Finish or cancel chapter editing first"
@@ -708,7 +667,11 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                             requestGuardedAction(() => {});
                           }
                         }}
-                        disabled={busyAction || Boolean(streamingChapterId)}
+                        disabled={
+                          busyAction ||
+                          Boolean(streamingChapterId) ||
+                          (!isEditing && (isLoadingProse || isProsePendingLoad))
+                        }
                       >
                         <Pencil size={12} />
                         <span>{isEditing ? "Cancel Edit" : "Edit"}</span>
@@ -726,7 +689,9 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       >
                         <RefreshCw size={12} />
                         <span>
-                          {selectedChapter.novel_prose.trim() ? "Regenerate" : "Generate"}
+                          {selectedChapter.has_prose || resolvedProse.trim()
+                            ? "Regenerate"
+                            : "Generate"}
                         </span>
                       </button>
                       <button
@@ -879,11 +844,20 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                         Streaming chapter prose…
                       </div>
                     )
-                  ) : selectedChapter.novel_prose.trim() ? (
-                    <ChapterMarkdown
-                      content={selectedChapter.novel_prose}
-                      variant="reader"
-                    />
+                  ) : isLoadingProse || isProsePendingLoad ? (
+                    <div className="story-chapter-prose-empty">
+                      <Loader2 size={15} className="spin" />
+                      <span>Loading chapter prose...</span>
+                    </div>
+                  ) : proseLoadError ? (
+                    <div className="story-major-event-error">
+                      <span>{proseLoadError}</span>
+                      <button type="button" className="btn btn-sm" onClick={retryLoadProse}>
+                        Retry
+                      </button>
+                    </div>
+                  ) : resolvedProse.trim() ? (
+                    <ChapterMarkdown content={resolvedProse} variant="reader" />
                   ) : (
                     <div className="story-chapter-prose-empty">
                       <BookOpen size={16} />

@@ -1,6 +1,7 @@
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CampaignStateBundle } from "../../../types";
+import { getActiveBranchTreeNodes, getTurnTreeNodes } from "../../../utils/turnTree";
 import {
   buildBranchGraphModel,
   clampGraphZoom,
@@ -48,8 +49,8 @@ export function useBranchGraphViewport({
       if (initialSelectedNodeId) {
         const epId = findContainingEpisodeId(
           {
-            allTurns: bundle.all_turn_nodes,
-            activeBranchTurns: bundle.active_branch_turns,
+            allTurns: getTurnTreeNodes(bundle),
+            activeBranchTurns: getActiveBranchTreeNodes(bundle),
             activeLeafId,
             episodicChunks: bundle.episodic_chunks,
             allEpisodicChunks: bundle.all_episodic_chunks,
@@ -126,8 +127,8 @@ export function useBranchGraphViewport({
   const model = useMemo(
     () =>
       buildBranchGraphModel({
-        allTurns: bundle.all_turn_nodes,
-        activeBranchTurns: bundle.active_branch_turns,
+        allTurns: getTurnTreeNodes(bundle),
+        activeBranchTurns: getActiveBranchTreeNodes(bundle),
         activeLeafId,
         episodicChunks: bundle.episodic_chunks,
         allEpisodicChunks: bundle.all_episodic_chunks,
@@ -137,11 +138,8 @@ export function useBranchGraphViewport({
         showAllSwipes,
       }),
     [
-      bundle.all_turn_nodes,
-      bundle.active_branch_turns,
+      bundle,
       activeLeafId,
-      bundle.episodic_chunks,
-      bundle.all_episodic_chunks,
       locationNamesById,
       expandedAnchors,
       episodeExpandOverrides,
@@ -228,8 +226,8 @@ export function useBranchGraphViewport({
     setSelectedNodeId(initialSelectedNodeId);
     const epId = findContainingEpisodeId(
       {
-        allTurns: bundle.all_turn_nodes,
-        activeBranchTurns: bundle.active_branch_turns,
+        allTurns: getTurnTreeNodes(bundle),
+        activeBranchTurns: getActiveBranchTreeNodes(bundle),
         activeLeafId,
         episodicChunks: bundle.episodic_chunks,
         allEpisodicChunks: bundle.all_episodic_chunks,
@@ -241,10 +239,7 @@ export function useBranchGraphViewport({
     }
   }, [
     activeLeafId,
-    bundle.active_branch_turns,
-    bundle.all_episodic_chunks,
-    bundle.all_turn_nodes,
-    bundle.episodic_chunks,
+    bundle,
     initialSelectedNodeId,
   ]);
 

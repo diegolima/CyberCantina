@@ -41,6 +41,10 @@ from app.housekeeping.purge_inactive import cleanup_stale_staging_files
 from app.routers.admin_housekeeping import router as admin_housekeeping_router
 from app.routers.admin_messages import router as admin_messages_router
 from app.routers.auth import router as auth_router
+from app.routers.campaign_routes.slim_context import (
+    parse_slim_bundle_headers,
+    slim_bundle_request_context,
+)
 from app.routers.campaigns import _execute_turn_stream_events, router as campaigns_router
 from app.routers.characters import router as characters_router
 from app.routers.enrich import router as enrich_router
@@ -222,6 +226,9 @@ def create_app() -> FastAPI:
         tab_id = sanitize_log_value(raw_tab).strip()[:64] if raw_tab else None
         tab_token = relay_tab_context.set(tab_id or None)
         user_token = relay_user_context.set(None)
+        slim_token = slim_bundle_request_context.set(
+            parse_slim_bundle_headers(request.headers)
+        )
         try:
             response = await call_next(request)
             response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -240,6 +247,7 @@ def create_app() -> FastAPI:
                 )
             return response
         finally:
+            slim_bundle_request_context.reset(slim_token)
             relay_user_context.reset(user_token)
             relay_tab_context.reset(tab_token)
 

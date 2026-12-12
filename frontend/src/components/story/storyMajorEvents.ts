@@ -1,4 +1,5 @@
 import type { CampaignStateBundle, LoreNode, MajorEventRecord } from "../../types";
+import { getActiveBranchTreeNodes } from "../../utils/turnTree";
 import { extractLoreDisplayDateLabel } from "../world/codexHelpers";
 
 export interface StoryMajorEventItem {
@@ -82,8 +83,27 @@ function indexMajorLoreNodes(nodes: readonly LoreNode[]) {
 export function buildStoryMajorEvents(
   bundle: CampaignStateBundle
 ): StoryMajorEventItem[] {
-  const branchTurns = bundle.active_branch_turns ?? [];
-  const turnById = new Map(branchTurns.map((t) => [t.id, t]));
+  const activeBranchNodes = getActiveBranchTreeNodes(bundle);
+  const turnById = new Map(activeBranchNodes.map((t) => [t.id, t]));
+  const majorEventEntries: Array<{
+    turnId: string;
+    depthIndex: number;
+    me: MajorEventRecord;
+  }> = Array.isArray(bundle.active_branch_major_events)
+    ? bundle.active_branch_major_events
+        .filter((entry) => entry.major_event && !entry.major_event.deleted)
+        .map((entry) => ({
+          turnId: entry.turn_id,
+          depthIndex: entry.depth_index,
+          me: entry.major_event,
+        }))
+    : (bundle.active_branch_turns ?? [])
+        .filter((t) => t.post_turn?.major_event && !t.post_turn.major_event.deleted)
+        .map((t) => ({
+          turnId: t.id,
+          depthIndex: t.depth_index,
+          me: t.post_turn!.major_event!,
+        }));
   const locById = new Map(
     (bundle.visible_locations ?? []).map((loc) => [loc.id, loc])
   );
@@ -108,16 +128,15 @@ export function buildStoryMajorEvents(
   const items: StoryMajorEventItem[] = [];
   const consumedLoreIds = new Set<string>();
 
-  for (const turn of branchTurns) {
-    const me: MajorEventRecord | null | undefined = turn.post_turn?.major_event;
-    if (!me || me.deleted) continue;
+  for (const { turnId, depthIndex, me } of majorEventEntries) {
+    if (me.deleted) continue;
 
     if (me.scope === "world") {
       const liveLore =
         (me.lore_node_id
           ? worldIdx.byId.get(me.lore_node_id) ??
             worldIdx.byOrigin.get(me.lore_node_id)
-          : undefined) ?? worldIdx.byTurn.get(turn.id);
+          : undefined) ?? worldIdx.byTurn.get(turnId);
 
       if (hasWorldLoreList && me.lore_node_id && !liveLore) {
         continue;
@@ -129,9 +148,9 @@ export function buildStoryMajorEvents(
       const loc = me.location_id ? locById.get(me.location_id) : undefined;
       const effTs = liveLore?.event_timestamp ?? (me.date_label || null);
       items.push({
-        key: `me:${turn.id}`,
-        turnId: turn.id,
-        turnDepthIndex: turn.depth_index,
+        key: `me:${turnId}`,
+        turnId,
+        turnDepthIndex: depthIndex,
         isPriorHistory: false,
         hasTurnMajorEventRecord: true,
         scope: "world",
@@ -155,7 +174,7 @@ export function buildStoryMajorEvents(
         (me.lore_node_id
           ? locIdx.byId.get(me.lore_node_id) ??
             locIdx.byOrigin.get(me.lore_node_id)
-          : undefined) ?? locIdx.byTurn.get(turn.id);
+          : undefined) ?? locIdx.byTurn.get(turnId);
 
       if (loc && Array.isArray(loc.lore_nodes) && me.lore_node_id && !liveLocLore) {
         continue;
@@ -165,9 +184,9 @@ export function buildStoryMajorEvents(
       }
       const effTs = liveLocLore?.event_timestamp ?? (me.date_label || null);
       items.push({
-        key: `me:${turn.id}`,
-        turnId: turn.id,
-        turnDepthIndex: turn.depth_index,
+        key: `me:${turnId}`,
+        turnId,
+        turnDepthIndex: depthIndex,
         isPriorHistory: false,
         hasTurnMajorEventRecord: true,
         scope: "location",

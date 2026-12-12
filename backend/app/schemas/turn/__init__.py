@@ -77,6 +77,7 @@ from app.schemas.turn.progress_and_episodes import (
     EpisodicChunkRecord,
 )
 from app.schemas.turn.records_and_requests import (
+    ActiveBranchMajorEventRecord,
     TurnNodeRecord,
     CampaignRecord,
     CampaignStateBundle,
@@ -84,6 +85,16 @@ from app.schemas.turn.records_and_requests import (
     CampaignMapUpdatePayload,
     CampaignCharacterMemoriesUpdateRequest,
     TurnSubmitRequest,
+    ChapterTurnsResponse,
+    UnchapteredTurnsWindowResponse,
+    TurnInspectionDetailResponse,
+)
+from app.schemas.turn.slim_bundle import (
+    TurnSpeakerDisplay,
+    TurnTreeNodeSummary,
+    CampaignTurnWindowMeta,
+    CharacterBondHistoryPoint,
+    CharacterBondHistoryResponse,
 )
 from app.schemas.turn.delete_preview import (
     TurnDeleteScope,
@@ -157,6 +168,7 @@ __all__ = [
     "Phase4ProgressCallback",
     "EpisodicChunkLLMOutput",
     "EpisodicChunkRecord",
+    "ActiveBranchMajorEventRecord",
     "TurnNodeRecord",
     "CampaignRecord",
     "CampaignStateBundle",
@@ -164,6 +176,14 @@ __all__ = [
     "CampaignMapUpdatePayload",
     "CampaignCharacterMemoriesUpdateRequest",
     "TurnSubmitRequest",
+    "ChapterTurnsResponse",
+    "UnchapteredTurnsWindowResponse",
+    "TurnInspectionDetailResponse",
+    "TurnSpeakerDisplay",
+    "TurnTreeNodeSummary",
+    "CampaignTurnWindowMeta",
+    "CharacterBondHistoryPoint",
+    "CharacterBondHistoryResponse",
     "TurnDeleteScope",
     "TurnDeleteBookmarkSummary",
     "TurnDeleteBlockingChapter",

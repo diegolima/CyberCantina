@@ -12,7 +12,10 @@ import type { CampaignChapterRecord } from "../../types";
 export interface ChapterCardProps {
   chapter: CampaignChapterRecord;
   isExpanded: boolean;
+  isLoading?: boolean;
+  loadError?: string | null;
   onToggleExpand: (chapterId: string) => void;
+  onRetry?: (chapterId: string) => void;
   onOpenInStory: (chapterId: string) => void;
   children?: React.ReactNode;
 }
@@ -20,7 +23,10 @@ export interface ChapterCardProps {
 export const ChapterCard: React.FC<ChapterCardProps> = ({
   chapter,
   isExpanded,
+  isLoading = false,
+  loadError = null,
   onToggleExpand,
+  onRetry,
   onOpenInStory,
   children,
 }) => {
@@ -111,7 +117,32 @@ export const ChapterCard: React.FC<ChapterCardProps> = ({
         </div>
       </div>
 
-      {isExpanded && <div className="chapter-card-turns">{children}</div>}
+      {isExpanded && (
+        <div className="chapter-card-turns">
+          {isLoading ? (
+            <div className="chapter-card-loading" role="status">
+              <Loader2 size={14} className="spin" />
+              <span>Loading chapter turns...</span>
+            </div>
+          ) : loadError ? (
+            <div className="chapter-card-error" role="alert">
+              <AlertTriangle size={14} />
+              <span>{loadError}</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  className="btn chapter-card-retry-btn"
+                  onClick={() => onRetry(chapter.id)}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          ) : (
+            children
+          )}
+        </div>
+      )}
     </section>
   );
 };

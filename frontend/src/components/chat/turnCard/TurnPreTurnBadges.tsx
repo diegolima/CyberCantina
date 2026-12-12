@@ -1,6 +1,11 @@
 import React from "react";
 import { Compass, Dices, Eye, ListChecks, Sparkles, Users } from "lucide-react";
-import type { CampaignStateBundle, CharacterRecord, TurnNodeRecord } from "../../../types";
+import type {
+  CampaignStateBundle,
+  CharacterRecord,
+  RecalledMemoryItem,
+  TurnNodeRecord,
+} from "../../../types";
 import { formatPartyActionBadgeLabel } from "../../../utils/partyCommand";
 import { getTierBadgeClass } from "../chatHelpers";
 import { getOrderedTurnRolls, resolveTurnRollCharacterName } from "./turnCardHelpers";
@@ -13,6 +18,10 @@ export interface TurnPreTurnBadgesProps {
   isNarratorTurn: boolean;
   isSoloTurn: boolean;
   memOpen: boolean;
+  recalledItemsOverride?: RecalledMemoryItem[] | null;
+  isLoadingMemories?: boolean;
+  memoriesLoadError?: string | null;
+  onRetryMemories?: () => void;
   onToggleMemories: (turnId: string) => void;
 }
 
@@ -24,10 +33,17 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
   isNarratorTurn,
   isSoloTurn,
   memOpen,
+  recalledItemsOverride,
+  isLoadingMemories = false,
+  memoriesLoadError = null,
+  onRetryMemories,
   onToggleMemories,
 }) => {
   if (isRoot) return null;
   const rollsToRender = getOrderedTurnRolls(turn);
+  const effectiveRecalledItems = recalledItemsOverride ?? turn.recalled_items;
+  const recalledCount =
+    effectiveRecalledItems.length || turn.recalled_items_count || 0;
 
   return (
     <>
@@ -157,19 +173,19 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
           </span>
         )}
 
-        {turn.recalled_items.length > 0 && (
+        {recalledCount > 0 && (
           <button
             type="button"
             className="badge badge-rag"
             style={{ cursor: "pointer" }}
             onClick={() => onToggleMemories(turn.id)}
           >
-            RAG Injected: {turn.recalled_items.length} shards
+            RAG Injected: {recalledCount} shards
           </button>
         )}
       </div>
 
-      {memOpen && turn.recalled_items.length > 0 && (
+      {memOpen && recalledCount > 0 && (
         <div
           style={{
             background: "rgba(16, 185, 129, 0.07)",
@@ -182,17 +198,30 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
             gap: 6,
           }}
         >
-          {turn.recalled_items.map((item) => (
-            <div key={item.id}>
-              <strong style={{ color: "#6ee7b7" }}>
-                [{item.source_type.toUpperCase()}] {item.title}
-              </strong>{" "}
-              <span style={{ color: "var(--text-muted)" }}>
-                (score {item.score.toFixed(2)})
-              </span>
-              : {item.content}
+          {isLoadingMemories ? (
+            <div style={{ color: "var(--text-muted)" }}>Loading recalled shards...</div>
+          ) : memoriesLoadError ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--rose-fg)" }}>
+              <span>{memoriesLoadError}</span>
+              {onRetryMemories && (
+                <button type="button" className="btn btn-sm" onClick={onRetryMemories}>
+                  Retry
+                </button>
+              )}
             </div>
-          ))}
+          ) : (
+            effectiveRecalledItems.map((item) => (
+              <div key={item.id}>
+                <strong style={{ color: "#6ee7b7" }}>
+                  [{item.source_type.toUpperCase()}] {item.title}
+                </strong>{" "}
+                <span style={{ color: "var(--text-muted)" }}>
+                  (score {item.score.toFixed(2)})
+                </span>
+                : {item.content}
+              </div>
+            ))
+          )}
         </div>
       )}
     </>

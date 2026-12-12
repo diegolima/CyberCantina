@@ -80,8 +80,8 @@ function makePrevBundle(turns: TurnNodeRecord[]): CampaignStateBundle {
     active_branch_turns: turns,
     all_turn_nodes: turns,
     current_world_snapshot: leaf.world_snapshot,
-    current_character_state: leaf.character_state,
-    character_states: { char_1: leaf.character_state },
+    current_character_state: leaf.character_state!,
+    character_states: { char_1: leaf.character_state! },
     character_records: {},
     present_character_ids: ["char_1"],
     active_location: {
@@ -114,8 +114,8 @@ describe("Batch 4 turnDelta & streamCampaignTurn", () => {
       campaign: { ...prev.campaign, active_leaf_turn_id: "t1" },
       turn: t1Final,
       current_world_snapshot: t1Final.world_snapshot,
-      current_character_state: t1Final.character_state,
-      character_states: { char_1: t1Final.character_state },
+      current_character_state: t1Final.character_state!,
+      character_states: { char_1: t1Final.character_state! },
       character_records: {},
       present_character_ids: ["char_1"],
       active_location: prev.active_location,
@@ -153,7 +153,7 @@ describe("Batch 4 turnDelta & streamCampaignTurn", () => {
       ...delta,
       turn: t1b,
       current_world_snapshot: t1b.world_snapshot,
-      current_character_state: t1b.character_state,
+      current_character_state: t1b.character_state!,
     });
     expect(swipeNext!.active_branch_turns.map((t) => t.id)).toEqual(["t0", "t1b"]);
     expect(swipeNext!.all_turn_nodes.map((t) => t.id)).toEqual(["t0", "t1", "t1b"]);

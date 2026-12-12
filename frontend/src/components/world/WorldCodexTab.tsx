@@ -24,6 +24,8 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
     unlockLore = false,
     revealedLoreIds = [],
     isMutatingLocked = false,
+    campaignId,
+    isSlimBundle = false,
     loreNodes,
     pendingWorldLoreTagDrafts,
     containers,
@@ -226,6 +228,8 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
 
           <CodexDetailPane
             worldId={worldId}
+            campaignId={campaignId}
+            isSlimBundle={isSlimBundle}
             loreNodes={loreNodes}
             isCampaignMode={isCampaignMode}
             canEditWorldLore={data.canEditWorldLore}

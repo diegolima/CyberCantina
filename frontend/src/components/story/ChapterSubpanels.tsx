@@ -5,8 +5,8 @@ import type {
   ChapterLengthPreset,
   ChapterPovMode,
   ModelRoutingConfig,
-  TurnNodeRecord,
 } from "../../types";
+import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import {
   buildChapterRouteOptions,
   type ChapterModelDefaults,
@@ -152,8 +152,8 @@ export interface ChapterBoundaryPanelProps {
   totalChapters: number;
   boundaryEndTurnId: string;
   splitAfterTurnId: string;
-  boundaryEligibleTurns: readonly TurnNodeRecord[];
-  splitEligibleTurns: readonly TurnNodeRecord[];
+  boundaryEligibleTurns: readonly TurnTreeNodeLike[];
+  splitEligibleTurns: readonly TurnTreeNodeLike[];
   busyAction: boolean;
   confirmReopen: boolean;
   onChangeBoundaryEndTurnId: (id: string) => void;

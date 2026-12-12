@@ -310,7 +310,7 @@ function makeTurnAndBundle(opts: {
       created_at: "2026-01-01T00:00:00Z",
     },
     current_world_snapshot: turn.world_snapshot,
-    current_character_state: turn.character_state,
+    current_character_state: turn.character_state!,
     active_branch_turns: [turn],
     all_turn_nodes: [turn],
     character_states: turn.character_states,

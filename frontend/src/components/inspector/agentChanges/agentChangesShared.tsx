@@ -2,10 +2,12 @@ import React, { useState } from "react";
 import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import type {
   CampaignStateBundle,
+  CharacterStateSnapshot,
   Phase4TurnProgress,
   PhysicalStance,
   PhysicalStateResetReason,
   TurnNodeRecord,
+  WorldStateSnapshot,
 } from "../../../types";
 import {
   formatPhysicalStateResetLabel,
@@ -22,6 +24,11 @@ export interface AgentChangesViewCommonProps {
   bundle: CampaignStateBundle;
   turn: TurnNodeRecord | undefined;
   parentTurn: TurnNodeRecord | null | undefined;
+  parentWorldSnapshot?: WorldStateSnapshot | null;
+  parentCharacterStates?: Record<string, CharacterStateSnapshot> | null;
+  isLoadingDetail?: boolean;
+  detailError?: string | null;
+  onRetryDetail?: () => void;
   isReconciled: boolean;
   progressAgent: Phase4TurnProgress["agents"][string] | undefined;
   turnProgress?: Phase4TurnProgress | null;

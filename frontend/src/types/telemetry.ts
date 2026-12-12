@@ -78,6 +78,8 @@ export interface TurnTelemetry {
   total_prompt_tokens: number;
   total_completion_tokens: number;
   total_reasoning_tokens?: number;
+  total_cost_usd?: number | null;
+  paid_call_count?: number | null;
   usage_source: AggregateUsageSource;
   phase5_pending: boolean;
   phases: Partial<Record<TelemetryPhaseKey, PhaseTelemetrySummary>>;

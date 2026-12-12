@@ -67,6 +67,7 @@ from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
     owned_campaign_turn_lock,
 )
+from app.routers.campaign_routes.lazy_turns_routes import load_campaign_state_for_request
 from app.routers.campaign_routes.prose_diagnostics_routes import (
     apply_campaign_world_settings_patch,
     attach_prose_variety_summary,
@@ -440,10 +441,8 @@ def get_campaign_state(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     with campaign_error_boundary(not_found_detail="Campaign not found."):
-        bundle = _resolve_facade_attr("get_repo", get_repo)().get_campaign_state_bundle(
-            campaign_id, owner_id=current_user.id
-        )
-        return attach_prose_variety_summary(bundle)
+        repo = _resolve_facade_attr("get_repo", get_repo)()
+        return load_campaign_state_for_request(repo, campaign_id, current_user.id)
 
 
 @router.post("/api/campaigns/{campaign_id}/checkout", response_model=CampaignStateBundle)

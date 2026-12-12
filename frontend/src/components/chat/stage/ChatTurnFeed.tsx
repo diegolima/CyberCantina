@@ -1,5 +1,10 @@
-import React from "react";
-import { ArrowDown, GitBranch, RefreshCw, X } from "lucide-react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
+import { ArrowDown, ChevronUp, GitBranch, Loader2, RefreshCw, X } from "lucide-react";
+import type { UseCampaignLazyTurnsResult } from "../../../hooks/useCampaignLazyTurns";
+import type { TurnInspectionDetailResponse } from "../../../types";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import type {
   CampaignStateBundle,
   CampaignStreamError,
@@ -12,6 +17,7 @@ import type {
   Phase4TurnProgress,
   TurnNodeRecord,
 } from "../../../types";
+import type { TurnTreeNodeLike } from "../../../utils/turnTree";
 import type { useGmTalk } from "../../../hooks/useGmTalk";
 import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
 import {
@@ -37,7 +43,7 @@ export interface ChatTurnFeedProps {
   character: CharacterRecord;
   allCampaignCharacters: CharacterRecord[];
   presentCharacterIds: string[];
-  siblingsByParent: Record<string, TurnNodeRecord[]>;
+  siblingsByParent: Record<string, TurnTreeNodeLike[]>;
   childCountByParent: Record<string, number>;
   activeLeafContinuationCount: number;
   lastBranchTurn: TurnNodeRecord | undefined;
@@ -53,6 +59,11 @@ export interface ChatTurnFeedProps {
   arrivalManualOverrides: Record<string, boolean>;
   expandedChapterIds: Record<string, boolean>;
   setExpandedChapterIds: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  lazyTurns?: UseCampaignLazyTurnsResult;
+  inspectionDetailsByTurnId?: Record<string, TurnInspectionDetailResponse>;
+  inspectionLoadingByTurnId?: Record<string, boolean>;
+  inspectionErrorsByTurnId?: Record<string, string>;
+  onRetryInspectionTurn?: (turnId: string) => void;
   phase3Progress: Phase3TurnProgress | null;
   phase4ProgressByTurn: Record<string, Phase4TurnProgress>;
   liveStream: LiveStreamState | null;
@@ -118,6 +129,11 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   arrivalManualOverrides,
   expandedChapterIds,
   setExpandedChapterIds,
+  lazyTurns,
+  inspectionDetailsByTurnId,
+  inspectionLoadingByTurnId,
+  inspectionErrorsByTurnId,
+  onRetryInspectionTurn,
   phase3Progress,
   phase4ProgressByTurn,
   liveStream,
@@ -154,10 +170,98 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   onOpenPartyModal,
   onOpenMechanicsHelp,
 }) => {
+  const isSlimMode = bundle.bundle_mode === "slim";
   const feedSegments = groupBranchTurnsByChapters(
     bundle.active_branch_turns,
-    bundle.chapters
+    bundle.chapters,
+    {
+      isSlimMode,
+      loadedChaptersById: lazyTurns?.loadedChaptersById,
+    }
   );
+  const hasUnchapteredEarlier = Boolean(
+    isSlimMode && bundle.turn_window?.has_more_earlier
+  );
+  const hiddenEarlierCount = bundle.turn_window?.hidden_unchaptered_count ?? 0;
+  const firstTurnSegmentIdx = feedSegments.findIndex((s) => s.kind === "turn");
+
+  const prePrependScrollRef = useRef<{
+    oldestId: string | null;
+    tailId: string | null;
+    scrollHeight: number;
+    scrollTop: number;
+  } | null>(null);
+
+  const capturePrePrependScroll = () => {
+    const feed = turnFeedRef.current;
+    prePrependScrollRef.current = {
+      oldestId: bundle.active_branch_turns[0]?.id ?? null,
+      tailId:
+        bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id ??
+        null,
+      scrollHeight: feed?.scrollHeight ?? 0,
+      scrollTop: feed?.scrollTop ?? 0,
+    };
+  };
+
+  useIsomorphicLayoutEffect(() => {
+    const snap = prePrependScrollRef.current;
+    const feed = turnFeedRef.current;
+    if (!snap || !feed) return;
+    const currOldest = bundle.active_branch_turns[0]?.id ?? null;
+    const currTail =
+      bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id ??
+      null;
+    if (
+      currOldest &&
+      snap.oldestId &&
+      currOldest !== snap.oldestId &&
+      currTail === snap.tailId
+    ) {
+      const delta = feed.scrollHeight - snap.scrollHeight;
+      if (delta > 0) {
+        feed.scrollTop = snap.scrollTop + delta;
+      }
+      prePrependScrollRef.current = null;
+    }
+  }, [bundle.active_branch_turns, turnFeedRef]);
+
+  const renderLoadEarlierBar = () => {
+    if (!hasUnchapteredEarlier) return null;
+    const isLoading = Boolean(lazyTurns?.isLoadingEarlier);
+    const loadErr = lazyTurns?.loadEarlierError ?? null;
+    return (
+      <div className="chat-load-earlier-bar" key="load-earlier-bar">
+        <button
+          type="button"
+          className="btn chat-load-earlier-btn"
+          data-load-earlier-turns
+          disabled={isLoading || !lazyTurns}
+          onClick={() => {
+            capturePrePrependScroll();
+            void lazyTurns?.loadEarlierUnchapteredTurns();
+          }}
+        >
+          {isLoading ? (
+            <>
+              <Loader2 size={13} className="spin" />
+              <span>Loading earlier turns...</span>
+            </>
+          ) : (
+            <>
+              <ChevronUp size={13} />
+              <span>Load earlier turns ({hiddenEarlierCount} hidden)</span>
+            </>
+          )}
+        </button>
+        {loadErr && (
+          <div className="chat-load-earlier-error" role="alert">
+            {loadErr}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const renderTurnItem = (
     turn: TurnNodeRecord,
@@ -165,12 +269,9 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     insideChapter: boolean
   ) => {
     const isRoot = turn.depth_index === 0;
-    const isLastTurn =
-      !isRoot && turnIdx === bundle.active_branch_turns.length - 1;
+    const isLastTurn = !isRoot && turn.id === lastTurnId;
     const isEditingThisTurn = isLastTurn && editingTurn?.id === turn.id;
-    const defaultCogOpen =
-      !isMobileLayout &&
-      turn.depth_index === bundle.active_branch_turns.length - 1;
+    const defaultCogOpen = !isMobileLayout && turn.id === lastTurnId;
     const cogOpen = openCognitionIds[turn.id] ?? defaultCogOpen;
     const memOpen = openMemoryIds[turn.id] ?? false;
     const siblings = siblingsByParent[turn.parent_turn_id ?? "ROOT"] || [];
@@ -253,6 +354,16 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         isInsideClosedChapter={insideChapter}
         isChapterBoundaryLocked={isChapterBoundaryLocked}
         onRequestCloseChapter={onRequestCloseChapter}
+        recalledItemsOverride={
+          inspectionDetailsByTurnId?.[turn.id]?.turn.recalled_items
+        }
+        isLoadingMemories={Boolean(inspectionLoadingByTurnId?.[turn.id])}
+        memoriesLoadError={inspectionErrorsByTurnId?.[turn.id] ?? null}
+        onRetryMemories={
+          onRetryInspectionTurn
+            ? () => onRetryInspectionTurn(turn.id)
+            : undefined
+        }
       />
     );
   };
@@ -280,9 +391,14 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           setShowJumpToLatest((prev) => (prev === away ? prev : away));
         }}
       >
-        {feedSegments.map((seg) => {
+        {feedSegments.map((seg, segIdx) => {
           if (seg.kind === "turn") {
-            return renderTurnItem(seg.turn, seg.turnIdx, false);
+            return (
+              <React.Fragment key={seg.turn.id}>
+                {segIdx === firstTurnSegmentIdx && renderLoadEarlierBar()}
+                {renderTurnItem(seg.turn, seg.turnIdx, false)}
+              </React.Fragment>
+            );
           }
           const isExpanded = Boolean(expandedChapterIds[seg.chapter.id]);
           return (
@@ -290,17 +406,27 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
               key={seg.chapter.id}
               chapter={seg.chapter}
               isExpanded={isExpanded}
-              onToggleExpand={(cid) =>
-                setExpandedChapterIds((prev) => ({ ...prev, [cid]: !prev[cid] }))
-              }
+              isLoading={Boolean(lazyTurns?.chapterLoadingIds[seg.chapter.id])}
+              loadError={lazyTurns?.chapterErrorsById[seg.chapter.id] ?? null}
+              onToggleExpand={(cid) => {
+                if (lazyTurns) {
+                  lazyTurns.toggleChapter(cid);
+                } else {
+                  setExpandedChapterIds((prev) => ({ ...prev, [cid]: !prev[cid] }));
+                }
+              }}
+              onRetry={lazyTurns?.retryChapter}
               onOpenInStory={(cid) => onOpenChapterInStory?.(cid)}
             >
-              {seg.turns.map((item) =>
-                renderTurnItem(item.turn, item.turnIdx, true)
-              )}
+              {isExpanded
+                ? seg.turns.map((item) =>
+                    renderTurnItem(item.turn, item.turnIdx, true)
+                  )
+                : null}
             </ChapterCard>
           );
         })}
+        {firstTurnSegmentIdx === -1 && renderLoadEarlierBar()}
 
         {/* In-Stage Rewind Continuity Banner when active leaf has preserved future continuations */}
         {!liveStream && lastBranchTurn && activeLeafContinuationCount > 0 && (

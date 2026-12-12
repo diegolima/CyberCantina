@@ -32,6 +32,10 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
   bundle,
   turn,
   parentTurn,
+  parentWorldSnapshot,
+  isLoadingDetail = false,
+  detailError = null,
+  onRetryDetail,
   isReconciled,
   progressAgent,
   dialogRef,
@@ -40,6 +44,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
 }) => {
   const postTurn = turn?.post_turn;
   const provisional = progressAgent?.provisionalWorldDelta;
+  const resolvedParentWorld = parentWorldSnapshot ?? parentTurn?.world_snapshot ?? null;
 
   const elapsedMinutes =
     postTurn?.elapsed_minutes ?? provisional?.elapsed_minutes ?? 0;
@@ -48,7 +53,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
     turn?.world_snapshot.world_timestamp ||
     provisional?.new_world_timestamp ||
     "Not set";
-  const previousTimestamp = parentTurn?.world_snapshot.world_timestamp;
+  const previousTimestamp = resolvedParentWorld?.world_timestamp;
 
   const transitionType =
     postTurn?.transition_type ?? provisional?.transition_type ?? "stay";
@@ -62,9 +67,9 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
     postTurn?.traversed_location_ids ?? [];
 
   const fromLocation =
-    parentTurn?.world_snapshot.active_location_id
+    resolvedParentWorld?.active_location_id
       ? bundle.visible_locations.find(
-          (l) => l.id === parentTurn.world_snapshot.active_location_id
+          (l) => l.id === resolvedParentWorld.active_location_id
         )
       : null;
   const fromLocationName = fromLocation?.name;
@@ -174,6 +179,21 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
 
         {/* Body */}
         <div className="modal-body agent-changes-modal-body">
+          {isLoadingDetail && (
+            <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", padding: "4px 2px" }}>
+              Loading full turn snapshot...
+            </div>
+          )}
+          {detailError && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.78rem", color: "var(--rose-fg)" }}>
+              <span>{detailError}</span>
+              {onRetryDetail && (
+                <button type="button" className="btn btn-sm" onClick={onRetryDetail}>
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
           {/* Status Banner */}
           {!isReconciled && (
             <div

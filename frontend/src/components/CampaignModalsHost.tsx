@@ -20,6 +20,7 @@ import {
 } from "../utils/appShellHelpers";
 import { formatPartyActionTurnMessage } from "../utils/partyCommand";
 import { getActiveParties } from "../utils/partyHelpers";
+import { getActiveBranchTreeNodes } from "../utils/turnTree";
 import { resolveActiveCampaignCharacterStates } from "../utils/mapPresence";
 import { AppModals } from "./AppModals";
 import { ExportCampaignModal } from "./ExportCampaignModal";
@@ -150,7 +151,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         <ChapterCreateModal
           isOpen={shellModals.chapterCreateTargetTurnId !== null}
           campaignId={bundle.campaign.id}
-          turns={bundle.active_branch_turns}
+          turns={getActiveBranchTreeNodes(bundle)}
           chapters={bundle.chapters ?? []}
           initialEndTurnId={shellModals.chapterCreateTargetTurnId || null}
           isBusy={turnActions.isStreaming || turnActions.isPhase4Running}
@@ -257,6 +258,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             initialCodexFocus={shellModals.codexFocusRequest}
             onReturnToStoryMajorEvents={shellModals.handleReturnToStoryMajorEvents}
             campaignId={bundle.campaign.id}
+            isSlimBundle={bundle.bundle_mode === "slim"}
             activePersona={bundle.campaign.persona_snapshot ?? null}
             activePersonaTurnState={bundle.current_persona_turn_state ?? null}
             campaignCharacters={liftedCodexCharacters}
@@ -367,7 +369,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
           bundle={bundle}
           allCharacters={catalog.characters}
           worlds={catalog.worlds}
-          branchTurns={bundle.active_branch_turns}
+          branchTurns={getActiveBranchTreeNodes(bundle)}
           isMutatingLocked={isCampaignMutatingLocked}
           onSubmit={catalog.handleAddCampaignCharacter}
           onSuggestMovementPlan={(payload) =>

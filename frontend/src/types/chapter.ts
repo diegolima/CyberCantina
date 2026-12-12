@@ -29,6 +29,8 @@ export interface CampaignChapterRecord {
   end_turn_depth: number;
   turn_count: number;
   is_latest_on_branch: boolean;
+  prose_loaded?: boolean;
+  has_prose?: boolean;
 }
 
 export interface ChapterEstimatePayload {
@@ -86,4 +88,9 @@ export interface ChapterUpdatePayload {
   title?: string | null;
   summary?: string | null;
   novel_prose?: string | null;
+}
+
+export interface ChapterMarkdownExportResponse {
+  filename: string;
+  markdown: string;
 }

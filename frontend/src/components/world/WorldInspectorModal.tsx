@@ -51,6 +51,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     activePersona,
     activePersonaTurnState,
     campaignId,
+    isSlimBundle = false,
     campaignCharacters = [],
     activeLocationId,
     visitedContainerIds = [],
@@ -236,6 +237,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             }}
             activePersona={activePersona}
             activePersonaTurnState={activePersonaTurnState}
+            isSlimBundle={isSlimBundle}
             campaignCharacters={campaignCharacters}
             characterNameMap={s.characterNameMap}
             activeBranchTurns={activeBranchTurns}

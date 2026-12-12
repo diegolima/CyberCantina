@@ -9,7 +9,7 @@ import type {
   TurnNodeRecord,
 } from "../../../types";
 import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
-import { findChapterForTurnId } from "../../story/chapterHelpers";
+import { findChapterForTurnIdInTree, getActiveBranchTreeNodes } from "../../../utils/turnTree";
 import type { ContextHealthTab } from "../ContextHealthModal";
 import { splitWorldClockDisplay } from "../worldClockDisplay";
 import type { StashedComposerDraft } from "../stage/chatStageHelpers";
@@ -45,6 +45,7 @@ export interface UseChatStageEffectsParams {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   scrollTargetTurn: { turnId: string; nonce: number; highlight?: boolean } | null;
   focusComposerNonce: number;
+  ensureTurnLoaded?: (turnId: string) => Promise<boolean>;
   setExpandedChapterIds: React.Dispatch<
     React.SetStateAction<Record<string, boolean>>
   >;
@@ -92,6 +93,7 @@ export function useChatStageEffects({
   textareaRef,
   scrollTargetTurn,
   focusComposerNonce,
+  ensureTurnLoaded,
   setExpandedChapterIds,
   setHighlightedTurnId,
   setShowJumpToLatest,
@@ -133,6 +135,7 @@ export function useChatStageEffects({
 
   const toggleCognition = (id: string) => {
     const lastId =
+      bundle.campaign.active_leaf_turn_id ??
       bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id;
     const defaultForTurn = !isMobileLayout && id === lastId;
     setOpenCognitionIds((prev) => ({
@@ -286,32 +289,24 @@ export function useChatStageEffects({
 
   // Scroll to a targeted turn card (from Story -> Branch Graph Zoom / Timeline Switch)
   const branchScrollContextRef = useRef({
-    activeBranchTurns: bundle.active_branch_turns,
+    treeNodes: getActiveBranchTreeNodes(bundle),
     chapters: bundle.chapters,
   });
   branchScrollContextRef.current = {
-    activeBranchTurns: bundle.active_branch_turns,
+    treeNodes: getActiveBranchTreeNodes(bundle),
     chapters: bundle.chapters,
   };
 
   useEffect(() => {
     if (!scrollTargetTurn) return;
+    let cancelled = false;
+    let scrollTimer: number | undefined;
+    let rafId: number | undefined;
+    let highlightTimer: number | undefined;
     const targetId = scrollTargetTurn.turnId;
-    const { activeBranchTurns, chapters } = branchScrollContextRef.current;
-    const containingChapter = findChapterForTurnId(
-      activeBranchTurns,
-      chapters,
-      targetId
-    );
-    if (containingChapter) {
-      setExpandedChapterIds((prev) =>
-        prev[containingChapter.id]
-          ? prev
-          : { ...prev, [containingChapter.id]: true }
-      );
-    }
 
-    const scrollTimer = window.setTimeout(() => {
+    const scrollToCard = () => {
+      if (cancelled) return;
       const feed = turnFeedRef.current;
       if (!feed) return;
       const cards = Array.from(
@@ -323,20 +318,59 @@ export function useChatStageEffects({
       if (el && typeof el.scrollIntoView === "function") {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
-    }, 0);
+    };
 
-    let highlightTimer: number | undefined;
-    if (scrollTargetTurn.highlight !== false) {
-      setHighlightedTurnId(targetId);
-      highlightTimer = window.setTimeout(() => {
-        setHighlightedTurnId((curr) => (curr === targetId ? null : curr));
-      }, 1700);
-    }
+    const run = async () => {
+      if (ensureTurnLoaded) {
+        await ensureTurnLoaded(targetId);
+      } else {
+        const { treeNodes, chapters } = branchScrollContextRef.current;
+        const containingChapter = findChapterForTurnIdInTree(
+          treeNodes,
+          chapters,
+          targetId
+        );
+        if (containingChapter) {
+          setExpandedChapterIds((prev) =>
+            prev[containingChapter.id]
+              ? prev
+              : { ...prev, [containingChapter.id]: true }
+          );
+        }
+      }
+      if (cancelled) return;
+
+      if (scrollTargetTurn.highlight !== false) {
+        setHighlightedTurnId(targetId);
+        highlightTimer = window.setTimeout(() => {
+          setHighlightedTurnId((curr) => (curr === targetId ? null : curr));
+        }, 1700);
+      }
+
+      if (typeof window.requestAnimationFrame === "function") {
+        rafId = window.requestAnimationFrame(() => {
+          scrollTimer = window.setTimeout(scrollToCard, 0);
+        });
+      } else {
+        scrollTimer = window.setTimeout(scrollToCard, 0);
+      }
+    };
+
+    void run();
+
     return () => {
-      window.clearTimeout(scrollTimer);
+      cancelled = true;
+      if (rafId !== undefined) window.cancelAnimationFrame(rafId);
+      if (scrollTimer !== undefined) window.clearTimeout(scrollTimer);
       if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
     };
-  }, [scrollTargetTurn, setExpandedChapterIds, setHighlightedTurnId, turnFeedRef]);
+  }, [
+    scrollTargetTurn,
+    ensureTurnLoaded,
+    setExpandedChapterIds,
+    setHighlightedTurnId,
+    turnFeedRef,
+  ]);
 
   // Focus composer after branching from Story -> Branch Graph
   useEffect(() => {

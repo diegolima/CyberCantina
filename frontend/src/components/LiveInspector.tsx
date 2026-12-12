@@ -272,7 +272,10 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
       if (!entry.state) return [];
       const prevState =
         prevTurn?.character_states?.[entry.record.id] ??
-        (entry.record.id === character.id ? prevTurn?.character_state : undefined);
+        (entry.record.id === character.id
+          ? (prevTurn?.character_state ?? undefined)
+          : undefined) ??
+        bundle.previous_turn_character_states?.[entry.record.id];
       return [
         {
           record: entry.record,

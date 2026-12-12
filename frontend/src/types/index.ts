@@ -10,6 +10,7 @@ export * from "./telemetry";
 export * from "./proseDiagnostics";
 export * from "./magicWand";
 export * from "./turn";
+export * from "./slimBundle";
 export * from "./turnDelete";
 export * from "./providers";
 export * from "./routing";

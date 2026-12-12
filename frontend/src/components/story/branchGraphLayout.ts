@@ -1,4 +1,5 @@
-import type { EpisodicChunkRecord, TurnNodeRecord } from "../../types";
+import type { EpisodicChunkRecord } from "../../types";
+import { getSwipeGroupKey, getTurnActiveLocationId, getTurnFirstVisitLocationTitle, getTurnNotableSummary, getTurnUserPreview, type TurnTreeNodeLike } from "../../utils/turnTree";
 
 export const TURN_CARD_W = 228;
 export const TURN_CARD_H = 76;
@@ -86,7 +87,7 @@ export interface ExpandedEpisodeFrame {
 
 export interface BranchGraphNode {
   id: string;
-  turn: TurnNodeRecord;
+  turn: TurnTreeNodeLike;
   parentId: string | null;
   depth: number;
   kind: BranchGraphNodeKind;
@@ -102,7 +103,7 @@ export interface BranchGraphNode {
    */
   uniqueDescendantTipId: string | null;
   /** Hidden unfollowed same-prompt sibling swipes anchored to this node. */
-  hiddenSwipes: TurnNodeRecord[];
+  hiddenSwipes: TurnTreeNodeLike[];
   /** True when rendered via per-node swipe expansion or global show-all-swipes. */
   isExpandedSwipe: boolean;
   /** Anchor node ID when `isExpandedSwipe` is true. */
@@ -164,8 +165,8 @@ export interface BranchGraphModel {
 }
 
 export interface BuildBranchGraphParams {
-  allTurns: TurnNodeRecord[];
-  activeBranchTurns: TurnNodeRecord[];
+  allTurns: readonly TurnTreeNodeLike[];
+  activeBranchTurns: readonly TurnTreeNodeLike[];
   activeLeafId?: string | null;
   /** Active-branch episodic chunks (from `bundle.episodic_chunks`). */
   episodicChunks?: EpisodicChunkRecord[];
@@ -192,30 +193,18 @@ export function clampGraphZoom(zoom: number): number {
   return Math.min(MAX_GRAPH_ZOOM, Math.max(MIN_GRAPH_ZOOM, zoom));
 }
 
-function resolveTurnLocationName(
-  turn: TurnNodeRecord,
-  locationNamesById: Record<string, string>
-): string {
-  const locId = turn.world_snapshot?.active_location_id;
-  if (locId && locationNamesById[locId]) {
-    return locationNamesById[locId];
-  }
-  const cards = turn.post_turn?.first_visit_cards;
-  if (cards && cards.length > 0) {
-    const locCard = cards.find((c) => c.entity_type === "location") ?? cards[cards.length - 1];
-    if (locCard?.title) {
-      return locCard.title;
-    }
-  }
-  return locId || "Unknown Location";
+function resolveTurnLocationName(turn: TurnTreeNodeLike, locationNamesById: Record<string, string>): string {
+  const locId = getTurnActiveLocationId(turn);
+  if (locId && locationNamesById[locId]) return locationNamesById[locId];
+  return getTurnFirstVisitLocationTitle(turn) || locId || "Unknown Location";
 }
 
-function isTurnBookmarkEligible(turn: TurnNodeRecord): boolean {
+function isTurnBookmarkEligible(turn: TurnTreeNodeLike): boolean {
   return Boolean(turn.is_bookmarked) && turn.depth_index > 0 && turn.actor_id !== "__arrival__";
 }
 
 function resolveNodeDescription(
-  turn: TurnNodeRecord,
+  turn: TurnTreeNodeLike,
   locationName: string
 ): {
   description: string;
@@ -223,7 +212,7 @@ function resolveNodeDescription(
   hasUserNote: boolean;
   descriptionSource: BranchNodeDescriptionSource;
 } {
-  const notable = turn.post_turn?.notable_event_summary?.trim() || "";
+  const notable = getTurnNotableSummary(turn);
   const userNote = isTurnBookmarkEligible(turn) ? (turn.user_note?.trim() || "") : "";
   if (userNote) {
     return {
@@ -257,7 +246,7 @@ function resolveNodeDescription(
       descriptionSource: "fallback",
     };
   }
-  const msg = (turn.user_message || "").trim();
+  const msg = getTurnUserPreview(turn).trim();
   if (msg) {
     return {
       description: msg,
@@ -312,7 +301,7 @@ function formatDepthRange(startDepth: number, endDepth: number): string {
 function buildChunkSummaryVariant(
   chunk: EpisodicChunkRecord,
   kind: "active" | "alternate",
-  turnById: Map<string, TurnNodeRecord>
+  turnById: Map<string, TurnTreeNodeLike>
 ): EpisodeSummaryVariant {
   const rangeLabel = formatDepthRange(chunk.start_turn_depth, chunk.end_turn_depth);
   const title = (chunk.title || "").trim() || `Episode (${rangeLabel})`;
@@ -360,15 +349,15 @@ function buildInProgressVariant(startDepth: number, endDepth: number): EpisodeSu
  */
 function resolveChunkTurnChain(
   chunk: EpisodicChunkRecord,
-  turnById: Map<string, TurnNodeRecord>,
+  turnById: Map<string, TurnTreeNodeLike>,
   visibleTurnSet: Set<string>
-): TurnNodeRecord[] {
+): TurnTreeNodeLike[] {
   const startNode = turnById.get(chunk.leaf_turn_id);
   if (!startNode) return [];
 
-  const collected: TurnNodeRecord[] = [];
+  const collected: TurnTreeNodeLike[] = [];
   const seen = new Set<string>();
-  let curr: TurnNodeRecord | undefined = startNode;
+  let curr: TurnTreeNodeLike | undefined = startNode;
 
   while (curr && !seen.has(curr.id)) {
     seen.add(curr.id);
@@ -431,7 +420,7 @@ export function buildBranchGraphModel({
     };
   }
 
-  const turnById = new Map<string, TurnNodeRecord>();
+  const turnById = new Map<string, TurnTreeNodeLike>();
   for (const t of allTurns) {
     turnById.set(t.id, t);
   }
@@ -449,7 +438,7 @@ export function buildBranchGraphModel({
   }
 
   // 1. Raw parent -> children mapping preserving creation order
-  const rawChildrenByParent = new Map<string | null, TurnNodeRecord[]>();
+  const rawChildrenByParent = new Map<string | null, TurnTreeNodeLike[]>();
   for (const t of allTurns) {
     const parentKey =
       t.parent_turn_id && turnById.has(t.parent_turn_id) ? t.parent_turn_id : null;
@@ -462,13 +451,13 @@ export function buildBranchGraphModel({
   }
 
   // 2. Apply zero-migration same-user_message unfollowed swipe collapsing per parent
-  const visibleChildrenByParent = new Map<string | null, TurnNodeRecord[]>();
-  const hiddenSwipesByAnchorId = new Map<string, TurnNodeRecord[]>();
+  const visibleChildrenByParent = new Map<string | null, TurnTreeNodeLike[]>();
+  const hiddenSwipesByAnchorId = new Map<string, TurnTreeNodeLike[]>();
   let totalHiddenSwipes = 0;
 
   for (const [parentKey, rawChildren] of rawChildrenByParent.entries()) {
-    const primary: TurnNodeRecord[] = [];
-    const childlessInactive: TurnNodeRecord[] = [];
+    const primary: TurnTreeNodeLike[] = [];
+    const childlessInactive: TurnTreeNodeLike[] = [];
 
     for (const child of rawChildren) {
       const hasKids = (rawChildrenByParent.get(child.id)?.length ?? 0) > 0;
@@ -480,9 +469,9 @@ export function buildBranchGraphModel({
     }
 
     const promptOrder: string[] = [];
-    const promptGroups = new Map<string, TurnNodeRecord[]>();
+    const promptGroups = new Map<string, TurnTreeNodeLike[]>();
     for (const child of childlessInactive) {
-      const key = child.user_message;
+      const key = getSwipeGroupKey(child);
       let grp = promptGroups.get(key);
       if (!grp) {
         grp = [];
@@ -492,17 +481,17 @@ export function buildBranchGraphModel({
       grp.push(child);
     }
 
-    const visibleForParent: TurnNodeRecord[] = [...primary];
+    const visibleForParent: TurnTreeNodeLike[] = [...primary];
 
     for (const promptKey of promptOrder) {
       const group = promptGroups.get(promptKey) ?? [];
       if (group.length === 0) continue;
 
       const activePrimaryMatch = primary.find(
-        (p) => p.user_message === promptKey && activeBranchSet.has(p.id)
+        (p) => getSwipeGroupKey(p) === promptKey && activeBranchSet.has(p.id)
       );
       const anyPrimaryMatch =
-        activePrimaryMatch ?? primary.find((p) => p.user_message === promptKey);
+        activePrimaryMatch ?? primary.find((p) => getSwipeGroupKey(p) === promptKey);
 
       if (anyPrimaryMatch) {
         const existing = hiddenSwipesByAnchorId.get(anyPrimaryMatch.id) ?? [];
@@ -628,8 +617,8 @@ export function buildBranchGraphModel({
     const unclaimed = chain.filter((t) => !claimedTurnIds.has(t.id));
     if (unclaimed.length === 0) continue;
 
-    const runs: TurnNodeRecord[][] = [];
-    let currentRun: TurnNodeRecord[] = [];
+    const runs: TurnTreeNodeLike[][] = [];
+    let currentRun: TurnTreeNodeLike[] = [];
     for (const t of unclaimed) {
       if (
         currentRun.length === 0 ||
@@ -756,7 +745,7 @@ export function buildBranchGraphModel({
   let nextY = 0;
 
   const createGraphNode = (
-    turn: TurnNodeRecord,
+    turn: TurnTreeNodeLike,
     parentId: string | null,
     x: number,
     isExpandedSwipe: boolean,
@@ -862,7 +851,7 @@ export function buildBranchGraphModel({
   };
 
   const layoutSubtree = (
-    turn: TurnNodeRecord,
+    turn: TurnTreeNodeLike,
     parentId: string | null,
     x: number,
     edgeOriginTurnDepth: number | null = null
@@ -877,7 +866,7 @@ export function buildBranchGraphModel({
         visitedLayout.add(tid);
       }
 
-      const outgoingEntries: Array<{ child: TurnNodeRecord; originDepth: number }> = [];
+      const outgoingEntries: Array<{ child: TurnTreeNodeLike; originDepth: number }> = [];
       for (const tid of ownerEp.turnIds) {
         const originTurn = turnById.get(tid);
         const kids = visibleChildrenByParent.get(tid) ?? [];
@@ -1241,8 +1230,8 @@ export function computeBranchEdgeLabelPoint(
  * Lightweight count of visible timelines (branch tips) using the same swipe-hiding rules.
  */
 export function countVisibleTimelines(
-  allTurns: TurnNodeRecord[],
-  activeBranchTurns: TurnNodeRecord[],
+  allTurns: readonly TurnTreeNodeLike[],
+  activeBranchTurns: readonly TurnTreeNodeLike[],
   activeLeafId?: string | null
 ): number {
   return buildBranchGraphModel({

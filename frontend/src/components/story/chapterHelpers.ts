@@ -8,6 +8,7 @@ import type {
   TurnNodeRecord,
   TurnRoutingDecision,
 } from "../../types";
+import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import {
   formatRoutingSourceLabel,
   isNonPrimaryRoutingDecision,
@@ -30,13 +31,61 @@ export type ChapterFeedSegment =
       turnIdx: number;
     };
 
+export interface GroupBranchTurnsOptions {
+  isSlimMode?: boolean;
+  loadedChaptersById?: Record<string, TurnNodeRecord[]>;
+}
+
 /** Partition active-branch turns into contiguous chapter segments followed by open turns. */
 export function groupBranchTurnsByChapters(
   turns: readonly TurnNodeRecord[],
-  chapters: readonly CampaignChapterRecord[] | undefined | null
+  chapters: readonly CampaignChapterRecord[] | undefined | null,
+  opts?: GroupBranchTurnsOptions
 ): ChapterFeedSegment[] {
-  if (!turns.length) return [];
   const activeChapters = chapters ?? [];
+  if (opts?.isSlimMode && activeChapters.length > 0) {
+    const loadedById = opts.loadedChaptersById ?? {};
+    const loadedChapterTurnIds = new Set<string>();
+    const chapterSegments: ChapterFeedSegment[] = [];
+    let firstChapterStartDepth = Infinity;
+
+    for (const ch of activeChapters) {
+      if (ch.start_turn_depth < firstChapterStartDepth) {
+        firstChapterStartDepth = ch.start_turn_depth;
+      }
+      const chTurns = loadedById[ch.id] ?? [];
+      for (const ct of chTurns) {
+        loadedChapterTurnIds.add(ct.id);
+      }
+      chapterSegments.push({
+        kind: "chapter",
+        chapter: ch,
+        turns: chTurns.map((turn, turnIdx) => ({ turn, turnIdx })),
+      });
+    }
+
+    const beforeChapters: ChapterFeedSegment[] = [];
+    const afterChapters: ChapterFeedSegment[] = [];
+    turns.forEach((turn, turnIdx) => {
+      if (loadedChapterTurnIds.has(turn.id)) return;
+      const insideClosedRange = activeChapters.some(
+        (ch) =>
+          turn.depth_index >= ch.start_turn_depth &&
+          turn.depth_index <= ch.end_turn_depth
+      );
+      if (insideClosedRange) return;
+      const seg: ChapterFeedSegment = { kind: "turn", turn, turnIdx };
+      if (turn.depth_index < firstChapterStartDepth) {
+        beforeChapters.push(seg);
+      } else {
+        afterChapters.push(seg);
+      }
+    });
+
+    return [...beforeChapters, ...chapterSegments, ...afterChapters];
+  }
+
+  if (!turns.length) return [];
   if (!activeChapters.length) {
     return turns.map((turn, turnIdx) => ({ kind: "turn", turn, turnIdx }));
   }
@@ -88,7 +137,7 @@ export function groupBranchTurnsByChapters(
 
 /** Find the closed chapter containing `turnId` on the active branch, if any. */
 export function findChapterForTurnId(
-  turns: readonly TurnNodeRecord[],
+  turns: readonly TurnTreeNodeLike[],
   chapters: readonly CampaignChapterRecord[] | undefined | null,
   turnId: string | null | undefined
 ): CampaignChapterRecord | null {
@@ -115,9 +164,9 @@ export function findChapterForTurnId(
 
 /** Return the next contiguous opening turn on the branch (Turn #0 if no chapters exist). */
 export function getNextChapterStartTurn(
-  turns: readonly TurnNodeRecord[],
+  turns: readonly TurnTreeNodeLike[],
   chapters: readonly CampaignChapterRecord[] | undefined | null
-): TurnNodeRecord | null {
+): TurnTreeNodeLike | null {
   if (turns.length < 2) return null;
   const list = chapters ?? [];
   if (!list.length) return turns[0];
@@ -131,9 +180,9 @@ export function getNextChapterStartTurn(
 
 /** Return unchaptered turns eligible to close the next contiguous chapter (depth >= 1). */
 export function getEligibleNewChapterEndTurns(
-  turns: readonly TurnNodeRecord[],
+  turns: readonly TurnTreeNodeLike[],
   chapters: readonly CampaignChapterRecord[] | undefined | null
-): TurnNodeRecord[] {
+): TurnTreeNodeLike[] {
   const startTurn = getNextChapterStartTurn(turns, chapters);
   if (!startTurn) return [];
   const startIdx = turns.findIndex((t) => t.id === startTurn.id);
@@ -149,7 +198,7 @@ export interface OpenChapterTurnSpan {
 
 /** Return the trailing unchaptered turn range ready to close into a chapter, if any. */
 export function getOpenChapterTurnSpan(
-  turns: readonly TurnNodeRecord[],
+  turns: readonly TurnTreeNodeLike[],
   chapters: readonly CampaignChapterRecord[] | undefined | null
 ): OpenChapterTurnSpan | null {
   const startTurn = getNextChapterStartTurn(turns, chapters);
@@ -179,9 +228,9 @@ export function isTurnProtectedByChapterBoundary(
 
 /** Return interior turns inside `chapter` where splitting is permitted. */
 export function getEligibleSplitAfterTurns(
-  turns: readonly TurnNodeRecord[],
+  turns: readonly TurnTreeNodeLike[],
   chapter: Pick<CampaignChapterRecord, "start_turn_id" | "end_turn_id">
-): TurnNodeRecord[] {
+): TurnTreeNodeLike[] {
   const startIdx = turns.findIndex((t) => t.id === chapter.start_turn_id);
   const endIdx = turns.findIndex((t) => t.id === chapter.end_turn_id);
   if (startIdx < 0 || endIdx <= startIdx) return [];
@@ -192,7 +241,7 @@ export function getEligibleSplitAfterTurns(
 
 /** Resolve the next split-after turn id when chapter selection or turn spans update. */
 export function resolveNextSplitAfterTurnId(
-  eligibleTurns: readonly TurnNodeRecord[],
+  eligibleTurns: readonly TurnTreeNodeLike[],
   currentSplitAfterTurnId: string,
   chapterChanged: boolean
 ): string {
@@ -208,10 +257,10 @@ export function resolveNextSplitAfterTurnId(
 
 /** Return valid end turns when moving `chapter`'s closing boundary along the active branch. */
 export function getEligibleBoundaryEndTurns(
-  turns: readonly TurnNodeRecord[],
+  turns: readonly TurnTreeNodeLike[],
   chapters: readonly CampaignChapterRecord[],
   chapter: CampaignChapterRecord
-): TurnNodeRecord[] {
+): TurnTreeNodeLike[] {
   const idx = chapters.findIndex((c) => c.id === chapter.id);
   const startIdx = turns.findIndex((t) => t.id === chapter.start_turn_id);
   if (idx < 0 || startIdx < 0) return [];
