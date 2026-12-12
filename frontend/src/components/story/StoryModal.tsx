@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CampaignChapterRecord,
   CampaignMajorEventUpdatePayload,
   CampaignStateBundle,
   MechanicsTopicId,
@@ -84,6 +85,8 @@ export interface StoryModalProps {
   }) => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onOpenEpisodicMemory?: () => void;
+  onAskNeuromancerChapter?: (chapter: CampaignChapterRecord) => void;
+  onDirtyChapterChange?: (chapterId: string | null) => void;
   initialChapterId?: string | null;
   pendingChapterStream?: PendingChapterStreamRequest | null;
   onClearPendingChapterStream?: () => void;
@@ -110,6 +113,8 @@ export const StoryModal: React.FC<StoryModalProps> = ({
   onOpenMajorEventInCodex,
   onOpenMechanicsHelp,
   onOpenEpisodicMemory,
+  onAskNeuromancerChapter,
+  onDirtyChapterChange,
   initialChapterId = null,
   pendingChapterStream = null,
   onClearPendingChapterStream,
@@ -149,7 +154,10 @@ export const StoryModal: React.FC<StoryModalProps> = ({
     if (activeTab !== "timelines") {
       setIsBranchDeleteModalOpen(false);
     }
-  }, [activeTab]);
+    if (!isOpen || activeTab !== "chapters") {
+      onDirtyChapterChange?.(null);
+    }
+  }, [isOpen, activeTab, onDirtyChapterChange]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const chapterLeaveGuardRef = useRef<((onProceed: () => void) => boolean) | null>(
@@ -342,6 +350,8 @@ export const StoryModal: React.FC<StoryModalProps> = ({
               onCampaignBundleChange={onCampaignBundleChange}
               onOpenNewChapterModal={onOpenNewChapterModal}
               onOpenEpisodicMemory={onOpenEpisodicMemory}
+              onAskNeuromancerChapter={onAskNeuromancerChapter}
+              onDirtyChapterChange={onDirtyChapterChange}
               pendingStreamRequest={pendingChapterStream}
               onClearPendingStreamRequest={onClearPendingChapterStream}
               routingConfig={routingConfig}

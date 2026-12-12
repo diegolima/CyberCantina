@@ -60,13 +60,15 @@
 | `DELETE` | `/api/campaigns/{campaign_id}/edges/{edge_id}` | `app.routers.campaign_routes.spatial_routes.remove_campaign_edge` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/edges/{edge_id}` | `app.routers.campaign_routes.spatial_routes.update_campaign_edge_distance` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/edges/{edge_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_edge_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/gm/chapter-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_chapter_routes.update_campaign_gm_chapter_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/gm/chapter-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_chapter_routes.confirm_campaign_gm_chapter_proposal` | `GmChapterProposalConfirmResponse` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/gm/chat` | `app.routers.campaign_routes.gm_routes.stream_campaign_gm_chat` | — | `frontend/src/api/gm.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/gm/codex-draft` | `app.routers.campaign_routes.gm_routes.draft_campaign_gm_codex_entry` | `GmCodexDraftResponse` | `frontend/src/api/gm.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/gm/mentions` | `app.routers.campaign_routes.gm_routes.search_campaign_gm_mentions` | `GmMentionsResponse` | *(backend-only / test / SSE)* |
 | `DELETE` | `/api/campaigns/{campaign_id}/gm/messages` | `app.routers.campaign_routes.gm_routes.clear_campaign_gm_messages` | `dict` | `frontend/src/api/gm.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/gm/messages` | `app.routers.campaign_routes.gm_routes.get_campaign_gm_messages` | `GmMessagesResponse` | `frontend/src/api/gm.ts` |
-| `PATCH` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_routes.update_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
-| `POST` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_routes.confirm_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `PATCH` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_proposal_routes.update_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_proposal_routes.confirm_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `PATCH` | `/api/campaigns/{campaign_id}/gm/proposals/{proposal_id}` | `app.routers.campaign_routes.gm_routes.update_campaign_gm_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/item-equip` | `app.routers.campaign_routes.crud_and_state.toggle_campaign_item_equip` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -428,6 +430,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0006_character_default_routine.py` | Add default_routine_json column to characters. |
 | `backend/app/db/migrations/versions/m0007_remove_location_is_hub.py` | Drop legacy is_hub column from location_nodes and scrub override metadata. |
 | `backend/app/db/migrations/versions/m0008_appointment_history.py` | Add campaign_appointment_history table for archived terminal appointments. |
+| `backend/app/db/migrations/versions/m0009_gm_chapter_proposals.py` | Add chapter_proposals_json column to gm_chat_messages. |
 
 #### `app.db.repos`
 
@@ -636,6 +639,8 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/gm_tools/__init__.py` | Spoiler-gated read-only campaign tools, World Codex proposal tool, and bounded GM tool loop. |
+| `backend/app/engine/gm_tools/chapter_proposals.py` | Validation, snapshot hashing, and hunk application for Campaign Neuromancer chapter proposals. |
+| `backend/app/engine/gm_tools/chapter_tools.py` | Chapter reading and proposal-only editing tool handlers for Campaign Neuromancer. |
 | `backend/app/engine/gm_tools/definitions.py` | GM Talk tool schemas, prompt addenda, budgets, and status formatting. |
 | `backend/app/engine/gm_tools/loop.py` | Tool dispatch execution and bounded multi-round GM Talk tool orchestration loop. |
 | `backend/app/engine/gm_tools/movement_proposals.py` | Validation and draft generation for the `propose_movement_plan` GM tool. |
@@ -846,6 +851,7 @@ erDiagram
 | `backend/app/providers/capability_cache.py` | Process-local TTL/LRU capability cache and non-sampler HTTP 400/422 classification. |
 | `backend/app/providers/effective_routing.py` | Resolution helpers for situational routing profiles and optional chapter model overrides. |
 | `backend/app/providers/endpoint.py` | Leaf module (no app imports) holding the resolved-endpoint value object. |
+| `backend/app/providers/gm_model_routing.py` | Pure resolution helpers for Clerk identity, Chapter profile, and GM Chapter Model overrides. |
 | `backend/app/providers/local_relay.py` | In-memory WebSocket relay hub bridging backend LLM calls to browser-local drivers. |
 | `backend/app/providers/models.py` | Model catalog parsing shared by probes and the legacy Ollama status call. |
 | `backend/app/providers/openai_compat.py` | Generic OpenAI-compatible provider adapter and provider-specific extensions. |
@@ -892,6 +898,8 @@ erDiagram
 | `backend/app/routers/campaign_routes/__init__.py` | Campaign REST & SSE endpoints package. |
 | `backend/app/routers/campaign_routes/chapter_routes.py` | REST and SSE streaming endpoints for user-defined campaign chapters. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
+| `backend/app/routers/campaign_routes/gm_chapter_routes.py` | Confirm and cancel REST endpoints for Campaign Neuromancer chapter update proposals. |
+| `backend/app/routers/campaign_routes/gm_proposal_routes.py` | Extracted GM movement proposal masking, confirm, and cancel endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/guards.py` | Facade-safe campaign ownership checks, concurrency turn locks, and error curation. |
 | `backend/app/routers/campaign_routes/lazy_turns_routes.py` | Lazy turn loading, windowing, turn inspection detail, bond history, and chapter prose endpoints. |
@@ -1151,6 +1159,7 @@ erDiagram
 | `frontend/src/components/chat/ContextHealthZoneBar.tsx` |
 | `frontend/src/components/chat/DirectorChoicesDrawer.tsx` |
 | `frontend/src/components/chat/GmAppointmentsProposalSection.tsx` |
+| `frontend/src/components/chat/GmChapterProposalCard.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
 | `frontend/src/components/chat/GmMarkdown.tsx` |
 | `frontend/src/components/chat/GmMentionPopover.tsx` |
@@ -1509,11 +1518,16 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/hooks/gmTalkTypes.ts` |
 | `frontend/src/hooks/useAppAuthAndBootstrap.ts` |
 | `frontend/src/hooks/useCampaignLazyTurns.ts` |
 | `frontend/src/hooks/useCampaignShellModals.ts` |
 | `frontend/src/hooks/useCampaignTurnActions.ts` |
 | `frontend/src/hooks/useDrawerSwipeDismiss.ts` |
+| `frontend/src/hooks/useGmChapterModelSwitch.ts` |
+| `frontend/src/hooks/useGmChapterProposals.ts` |
+| `frontend/src/hooks/useGmCodexProposals.ts` |
+| `frontend/src/hooks/useGmMovementProposals.ts` |
 | `frontend/src/hooks/useGmTalk.ts` |
 | `frontend/src/hooks/useMagicWand.ts` |
 | `frontend/src/hooks/useModalDialog.ts` |
@@ -1606,6 +1620,7 @@ erDiagram
 | `frontend/src/utils/choiceCommand.ts` |
 | `frontend/src/utils/drawerSwipe.ts` |
 | `frontend/src/utils/entityImages.ts` |
+| `frontend/src/utils/gmChapterDiff.ts` |
 | `frontend/src/utils/gmErrorHelpers.ts` |
 | `frontend/src/utils/gmMarkdown.ts` |
 | `frontend/src/utils/gmMentions.ts` |

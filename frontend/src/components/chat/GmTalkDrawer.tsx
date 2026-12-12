@@ -19,19 +19,26 @@ import {
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
+  GmChapterProposal,
   GmChatMessage,
+  GmModelOverride,
   GmMovementPlanProposalDraft,
   GmSourceRef,
+  GmStreamChapterModelHintEvent,
   LocationEdge,
   LocationNode,
   MechanicsTopicId,
   PartyRecord,
   WorldLoreNodeDraft,
 } from "../../types";
-import type { GmModelMeta } from "../../hooks/useGmTalk";
+import type {
+  GmModelMeta,
+  PendingChapterSwitchMessage,
+} from "../../hooks/useGmTalk";
 import { GM_GREETING_MESSAGE, GM_NAME } from "../../utils/gmMentions";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { getMechanicsArticle } from "../world/mechanics/mechanicsHelpers";
+import { GmChapterProposalCard } from "./GmChapterProposalCard";
 import { GmCodexProposalCard } from "./GmCodexProposalCard";
 import { GmMovementProposalCard } from "./GmMovementProposalCard";
 import { GmMarkdown } from "./GmMarkdown";
@@ -88,6 +95,27 @@ export interface GmTalkDrawerProps {
     draft: GmMovementPlanProposalDraft
   ) => void;
   onCancelMovementProposal?: (messageId: string, proposalId: string) => void;
+  onConfirmChapterProposal?: (
+    messageId: string,
+    proposal: GmChapterProposal,
+    selectedChangeIds: string[],
+    editedValues: Record<string, string>
+  ) => void;
+  onCancelChapterProposal?: (messageId: string, proposalId: string) => void;
+  onOpenChapter?: (chapterId: string) => void;
+  modelOverride?: GmModelOverride;
+  showChapterSwitchPrompt?: boolean;
+  pendingChapterSwitch?: PendingChapterSwitchMessage | null;
+  chapterModelHint?: GmStreamChapterModelHintEvent | null;
+  toolsUnsupportedNotice?: string | null;
+  readOnlyChapterNotice?: string | null;
+  onConfirmUseChapterModel?: () => void;
+  onKeepDefaultModel?: () => void;
+  onSwitchToChapterModel?: () => void;
+  onSwitchBackToDefaultModel?: () => void;
+  onDismissChapterModelHint?: () => void;
+  onDismissToolsUnsupportedNotice?: () => void;
+  onDismissReadOnlyChapterNotice?: () => void;
   onOpenCodex?: () => void;
   onOpenPartyModal?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
@@ -140,6 +168,22 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   personaName = null,
   onConfirmMovementProposal,
   onCancelMovementProposal,
+  onConfirmChapterProposal,
+  onCancelChapterProposal,
+  onOpenChapter,
+  modelOverride = "default",
+  showChapterSwitchPrompt = false,
+  pendingChapterSwitch = null,
+  chapterModelHint = null,
+  toolsUnsupportedNotice = null,
+  readOnlyChapterNotice = null,
+  onConfirmUseChapterModel,
+  onKeepDefaultModel,
+  onSwitchToChapterModel,
+  onSwitchBackToDefaultModel,
+  onDismissChapterModelHint,
+  onDismissToolsUnsupportedNotice,
+  onDismissReadOnlyChapterNotice,
   onOpenCodex,
   onOpenPartyModal,
   onOpenMechanicsHelp,
@@ -233,15 +277,35 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
             )}
           </span>
 
-          {modelMeta?.modelName && (
+          {modelOverride === "chapter" && modelMeta?.chapterModelName ? (
             <span
-              className="gm-model-pill"
-              title={`Role: ${modelMeta.role} · Temp ${modelMeta.temperature} · Max ${modelMeta.maxTokens} tok${modelMeta.toolsEnabled ? " · Tools ON" : ""}`}
+              className="gm-model-pill gm-model-pill--chapter-override"
+              title="Using Chapter Novelization model for this session"
             >
-              {modelMeta.role === "clerk" ? "Clerk" : "Primary"} ·{" "}
-              {modelMeta.modelName}
-              {modelMeta.toolsEnabled ? " · Tools" : ""}
+              <span>Chapter Model · {modelMeta.chapterModelName}</span>
+              {onSwitchBackToDefaultModel && (
+                <button
+                  type="button"
+                  className="gm-model-switch-back-btn"
+                  disabled={isStreaming}
+                  onClick={onSwitchBackToDefaultModel}
+                  title="Switch back to regular GM Talk model"
+                >
+                  Switch Back
+                </button>
+              )}
             </span>
+          ) : (
+            modelMeta?.modelName && (
+              <span
+                className="gm-model-pill"
+                title={`Role: ${modelMeta.role} · Temp ${modelMeta.temperature} · Max ${modelMeta.maxTokens} tok${modelMeta.toolsEnabled ? " · Tools ON" : ""}`}
+              >
+                {modelMeta.role === "clerk" ? "Clerk" : "Primary"} ·{" "}
+                {modelMeta.modelName}
+                {modelMeta.toolsEnabled ? " · Tools" : ""}
+              </span>
+            )
           )}
 
           <MechanicsHelpButton
@@ -313,8 +377,8 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                   <span>
                     Type <code>@</code> in the prompt below to browse{" "}
                     <strong>Characters</strong>, <strong>Lore</strong>,{" "}
-                    <strong>Locations</strong>, <strong>Containers</strong>, or{" "}
-                    <strong>Turns</strong>.
+                    <strong>Locations</strong>, <strong>Containers</strong>,{" "}
+                    <strong>Turns</strong>, or <strong>Chapters</strong>.
                   </span>
                   <button
                     type="button"
@@ -490,6 +554,33 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                         ))}
                       </div>
                     )}
+
+                  {!isUser &&
+                    msg.chapter_proposals &&
+                    msg.chapter_proposals.length > 0 && (
+                      <div className="gm-codex-proposals-stack">
+                        {msg.chapter_proposals.map((prop) => (
+                          <GmChapterProposalCard
+                            key={prop.id}
+                            proposal={prop}
+                            isBusy={savingProposalId === prop.id}
+                            error={proposalErrors[prop.id] ?? null}
+                            onConfirm={(selectedIds, editedMap) =>
+                              onConfirmChapterProposal?.(
+                                msg.id,
+                                prop,
+                                selectedIds,
+                                editedMap
+                              )
+                            }
+                            onCancel={() =>
+                              onCancelChapterProposal?.(msg.id, prop.id)
+                            }
+                            onOpenChapter={onOpenChapter}
+                          />
+                        ))}
+                      </div>
+                    )}
                 </div>
               );
             })}
@@ -551,7 +642,125 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
         )}
       </div>
 
-      {/* Inline Notice / Streaming Guard Banners */}
+      {/* Inline Notice / Streaming Guard / Chapter Model Banners */}
+      {showChapterSwitchPrompt && modelMeta?.chapterModelName && (
+        <div className="gm-chapter-switch-banner" role="region" aria-label="Chapter Model Switch Prompt">
+          <div className="gm-chapter-switch-banner-text">
+            <strong>
+              Chapter Model Available ({modelMeta.chapterModelName})
+            </strong>
+            <span>
+              Switch to your configured Chapter Novelization model for richer
+              chapter analysis &amp; editing? You can switch back anytime with
+              one click or by clearing chat.
+            </span>
+          </div>
+          <div className="gm-chapter-switch-banner-actions">
+            <button
+              type="button"
+              className="btn btn-amber"
+              disabled={isStreaming}
+              onClick={() => {
+                if (pendingChapterSwitch) {
+                  onConfirmUseChapterModel?.();
+                } else {
+                  onSwitchToChapterModel?.();
+                }
+              }}
+            >
+              {pendingChapterSwitch
+                ? "Use Chapter Model & Send"
+                : "Switch to Chapter Model"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={isStreaming}
+              onClick={onKeepDefaultModel}
+            >
+              {pendingChapterSwitch
+                ? `Keep ${modelMeta.modelName || "Regular"} & Send`
+                : `Stay on ${modelMeta.modelName || "Regular"}`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {chapterModelHint && modelOverride === "default" && (
+        <div className="gm-talk-notice gm-chapter-hint-banner" role="status">
+          <Info size={13} />
+          <span>
+            Switch to Chapter Model (<strong>{chapterModelHint.model_name}</strong>)
+            for follow-up chapter work?
+          </span>
+          {onSwitchToChapterModel && (
+            <button
+              type="button"
+              className="btn gm-chapter-hint-btn"
+              onClick={onSwitchToChapterModel}
+            >
+              Switch to Chapter Model
+            </button>
+          )}
+          {onDismissChapterModelHint && (
+            <button
+              type="button"
+              className="gm-notice-dismiss"
+              onClick={onDismissChapterModelHint}
+              aria-label="Dismiss chapter model suggestion"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {toolsUnsupportedNotice && (
+        <div
+          className="gm-talk-notice gm-talk-notice--warning"
+          role="alert"
+        >
+          <AlertTriangle size={13} />
+          <span>{toolsUnsupportedNotice}</span>
+          {modelOverride === "chapter" && onSwitchBackToDefaultModel && (
+            <button
+              type="button"
+              className="btn gm-chapter-hint-btn"
+              onClick={onSwitchBackToDefaultModel}
+            >
+              Switch Back
+            </button>
+          )}
+          {onDismissToolsUnsupportedNotice && (
+            <button
+              type="button"
+              className="gm-notice-dismiss"
+              onClick={onDismissToolsUnsupportedNotice}
+              aria-label="Dismiss warning"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {readOnlyChapterNotice && (
+        <div className="gm-talk-notice" role="status">
+          <Info size={13} />
+          <span>{readOnlyChapterNotice}</span>
+          {onDismissReadOnlyChapterNotice && (
+            <button
+              type="button"
+              className="gm-notice-dismiss"
+              onClick={onDismissReadOnlyChapterNotice}
+              aria-label="Dismiss read-only notice"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      )}
+
       {toolNotice && (
         <div className="gm-talk-notice" role="status">
           <Info size={13} />

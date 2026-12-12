@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  Activity,
   BookOpen,
   BookPlus,
+  Compass,
   Download,
   GitBranch,
   Loader2,
@@ -29,7 +29,11 @@ import {
 import { getActiveBranchTreeNodes } from "../../utils/turnTree";
 import { ChapterEditWorkspace } from "./ChapterEditWorkspace";
 import { ChapterMarkdown } from "./ChapterMarkdown";
-import { ChapterBoundaryPanel, ChapterRegenPanel } from "./ChapterSubpanels";
+import {
+  ChapterBoundaryPanel,
+  ChapterRegenPanel,
+  StoryChaptersEmptyCard,
+} from "./ChapterSubpanels";
 import {
   formatRoutingSourceLabel,
   isNonPrimaryRoutingDecision,
@@ -57,6 +61,8 @@ export interface StoryChaptersTabProps {
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
   onOpenNewChapterModal?: () => void;
   onOpenEpisodicMemory?: () => void;
+  onAskNeuromancerChapter?: (chapter: CampaignChapterRecord) => void;
+  onDirtyChapterChange?: (chapterId: string | null) => void;
   pendingStreamRequest?: PendingChapterStreamRequest | null;
   onClearPendingStreamRequest?: () => void;
   routingConfig?: ModelRoutingConfig | null;
@@ -76,6 +82,8 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
   onCampaignBundleChange,
   onOpenNewChapterModal,
   onOpenEpisodicMemory,
+  onAskNeuromancerChapter,
+  onDirtyChapterChange,
   pendingStreamRequest = null,
   onClearPendingStreamRequest,
   routingConfig = null,
@@ -189,7 +197,8 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     onCampaignBundleChange,
     onClearPendingStreamRequest,
     onBeforeStreamStart: handleBeforeStreamStart,
-    onChapterGenerated: (ch) => seedChapterProse(ch.id, ch.novel_prose),
+    onChapterGenerated: (ch) =>
+      seedChapterProse(ch.id, ch.novel_prose, ch.updated_at),
     onStreamError: setErrorMsg,
   });
 
@@ -261,7 +270,14 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
             novel_prose: editProse,
           }
         );
-        seedChapterProse(selectedChapter.id, editProse);
+        const savedChapter = updated.chapters?.find(
+          (c) => c.id === selectedChapter.id
+        );
+        seedChapterProse(
+          selectedChapter.id,
+          editProse,
+          savedChapter?.updated_at
+        );
         onCampaignBundleChange?.(updated);
         setEditTitle(trimmedTitle);
         setEditSummary(trimmedSummary);
@@ -325,6 +341,19 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
       leaveGuardRef.current = null;
     };
   }, [leaveGuardRef, isEditing, isDirty, clearCleanEditState]);
+
+  useEffect(() => {
+    if (!onDirtyChapterChange) return;
+    onDirtyChapterChange(
+      isEditing && isDirty && selectedChapter ? selectedChapter.id : null
+    );
+  }, [onDirtyChapterChange, isEditing, isDirty, selectedChapter]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChapterChange?.(null);
+    };
+  }, [onDirtyChapterChange]);
 
   useOverlayBackHandler({
     id: "story-chapter-editor",
@@ -453,54 +482,15 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
       )}
 
       {chapters.length === 0 ? (
-        <div className="story-chapters-empty-card inspector-empty ui-empty-state ui-empty-state--dashed-dark">
-          <p className="story-chapters-empty-text">
-            {openTurnSpan ? (
-              <>
-                No chapters closed on this branch yet.{" "}
-                <strong>
-                  Turns #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
-                </strong>{" "}
-                ({openTurnSpan.turnCount} open{" "}
-                {openTurnSpan.turnCount === 1 ? "turn" : "turns"}) are ready to fold into Chapter 1.
-              </>
-            ) : (
-              <>
-                No chapters closed on this branch yet. Play at least one turn beyond Turn #0,
-                then click <strong>New Chapter</strong> or use the{" "}
-                <strong>Close Chapter</strong> icon on any turn card in chat.
-              </>
-            )}
-          </p>
-          {((onOpenNewChapterModal && canCreateNew) || onOpenEpisodicMemory) && (
-            <div className="story-chapters-empty-actions">
-              {onOpenNewChapterModal && canCreateNew && (
-                <button
-                  type="button"
-                  className="btn btn-amber"
-                  onClick={onOpenNewChapterModal}
-                  disabled={isMutatingLocked || Boolean(streamingChapterId)}
-                >
-                  <BookPlus size={13} />
-                  <span>New Chapter</span>
-                </button>
-              )}
-              {onOpenEpisodicMemory && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={onOpenEpisodicMemory}
-                >
-                  <Activity size={13} />
-                  <span>
-                    Inspect AI Episodic Memory
-                    {episodicChunkCount > 0 ? ` (${episodicChunkCount})` : ""}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <StoryChaptersEmptyCard
+          openTurnSpan={openTurnSpan}
+          canCreateNew={canCreateNew}
+          isMutatingLocked={isMutatingLocked}
+          isStreaming={Boolean(streamingChapterId)}
+          episodicChunkCount={episodicChunkCount}
+          onOpenNewChapterModal={onOpenNewChapterModal}
+          onOpenEpisodicMemory={onOpenEpisodicMemory}
+        />
       ) : (
         <div
           className={`story-chapters-layout ${
@@ -708,6 +698,23 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                         <SlidersHorizontal size={12} />
                         <span>Boundaries</span>
                       </button>
+                      {onAskNeuromancerChapter && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() =>
+                            requestGuardedAction(() =>
+                              onAskNeuromancerChapter(selectedChapter)
+                            )
+                          }
+                          disabled={busyAction || Boolean(streamingChapterId)}
+                          data-story-chapter-ask-gm={selectedChapter.id}
+                          title={`Ask Neuromancer about Chapter ${selectedChapter.chapter_number}`}
+                        >
+                          <Compass size={12} color="var(--accent-violet)" />
+                          <span>Ask Neuromancer</span>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

@@ -1,0 +1,343 @@
+/* Campaign Neuromancer Chapter Diff Proposal Cards & Model Switch UI */
+
+.gm-model-pill--chapter-override {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--accent-amber);
+}
+
+.gm-model-switch-back-btn {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-primary);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gm-model-switch-back-btn:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.25);
+}
+
+.gm-chapter-switch-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin: 0 12px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.gm-chapter-switch-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+.gm-chapter-switch-banner-text span {
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.gm-chapter-switch-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gm-chapter-hint-banner {
+  border-color: rgba(139, 92, 246, 0.45);
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.gm-talk-notice--warning {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.gm-chapter-hint-btn {
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.gm-chapter-proposal-card {
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: var(--radius-md);
+  background: rgba(15, 23, 42, 0.55);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-chapter-proposal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gm-chapter-proposal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.gm-chapter-proposal-kind-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--accent-amber);
+}
+
+.gm-chapter-proposal-target {
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+
+.gm-chapter-proposal-span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.gm-chapter-proposal-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-chapter-proposal-status {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-secondary);
+}
+
+.gm-chapter-proposal-status--confirmed {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--accent-emerald);
+}
+
+.gm-chapter-proposal-status--cancelled {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-muted);
+}
+
+.gm-chapter-proposal-collapse-btn {
+  padding: 2px 5px;
+}
+
+.gm-chevron-up {
+  transform: rotate(180deg);
+}
+
+.gm-chapter-proposal-rationale {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+}
+
+.gm-chapter-proposal-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.gm-chapter-proposal-bulk-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.gm-chapter-bulk-btn,
+.gm-chapter-mini-btn {
+  padding: 2px 7px;
+  font-size: 0.73rem;
+}
+
+.gm-chapter-proposal-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-chapter-change-row {
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  background: rgba(2, 6, 23, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gm-chapter-change-row--skipped {
+  opacity: 0.6;
+}
+
+.gm-chapter-change-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gm-chapter-change-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.gm-chapter-applied-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+}
+
+.gm-chapter-applied-dot.is-applied {
+  background: rgba(16, 185, 129, 0.2);
+  color: var(--accent-emerald);
+}
+
+.gm-chapter-applied-dot.is-skipped {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--text-muted);
+}
+
+.gm-chapter-change-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gm-chapter-change-rationale {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.gm-chapter-diff-box {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gm-chapter-diff-context {
+  padding: 3px 8px;
+  color: var(--text-muted);
+  background: rgba(15, 23, 42, 0.35);
+  font-size: 0.73rem;
+}
+
+.gm-chapter-diff-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 8px;
+}
+
+.gm-chapter-diff-line--removed {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fecdd3;
+}
+
+.gm-chapter-diff-line--added {
+  background: rgba(16, 185, 129, 0.15);
+  color: #a7f3d0;
+}
+
+.gm-chapter-diff-line--context {
+  color: var(--text-secondary);
+}
+
+.gm-chapter-diff-gutter {
+  flex: 0 0 12px;
+  user-select: none;
+  font-family: var(--font-mono);
+  opacity: 0.85;
+}
+
+.gm-chapter-diff-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.gm-chapter-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gm-chapter-inline-input,
+.gm-chapter-inline-textarea {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text-primary);
+  padding: 6px 8px;
+  font-size: 0.8rem;
+}
+
+.gm-chapter-inline-count {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.gm-chapter-inline-err,
+.gm-chapter-proposal-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: #fda4af;
+}
+
+.gm-chapter-proposal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gm-chapter-proposal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.gm-chapter-open-link {
+  padding: 4px 8px;
+  font-size: 0.76rem;
+}

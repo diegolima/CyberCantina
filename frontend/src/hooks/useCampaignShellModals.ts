@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  CampaignChapterRecord,
   CampaignRecord,
   CampaignStateBundle,
   CodexFocusRequest,
   ContextHealthRequest,
   MechanicsTopicId,
   PendingChapterStreamRequest,
+  PendingGmChapterLaunch,
   ScrollTargetTurnRequest,
   StoryModalTab,
   WorldRecord,
@@ -64,6 +66,10 @@ export function useCampaignShellModals({
     useState<CampaignRecord | null>(null);
   const [isSaveWorldModalOpen, setIsSaveWorldModalOpen] = useState(false);
   const [dismissFullMapNonce, setDismissFullMapNonce] = useState(0);
+  const [dirtyChapterId, setDirtyChapterId] = useState<string | null>(null);
+  const [pendingGmChapterLaunch, setPendingGmChapterLaunch] =
+    useState<PendingGmChapterLaunch | null>(null);
+  const gmChapterLaunchNonceRef = useRef(0);
 
   // Register campaign-level ephemeral overlays & mobile/tablet drawers with browser Back stack.
   useOverlayBackHandler({
@@ -164,6 +170,8 @@ export function useCampaignShellModals({
     setIsPartyModalOpen(false);
     setExportingCampaign(null);
     setIsSaveWorldModalOpen(false);
+    setDirtyChapterId(null);
+    setPendingGmChapterLaunch(null);
     closeOverlays();
   }, [closeOverlays, setPendingLocationOverrideId]);
 
@@ -264,6 +272,23 @@ export function useCampaignShellModals({
     [closeOverlays]
   );
 
+  const launchGmForChapter = useCallback(
+    (chapter: CampaignChapterRecord) => {
+      closeOverlays();
+      setStoryModalTab(null);
+      setStoryInitialChapterId(null);
+      setPendingChapterStream(null);
+      setDirtyChapterId(null);
+      setPendingGmChapterLaunch({
+        chapterId: chapter.id,
+        chapterNumber: chapter.chapter_number,
+        title: chapter.title,
+        nonce: ++gmChapterLaunchNonceRef.current,
+      });
+    },
+    [closeOverlays]
+  );
+
   const handleReturnToStoryMajorEvents = useCallback(() => {
     setCampaignWorldSheetTab(null);
     setCodexFocusRequest(null);
@@ -306,6 +331,11 @@ export function useCampaignShellModals({
     setIsSaveWorldModalOpen,
     dismissFullMapNonce,
     setDismissFullMapNonce,
+    dirtyChapterId,
+    setDirtyChapterId,
+    pendingGmChapterLaunch,
+    setPendingGmChapterLaunch,
+    launchGmForChapter,
     resetCampaignUiState,
     handleOpenMechanicsGuide,
     handleZoomToStoryTurn,

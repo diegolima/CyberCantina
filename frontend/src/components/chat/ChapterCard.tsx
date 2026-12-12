@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Compass,
   Loader2,
   Sparkles,
 } from "lucide-react";
@@ -17,6 +18,7 @@ export interface ChapterCardProps {
   onToggleExpand: (chapterId: string) => void;
   onRetry?: (chapterId: string) => void;
   onOpenInStory: (chapterId: string) => void;
+  onAskNeuromancer?: (chapter: CampaignChapterRecord) => void;
   children?: React.ReactNode;
 }
 
@@ -28,6 +30,7 @@ export const ChapterCard: React.FC<ChapterCardProps> = ({
   onToggleExpand,
   onRetry,
   onOpenInStory,
+  onAskNeuromancer,
   children,
 }) => {
   const displayTitle = chapter.title.trim() || `Chapter ${chapter.chapter_number}`;
@@ -114,6 +117,18 @@ export const ChapterCard: React.FC<ChapterCardProps> = ({
               <Sparkles size={11} color="var(--accent-amber)" />
             )}
           </button>
+          {onAskNeuromancer && (
+            <button
+              type="button"
+              className="btn chapter-card-btn chapter-card-btn--gm"
+              onClick={() => onAskNeuromancer(chapter)}
+              data-chapter-ask-gm={chapter.id}
+              title={`Ask Neuromancer about Chapter ${chapter.chapter_number}`}
+            >
+              <Compass size={13} color="var(--accent-violet)" />
+              <span>Ask Neuromancer</span>
+            </button>
+          )}
         </div>
       </div>
 

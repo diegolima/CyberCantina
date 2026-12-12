@@ -144,6 +144,8 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               nonce: Date.now(),
             });
           }}
+          onDirtyChapterChange={shellModals.setDirtyChapterId}
+          onAskNeuromancerChapter={shellModals.launchGmForChapter}
         />
       )}
 

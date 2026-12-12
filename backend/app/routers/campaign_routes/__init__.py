@@ -90,6 +90,14 @@ from app.routers.campaign_routes.gm_routes import (
     search_campaign_gm_mentions,
     stream_campaign_gm_chat,
 )
+from app.routers.campaign_routes.gm_proposal_routes import (
+    confirm_campaign_gm_movement_proposal,
+    update_campaign_gm_movement_proposal,
+)
+from app.routers.campaign_routes.gm_chapter_routes import (
+    confirm_campaign_gm_chapter_proposal,
+    update_campaign_gm_chapter_proposal,
+)
 from app.routers.campaign_routes.chapter_routes import (
     ChapterCreateResponse,
     estimate_campaign_chapter,
@@ -194,6 +202,10 @@ __all__ = [
     "clear_campaign_gm_messages",
     "search_campaign_gm_mentions",
     "stream_campaign_gm_chat",
+    "confirm_campaign_gm_movement_proposal",
+    "update_campaign_gm_movement_proposal",
+    "confirm_campaign_gm_chapter_proposal",
+    "update_campaign_gm_chapter_proposal",
     "ChapterCreateResponse",
     "estimate_campaign_chapter",
     "create_campaign_chapter",

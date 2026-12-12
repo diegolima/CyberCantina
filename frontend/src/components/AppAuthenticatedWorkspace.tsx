@@ -361,6 +361,23 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           onRequestCloseChapter={(turn) => {
             shellModals.setChapterCreateTargetTurnId(turn.id);
           }}
+          dirtyChapterId={shellModals.dirtyChapterId}
+          pendingGmChapterLaunch={shellModals.pendingGmChapterLaunch}
+          onConsumeGmChapterLaunch={() =>
+            shellModals.setPendingGmChapterLaunch(null)
+          }
+          onChapterUpdated={(chapter) => {
+            setBundle((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    chapters: prev.chapters?.map((c) =>
+                      c.id === chapter.id ? chapter : c
+                    ),
+                  }
+                : prev
+            );
+          }}
           lazyTurns={lazyTurns}
           contextHealthRequest={shellModals.contextHealthRequest}
           memoryConfig={auth.appSettings?.memory_config}

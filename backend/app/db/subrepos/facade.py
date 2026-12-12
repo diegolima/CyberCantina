@@ -24,6 +24,8 @@ from app.schemas.chapter import (
     ChapterStatus,
 )
 from app.schemas.gm import (
+    GmChapterChangeItem,
+    GmChapterProposal,
     GmChatMessage,
     GmCodexProposal,
     GmCodexProposalStatus,
@@ -267,6 +269,7 @@ class ComposedRepoFacade:
         sources: list[GmSourceRef],
         assistant_proposals: list[GmCodexProposal] | None = None,
         assistant_movement_proposals: list[GmMovementProposal] | None = None,
+        assistant_chapter_proposals: list[GmChapterProposal] | None = None,
     ) -> tuple[GmChatMessage, GmChatMessage]:
         return self.gm_chat.append_gm_message_pair(
             campaign_id,
@@ -277,6 +280,7 @@ class ComposedRepoFacade:
             sources,
             assistant_proposals=assistant_proposals,
             assistant_movement_proposals=assistant_movement_proposals,
+            assistant_chapter_proposals=assistant_chapter_proposals,
         )
 
     def attach_gm_message_proposal(
@@ -335,6 +339,36 @@ class ComposedRepoFacade:
             status,
             valid_turn_ids=valid_turn_ids,
             final_draft=final_draft,
+            expected_status=expected_status,
+        )
+
+    def get_gm_chapter_proposal(
+        self,
+        campaign_id: str,
+        proposal_id: str,
+        *,
+        valid_turn_ids: set[str] | list[str] | None = None,
+    ) -> tuple[str, GmChapterProposal] | None:
+        return self.gm_chat.get_gm_chapter_proposal(
+            campaign_id, proposal_id, valid_turn_ids=valid_turn_ids
+        )
+
+    def update_gm_chapter_proposal_status(
+        self,
+        campaign_id: str,
+        proposal_id: str,
+        status: GmCodexProposalStatus,
+        *,
+        valid_turn_ids: set[str] | list[str] | None = None,
+        final_changes: list[GmChapterChangeItem] | None = None,
+        expected_status: GmCodexProposalStatus | None = None,
+    ) -> GmChapterProposal | None:
+        return self.gm_chat.update_gm_chapter_proposal_status(
+            campaign_id,
+            proposal_id,
+            status,
+            valid_turn_ids=valid_turn_ids,
+            final_changes=final_changes,
             expected_status=expected_status,
         )
 

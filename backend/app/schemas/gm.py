@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.schemas.chapter import CampaignChapterRecord
 from app.schemas.party import (
     AppointmentEntry,
     DEFAULT_DWELL_MINUTES,
@@ -16,6 +17,7 @@ from app.schemas.party import (
     RouteStop,
     RoutineEntry,
 )
+from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import (
     MAX_LORE_EVENT_TIMESTAMP_LENGTH,
     WorldLoreCategory,
@@ -26,10 +28,12 @@ from app.schemas.world import (
 )
 
 GmModelRole = Literal["primary", "clerk"]
-GmMentionKind = Literal["character", "persona", "lore", "location", "container", "turn", "mechanic"]
-GmMentionCategory = Literal["characters", "lore", "locations", "containers", "turns", "mechanics"]
+GmModelOverride = Literal["default", "chapter"]
+GmMentionKind = Literal["character", "persona", "lore", "location", "container", "turn", "chapter", "mechanic"]
+GmMentionCategory = Literal["characters", "lore", "locations", "containers", "turns", "chapters", "mechanics"]
 GmCodexProposalStatus = Literal["pending", "confirmed", "cancelled"]
 GmMovementPlanAction = Literal["set", "clear", "clear_route", "clear_routine", "clear_appointments"]
+GmChapterChangeField = Literal["title", "summary", "prose_hunk", "novel_prose_replace"]
 
 _CODEX_REASONING_TAGS = ("think", "thought", "reasoning", "scratchpad")
 
@@ -384,6 +388,60 @@ class GmMovementProposalConfirmRequest(BaseModel):
     draft: GmMovementPlanProposalDraft | None = None
 
 
+class GmChapterProseEditInput(BaseModel):
+    """Targeted search-and-replace hunk proposed for chapter novel prose."""
+
+    old_text: str = Field(..., min_length=1)
+    new_text: str = ""
+    rationale: str = Field(default="", max_length=300)
+
+
+class GmChapterChangeItem(BaseModel):
+    """Single selectable and inline-editable item inside a chapter update proposal."""
+
+    change_id: str
+    field: GmChapterChangeField
+    label: str
+    before_text: str = ""
+    after_text: str = ""
+    context_before: str = ""
+    context_after: str = ""
+    rationale: str = ""
+    applied: bool = False
+
+
+class GmChapterProposal(BaseModel):
+    """Non-mutating chapter update diff card staged by Campaign Neuromancer."""
+
+    id: str
+    status: GmCodexProposalStatus = "pending"
+    chapter_id: str
+    chapter_number: int = 1
+    chapter_title: str = ""
+    start_turn_depth: int = 0
+    end_turn_depth: int = 0
+    snapshot_hash: str
+    rationale: str = ""
+    changes: list[GmChapterChangeItem] = Field(default_factory=list)
+    created_at: str = ""
+
+
+class GmChapterProposalConfirmRequest(BaseModel):
+    """Request payload for `POST /api/campaigns/{id}/gm/chapter-proposals/{proposal_id}/confirm`."""
+
+    proposal_message_id: str | None = Field(default=None, max_length=128)
+    selected_change_ids: list[str] = Field(default_factory=list, min_length=1, max_length=20)
+    edited_values: dict[str, str] = Field(default_factory=dict)
+
+
+class GmChapterProposalConfirmResponse(BaseModel):
+    """Confirmed chapter update response carrying slimmed bundle plus full updated chapter."""
+
+    bundle: CampaignStateBundle
+    proposal: GmChapterProposal
+    chapter: CampaignChapterRecord
+
+
 class GmChatMessage(BaseModel):
     """Persisted out-of-character GM Talk message anchored to a timeline branch."""
 
@@ -396,6 +454,7 @@ class GmChatMessage(BaseModel):
     sources: list[GmSourceRef] = Field(default_factory=list)
     proposals: list[GmCodexProposal] = Field(default_factory=list)
     movement_proposals: list[GmMovementProposal] = Field(default_factory=list)
+    chapter_proposals: list[GmChapterProposal] = Field(default_factory=list)
     created_at: str
 
 
@@ -404,6 +463,7 @@ class GmChatRequest(BaseModel):
 
     message: str = Field(..., min_length=1, max_length=8000)
     mentions: list[GmMentionRef] = Field(default_factory=list, max_length=10)
+    model_override: GmModelOverride = "default"
 
     @field_validator("message")
     @classmethod
@@ -424,6 +484,10 @@ class GmMessagesResponse(BaseModel):
     gm_temperature: float = 0.5
     gm_max_tokens: int = 1024
     gm_tools_enabled: bool = False
+    chapter_model_available: bool = False
+    chapter_model_name: str = ""
+    chapter_model_context_size: int | None = None
+    chapter_model_warning: str | None = None
 
 
 class GmMentionsResponse(BaseModel):

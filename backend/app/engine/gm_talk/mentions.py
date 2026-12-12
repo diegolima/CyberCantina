@@ -215,6 +215,55 @@ def _collect_turn_mentions(
         acc.add(cand, extra_search=f"{turn.user_message} {turn.raw_prose} {turn.user_note or ''}")
 
 
+def _parse_chapter_number_query(q: str) -> str | None:
+    """Extract numeric chapter query if user typed e.g. '2', 'chapter 2', 'ch2', or 'ch 2'."""
+    cleaned = q.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned.isdigit():
+        return cleaned
+    for prefix in ("chapter ", "chapter", "ch ", "ch"):
+        if cleaned.startswith(prefix):
+            rest = cleaned[len(prefix) :].strip()
+            if rest.isdigit():
+                return rest
+    return None
+
+
+def _collect_chapter_mentions(
+    acc: _MentionSearchAccumulator,
+    bundle: CampaignStateBundle,
+    chapter_digits: str | None,
+) -> None:
+    for ch in bundle.chapters or []:
+        ch_num = str(ch.chapter_number)
+        title = (ch.title or "").strip() or f"Chapter {ch.chapter_number}"
+        summary_snippet = _collapse_inline(ch.summary or "", 56)
+        subtitle = f"{title} — {summary_snippet}" if summary_snippet and title != summary_snippet else title
+        badge = f"Turns #{ch.start_turn_depth}–#{ch.end_turn_depth}"
+        if ch.status != "ready":
+            badge = f"{badge} · {ch.status}"
+        cand = GmMentionCandidate(
+            kind="chapter",
+            category="chapters",
+            id=ch.id,
+            label=f"Chapter {ch.chapter_number}",
+            subtitle=_collapse_inline(subtitle, 72),
+            badge=badge,
+        )
+        if not acc.ql:
+            acc.add(cand)
+            continue
+        if chapter_digits is not None:
+            if ch_num == chapter_digits:
+                acc.add_exact(1, cand)
+                continue
+            if ch_num.startswith(chapter_digits):
+                acc.add_exact(8, cand)
+                continue
+        acc.add(cand, extra_search=f"{ch.title} {ch.summary} chapter {ch.chapter_number}")
+
+
 def _collect_mechanics_mentions(
     acc: _MentionSearchAccumulator,
     category: GmMentionCategory | None,
@@ -319,6 +368,7 @@ def search_gm_mentions(
     vis = _compute_branch_visibility(bundle)
     ql = (q or "").strip().lower()
     turn_digits = _parse_turn_number_query(ql) if ql else None
+    chapter_digits = _parse_chapter_number_query(ql) if ql else None
 
     player_party = get_player_party(bundle.current_world_snapshot.parties or [])
     party_ids = set(player_party.member_ids) if player_party else set()
@@ -330,6 +380,8 @@ def search_gm_mentions(
     _collect_lore_and_spatial_mentions(acc, vis, bundle, category)
     if category in (None, "turns"):
         _collect_turn_mentions(acc, bundle, turn_digits)
+    if category in (None, "chapters"):
+        _collect_chapter_mentions(acc, bundle, chapter_digits)
     _collect_mechanics_mentions(acc, category)
 
     acc.scored.sort(key=lambda item: (item[0], item[1]))

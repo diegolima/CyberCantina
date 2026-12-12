@@ -49,6 +49,12 @@ export const GM_MENTION_CATEGORIES: readonly GmMentionCategorySpec[] =
       prefix: "@turns:",
     },
     {
+      id: "chapters",
+      label: "Chapters",
+      description: "Reference closed novel chapters on the active branch",
+      prefix: "@chapters:",
+    },
+    {
       id: "mechanics",
       label: "Mechanics",
       description: "CyberCantina rules, CARE, d20, travel & memory",
@@ -65,7 +71,7 @@ export interface GmMentionTrigger {
 }
 
 const CATEGORY_PREFIX_RE =
-  /^(characters|lore|locations|containers|turns|mechanics):([\s\S]*)$/i;
+  /^(characters|lore|locations|containers|turns|chapters|mechanics):([\s\S]*)$/i;
 
 function isWordBoundaryBeforeAt(ch: string | undefined): boolean {
   if (!ch) return true;

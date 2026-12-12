@@ -21,13 +21,14 @@ from app.schemas.chapter import (
     ChapterLengthPreset,
     ChapterMetadataLLMOutput,
     ChapterPovMode,
+    ChapterTagStreamFilter,
+    strip_chapter_reasoning_tags,
 )
 from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
 from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.engine.chapter_novelizer")
 
-_HIDDEN_BLOCK_TAGS = ("think", "thought", "reasoning", "scratchpad", "cognition")
 _CHARS_PER_TOKEN = 4
 _DEFAULT_PROMPT_OVERHEAD_TOKENS = 480
 _CONTINUITY_TAIL_CHARS = 1200
@@ -38,91 +39,6 @@ def estimate_text_tokens(text: str) -> int:
     if not text:
         return 0
     return max(1, (len(text) + _CHARS_PER_TOKEN - 1) // _CHARS_PER_TOKEN)
-
-
-class ChapterTagStreamFilter:
-    """Linear `.find()`-based incremental filter stripping reasoning and `<cognition>` blocks during SSE streaming."""
-
-    def __init__(self) -> None:
-        self._buf = ""
-        self._active_tag: str | None = None
-
-    def feed(self, delta: str) -> str:
-        """Consume a streamed chunk and return visible literary prose."""
-        if not delta:
-            return ""
-        self._buf += delta
-        emitted: list[str] = []
-
-        while self._buf:
-            lower = self._buf.lower()
-            if self._active_tag is not None:
-                close_tok = f"</{self._active_tag}>"
-                close_idx = lower.find(close_tok)
-                if close_idx != -1:
-                    self._buf = self._buf[close_idx + len(close_tok) :]
-                    self._active_tag = None
-                    continue
-                keep = len(close_tok)
-                if len(self._buf) > keep:
-                    self._buf = self._buf[-keep:]
-                break
-
-            lt = lower.find("<")
-            if lt == -1:
-                emitted.append(self._buf)
-                self._buf = ""
-                break
-            if lt > 0:
-                emitted.append(self._buf[:lt])
-                self._buf = self._buf[lt:]
-                lower = self._buf.lower()
-
-            maybe_prefix = False
-            matched_tag: str | None = None
-            open_end = -1
-            for tag in _HIDDEN_BLOCK_TAGS:
-                open_prefix = f"<{tag}"
-                if len(self._buf) < len(open_prefix):
-                    if open_prefix.startswith(lower):
-                        maybe_prefix = True
-                elif lower.startswith(open_prefix):
-                    if len(self._buf) == len(open_prefix):
-                        maybe_prefix = True
-                    elif self._buf[len(open_prefix)] in (">", " ", "\t", "\n", "\r"):
-                        gt = self._buf.find(">", len(open_prefix))
-                        if gt == -1:
-                            maybe_prefix = True
-                        else:
-                            matched_tag = tag
-                            open_end = gt + 1
-                            break
-
-            if matched_tag is not None:
-                self._active_tag = matched_tag
-                self._buf = self._buf[open_end:]
-                continue
-            if maybe_prefix:
-                break
-            emitted.append("<")
-            self._buf = self._buf[1:]
-
-        return "".join(emitted)
-
-    def flush(self) -> str:
-        """Flush remaining safe tail after stream ends."""
-        if self._active_tag is not None:
-            self._buf = ""
-            return ""
-        rest = self._buf
-        self._buf = ""
-        return rest
-
-
-def strip_chapter_reasoning_tags(text: str) -> str:
-    """Deterministically remove `<think>`/`<thought>`/`<reasoning>`/`<scratchpad>`/`<cognition>` blocks."""
-    flt = ChapterTagStreamFilter()
-    return (flt.feed(text) + flt.flush()).strip()
 
 
 def _clean_user_turn_message(msg: str) -> tuple[str, bool]:

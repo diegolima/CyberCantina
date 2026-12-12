@@ -1,3 +1,4 @@
+import type { CampaignChapterRecord } from "./chapter";
 import type {
   AppointmentEntry,
   MovementPlanMode,
@@ -8,6 +9,7 @@ import type { CampaignStateBundle } from "./turn";
 import type { WorldLoreCategory, WorldLoreNodeDraft } from "./world";
 
 export type GmModelRole = "primary" | "clerk";
+export type GmModelOverride = "default" | "chapter";
 
 export type GmCodexProposalStatus = "pending" | "confirmed" | "cancelled";
 
@@ -18,6 +20,7 @@ export type GmMentionKind =
   | "location"
   | "container"
   | "turn"
+  | "chapter"
   | "mechanic";
 
 export type GmMentionCategory =
@@ -26,6 +29,7 @@ export type GmMentionCategory =
   | "locations"
   | "containers"
   | "turns"
+  | "chapters"
   | "mechanics";
 
 export interface GmMentionRef {
@@ -127,6 +131,68 @@ export interface GmStreamMovementProposalEvent {
   proposal: GmMovementProposal;
 }
 
+export type GmChapterChangeField =
+  | "title"
+  | "summary"
+  | "prose_hunk"
+  | "novel_prose_replace";
+
+export interface GmChapterChangeItem {
+  change_id: string;
+  field: GmChapterChangeField;
+  label: string;
+  before_text: string;
+  after_text: string;
+  context_before?: string;
+  context_after?: string;
+  rationale?: string;
+  applied?: boolean;
+}
+
+export interface GmChapterProposal {
+  id: string;
+  status: GmCodexProposalStatus;
+  chapter_id: string;
+  chapter_number: number;
+  chapter_title: string;
+  start_turn_depth: number;
+  end_turn_depth: number;
+  snapshot_hash: string;
+  rationale?: string;
+  changes: GmChapterChangeItem[];
+  created_at: string;
+}
+
+export interface GmChapterProposalConfirmPayload {
+  proposal_message_id?: string | null;
+  selected_change_ids: string[];
+  edited_values?: Record<string, string>;
+}
+
+export interface GmChapterProposalConfirmResponse {
+  bundle: CampaignStateBundle;
+  proposal: GmChapterProposal;
+  chapter: CampaignChapterRecord;
+}
+
+export interface GmStreamChapterProposalEvent {
+  message_id: string;
+  proposal: GmChapterProposal;
+}
+
+export interface GmStreamChapterModelHintEvent {
+  message_id?: string;
+  model_name: string;
+  context_size?: number | null;
+}
+
+export interface PendingGmChapterLaunch {
+  chapterId: string;
+  chapterNumber: number;
+  title: string;
+  nonce: number;
+}
+
 export interface CampaignWorldLoreEntryUpsertResponse {
   bundle: CampaignStateBundle;
   saved_lore_id: string;
@@ -143,6 +209,7 @@ export interface GmChatMessage {
   sources: GmSourceRef[];
   proposals?: GmCodexProposal[];
   movement_proposals?: GmMovementProposal[];
+  chapter_proposals?: GmChapterProposal[];
   created_at: string;
 }
 
@@ -154,6 +221,10 @@ export interface GmMessagesResponse {
   gm_temperature: number;
   gm_max_tokens: number;
   gm_tools_enabled?: boolean;
+  chapter_model_available?: boolean;
+  chapter_model_name?: string;
+  chapter_model_context_size?: number | null;
+  chapter_model_warning?: string | null;
 }
 
 export interface GmMentionsResponse {
@@ -164,6 +235,7 @@ export interface GmStreamMetaEvent {
   unlock_lore: boolean;
   model_role: GmModelRole;
   model: string;
+  model_override?: GmModelOverride;
   temperature: number;
   max_tokens: number;
   tools_enabled?: boolean;
@@ -179,6 +251,7 @@ export interface GmStreamToolStatusEvent {
 
 export interface GmStreamNoticeEvent {
   detail: string;
+  code?: string;
 }
 
 export interface GmStreamDoneEvent {

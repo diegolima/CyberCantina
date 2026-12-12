@@ -1,14 +1,20 @@
 import type {
   CampaignWorldLoreEntryUpsertResponse,
+  GmChapterProposal,
+  GmChapterProposalConfirmPayload,
+  GmChapterProposalConfirmResponse,
   GmCodexDraftResponse,
   GmCodexProposal,
   GmMentionCategory,
   GmMentionRef,
   GmMentionsResponse,
   GmMessagesResponse,
+  GmModelOverride,
   GmMovementProposal,
   GmMovementProposalConfirmPayload,
   GmMovementProposalConfirmResponse,
+  GmStreamChapterModelHintEvent,
+  GmStreamChapterProposalEvent,
   GmStreamCodexProposalEvent,
   GmStreamDoneEvent,
   GmStreamMetaEvent,
@@ -28,10 +34,12 @@ import {
 export interface GmStreamCallbacks {
   onMeta?: (meta: GmStreamMetaEvent) => void;
   onToolStatus?: (status: GmStreamToolStatusEvent) => void;
-  onNotice?: (detail: string) => void;
+  onNotice?: (detail: string, code?: string) => void;
   onToken?: (delta: string) => void;
   onCodexProposal?: (event: GmStreamCodexProposalEvent) => void;
   onMovementProposal?: (event: GmStreamMovementProposalEvent) => void;
+  onChapterProposal?: (event: GmStreamChapterProposalEvent) => void;
+  onChapterModelHint?: (event: GmStreamChapterModelHintEvent) => void;
   onDone?: (data: GmStreamDoneEvent) => void;
   onError?: (detail: string) => void;
 }
@@ -70,7 +78,11 @@ export const gmApi = {
 
   streamGmChat: async (
     campaignId: string,
-    payload: { message: string; mentions: GmMentionRef[] },
+    payload: {
+      message: string;
+      mentions: GmMentionRef[];
+      model_override?: GmModelOverride;
+    },
     callbacks: GmStreamCallbacks,
     signal?: AbortSignal
   ): Promise<void> => {
@@ -131,17 +143,29 @@ export const gmApi = {
           case "tool_status":
             callbacks.onToolStatus?.(parsed as GmStreamToolStatusEvent);
             break;
-          case "notice":
-            if (typeof (parsed as GmStreamNoticeEvent)?.detail === "string") {
-              callbacks.onNotice?.((parsed as GmStreamNoticeEvent).detail);
+          case "notice": {
+            const noticeEv = parsed as GmStreamNoticeEvent;
+            if (typeof noticeEv?.detail === "string") {
+              callbacks.onNotice?.(noticeEv.detail, noticeEv.code);
             }
             break;
+          }
           case "codex_proposal":
             callbacks.onCodexProposal?.(parsed as GmStreamCodexProposalEvent);
             break;
           case "movement_proposal":
             callbacks.onMovementProposal?.(
               parsed as GmStreamMovementProposalEvent
+            );
+            break;
+          case "chapter_proposal":
+            callbacks.onChapterProposal?.(
+              parsed as GmStreamChapterProposalEvent
+            );
+            break;
+          case "chapter_model_hint":
+            callbacks.onChapterModelHint?.(
+              parsed as GmStreamChapterModelHintEvent
             );
             break;
           case "done":
@@ -219,6 +243,32 @@ export const gmApi = {
       `${API_BASE}/campaigns/${encodeURIComponent(
         campaignId
       )}/gm/movement-proposals/${encodeURIComponent(proposalId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "cancelled" }),
+      }
+    ),
+
+  confirmGmChapterProposal: (
+    campaignId: string,
+    proposalId: string,
+    payload: GmChapterProposalConfirmPayload
+  ) =>
+    fetchJson<GmChapterProposalConfirmResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/chapter-proposals/${encodeURIComponent(proposalId)}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  cancelGmChapterProposal: (campaignId: string, proposalId: string) =>
+    fetchJson<{ proposal: GmChapterProposal }>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/chapter-proposals/${encodeURIComponent(proposalId)}`,
       {
         method: "PATCH",
         body: JSON.stringify({ status: "cancelled" }),

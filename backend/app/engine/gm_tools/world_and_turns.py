@@ -31,6 +31,7 @@ from app.engine.gm_tools.definitions import (
 )
 from app.engine.movement import mask_movement_plan_for_player
 from app.schemas.gm import (
+    GmChapterProposal,
     GmCodexProposal,
     GmMovementProposal,
     GmSourceRef,
@@ -39,7 +40,8 @@ from app.schemas.gm import (
 from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import LoreNode, WorldLoreNodeDraft
 
-ToolResult = tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | GmMovementProposal | None]
+ToolProposal = GmCodexProposal | GmMovementProposal | GmChapterProposal
+ToolResult = tuple[dict[str, Any], list[GmSourceRef], ToolProposal | None]
 
 
 async def _tool_search_world_codex(
@@ -219,6 +221,7 @@ def _tool_get_campaign_turns(
         start_t, end_t = end_t, start_t
     if end_t - start_t > 5:
         end_t = start_t + 5
+    max_turn_chars = 8000 if (end_t - start_t) <= 1 else 2200
     turns_out = []
     for turn in bundle.active_branch_turns:
         if start_t <= turn.depth_index <= end_t:
@@ -227,7 +230,7 @@ def _tool_get_campaign_turns(
                     "turn_number": turn.depth_index,
                     "turn_id": turn.id,
                     "detail": _format_turn_prose_snippet(
-                        turn, include_cognition=vis.unlock_lore, max_chars=1400
+                        turn, include_cognition=vis.unlock_lore, max_chars=max_turn_chars
                     ),
                 }
             )
@@ -429,7 +432,7 @@ def _tool_propose_world_lore_entry(
     base_world_ids: set[str],
     visible_world_nodes: list[LoreNode],
     args: dict[str, Any],
-    emitted_proposals: list[GmCodexProposal | GmMovementProposal],
+    emitted_proposals: list[ToolProposal],
 ) -> ToolResult:
     sources: list[GmSourceRef] = []
     max_props = int(_facade_attr("MAX_GM_PROPOSALS_PER_TURN", MAX_GM_PROPOSALS_PER_TURN))

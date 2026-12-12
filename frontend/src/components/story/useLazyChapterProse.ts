@@ -3,6 +3,34 @@ import { api, triggerDownload } from "../../api";
 import type { CampaignChapterRecord } from "../../types";
 import { formatCampaignStoryMarkdown } from "./chapterHelpers";
 
+export interface CachedChapterProseEntry {
+  updatedAt: string;
+  prose: string;
+}
+
+/**
+ * Resolve fresh chapter prose while invalidating stale cache entries whose `updatedAt`
+ * no longer matches `selectedChapter.updated_at`.
+ */
+export function resolveCachedChapterProse(
+  selectedChapter: CampaignChapterRecord | null,
+  cacheById: Record<string, CachedChapterProseEntry>
+): { cachedProse: string | undefined; resolvedProse: string } {
+  if (!selectedChapter) {
+    return { cachedProse: undefined, resolvedProse: "" };
+  }
+  const entry = cacheById[selectedChapter.id];
+  const validCached =
+    entry && entry.updatedAt === selectedChapter.updated_at
+      ? entry.prose
+      : undefined;
+  const resolvedProse =
+    selectedChapter.prose_loaded !== false
+      ? selectedChapter.novel_prose
+      : (validCached ?? selectedChapter.novel_prose);
+  return { cachedProse: validCached, resolvedProse };
+}
+
 export interface UseLazyChapterProseParams {
   campaignId: string;
   campaignName: string;
@@ -23,15 +51,15 @@ export function useLazyChapterProse({
   selectedChapter,
   onError,
 }: UseLazyChapterProseParams) {
-  const [proseCacheById, setProseCacheById] = useState<Record<string, string>>({});
+  const [proseCacheById, setProseCacheById] = useState<
+    Record<string, CachedChapterProseEntry>
+  >({});
   const [isLoadingProse, setIsLoadingProse] = useState(false);
   const [proseLoadError, setProseLoadError] = useState<string | null>(null);
   const [isExportingMarkdown, setIsExportingMarkdown] = useState(false);
   const [retrySeq, setRetrySeq] = useState(0);
 
   const exportControllerRef = useRef<AbortController | null>(null);
-  const proseCacheRef = useRef(proseCacheById);
-  proseCacheRef.current = proseCacheById;
 
   useEffect(() => {
     setProseCacheById({});
@@ -45,23 +73,32 @@ export function useLazyChapterProse({
     };
   }, []);
 
-  const seedChapterProse = useCallback((chapterId: string, novelProse: string) => {
-    setProseCacheById((prev) => ({ ...prev, [chapterId]: novelProse }));
-  }, []);
+  const seedChapterProse = useCallback(
+    (chapterId: string, novelProse: string, updatedAt?: string) => {
+      const targetUpdatedAt =
+        updatedAt ??
+        chapters.find((c) => c.id === chapterId)?.updated_at ??
+        "";
+      setProseCacheById((prev) => ({
+        ...prev,
+        [chapterId]: { updatedAt: targetUpdatedAt, prose: novelProse },
+      }));
+    },
+    [chapters]
+  );
 
   const selectedId = selectedChapter?.id ?? null;
+  const selectedUpdatedAt = selectedChapter?.updated_at ?? "";
   const selectedHasProse = Boolean(selectedChapter?.has_prose);
   const selectedProseLoaded = selectedChapter?.prose_loaded;
-  const cachedForSelected =
-    selectedId !== null && selectedId in proseCacheById
-      ? proseCacheById[selectedId]
-      : undefined;
+  const { cachedProse: cachedForSelected, resolvedProse } =
+    resolveCachedChapterProse(selectedChapter, proseCacheById);
 
   const isProsePendingLoad = Boolean(
     selectedId &&
       selectedHasProse &&
       selectedProseLoaded === false &&
-      cachedForSelected === undefined,
+      cachedForSelected === undefined
   );
 
   useEffect(() => {
@@ -84,7 +121,10 @@ export function useLazyChapterProse({
       .getCampaignChapter(campaignId, selectedId, ctrl.signal)
       .then((ch) => {
         if (ctrl.signal.aborted) return;
-        setProseCacheById((prev) => ({ ...prev, [selectedId]: ch.novel_prose }));
+        setProseCacheById((prev) => ({
+          ...prev,
+          [selectedId]: { updatedAt: ch.updated_at || selectedUpdatedAt, prose: ch.novel_prose },
+        }));
       })
       .catch((err) => {
         if (ctrl.signal.aborted) return;
@@ -99,15 +139,19 @@ export function useLazyChapterProse({
     return () => {
       ctrl.abort();
     };
-  }, [campaignId, selectedId, selectedHasProse, selectedProseLoaded, cachedForSelected, retrySeq]);
+  }, [
+    campaignId,
+    selectedId,
+    selectedUpdatedAt,
+    selectedHasProse,
+    selectedProseLoaded,
+    cachedForSelected,
+    retrySeq,
+  ]);
 
   const retryLoadProse = useCallback(() => {
     setRetrySeq((n) => n + 1);
   }, []);
-
-  const resolvedProse = selectedChapter
-    ? (cachedForSelected !== undefined ? cachedForSelected : selectedChapter.novel_prose)
-    : "";
 
   const handleExportMarkdown = useCallback(async () => {
     if (!chapters.length) return;
@@ -120,9 +164,14 @@ export function useLazyChapterProse({
       const needsServerExport =
         isSlimBundle || chapters.some((c) => c.prose_loaded === false);
       if (needsServerExport) {
-        const res = await api.exportCampaignChaptersMarkdown(campaignId, ctrl.signal);
+        const res = await api.exportCampaignChaptersMarkdown(
+          campaignId,
+          ctrl.signal
+        );
         if (ctrl.signal.aborted) return;
-        const blob = new Blob([res.markdown], { type: "text/markdown;charset=utf-8" });
+        const blob = new Blob([res.markdown], {
+          type: "text/markdown;charset=utf-8",
+        });
         triggerDownload(blob, res.filename);
       } else {
         const md = formatCampaignStoryMarkdown(campaignName, chapters);

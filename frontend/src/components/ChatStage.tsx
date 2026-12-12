@@ -75,6 +75,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   onOpenMechanicsHelp,
   onOpenChapterInStory,
   onRequestCloseChapter,
+  dirtyChapterId = null,
+  pendingGmChapterLaunch = null,
+  onConsumeGmChapterLaunch,
+  onChapterUpdated,
   lazyTurns,
   contextHealthRequest = null,
   memoryConfig,
@@ -186,7 +190,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     unlockLore: gmUnlockLore,
     isCampaignStreaming: isBusy,
     textareaRef,
+    dirtyChapterId,
     onCampaignBundleChange,
+    onChapterUpdated,
   });
 
   const effectiveWandParentId = editingTurn
@@ -305,6 +311,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setInspectedTelemetryTurnId,
     setContextHealthInitialTab,
     contextHealthRequest,
+    pendingGmChapterLaunch,
+    onConsumeGmChapterLaunch,
     gmTalk,
     gmDrawerRef,
     composerBarRef,

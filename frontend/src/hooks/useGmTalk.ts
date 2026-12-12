@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gmApi } from "../api/gm";
 import type {
-  CampaignStateBundle,
+  GmChapterProposal,
   GmChatMessage,
-  GmCodexProposal,
   GmMentionCandidate,
   GmMentionCategory,
   GmMentionRef,
-  GmModelRole,
-  GmMovementPlanProposalDraft,
+  GmModelOverride,
   GmMovementProposal,
   GmSourceRef,
-  WorldLoreNodeDraft,
 } from "../types";
+import type {
+  GmModelMeta,
+  UseGmTalkOptions,
+  UseGmTalkReturn,
+} from "./gmTalkTypes";
+import { useGmChapterModelSwitch } from "./useGmChapterModelSwitch";
+import { useGmChapterProposals } from "./useGmChapterProposals";
+import { useGmCodexProposals } from "./useGmCodexProposals";
+import { useGmMovementProposals } from "./useGmMovementProposals";
 import { formatGmStreamError } from "../utils/gmErrorHelpers";
 import {
   applyCategoryDrilldown,
@@ -23,94 +29,16 @@ import {
   removePinnedMentionFromDraft,
   shouldPopCategoryToBrowse,
   syncPinnedMentionsWithText,
-  type GmMentionTrigger,
 } from "../utils/gmMentions";
 
 const MINIMIZE_ANIMATION_MS = 190;
 
-export interface UseGmTalkOptions {
-  campaignId: string;
-  activeLeafTurnId: string | null;
-  unlockLore: boolean;
-  isCampaignStreaming: boolean;
-  textareaRef: React.RefObject<HTMLTextAreaElement>;
-  onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
-}
-
-export interface GmModelMeta {
-  role: GmModelRole;
-  modelName: string;
-  temperature: number;
-  maxTokens: number;
-  toolsEnabled?: boolean;
-}
-
-export interface UseGmTalkReturn {
-  isOpen: boolean;
-  isClosing: boolean;
-  isExpanded: boolean;
-  isModeActive: boolean;
-  messages: GmChatMessage[];
-  isLoading: boolean;
-  isStreaming: boolean;
-  streamingText: string;
-  streamingSources: GmSourceRef[];
-  toolStatus: string | null;
-  toolNotice: string | null;
-  error: string | null;
-  clearConfirm: boolean;
-  isClearing: boolean;
-  copiedId: string | null;
-  expandedSources: Record<string, boolean>;
-  modelMeta: GmModelMeta | null;
-  draftingMessageId: string | null;
-  savingProposalId: string | null;
-  proposalErrors: Record<string, string>;
-  draftText: string;
-  pinnedMentions: GmMentionRef[];
-  mentionTrigger: GmMentionTrigger | null;
-  mentionPopoverOpen: boolean;
-  mentionItems: GmMentionCandidate[];
-  mentionLoading: boolean;
-  mentionSelectedIndex: number;
-  open: (initialMessage?: string | null) => void;
-  minimize: () => void;
-  toggle: () => void;
-  toggleExpanded: () => void;
-  dismissError: () => void;
-  dismissToolNotice: () => void;
-  setMentionSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
-  handleDraftChange: (nextText: string, cursorPos: number) => void;
-  handleDraftCursorChange: (cursorPos: number) => void;
-  handleSelectCategory: (category: GmMentionCategory) => void;
-  handleSelectCandidate: (candidate: GmMentionCandidate) => void;
-  handlePopCategoryToBrowse: () => boolean;
-  dismissMentionPopover: () => void;
-  handleRemovePinnedMention: (ref: GmMentionRef) => void;
-  insertAtTrigger: () => void;
-  sendMessage: (
-    overrideText?: string,
-    overrideMentions?: GmMentionRef[]
-  ) => Promise<void>;
-  stopStreaming: () => void;
-  handleClearChat: () => Promise<void>;
-  copyMessage: (id: string, content: string) => void;
-  toggleSources: (id: string) => void;
-  draftCodexEntry: (messageId: string) => Promise<void>;
-  confirmCodexProposal: (
-    messageId: string,
-    proposalId: string,
-    draft: WorldLoreNodeDraft,
-    replaceLoreId: string | null
-  ) => Promise<void>;
-  cancelCodexProposal: (messageId: string, proposalId: string) => Promise<void>;
-  confirmMovementProposal: (
-    messageId: string,
-    proposalId: string,
-    draft: GmMovementPlanProposalDraft
-  ) => Promise<void>;
-  cancelMovementProposal: (messageId: string, proposalId: string) => Promise<void>;
-}
+export type {
+  GmModelMeta,
+  PendingChapterSwitchMessage,
+  UseGmTalkOptions,
+  UseGmTalkReturn,
+} from "./gmTalkTypes";
 
 export function useGmTalk({
   campaignId,
@@ -118,7 +46,9 @@ export function useGmTalk({
   unlockLore,
   isCampaignStreaming,
   textareaRef,
+  dirtyChapterId,
   onCampaignBundleChange,
+  onChapterUpdated,
 }: UseGmTalkOptions): UseGmTalkReturn {
   const [isOpen, setIsOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -158,6 +88,31 @@ export function useGmTalk({
   const lastLoadedKeyRef = useRef<string | null>(null);
   const prevCampaignIdRef = useRef(campaignId);
   const isMountedRef = useRef(true);
+
+  const chapterModelSwitch = useGmChapterModelSwitch(campaignId, modelMeta);
+  const {
+    modelOverride,
+    pendingSwitchPrompt,
+    setPendingSwitchPrompt,
+    chapterModelHint,
+    setChapterModelHint,
+    toolsUnsupportedNotice,
+    setToolsUnsupportedNotice,
+    readOnlyChapterNotice,
+    setReadOnlyChapterNotice,
+    shouldPromptBeforeSend,
+    shouldShowPrePinPrompt,
+    maybeShowReadOnlyNotice,
+    acceptSwitchAndConsumePending,
+    declineSwitchAndConsumePending,
+    declineSwitchPrePin,
+    switchToChapterModel,
+    switchBackToDefaultModel,
+    resetForClearChat,
+  } = chapterModelSwitch;
+
+  const modelOverrideRef = useRef(modelOverride);
+  modelOverrideRef.current = modelOverride;
 
   const isModeActive = isOpen && !isClosing;
 
@@ -254,6 +209,11 @@ export function useGmTalk({
           temperature: res.gm_temperature,
           maxTokens: res.gm_max_tokens,
           toolsEnabled: Boolean(res.gm_tools_enabled),
+          modelOverride: modelOverrideRef.current,
+          chapterModelAvailable: Boolean(res.chapter_model_available),
+          chapterModelName: res.chapter_model_name ?? "",
+          chapterModelContextSize: res.chapter_model_context_size ?? null,
+          chapterModelWarning: res.chapter_model_warning ?? null,
         });
       })
       .catch((err) => {
@@ -359,13 +319,32 @@ export function useGmTalk({
   }, []);
 
   const sendMessage = useCallback(
-    async (overrideText?: string, overrideMentions?: GmMentionRef[]) => {
+    async (
+      overrideText?: string,
+      overrideMentions?: GmMentionRef[],
+      explicitOverride?: GmModelOverride
+    ) => {
       const text = (overrideText ?? draftText).trim();
       if (!text || isStreamingRef.current || isCampaignStreaming) return;
 
       const effectiveMentions = overrideMentions
         ? overrideMentions.slice(0, MAX_GM_PINNED_MENTIONS)
         : syncPinnedMentionsWithText(text, pinnedMentions);
+
+      if (
+        explicitOverride === undefined &&
+        shouldPromptBeforeSend(text, effectiveMentions)
+      ) {
+        setPendingSwitchPrompt({
+          text,
+          mentions: effectiveMentions,
+          clearDraftOnSend: overrideText === undefined,
+        });
+        return;
+      }
+
+      maybeShowReadOnlyNotice(text, effectiveMentions);
+      const activeOverride = explicitOverride ?? modelOverride;
 
       if (overrideText === undefined) {
         setDraftText("");
@@ -375,6 +354,8 @@ export function useGmTalk({
       setMentionDismissed(false);
       setError(null);
       setToolNotice(null);
+      setToolsUnsupportedNotice(null);
+      setChapterModelHint(null);
       setToolStatus(null);
       setClearConfirm(false);
 
@@ -400,22 +381,32 @@ export function useGmTalk({
       const controller = new AbortController();
       streamAbortRef.current = controller;
       const streamedMovementProposals: GmMovementProposal[] = [];
+      const streamedChapterProposals: GmChapterProposal[] = [];
 
       try {
         let receivedDone = false;
         await gmApi.streamGmChat(
           campaignId,
-          { message: text, mentions: effectiveMentions },
+          {
+            message: text,
+            mentions: effectiveMentions,
+            model_override: activeOverride,
+          },
           {
             onMeta: (meta) => {
               if (!isMountedRef.current) return;
-              setModelMeta({
+              setModelMeta((prev) => ({
                 role: meta.model_role,
                 modelName: meta.model,
                 temperature: meta.temperature,
                 maxTokens: meta.max_tokens,
                 toolsEnabled: Boolean(meta.tools_enabled),
-              });
+                modelOverride: meta.model_override ?? activeOverride,
+                chapterModelAvailable: prev?.chapterModelAvailable,
+                chapterModelName: prev?.chapterModelName,
+                chapterModelContextSize: prev?.chapterModelContextSize,
+                chapterModelWarning: prev?.chapterModelWarning,
+              }));
               const mergedSources: GmSourceRef[] = [
                 ...(meta.pinned_mentions || []),
                 ...(meta.retrieved_sources || []),
@@ -426,9 +417,13 @@ export function useGmTalk({
               if (!isMountedRef.current) return;
               setToolStatus(status.phase === "running" ? status.label : null);
             },
-            onNotice: (detail) => {
+            onNotice: (detail, code) => {
               if (!isMountedRef.current) return;
-              setToolNotice(detail);
+              if (code === "chapter_model_tools_unsupported") {
+                setToolsUnsupportedNotice(detail);
+              } else {
+                setToolNotice(detail);
+              }
             },
             onToken: (delta) => {
               if (!isMountedRef.current) return;
@@ -440,6 +435,18 @@ export function useGmTalk({
               if (!isMountedRef.current) return;
               if (ev?.proposal) {
                 streamedMovementProposals.push(ev.proposal);
+              }
+            },
+            onChapterProposal: (ev) => {
+              if (!isMountedRef.current) return;
+              if (ev?.proposal) {
+                streamedChapterProposals.push(ev.proposal);
+              }
+            },
+            onChapterModelHint: (ev) => {
+              if (!isMountedRef.current) return;
+              if (ev?.model_name) {
+                setChapterModelHint(ev);
               }
             },
             onDone: (done) => {
@@ -463,7 +470,11 @@ export function useGmTalk({
 
         if (!receivedDone && !controller.signal.aborted && isMountedRef.current) {
           const partial = streamingTextRef.current.trim();
-          if (partial || streamedMovementProposals.length > 0) {
+          if (
+            partial ||
+            streamedMovementProposals.length > 0 ||
+            streamedChapterProposals.length > 0
+          ) {
             setMessages((prev) => [
               ...prev,
               {
@@ -476,6 +487,7 @@ export function useGmTalk({
                 sources: [],
                 proposals: [],
                 movement_proposals: streamedMovementProposals,
+                chapter_proposals: streamedChapterProposals,
                 created_at: new Date().toISOString(),
               },
             ]);
@@ -500,7 +512,19 @@ export function useGmTalk({
         }
       }
     },
-    [activeLeafTurnId, campaignId, draftText, isCampaignStreaming, pinnedMentions]
+    [
+      activeLeafTurnId,
+      campaignId,
+      draftText,
+      isCampaignStreaming,
+      maybeShowReadOnlyNotice,
+      modelOverride,
+      pinnedMentions,
+      setChapterModelHint,
+      setPendingSwitchPrompt,
+      setToolsUnsupportedNotice,
+      shouldPromptBeforeSend,
+    ]
   );
 
   const open = useCallback(
@@ -521,6 +545,63 @@ export function useGmTalk({
     },
     [focusTextareaAt, sendMessage]
   );
+
+  const openWithChapter = useCallback(
+    (chapter: { id: string; chapter_number: number; title?: string }) => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      setIsOpen(true);
+      setMentionDismissed(false);
+
+      const label = `Chapter ${chapter.chapter_number}`;
+      const ref: GmMentionRef = { kind: "chapter", id: chapter.id, label };
+      const nextMentions = pinnedMentions.some(
+        (m) => m.kind === "chapter" && m.id === chapter.id
+      )
+        ? pinnedMentions
+        : [...pinnedMentions, ref].slice(0, MAX_GM_PINNED_MENTIONS);
+
+      let nextDraft = draftText;
+      if (!new RegExp(`@${label}\\b`, "i").test(nextDraft)) {
+        const sep = nextDraft.length > 0 && !/\s$/.test(nextDraft) ? " " : "";
+        nextDraft = `${nextDraft}${sep}@${label} `;
+      }
+      setDraftText(nextDraft);
+      setDraftCursorPos(nextDraft.length);
+      setPinnedMentions(syncPinnedMentionsWithText(nextDraft, nextMentions));
+      maybeShowReadOnlyNotice(nextDraft, nextMentions);
+      focusTextareaAt(nextDraft.length);
+    },
+    [draftText, focusTextareaAt, maybeShowReadOnlyNotice, pinnedMentions]
+  );
+
+  const confirmUseChapterModel = useCallback(async () => {
+    const pending = acceptSwitchAndConsumePending();
+    if (!pending) return;
+    if (pending.clearDraftOnSend) {
+      setDraftText("");
+      setDraftCursorPos(0);
+      setPinnedMentions([]);
+    }
+    await sendMessage(pending.text, pending.mentions, "chapter");
+  }, [acceptSwitchAndConsumePending, sendMessage]);
+
+  const keepDefaultModel = useCallback(async () => {
+    const pending = declineSwitchAndConsumePending();
+    if (!pending) {
+      declineSwitchPrePin();
+      return;
+    }
+    if (pending.clearDraftOnSend) {
+      setDraftText("");
+      setDraftCursorPos(0);
+      setPinnedMentions([]);
+    }
+    await sendMessage(pending.text, pending.mentions, "default");
+  }, [declineSwitchAndConsumePending, declineSwitchPrePin, sendMessage]);
 
   const minimize = useCallback(() => {
     if (!isOpen || isClosing) return;
@@ -668,6 +749,7 @@ export function useGmTalk({
       setDraftingMessageId(null);
       setSavingProposalId(null);
       setClearConfirm(false);
+      resetForClearChat();
     } catch (err) {
       if (!isMountedRef.current) return;
       setError(
@@ -678,7 +760,7 @@ export function useGmTalk({
         setIsClearing(false);
       }
     }
-  }, [campaignId, clearConfirm, isClearing]);
+  }, [campaignId, clearConfirm, isClearing, resetForClearChat]);
 
   const copyMessage = useCallback((id: string, content: string) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -700,227 +782,51 @@ export function useGmTalk({
     setExpandedSources((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  const updateProposalInMessage = useCallback(
-    (messageId: string, updater: (proposals: GmCodexProposal[]) => GmCodexProposal[]) => {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === messageId
-            ? { ...m, proposals: updater(m.proposals ?? []) }
-            : m
-        )
-      );
-    },
-    []
-  );
+  const { draftCodexEntry, confirmCodexProposal, cancelCodexProposal } =
+    useGmCodexProposals({
+      campaignId,
+      isCampaignStreaming,
+      isStreamingRef,
+      isMountedRef,
+      draftingMessageId,
+      savingProposalId,
+      setDraftingMessageId,
+      setSavingProposalId,
+      setProposalErrors,
+      setError,
+      setMessages,
+      onCampaignBundleChange,
+    });
 
-  const updateMovementProposalInMessage = useCallback(
-    (
-      messageId: string,
-      updater: (proposals: GmMovementProposal[]) => GmMovementProposal[]
-    ) => {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === messageId
-            ? { ...m, movement_proposals: updater(m.movement_proposals ?? []) }
-            : m
-        )
-      );
-    },
-    []
-  );
+  const { confirmMovementProposal, cancelMovementProposal } =
+    useGmMovementProposals({
+      campaignId,
+      prevCampaignIdRef,
+      isMountedRef,
+      savingProposalId,
+      setSavingProposalId,
+      setProposalErrors,
+      setMessages,
+      onCampaignBundleChange,
+    });
 
-  const draftCodexEntry = useCallback(
-    async (messageId: string) => {
-      if (isStreamingRef.current || isCampaignStreaming || draftingMessageId) return;
-      setDraftingMessageId(messageId);
-      setError(null);
-      try {
-        const res = await gmApi.draftGmCodexEntry(campaignId, {
-          message_id: messageId,
-        });
-        if (!isMountedRef.current) return;
-        updateProposalInMessage(res.message_id, (existing) => [
-          ...existing,
-          res.proposal,
-        ]);
-      } catch (err) {
-        if (!isMountedRef.current) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to draft a World Codex entry."
-        );
-      } finally {
-        if (isMountedRef.current) {
-          setDraftingMessageId(null);
-        }
-      }
-    },
-    [campaignId, draftingMessageId, isCampaignStreaming, updateProposalInMessage]
-  );
+  const { confirmChapterProposal, cancelChapterProposal } =
+    useGmChapterProposals({
+      campaignId,
+      prevCampaignIdRef,
+      isMountedRef,
+      savingProposalId,
+      setSavingProposalId,
+      setProposalErrors,
+      setMessages,
+      dirtyChapterId,
+      onCampaignBundleChange,
+      onChapterUpdated,
+    });
 
-  const confirmCodexProposal = useCallback(
-    async (
-      messageId: string,
-      proposalId: string,
-      draft: WorldLoreNodeDraft,
-      replaceLoreId: string | null
-    ) => {
-      if (savingProposalId) return;
-      setSavingProposalId(proposalId);
-      setProposalErrors((prev) => {
-        const next = { ...prev };
-        delete next[proposalId];
-        return next;
-      });
-      try {
-        const res = await gmApi.saveCampaignWorldLoreEntry(campaignId, {
-          draft,
-          replace_lore_id: replaceLoreId,
-          proposal_message_id: messageId,
-          proposal_id: proposalId,
-        });
-        if (!isMountedRef.current) return;
-        updateProposalInMessage(messageId, (existing) =>
-          existing.map((prop) =>
-            prop.id === proposalId
-              ? res.proposal ?? {
-                  ...prop,
-                  status: "confirmed",
-                  draft,
-                  replace_lore_id: replaceLoreId,
-                  saved_lore_id: res.saved_lore_id,
-                }
-              : prop
-          )
-        );
-        onCampaignBundleChange?.(res.bundle);
-      } catch (err) {
-        if (!isMountedRef.current) return;
-        const detail =
-          err instanceof Error
-            ? err.message
-            : "Could not save World Codex entry.";
-        setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
-      } finally {
-        if (isMountedRef.current) {
-          setSavingProposalId(null);
-        }
-      }
-    },
-    [campaignId, onCampaignBundleChange, savingProposalId, updateProposalInMessage]
-  );
-
-  const cancelCodexProposal = useCallback(
-    async (messageId: string, proposalId: string) => {
-      if (savingProposalId) return;
-      setSavingProposalId(proposalId);
-      setProposalErrors((prev) => {
-        const next = { ...prev };
-        delete next[proposalId];
-        return next;
-      });
-      try {
-        const res = await gmApi.cancelGmProposal(campaignId, proposalId);
-        if (!isMountedRef.current) return;
-        updateProposalInMessage(messageId, (existing) =>
-          existing.map((prop) =>
-            prop.id === proposalId ? res.proposal : prop
-          )
-        );
-      } catch (err) {
-        if (!isMountedRef.current) return;
-        const detail =
-          err instanceof Error
-            ? err.message
-            : "Could not dismiss proposal.";
-        setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
-      } finally {
-        if (isMountedRef.current) {
-          setSavingProposalId(null);
-        }
-      }
-    },
-    [campaignId, savingProposalId, updateProposalInMessage]
-  );
-
-  const confirmMovementProposal = useCallback(
-    async (
-      messageId: string,
-      proposalId: string,
-      draft: GmMovementPlanProposalDraft
-    ) => {
-      const reqCampaignId = campaignId;
-      if (savingProposalId || prevCampaignIdRef.current !== reqCampaignId) return;
-      setSavingProposalId(proposalId);
-      setProposalErrors((prev) => {
-        const next = { ...prev };
-        delete next[proposalId];
-        return next;
-      });
-      try {
-        const res = await gmApi.confirmGmMovementProposal(reqCampaignId, proposalId, {
-          proposal_message_id: messageId,
-          draft,
-        });
-        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
-        updateMovementProposalInMessage(messageId, (existing) =>
-          existing.map((prop) =>
-            prop.id === proposalId
-              ? res.proposal ?? { ...prop, status: "confirmed", draft }
-              : prop
-          )
-        );
-        onCampaignBundleChange?.(res.bundle);
-      } catch (err) {
-        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
-        const detail =
-          err instanceof Error
-            ? err.message
-            : "Could not apply movement plan proposal.";
-        setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
-      } finally {
-        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
-          setSavingProposalId(null);
-        }
-      }
-    },
-    [campaignId, onCampaignBundleChange, savingProposalId, updateMovementProposalInMessage]
-  );
-
-  const cancelMovementProposal = useCallback(
-    async (messageId: string, proposalId: string) => {
-      const reqCampaignId = campaignId;
-      if (savingProposalId || prevCampaignIdRef.current !== reqCampaignId) return;
-      setSavingProposalId(proposalId);
-      setProposalErrors((prev) => {
-        const next = { ...prev };
-        delete next[proposalId];
-        return next;
-      });
-      try {
-        const res = await gmApi.cancelGmMovementProposal(reqCampaignId, proposalId);
-        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
-        updateMovementProposalInMessage(messageId, (existing) =>
-          existing.map((prop) =>
-            prop.id === proposalId ? res.proposal : prop
-          )
-        );
-      } catch (err) {
-        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) return;
-        const detail =
-          err instanceof Error
-            ? err.message
-            : "Could not dismiss movement plan proposal.";
-        setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
-      } finally {
-        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
-          setSavingProposalId(null);
-        }
-      }
-    },
-    [campaignId, savingProposalId, updateMovementProposalInMessage]
-  );
+  const showChapterSwitchPrompt =
+    Boolean(pendingSwitchPrompt) ||
+    shouldShowPrePinPrompt(draftText, pinnedMentions);
 
   // Keep mentionSelectedIndex clamped when candidate list shrinks
   useEffect(() => {
@@ -962,11 +868,25 @@ export function useGmTalk({
     mentionLoading,
     mentionSelectedIndex,
     open,
+    openWithChapter,
     minimize,
     toggle,
     toggleExpanded,
     dismissError: () => setError(null),
     dismissToolNotice: () => setToolNotice(null),
+    modelOverride,
+    showChapterSwitchPrompt,
+    pendingChapterSwitch: pendingSwitchPrompt,
+    chapterModelHint,
+    toolsUnsupportedNotice,
+    readOnlyChapterNotice,
+    confirmUseChapterModel,
+    keepDefaultModel,
+    switchToChapterModel,
+    switchBackToDefaultModel,
+    dismissChapterModelHint: () => setChapterModelHint(null),
+    dismissToolsUnsupportedNotice: () => setToolsUnsupportedNotice(null),
+    dismissReadOnlyChapterNotice: () => setReadOnlyChapterNotice(null),
     setMentionSelectedIndex,
     handleDraftChange,
     handleDraftCursorChange,
@@ -986,5 +906,7 @@ export function useGmTalk({
     cancelCodexProposal,
     confirmMovementProposal,
     cancelMovementProposal,
+    confirmChapterProposal,
+    cancelChapterProposal,
   };
 }

@@ -3,6 +3,7 @@ import { Eye, MessageSquare, Radio } from "lucide-react";
 import type { UseCampaignLazyTurnsResult } from "../../hooks/useCampaignLazyTurns";
 import type { ContextHealthTab } from "./ContextHealthModal";
 import type {
+  CampaignChapterRecord,
   CampaignRoutingMode,
   CampaignStateBundle,
   CampaignStreamError,
@@ -15,6 +16,7 @@ import type {
   MechanicsTopicId,
   ModelProfile,
   ModelRoutingConfig,
+  PendingGmChapterLaunch,
   Phase3TurnProgress,
   Phase4TurnProgress,
   TurnBookmarkUpdatePayload,
@@ -88,6 +90,10 @@ export interface ChatStageProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onOpenChapterInStory?: (chapterId: string) => void;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
+  dirtyChapterId?: string | null;
+  pendingGmChapterLaunch?: PendingGmChapterLaunch | null;
+  onConsumeGmChapterLaunch?: () => void;
+  onChapterUpdated?: (chapter: CampaignChapterRecord) => void;
   lazyTurns?: UseCampaignLazyTurnsResult;
   contextHealthRequest?: { tab: ContextHealthTab; nonce: number } | null;
   memoryConfig?: { working_memory_turns: number; episodic_chunk_size: number };

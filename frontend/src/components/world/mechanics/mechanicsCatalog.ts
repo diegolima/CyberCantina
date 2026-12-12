@@ -1973,9 +1973,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Completely isolated from episodic summaries, RAG vectors, and Phase 2–4 turn prompts—editing or regenerating novel prose never mutates AI memory.",
       "Dedicated chapter token limits (chapter_max_tokens, chapter_context_size, chapter_temperature) and an optional Chapter Novelization Model override (configured under Preferences → Behavior or Admin Advanced Settings) keep normal roleplay limits intact, with automatic multi-chunk drafting for long chapters.",
       "Situational content routing rules always take precedence over the Chapter Novelization Model when Auto routing matches; if no situational rule matches (or routing is off), chapter generation falls back to your Chapter Novelization Model (or Primary Actor if unset), or you can force Auto / Chapter Default / Primary / a specific Rule per chapter.",
+      "Campaign Neuromancer can read active-branch chapter titles, summaries, and turn spans (even on non-tool models via the compact <chapters> TOC and @chapter mentions), inspect full paginated prose (`get_campaign_chapter`) and verbatim source turns (`get_campaign_turns`) with GM Agentic Tools on, and stage diff-reviewed title, summary, or targeted prose-hunk edits (`propose_chapter_update`) without altering turn boundaries or splitting/merging/reopening chapters.",
     ],
     effectOnPlay: [
-      "Click the Close Chapter icon on any unchaptered turn card or open Story (which opens directly to Chapters) to create, read (with book-styled Markdown, scene breaks, and word count/reading time), edit (Write / Preview / Split Markdown editor with Ctrl/Cmd+B/I/S shortcuts and unsaved-changes protection), split, merge, or export your campaign story (.md). Use the AI episodic memory link inside Story → Chapters at any time to jump straight to Context Health → Episodic Memory.",
+      "Click the Close Chapter icon on any unchaptered turn card or open Story (which opens directly to Chapters) to create, read (with book-styled Markdown, scene breaks, and word count/reading time), edit (Write / Preview / Split Markdown editor with Ctrl/Cmd+B/I/S shortcuts and unsaved-changes protection), split, merge, or export your campaign story (.md). Use Ask Neuromancer on any chapter card or Story reader to jump straight into GM Talk with that chapter pinned.",
     ],
     relatedTopicIds: [
       "timelines-branching",
@@ -2011,6 +2012,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "routine",
       "get_movement_plans",
       "propose_movement_plan",
+      "get_campaign_chapter",
+      "propose_chapter_update",
+      "@chapter",
+      "chapter model",
       "propose_asset_changes",
       "propose_note_change",
       "propose_config_changes",
@@ -2045,12 +2050,13 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "GM Agentic Tools (Opt-In)",
         rangeOrTag: "Primary or Clerk Role",
         meaning:
-          "Read-only lookups across Codex, turns, cast, visited rooms, and NPC movement schedules (get_movement_plans)—plus confirmation-gated propose_world_lore_entry and propose_movement_plan cards inside campaigns, and role-scoped Workspace read/explain & batched change-proposal tools (propose_asset_changes, propose_note_change, propose_config_changes) across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported).",
+          "Read-only lookups across Codex, turns, chapters (`get_campaign_chapter`), cast, visited rooms, and NPC movement schedules (`get_movement_plans`)—plus confirmation-gated `propose_world_lore_entry`, `propose_movement_plan`, and `propose_chapter_update` cards inside campaigns, and role-scoped Workspace read/explain & batched change-proposal tools (`propose_asset_changes`, `propose_note_change`, `propose_config_changes`) across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported).",
         accent: "cyan",
       },
     ],
     howItChanges: [
-      "Inside a campaign, type @ inside GM Mode to browse or live-search Characters, Lore, Locations, Containers, Turns, and Game Mechanics (@mechanics:).",
+      "Inside a campaign, type @ inside GM Mode to browse or live-search Characters, Lore, Locations, Containers, Turns, Chapters (@chapters:), and Game Mechanics (@mechanics:).",
+      "With GM Agentic Tools enabled, Neuromancer can paginate chapter prose (`get_campaign_chapter`), inspect 1–2 source turns verbatim (`get_campaign_turns`), and stage targeted hunk diffs (`propose_chapter_update`) for title, summary, or prose on a Batched Checklist Diff Card—without altering chapter boundaries or reopening/splitting/merging chapters; non-tool models still receive read-only chapter titles, summaries, and turn spans. When a distinct Chapter Novelization Model is configured, your first `@chapter` prompt offers a session-only switch (with a 1-click Switch Back pill in the header and automatic read-only fallback if the chapter model lacks tool support).",
       "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; inside campaigns, mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
       "Ask Neuromancer to inspect active routes, routines, appointments, and paused in-party schedules (get_movement_plans) or stage a new Route with per-stop linger (and optional one-shot 'Depart next turn' flag), a weekday-aware Routine, dated Appointments, or targeted clearing (clear / clear_route / clear_routine / clear_appointments via propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply (with GM-Mode enforcement when secret venues are redacted).",
       "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card.",

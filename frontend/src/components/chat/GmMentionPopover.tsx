@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  BookMarked,
   BookOpen,
   Box,
   ChevronRight,
@@ -43,6 +44,8 @@ function CategoryIcon({
       return <Box size={size} className="gm-mention-icon gm-mention-icon--emerald" />;
     case "turns":
       return <Clock size={size} className="gm-mention-icon gm-mention-icon--blue" />;
+    case "chapters":
+      return <BookMarked size={size} className="gm-mention-icon gm-mention-icon--amber" />;
     case "mechanics":
       return <Compass size={size} className="gm-mention-icon gm-mention-icon--cyan" />;
   }

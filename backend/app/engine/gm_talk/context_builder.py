@@ -198,6 +198,24 @@ def _collect_gm_pinned_mentions(
                     pinned_blocks.append(block_txt)
                     pinned_sources.append(src)
 
+    if len(seen_pin_keys) < 10:
+        chapter_by_num = {c.chapter_number: c for c in (bundle.chapters or [])}
+        for match in re.finditer(r"@chapter\s+(\d+)\b", user_message, re.IGNORECASE):
+            if len(seen_pin_keys) >= 10:
+                break
+            cnum = int(match.group(1))
+            matched_chap = chapter_by_num.get(cnum)
+            if matched_chap and ("chapter", matched_chap.id) not in seen_pin_keys:
+                seen_pin_keys.add(("chapter", matched_chap.id))
+                resolved_pin = _serialize_pinned_mention(
+                    GmMentionRef(kind="chapter", id=matched_chap.id, label=f"Chapter {cnum}"),
+                    vis,
+                )
+                if resolved_pin is not None:
+                    block_txt, src = resolved_pin
+                    pinned_blocks.append(block_txt)
+                    pinned_sources.append(src)
+
     return _ResolvedGmPins(
         pinned_blocks=pinned_blocks,
         pinned_sources=pinned_sources,
@@ -320,6 +338,50 @@ async def _retrieve_gm_rag_context(
     return retrieved_blocks, retrieved_sources
 
 
+def _format_chapters_toc_block(
+    bundle: CampaignStateBundle,
+    *,
+    gm_tools_enabled: bool,
+    max_tokens: int = 800,
+) -> str | None:
+    """Format a bounded active-branch `<chapters>` table of contents (no novel prose dump)."""
+    chapters = list(bundle.chapters or [])
+    if not chapters:
+        return None
+
+    header = (
+        "Active-branch chapters (read-only metadata; full chapter prose and chapter editing require GM Agentic Tools):"
+        if not gm_tools_enabled
+        else "Active-branch chapters (call `get_campaign_chapter` to read full prose, or `propose_chapter_update` to propose title/summary/prose edits):"
+    )
+    rows: list[str] = []
+    used_tokens = _estimate_tokens(header) + 12
+    omitted = 0
+
+    for ch in reversed(chapters):
+        title = (ch.title or "").strip() or "(Untitled)"
+        summary = _collapse_inline(ch.summary or "", 180)
+        edited_tag = ", edited=yes" if ch.user_edited else ""
+        line = (
+            f"- Chapter {ch.chapter_number} (id={ch.id}): \"{title}\" "
+            f"[Turns #{ch.start_turn_depth}–#{ch.end_turn_depth}, {ch.turn_count} turns, "
+            f"status={ch.status}{edited_tag}]"
+        )
+        if summary:
+            line = f"{line} — {summary}"
+        tok = _estimate_tokens(line)
+        if used_tokens + tok > max_tokens and rows:
+            omitted += 1
+            continue
+        rows.append(line)
+        used_tokens += tok
+
+    rows.reverse()
+    if omitted > 0:
+        rows.insert(0, f"- ({omitted} earlier chapter(s) omitted for context budget)")
+    return "\n".join([header, *rows])
+
+
 def _build_gm_world_scene_and_party_blocks(
     world: WorldRecord,
     bundle: CampaignStateBundle,
@@ -420,6 +482,28 @@ def _build_gm_world_scene_and_party_blocks(
     return world_block, scene_block, "\n".join(party_lines)
 
 
+def _build_recent_turns_block(
+    bundle: CampaignStateBundle,
+    *,
+    safe_ctx: int,
+    working_memory_turns: int,
+    include_cognition: bool,
+) -> str:
+    """Format bounded recent active-branch turns for Neuromancer context."""
+    turns_budget = max(800, int(safe_ctx * 0.35))
+    n_recent = max(1, int(working_memory_turns or 12))
+    turn_blocks_rev: list[str] = []
+    turns_tok = 0
+    for turn in reversed(bundle.active_branch_turns[-n_recent:]):
+        txt = _format_turn_prose_snippet(turn, include_cognition=include_cognition)
+        t_tok = _estimate_tokens(txt)
+        if turns_tok + t_tok > turns_budget and turn_blocks_rev:
+            break
+        turn_blocks_rev.append(txt)
+        turns_tok += t_tok
+    return "\n\n".join(reversed(turn_blocks_rev)) or "No turns recorded yet."
+
+
 async def build_gm_context_and_messages(
     repo: CantinaRepository,
     *,
@@ -474,18 +558,12 @@ async def build_gm_context_and_messages(
     )
 
     safe_ctx = max(2048, int(context_size or 8192))
-    turns_budget = max(800, int(safe_ctx * 0.35))
-    n_recent = max(1, int(working_memory_turns or 12))
-    turn_blocks_rev: list[str] = []
-    turns_tok = 0
-    for turn in reversed(bundle.active_branch_turns[-n_recent:]):
-        txt = _format_turn_prose_snippet(turn, include_cognition=vis.unlock_lore)
-        t_tok = _estimate_tokens(txt)
-        if turns_tok + t_tok > turns_budget and turn_blocks_rev:
-            break
-        turn_blocks_rev.append(txt)
-        turns_tok += t_tok
-    recent_turns_block = "\n\n".join(reversed(turn_blocks_rev)) or "No turns recorded yet."
+    recent_turns_block = _build_recent_turns_block(
+        bundle,
+        safe_ctx=safe_ctx,
+        working_memory_turns=working_memory_turns,
+        include_cognition=vis.unlock_lore,
+    )
 
     if vis.unlock_lore:
         spoiler_policy = (
@@ -517,8 +595,15 @@ async def build_gm_context_and_messages(
         f"<world>\n{world_block}\n</world>",
         f"<current_scene>\n{scene_block}\n</current_scene>",
         f"<party>\n{party_block}\n</party>",
-        f"<recent_turns>\n{recent_turns_block}\n</recent_turns>",
     ]
+    chapters_toc = _format_chapters_toc_block(
+        bundle,
+        gm_tools_enabled=gm_tools_enabled,
+        max_tokens=800,
+    )
+    if chapters_toc:
+        context_sections.append(f"<chapters>\n{chapters_toc}\n</chapters>")
+    context_sections.append(f"<recent_turns>\n{recent_turns_block}\n</recent_turns>")
     if pins.pinned_blocks:
         context_sections.append(
             "<referenced_entities>\n" + "\n\n".join(pins.pinned_blocks) + "\n</referenced_entities>"

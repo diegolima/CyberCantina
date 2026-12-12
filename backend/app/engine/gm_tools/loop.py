@@ -13,8 +13,13 @@ from app.engine.gm_talk import (
     GmPreparedContext,
     _BranchVisibility,
     _compute_branch_visibility,
+    _estimate_tokens,
     _is_lore_visible,
     strip_reasoning_blocks,
+)
+from app.engine.gm_tools.chapter_tools import (
+    _tool_get_campaign_chapter,
+    _tool_propose_chapter_update,
 )
 from app.engine.gm_tools.definitions import (
     GM_MECHANICS_TOOL_DEFINITION,
@@ -40,7 +45,12 @@ from app.engine.gm_tools.world_and_turns import (
 )
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
-from app.schemas.gm import GmCodexProposal, GmMovementProposal, GmSourceRef
+from app.schemas.gm import (
+    GmChapterProposal,
+    GmCodexProposal,
+    GmMovementProposal,
+    GmSourceRef,
+)
 from app.schemas.llm_tools import LlmToolCall
 from app.schemas.turn import CampaignStateBundle
 from app.security.log_sanitize import sanitize_log_value
@@ -55,8 +65,8 @@ async def execute_gm_tool(
     vis: _BranchVisibility,
     base_world_ids: set[str],
     call: LlmToolCall,
-    emitted_proposals: list[GmCodexProposal | GmMovementProposal],
-) -> tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | GmMovementProposal | None]:
+    emitted_proposals: list[GmCodexProposal | GmMovementProposal | GmChapterProposal],
+) -> tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | GmMovementProposal | GmChapterProposal | None]:
     """Execute one GM tool strictly against the active branch and `unlock_lore` spoiler rules."""
     name = call.name
     args = call.arguments or {}
@@ -103,7 +113,29 @@ async def execute_gm_tool(
             args=args,
             emitted_proposals=emitted_proposals,
         )
+    if name == "get_campaign_chapter":
+        return _tool_get_campaign_chapter(bundle=bundle, args=args)
+    if name == "propose_chapter_update":
+        return _tool_propose_chapter_update(
+            bundle=bundle,
+            args=args,
+            emitted_proposals=emitted_proposals,
+        )
     return {"error": f"Unknown tool '{name}'."}, [], None
+
+
+def compute_gm_tool_round_max_tokens(
+    gm_profile: ModelProfile,
+    messages: list[dict[str, Any]],
+) -> int:
+    """Apply bounded tool-round output floor min(max(gm_max_tokens, 4096), 8192) clamped to context headroom."""
+    target = min(max(int(gm_profile.max_tokens), 4096), 8192)
+    ctx_size = gm_profile.context_size
+    if ctx_size is not None and ctx_size > 0:
+        est_prompt = sum(_estimate_tokens(str(m.get("content") or "")) + 8 for m in messages)
+        headroom = max(256, int(ctx_size) - max(0, est_prompt) - 128)
+        return min(target, headroom)
+    return target
 
 
 def _build_synthesis_messages(
@@ -125,10 +157,13 @@ def _build_synthesis_messages(
         "=== RETRIEVED TOOL FINDINGS FOR FINAL REPLY ===",
         "Summarize these findings directly in plain prose for the player. "
         "Do NOT output raw tool-call JSON. "
-        "If `propose_world_lore_entry` or `propose_movement_plan` succeeded, tell the player the draft card is ready for review and confirmation (never claim it is already saved).",
+        "If `propose_world_lore_entry`, `propose_movement_plan`, or `propose_chapter_update` succeeded, tell the player the draft/diff card is ready for review and confirmation (never claim it is already saved).",
     ]
     total_chars = sum(len(line) for line in lines) + 2
-    max_total_chars = 5500
+    has_dense_chapter_or_turn = any(
+        t[0] in ("get_campaign_chapter", "get_campaign_turns") for t in tool_trace
+    )
+    max_total_chars = 9000 if has_dense_chapter_or_turn else 5500
     for idx, (tool_name, tool_args, tool_out) in enumerate(tool_trace, start=1):
         try:
             args_str = json.dumps(tool_args, ensure_ascii=False)
@@ -140,7 +175,12 @@ def _build_synthesis_messages(
             out_str = json.dumps(tool_out, ensure_ascii=False)
         except Exception:
             out_str = "{}"
-        out_limit = 1800 if tool_name == "lookup_game_rules" else 750
+        if tool_name in ("get_campaign_chapter", "get_campaign_turns"):
+            out_limit = 3500
+        elif tool_name == "lookup_game_rules":
+            out_limit = 1800
+        else:
+            out_limit = 750
         if len(out_str) > out_limit:
             out_str = out_str[: out_limit - 3] + "…"
         entry = f"[{idx}] {tool_name}({args_str}) -> {out_str}"
@@ -187,17 +227,21 @@ async def run_gm_tool_loop(
             "content": f"{convo_messages[0]['content']}\n\n{addendum}",
         }
 
-    emitted_proposals: list[GmCodexProposal | GmMovementProposal] = []
+    emitted_proposals: list[GmCodexProposal | GmMovementProposal | GmChapterProposal] = []
     extra_sources: list[GmSourceRef] = []
     tool_trace: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     total_tool_calls = 0
+    chapter_tool_used = False
 
     for round_idx in range(max_rounds):
+        tool_round_profile = gm_profile.model_copy(
+            update={"max_tokens": compute_gm_tool_round_max_tokens(gm_profile, convo_messages)}
+        )
         try:
             result = await active_llm.complete_with_tools(
                 convo_messages,
                 active_tools,
-                profile=gm_profile,
+                profile=tool_round_profile,
                 disable_reasoning=True,
             )
         except ToolsUnsupportedError:
@@ -219,6 +263,11 @@ async def run_gm_tool_loop(
                 "movement_proposals",
                 [p for p in emitted_proposals if isinstance(p, GmMovementProposal)],
             )
+            yield (
+                "chapter_proposals",
+                [p for p in emitted_proposals if isinstance(p, GmChapterProposal)],
+            )
+            yield ("chapter_tool_used", chapter_tool_used)
             yield ("final_text", clean_text)
             return
 
@@ -252,6 +301,8 @@ async def run_gm_tool_loop(
                 continue
 
             total_tool_calls += 1
+            if tc.name in ("get_campaign_chapter", "propose_chapter_update"):
+                chapter_tool_used = True
             label = describe_gm_tool_status(tc.name, tc.arguments)
             yield ("tool_status", {"tool_name": tc.name, "label": label, "phase": "running"})
             active_exec = _facade_attr("execute_gm_tool", execute_gm_tool)
@@ -283,4 +334,9 @@ async def run_gm_tool_loop(
         "movement_proposals",
         [p for p in emitted_proposals if isinstance(p, GmMovementProposal)],
     )
+    yield (
+        "chapter_proposals",
+        [p for p in emitted_proposals if isinstance(p, GmChapterProposal)],
+    )
+    yield ("chapter_tool_used", chapter_tool_used)
     yield ("fallback_stream", _build_synthesis_messages(prep.messages, tool_trace))

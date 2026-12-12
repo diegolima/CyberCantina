@@ -12,7 +12,7 @@ import {
 } from "../gmMentions";
 
 describe("gmMentions helpers", () => {
-  it("defines Neuromancer greeting and all 6 Browse categories", () => {
+  it("defines Neuromancer greeting and all 7 Browse categories", () => {
     expect(GM_GREETING_MESSAGE).toContain("Neuromancer");
     expect(GM_MENTION_CATEGORIES.map((c) => c.id)).toEqual([
       "characters",
@@ -20,11 +20,12 @@ describe("gmMentions helpers", () => {
       "locations",
       "containers",
       "turns",
+      "chapters",
       "mechanics",
     ]);
   });
 
-  it("detects Browse, Category drill-down (including @mechanics:), and Unified Live Search triggers", () => {
+  it("detects Browse, Category drill-down (including @chapters: and @mechanics:), and Unified Live Search triggers", () => {
     const browse = detectGmMentionTrigger("Tell me about @", 15);
     expect(browse).toEqual({
       mode: "browse",
@@ -49,6 +50,15 @@ describe("gmMentions helpers", () => {
       query: "d20",
       tokenStart: 8,
       tokenEnd: 22,
+    });
+
+    const chapCat = detectGmMentionTrigger("Check @chapters:2", 17);
+    expect(chapCat).toEqual({
+      mode: "category",
+      category: "chapters",
+      query: "2",
+      tokenStart: 6,
+      tokenEnd: 17,
     });
 
     const search = detectGmMentionTrigger("Who is @kira", 12);

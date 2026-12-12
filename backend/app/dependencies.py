@@ -29,6 +29,16 @@ from app.config import (
 )
 from app.db.repository import CantinaRepository
 from app.providers.effective_routing import _finalize_routing_config, resolve_chapter_actor_override
+from app.providers.gm_model_routing import (
+    GmChapterModelOption as GmChapterModelOption,
+    _normalize_host_url as _normalize_host_url,
+    describe_gm_chapter_model_option as describe_gm_chapter_model_option,
+    is_separate_clerk_model as is_separate_clerk_model,
+    normalize_model_tag as normalize_model_tag,
+    resolve_chapter_profile as resolve_chapter_profile,
+    resolve_effective_gm_execution_profile as resolve_effective_gm_execution_profile,
+    resolve_gm_profile as resolve_gm_profile,
+)
 from app.providers.reasoning import ReasoningEffort
 from app.providers.resolver import ProviderUnavailableError, attach_endpoint, resolve_endpoint
 from app.schemas.auth import AuthSessionResponse, EffectiveWarning, UserProfile
@@ -127,58 +137,6 @@ def _finalize_profile(
             return profile
         warnings.append(EffectiveWarning(role=role, code=exc.code, provider_id=exc.provider_id))  # type: ignore[arg-type]
         return _finalize_profile(default, role, user_id=None, from_user=False, default=default, warnings=warnings)
-
-
-def _normalize_host_url(url: str | None) -> str:
-    """Normalize a base URL to scheme://host[:port] collapsing loopback aliases."""
-    if not url:
-        return ""
-    cleaned = url.strip().lower().rstrip("/")
-    for suffix in ("/v1", "/api"):
-        if cleaned.endswith(suffix):
-            cleaned = cleaned[: -len(suffix)].rstrip("/")
-    for prefix in ("http://", "https://"):
-        if cleaned.startswith(prefix):
-            scheme = prefix
-            rest = cleaned[len(prefix) :]
-            host_port = rest.split("/")[0]
-            host = host_port.split(":")[0]
-            port = (":" + host_port.split(":")[1]) if ":" in host_port else ""
-            if host in ("127.0.0.1", "localhost", "0.0.0.0", "host.docker.internal"):
-                return f"{scheme}localhost{port}"
-            return f"{scheme}{host_port}"
-    return cleaned
-
-
-def normalize_model_tag(model_name: str) -> str:
-    """Normalize an LLM model identifier for robust identity comparison (stripping tags like ':latest', whitespace, case)."""
-    cleaned = (model_name or "").strip().lower()
-    if cleaned.endswith(":latest"):
-        cleaned = cleaned[: -len(":latest")].strip()
-    return cleaned
-
-
-def is_separate_clerk_model(
-    actor: ModelProfile, clerk: ModelProfile, clerk_mirrors_actor: bool
-) -> bool:
-    """Verify whether Clerk and Actor use genuinely separate models on their resolved endpoints."""
-    if clerk_mirrors_actor:
-        return False
-
-    actor_tag = normalize_model_tag(actor.model)
-    clerk_tag = normalize_model_tag(clerk.model)
-    if actor_tag != clerk_tag:
-        return True
-
-    actor_endpoint = actor.resolved.root_url if actor.resolved else (actor.base_url or "")
-    clerk_endpoint = clerk.resolved.root_url if clerk.resolved else (clerk.base_url or "")
-    actor_host = _normalize_host_url(actor_endpoint)
-    clerk_host = _normalize_host_url(clerk_endpoint)
-
-    if actor_host and clerk_host and actor_host != clerk_host:
-        return True
-
-    return False
 
 
 def _resolve_effective_clerk_profile(
@@ -346,41 +304,6 @@ def resolve_effective_models(user_id: str | None) -> EffectiveModels:
         chapter_actor_profile=effective_chapter_actor, chapter_max_tokens=chap_tokens,
         chapter_context_size=chap_ctx, chapter_temperature=chap_temp,
         has_recall_prose_override=has_recall_prose_override, model_routing=effective_routing,
-    )
-
-
-def resolve_gm_profile(eff: EffectiveModels) -> tuple[ModelProfile, Literal["primary", "clerk"]]:
-    """Select the effective Actor or Clerk profile for GM Talk, overriding temperature, max_tokens, and reasoning."""
-    if eff.gm_model_role == "clerk" and not eff.clerk_mirrors_actor:
-        base, effective_role = eff.clerk, "clerk"
-    else:
-        base, effective_role = eff.actor, "primary"
-    upd = {"temperature": eff.gm_temperature, "max_tokens": eff.gm_max_tokens, "reasoning_effort": getattr(eff, "gm_reasoning_effort", "auto")}
-    return base.model_copy(update=upd), effective_role  # type: ignore[return-value]
-
-
-def resolve_chapter_profile(
-    eff: EffectiveModels,
-    *,
-    actor_override: ModelProfile | None = None,
-    probed_context_size: int | None = None,
-) -> ModelProfile:
-    """Build the Actor (Prose) ModelProfile configured with dedicated chapter novelization limits."""
-    base = actor_override or eff.actor
-    if eff.chapter_context_size is not None:
-        ctx: int | None = eff.chapter_context_size
-    elif probed_context_size is not None and probed_context_size > 0:
-        ctx = probed_context_size
-    elif base.context_size is not None:
-        ctx = base.context_size
-    else:
-        ctx = eff.actor.context_size
-    return base.model_copy(
-        update={
-            "max_tokens": eff.chapter_max_tokens,
-            "temperature": eff.chapter_temperature,
-            "context_size": ctx,
-        }
     )
 
 

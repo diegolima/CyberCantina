@@ -1,5 +1,5 @@
 import React from "react";
-import { GitMerge, Scissors, Sparkles, Trash2 } from "lucide-react";
+import { Activity, BookPlus, GitMerge, Scissors, Sparkles, Trash2 } from "lucide-react";
 import type {
   CampaignChapterRecord,
   ChapterLengthPreset,
@@ -278,5 +278,74 @@ export const ChapterBoundaryPanel: React.FC<ChapterBoundaryPanelProps> = ({
         </button>
       )}
     </div>
+  </div>
+);
+
+export interface StoryChaptersEmptyCardProps {
+  openTurnSpan: { startTurnDepth: number; endTurnDepth: number; turnCount: number } | null;
+  canCreateNew: boolean;
+  isMutatingLocked: boolean;
+  isStreaming: boolean;
+  episodicChunkCount: number;
+  onOpenNewChapterModal?: () => void;
+  onOpenEpisodicMemory?: () => void;
+}
+
+export const StoryChaptersEmptyCard: React.FC<StoryChaptersEmptyCardProps> = ({
+  openTurnSpan,
+  canCreateNew,
+  isMutatingLocked,
+  isStreaming,
+  episodicChunkCount,
+  onOpenNewChapterModal,
+  onOpenEpisodicMemory,
+}) => (
+  <div className="story-chapters-empty-card inspector-empty ui-empty-state ui-empty-state--dashed-dark">
+    <p className="story-chapters-empty-text">
+      {openTurnSpan ? (
+        <>
+          No chapters closed on this branch yet.{" "}
+          <strong>
+            Turns #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
+          </strong>{" "}
+          ({openTurnSpan.turnCount} open{" "}
+          {openTurnSpan.turnCount === 1 ? "turn" : "turns"}) are ready to fold into Chapter 1.
+        </>
+      ) : (
+        <>
+          No chapters closed on this branch yet. Play at least one turn beyond Turn #0,
+          then click <strong>New Chapter</strong> or use the{" "}
+          <strong>Close Chapter</strong> icon on any turn card in chat.
+        </>
+      )}
+    </p>
+    {((onOpenNewChapterModal && canCreateNew) || onOpenEpisodicMemory) && (
+      <div className="story-chapters-empty-actions">
+        {onOpenNewChapterModal && canCreateNew && (
+          <button
+            type="button"
+            className="btn btn-amber"
+            onClick={onOpenNewChapterModal}
+            disabled={isMutatingLocked || isStreaming}
+          >
+            <BookPlus size={13} />
+            <span>New Chapter</span>
+          </button>
+        )}
+        {onOpenEpisodicMemory && (
+          <button
+            type="button"
+            className="btn"
+            onClick={onOpenEpisodicMemory}
+          >
+            <Activity size={13} />
+            <span>
+              Inspect AI Episodic Memory
+              {episodicChunkCount > 0 ? ` (${episodicChunkCount})` : ""}
+            </span>
+          </button>
+        )}
+      </div>
+    )}
   </div>
 );

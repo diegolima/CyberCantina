@@ -438,6 +438,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
               }}
               onRetry={lazyTurns?.retryChapter}
               onOpenInStory={(cid) => onOpenChapterInStory?.(cid)}
+              onAskNeuromancer={(ch) => gmTalk.openWithChapter(ch)}
             >
               {isExpanded
                 ? seg.turns.map((item) =>
@@ -637,6 +638,37 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           onCancelMovementProposal={(msgId, propId) => {
             void gmTalk.cancelMovementProposal(msgId, propId);
           }}
+          onConfirmChapterProposal={(msgId, prop, selectedIds, editedMap) => {
+            void gmTalk.confirmChapterProposal(msgId, prop, selectedIds, editedMap);
+          }}
+          onCancelChapterProposal={(msgId, propId) => {
+            void gmTalk.cancelChapterProposal(msgId, propId);
+          }}
+          onOpenChapter={
+            onOpenChapterInStory
+              ? (cid) => {
+                  gmTalk.minimize();
+                  onOpenChapterInStory(cid);
+                }
+              : undefined
+          }
+          modelOverride={gmTalk.modelOverride}
+          showChapterSwitchPrompt={gmTalk.showChapterSwitchPrompt}
+          pendingChapterSwitch={gmTalk.pendingChapterSwitch}
+          chapterModelHint={gmTalk.chapterModelHint}
+          toolsUnsupportedNotice={gmTalk.toolsUnsupportedNotice}
+          readOnlyChapterNotice={gmTalk.readOnlyChapterNotice}
+          onConfirmUseChapterModel={() => {
+            void gmTalk.confirmUseChapterModel();
+          }}
+          onKeepDefaultModel={() => {
+            void gmTalk.keepDefaultModel();
+          }}
+          onSwitchToChapterModel={gmTalk.switchToChapterModel}
+          onSwitchBackToDefaultModel={gmTalk.switchBackToDefaultModel}
+          onDismissChapterModelHint={gmTalk.dismissChapterModelHint}
+          onDismissToolsUnsupportedNotice={gmTalk.dismissToolsUnsupportedNotice}
+          onDismissReadOnlyChapterNotice={gmTalk.dismissReadOnlyChapterNotice}
           onOpenCodex={onOpenCodex}
           onOpenPartyModal={
             onOpenPartyModal

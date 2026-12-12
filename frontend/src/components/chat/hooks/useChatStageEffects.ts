@@ -6,6 +6,7 @@ import type {
   CharacterChoiceSet,
   ComposerPopoverId,
   ComposerTrayId,
+  PendingGmChapterLaunch,
   TurnNodeRecord,
 } from "../../../types";
 import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
@@ -32,12 +33,19 @@ export interface UseChatStageEffectsParams {
     React.SetStateAction<ContextHealthTab>
   >;
   contextHealthRequest: { tab: ContextHealthTab; nonce: number } | null;
+  pendingGmChapterLaunch?: PendingGmChapterLaunch | null;
+  onConsumeGmChapterLaunch?: () => void;
   gmTalk: {
     isOpen: boolean;
     isClosing: boolean;
     mentionPopoverOpen: boolean;
     minimize: () => void;
     dismissMentionPopover: () => void;
+    openWithChapter: (chapter: {
+      id: string;
+      chapter_number: number;
+      title?: string;
+    }) => void;
   };
   gmDrawerRef: React.RefObject<HTMLElement | null>;
   composerBarRef: React.RefObject<HTMLFormElement | null>;
@@ -86,6 +94,8 @@ export function useChatStageEffects({
   setInspectedTelemetryTurnId,
   setContextHealthInitialTab,
   contextHealthRequest,
+  pendingGmChapterLaunch,
+  onConsumeGmChapterLaunch,
   gmTalk,
   gmDrawerRef,
   composerBarRef,
@@ -163,6 +173,21 @@ export function useChatStageEffects({
     priority: 1,
     onClose: gmTalk.minimize,
   });
+
+  const openWithChapterRef = useRef(gmTalk.openWithChapter);
+  openWithChapterRef.current = gmTalk.openWithChapter;
+  const onConsumeGmChapterLaunchRef = useRef(onConsumeGmChapterLaunch);
+  onConsumeGmChapterLaunchRef.current = onConsumeGmChapterLaunch;
+
+  useEffect(() => {
+    if (!pendingGmChapterLaunch) return;
+    openWithChapterRef.current({
+      id: pendingGmChapterLaunch.chapterId,
+      chapter_number: pendingGmChapterLaunch.chapterNumber,
+      title: pendingGmChapterLaunch.title,
+    });
+    onConsumeGmChapterLaunchRef.current?.();
+  }, [pendingGmChapterLaunch]);
 
   useOverlayBackHandler({
     id: "agent-changes-modal",

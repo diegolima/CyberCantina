@@ -18,6 +18,7 @@ from app.engine.movement import compute_shortest_path, is_world_clock_parseable
 from app.engine.parties import default_party_name, find_member_party
 from app.schemas.character import CharacterRecord
 from app.schemas.gm import (
+    GmChapterProposal,
     GmCodexProposal,
     GmMovementPlanAction,
     GmMovementPlanProposalDraft,
@@ -580,7 +581,7 @@ def _tool_propose_movement_plan(
     bundle: CampaignStateBundle,
     vis: _BranchVisibility,
     args: dict[str, Any],
-    emitted_proposals: list[GmCodexProposal | GmMovementProposal],
+    emitted_proposals: list[GmCodexProposal | GmMovementProposal | GmChapterProposal],
 ) -> tuple[dict[str, Any], list[GmSourceRef], GmMovementProposal | None]:
     sources: list[GmSourceRef] = []
     max_props = int(_facade_attr("MAX_GM_PROPOSALS_PER_TURN", MAX_GM_PROPOSALS_PER_TURN))

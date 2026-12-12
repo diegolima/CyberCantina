@@ -395,4 +395,25 @@ def _serialize_pinned_mention(
         )
         return txt, GmSourceRef(kind="turn", id=turn.id, label=f"Turn {turn.depth_index}")
 
+    if ref.kind == "chapter":
+        chapter = next((c for c in (bundle.chapters or []) if c.id == ref.id), None)
+        if not chapter:
+            return None
+        title_lbl = (chapter.title or "").strip() or "(Untitled)"
+        prose_text = (chapter.novel_prose or "").strip()
+        word_count = len(prose_text.split()) if prose_text else 0
+        lines = [
+            f"### Pinned Chapter {chapter.chapter_number}: {title_lbl}",
+            f"Chapter ID: {chapter.id} | Status: {chapter.status} | Edited: {'yes' if chapter.user_edited else 'no'}",
+            f"Turn Span: Turns #{chapter.start_turn_depth}–#{chapter.end_turn_depth} ({chapter.turn_count} turns)",
+            f"Settings: POV={chapter.pov_mode} | Length={chapter.length_preset}",
+            f"Prose Size: {word_count} words ({len(chapter.novel_prose or '')} chars)" if prose_text else "Prose Size: empty (no novel prose yet)",
+        ]
+        if (chapter.summary or "").strip():
+            lines.append(f"Summary: {chapter.summary.strip()}")
+        return (
+            "\n".join(lines),
+            GmSourceRef(kind="chapter", id=chapter.id, label=f"Chapter {chapter.chapter_number}: {title_lbl}"),
+        )
+
     return None
