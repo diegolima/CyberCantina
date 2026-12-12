@@ -124,7 +124,7 @@ def build_remote_character_post_turn_user_prompt(
         for s in list(active_shards)[-8:]
     ) or "- None recorded yet."
     arc_obj_str = (
-        f"{prev_state.arc_objective.summary} (status={prev_state.arc_objective.status})"
+        prev_state.arc_objective.format_prompt_text()
         if prev_state.arc_objective is not None
         else "None"
     )

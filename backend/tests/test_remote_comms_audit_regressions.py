@@ -13,6 +13,7 @@ from app.engine.appointment_extractor import (
     extract_and_apply_dialogue_appointments,
 )
 from app.engine.char_agent.remote_comms import build_remote_character_post_turn_user_prompt
+from app.engine.cognition.remote_comms import heuristic_remote_cognition
 from app.engine.context.lore_scope import select_newly_discovered_hidden_props
 from app.engine.context.prompt_blocks import (
     format_turn_exchange_for_character,
@@ -25,7 +26,7 @@ from app.engine.phase1_pre import is_verbal_social_skill
 from app.engine.phase5_clerk import run_phase5_post_turn_clerk
 from app.engine.prop_spawn import is_crit_auto_spawn_eligible
 from app.main import _execute_turn_stream_events
-from app.schemas.character import CharacterRecord, CognitionBlock
+from app.schemas.character import CharacterObjective, CharacterRecord, CognitionBlock
 from app.schemas.party import AppointmentEntry, MovementPlan
 from app.schemas.turn import (
     CampaignWorldSettings,
@@ -503,3 +504,52 @@ async def test_end_to_end_solo_remote_turn_enabled_and_disabled(empty_repo: Cant
         exclude={"turn_id"}
     )
     assert b2.character_states[nyx.id].current_location_id == clinic.id
+
+
+def test_remote_phase5_prompt_renders_populated_arc_objective(empty_repo: CantinaRepository) -> None:
+    """Regression: remote Phase 5 prompt must render non-None CharacterObjective without AttributeError."""
+    _scen, camp, bar, clinic, kira, (nyx,) = _seed(empty_repo, remote_names=("Nyx Holloway",))
+    turn = _save_turn(
+        empty_repo, camp.id, turn_id="t_arc_obj", actor_id="__solo__",
+        user_message='@Nyx Holloway: "Did you find the ledger?"',
+        raw_prose='"Nyx Holloway: Still looking."',
+        remote_ids=[nyx.id], states={kira.id: bar.id, nyx.id: clinic.id},
+    )
+    prev = empty_repo.get_campaign_state_bundle(camp.id).character_states[nyx.id].model_copy(
+        update={
+            "arc_objective": CharacterObjective(
+                summary="Locate the missing St. Jude's ledger",
+                deadline_cue="before curfew",
+                set_at_turn_depth=42,
+            )
+        }
+    )
+    prompt = build_remote_character_post_turn_user_prompt(
+        character=nyx, prev_state=prev, completed_turn=turn, active_location=bar,
+        location_label=clinic.name, all_participants=[kira, nyx], active_shards=[],
+        persona_name=None, visible_user_msg='@Nyx Holloway: "Did you find the ledger?"',
+        eff_parties=[], campaign_elapsed_minutes=10, is_mixed_room=False,
+    )
+    assert "Locate the missing St. Jude's ledger [Deadline/Condition: before curfew]" in prompt
+
+
+def test_heuristic_remote_cognition_failure_roll_uses_valid_threat_level(
+    empty_repo: CantinaRepository,
+) -> None:
+    """Regression: failure roll tiers in heuristic_remote_cognition must emit a valid ThreatLevel."""
+    _scen, camp, _bar, clinic, _kira, (nyx,) = _seed(empty_repo, remote_names=("Nyx Holloway",))
+    prev = empty_repo.get_campaign_state_bundle(camp.id).character_states[nyx.id]
+    for tier in ("Failure with Consequences", "Critical Failure"):
+        pre_turn = PreTurnAnalysis(
+            active_character_id="__solo__",
+            character_rolls={nyx.id: _roll(nyx.id, tier=tier)},
+            remote_comms_character_ids=[nyx.id],
+        )
+        cog = heuristic_remote_cognition(
+            character=nyx,
+            previous_state=prev,
+            pre_turn=pre_turn,
+            location_label=clinic.name,
+        )
+        assert cog.scene_threat == "moderate"
+        assert cog.feeling_tone == "guarded"

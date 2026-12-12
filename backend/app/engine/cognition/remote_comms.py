@@ -283,7 +283,7 @@ def heuristic_remote_cognition(
         new_valence = max(-1.0, min(1.0, round(previous_state.valence - 0.15, 2)))
         new_arousal = min(1.0, round(previous_state.arousal + 0.15, 2))
         h_tone = "guarded"
-        h_threat = "elevated"
+        h_threat = "moderate"
         plan_text = f"- Push back cautiously over comms regarding '{cue}'.\n- Hold position at {location_label} and guard leverage."
     else:
         plan_text = f"- Reply over comms from {location_label} regarding: {cue}.\n- Stay attentive while remaining off-site."
