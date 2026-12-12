@@ -40,9 +40,8 @@ export function useLazyChapterProse({
   }, [campaignId]);
 
   useEffect(() => {
-    const ctrl = exportControllerRef.current;
     return () => {
-      ctrl?.abort();
+      exportControllerRef.current?.abort();
     };
   }, []);
 

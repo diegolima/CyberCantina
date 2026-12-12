@@ -262,7 +262,7 @@ class TurnsBundlesMixin:
                         ]
                     }
                 )
-            if t.character_state.movement_plan is not None:
+            if t.character_state is not None and t.character_state.movement_plan is not None:
                 t.character_state = t.character_state.model_copy(
                     update={
                         "movement_plan": mask_movement_plan_for_player(

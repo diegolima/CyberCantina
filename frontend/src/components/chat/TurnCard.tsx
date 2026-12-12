@@ -86,7 +86,7 @@ export interface TurnCardProps {
   recalledItemsOverride?: RecalledMemoryItem[] | null;
   isLoadingMemories?: boolean;
   memoriesLoadError?: string | null;
-  onRetryMemories?: () => void;
+  onRetryMemories?: (turnId: string) => Promise<unknown> | void;
 }
 
 export const TurnCard: React.FC<TurnCardProps> = React.memo(({

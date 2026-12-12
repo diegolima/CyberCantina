@@ -40,6 +40,7 @@ from app.routers.campaign_routes.prose_diagnostics_routes import (
     attach_prose_variety_summary,
 )
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger, router
+from app.routers.campaign_routes.slim_context import slim_bundle_request_context
 from app.routers.sse_keepalive import (
     DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
     stream_with_sse_keepalive,
@@ -191,7 +192,10 @@ async def stream_campaign_turn(
                 },
             )
 
+    slim_opts = slim_bundle_request_context.get()
+
     async def _sse_generator() -> AsyncIterator[str]:
+        slim_token = slim_bundle_request_context.set(slim_opts)
         try:
             async with contextlib.aclosing(
                 exec_stream_fn(campaign_id, req, owner_id=current_user.id)
@@ -206,6 +210,8 @@ async def stream_campaign_turn(
             err_frame = _format_sse_error_event(campaign_id, exc)
             if err_frame is not None:
                 yield err_frame
+        finally:
+            slim_bundle_request_context.reset(slim_token)
 
     return StreamingResponse(
         stream_with_sse_keepalive(

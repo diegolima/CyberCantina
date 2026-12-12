@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActiveSlashCommand, ComposerPopoverId, ComposerTrayId, DiceMode, TurnNodeRecord,
 } from "../types";
@@ -243,6 +243,15 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     setContextHealthInitialTab("prose_variety");
     setIsContextHealthOpen(true);
   };
+
+  const handleOpenContextHealthTurn = useCallback(
+    (tid: string, tab: ContextHealthTab = "telemetry") => {
+      setInspectedTelemetryTurnId(tid);
+      setContextHealthInitialTab(tab);
+      setIsContextHealthOpen(true);
+    },
+    []
+  );
 
   const proseGuidanceState = useProseGuidanceState({
     activeTray,
@@ -541,7 +550,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         inspectionDetailsByTurnId={turnInspection.detailsByTurnId}
         inspectionLoadingByTurnId={turnInspection.loadingByTurnId}
         inspectionErrorsByTurnId={turnInspection.errorsByTurnId}
-        onRetryInspectionTurn={(tid) => void turnInspection.loadDetail(tid)}
+        onRetryInspectionTurn={turnInspection.loadDetail}
         phase3Progress={phase3Progress}
         phase4ProgressByTurn={phase4ProgressByTurn}
         liveStream={liveStream}
@@ -564,11 +573,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         setActiveAgentModal={setActiveAgentModal}
         onUpdateTurnBookmark={onUpdateTurnBookmark}
         onSummarizeTurnForBookmark={onSummarizeTurnForBookmark}
-        onOpenContextHealthTurn={(tid, tab = "telemetry") => {
-          setInspectedTelemetryTurnId(tid);
-          setContextHealthInitialTab(tab);
-          setIsContextHealthOpen(true);
-        }}
+        onOpenContextHealthTurn={handleOpenContextHealthTurn}
         onOpenChapterInStory={onOpenChapterInStory}
         onRequestCloseChapter={onRequestCloseChapter}
         onOpenStoryTimelines={onOpenStoryTimelines}

@@ -21,7 +21,7 @@ export interface TurnPreTurnBadgesProps {
   recalledItemsOverride?: RecalledMemoryItem[] | null;
   isLoadingMemories?: boolean;
   memoriesLoadError?: string | null;
-  onRetryMemories?: () => void;
+  onRetryMemories?: (turnId: string) => Promise<unknown> | void;
   onToggleMemories: (turnId: string) => void;
 }
 
@@ -204,7 +204,7 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
             <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--rose-fg)" }}>
               <span>{memoriesLoadError}</span>
               {onRetryMemories && (
-                <button type="button" className="btn btn-sm" onClick={onRetryMemories}>
+                <button type="button" className="btn btn-sm" onClick={() => onRetryMemories(turn.id)}>
                   Retry
                 </button>
               )}

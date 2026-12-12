@@ -446,6 +446,8 @@ class TurnsSlimBundleMixin:
             chapter = next((c for c in chapters if c.id == chapter_id), None)
             if chapter is None:
                 raise KeyError(f"Chapter '{chapter_id}' not found in campaign '{campaign_id}'")
+            if not branch_ids:
+                raise KeyError(f"Chapter '{chapter_id}' has no active branch turns")
             idx_by_id = {tid: i for i, tid in enumerate(branch_ids)}
             s_idx = idx_by_id.get(chapter.start_turn_id)
             e_idx = idx_by_id.get(chapter.end_turn_id)
@@ -497,6 +499,11 @@ class TurnsSlimBundleMixin:
                 conn, campaign.active_leaf_turn_id, campaign_id
             )
             branch_ids = [tid for tid, _d in refs]
+            if not branch_ids:
+                return UnchapteredTurnsWindowResponse(
+                    turns=[],
+                    turn_window=CampaignTurnWindowMeta(),
+                )
             chapters = self.chapters.list_campaign_chapters_for_branch_refs_conn(
                 conn, campaign_id, refs
             )
@@ -577,6 +584,8 @@ class TurnsSlimBundleMixin:
                 conn, campaign.active_leaf_turn_id, campaign_id
             )
             branch_ids = [tid for tid, _d in refs]
+            if not branch_ids:
+                raise KeyError(f"Turn '{turn_id}' not found on active branch")
             target_rows = self._hydrate_turns_by_ids_conn(
                 conn, [turn_id], full_char_state_ids={turn_id}
             )

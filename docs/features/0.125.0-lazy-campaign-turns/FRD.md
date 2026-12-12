@@ -1,15 +1,15 @@
 ---
 feature: lazy-campaign-turns
-target_version: TBD
+target_version: 0.125.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-12
 ---
 
 # Feature Requirements Document (FRD)
 ## Lazy-Loaded Campaign Chapters, Windowed Turns & Slim Bundle Hydration
 
-**Status:** Draft (pending user approval)
+**Status:** Completed (v0.125.0)
 **Companion Docs:** [REVIEW.md](./REVIEW.md) · [PLAN.md](./PLAN.md)
 
 ---

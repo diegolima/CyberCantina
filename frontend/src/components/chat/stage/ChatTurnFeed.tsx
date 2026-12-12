@@ -1,10 +1,11 @@
-import React, { useEffect, useLayoutEffect, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { ArrowDown, ChevronUp, GitBranch, Loader2, RefreshCw, X } from "lucide-react";
 import type { UseCampaignLazyTurnsResult } from "../../../hooks/useCampaignLazyTurns";
 import type { TurnInspectionDetailResponse } from "../../../types";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
+const EMPTY_SIBLINGS: TurnTreeNodeLike[] = [];
 import type {
   CampaignStateBundle,
   CampaignStreamError,
@@ -63,7 +64,7 @@ export interface ChatTurnFeedProps {
   inspectionDetailsByTurnId?: Record<string, TurnInspectionDetailResponse>;
   inspectionLoadingByTurnId?: Record<string, boolean>;
   inspectionErrorsByTurnId?: Record<string, string>;
-  onRetryInspectionTurn?: (turnId: string) => void;
+  onRetryInspectionTurn?: (turnId: string) => Promise<unknown> | void;
   phase3Progress: Phase3TurnProgress | null;
   phase4ProgressByTurn: Record<string, Phase4TurnProgress>;
   liveStream: LiveStreamState | null;
@@ -226,6 +227,52 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     }
   }, [bundle.active_branch_turns, turnFeedRef]);
 
+  const handleCheckoutTurn = useCallback(
+    (tid: string) => {
+      setOpenTurnPopover(null);
+      return onCheckoutTurn(tid);
+    },
+    [onCheckoutTurn, setOpenTurnPopover]
+  );
+
+  const handleToggleModelPopover = useCallback(
+    (tid: string) =>
+      setOpenTurnPopover((prev) =>
+        prev?.turnId === tid && prev.kind === "model"
+          ? null
+          : { turnId: tid, kind: "model" }
+      ),
+    [setOpenTurnPopover]
+  );
+
+  const handleCloseModelPopover = useCallback(
+    () => setOpenTurnPopover((prev) => (prev?.kind === "model" ? null : prev)),
+    [setOpenTurnPopover]
+  );
+
+  const handleToggleSwipePopover = useCallback(
+    (tid: string) =>
+      setOpenTurnPopover((prev) =>
+        prev?.turnId === tid && prev.kind === "swipe"
+          ? null
+          : { turnId: tid, kind: "swipe" }
+      ),
+    [setOpenTurnPopover]
+  );
+
+  const handleCloseSwipePopover = useCallback(
+    () => setOpenTurnPopover((prev) => (prev?.kind === "swipe" ? null : prev)),
+    [setOpenTurnPopover]
+  );
+
+  const handleOpenContextHealthForTurn = useCallback(
+    (t: TurnNodeRecord, tab?: ContextHealthTab) => {
+      setOpenTurnPopover(null);
+      onOpenContextHealthTurn(t.id, tab ?? "telemetry");
+    },
+    [onOpenContextHealthTurn, setOpenTurnPopover]
+  );
+
   const renderLoadEarlierBar = () => {
     if (!hasUnchapteredEarlier) return null;
     const isLoading = Boolean(lazyTurns?.isLoadingEarlier);
@@ -274,7 +321,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     const defaultCogOpen = !isMobileLayout && turn.id === lastTurnId;
     const cogOpen = openCognitionIds[turn.id] ?? defaultCogOpen;
     const memOpen = openMemoryIds[turn.id] ?? false;
-    const siblings = siblingsByParent[turn.parent_turn_id ?? "ROOT"] || [];
+    const siblings = siblingsByParent[turn.parent_turn_id ?? "ROOT"] ?? EMPTY_SIBLINGS;
     const hasDescendants = (childCountByParent[turn.id] ?? 0) > 0;
     const isChapterBoundaryLocked = isTurnProtectedByChapterBoundary(
       turn.id,
@@ -306,10 +353,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         onToggleArrivalCard={onToggleArrivalCard}
         onToggleCognition={onToggleCognition}
         onToggleMemories={onToggleMemories}
-        onCheckoutTurn={(tid) => {
-          setOpenTurnPopover(null);
-          return onCheckoutTurn(tid);
-        }}
+        onCheckoutTurn={handleCheckoutTurn}
         onBranchFromTurn={onBranchFromTurn}
         onStartEdit={onStartEdit}
         onCancelEdit={onCancelEdit}
@@ -324,33 +368,14 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         isModelPopoverOpen={
           openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "model"
         }
-        onToggleModelPopover={(tid) =>
-          setOpenTurnPopover((prev) =>
-            prev?.turnId === tid && prev.kind === "model"
-              ? null
-              : { turnId: tid, kind: "model" }
-          )
-        }
-        onCloseModelPopover={() =>
-          setOpenTurnPopover((prev) => (prev?.kind === "model" ? null : prev))
-        }
+        onToggleModelPopover={handleToggleModelPopover}
+        onCloseModelPopover={handleCloseModelPopover}
         isSwipePopoverOpen={
           openTurnPopover?.turnId === turn.id && openTurnPopover.kind === "swipe"
         }
-        onToggleSwipePopover={(tid) =>
-          setOpenTurnPopover((prev) =>
-            prev?.turnId === tid && prev.kind === "swipe"
-              ? null
-              : { turnId: tid, kind: "swipe" }
-          )
-        }
-        onCloseSwipePopover={() =>
-          setOpenTurnPopover((prev) => (prev?.kind === "swipe" ? null : prev))
-        }
-        onOpenContextHealthForTurn={(t, tab) => {
-          setOpenTurnPopover(null);
-          onOpenContextHealthTurn(t.id, tab ?? "telemetry");
-        }}
+        onToggleSwipePopover={handleToggleSwipePopover}
+        onCloseSwipePopover={handleCloseSwipePopover}
+        onOpenContextHealthForTurn={handleOpenContextHealthForTurn}
         isInsideClosedChapter={insideChapter}
         isChapterBoundaryLocked={isChapterBoundaryLocked}
         onRequestCloseChapter={onRequestCloseChapter}
@@ -359,11 +384,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         }
         isLoadingMemories={Boolean(inspectionLoadingByTurnId?.[turn.id])}
         memoriesLoadError={inspectionErrorsByTurnId?.[turn.id] ?? null}
-        onRetryMemories={
-          onRetryInspectionTurn
-            ? () => onRetryInspectionTurn(turn.id)
-            : undefined
-        }
+        onRetryMemories={onRetryInspectionTurn}
       />
     );
   };

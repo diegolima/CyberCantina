@@ -225,7 +225,9 @@ class TurnsHydrationMixin:
         for t in turns:
             t.character_states = states_by_turn.get(
                 t.id,
-                {t.character_state.character_id: t.character_state},
+                {t.character_state.character_id: t.character_state}
+                if t.character_state is not None
+                else {},
             )
         return turns
 

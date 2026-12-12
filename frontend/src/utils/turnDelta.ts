@@ -235,9 +235,20 @@ export function applyPhase5TurnDelta(
     const parentIdx = finalTurn.parent_turn_id
       ? prev.active_branch_turns.findIndex((t) => t.id === finalTurn.parent_turn_id)
       : -1;
+    const siblingIdx =
+      parentIdx === -1 && finalTurn.parent_turn_id
+        ? prev.active_branch_turns.findIndex(
+            (t) => t.parent_turn_id === finalTurn.parent_turn_id,
+          )
+        : -1;
     if (parentIdx !== -1) {
       nextBranch = [
         ...prev.active_branch_turns.slice(0, parentIdx + 1),
+        finalTurn,
+      ];
+    } else if (siblingIdx !== -1) {
+      nextBranch = [
+        ...prev.active_branch_turns.slice(0, siblingIdx),
         finalTurn,
       ];
     } else if (isSlim) {
@@ -341,13 +352,21 @@ export function applyProvisionalTurnSaved(
 ): CampaignStateBundle | null {
   if (!prev) return prev;
   const isSlim = prev.bundle_mode === "slim";
-  const parentIdx = prev.active_branch_turns.findIndex(
-    (t) => t.id === savedTurn.parent_turn_id,
-  );
+  const parentIdx = savedTurn.parent_turn_id
+    ? prev.active_branch_turns.findIndex((t) => t.id === savedTurn.parent_turn_id)
+    : -1;
+  const siblingIdx =
+    parentIdx === -1 && savedTurn.parent_turn_id
+      ? prev.active_branch_turns.findIndex(
+          (t) => t.parent_turn_id === savedTurn.parent_turn_id,
+        )
+      : -1;
   const baseBranch =
     parentIdx !== -1
       ? prev.active_branch_turns.slice(0, parentIdx + 1)
-      : prev.active_branch_turns;
+      : siblingIdx !== -1
+        ? prev.active_branch_turns.slice(0, siblingIdx)
+        : prev.active_branch_turns;
   const nextBranchRaw = [...baseBranch, savedTurn];
 
   if (isSlim) {

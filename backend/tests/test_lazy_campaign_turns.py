@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+import json
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
+import pytest
 
+from app.config import ModelProfile, settings
 from app.db.repository import CantinaRepository
+from app.routers import campaigns as campaigns_facade
+from app.routers.campaign_routes import turn_streaming
 from app.routers.campaign_routes.slim_context import (
     SlimBundleRequestOptions,
     build_chapter_done_sse_payload,
@@ -563,3 +569,206 @@ def test_slim_bundle_endpoints_windowing_masking_and_backward_compat(
     assert sse_done["chapter_id"] == ch1.id
     assert "Long novelization body here." in sse_done["chapter"]["novel_prose"]  # type: ignore[index]
     assert sse_done["bundle"]["bundle_mode"] == "slim"  # type: ignore[index]
+
+
+def test_lazy_endpoints_cross_user_and_cross_campaign_isolation(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    """Another user receives 404 on all lazy endpoints, and cross-campaign turn_id returns 404."""
+    client, repo, _ = api_env
+    headers_a, user_a, _ = api_user_factory("lazy_owner_a")
+    headers_b, _user_b, _ = api_user_factory("lazy_intruder_b")
+
+    seeded_a = _seed_lazy_campaign(repo, user_a)
+    camp_a = seeded_a["campaign"].id  # type: ignore[attr-defined]
+    ch_a = seeded_a["chapter"].id  # type: ignore[attr-defined]
+    char_a = seeded_a["char"].id  # type: ignore[attr-defined]
+    turn_a = seeded_a["turns"][4].id  # type: ignore[index]
+
+    world_2 = seed_world(repo, owner_id=user_a, name="Other Harbor")
+    char_2 = seed_character(repo, owner_id=user_a, world_id=world_2.id, name="Other Char")
+    camp_2 = repo.create_campaign(
+        name="Other Campaign",
+        world_id=world_2.id,
+        character_id=char_2.id,
+        opening_prose="*Harbor fog.*",
+        owner_id=user_a,
+    )
+    camp_2_bundle = repo.get_campaign_state_bundle(camp_2.id, owner_id=user_a)
+    camp_2_turn_id = camp_2_bundle.active_branch_turns[0].id
+
+    # Intruder B gets 404 on every new lazy endpoint
+    for method, url in [
+        ("GET", f"/api/campaigns/{camp_a}/chapters/{ch_a}/turns"),
+        ("GET", f"/api/campaigns/{camp_a}/turns/window"),
+        ("GET", f"/api/campaigns/{camp_a}/turns/{turn_a}/detail"),
+        ("GET", f"/api/campaigns/{camp_a}/chapters/{ch_a}"),
+        ("GET", f"/api/campaigns/{camp_a}/chapters/export-markdown"),
+        ("GET", f"/api/campaigns/{camp_a}/characters/{char_a}/bond-history"),
+    ]:
+        res = client.request(method, url, headers=headers_b)
+        assert res.status_code == 404, f"Expected 404 on {url} for non-owner, got {res.status_code}"
+
+    # Owner A cannot inspect camp_2's turn through camp_a's /detail endpoint
+    r_cross = client.get(
+        f"/api/campaigns/{camp_a}/turns/{camp_2_turn_id}/detail",
+        headers=headers_a,
+    )
+    assert r_cross.status_code == 404
+
+
+def test_closed_chapter_containing_newest_turns_and_nested_world_lore_slimming(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    """Newest 2 turns stay full inside a leaf-closing chapter, and nested .bundle routes honor slim header."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("lazy_leaf_ch_user")
+    seeded = _seed_lazy_campaign(repo, user_id)
+    camp_id = seeded["campaign"].id  # type: ignore[attr-defined]
+    turns: list[TurnNodeRecord] = seeded["turns"]  # type: ignore[assignment]
+
+    # Close a second chapter right up to active_leaf_turn_id (turn_6..turn_24)
+    ch2, _ = repo.chapters.create_campaign_chapter(
+        camp_id,
+        end_turn_id=turns[-1].id,
+        title="Chapter 2 Leaf",
+        summary="Covers through the active leaf.",
+        novel_prose="Chapter 2 prose.",
+        generate=False,
+        owner_id=user_id,
+    )
+    r_ch2_turns = client.get(
+        f"/api/campaigns/{camp_id}/chapters/{ch2.id}/turns",
+        headers=headers,
+    )
+    assert r_ch2_turns.status_code == 200
+    ch2_turns = r_ch2_turns.json()["turns"]
+    assert len(ch2_turns) == 19
+    assert all(t["is_slim"] is True for t in ch2_turns[:-2])
+    for newest in ch2_turns[-2:]:
+        assert newest["is_slim"] is False
+        assert newest["character_state"] is not None
+        assert len(newest["recalled_items"]) == 1
+
+    # Nested .bundle slimming parity on CampaignWorldLoreEntryUpsertResponse
+    slim_headers = {
+        **headers,
+        "X-Cantina-Bundle-Mode": "slim",
+        "X-Cantina-Unchaptered-Limit": "15",
+    }
+    r_lore = client.post(
+        f"/api/campaigns/{camp_id}/lore/entries",
+        headers=slim_headers,
+        json={
+            "draft": {
+                "title": "Harbor Ledger",
+                "category": "faction",
+                "content": "Docked entries updated at midnight.",
+                "entity_tags": ["harbor", "ledger"],
+            }
+        },
+    )
+    assert r_lore.status_code == 200
+    lore_body = r_lore.json()
+    assert lore_body["bundle"]["bundle_mode"] == "slim"
+    assert lore_body["bundle"]["all_turn_nodes"] == []
+
+
+def test_sse_turns_stream_slims_phase5_complete_bundle_delta(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live POST /turns/stream preserves slim request context across StreamingResponse and projects phase5_complete."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("lazy_sse_admin", role="admin")
+    p_resp = client.post(
+        "/api/providers",
+        headers=headers,
+        json={
+            "name": "LazySseOllama",
+            "type": "ollama",
+            "scope": "system",
+            "color": "cyan",
+            "is_enabled": True,
+            "settings": {"base_url": "http://127.0.0.1:11434"},
+        },
+    )
+    assert p_resp.status_code == 201
+    pid = p_resp.json()["id"]
+    prof = ModelProfile(
+        provider_type="ollama",
+        provider_id=pid,
+        model="lazy-test-model",
+        temperature=0.7,
+        max_tokens=512,
+        context_limit=8192,
+    )
+    monkeypatch.setattr(settings, "actor_profile", prof)
+    monkeypatch.setattr(settings, "clerk_profile", prof)
+
+    seeded = _seed_lazy_campaign(repo, user_id)
+    camp_id = seeded["campaign"].id  # type: ignore[attr-defined]
+    char = seeded["char"]  # type: ignore[assignment]
+
+    async def fake_phase1(**kwargs: Any) -> PreTurnAnalysis:
+        return PreTurnAnalysis(active_speaker_id=char.id)
+
+    async def fake_phase3(**kwargs: Any) -> dict[str, CognitionBlock]:
+        return {char.id: CognitionBlock()}
+
+    async def fake_phase4(**kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield {"event": "prose_delta", "data": {"delta": "SSE turn prose."}}
+        yield {
+            "event": "actor_finished",
+            "data": {"cognition": CognitionBlock().model_dump(), "raw_prose": "SSE turn prose."},
+        }
+
+    async def fake_phase5(**kwargs: Any) -> tuple[Any, list[Any]]:
+        return kwargs["completed_turn"], []
+
+    for mod in (campaigns_facade, turn_streaming):
+        monkeypatch.setattr(mod, "run_phase1_pre_analysis", fake_phase1)
+        monkeypatch.setattr(mod, "run_phase3_multi_cognition", fake_phase3)
+        monkeypatch.setattr(mod, "stream_phase4_prose", fake_phase4)
+        monkeypatch.setattr(mod, "run_phase5_post_turn_clerk", fake_phase5)
+
+    def _parse_phase5_complete(sse_text: str) -> dict[str, Any]:
+        for block in sse_text.split("\n\n"):
+            lines = block.strip().splitlines()
+            if any(line.strip() == "event: phase5_complete" for line in lines):
+                data_lines = [line[len("data:"):].strip() for line in lines if line.startswith("data:")]
+                if data_lines:
+                    return json.loads("".join(data_lines))
+        raise AssertionError(f"Missing phase5_complete event in SSE stream:\n{sse_text}")
+
+    slim_headers = {
+        **headers,
+        "X-Cantina-Bundle-Mode": "slim",
+        "X-Cantina-Unchaptered-Limit": "15",
+    }
+    r_slim_stream = client.post(
+        f"/api/campaigns/{camp_id}/turns/stream",
+        headers=slim_headers,
+        json={"user_message": "Check the sluice gate."},
+    )
+    assert r_slim_stream.status_code == 200
+    slim_complete = _parse_phase5_complete(r_slim_stream.text)
+    slim_ch = slim_complete["state_delta"]["chapters"][0]
+    assert slim_ch["novel_prose"] == ""
+    assert slim_ch["prose_loaded"] is False
+    assert slim_ch["has_prose"] is True
+
+    # Without slim header, phase5_complete still carries full chapter prose
+    r_full_stream = client.post(
+        f"/api/campaigns/{camp_id}/turns/stream",
+        headers=headers,
+        json={"user_message": "Look down the pier."},
+    )
+    assert r_full_stream.status_code == 200
+    full_complete = _parse_phase5_complete(r_full_stream.text)
+    full_ch = full_complete["state_delta"]["chapters"][0]
+    assert "Long novelization body here." in full_ch["novel_prose"]
+    assert full_ch["prose_loaded"] is True

@@ -7,16 +7,24 @@ import type {
   CharacterRecord,
   CharacterStateSnapshot,
   LocationNode,
+  TurnInspectionDetailResponse,
   TurnNodeRecord,
+  WorldRecord,
   WorldStateSnapshot,
 } from "../../types";
 import { ChapterCard } from "../chat/ChapterCard";
 import { ChatStage } from "../ChatStage";
+import { ContextHealthModal } from "../chat/ContextHealthModal";
 import { computeTurnTotalCostUsd } from "../chat/proseTelemetryHelpers";
 import { TurnCard } from "../chat/TurnCard";
 import { TurnPreTurnBadges } from "../chat/turnCard/TurnPreTurnBadges";
+import { buildSwipePreviewText } from "../chat/TurnSwipeSwitcher";
+import { AgentChangesModal } from "../inspector/AgentChangesModal";
+import { LiveInspector } from "../LiveInspector";
 import { groupBranchTurnsByChapters } from "../story/chapterHelpers";
+import { StoryChaptersTab } from "../story/StoryChaptersTab";
 import { buildStoryMajorEvents } from "../story/storyMajorEvents";
+import { computeContinuousStayInfo } from "../../utils/midCampaignCharacter";
 import {
   applyPhase5TurnDelta,
   applyProvisionalTurnSaved,
@@ -449,5 +457,226 @@ describe("lazy campaign turns UI & slim bundle contracts", () => {
     expect(html).toContain("Load earlier turns (4 hidden)");
     expect(html).not.toContain('data-turn-id="t0"');
     expect(html).toContain('data-turn-id="t2"');
+  });
+
+  it("replaces swiped first unchaptered turn after a closed chapter without duplicating", () => {
+    const t5 = makeTurn("t5", "t4", 5);
+    const t6 = makeTurn("t6", "t5", 6);
+    const ch1 = makeChapter("ch-1", 1, makeTurn("t0", null, 0), t5);
+    const prev = makeSlimBundle([t6], [t5, t6], [ch1]);
+
+    const t6Swipe: TurnNodeRecord = {
+      ...makeTurn("t6b", "t5", 6),
+      user_message: "Prompt 6",
+    };
+    const next = applyProvisionalTurnSaved(prev, t6Swipe)!;
+    expect(next.active_branch_turns.map((t) => t.id)).toEqual(["t6b"]);
+  });
+
+  it("disables StoryChaptersTab Edit button until chapter prose loads and enables when prose_loaded", () => {
+    const t0 = makeTurn("t0", null, 0);
+    const t1 = makeTurn("t1", "t0", 1);
+    const slimCh = makeChapter("ch-1", 1, t0, t1);
+    const slimBundle = makeSlimBundle([t1], [t0, t1], [slimCh]);
+
+    const pendingHtml = renderToStaticMarkup(
+      <StoryChaptersTab
+        bundle={slimBundle}
+        selectedChapterId="ch-1"
+        onSelectChapterId={() => {}}
+      />,
+    );
+    expect(pendingHtml).toMatch(/<button[^>]*disabled=""[^>]*>.*?Edit<\/span><\/button>/s);
+
+    const loadedCh: CampaignChapterRecord = {
+      ...slimCh,
+      prose_loaded: true,
+      novel_prose: "Loaded prose body.",
+    };
+    const loadedHtml = renderToStaticMarkup(
+      <StoryChaptersTab
+        bundle={{ ...slimBundle, chapters: [loadedCh] }}
+        selectedChapterId="ch-1"
+        onSelectChapterId={() => {}}
+      />,
+    );
+    const editBtnMatch = loadedHtml.match(/<button[^>]*>[^<]*<svg[^>]*>.*?Edit<\/span><\/button>/s);
+    expect(editBtnMatch?.[0]).toBeDefined();
+    expect(editBtnMatch![0]).not.toContain("disabled=");
+  });
+
+  it("renders AgentChangesModal parent_world_snapshot and parent_character_states from turnDetail when parent is absent", () => {
+    const t4 = makeTurn("t4", "t3", 4);
+    const t4ParentWorld: WorldStateSnapshot = {
+      ...t4.world_snapshot,
+      turn_id: "t3",
+      world_timestamp: "Day 1 19:45",
+      active_location_id: LOC_QUAY.id,
+    };
+    const t4ParentCharState: CharacterStateSnapshot = {
+      ...t4.character_state!,
+      turn_id: "t3",
+      mood_label: "wary-parent-mood",
+    };
+    const locHarbor: LocationNode = {
+      ...LOC_QUAY,
+      id: "loc-harbor",
+      name: "Harbor Vault",
+      is_starting_location: false,
+    };
+    const t4Inspected: TurnNodeRecord = {
+      ...t4,
+      world_snapshot: {
+        ...t4.world_snapshot,
+        world_timestamp: "Day 1 20:10",
+        active_location_id: locHarbor.id,
+      },
+      post_turn: {
+        elapsed_minutes: 25,
+        transition_type: "move_existing",
+        target_location_id: locHarbor.id,
+        new_world_timestamp: "Day 1 20:10",
+        scene_flags_updated: [],
+        character_deltas: {
+          [CHAR_KIRA.id]: {
+            mood_label: "relieved-now",
+            valence_delta: 0.2,
+            arousal_delta: 0,
+            affect_tone: "warm",
+            stance_updates: {},
+            items_equipped: [],
+            items_unequipped: [],
+            items_obtained: [],
+            items_removed: [],
+            location_transition: "stay_here",
+            new_memories: [],
+          },
+        },
+      },
+    };
+    const turnDetail: TurnInspectionDetailResponse = {
+      turn: t4Inspected,
+      parent_world_snapshot: t4ParentWorld,
+      parent_character_states: { [CHAR_KIRA.id]: t4ParentCharState },
+      parent_character_state: t4ParentCharState,
+    };
+    const bundleWithMissingParent: CampaignStateBundle = {
+      ...makeSlimBundle([t4], [t4], []),
+      visible_locations: [LOC_QUAY, locHarbor],
+      active_location: locHarbor,
+    };
+
+    const clerkHtml = renderToStaticMarkup(
+      <AgentChangesModal
+        target={{ turnId: "t4", agentKey: "clerk" }}
+        bundle={bundleWithMissingParent}
+        turnDetail={turnDetail}
+        onClose={() => {}}
+      />,
+    );
+    expect(clerkHtml).toContain("Day 1 19:45");
+    expect(clerkHtml).toContain("Sluice Quay");
+    expect(clerkHtml).toContain("Harbor Vault");
+
+    const charHtml = renderToStaticMarkup(
+      <AgentChangesModal
+        target={{ turnId: "t4", agentKey: CHAR_KIRA.id }}
+        bundle={bundleWithMissingParent}
+        turnDetail={turnDetail}
+        onClose={() => {}}
+      />,
+    );
+    expect(charHtml).toContain("(was: wary-parent-mood)");
+    expect(charHtml).toContain("relieved-now");
+  });
+
+  it("uses previous_turn_character_states in LiveInspector when active_branch_turns has 1 turn", () => {
+    const tLeaf = makeTurn("t10", "t9", 10);
+    const prevState: CharacterStateSnapshot = {
+      ...tLeaf.character_state!,
+      turn_id: "t9",
+      mood_label: "somber",
+      valence: -0.4,
+    };
+    const slimSingleTurnBundle: CampaignStateBundle = {
+      ...makeSlimBundle([tLeaf], [tLeaf], []),
+      previous_turn_character_states: { [CHAR_KIRA.id]: prevState },
+    };
+    const world: WorldRecord = {
+      id: "w-1",
+      name: "Kowloon Harbor",
+      global_rules: {
+        genre: "noir",
+        tone: "dark",
+        setting_overview: "Rain-slick dockside.",
+        tech_or_magic_rules: "Grounded cyberpunk.",
+        starting_timestamp: "Day 1 08:00",
+      },
+      created_at: "2026-01-01T00:00:00Z",
+      locations: [LOC_QUAY],
+      edges: [],
+      lore_nodes: [],
+    };
+    const html = renderToStaticMarkup(
+      <LiveInspector
+        bundle={slimSingleTurnBundle}
+        world={world}
+        character={CHAR_KIRA}
+      />,
+    );
+    expect(html).toContain("Mood shifted this turn");
+  });
+
+  it("handles swipe_group_key truncation, empty first prompt, TurnTreeNodeSummary stay info, and ContextHealthModal turnsCount", () => {
+    const sharedPrefix = "A".repeat(220);
+    const s1 = {
+      ...turnRecordToTreeSummary({ ...makeTurn("s1", "t0", 1), user_message: `${sharedPrefix} ONE` }, true),
+      swipe_group_key: `${sharedPrefix}_hash_one`,
+    };
+    const s2 = {
+      ...turnRecordToTreeSummary({ ...makeTurn("s2", "t0", 1), user_message: `${sharedPrefix} TWO` }, true),
+      swipe_group_key: `${sharedPrefix}_hash_two`,
+    };
+    const editedRes = buildSwipePreviewText(s2, s1);
+    expect(editedRes.isEditedPrompt).toBe(true);
+
+    const emptyFirst = {
+      ...turnRecordToTreeSummary({ ...makeTurn("e1", "t0", 1), user_message: "   " }, true),
+      swipe_group_key: "hash_empty",
+    };
+    const emptyPromptRes = buildSwipePreviewText(s2, emptyFirst);
+    expect(emptyPromptRes.isEditedPrompt).toBe(false);
+
+    const stayNodes = [0, 1, 2].map((d) =>
+      turnRecordToTreeSummary(
+        {
+          ...makeTurn(`stay_${d}`, d === 0 ? null : `stay_${d - 1}`, d),
+          actor_id: d === 0 ? "__arrival__" : CHAR_KIRA.id,
+        },
+        true,
+      ),
+    );
+    expect(computeContinuousStayInfo(stayNodes, LOC_QUAY.id)).toEqual({
+      startTurnId: "stay_1",
+      startDepth: 1,
+      turnCount: 2,
+    });
+
+    const tenTurns = Array.from({ length: 10 }, (_, idx) =>
+      makeTurn(`h${idx}`, idx === 0 ? null : `h${idx - 1}`, idx),
+    );
+    const slimHealthBundle = makeSlimBundle(tenTurns.slice(-2), tenTurns, []);
+    const modalHtml = renderToStaticMarkup(
+      <ContextHealthModal
+        isOpen={true}
+        onClose={() => {}}
+        telemetry={tenTurns[9].telemetry ?? null}
+        turnDepth={9}
+        bundle={slimHealthBundle}
+        characters={[CHAR_KIRA]}
+        initialTab="scene_recall"
+      />,
+    );
+    expect(modalHtml).toContain("10 branch turns");
   });
 });

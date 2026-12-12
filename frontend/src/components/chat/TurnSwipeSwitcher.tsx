@@ -35,25 +35,22 @@ export function buildSwipePreviewText(
 ): SwipePreviewResult {
   const ownPrompt = ("swipe_group_key" in sibling ? sibling.user_message_preview : sibling.user_message) ?? "";
   const trimmedOwn = ownPrompt.trim();
+  const firstPrompt =
+    typeof firstSiblingOrPrompt === "string"
+      ? firstSiblingOrPrompt
+      : getTurnUserPreview(firstSiblingOrPrompt);
   const isNodeComparison =
     typeof firstSiblingOrPrompt !== "string" &&
     "id" in sibling &&
     "id" in firstSiblingOrPrompt;
-  const isEditedPrompt = isNodeComparison
-    ? getSwipeGroupKey(sibling as TurnTreeNodeLike) !==
-      getSwipeGroupKey(firstSiblingOrPrompt as TurnTreeNodeLike)
-    : Boolean(
-        trimmedOwn &&
-          (typeof firstSiblingOrPrompt === "string"
-            ? firstSiblingOrPrompt
-            : getTurnUserPreview(firstSiblingOrPrompt)
-          ).trim() &&
-          trimmedOwn !==
-            (typeof firstSiblingOrPrompt === "string"
-              ? firstSiblingOrPrompt
-              : getTurnUserPreview(firstSiblingOrPrompt)
-            ).trim()
-      );
+  const isEditedPrompt = Boolean(
+    trimmedOwn &&
+      firstPrompt.trim() &&
+      (isNodeComparison
+        ? getSwipeGroupKey(sibling as TurnTreeNodeLike) !==
+          getSwipeGroupKey(firstSiblingOrPrompt as TurnTreeNodeLike)
+        : trimmedOwn !== firstPrompt.trim())
+  );
   const proseSource =
     "swipe_group_key" in sibling
       ? getTurnProsePreview(sibling as TurnTreeNodeLike)
