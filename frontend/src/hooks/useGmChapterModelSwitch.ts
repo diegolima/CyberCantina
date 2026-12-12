@@ -30,10 +30,12 @@ export function useGmChapterModelSwitch(
   const [readOnlyChapterNotice, setReadOnlyChapterNotice] = useState<
     string | null
   >(null);
+  const readOnlyDismissedRef = useRef(false);
 
   useEffect(() => {
     if (prevCampaignIdRef.current === campaignId) return;
     prevCampaignIdRef.current = campaignId;
+    readOnlyDismissedRef.current = false;
     setModelOverride(overrideMapRef.current.get(campaignId) ?? "default");
     setPromptDecision(decisionMapRef.current.get(campaignId) ?? "undecided");
     setPendingSwitchPrompt(null);
@@ -55,19 +57,26 @@ export function useGmChapterModelSwitch(
   const shouldPromptBeforeSend = shouldShowPrePinPrompt;
 
   const maybeShowReadOnlyNotice = useCallback(
-    (text: string, mentions: readonly GmMentionRef[]) => {
-      if (
-        modelMeta &&
-        modelMeta.toolsEnabled === false &&
-        hasChapterMentionOrText(text, mentions)
-      ) {
+    (
+      text: string,
+      mentions: readonly GmMentionRef[],
+      toolsEnabledOverride?: boolean
+    ) => {
+      if (readOnlyDismissedRef.current) return;
+      const effTools = toolsEnabledOverride ?? modelMeta?.toolsEnabled;
+      if (effTools === false && hasChapterMentionOrText(text, mentions)) {
         setReadOnlyChapterNotice(
           "GM Agentic Tools are off — Neuromancer can read chapter titles, summaries, and turn spans, but full prose reading and chapter editing require enabling GM Agentic Tools on a tool-capable model."
         );
       }
     },
-    [modelMeta]
+    [modelMeta?.toolsEnabled]
   );
+
+  const dismissReadOnlyChapterNotice = useCallback(() => {
+    readOnlyDismissedRef.current = true;
+    setReadOnlyChapterNotice(null);
+  }, []);
 
   const acceptSwitchAndConsumePending = useCallback(() => {
     overrideMapRef.current.set(campaignId, "chapter");
@@ -115,6 +124,7 @@ export function useGmChapterModelSwitch(
   const resetForClearChat = useCallback(() => {
     overrideMapRef.current.delete(campaignId);
     decisionMapRef.current.delete(campaignId);
+    readOnlyDismissedRef.current = false;
     setModelOverride("default");
     setPromptDecision("undecided");
     setPendingSwitchPrompt(null);
@@ -133,6 +143,7 @@ export function useGmChapterModelSwitch(
     setToolsUnsupportedNotice,
     readOnlyChapterNotice,
     setReadOnlyChapterNotice,
+    dismissReadOnlyChapterNotice,
     shouldPromptBeforeSend,
     shouldShowPrePinPrompt,
     maybeShowReadOnlyNotice,

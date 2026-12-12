@@ -42,6 +42,7 @@ from app.services.zcc.campaign_remap_core import (
 )
 from app.services.zcc.campaign_remap_turns import (
     _remap_affective_state_json,
+    _remap_gm_chapter_proposals_json,
     _remap_gm_movement_proposals_json,
     _remap_gm_proposals_json,
     _remap_gm_refs_json,
@@ -250,6 +251,10 @@ def _insert_episodic_and_chapters(
         chap_pov = raw_pov if raw_pov in ("third_person", "first_person", "second_person") else "third_person"
         raw_len = str(chap.get("length_preset") or "standard")
         chap_len = raw_len if raw_len in ("concise", "standard", "detailed") else "standard"
+        old_chap_id = str(chap.get("id") or "")
+        new_chap_id = f"chap_{uuid.uuid4().hex[:12]}"
+        if old_chap_id:
+            id_remap[old_chap_id] = new_chap_id
         conn.execute(
             """
             INSERT INTO campaign_chapters (
@@ -260,7 +265,7 @@ def _insert_episodic_and_chapters(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                f"chap_{uuid.uuid4().hex[:12]}",
+                new_chap_id,
                 new_camp_id,
                 mapped_start,
                 mapped_end,
@@ -457,9 +462,9 @@ def _insert_gm_chat_messages(
         conn.execute(
             """
             INSERT INTO gm_chat_messages (
-                id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
+                id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 f"gm_{uuid.uuid4().hex[:12]}",
@@ -471,6 +476,7 @@ def _insert_gm_chat_messages(
                 _remap_gm_refs_json(gm_row.get("sources_json"), id_remap),
                 _remap_gm_proposals_json(gm_row.get("proposals_json"), id_remap),
                 _remap_gm_movement_proposals_json(gm_row.get("movement_proposals_json"), id_remap),
+                _remap_gm_chapter_proposals_json(gm_row.get("chapter_proposals_json"), id_remap),
                 str(gm_row.get("created_at") or now),
             ),
         )

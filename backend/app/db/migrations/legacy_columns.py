@@ -116,6 +116,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         (
             ("proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("movement_proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("chapter_proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
         ),
     ),
     (

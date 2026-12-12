@@ -99,7 +99,7 @@ export function useGmTalk({
     toolsUnsupportedNotice,
     setToolsUnsupportedNotice,
     readOnlyChapterNotice,
-    setReadOnlyChapterNotice,
+    dismissReadOnlyChapterNotice,
     shouldPromptBeforeSend,
     shouldShowPrePinPrompt,
     maybeShowReadOnlyNotice,
@@ -113,6 +113,12 @@ export function useGmTalk({
 
   const modelOverrideRef = useRef(modelOverride);
   modelOverrideRef.current = modelOverride;
+  const draftTextRef = useRef(draftText);
+  draftTextRef.current = draftText;
+  const pinnedMentionsRef = useRef(pinnedMentions);
+  pinnedMentionsRef.current = pinnedMentions;
+  const maybeShowReadOnlyNoticeRef = useRef(maybeShowReadOnlyNotice);
+  maybeShowReadOnlyNoticeRef.current = maybeShowReadOnlyNotice;
 
   const isModeActive = isOpen && !isClosing;
 
@@ -215,6 +221,13 @@ export function useGmTalk({
           chapterModelContextSize: res.chapter_model_context_size ?? null,
           chapterModelWarning: res.chapter_model_warning ?? null,
         });
+        if (!res.gm_tools_enabled) {
+          maybeShowReadOnlyNoticeRef.current(
+            draftTextRef.current,
+            pinnedMentionsRef.current,
+            false
+          );
+        }
       })
       .catch((err) => {
         if (cancelled || !isMountedRef.current) return;
@@ -395,13 +408,17 @@ export function useGmTalk({
           {
             onMeta: (meta) => {
               if (!isMountedRef.current) return;
+              const effOverride = meta.model_override ?? activeOverride;
               setModelMeta((prev) => ({
                 role: meta.model_role,
-                modelName: meta.model,
+                modelName:
+                  effOverride === "chapter"
+                    ? prev?.modelName || meta.model
+                    : meta.model,
                 temperature: meta.temperature,
                 maxTokens: meta.max_tokens,
                 toolsEnabled: Boolean(meta.tools_enabled),
-                modelOverride: meta.model_override ?? activeOverride,
+                modelOverride: effOverride,
                 chapterModelAvailable: prev?.chapterModelAvailable,
                 chapterModelName: prev?.chapterModelName,
                 chapterModelContextSize: prev?.chapterModelContextSize,
@@ -670,9 +687,12 @@ export function useGmTalk({
       );
       setDraftText(nextText);
       setDraftCursorPos(nextCursorPos);
-      setPinnedMentions((prev) =>
-        syncPinnedMentionsWithText(nextText, [...prev, mentionRef])
-      );
+      const nextPinned = syncPinnedMentionsWithText(nextText, [
+        ...pinnedMentionsRef.current,
+        mentionRef,
+      ]);
+      setPinnedMentions(nextPinned);
+      maybeShowReadOnlyNoticeRef.current(nextText, nextPinned);
       setMentionDismissed(false);
       setMentionSelectedIndex(0);
       focusTextareaAt(nextCursorPos);
@@ -886,7 +906,7 @@ export function useGmTalk({
     switchBackToDefaultModel,
     dismissChapterModelHint: () => setChapterModelHint(null),
     dismissToolsUnsupportedNotice: () => setToolsUnsupportedNotice(null),
-    dismissReadOnlyChapterNotice: () => setReadOnlyChapterNotice(null),
+    dismissReadOnlyChapterNotice,
     setMentionSelectedIndex,
     handleDraftChange,
     handleDraftCursorChange,

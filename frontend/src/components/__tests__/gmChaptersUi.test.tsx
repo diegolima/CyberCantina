@@ -85,8 +85,13 @@ describe("gmChaptersUi & helpers", () => {
     ]);
 
     expect(validateChapterInlineEdit("title", "")).toContain("empty");
+    expect(validateChapterInlineEdit("title", "   \n  ")).toContain("empty");
+    expect(validateChapterInlineEdit("title", "a".repeat(120))).toBeNull();
     expect(validateChapterInlineEdit("title", "a".repeat(121))).toContain("120");
+    expect(validateChapterInlineEdit("summary", "   ")).toContain("empty");
+    expect(validateChapterInlineEdit("summary", "a".repeat(280))).toBeNull();
     expect(validateChapterInlineEdit("summary", "a".repeat(281))).toContain("280");
+    expect(validateChapterInlineEdit("novel_prose_replace", "   ")).toContain("empty");
     expect(validateChapterInlineEdit("prose_hunk", "")).toBeNull();
 
     expect(
@@ -135,9 +140,18 @@ describe("gmChaptersUi & helpers", () => {
       cachedProse: undefined,
       resolvedProse: "",
     });
+
+    const fullLoaded = {
+      ...BASE_CHAPTER,
+      novel_prose: "Fresh full server prose",
+      prose_loaded: true,
+    };
+    expect(resolveCachedChapterProse(fullLoaded, cache).resolvedProse).toBe(
+      "Fresh full server prose"
+    );
   });
 
-  it("renders GmChapterProposalCard with diff hunks, checkboxes, error banner, and Open Chapter link", () => {
+  it("renders GmChapterProposalCard with diff hunks, checkboxes, error banner, status badges, and Open Chapter link", () => {
     const html = renderToStaticMarkup(
       <GmChapterProposalCard
         proposal={SAMPLE_PROPOSAL}
@@ -155,6 +169,32 @@ describe("gmChaptersUi & helpers", () => {
     expect(html).toContain("Apply Selected (2)");
     expect(html).toContain("Open Chapter");
     expect(html).toContain("Chapter 1 has unsaved edits open in Story.");
+
+    const partialConfirmed: GmChapterProposal = {
+      ...SAMPLE_PROPOSAL,
+      status: "confirmed",
+      changes: [
+        { ...SAMPLE_PROPOSAL.changes[0], applied: true },
+        { ...SAMPLE_PROPOSAL.changes[1], applied: false },
+      ],
+    };
+    const confirmedHtml = renderToStaticMarkup(
+      <GmChapterProposalCard
+        proposal={partialConfirmed}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    expect(confirmedHtml).toContain("Applied (1/2)");
+
+    const cancelledHtml = renderToStaticMarkup(
+      <GmChapterProposalCard
+        proposal={{ ...SAMPLE_PROPOSAL, status: "cancelled" }}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    expect(cancelledHtml).toContain("Dismissed");
   });
 
   it("renders GmTalkDrawer Chapter Model header Switch Back pill, pre-send prompt, hint, and warnings", () => {
@@ -193,7 +233,6 @@ describe("gmChaptersUi & helpers", () => {
           mentions: [{ kind: "chapter", id: "chap_1", label: "Chapter 1" }],
           clearDraftOnSend: true,
         }}
-        chapterModelHint={{ model_name: "literary-32k" }}
         toolsUnsupportedNotice="Chapter Model does not support native tools."
         readOnlyChapterNotice="GM Agentic Tools are off."
         onInsertAtTrigger={vi.fn()}
@@ -215,6 +254,52 @@ describe("gmChaptersUi & helpers", () => {
     expect(html).toContain("Keep fast-8b &amp; Send");
     expect(html).toContain("Chapter Model does not support native tools.");
     expect(html).toContain("GM Agentic Tools are off.");
+
+    const defaultDrawerHtml = renderToStaticMarkup(
+      <GmTalkDrawer
+        campaignTitle="Arcadia Run"
+        worldName="Arcadia"
+        unlockLore={false}
+        isClosing={false}
+        isExpanded={false}
+        isCampaignStreaming={false}
+        messages={[]}
+        isLoading={false}
+        isStreaming={false}
+        streamingText=""
+        streamingSources={[]}
+        error={null}
+        clearConfirm={false}
+        isClearing={false}
+        copiedId={null}
+        expandedSources={{}}
+        modelMeta={{
+          role: "primary",
+          modelName: "fast-8b",
+          temperature: 0.5,
+          maxTokens: 1024,
+          toolsEnabled: true,
+          modelOverride: "default",
+          chapterModelAvailable: true,
+          chapterModelName: "literary-32k",
+        }}
+        modelOverride="default"
+        showChapterSwitchPrompt={false}
+        chapterModelHint={{ model_name: "literary-32k" }}
+        onInsertAtTrigger={vi.fn()}
+        onClearChat={vi.fn()}
+        onCopyMessage={vi.fn()}
+        onToggleSources={vi.fn()}
+        onDismissError={vi.fn()}
+        onToggleExpanded={vi.fn()}
+        onMinimize={vi.fn()}
+        onSwitchToChapterModel={vi.fn()}
+        onDismissChapterModelHint={vi.fn()}
+      />
+    );
+    expect(defaultDrawerHtml).toContain("Switch to Chapter Model");
+    expect(defaultDrawerHtml).toContain("Use Chapter Model");
+    expect(defaultDrawerHtml).toContain("literary-32k");
   });
 
   it("renders Ask Neuromancer quick action on inline ChapterCard and StoryChaptersTab", () => {

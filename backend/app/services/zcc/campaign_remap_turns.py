@@ -371,6 +371,34 @@ def _remap_gm_movement_proposals_json(raw_json: Any, id_remap: dict[str, str]) -
     return json.dumps(remapped)
 
 
+def _remap_gm_chapter_proposals_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    """Remap GmChapterProposal entries across ``.zcc`` import."""
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "[]"
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return "[]"
+    remapped: list[Any] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        raw_cid = str(item.get("chapter_id") or "")
+        mapped_cid = id_remap.get(raw_cid) if raw_cid else None
+        if not mapped_cid:
+            continue
+        copy_item = dict(item)
+        copy_item["id"] = f"chprop_{uuid.uuid4().hex[:12]}"
+        copy_item["chapter_id"] = str(mapped_cid)
+        remapped.append(copy_item)
+    return json.dumps(remapped)
+
+
 def _remap_affective_state_json(raw_json: Any, id_remap: dict[str, str]) -> str:
     if isinstance(raw_json, str):
         try:

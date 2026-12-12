@@ -27,6 +27,7 @@ from app.services.zcc.campaign_remap_turns import (  # noqa: F401
     _remap_affective_state_json,
     _remap_character_delta_dict,
     _remap_cognitions_json,
+    _remap_gm_chapter_proposals_json,
     _remap_gm_movement_proposals_json,
     _remap_gm_proposals_json,
     _remap_gm_refs_json,

@@ -451,7 +451,7 @@ def _extract_lore_and_vectors(
     if include_gm_chat:
         raw_gm = conn.execute(
             """
-            SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, created_at
+            SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
             FROM gm_chat_messages
             WHERE campaign_id = ?
             ORDER BY created_at ASC, rowid ASC

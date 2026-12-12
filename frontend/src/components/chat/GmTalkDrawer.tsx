@@ -301,9 +301,17 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                 className="gm-model-pill"
                 title={`Role: ${modelMeta.role} · Temp ${modelMeta.temperature} · Max ${modelMeta.maxTokens} tok${modelMeta.toolsEnabled ? " · Tools ON" : ""}`}
               >
-                {modelMeta.role === "clerk" ? "Clerk" : "Primary"} ·{" "}
-                {modelMeta.modelName}
+                {modelMeta.role === "clerk" ? "Clerk" : "Primary"} · {modelMeta.modelName}
                 {modelMeta.toolsEnabled ? " · Tools" : ""}
+                {modelMeta.chapterModelAvailable && !showChapterSwitchPrompt && onSwitchToChapterModel && (
+                  <button
+                    type="button"
+                    className="gm-model-switch-back-btn"
+                    disabled={isStreaming}
+                    onClick={onSwitchToChapterModel}
+                    title={`Switch to Chapter Model (${modelMeta.chapterModelName || "configured"})`}
+                  >Use Chapter Model</button>
+                )}
               </span>
             )
           )}

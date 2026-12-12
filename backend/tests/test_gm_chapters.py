@@ -27,11 +27,13 @@ from app.engine.gm_tools import (
 )
 from app.engine.llm_client import ToolsUnsupportedError
 from app.prompts import FACTORY_DEFAULT_PROMPTS
+from app.schemas.auth import EffectiveWarning
 from app.schemas.character import CognitionBlock
 from app.schemas.gm import GmChapterProposal, GmMentionRef
 from app.schemas.llm_tools import LlmToolCall, LlmToolCompletionResult
 from app.schemas.persona import PersonaCreatePayload
 from app.schemas.turn import PreTurnAnalysis
+from app.services.zcc_campaign_io import extract_campaign_export_bundle, ingest_campaigns_atomic
 from tests.factories import seed_character, seed_world
 
 
@@ -670,3 +672,266 @@ def test_chapter_model_switching_tool_floor_and_tools_unsupported_fallback(
     assert any(n.get("code") == "chapter_model_tools_unsupported" for n in notices)
     assert any(name == "token" and "Read-only chapter overview." in d.get("text", "") for name, d in evs2)
     assert ("stream", "literary-32k") in fake_llm.calls
+
+    # 4) Warning on chapter_actor disables availability and forces fallback notice
+    eff_warn = eff.__class__(
+        **{
+            **eff.__dict__,
+            "chapter_actor_profile": chap_prof,
+            "warnings": [EffectiveWarning(role="chapter_actor", code="no_token")],
+        }
+    )
+    warn_opt = describe_gm_chapter_model_option(eff_warn)
+    assert warn_opt.available is False
+    assert warn_opt.warning is not None
+    fb_prof, _, fb_ov, fb_notice = resolve_effective_gm_execution_profile(eff_warn, "chapter")
+    assert fb_ov == "default"
+    assert fb_prof.model == eff.actor.model
+    assert fb_notice is not None
+
+
+def test_negative_cases_bounds_branch_isolation_toc_truncation_and_zcc_roundtrip(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("gm_chap_neg")
+    seeded = _seed_campaign_with_chapters(repo, user_id)
+    cid = seeded["campaign"].id
+    ch1 = seeded["ch1"]
+    bundle = repo.get_campaign_state_bundle(cid, owner_id=user_id)
+    from app.engine.gm_talk import _compute_branch_visibility
+    from app.engine.gm_talk.context_builder import _format_chapters_toc_block
+
+    vis = _compute_branch_visibility(bundle)
+    base_ids = repo.get_base_world_lore_ids(bundle.campaign.world_id)
+
+    # 1) Multi-match, both prose_edits+replace_full_prose, oversized replace, no-op, duplicate chapter
+    repo.update_campaign_chapter_content(
+        cid,
+        ch1.id,
+        owner_id=user_id,
+        title="Gate Check",
+        summary="Summary one.",
+        novel_prose=('"Copy."\n\n' + ("Word " * 900) + '\n\n"Copy."'),
+    )
+    b_long = repo.get_campaign_state_bundle(cid, owner_id=user_id)
+    multi_err, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(
+                id="n1",
+                name="propose_chapter_update",
+                arguments={"chapter_number": 1, "prose_edits": [{"old_text": '"Copy."', "new_text": '"Roger."'}]},
+            ),
+            emitted_proposals=[],
+        )
+    )
+    assert "Matched 2 occurrences" in multi_err["error"]
+
+    both_err, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(
+                id="n2",
+                name="propose_chapter_update",
+                arguments={"chapter_number": 1, "prose_edits": [{"old_text": "Word", "new_text": "W"}], "replace_full_prose": "x"},
+            ),
+            emitted_proposals=[],
+        )
+    )
+    assert "not both" in both_err["error"]
+
+    big_err, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(id="n3", name="propose_chapter_update", arguments={"chapter_number": 1, "replace_full_prose": "Short"}),
+            emitted_proposals=[],
+        )
+    )
+    assert "4000 characters" in big_err["error"]
+
+    noop_err, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(id="n4", name="propose_chapter_update", arguments={"chapter_number": 1, "title": "Gate Check"}),
+            emitted_proposals=[],
+        )
+    )
+    assert "No effective changes" in noop_err["error"]
+
+    ok_out, _, ok_prop = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(id="n5", name="propose_chapter_update", arguments={"chapter_number": 1, "title": "Gate Check II"}),
+            emitted_proposals=[],
+        )
+    )
+    assert ok_out["staged"] is True and ok_prop is not None
+    dup_err, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(id="n6", name="propose_chapter_update", arguments={"chapter_number": 1, "title": "Gate Check III"}),
+            emitted_proposals=[ok_prop],
+        )
+    )
+    assert "already staged" in dup_err["error"]
+
+    # 2) get_campaign_turns: 3-6 turns clamp to <= 2200 chars vs 1-2 turns 8000; cognition respects unlock_lore
+    t_range, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_long,
+            vis=vis,
+            base_world_ids=base_ids,
+            call=LlmToolCall(id="nt1", name="get_campaign_turns", arguments={"start_turn": 1, "end_turn": 4}),
+            emitted_proposals=[],
+        )
+    )
+    assert len(t_range["turns"]) == 4
+    assert all(len(t["detail"]) <= 2200 for t in t_range["turns"])
+    assert all("SECRET_COG_" not in t["detail"] for t in t_range["turns"])
+
+    repo.update_campaign_world_settings(
+        cid,
+        b_long.campaign.world_settings.model_copy(update={"unlock_lore": True}),
+        owner_id=user_id,
+    )
+    b_unlocked = repo.get_campaign_state_bundle(cid, owner_id=user_id)
+    vis_unlocked = _compute_branch_visibility(b_unlocked)
+    t_unlk, _, _ = asyncio.run(
+        execute_gm_tool(
+            repo,
+            bundle=b_unlocked,
+            vis=vis_unlocked,
+            base_world_ids=base_ids,
+            call=LlmToolCall(id="nt2", name="get_campaign_turns", arguments={"start_turn": 1, "end_turn": 1}),
+            emitted_proposals=[],
+        )
+    )
+    assert "Cognition (GM Mode):" in t_unlk["turns"][0]["detail"]
+    assert "Find key" in t_unlk["turns"][0]["detail"]
+
+    # 3) Confirm 422 on invalid inline edit bounds & 404 when chapter is off active branch
+    _u, asst_m = repo.append_gm_message_pair(
+        campaign_id=cid,
+        anchor_turn_id=b_long.campaign.active_leaf_turn_id,
+        user_content="Update title",
+        user_mentions=[],
+        assistant_content="Proposal ready.",
+        sources=[],
+        assistant_chapter_proposals=[ok_prop],
+    )
+    bad_title_res = client.post(
+        f"/api/campaigns/{cid}/gm/chapter-proposals/{ok_prop.id}/confirm",
+        headers=headers,
+        json={
+            "proposal_message_id": asst_m.id,
+            "selected_change_ids": [ok_prop.changes[0].change_id],
+            "edited_values": {ok_prop.changes[0].change_id: "x" * 121},
+        },
+    )
+    assert bad_title_res.status_code == 422
+
+    # Checkout earlier turn (turn 0) on a sibling branch -> ch1 no longer on active branch -> 404
+    t0 = seeded["turns"][0]
+    sib = repo.save_turn_node(
+        turn_id="turn_sib_0",
+        campaign_id=cid,
+        parent_turn_id=t0.id,
+        depth_index=1,
+        user_message="Alternate path",
+        actor_id=b_long.campaign.character_id,
+        raw_prose="Alternate scene.",
+        cognition=CognitionBlock(
+            recall="",
+            feeling="Calm",
+            valence=0.0,
+            arousal=0.3,
+            want="Explore",
+            plan="Take alternate route",
+        ),
+        pre_turn=PreTurnAnalysis(
+            user_sentiment="calm",
+            subtext_interpretation="",
+            mentioned_entities=[],
+            memory_search_queries=[],
+            spatial_intent="stay",
+        ),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "turn_sib_0"}),
+        character_state=t0.character_state.model_copy(update={"turn_id": "turn_sib_0"}),
+        recalled_items=[],
+    )
+    repo.checkout_turn_branch(cid, sib.id, owner_id=user_id)
+    off_branch_res = client.post(
+        f"/api/campaigns/{cid}/gm/chapter-proposals/{ok_prop.id}/confirm",
+        headers=headers,
+        json={"selected_change_ids": [ok_prop.changes[0].change_id]},
+    )
+    assert off_branch_res.status_code == 404
+    # Checkout original branch back for TOC & ZCC test
+    repo.checkout_turn_branch(cid, seeded["turns"][-1].id, owner_id=user_id)
+
+    # 4) <chapters> TOC tight token budget omits earlier entries cleanly
+    many_chapters = [ch1.model_copy(update={"id": f"c_{i}", "chapter_number": i, "title": f"Chapter {i} Title", "summary": "Summary " * 15}) for i in range(1, 20)]
+    tight_toc = _format_chapters_toc_block(
+        b_long.model_copy(update={"chapters": many_chapters}),
+        gm_tools_enabled=True,
+        max_tokens=180,
+    )
+    assert tight_toc is not None
+    assert "earlier chapter(s) omitted for context budget" in tight_toc
+
+    # 5) .zcc export/import round-trip preserves & remaps chapter_proposals_json
+    repo.append_gm_message_pair(
+        campaign_id=cid,
+        anchor_turn_id=seeded["turns"][-1].id,
+        user_content="Save prop",
+        user_mentions=[],
+        assistant_content="Prop attached.",
+        sources=[],
+        assistant_chapter_proposals=[ok_prop],
+    )
+    extracted = extract_campaign_export_bundle(repo, cid, owner_id=user_id, include_gm_chat=True)
+    remapped_ids: dict[str, str] = {
+        b_long.campaign.world_id: b_long.campaign.world_id,
+        b_long.campaign.character_id: b_long.campaign.character_id,
+        **{loc.id: loc.id for loc in b_long.visible_locations},
+    }
+    if b_long.campaign.persona_id:
+        remapped_ids[b_long.campaign.persona_id] = b_long.campaign.persona_id
+    imported_names, import_errs = ingest_campaigns_atomic(
+        repo,
+        campaigns_data=[extracted.campaign_payload],
+        user_id=user_id,
+        id_remap=remapped_ids,
+        import_as_standalone=False,
+        campaign_private_world_ids=set(),
+        campaign_private_char_ids=set(),
+    )
+    assert import_errs == []
+    imported_camp = next(c for c in repo.list_campaigns(owner_id=user_id) if c.name == imported_names[0])
+    imp_bundle = repo.get_campaign_state_bundle(imported_camp.id, owner_id=user_id)
+    imp_msgs = repo.list_gm_messages_for_branch(imported_camp.id, {t.id for t in imp_bundle.active_branch_turns})
+    imp_cprops = [cp for m in imp_msgs for cp in m.chapter_proposals]
+    assert len(imp_cprops) >= 1
+    assert imp_cprops[0].chapter_id == imp_bundle.chapters[0].id
+    assert imp_cprops[0].id != ok_prop.id

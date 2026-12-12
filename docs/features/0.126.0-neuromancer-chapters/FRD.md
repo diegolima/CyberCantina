@@ -1,8 +1,8 @@
 ---
 feature: neuromancer-chapters
-target_version: TBD
+target_version: 0.126.0
 document_type: frd
-status: under_review
+status: completed
 last_updated: 2026-12-12
 ---
 
