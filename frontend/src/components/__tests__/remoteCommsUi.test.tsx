@@ -349,6 +349,7 @@ describe("remote_comms UI, composer mentions & mechanics catalog", () => {
     );
     expect(baseHtml).toContain("Remote Comms (@Character off-site calls)");
     expect(baseHtml).toContain('value="brass speaking-tube"');
+    expect(baseHtml).toMatch(/id="world-remote-comms-medium"[^>]*class="field-input"/);
     expect(baseHtml).toMatch(/id="world-remote-comms-medium"[^>]*disabled=""/);
 
     const campHtml = renderToStaticMarkup(

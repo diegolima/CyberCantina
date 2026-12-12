@@ -433,6 +433,7 @@ export const WorldInspectorSettingsTab: React.FC<
         <input
           id="world-remote-comms-medium"
           type="text"
+          className="field-input"
           maxLength={60}
           disabled={
             (isCampaignMode && isMutatingLocked) ||
