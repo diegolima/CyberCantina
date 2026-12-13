@@ -165,6 +165,7 @@ def _clone_single_bundled_member_conn(
     valid_edge_pairs: set[tuple[str, str]],
     art_map: Mapping[str, str],
     valid_arts: set[str],
+    remap_artifacts: bool,
     ts: str,
 ) -> tuple[str, str]:
     """Clone one world_bundled row + version snapshot + vectors onto target_world_id."""
@@ -196,16 +197,18 @@ def _clone_single_bundled_member_conn(
             )
     next_routine_json = serialize_character_default_routine(next_routine)
 
-    remapped_eq_json, _ = _remap_character_items_for_world_update(
-        row["equipped_json"] if "equipped_json" in row_keys else "[]",
-        art_map,
-        valid_arts,
-    )
-    remapped_inv_json, _ = _remap_character_items_for_world_update(
-        row["inventory_json"] if "inventory_json" in row_keys else "[]",
-        art_map,
-        valid_arts,
-    )
+    raw_eq_json = (row["equipped_json"] if "equipped_json" in row_keys else "[]") or "[]"
+    raw_inv_json = (row["inventory_json"] if "inventory_json" in row_keys else "[]") or "[]"
+    if remap_artifacts:
+        remapped_eq_json, _ = _remap_character_items_for_world_update(
+            raw_eq_json, art_map, valid_arts
+        )
+        remapped_inv_json, _ = _remap_character_items_for_world_update(
+            raw_inv_json, art_map, valid_arts
+        )
+    else:
+        remapped_eq_json = raw_eq_json
+        remapped_inv_json = raw_inv_json
 
     clean_p, clean_g = _sanitize_character_media(src_rec.portraits, src_rec.gallery)
     rec_p, rec_g = repo._reconcile_character_media_for_id(old_id, new_id, clean_p, clean_g)
@@ -305,6 +308,7 @@ def clone_world_bundled_cast_conn(
         (source_world_id,),
     ).fetchall()
     allowed_filter = {str(cid) for cid in filter_char_ids} if filter_char_ids is not None else None
+    remap_artifacts = artifact_id_map is not None or valid_artifact_ids is not None
     art_map = dict(artifact_id_map or {})
     valid_arts = set(valid_artifact_ids) if valid_artifact_ids is not None else set(art_map.values())
     cloned_map: dict[str, str] = {}
@@ -323,6 +327,7 @@ def clone_world_bundled_cast_conn(
             valid_edge_pairs=valid_edge_pairs,
             art_map=art_map,
             valid_arts=valid_arts,
+            remap_artifacts=remap_artifacts,
             ts=ts,
         )
         cloned_map[old_id] = new_id

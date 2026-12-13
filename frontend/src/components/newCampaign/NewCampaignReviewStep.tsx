@@ -18,6 +18,7 @@ export interface NewCampaignReviewStepProps {
   charById: Map<string, CharacterRecord>;
   locById: Map<string, LocationNode>;
   effectiveLocations: Record<string, string>;
+  selectedCharCount?: number;
   worldBundledCastCount?: number;
   includeWorldCast?: boolean;
   onSelectFocus: (focus: "world" | "character") => void;
@@ -40,13 +41,17 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
   charById,
   locById,
   effectiveLocations,
+  selectedCharCount,
   worldBundledCastCount = 0,
   includeWorldCast = false,
   onSelectFocus,
   onSelectFocusCharId,
   onSelectNarrativeVoice,
   onToggleProsePreview,
-}) => (
+}) => {
+  const canUseFirstPerson =
+    (selectedCharCount ?? (coLocatedCharacters.length + offScreenCharacters.length)) > 0;
+  return (
   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
     <div>
       <label
@@ -249,7 +254,9 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <div
-          onClick={() => onSelectNarrativeVoice("first_person")}
+          onClick={() => {
+            if (canUseFirstPerson) onSelectNarrativeVoice("first_person");
+          }}
           style={{
             border:
               effectiveNarrativeVoice === "first_person"
@@ -261,7 +268,8 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
                 : "rgba(255, 255, 255, 0.02)",
             borderRadius: 8,
             padding: "11px 12px",
-            cursor: "pointer",
+            cursor: canUseFirstPerson ? "pointer" : "not-allowed",
+            opacity: canUseFirstPerson ? 1 : 0.5,
             display: "flex",
             flexDirection: "column",
             gap: 5,
@@ -291,13 +299,21 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
               type="radio"
               name="narrativeVoice"
               checked={effectiveNarrativeVoice === "first_person"}
-              onChange={() => onSelectNarrativeVoice("first_person")}
+              disabled={!canUseFirstPerson}
+              onChange={() => {
+                if (canUseFirstPerson) onSelectNarrativeVoice("first_person");
+              }}
             />
           </div>
           <div style={{ fontSize: "0.73rem", color: "var(--text-secondary)", lineHeight: 1.4 }}>
             Narrates as &ldquo;I&rdquo; from the character&apos;s perspective while addressing you as &ldquo;you&rdquo;.
           </div>
-          {recommendedNarrativeVoice === "first_person" && (
+          {!canUseFirstPerson && (
+            <span style={{ fontSize: "0.68rem", color: "var(--accent-amber)" }}>
+              Requires a main library character lead
+            </span>
+          )}
+          {canUseFirstPerson && recommendedNarrativeVoice === "first_person" && (
             <span
               style={{ fontSize: "0.68rem", color: "var(--accent-emerald)", fontWeight: 600 }}
             >
@@ -500,4 +516,5 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
       )}
     </div>
   </div>
-);
+  );
+};

@@ -109,7 +109,8 @@ def test_zero_main_campaign_creation_and_opt_out(tmp_path: Path, monkeypatch: An
         )
         assert fail_opt_out.status_code == 400
 
-        # 0-library + include_world_cast=True succeeds with NULL lead & storyteller voice.
+        # 0-library + include_world_cast=True enforces NULL lead & storyteller voice
+        # even if client passes narrative_voice="first_person".
         ok = client.post(
             "/api/campaigns",
             json={
@@ -117,6 +118,7 @@ def test_zero_main_campaign_creation_and_opt_out(tmp_path: Path, monkeypatch: An
                 "world_id": world.id,
                 "character_ids": [],
                 "include_world_cast": True,
+                "narrative_voice": "first_person",
             },
         )
         assert ok.status_code == 200, ok.text

@@ -10,6 +10,7 @@ from app.db.repos.character_routine_helpers import (
     parse_character_default_routine_json,
     sanitize_character_default_routine,
 )
+from app.errors import DomainBadRequestError
 from app.schemas.affective import TemperamentConfig, coerce_temperament_archetype
 from app.schemas.character import (
     BaselinePsyche,
@@ -511,7 +512,12 @@ def build_world_cast_update_payload(
     world_id: str,
     payload: WorldCastCreatePayload,
 ) -> CharacterUpdatePayload:
-    """Convert a WorldCastCreatePayload update into a full CharacterUpdatePayload."""
+    """Convert a WorldCastCreatePayload update into a full CharacterUpdatePayload.
+
+    Preserves omitted full-sheet fields from ``orig`` when a streamlined Quick-Edit
+    payload updates only basic fields.
+    """
+    fset = payload.model_fields_set
     if payload.baseline_psyche is not None:
         baseline_psyche = payload.baseline_psyche.model_copy(deep=True)
         if payload.temperament_archetype:
@@ -524,40 +530,98 @@ def build_world_cast_update_payload(
             baseline_psyche.temperament = TemperamentConfig.model_validate(arch)
     return CharacterUpdatePayload(
         world_id=world_id,
-        default_starting_location_id=payload.default_starting_location_id,
-        default_routine=payload.default_routine,
+        default_starting_location_id=(
+            payload.default_starting_location_id
+            if "default_starting_location_id" in fset
+            else orig.default_starting_location_id
+        ),
+        default_routine=(
+            payload.default_routine if "default_routine" in fset else orig.default_routine
+        ),
         name=payload.name,
         tagline=payload.tagline,
-        species=payload.species,
-        sex=payload.sex,
-        pronouns=payload.pronouns,
-        age=payload.age,
-        character_bio=payload.character_bio,
+        species=payload.species if "species" in fset else orig.species,
+        sex=payload.sex if "sex" in fset else orig.sex,
+        pronouns=payload.pronouns if "pronouns" in fset else orig.pronouns,
+        age=payload.age if "age" in fset else orig.age,
+        character_bio=(
+            payload.character_bio if "character_bio" in fset else orig.character_bio
+        ),
         physical_appearance=orig.physical_appearance,
-        build_and_height=payload.build_and_height,
-        distinctive_features=list(payload.distinctive_features),
-        posture=payload.posture,
-        mannerisms=list(payload.mannerisms),
+        build_and_height=(
+            payload.build_and_height
+            if "build_and_height" in fset
+            else orig.build_and_height
+        ),
+        distinctive_features=(
+            list(payload.distinctive_features)
+            if "distinctive_features" in fset
+            else list(orig.distinctive_features)
+        ),
+        posture=payload.posture if "posture" in fset else orig.posture,
+        mannerisms=(
+            list(payload.mannerisms) if "mannerisms" in fset else list(orig.mannerisms)
+        ),
         modifications=list(orig.modifications),
-        visual_aesthetic=payload.visual_aesthetic,
-        personality_traits=list(payload.personality_traits),
+        visual_aesthetic=(
+            payload.visual_aesthetic
+            if "visual_aesthetic" in fset
+            else orig.visual_aesthetic
+        ),
+        personality_traits=(
+            list(payload.personality_traits)
+            if "personality_traits" in fset
+            else list(orig.personality_traits)
+        ),
         core_persona=payload.core_persona,
-        moral_code=list(payload.moral_code),
-        quirks_flaws=list(payload.quirks_flaws),
-        communication_style=list(payload.communication_style),
-        initial_message=payload.initial_message,
-        equipped=list(payload.equipped),
-        inventory=list(payload.inventory),
-        voice_anchors=list(payload.voice_anchors),
+        moral_code=(
+            list(payload.moral_code) if "moral_code" in fset else list(orig.moral_code)
+        ),
+        quirks_flaws=(
+            list(payload.quirks_flaws)
+            if "quirks_flaws" in fset
+            else list(orig.quirks_flaws)
+        ),
+        communication_style=(
+            list(payload.communication_style)
+            if "communication_style" in fset
+            else list(orig.communication_style)
+        ),
+        initial_message=(
+            payload.initial_message
+            if "initial_message" in fset
+            else orig.initial_message
+        ),
+        equipped=list(payload.equipped) if "equipped" in fset else list(orig.equipped),
+        inventory=list(payload.inventory) if "inventory" in fset else list(orig.inventory),
+        voice_anchors=(
+            list(payload.voice_anchors)
+            if "voice_anchors" in fset
+            else list(orig.voice_anchors)
+        ),
         baseline_psyche=baseline_psyche,
-        memory_shards=list(payload.memory_shards),
-        tags=list(payload.tags),
-        address_aliases=list(payload.address_aliases),
-        creator=payload.creator,
-        creator_notes=payload.creator_notes,
-        portraits=dict(payload.portraits) if "portraits" in payload.model_fields_set else dict(orig.portraits),
-        gallery=list(payload.gallery) if "gallery" in payload.model_fields_set else list(orig.gallery),
-        unsupported_fields=dict(payload.unsupported_fields or {}),
+        memory_shards=(
+            list(payload.memory_shards)
+            if "memory_shards" in fset
+            else list(orig.memory_shards)
+        ),
+        tags=list(payload.tags) if "tags" in fset else list(orig.tags),
+        address_aliases=(
+            list(payload.address_aliases)
+            if "address_aliases" in fset
+            else list(orig.address_aliases)
+        ),
+        creator=payload.creator if "creator" in fset else orig.creator,
+        creator_notes=(
+            payload.creator_notes if "creator_notes" in fset else orig.creator_notes
+        ),
+        portraits=dict(payload.portraits) if "portraits" in fset else dict(orig.portraits),
+        gallery=list(payload.gallery) if "gallery" in fset else list(orig.gallery),
+        unsupported_fields=(
+            dict(payload.unsupported_fields or {})
+            if "unsupported_fields" in fset
+            else dict(orig.unsupported_fields or {})
+        ),
     )
 
 
@@ -658,6 +722,8 @@ def prepare_world_cast_import_draft_conn(
     src: CharacterRecord,
 ) -> CharacterWizardDraft:
     """Build a world_bundled CharacterWizardDraft cloned from src into world_id."""
+    if src.character_scope != "library":
+        raise DomainBadRequestError("Only library characters can be imported into world cast.")
     same_world = src.world_id == world_id
     if same_world:
         sanitized_loc_id = _sanitize_world_character_starting_location_id(

@@ -274,6 +274,16 @@ class WorldsUpdateMixin:
                   AND NOT EXISTS (
                       SELECT 1 FROM campaigns camp WHERE camp.world_id = w.id
                   )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM characters c
+                      WHERE c.world_id = w.id
+                        AND c.character_scope = 'world_bundled'
+                        AND (
+                            EXISTS (SELECT 1 FROM campaign_characters cc WHERE cc.character_id = c.id)
+                            OR EXISTS (SELECT 1 FROM campaigns c2 WHERE c2.character_id = c.id)
+                            OR EXISTS (SELECT 1 FROM character_states cs WHERE cs.character_id = c.id)
+                        )
+                  )
                 """
             ).fetchall()
 

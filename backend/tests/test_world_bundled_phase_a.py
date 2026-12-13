@@ -236,6 +236,13 @@ def test_m0010_migrates_pre_m0010_database_preserving_data(tmp_path: Path) -> No
         assert ws_row == ("[]",)
         camp_row = conn.execute("SELECT character_id FROM campaigns WHERE id = 'camp1'").fetchone()
         assert camp_row == ("c1",)
+        camp_indexes = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'campaigns'"
+            ).fetchall()
+        }
+        assert {"idx_campaigns_owner", "idx_campaigns_persona"} <= camp_indexes
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

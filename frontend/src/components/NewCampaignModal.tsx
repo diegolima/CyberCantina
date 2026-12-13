@@ -249,6 +249,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               charById={s.charById}
               locById={s.locById}
               effectiveLocations={s.effectiveLocations}
+              selectedCharCount={s.selectedCharIds.length}
               worldBundledCastCount={s.bundledCastCount}
               includeWorldCast={s.includeWorldCast}
               onSelectFocus={s.setStartFocus}

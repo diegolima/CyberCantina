@@ -293,9 +293,11 @@ export function useNewCampaignState({
     startFocus
   );
   const effectiveNarrativeVoice: NarrativeVoice =
-    hasManualVoiceOverride && narrativeVoiceOverride !== null
-      ? narrativeVoiceOverride
-      : recommendedNarrativeVoice;
+    selectedCharIds.length === 0
+      ? "storyteller"
+      : hasManualVoiceOverride && narrativeVoiceOverride !== null
+        ? narrativeVoiceOverride
+        : recommendedNarrativeVoice;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

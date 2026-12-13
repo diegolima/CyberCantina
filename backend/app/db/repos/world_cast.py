@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+import uuid
 import numpy as np
 from app.db.repos.character_clone_helpers import (
     build_character_draft_from_world_cast_payload,
@@ -29,6 +30,14 @@ if TYPE_CHECKING:
         async def acreate_character_from_draft(self, draft: CharacterWizardDraft, **kwargs: Any) -> CharacterRecord: ...
         def update_character(self, character_id: str, payload: Any, **kwargs: Any) -> CharacterRecord: ...
         async def aupdate_character(self, character_id: str, payload: Any, **kwargs: Any) -> CharacterRecord: ...
+        def _reconcile_character_media_for_id(
+            self,
+            source_char_id: str,
+            target_char_id: str,
+            portraits: dict[str, str],
+            gallery: list[Any],
+        ) -> tuple[dict[str, str], list[Any]]: ...
+        def _delete_character_media(self, character_id: str) -> None: ...
 else:
     class _CastRepoHost:
         pass
@@ -148,15 +157,25 @@ class WorldCastMixin(_CastRepoHost):
         owner_id: str | None = None,
         name: str | None = None,
         clear_world_link: bool = False,
-    ) -> tuple[CharacterWizardDraft, str | None]:
+    ) -> tuple[str, CharacterWizardDraft, str | None]:
         src = self.get_character(character_id, owner_id=owner_id)
         conn = self._connect()
         try:
-            return prepare_library_copy_draft_conn(
+            draft, target_world_id = prepare_library_copy_draft_conn(
                 conn, src, name=name, clear_world_link=clear_world_link
             )
+            return src.id, draft, target_world_id
         finally:
             conn.close()
+
+    def _clone_media_onto_new_char(
+        self, source_char_id: str, draft: CharacterWizardDraft
+    ) -> tuple[str, CharacterWizardDraft]:
+        new_id = f"char_{uuid.uuid4().hex[:10]}"
+        rec_p, rec_g = self._reconcile_character_media_for_id(
+            source_char_id, new_id, draft.portraits, draft.gallery
+        )
+        return new_id, draft.model_copy(update={"portraits": rec_p, "gallery": rec_g})
 
     def copy_character_to_library(
         self,
@@ -167,15 +186,21 @@ class WorldCastMixin(_CastRepoHost):
         clear_world_link: bool = False,
     ) -> CharacterRecord:
         """Clone a character (typically world-bundled) into the user's top-level Characters library."""
-        draft, target_world_id = self._prepare_library_copy_draft(
+        src_id, draft, target_world_id = self._prepare_library_copy_draft(
             character_id, owner_id=owner_id, name=name, clear_world_link=clear_world_link
         )
-        return self.create_character_from_draft(
-            draft,
-            world_id=target_world_id,
-            owner_id=owner_id,
-            character_scope="library",
-        )
+        new_id, draft = self._clone_media_onto_new_char(src_id, draft)
+        try:
+            return self.create_character_from_draft(
+                draft,
+                character_id=new_id,
+                world_id=target_world_id,
+                owner_id=owner_id,
+                character_scope="library",
+            )
+        except Exception:
+            self._delete_character_media(new_id)
+            raise
 
     async def acopy_character_to_library(
         self,
@@ -186,15 +211,21 @@ class WorldCastMixin(_CastRepoHost):
         clear_world_link: bool = False,
     ) -> CharacterRecord:
         """Async variant of copy_character_to_library that computes shard embeddings."""
-        draft, target_world_id = self._prepare_library_copy_draft(
+        src_id, draft, target_world_id = self._prepare_library_copy_draft(
             character_id, owner_id=owner_id, name=name, clear_world_link=clear_world_link
         )
-        return await self.acreate_character_from_draft(
-            draft,
-            world_id=target_world_id,
-            owner_id=owner_id,
-            character_scope="library",
-        )
+        new_id, draft = self._clone_media_onto_new_char(src_id, draft)
+        try:
+            return await self.acreate_character_from_draft(
+                draft,
+                character_id=new_id,
+                world_id=target_world_id,
+                owner_id=owner_id,
+                character_scope="library",
+            )
+        except Exception:
+            self._delete_character_media(new_id)
+            raise
 
     def _prepare_world_cast_import_draft(
         self,
@@ -202,12 +233,13 @@ class WorldCastMixin(_CastRepoHost):
         source_character_id: str,
         *,
         owner_id: str | None = None,
-    ) -> CharacterWizardDraft:
+    ) -> tuple[str, CharacterWizardDraft]:
         self.get_world(world_id, owner_id=owner_id, base_only=True)
         src = self.get_character(source_character_id, owner_id=owner_id)
         conn = self._connect()
         try:
-            return prepare_world_cast_import_draft_conn(conn, world_id, src)
+            draft = prepare_world_cast_import_draft_conn(conn, world_id, src)
+            return src.id, draft
         finally:
             conn.close()
 
@@ -219,15 +251,21 @@ class WorldCastMixin(_CastRepoHost):
         owner_id: str | None = None,
     ) -> CharacterRecord:
         """Clone an existing character into world_id's bundled cast."""
-        draft = self._prepare_world_cast_import_draft(
+        src_id, draft = self._prepare_world_cast_import_draft(
             world_id, source_character_id, owner_id=owner_id
         )
-        return self.create_character_from_draft(
-            draft,
-            world_id=world_id,
-            owner_id=owner_id,
-            character_scope="world_bundled",
-        )
+        new_id, draft = self._clone_media_onto_new_char(src_id, draft)
+        try:
+            return self.create_character_from_draft(
+                draft,
+                character_id=new_id,
+                world_id=world_id,
+                owner_id=owner_id,
+                character_scope="world_bundled",
+            )
+        except Exception:
+            self._delete_character_media(new_id)
+            raise
 
     async def acopy_library_character_to_world_cast(
         self,
@@ -237,12 +275,18 @@ class WorldCastMixin(_CastRepoHost):
         owner_id: str | None = None,
     ) -> CharacterRecord:
         """Async variant of copy_library_character_to_world_cast that computes shard embeddings."""
-        draft = self._prepare_world_cast_import_draft(
+        src_id, draft = self._prepare_world_cast_import_draft(
             world_id, source_character_id, owner_id=owner_id
         )
-        return await self.acreate_character_from_draft(
-            draft,
-            world_id=world_id,
-            owner_id=owner_id,
-            character_scope="world_bundled",
-        )
+        new_id, draft = self._clone_media_onto_new_char(src_id, draft)
+        try:
+            return await self.acreate_character_from_draft(
+                draft,
+                character_id=new_id,
+                world_id=world_id,
+                owner_id=owner_id,
+                character_scope="world_bundled",
+            )
+        except Exception:
+            self._delete_character_media(new_id)
+            raise

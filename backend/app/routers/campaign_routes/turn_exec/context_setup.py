@@ -133,7 +133,7 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
         except KeyError:
             continue
     if not participants:
-        participants = [primary_character]
+        participants = [primary_character] if primary_character is not None else []
     ctx.participants = participants
     ctx.participants_by_id = {c.id: c for c in participants}
 
@@ -174,10 +174,11 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
                 if cid in updated_override_plans:
                     st.movement_plan = updated_override_plans[cid]
             p_state = parent_turn.character_state
-            if p_state.character_id in updated_char_locs:
-                p_state.current_location_id = updated_char_locs[p_state.character_id]
-            if p_state.character_id in updated_override_plans:
-                p_state.movement_plan = updated_override_plans[p_state.character_id]
+            if p_state is not None:
+                if p_state.character_id in updated_char_locs:
+                    p_state.current_location_id = updated_char_locs[p_state.character_id]
+                if p_state.character_id in updated_override_plans:
+                    p_state.movement_plan = updated_override_plans[p_state.character_id]
         else:
             active_location = repo.get_location(parent_active_loc_id, campaign_id=campaign.id)
     else:

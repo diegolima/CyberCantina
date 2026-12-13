@@ -14,6 +14,7 @@ from app.db.repository import CantinaRepository
 from app.engine.bundled_activation import (
     evaluate_bundled_character_activations,
     filter_eligible_mention_characters,
+    is_bundled_character_promoted,
 )
 from app.engine.context.assembler import assemble_four_zone_messages
 from app.engine.mentions import decompose_user_message
@@ -27,7 +28,7 @@ from app.schemas.character import (
     CognitionBlock,
     WorldCastCreatePayload,
 )
-from app.schemas.party import MovementPlan
+from app.schemas.party import MovementPlan, PartyRecord, USER_PARTY_MEMBER_ID
 from app.schemas.turn import (
     MechanicsTrigger,
     PreTurnAnalysis,
@@ -571,5 +572,56 @@ def test_dormant_phase5_fast_path_and_met_tracking_on_turn_and_overrides(
         )
         assert clerk_npc2.id in moved_bundle.active_branch_turns[-1].world_snapshot.met_character_ids
         assert json.loads(json.dumps(moved_bundle.active_branch_turns[-1].world_snapshot.met_character_ids))
+
+        # 0-lead campaign turn with inline override_location_id must not crash in context_setup!
+        monkeypatch.setattr("app.routers.campaigns.get_repo", lambda: repo)
+        zero_lead_camp = repo.create_campaign(
+            name="Solo Override Run",
+            world_id=world.id,
+            character_ids=[],
+            owner_id=user.id,
+            skip_turn_0_cognition=True,
+            include_world_cast=True,
+        )
+        override_res = client.post(
+            f"/api/campaigns/{zero_lead_camp.id}/turns",
+            json=TurnSubmitRequest(
+                user_message="Walk into the back office.",
+                override_location_id=office.id,
+            ).model_dump(),
+        )
+        assert override_res.status_code == 200, override_res.text
+
+        # Player party holding an active appointment naming a non-member bundled char promotes them.
+        player_party = PartyRecord(
+            id="p_player",
+            name="Player Party",
+            member_ids=[USER_PARTY_MEMBER_ID, lead.id],
+            leader_id=USER_PARTY_MEMBER_ID,
+            location_id=dock.id,
+            movement_plan=MovementPlan(
+                mode="manual",
+                target_location_ids=[],
+                appointments=[
+                    AppointmentEntry(
+                        id="appt_party_char",
+                        scheduled_arrival_at="2026-01-01 21:00",
+                        location_id=dock.id,
+                        status="pending",
+                        meeting_with=[AppointmentAttendee(kind="character", id=mara.id)],
+                    )
+                ],
+            ),
+        )
+        assert is_bundled_character_promoted(mara.id, [player_party], {}) is True
+        npc_only_party = PartyRecord(
+            id="p_npc",
+            name="Other NPCs",
+            member_ids=[lead.id, clerk_npc.id],
+            leader_id=lead.id,
+            location_id=dock.id,
+            movement_plan=player_party.movement_plan,
+        )
+        assert is_bundled_character_promoted(mara.id, [npc_only_party], {}) is False
     finally:
         app.dependency_overrides.clear()

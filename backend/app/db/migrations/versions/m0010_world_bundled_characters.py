@@ -111,6 +111,8 @@ def _up(ctx: MigrationContext) -> None:
             )
             conn.execute("DROP TABLE campaigns")
             conn.execute("ALTER TABLE campaigns_new RENAME TO campaigns")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_campaigns_owner ON campaigns(owner_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_campaigns_persona ON campaigns(persona_id)")
             conn.commit()
             fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
             if fk_errors:

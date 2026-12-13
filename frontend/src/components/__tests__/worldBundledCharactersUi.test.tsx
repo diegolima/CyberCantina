@@ -8,6 +8,7 @@ import type {
   WorldRecord,
 } from "../../types";
 import { NewCampaignModal } from "../NewCampaignModal";
+import { NewCampaignReviewStep } from "../newCampaign/NewCampaignReviewStep";
 import { buildCreateCampaignPayload } from "../newCampaign/newCampaignInitializers";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
 import { WorldCastQuickEditor } from "../world/WorldCastQuickEditor";
@@ -318,5 +319,36 @@ describe("World-Bundled Secondary Characters UI", () => {
     );
     expect(headerHtml).toContain("World Local");
     expect(headerHtml).toContain("Copy to Library");
+
+    const reviewZeroMainHtml = ReactDOMServer.renderToStaticMarkup(
+      <NewCampaignReviewStep
+        startFocus="world"
+        startingLoc={world.locations[0]}
+        startLocId="loc_hub"
+        hasWorldStartMsg={false}
+        coLocatedCharacters={[]}
+        focusedCharacter={null}
+        effectiveNarrativeVoice="storyteller"
+        recommendedNarrativeVoice="storyteller"
+        showProsePreview
+        coLocatedParties={[]}
+        offScreenCharacters={[]}
+        charById={new Map()}
+        locById={new Map(world.locations.map((l) => [l.id, l]))}
+        effectiveLocations={{}}
+        selectedCharCount={0}
+        worldBundledCastCount={2}
+        includeWorldCast
+        onSelectFocus={() => {}}
+        onSelectFocusCharId={() => {}}
+        onSelectNarrativeVoice={() => {}}
+        onToggleProsePreview={() => {}}
+      />
+    );
+    expect(reviewZeroMainHtml).toContain(
+      "World Cast: 2 bundled characters (defaults hidden)"
+    );
+    expect(reviewZeroMainHtml).toContain("Requires a main library character lead");
+    expect(reviewZeroMainHtml).toContain("world cast active at defaults");
   });
 });

@@ -337,13 +337,21 @@ def is_bundled_character_promoted(
 ) -> bool:
     """Return True if bundled char is in player's party or holds an active player appointment."""
     for p in parties or ():
-        if character_id not in p.member_ids:
-            continue
-        if USER_PARTY_MEMBER_ID in p.member_ids:
+        is_member = character_id in p.member_ids
+        in_player_party = USER_PARTY_MEMBER_ID in p.member_ids
+        if is_member and in_player_party:
             return True
         if p.movement_plan is not None:
             for appt in p.movement_plan.appointments:
-                if appt.status in _ACTIVE_APPOINTMENT_STATUSES and _appointment_targets_player(appt):
+                if appt.status not in _ACTIVE_APPOINTMENT_STATUSES:
+                    continue
+                if is_member and _appointment_targets_player(appt):
+                    return True
+                if in_player_party and any(
+                    getattr(att, "kind", None) == "character"
+                    and getattr(att, "id", None) == character_id
+                    for att in (getattr(appt, "meeting_with", None) or ())
+                ):
                     return True
     st = (character_states or {}).get(character_id)
     if st is not None and st.movement_plan is not None:

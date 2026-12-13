@@ -5,8 +5,16 @@ from __future__ import annotations
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from app.auth import get_current_user
-from app.dependencies import get_repo, get_user_media_lock, run_entity_pruner
+from app.dependencies import (
+    format_mb,
+    get_repo,
+    get_user_media_lock,
+    get_user_media_usage_bytes,
+    get_user_quota_bytes,
+    run_entity_pruner,
+)
 from app.routers.error_boundary import http_error_boundary
+from app.security.media_path import PathTraversalError, safe_resolve_character_media_dir
 from app.schemas.auth import UserProfile
 from app.schemas.character import (
     CharacterRecord,
@@ -96,6 +104,44 @@ def delete_world_cast_member(
         return result
 
 
+def _enforce_clone_media_quota(
+    repo: object,
+    user: UserProfile,
+    source_character_id: str,
+) -> None:
+    """Enforce per-user media storage quota before cloning a character's media directory."""
+    quota = get_user_quota_bytes(user)
+    if quota is None:
+        return
+    media_dir = getattr(repo, "media_dir", None)
+    if not media_dir:
+        return
+    try:
+        src_dir = safe_resolve_character_media_dir(media_dir, source_character_id)
+    except (PathTraversalError, ValueError):
+        return
+    if not src_dir.is_dir():
+        return
+    clone_bytes = 0
+    for item in src_dir.rglob("*"):
+        try:
+            if item.is_file():
+                clone_bytes += item.stat().st_size
+        except OSError:
+            continue
+    if clone_bytes <= 0:
+        return
+    used = get_user_media_usage_bytes(repo, user.id)  # type: ignore[arg-type]
+    if (used + clone_bytes) > quota:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Media storage quota exceeded ({format_mb(used)} / {format_mb(quota)} used). "
+                "Delete existing character, persona, or world media files to free space."
+            ),
+        )
+
+
 @router.post(
     "/api/worlds/{world_id}/cast/import-from-library",
     response_model=CharacterRecord,
@@ -111,6 +157,9 @@ def import_library_character_into_world_cast(
         not_found_detail="World or source character not found.",
         bad_request_detail="Invalid cast import request.",
     ), get_user_media_lock(current_user.id):
+        repo.get_world(world_id, owner_id=current_user.id, base_only=True)
+        repo.get_character(req.source_character_id, owner_id=current_user.id)
+        _enforce_clone_media_quota(repo, current_user, req.source_character_id)
         return repo.copy_library_character_to_world_cast(
             world_id, req.source_character_id, owner_id=current_user.id
         )
@@ -131,6 +180,8 @@ def copy_character_to_library(
         not_found_detail="Character not found.",
         bad_request_detail="Invalid copy-to-library request.",
     ), get_user_media_lock(current_user.id):
+        repo.get_character(character_id, owner_id=current_user.id)
+        _enforce_clone_media_quota(repo, current_user, character_id)
         return repo.copy_character_to_library(
             character_id,
             owner_id=current_user.id,

@@ -1,8 +1,8 @@
 ---
 feature: world-bundled-characters
-target_version: TBD
+target_version: 0.127.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-13
 ---
 

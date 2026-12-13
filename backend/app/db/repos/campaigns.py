@@ -278,8 +278,15 @@ class CampaignsMixin:
             raise ValueError(
                 "Character Greeting requires the focused character to start in the same location as the player."
             )
-        effective_narrative_voice = narrative_voice or resolve_default_narrative_voice(
-            eff_selected_library_count, effective_start_focus
+        effective_narrative_voice: NarrativeVoice = (
+            "storyteller"
+            if character is None
+            else (
+                narrative_voice
+                or resolve_default_narrative_voice(
+                    eff_selected_library_count, effective_start_focus
+                )
+            )
         )
         camp_world_settings = build_initial_campaign_world_settings(
             world.global_rules, effective_narrative_voice

@@ -1,15 +1,15 @@
 ---
 feature: world-bundled-characters
-target_version: TBD
+target_version: 0.127.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-13
 ---
 
 # Feature Requirements Document (FRD)
 ## World-Bundled Secondary Characters
 
-**Status:** Draft (Awaiting User Approval — Revised After Pre-Implementation Audit)  
+**Status:** Completed (v0.127.0)  
 **Companion Docs:** [REVIEW.md](./REVIEW.md) · [PLAN.md](./PLAN.md)
 
 ---
