@@ -89,7 +89,7 @@ def test_fresh_schema_has_m0010_columns_constraints_and_triggers(tmp_path: Path)
 
 def test_m0010_migrates_pre_m0010_database_preserving_data(tmp_path: Path) -> None:
     db_file = tmp_path / "legacy_pre_0010.db"
-    schema_sql = Path("backend/app/db/schema.sql").read_text(encoding="utf-8")
+    schema_sql = (Path(__file__).resolve().parents[1] / "app" / "db" / "schema.sql").read_text(encoding="utf-8")
     with sqlite3.connect(db_file) as conn:
         conn.executescript(schema_sql)
         conn.executescript(
